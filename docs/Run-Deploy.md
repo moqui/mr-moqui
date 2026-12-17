@@ -2112,6 +2112,19 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    an old name is refused at boot, naming the new one: rename it in a component's `MoquiConf.xml`, `runtime/conf` and
    `.env`.
 
+   Since Big-Reviews1 4.2 (mid December 2026) `AgentConversation.searchText` and `AgentSkill.body` are `text-very-long`,
+   no longer `text-fts`, and a `like` on any field is SQL `LIKE`. On Postgres the generated full-text columns and their
+   GIN indexes stay on a database made before, unread, and the schema compare lists the columns as extra; on MySQL the
+   FULLTEXT indexes stay. Drop them by hand when convenient (each a rewrite of a small table):
+
+   ```sql
+   -- Postgres
+   ALTER TABLE agent_conversation DROP COLUMN search_text_tsv;
+   ALTER TABLE agent_skill DROP COLUMN body_tsv;
+   ```
+
+   On MySQL, `SHOW INDEX FROM agent_conversation` and `agent_skill` name the FULLTEXT indexes to `DROP INDEX`.
+
    The data model review's second batch (late December 2026) renames and moves fields of the framework's own entities
    (the retry, lease, expiry, hash and JSON names, running state moved to companion rows such as `VoiceTrunkState`,
    `MeshRadioState`, `EmailAccountSync` and `UserLoginKeyUse`, and `enabled`/`active` inverted to `disabled`). The

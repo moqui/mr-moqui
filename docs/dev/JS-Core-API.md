@@ -766,10 +766,24 @@ end of the script.
 `filterByCondition` and `getDataDocuments`.
 
 Operators are names: `equals` (`=`), `not-equals` (`!=`, `<>`), `less` (`<`), `greater` (`>`), `less-equals` (`<=`),
-`greater-equals` (`>=`), `like`, `not-like`, `in`, `not-in`, `between`, `not-between`, `is-null`, `is-not-null`. Java's other
-spellings are taken too: `not-equal`, `less-than`, `greater-than`, `less-than-equal-to`, `greater-than-equal-to`,
-`IN`, `NOT IN`, `BETWEEN`, `LIKE`, `NOT LIKE`, `IS NULL`, `IS NOT NULL`. The value of `in` and `not-in` is a list or
-comma separated text; of `between` and `not-between` a list of the low and the high value. The join operators are `and` and `or`.
+`greater-equals` (`>=`), `like`, `not-like`, `contains`, `not-contains`, `begins`, `in`, `not-in`, `between`,
+`not-between`, `is-null`, `is-not-null`. Java's other spellings are taken too: `not-equal`, `less-than`, `greater-than`,
+`less-than-equal-to`, `greater-than-equal-to`, `IN`, `NOT IN`, `BETWEEN`, `LIKE`, `NOT LIKE`, `IS NULL`, `IS NOT NULL`.
+The value of `in` and `not-in` is a list or comma separated text; of `between` and `not-between` a list of the low and the
+high value. The join operators are `and` and `or`.
+
+`like` is SQL `LIKE`: the value is the pattern, its `%` and `_` wildcards, on every field (a `text-fts` one too) and
+every database. `contains` (the text anywhere in the field), `not-contains` and `begins` (the field starts with it) take
+the text as typed: its `%`, `_` and `!` are those characters, escaped, and the SQL is `LIKE ? ESCAPE '!'`. Search text a
+user typed goes in `contains` or `begins`, never into a `like` pattern; with `ignoreCase` (or `.ignoreCase()`) either
+compares without regard to case. A null value of any of these is `IS NULL` (`IS NOT NULL` for the negations), as for
+`equals`. Full-text search is the search facade's ([`ec.search`](#ecsearch)), not a find operator.
+
+```js
+ec.entity.find("moqui.agent.AgentConversation")
+    .condition(ec.entity.conditionFactory.makeCondition("title", "contains", "50%", false, true))
+    .list(); // titles with "50%" in them, any case
+```
 
 | Member | |
 |---|---|
