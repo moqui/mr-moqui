@@ -104,7 +104,25 @@ fn the_verdict_on_a_from() {
         ),
         Some("fail")
     );
-    // nothing trusted: no pass, a failure still
+    // a mailing list that rewrites From to its own domain and keeps the upstream field: that field's failure is about
+    // the author's domain, not this From, and the list's own pass stands
+    let list = "mx.example.com; dkim=pass header.d=list.example; dmarc=pass header.from=list.example";
+    assert_eq!(
+        verdict(
+            &[list, "list.example; dmarc=fail header.from=author.org"],
+            "list@list.example"
+        ),
+        Some("pass")
+    );
+    assert_eq!(
+        verdict(
+            &[list, "list.example; dmarc=fail header.from=List.Example."],
+            "list@list.example"
+        ),
+        Some("fail"),
+        "a failure for the From domain"
+    );
+    // nothing trusted: no pass, a failure still (one that names no domain is taken as the From's)
     assert_eq!(from_verdict(&[pass.to_string()], "a@example.com", &[]), None);
     assert_eq!(
         from_verdict(&["x; dmarc=fail".to_string()], "a@example.com", &[]),

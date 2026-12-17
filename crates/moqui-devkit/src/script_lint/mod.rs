@@ -15,8 +15,7 @@
 //! `moqui lint --scripts`: rules over the JavaScript of the components (`.js` files, and the `<script>` bodies and
 //! attribute expressions of XML files), which `moqui lint --screens` does not read (docs/dev/JS-Types-Tooling.md):
 //!
-//! - `unmarked-refusal` ([`refusals`], Big-Reviews1 2.5): an error in the framework's components, where there are none
-//!   left; a warning in the add-on and test components, which fix theirs later.
+//! - `unmarked-refusal` ([`refusals`], Big-Reviews1 2.5): an error in every component; none are left.
 //! - `find-map-unknown-field` and `find-map-pk-drops` ([`find_maps`], Big-Reviews1 2.8): errors everywhere. A baseline
 //!   (`--baseline FILE`) holds the ones there are, by rule, file, entity and keys (no line, so an edit above one does not
 //!   make it new); a new one fails, and one fixed is counted as retired, for its entry to be removed.
@@ -180,32 +179,16 @@ pub enum Source {
     Xml,
 }
 
-/// Where a file is, for the level of a refusal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Owner {
-    /// The framework's components (`base`, `dev`): refusals are errors.
-    Framework,
-    /// An add-on or test component: refusals are warnings.
-    Component,
-}
-
 /// The findings of one file's text, `path` its name in them; helpers and constants it takes from other files are read
 /// by their names.
-pub fn lint_text(
-    path: &str,
-    text: &str,
-    source: Source,
-    owner: Owner,
-    entities: &dyn Entities,
-) -> (Vec<Finding>, usize) {
-    lint_with(path, text, source, owner, entities, &|_| None)
+pub fn lint_text(path: &str, text: &str, source: Source, entities: &dyn Entities) -> (Vec<Finding>, usize) {
+    lint_with(path, text, source, entities, &|_| None)
 }
 
 fn lint_with<'e>(
     path: &str,
     text: &str,
     source: Source,
-    owner: Owner,
     entities: &dyn Entities,
     imported: &dyn Fn(&str) -> Option<&'e find_maps::Exports>,
 ) -> (Vec<Finding>, usize) {
@@ -219,10 +202,7 @@ fn lint_with<'e>(
         for at in refusals::sites(code, &masked) {
             let snippet = snippet(code, at);
             findings.push(Finding {
-                level: match owner {
-                    Owner::Framework => Level::Error,
-                    Owner::Component => Level::Warning,
-                },
+                level: Level::Error,
                 rule: "unmarked-refusal",
                 path: path.to_string(),
                 line: line(at),
@@ -418,12 +398,7 @@ pub fn lint_tree(components: &Path, roots: &[PathBuf], entities: &dyn Entities) 
     let imported = |location: &str| exported.get(location);
     let mut report = Report::default();
     for (name, source, text) in &texts {
-        let owner = if name.starts_with("addon/") || name.starts_with("test/") {
-            Owner::Component
-        } else {
-            Owner::Framework
-        };
-        let (findings, unresolved) = lint_with(name, text, *source, owner, entities, &imported);
+        let (findings, unresolved) = lint_with(name, text, *source, entities, &imported);
         report.files += 1;
         report.unresolved += unresolved;
         report.findings.extend(findings);

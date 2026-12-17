@@ -326,6 +326,17 @@ impl AddressGuard {
         };
         checked.map_err(|err| Error::new(format!("connect {host}:{port}: {err}")))
     }
+
+    /// Whether the guard takes `address`: [`AddressGuard::resolve`]'s rule for one address, for a client that must
+    /// connect by the name and so is given the name's addresses to check, not a list to connect to.
+    #[must_use]
+    pub fn allows(self, address: std::net::IpAddr) -> bool {
+        match self {
+            Self::Off => true,
+            Self::LinkLocal => !moqui_lib::net::link_local_address(address),
+            Self::Internal => !moqui_lib::net::internal_address(address),
+        }
+    }
 }
 
 impl std::fmt::Debug for ConfDb {

@@ -312,10 +312,9 @@ Forms:
   moqui lint --scripts [--baseline FILE | --write-baseline FILE]
       Check the JavaScript of every component (.js files, XML scripts and expressions) against the
       merged entity definitions, without opening a database: a literal find map with a key that is not
-      a field, or with fields beside the whole primary key in a find ending one(), is an error; a
-      PERMISSION_DENIED error thrown without its refusal mark is an error in the framework's
-      components and a warning in the others. --baseline leaves out the errors the file holds;
-      --write-baseline records them in a new file.
+      a field, or with fields beside the whole primary key in a find ending one(), is an error, and so
+      is a PERMISSION_DENIED error thrown without its refusal mark. --baseline leaves out the errors
+      the file holds; --write-baseline records them in a new file.
 
   moqui lint --groovy <dir> ...
       Report Groovy idioms and run-time hazards left under those directories. At least one directory.

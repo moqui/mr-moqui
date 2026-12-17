@@ -1056,6 +1056,8 @@ interface MoquiUserFacade {
     heldBeyond(userId: string): string | null;
     /** Whether the session's user turned the permission off for agents (Assist settings) and this session is narrowed so: hasPermission is false for it then. False outside a narrowing and for a permission that restricts. */
     isPermissionWithheld(userPermissionId: string): boolean;
+    /** The artifact groups the session's user turned off for agents (Assist settings), in id order, when this session is narrowed so; empty otherwise. Their allow and always-allow records do not count for the user, so code that reads ArtifactAuthz records itself leaves them out. */
+    withheldArtifactGroupIds(): string[];
     /** Logs out and marks the account hasLoggedOut, which ends its sessions in every browser. */
     logoutUser(): boolean;
     /** Ends this context's login only, writing nothing to the account: the end of a job's internalLoginUser. */
@@ -1739,7 +1741,7 @@ interface MoquiMailFacade {
     /**
      * `"pass"`, `"fail"` or null for the From address `from`. `headers` is the raw header block, or the
      * Authentication-Results values topmost first; `trusted` an authserv-id or a list. `"fail"` when any field's first
-     * DMARC result is fail; `"pass"` only from the topmost field, of a trusted authserv-id, whose first DMARC result
+     * DMARC result is fail for the From domain (its header.from that domain, or none named); `"pass"` only from the topmost field, of a trusted authserv-id, whose first DMARC result
      * passed for the From domain or whose first DKIM result passed for that very domain (strict alignment).
      */
     authVerdict(headers: string | string[] | null, from: string | null, trusted?: string | string[] | null): "pass" | "fail" | null;

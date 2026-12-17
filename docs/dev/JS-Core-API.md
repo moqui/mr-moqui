@@ -153,6 +153,7 @@ the user services call.
 | `hasPermission(permissionId)` | Whether the user has the permission |
 | `isInGroup(userGroupId)` | Whether the user is in the group |
 | `isPermissionWithheld(userPermissionId)` | Whether the session's user turned the permission off for agents in Assist settings and this session is narrowed so (an agent's run): `hasPermission` is false for it then, and a screen can say why it hides an action the user holds. False outside a narrowing and for a permission that restricts (never withheld) |
+| `withheldArtifactGroupIds()` | The artifact groups the session's user turned off for agents in Assist settings, when this session is narrowed so (an agent's run), as a list in id order; empty outside a narrowing. The framework leaves their allow and always-allow records out of the user's checks (a deny stays), so code that reads `ArtifactAuthz` records itself leaves the same ones out |
 | `heldBeyond(userId)` | Why the user may not act as or on that account (bounded delegation: the account is in a privileged group the user is not in, or holds through a current group a sealed permission the user lacks), or null when they may |
 | `getUserGroupIdSet(userId)` | The group ids of the current user, or of the user given, as a list (so it works as the value of an `in` condition) |
 | `visitId`, `visit` | The `moqui.server.Visit` of the session, its id and the record as a map; null outside one |
@@ -1392,7 +1393,7 @@ header.from=a.org"`) is never a result. In every build (`moqui_lib::mail_auth`, 
 
 | Member | |
 |---|---|
-| `authVerdict(headers, from, trusted)` | `"pass"`, `"fail"` or null for the From address `from` (`ann@a.org` or `Ann <ann@a.org>`). `headers` is the raw header block (`headersString`), or a list of the `Authentication-Results` values, topmost first; `trusted` is an authserv-id or a list of them. `"fail"` when any field's first DMARC result is `fail`. `"pass"` only from the topmost field, when its authserv-id is one of `trusted` and its first DMARC result passed with `header.from` the From domain, or its first DKIM result passed with `header.d` (or `header.i`) that very domain (strict alignment). A lower field of a trusted id, another server's, another domain's or a later result of a method counts for nothing. With `trusted` empty there is no pass |
+| `authVerdict(headers, from, trusted)` | `"pass"`, `"fail"` or null for the From address `from` (`ann@a.org` or `Ann <ann@a.org>`). `headers` is the raw header block (`headersString`), or a list of the `Authentication-Results` values, topmost first; `trusted` is an authserv-id or a list of them. `"fail"` when any field's first DMARC result is `fail` for the From domain (its `header.from` that domain, or none named; a mailing list's upstream failure for the author's domain is not one). `"pass"` only from the topmost field, when its authserv-id is one of `trusted` and its first DMARC result passed with `header.from` the From domain, or its first DKIM result passed with `header.d` (or `header.i`) that very domain (strict alignment). A lower field of a trusted id, another server's, another domain's or a later result of a method counts for nothing. With `trusted` empty there is no pass |
 
 ## Differences from Moqui Java
 

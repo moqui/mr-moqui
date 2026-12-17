@@ -8,6 +8,9 @@
 > open points on 2026-12-15, ten and then five more that the first ten left ([Decisions](#decisions)), and the plan below
 > agrees with all fifteen. Nothing is left for the owner to decide before it starts.
 >
+> Big-Reviews1's security items were fixed on 2026-12-16; [check first](#state-after-the-fix-pass-of-december-16) says where each row stands.
+> The review itself (threat model, inventories, units, passes) is not started.
+>
 > Order, decided 2026-12-16: [Big-Reviews1](Big-Reviews1.md) goes first. It fixes the items of [check first](#check-first)
 > that the two share, and this review pins its commits after it. That pass read the items again on 2026-12-16, and its
 > [section 3](Big-Reviews1.md#3-step-2-access) says which rows to close, lower or add.
@@ -385,6 +388,55 @@ wait until round 2 is done and are not built before it (decision 8). Easy wins t
 reach can go ahead. Read again on 2026-12-16, that moves some items, and the owner agreed:
 [Big-Reviews1, section 7](Big-Reviews1.md#7-step-6-joins) has the list that holds. EW:C2-1 takes the raw editor away and
 EW:C2-6 is the missing revoke screen, so both go ahead.
+
+### State after the fix pass of December 16
+
+Big-Reviews1's security items and the rows of the table above were fixed on 2026-12-16, in batches each reviewed by a
+second agent before it landed, with a spec that failed first for each fault ([Big-Reviews1](Big-Reviews1.md) has the
+item states). This review pins its commits after them, as decided. Commits are short ids in the repository named.
+
+| Row | State | Where |
+| --- | --- | --- |
+| G:B2-5 | **Medium, fixed.** Order and shipment addresses have services of their own (`set#OrderPartAddress`, `set#ShipmentAddress`, `store#OrderPartAddress`, `store#ShipmentAddress`); the contact services lost the order and shipment parameters. Variants fixed with it: Order Detail's and Shipment Detail's other address writes, a party rule on every contact service (decided: CONTACT_ADMIN or ADMIN_IDENTITY_MANAGE with `heldBeyond` for another user's account, ADMIN_SETTINGS_MANAGE for an internal organization), allowed addresses only, payment methods checked against the stored payer and payee, readable new parties | mr-mantle bcf76a1b, 1b29d800, bf9bc5c4, 61f8fdb7, 3df8da3f, 812e6d95; mr-marble 1b683a69, 7f242081, 66ed7c93 |
+| R:B2-3, R:C1-4 | **Low to Medium, fixed.** `check#Money` (`Access.js managesMoney()`) and PROJECT_MANAGE everywhere | mr-mantle 69f9f97b, 7c4d9cbf; mr-boss 525a53e0, d7e3f89f; mr-marble ce8c11be |
+| R:B1-7, R:B2-2 | **Medium, first part fixed.** The pack by scan, kit and raw receipt bypasses and the period close are checked; one reader of the call stack in EntityLib. The scoped token in place of the stack check is after 0.1.0 | mr-mantle cdc8e96d, 16f52c7f, 9caee3bb, 94aeb85f, 2e4d7b95 |
+| R:C1-8 | **Closed: mistaken.** Mantle checks the finance permission on both paths | |
+| EW (C1) | **Fixed.** `get#StatementPrintInfo` asks `check#FinancialAccountAccess` | mr-mantle 600ca187 |
+| R:C1-1, -9, -12 | **Closed: mistaken.** Marble's reports are scoped by MARBLE_USER_ORG; a spec pins it | mr-marble ed6e50f7 |
+| R:B1-12, R:B2-4, R:C1-15 | **Fixed.** About 140 group tests are permissions; four new ones, and the reach permissions of Mantle and BOSS sealed; `has()` and `systemAdmin()` respect what is withheld (1.5) | mr-mantle fab97588, b1631eda, 62bc2bd8, 5d688031; mr-boss 1cf8330e, ddb11461, b98313cd, 74b87fbf; mr-moqui 50fee452a, 92eb73508, d0507a737 |
+| R:B1-1, R:B2-15 | **Low, fixed.** `EntityLib.partyName` in place of the readers that skipped the privacy rule, a stored form for text others read; another user's personal contact cannot be invited, given an account or related by an identity operator | mr-mantle 6545e050, da5d84a3, 35c0eb62, ee29fc77; mr-boss cf510515, 79ab40ea |
+| R:B2-6 | **Fixed.** `get#LineReports` and `get#LineManagers` over `linesOf` | mr-mantle 87846b1e, b7a0e9cc; mr-boss 3dfe2bc5, f61c5a62 |
+| R:B2-8 | **Low, fixed.** One reader of Authentication-Results, `ec.mail.authVerdict` (quote-safe, topmost trusted field, strict alignment; a DMARC fail counts for the From domain only), used by the mail client, the listener and ForumCore | mr-moqui 1c44eddb1, 07b89be0f, ddc15ff93; mr-mantle 6f39b90c |
+| G:B1-2 | **Fixed.** The 23 sites, and `moqui lint --scripts` refuses a literal find map that drops a key | mr-mantle 67466a74; mr-moqui 89b8ff394 |
+| G:A2-3 | **Fixed.** No success message beside an error | mr-moqui a23c21f73 |
+| G:A2-9 | **Fixed.** `return error="true"` with no message refuses | mr-moqui a23c21f73; mr-marble 3efb9a97 |
+| G:A2-4, G:B1-8 | **Fixed.** `method="get"` is read-only, the writing links post, a lint refuses a read-only write; one `reads_only` | mr-moqui 33a15f978; mr-boss 349f81a6 |
+| G:A2-1, -2 | **Fixed in part.** A guard's refusal stands (1.2) and `ignore-error` takes back only its own errors. The `optional` call (Big-Reviews1 4.6) is not built | mr-moqui eef50202b |
+| R:A2 | **Fixed.** The framework's and the apps' refusals are 4xx, an entity ECA's included; `unmarked-refusal` is a lint error in every component | mr-moqui 06ad27032, 2f2874785, 8e472b1be, 91e895cac; mr-boss 0b98998d; mr-mantle 5f0d294a |
+| R:A4 | **Fixed.** Rspamd, SSO, printers and the load runner are guarded against link-local and metadata addresses, and MySQL under verify-full checks each address it connects to; the other hand-built clients are listed with why no guard applies | mr-moqui f09d16a05, 0bf3c9606, 7bf522701, 66452440a, 67e3cb225 |
+| R:B2-9 | **Low, fixed.** Forum, avatar, import and theme files are checked by their bytes (`PortalMedia.js`) | mr-mantle f3192449, 4253c8d0; mr-pass 413629e, 012c6ad |
+| G:C-7 | **Open.** LIKE escaping is Big-Reviews1 4.2, a find operator change; no injection | |
+| R:C2-7 | **Closed: deliberate.** The anonymous intake form | |
+| G scan | **Open.** P1's starting list | |
+
+**Added by the pass.** Found while checking or fixing, each fixed in the same batch:
+
+| Item | Severity | State | Where |
+| --- | --- | --- | --- |
+| 1.1, 1.16, 1.17: script in a qvt page from an error's text, from stored text, and from a response that begins with `define(` or looks like JSON | High | Fixed: the escapes write `{` as `&#123;`, saved print documents are `v-pre`, a qvt answer is run only as qjs and followed as JSON only when it is | mr-moqui f5ff6901a, 0240953ee, d20cac140, 4f82ff300, d21d0f6a4; mr-boss c92cdac2, 9ef88ae1 |
+| 1.2: a screen's actions erased a guard's refusal | Medium | Fixed by an error mark the path's own actions cannot clear | mr-moqui eef50202b; mr-marble 86868e83 |
+| 1.5: a permission turned off for agents still held by an administrator | Medium | Fixed | see R:B1-12 |
+| 2.6: internal notes on a record two organizations share | Medium | Fixed: the writer's organization on the note, NoteWriter filters (seed), notices, edits and copies | mr-mantle 1777b99c, d62b81b7, e6fb220b; mr-marble 53a862f7, fcbba67f |
+| Framework NEW-5: Marble's report screens exported any data document | Medium | Fixed | mr-moqui 769b3006b; mr-marble aa7979d4 |
+| Whose time a time entry records; two running timers; a task in another organization | Medium | Fixed | mr-mantle 02cb3b26, 19ca3b15, 84a72bd8, 255ec0db |
+| A person's payments: another party's bank as the receiving method, an outgoing payment created Delivered, a payee changed in the same call | Medium | Fixed: one rule for create#Payment and the services beneath it; `update#Payment` keeps parties and status | mr-mantle 27862b81, d7726c80, 72193b32, 67e84802, 812e6d95 |
+| `isPermittedOwn` answered true with authorization disabled | Medium | Fixed; BOSS's 14 app access copies are one `AppAccess.js`, which leaves out a group withheld for agents (`ec.user.withheldArtifactGroupIds`); PROJECT_CLIENT is never withheld | mr-moqui ff6be2e03, bba8277f4, 60fac3bed, ff728e791; mr-boss d1ccbc5d, 79cc11b6, 7e970f8d |
+| A git remote by file, ssh or path without GIT_REPOSITORY_ADMIN | Medium | Fixed in the git services and on every write; the fetch job skips an untrusted one | mr-moqui 561d0ba58, f55fa5353, 91e895cac, 340e1ce4f |
+
+**Left open by the pass,** for this review's units: `authorize_own` answers yes with authorization disabled (documented;
+its callers listed in moqui-core `user/authz.rs`); a MySQL name whose DNS answer changes between check and connect under
+`verify-full` (the mysql fork has no TLS server-name option); the scoped token for the call stack (after 0.1.0); `create#TransPayment` and the other legacy paths a
+system administrator keeps.
 
 ## Round 1's remainders
 

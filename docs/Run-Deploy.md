@@ -1996,7 +1996,9 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
 4. Start the server: `sudo systemctl start moqui`. The table check adds new tables and columns (`startup-add-missing`,
    which needs the database user's right to alter tables; without it, add each new column by hand before the upgrade:
    since the Runtime-Config release, `cluster_member.listener_summary`, `VARCHAR(255)`, `ClusterMember.listenerSummary`,
-   without which a member logs once that its listener summary is not written and goes on). New seed data is not
+   without which a member logs once that its listener summary is not written and goes on; since December 2026,
+   `git_repository.trusted_remote_url`, `TEXT` on Postgres and `VARCHAR(255)` on MySQL, `GitRepository.trustedRemoteUrl`,
+   without which no repository row is written). New seed data is not
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
@@ -2013,6 +2015,12 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    received may still be recorded Delivered. Such a payment moves on by the reviewed services: a draft
    (`create#PaymentDraft`) by `preview#PaymentState` and `change#PaymentState`, a bill's payment by a payment run or
    `preview#Settlement` and `apply#Settlement`, and a refund by `preview#PaymentRefund` and `refund#ReviewedPayment`.
+
+   A repository mirror whose `remoteUrl` is not https or http (`file://`, ssh, `git@host:path`, a path; BOSS Code mirrors
+   from `create#Mirror` and `saveMirror`, drive and wiki mirrors take them) has no `trustedRemoteUrl` on a database made
+   before December 2026, so `fetch#AllGitRepositories` skips it, logging an error once per repository and URL, until a
+   holder of `GIT_REPOSITORY_ADMIN` (after that seed load) saves its URL again: System › Resource › Git Repositories, the
+   mirror's settings in BOSS, or the drive's or space's settings ([Attack-Surface-Git](security/Attack-Surface-Git.md)).
 
    For the record registry update, rename `user_recent_record.record_entity` to `record_entity_name`,
    keeping its primary key position. The home screen protocol still calls the parameter `recordEntity`.
