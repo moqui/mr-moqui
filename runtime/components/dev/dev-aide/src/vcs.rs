@@ -970,16 +970,27 @@ pub(crate) fn pull_remote(
         .filter(|path| !path.is_empty())
         .map(|path| root.path.join(path))
         .collect();
-    let report = moqui_devkit::reload_paths(&context.factory, &changed);
+    let (report, affected) = reload_changed(&context, &changed);
     out.insert("reload".into(), json_value(&report));
-    // the HEMP links and tags whose target the pull removed or renamed (plans/Dev-HEMP.md §3.5, H32)
-    let broken = moqui_devkit::index::take_broken_links(&context.factory, &changed);
+    out.extend(affected);
+    Ok(out)
+}
+
+/// Reload the files `changed` that git brought at once, and name what they broke: the HEMP links and tags whose target is
+/// removed or renamed (plans/Dev-HEMP.md §3.5, H32), and the site's extensions whose targets are.
+pub(crate) fn reload_changed(
+    context: &Context,
+    changed: &[std::path::PathBuf],
+) -> (moqui_devkit::reload::ReloadReport, Parameters) {
+    let mut out = Parameters::new();
+    let report = moqui_devkit::reload_paths(&context.factory, changed);
+    let broken = moqui_devkit::index::take_broken_links(&context.factory, changed);
     out.insert(
         "hempLinksAffected".into(),
         Value::I64(i64::try_from(broken.len()).unwrap_or(i64::MAX)),
     );
     out.insert("brokenHempLinks".into(), json_value(&broken));
-    match crate::artifacts::customizations(&context) {
+    match crate::artifacts::customizations(context) {
         Ok((extensions, broken)) => {
             let affected: Vec<&serde_json::Value> = extensions
                 .iter()
@@ -991,9 +1002,9 @@ pub(crate) fn pull_remote(
             );
             out.insert("brokenExtensions".into(), json_value(&affected));
         }
-        Err(err) => tracing::error!("Dev AIDE: the extensions were not checked after a pull: {err}"),
+        Err(err) => tracing::error!("Dev AIDE: the extensions were not checked after git changed files: {err}"),
     }
-    Ok(out)
+    (report, out)
 }
 
 /// The current branch, which a push needs.
@@ -1147,7 +1158,7 @@ fn create_branch(
     let _authz = ec.disable_authz();
     let root = git_write_root(&context, parameters, "makes branches")?;
     let name = text(parameters, "branch");
-    valid_branch(&name)?;
+    valid_new_branch(&name)?;
     let switch = text(parameters, "switch") != "false";
     let start = text(parameters, "startPoint");
     let mut args: Vec<&str> = if switch {
@@ -1190,6 +1201,16 @@ fn set_current_task(
         (!task.is_empty()).then_some(task.as_str()),
     )?;
     Ok(Parameters::new())
+}
+
+/// [`valid_branch`] for one that is made: not called like a commit's short id, which git would take for the branch.
+pub(crate) fn valid_new_branch(name: &str) -> Result<(), LibError> {
+    if name.len() >= 7 && name.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return Err(LibError::new(format!(
+            "{name} reads as a commit's id: name the branch otherwise"
+        )));
+    }
+    valid_branch(name)
 }
 
 pub(crate) fn valid_branch(name: &str) -> Result<(), LibError> {
@@ -1507,8 +1528,17 @@ mod tests {
 
     #[test]
     fn branch_names() {
-        for good in ["feature/due-date", "PROJ-12-due", "publish/john.doe"] {
-            assert!(valid_branch(good).is_ok(), "{good}");
+        for good in [
+            "feature/due-date",
+            "PROJ-12-due",
+            "publish/john.doe",
+            "facade",
+            "agent/1234567",
+        ] {
+            assert!(valid_branch(good).is_ok() && valid_new_branch(good).is_ok(), "{good}");
+        }
+        for id in ["57e19e7af", "ABCDEF0"] {
+            assert!(valid_branch(id).is_ok() && valid_new_branch(id).is_err(), "{id}");
         }
         for bad in ["", "-x", "a..b", "a/", "x.lock", "a b", "a;rm"] {
             assert!(valid_branch(bad).is_err(), "{bad}");

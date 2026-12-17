@@ -71,6 +71,27 @@ impl<R: Read> Read for RecordBound<R> {
     }
 }
 
+const DELIMITER: u8 = b',';
+const COMMENT: u8 = b'#';
+const QUOTE: u8 = b'"';
+
+fn reader_with(delimiter: u8, comment: u8, quote: u8) -> csv::ReaderBuilder {
+    let mut builder = csv::ReaderBuilder::new();
+    builder
+        .delimiter(delimiter)
+        .comment(Some(comment))
+        .quote(quote)
+        .has_headers(false)
+        .flexible(true)
+        .trim(csv::Trim::All);
+    builder
+}
+
+/// A reader of `input` as a load with no options of its own reads it.
+pub(super) fn plain_reader<R: Read>(input: R) -> csv::Reader<R> {
+    reader_with(DELIMITER, COMMENT, QUOTE).from_reader(input)
+}
+
 pub(super) fn load_csv_reader(
     facade: &EntityFacade,
     location: &str,
@@ -87,15 +108,10 @@ pub(super) fn load_csv_reader(
             ))),
         }
     };
-    let quote = byte(options.csv_quote_char, b'"', "quote")?;
-    let mut reader = csv::ReaderBuilder::new()
-        .delimiter(byte(options.csv_delimiter, b',', "delimiter")?)
-        .comment(Some(byte(options.csv_comment_start, b'#', "comment start")?))
-        .quote(quote)
-        .has_headers(false)
-        .flexible(true)
-        .trim(csv::Trim::All)
-        .from_reader(RecordBound::new(reader, quote));
+    let quote = byte(options.csv_quote_char, QUOTE, "quote")?;
+    let delimiter = byte(options.csv_delimiter, DELIMITER, "delimiter")?;
+    let comment = byte(options.csv_comment_start, COMMENT, "comment start")?;
+    let mut reader = reader_with(delimiter, comment, quote).from_reader(RecordBound::new(reader, quote));
     let mut records = reader.records();
     // A given entity name or field names stand for the entity line and the header line, which the text then lacks.
     let mut file_type = None;
@@ -258,6 +274,6 @@ pub(super) fn load_csv_reader(
     Ok(total)
 }
 
-fn record_blank(record: &csv::StringRecord) -> bool {
+pub(super) fn record_blank(record: &csv::StringRecord) -> bool {
     record.iter().all(|field| field.is_empty())
 }

@@ -32,11 +32,13 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="create" noun="Worktree" type="rust" location="dev_aide::worktree::create_worktree" allow-remote="false" outside-effect="resource">
         <description>A worktree of rootId for an agent's session (conversationId), on branch (a new agent/[tag] by
             default, or a branch of the repository not checked out elsewhere): git worktree add under the runtime's
-            worktrees directory, kept as a root labelled "worktree of X".</description>
+            worktrees directory, kept as a root labelled "worktree of X". With newBranch the branch is never one that is
+            there: agent/[tag] gets a number when it is, and a named one is refused.</description>
         <in-parameters>
             <parameter name="rootId" required="true"/>
             <parameter name="conversationId"/>
             <parameter name="branch"/>
+            <parameter name="newBranch" type="Boolean" default="false"/>
             <parameter name="label"/>
         </in-parameters>
         <out-parameters>

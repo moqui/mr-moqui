@@ -18,7 +18,7 @@
 //! activities its commit delivers (plans/Dev-HEMP.md H21), checked as publish#Site checks them. Each runs the dev-aide's
 //! own VcsServices as the user, so the git layer's rules (argv, no prompt, the author, the audit) hold. Auto-approve lets a
 //! commit on the branch of the session's own worktree through unjudged, when git runs nothing with it ([`super::act_place`]).
-//! A commit that no person approved is not signed.
+//! A commit that no person approved is not signed. `worktree`, `merge_main` and `land` are in [`super::land`].
 
 use std::collections::BTreeMap;
 
@@ -43,14 +43,26 @@ impl Default for VcsTool {
             "vcs",
             "Git in the Workspace's roots: status, diff (a file's), log; commit named files with a summary (the user \
              approves); push the current branch (the user approves; for a site extender this is Publish, which commits \
-             the site's changes and may name the activities they deliver).",
+             the site's changes and may name the activities they deliver). For work that is not live: worktree makes one of a \
+             root for this conversation, merge_main merges the main tree's branch into it, and land merges all of the \
+             conversation's worktrees into their main trees (the user approves each time; nothing is pushed). The skill \
+             dev-worktree has the steps.",
             object(&[
-                Property::required("action", "string", "status, diff, log, commit or push"),
-                Property::required("root", "string", "The root's id (a repository: my-site, mr-mantle ...)"),
+                Property::required(
+                    "action",
+                    "string",
+                    "status, diff, log, commit, push, worktree, merge_main or land",
+                ),
+                Property::optional(
+                    "root",
+                    "string",
+                    "The root's id (a repository: my-site, mr-mantle ...), for all but land",
+                ),
+                Property::optional("branch", "string", "worktree: the new branch's name, agent/... when none is given"),
                 Property::optional("path", "string", "diff, log: a path in the root"),
                 Property::optional("files", "array", "commit: the paths to commit"),
-                Property::optional("summary", "string", "commit: the message's first line"),
-                Property::optional("body", "string", "commit: the message's body"),
+                Property::optional("summary", "string", "commit, land: the message's first line"),
+                Property::optional("body", "string", "commit, land: the message's body"),
                 Property::optional(
                     "activities",
                     "array",
@@ -74,6 +86,9 @@ impl AgentTool for VcsTool {
 
     fn title(&self, args: &Json) -> Option<String> {
         let action = arg(args, "action")?;
+        if action == "land" {
+            return Some("land the conversation's worktrees".to_string());
+        }
         let root = arg(args, "root")?;
         Some(match (action, arg(args, "path")) {
             ("commit", _) => {
@@ -81,13 +96,18 @@ impl AgentTool for VcsTool {
                 let summary = arg(args, "summary").unwrap_or_default();
                 format!("commit {files} in {root}: {summary}")
             }
+            ("worktree", _) => format!("make a worktree of {root}"),
+            ("merge_main", _) => format!("merge the main tree's branch into the worktree of {root}"),
             (_, Some(path)) => format!("{action} {}", title::path(&format!("{root}:{path}"))),
             _ => format!("{action} {root}"),
         })
     }
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
-        if matches!(arg(&args, "action"), Some("commit" | "push")) {
+        if matches!(
+            arg(&args, "action"),
+            Some("commit" | "push" | "worktree" | "merge_main" | "land")
+        ) {
             if let Some(refused) = approval::mode::refuse(ctx) {
                 return refused;
             }
@@ -115,12 +135,16 @@ impl AgentTool for VcsTool {
 
 /// Call a VcsServices service as the user, answering its out-parameters or its errors.
 fn service(name: &str, parameters: &[(&str, String)]) -> Result<Json, ToolError> {
+    call(&format!("{VCS}{name}"), parameters)
+}
+
+/// [`service`] of any service by its whole name.
+pub(super) fn call(name: &str, parameters: &[(&str, String)]) -> Result<Json, ToolError> {
     let parameters: BTreeMap<String, Value> = parameters
         .iter()
         .map(|(key, value)| ((*key).to_string(), Value::string(value)))
         .collect();
-    let out = moqui_core::service::sync(&format!("{VCS}{name}"), &parameters)
-        .map_err(|err| ToolError::new("git", err.to_string()))?;
+    let out = moqui_core::service::sync(name, &parameters).map_err(|err| ToolError::new("git", err.to_string()))?;
     let errors =
         moqui_core::context::ExecutionContext::with_current(|ec| ec.message().errors().to_vec()).unwrap_or_default();
     if !errors.is_empty() {
@@ -134,6 +158,12 @@ fn service(name: &str, parameters: &[(&str, String)]) -> Result<Json, ToolError>
 }
 
 fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
+    match arg(args, "action") {
+        Some("worktree") => return super::land::worktree(ctx, args),
+        Some("merge_main") => return super::land::merge_main(ctx, args),
+        Some("land") => return super::land::land(ctx, args),
+        _ => {}
+    }
     let context = session_context(ctx, Tier::View)?;
     // in a session with a worktree of the root, its worktree (21.8)
     let root = session_root(&context, arg(args, "root").unwrap_or(""))?;
@@ -225,7 +255,7 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
         }
         other => Err(ToolError::new(
             "bad_action",
-            format!("{other}: the action is status, diff, log, commit or push."),
+            format!("{other}: the action is status, diff, log, commit, push, worktree, merge_main or land."),
         )),
     }
 }
@@ -297,7 +327,10 @@ fn ask(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> ToolOutcome {
     }
 }
 
-fn approved(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOutcome {
+pub(super) fn approved(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOutcome {
+    if args["action"] == "land" {
+        return super::land::landed(ctx, approval_id, args);
+    }
     if let Err(why) = approval::begin(ctx, approval_id, args) {
         return ToolOutcome::text(why);
     }
@@ -338,6 +371,8 @@ fn approved(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOu
             )
         }
         "push" => service("push#Remote", &[("rootId", root.clone())]),
+        "worktree" => super::land::make_worktree(ctx, args),
+        "merge_main" => super::land::make_merge_main(ctx, approval_id, args),
         other => Err(ToolError::new("bad_action", format!("{other} is not run"))),
     };
     match outcome {

@@ -27,7 +27,8 @@ const ADDRESS_MAX: usize = 200;
 
 /// What the card of an approval says under its summary. Of a screen's tool, what decides comes first: the document it asks
 /// for and who sees it, whether the page it works on is another than the one shown (`path` with `parameters`), each value
-/// with where it comes from, then the page, and what the tool says it would change, each line marked as its words.
+/// with where it comes from, then the page, and what the tool says it would change, each line marked as its words. A landing
+/// has lines of its own ([`super::landing`]).
 pub fn card_lines(
     card: Option<&Value>,
     changes: &[Change],
@@ -38,6 +39,9 @@ pub fn card_lines(
     let Some(card) = card else {
         return values.collect();
     };
+    if card["landing"].is_object() {
+        return super::landing::lines(&card["landing"]);
+    }
     let mut lines = document_lines(&card["document"], agent);
     let tool = &card["screenTool"];
     let page = &tool["page"];

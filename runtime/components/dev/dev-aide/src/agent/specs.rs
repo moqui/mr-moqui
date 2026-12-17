@@ -76,7 +76,7 @@ const MAX_SHOWN: usize = 20;
 const OUT: &str = "runtime/tmp/run-specs";
 /// How long a run that ended is kept.
 const KEPT: Duration = Duration::from_secs(30 * 24 * 3600);
-const SPEC_RUN: &str = "moqui.dev.DevAideSpecRun";
+pub(super) const SPEC_RUN: &str = "moqui.dev.DevAideSpecRun";
 /// How long a child that was told to stop may take: it stops its database and its browser.
 #[cfg(unix)]
 const STOP_WAIT: Duration = Duration::from_secs(10);

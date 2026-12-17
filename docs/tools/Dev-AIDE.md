@@ -767,18 +767,11 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
     each with why. Nothing comes back of a command that was stopped, nor more than 200 files or 4 MB at once.
   - It needs the extend tier on a dev instance, and is off where the container is, which its answer says.
 - `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
-  activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are) and **`hosting`**: a
+  activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are; `worktree`, `merge_main` and
+  `land` for [work in a worktree](#work-in-a-worktree)) and **`hosting`**: a
   connected group server's merge requests, review threads, checks, a job's log and failed tests, and an issue, as
   untrusted data; it opens a merge request, comments and replies only by your approval, never approves, merges,
   re-runs, resolves or signs, and is refused the diff of a merge request whose authors have not signed.
-
-**Sessions** (a Workspace tab) makes a git **worktree** of a root for an Assist conversation, on a branch of its own
-under `runtime/worktrees`, so two sessions do not share uncommitted changes; that conversation's file and git tools work
-in it, and `run_specs` and `container` run on it. A worktree is not loaded: its files are checked and committed there, not run live, which its banner says. When
-the conversation is archived (Assist's History › Archive) or deleted, a clean worktree is removed (its branch stays) and
-one with changes is kept, with a notice; a conversation whose run is still at work keeps its worktree until a sweep job
-ends it. One whose directory is gone stops the conversation's dev tools, which never work in the main tree in its place:
-go on in a new conversation.
 
 **Plan** (a mode of Dev Assist, [Assist, Modes](../ai/Assist.md#modes)): it looks, tries services in the sim and runs
 specs, changes nothing, and ends with a plan you approve or send back with what to change. Approved, it does the steps,
@@ -800,7 +793,7 @@ changes you asked for through, asks you about the others and denies what looks h
 docs too, and so is every line typed in a terminal, each by itself. **In a conversation's worktree** its edits, deletions and
 commits on the branch made with the worktree run without asking and without the classifier, since nothing there is live; a commit that
 runs a git hook is judged, as is a command in a terminal, with the files nobody judged named, and Manual still asks for each. A commit
-that you did not approve yourself is not signed. So make a worktree first (Sessions) for work you want done alone. Opening or ending a shell, a push, what goes to the group
+that you did not approve yourself is not signed. So have it work in a worktree for what you want done alone ([Work in a worktree](#work-in-a-worktree)); what lands from one asks. Opening or ending a shell, a push, what goes to the group
 server, deletions, and files that decide security (conf, `.env`, permissions, agent definitions, `AUTHORS.md`, CI) always ask.
 Any model may be the judge; the dialog, the mode's menu and System › LLM › Models say which one it is and how it did in our test.
 A step it let through has an "auto" mark with the reason; one it denied has **Allow once**. Say what you want done and what
@@ -818,6 +811,64 @@ agent's fence or in a sim: `try_service` refuses them, and the writes refuse the
 Agents outside the app edit files on disk, the watcher makes that live, and they read the index and the checks through
 `moqui check`, `moqui refs`, `moqui lsp` and the MCP tools `artifact`, `source` and `check` ([MCP](../ai/MCP.md)); the
 coding-agent skill (`runtime/components/base/framework/skill/moqui-coding-agent.md`) says how.
+
+### Work in a worktree
+
+**Sessions** (a Workspace tab) makes a git **worktree** of a root for an Assist conversation, on a branch of its own
+under `runtime/worktrees`, so two sessions do not share uncommitted changes; that conversation's file and git tools work
+in it, and `run_specs` and `container` run on it. A worktree is not loaded: its files are checked and committed there, not run live, which its banner says. When
+the conversation is archived (Assist's History › Archive) or deleted, a clean worktree is removed (its branch stays) and
+one with changes is kept, with a notice; a conversation whose run is still at work keeps its worktree until a sweep job
+ends it. One whose directory is gone stops the conversation's dev tools, which never work in the main tree in its place:
+go on in a new conversation.
+
+Dev Assist makes one itself with `vcs` action `worktree`, always on a new branch (`agent/<conversation>`, with a number when that is
+there): free in Auto-approve, where it offers one for work of any size, asked for in Manual, refused in Plan. A conversation may have
+one of each of several roots. `merge_main` merges the main tree's branch into the worktree, where a conflict stays until the agent
+has solved and committed it.
+
+**Landing** (`land`, full tier) merges the branches of all the conversation's worktrees into the branch their main trees are on,
+each with a merge commit, and never pushes. You are asked each time, in Auto-approve too, and Plan refuses it. Every repository is
+looked at first, with no file touched, and where one cannot land none does:
+
+- work in a worktree that is in no commit, files that git was told not to look at (`assume-unchanged`) among it;
+- a conflict (worked out with `git merge-tree`, git 2.38 or later), which the agent solves in the worktree with `merge_main`;
+- a file that the landing changes and that is not as it was committed in the main tree, one that git ignores among them, also in a
+  folder whose place a file takes; a merge or rebase that is not finished, or no branch. What else is changed or staged there stays
+  as it is, and the card names it;
+- more than 1,000 files that decide security or run here: a card names each.
+
+The card shows, what decides first:
+
+- the branch, where it lands, and the commits; how many files are not shown whole, with the `git diff` that shows all;
+- the specs that ran on **exactly the files that land**, how many and those that failed first. A run before a later edit, or of
+  specs whose tree holds nothing of what lands, is counted apart and not shown, and one whose tree had only a part says what it
+  ran without. None is shown when the main tree has commits that the worktree has not. A line says when Rust code changed, which the
+  specs ran without;
+- what goes live: an entity file changes the database, which taking the landing back does not undo; services, rules, screens and
+  scripts run from then on; Rust code once moqui is built again;
+- the hooks and filters that git runs on this machine as the files come in, one the landing brings among them, and the hooks for a merge
+  commit (`pre-merge-commit`, `prepare-commit-msg`, `commit-msg`) that the repository has and that are **not run**;
+- every file with its change, each opened by itself: first those that decide security or what runs, then those this machine
+  runs once landed, then the others. Those that decide are the files of [the list that always asks](../ai/Assist.md#auto-approve),
+  but a file of data goes by the rows it would load before and after, read as the loader reads them: one is marked when those that
+  decide who may do what are others, load for another type or cannot be read, and when it calls other services as it loads, wherever the file is. The words of documents and of a
+  test's code do not count. Every file with a mark is
+  named and shows a part of its change, the short ones whole: one file at most 800 lines, the card 400,000 characters, and
+  what is cut stands beside its name. The text of a file named as a secret's is not shown, and a character that shows nothing, or hides
+  others, is shown by its number.
+
+In the terminal client the same stands as lines in the approval's box, whose Approve works once they were scrolled through. The card
+in a chat room names the files with no line of them, as everyone in the room sees it: the person who asked opens the conversation in
+Assist and approves it there. It is never approved over a mesh.
+
+The commits and the tree you were shown are held: a commit made meanwhile on either side ends that approval, and the agent asks again.
+The merge commit is made of that tree beside the working tree, and signed as git is set up, as you approved it. Only then git brings
+the main tree forward to it: a signature that fails, an edit of yours in its way or a commit made or taken back meanwhile changes
+nothing. Where a folder cannot be written, git stops there: no commit has landed, the files it had written by then are changed,
+and the answer names them. Then the files are reloaded and the artifact index is brought up to date as after a pull. The worktree stays, as the conversation goes on.
+With two repositories each merge is checked before the first is made; should the second fail all the same (its signature, an edit made meanwhile), the
+first stays and the answer says what is left. Each landing is in the audit (`DAA_GIT`, `land`).
 
 ### The container for agents
 

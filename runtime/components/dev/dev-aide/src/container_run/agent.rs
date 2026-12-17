@@ -89,7 +89,7 @@ impl Limits {
         Duration::from_secs(self.timeout_minutes.saturating_mul(60))
     }
 
-    fn disk_bytes(&self) -> u64 {
+    pub(crate) fn disk_bytes(&self) -> u64 {
         self.disk_mb.saturating_mul(1024 * 1024)
     }
 }

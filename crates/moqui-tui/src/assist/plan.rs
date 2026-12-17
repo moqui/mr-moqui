@@ -48,7 +48,7 @@ pub fn auto_intro(agent: &str, judge: Option<&str>) -> String {
     format!(
         "Turn on Auto-approve? A model then checks each change {agent} wants to make, in your place. What you asked for \
          and can be undone is done at once, and edits and commits in the conversation's own worktree unchecked, as nothing \
-         there is live. Shells, pushes, deletions, configuration and permissions, and whatever is \
+         there is live. Landing that work in the main tree, shells, pushes, deletions, configuration and permissions, and whatever is \
          unclear still ask you. What looks harmful is denied; /allow lets that one call through once. It goes by what \
          you write yourself, so say what you want done and what not. {judge}It is a convenience and not a guard: it can let \
          through more than you meant, so commit first and look at what it changed. It turns itself off after several \

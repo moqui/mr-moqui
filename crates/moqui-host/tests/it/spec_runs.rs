@@ -35,7 +35,7 @@ use sha2::Digest;
 use crate::auto_mode::{approvals, JUDGE};
 use crate::plan_mode::{calls, running_in, WAIT};
 
-fn git(dir: &Path, args: &[&str]) {
+pub(crate) fn git(dir: &Path, args: &[&str]) {
     let done = std::process::Command::new("git")
         .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
         .args(["-c", "commit.gpgsign=false"])
@@ -63,14 +63,14 @@ fn kept(factory: &Arc<ExecutionContextFactory>, conversation: &str) -> Vec<[Stri
 }
 
 /// A session of `user` with a worktree of my-site, whose repository is made here.
-struct Session {
-    user: &'static str,
-    conversation: String,
-    worktree: PathBuf,
+pub(crate) struct Session {
+    pub(crate) user: &'static str,
+    pub(crate) conversation: String,
+    pub(crate) worktree: PathBuf,
 }
 
 impl Session {
-    fn of(factory: &Arc<ExecutionContextFactory>, site: &Path, user: &'static str, username: &str) -> Self {
+    pub(crate) fn of(factory: &Arc<ExecutionContextFactory>, site: &Path, user: &'static str, username: &str) -> Self {
         git(site, &["init", "-q"]);
         std::fs::create_dir_all(site.join("test")).unwrap();
         std::fs::write(site.join("test/Site.spec.js"), "spec({})\n").unwrap();
@@ -106,7 +106,7 @@ impl Session {
     }
 
     /// A run of it whose model replies so: its run, its state and the tool results.
-    fn go(
+    pub(crate) fn go(
         &self,
         factory: &Arc<ExecutionContextFactory>,
         mode: Mode,
@@ -116,11 +116,11 @@ impl Session {
     }
 
     /// Approve what `run_id` waits for, as its user: what the model was sent then.
-    fn approve(&self, factory: &Arc<ExecutionContextFactory>, run_id: &str) -> String {
+    pub(crate) fn approve(&self, factory: &Arc<ExecutionContextFactory>, run_id: &str) -> String {
         self.decide(factory, run_id, "approve")
     }
 
-    fn decide(&self, factory: &Arc<ExecutionContextFactory>, run_id: &str, kind: &str) -> String {
+    pub(crate) fn decide(&self, factory: &Arc<ExecutionContextFactory>, run_id: &str, kind: &str) -> String {
         let approval = ScriptedApproval {
             kind: kind.to_string(),
             ..ScriptedApproval::default()
@@ -132,7 +132,7 @@ impl Session {
     }
 }
 
-fn specs() -> Reply {
+pub(crate) fn specs() -> Reply {
     calls(&[(
         "run_specs".to_string(),
         json!({"component": "my-site", "specs": ["Site"]}),

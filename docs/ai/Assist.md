@@ -351,16 +351,19 @@ later, and in a conversation's own worktree or a container nothing is:
 | What runs in [a container](../tools/Dev-AIDE.md#the-container-for-agents) (`run_specs`, `container` with no `keep`) | it asks for nothing | runs | runs | runs |
 | `run_specs` of a worktree with changes on this machine, where no container runs | `WorktreeHost` | asks | the classifier | refused |
 | A change, a new file or a deletion in the conversation's worktree, or one that `container` brings back there, a file of the list below too | `Worktree` | asks | runs, no classifier | refused |
-| A commit on the worktree's own branch | `Worktree` | asks | runs, no classifier | refused |
+| A commit on the worktree's own branch, and the main tree's branch merged into it (`vcs` `merge_main`) | `Worktree` | asks | runs, no classifier | refused |
+| Making a worktree on a new branch (`vcs` `worktree`) | `Worktree` | asks | runs, no classifier | refused |
+| [Landing](../tools/Dev-AIDE.md#work-in-a-worktree) the worktrees' branches in their main trees (`vcs` `land`) | `Live` | asks | **asks** | refused |
 | The same in the main tree | `Live` | asks | the classifier, or asks by the list below | refused, but for plan files |
 
 Dev AIDE (`dev-aide/src/agent/act_place.rs`) takes for the worktree only what it sees to stay in it: the conversation's own
 worktree under `runtime/worktrees`, never another's; a file that its own folders lead to, with no link on the way and nothing of
 `.git`; every file of a change set. A commit stays when `HEAD` is the branch that was made with the worktree (not one that was there before) and no other tree has it,
 and git runs nothing with it: with a hook (`core.hooksPath` may be a folder of the tree), a monitor of files or a filter (but Git
-LFS's) the worktree's code may run on this machine, so it goes to the classifier with their names. Anything else is live.
+LFS's) the worktree's code may run on this machine, so it goes to the classifier with their names. Making a worktree and merging
+into one are held to the same, each by what git runs with it. Anything else is live.
 **A commit that no person approved is not signed**, whatever git's config says: a signature is its owner's word for it. One
-you approve on its card is signed as git is set up.
+you approve on its card is signed as git is set up, and so is the merge commit of a landing, which only a person approves.
 
 What runs the worktree's code on this machine all the same is judged with what nobody judged before: a line in a terminal, a
 commit with a hook and `run_specs` with no container tell the classifier each file the worktree changes, those that decide
@@ -782,7 +785,7 @@ messages before that sequence, for an earlier page).
 - `pending` are the cards that wait for the user: approvals Pending, questions open, hand-offs watching (or refused
   once and watching again), and the messages queued for the active run that it has not folded in yet ("Queued" rows).
 - **The approval card** (also the payload of `approval.requested`): `{approvalId, runId, toolCallId, classification
-  (read|write|destructive|external), targetKind (screen|service|tool|file|plan|screen-tool), targetName, summary, changes: [{field, label,
+  (read|write|destructive|external), targetKind (screen|service|tool|file|plan|screen-tool|landing), targetName, summary, changes: [{field, label,
   current, proposed, origin?}], record, recordRefs, status (pending|approved|executing|executed|failed|rejected|expired|conflict|
   handed-off), decisionChannel, feedback, expiresAt, canEdit (Edit in screen is offered), preview, result, tool,
   canPreview}`. A plan's has `plan`: `{title, summary, steps: ["…"], text, file, artifactId, next}`, `text` in Markdown,
@@ -791,7 +794,12 @@ messages before that sequence, for an earlier page).
   parameters}, screen, preview}`, `preview` what it says it would change or null; `arguments`, what the call gives, which may be edited; the
   `origin` of a change the call does not give (`default`, `page`, `replaceable` when the screen may set another than the
   page's, `screen`, `defaultOrScreen`, `maybeScreen`, and `pageOnly` for a parameter of the page alone); and for one of a document `document`:
-  `{title, field, id, readers, outside: ["…"], unknown, once}`, `once` when approving it is for this call alone.
+  `{title, field, id, readers, outside: ["…"], unknown, once}`, `once` when approving it is for this call alone. A landing's has
+  `landing`: `{repositories: [{label, into, head, branch, branchHead, message, signed, commitCount, olderCommits, commits: [{id, subject, author}],
+  gitRuns: ["…"], notRun: ["…"], notWhole, diffCommand, others: ["…"], otherCount, fileCount}], files: [{repository, path, change, lines, mark (decides|runs|null), why,
+  diff, cut}], moreFiles, live: ["…"], specs: {counts, runs: [{line, passed, ran}], notes: ["…"]}}`, the files that decide first; its
+  `changes` say the same in rows with no line of a file, `origin` `failed` on that of the specs that failed, for a card that draws
+  no landing, as a chat room's, which does not approve it (`inAssist`).
 - **The question card**: `{questionId, runId, toolCallId, text, options: [{label, recommended}], multi, fields: [{name,
   label, type, required?, options?, search?}], freeText, kind (ask|budget), status, createdDate, expiresAt}`. A budget
   question ("This run reached its limit of 100 turns. Continue?") has the options `continue` and `stop`; Continue adds
@@ -2327,7 +2335,7 @@ and sign-in checks are that request's) and approves with the new `sessionId`; th
 user's host shell of the profile asked and drives it for the rest of the run with no second approval
 (`approval::executed_args_in_run`), and an open approved where no page could open it does nothing; over MCP each write call is a run of its own, so each asks; a screen is untrusted data;
 [Terminal](../ui/Terminal.md#driving-a-session)). A conversation with a worktree of a root (the Workspace's
-Sessions tab) has its file and git tools rooted in the worktree in place of that root.
+Sessions tab, or `vcs` `worktree`) has its file and git tools rooted in the worktree in place of that root.
 
 - **A change set** is an approval of target kind `file`: its arguments are the files with their base hashes and changes
   (XML operations, exact replacements, a whole text, or `delete: true`), which the hash binds. One that deletes a file
@@ -2338,6 +2346,9 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
   shows (`rows` as artifacts, `files` with counts and side, `values` a business user may word, `preview`). The card's
   body is `m-assist-change-set`, registered as `moqui.assist.approvalRenderers.file` (a component name by target kind;
   it may emit `arguments`, which Approve sends as edited arguments). Approve reads **Accept all**; Edit reads **Review**.
+- **A landing** is an approval of target kind `landing` ([Dev-AIDE](../tools/Dev-AIDE.md#work-in-a-worktree)): its arguments are the
+  commits on both sides, the tree that each merge gives, the messages and what git runs, which the hash binds and nobody edits. It
+  always asks a person. Its body in the drawer is `m-assist-landing`, and in the terminal client `moqui-tui/src/assist/landing.rs`.
 - **Preview** frames the page with the proposal standing at its files' locations: `?moquiPreview=approval:<id>` (or a
   `screen-xml` canvas's `canvas:<artifactId>`), which a page's later requests send as `X-Moqui-Preview`
   (`moqui.previewToken`). The screen overlay (`moqui_core::screen::overlay`, F14) holds the texts for that render, the
@@ -2525,7 +2536,8 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   (`send#AssistCard`), changed in place by `update#AssistCard` (pushed as `update`, `fields.assist`); when the run ends
   each approval card shows how its approval ended. The answer is a message of kind `reply` naming the run, so a client
   offers "View run" to the requester. Steps stay out of the room.
-- **Who decides** (answered question 12). Any human user who may post in the room decides an approval card, through
+- **Who decides** (answered question 12). A landing's card is only rejected in the room: the person who asked approves it in
+  Assist, which the card opens. Any human user who may post in the room decides any other approval card, through
   the card's button: `POST /chatAssistCard` (webroot.xml) → `org.moqui.agent.AgentServices.decide#ChatCard`, taken only
   from a browser session by its cookie with the session token (`approval::Decider::from_request` with channel `chat`, so a
   header login, an agent's context and internal code are refused); an agent member, the chat or run-as user of any agent,

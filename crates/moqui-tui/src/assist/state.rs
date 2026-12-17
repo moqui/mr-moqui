@@ -141,7 +141,7 @@ pub struct Approval {
     pub plan: Option<PlanCard>,
     /// Why Auto-approve asks for it, or empty.
     pub auto: String,
-    /// A screen's tool: its card, for [`super::tool::card_lines`].
+    /// The card of a screen's tool or of a landing, for [`super::tool::card_lines`].
     pub tool: Option<Value>,
 }
 
@@ -383,7 +383,7 @@ fn approval_of(card: &Value, run_id: &str) -> Approval {
         can_edit: card.get("canEdit").and_then(Value::as_bool).unwrap_or(false),
         plan: PlanCard::of(card),
         auto: card.get("auto").map(|auto| text(auto, "reason")).unwrap_or_default(),
-        tool: (text(card, "targetKind") == "screen-tool").then(|| card.clone()),
+        tool: matches!(text(card, "targetKind").as_str(), "screen-tool" | "landing").then(|| card.clone()),
     }
 }
 

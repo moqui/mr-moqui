@@ -54,7 +54,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 use serde_json::{json, Value as Json};
 
-use crate::approval::{self, ApprovalView, Channel, Decider, Decision};
+use crate::approval::{self, ApprovalView, Channel, Decider, Decision, TargetKind};
 use crate::prompt::Surface;
 use crate::run::observe::RunEvents;
 use crate::run::{self, quietly, RunRow, RunState};
@@ -1120,11 +1120,14 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
         .unwrap_or_default()
         .to_string();
     let requester = display_name(facade, &run.user_id);
+    let landing = card["targetKind"] == TargetKind::Landing.as_str();
     let assist = json!({"kind": "approval", "runId": run.run_id, "conversationId": run.conversation_id,
         "itemId": approval_id, "requesterUserId": run.user_id, "requesterName": requester,
         "title": "Approval needed", "summary": summary, "rows": card.get("changes").cloned().unwrap_or(json!([])),
         "classification": card.get("classification"), "risk": card.get("risk"),
-        "expiresAt": card.get("expiresAt"), "state": "pending", "moderatorsDecide": room.turn});
+        "expiresAt": card.get("expiresAt"), "state": "pending", "moderatorsDecide": room.turn,
+        // its card here is short of what is approved: the requester opens it in Assist
+        "inAssist": landing});
     let text = format!("Approval needed for {requester}: {summary}");
     chat_call(
         "send#AssistCard",
@@ -1134,7 +1137,9 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
     .map(|_| ())?;
     // a run an unlocked mesh admin session started: the address is asked `confirm <n>: <summary>` too, a second way to
     // decide (plans/archive/Chat-Mesh.md §4.5); silence leaves the card for the web
-    moqui_core::service::mesh_admin::approval_requested(facade, &room.room_id, &run.run_id, approval_id, &summary);
+    if !landing {
+        moqui_core::service::mesh_admin::approval_requested(facade, &room.room_id, &run.run_id, approval_id, &summary);
+    }
     Ok(())
 }
 
