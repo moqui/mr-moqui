@@ -951,6 +951,7 @@ fn in_date_range(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// `is-secret`; plans/archive/Security-Review-Medium.md SEC-SCR-03).
 fn get_property(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = call.text_or_empty(0);
+    super::not_proposed("System.getProperty")?;
     if crate::context::identity::script_refused_property(&name) {
         return Ok(None::<String>.into());
     }
@@ -975,6 +976,7 @@ fn is_property_set(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// when the value is the `CHANGEME` placeholder or ends with it, which is unset as `isConfValueSet` reads it
 /// (SEC-PSA-81: a PASS client left with the conf's placeholder is no client). The value is not returned.
 fn property_matches(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    super::not_proposed("System.propertyMatches")?;
     // a conf attribute by its selector (a PASS client's secret), else a property
     let value = crate::context::conf_env::setting_or_property(&call.text_or_empty(0));
     let given = call.opt_text(1).unwrap_or_default();
@@ -1033,6 +1035,7 @@ const KEYED_SECRETS: &[&str] = &["xmpp-server/upload@secret"];
 /// `System.secretCodeHash(selector, text)`: `ec.user.singleUseCodeHash` of the secret conf attribute's value followed by
 /// `text`, for a selector of [`KEYED_SECRETS`] only; null when it is not set. The secret is not returned.
 fn secret_code_hash(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    super::not_proposed("System.secretCodeHash")?;
     let name = call.text_or_empty(0);
     if !KEYED_SECRETS.contains(&name.as_str()) {
         return Err(lib(moqui_lib::error::Error::new(format!(

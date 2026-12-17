@@ -111,7 +111,10 @@ pub(crate) fn placeholder(template: &str) -> String {
 
 /// A run of a preview's proposed text, while it lives; nothing when no proposed screen's code runs.
 #[must_use = "dropping the guard ends the region"]
-pub(crate) struct PreviewCode(Option<u32>);
+pub(crate) struct PreviewCode {
+    before: Option<u32>,
+    _held: Option<moqui_lib::proposal::Held>,
+}
 
 /// Open a region when a proposed screen's code runs now ([`crate::screen::proposed_running`]).
 ///
@@ -121,14 +124,14 @@ pub(crate) struct PreviewCode(Option<u32>);
 /// the text before this ([`skipped`]), so this refuses only what would run anyway.
 pub(crate) fn enter() -> Result<PreviewCode, crate::context::Error> {
     if !crate::screen::proposed_running() {
-        return Ok(PreviewCode(None));
+        return Ok(PreviewCode::of(None));
     }
     if SHARED.with(Cell::get) {
         return Err(crate::context::Error::new(
             "a preview of proposed screen text inside a script runs none of its code",
         ));
     }
-    Ok(PreviewCode(Some(DEPTH.with(|depth| depth.replace(depth.get() + 1)))))
+    Ok(PreviewCode::of(Some(DEPTH.with(|depth| depth.replace(depth.get() + 1)))))
 }
 
 /// Open a region for an entry that evaluates text, an expression, a template's `${}`, a condition, a map or an actions
@@ -143,30 +146,38 @@ pub(crate) fn enter() -> Result<PreviewCode, crate::context::Error> {
 /// As [`enter`].
 pub(crate) fn enter_entry() -> Result<PreviewCode, crate::context::Error> {
     if HELD.with(Cell::get) && !crate::screen::proposed_running() {
-        return Ok(PreviewCode(Some(DEPTH.with(|depth| depth.replace(depth.get() + 1)))));
+        return Ok(PreviewCode::of(Some(DEPTH.with(|depth| depth.replace(depth.get() + 1)))));
     }
     enter()
 }
 
 /// Lift the regions open on this thread while the guard lives: trusted code the text called (a service's own code, an
-/// ECA rule's actions) has the whole host.
+/// ECA rule's actions) has the whole host, but for what a service may not read for proposed code
+/// ([`crate::context::proposed`]).
 pub(crate) fn lift() -> PreviewCode {
     let before = DEPTH.with(|depth| depth.replace(0));
-    PreviewCode((before > 0).then_some(before))
+    PreviewCode {
+        before: (before > 0).then_some(before),
+        _held: (before > 0).then(|| crate::context::proposed::hold(true, Vec::new())),
+    }
 }
 
 impl Drop for PreviewCode {
     fn drop(&mut self) {
-        if let Some(before) = self.0 {
+        if let Some(before) = self.before {
             DEPTH.with(|depth| depth.set(before));
         }
     }
 }
 
 impl PreviewCode {
+    fn of(before: Option<u32>) -> Self {
+        Self { before, _held: None }
+    }
+
     /// Whether this guard opened a region.
     pub(crate) fn opened(&self) -> bool {
-        self.0.is_some() && DEPTH.with(Cell::get) > 0
+        self.before.is_some() && DEPTH.with(Cell::get) > 0
     }
 }
 

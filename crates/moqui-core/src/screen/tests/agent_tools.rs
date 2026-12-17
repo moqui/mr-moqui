@@ -784,6 +784,9 @@ fn includes_take_from_each_other_and_are_read_again_once_fixed() {
     let mut overlaid = overlay::Overlay::new();
     let text = std::fs::read_to_string(fixture.dir.join("screen/Root/B.xml")).unwrap();
     overlaid.insert("component://agenttools/screen/Root/B.xml", None, &text);
+    // as a preview has: what proposed text may read is asked of it
+    let context = factory.new_context();
+    let _entered = context.enter();
     overlay::with(overlaid, || {
         let def = def();
         assert!(def.proposed, "what it includes is proposed text");

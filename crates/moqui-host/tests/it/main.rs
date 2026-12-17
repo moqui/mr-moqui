@@ -129,6 +129,7 @@ mod pg_external;
 mod auto_mode;
 #[cfg(feature = "devtools")]
 mod plan_mode;
+mod proposed_code;
 mod presenter_worker;
 mod query_rest;
 mod qvt_report;

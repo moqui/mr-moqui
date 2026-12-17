@@ -90,6 +90,10 @@ pub fn with<R>(overlay: Overlay, body: impl FnOnce() -> R) -> R {
             ACTIVE.with(|active| *active.borrow_mut() = previous);
         }
     }
+    let _held = (!overlay.is_empty()).then(|| {
+        let own = overlay.texts.keys().filter(|location| std::path::Path::new(location).is_absolute());
+        crate::context::proposed::hold(false, own.map(std::path::PathBuf::from).collect())
+    });
     let previous = ACTIVE.with(|active| active.borrow_mut().replace(overlay));
     let _restore = Restore(previous);
     body()

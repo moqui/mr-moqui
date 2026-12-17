@@ -1068,5 +1068,7 @@ fn read_data(path: &Path, location: &str) -> Result<Box<dyn std::io::Read + Send
 
 /// A zip file, which is read by seeking: from disk only, as the binary has none built in.
 fn open_data(path: &Path, location: &str) -> Result<std::fs::File, Error> {
-    std::fs::File::open(path).map_err(|err| Error::new(format!("could not read {location}")).with_source(err))
+    moqui_lib::proposal::check(path)
+        .and_then(|()| std::fs::File::open(path))
+        .map_err(|err| Error::new(format!("could not read {location}")).with_source(err))
 }

@@ -352,6 +352,15 @@ fn open_read(
     for name in blind_index_columns(entity) {
         values.remove(name);
     }
+    // proposed code that is tried in a sim, whose reads no cache keeps, has no secret of the database's
+    if moqui_lib::proposal::services_held() && facade.sim_active() {
+        for field in fields {
+            if take_string(entity, field.name, &values)?.is_some() {
+                values.insert(Arc::from(field.name), Value::string(DECRYPT_FAILED));
+            }
+        }
+        return Ok((values, sealed));
+    }
     let crypt = facade.crypt();
     // loaded only for a v2 value, so a read of Java's formats alone never needs the keyring
     let mut keys: Option<Result<Option<Arc<FieldKeys>>, Error>> = None;

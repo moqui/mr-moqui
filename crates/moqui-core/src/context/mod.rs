@@ -30,6 +30,7 @@ pub(crate) mod identity;
 pub mod layout;
 mod locate;
 mod message;
+pub(crate) mod proposed;
 mod resource;
 pub mod resources;
 mod save_location;

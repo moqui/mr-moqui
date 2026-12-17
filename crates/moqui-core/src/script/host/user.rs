@@ -823,6 +823,7 @@ fn server_grant_keys(purpose: &str) -> Result<Vec<String>, Error> {
 /// `webapp-list/webapp[webroot]/session-config@cookie-key`), so a script can sign a value it hands a client (a page's
 /// nonce) with no key of its own. An error with no purpose or no key.
 fn server_grant(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    super::not_proposed("ec.user.serverGrant")?;
     let keys = server_grant_keys(&call.text_or_empty(0)).map_err(|err| user_error(&err))?;
     let ttl_seconds = call.number(2).filter(|seconds| seconds.is_finite()).unwrap_or(3600.0);
     #[allow(clippy::cast_possible_truncation)]
@@ -836,6 +837,7 @@ fn server_grant(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// subject that has not expired, under a key version that still verifies, compared in constant time; false for a null
 /// token, no purpose or no key.
 fn check_server_grant(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    super::not_proposed("ec.user.checkServerGrant")?;
     let (Ok(keys), Some(token)) = (server_grant_keys(&call.text_or_empty(0)), call.opt_text(2)) else {
         return Ok(false.into());
     };

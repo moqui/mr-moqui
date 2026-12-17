@@ -48,7 +48,10 @@ thread_local! {
 /// The mark lasts while `body` runs and is put back as it was when `body` ends or panics, so a job wrapped with it on a
 /// reused thread never leaves that thread unable to drain, and a nested use keeps the outer mark.
 pub fn framework_thread<T, F: FnOnce() -> T>(body: F) -> impl FnOnce() -> T {
+    // the work of proposed code is held on the other thread too
+    let hold = moqui_lib::proposal::current();
     move || {
+        let _held = hold.map(moqui_lib::proposal::carry);
         let _restore = MarkRestore(FRAMEWORK_THREAD.with(|mark| mark.replace(true)));
         body()
     }

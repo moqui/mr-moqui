@@ -154,6 +154,51 @@ fn a_test_runs_runtime_opens_nothing_of_the_checkouts() {
     assert!(resolve(&fixtures, &runtime, &[], "x.xml").is_ok());
 }
 
+/// A server whose runtime is elsewhere opens no more of a checkout: not the secrets, the logs (the transcripts of agent
+/// evaluations are there) nor below the full tier the conf of its `runtime`, nor those of another checkout or worktree that is
+/// in it or that holds it. Source in a folder of that name is open.
+#[test]
+fn no_checkouts_runtime_is_open_wherever_the_servers_is() {
+    let (_scratch, checkout, _) = scratch("elsewhere");
+    let runtime = checkout.join("../../../../server/runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let nested = checkout.join("trees/other");
+    std::fs::create_dir_all(nested.join("runtime/components")).unwrap();
+    std::fs::create_dir_all(checkout.join("src/runtime/log")).unwrap();
+    for before in ["", "trees/other/"] {
+        for path in [
+            ".env",
+            ".env.bak",
+            "log/agent-eval/x.jsonl",
+            "db/x",
+            "cert/key.pem",
+            "worktrees/x/a",
+        ] {
+            let path = format!("{before}runtime/{path}");
+            let err = resolve(&checkout, &runtime, &[], &path).map(|found| found.path);
+            assert!(err.is_err(), "{path}: {err:?}");
+        }
+        let conf = resolve(&checkout, &runtime, &[], &format!("{before}runtime/conf/A.xml")).unwrap();
+        assert_eq!(hidden_below_full(&conf.path, &runtime), !before.is_empty(), "{before}");
+        assert!(resolve(&checkout, &runtime, &[], &format!("{before}runtime/components/x/a.xml")).is_ok());
+    }
+    std::fs::create_dir_all(checkout.join("runtime/conf")).unwrap();
+    let conf = resolve(&checkout, &runtime, &[], "runtime/conf/A.xml").unwrap();
+    assert!(hidden_below_full(&conf.path, &runtime));
+    assert!(resolve(&checkout, &runtime, &[], "src/runtime/log/a.rs").is_ok());
+    // a root that is a checkout's runtime, or a worktree in one
+    let held = nested.join("runtime");
+    assert!(resolve(&held, &runtime, &[], ".env").is_err());
+    let worktree = held.join("worktrees/mine");
+    std::fs::create_dir_all(&worktree).unwrap();
+    assert!(
+        resolve(&worktree, &runtime, &[], "a.rs").is_ok() && resolve(&worktree, &runtime, &[], "runtime/.env").is_err()
+    );
+    let log = held.join("log");
+    assert_eq!(super::denied_place(&log, &runtime), Some("log"));
+    assert_eq!(super::denied_place(&checkout, &runtime), None);
+}
+
 /// SEC-DEV-04: the conf files are the full tier's; a root a non-admin adds is in the runtime or a root there is.
 #[test]
 fn conf_files_are_the_full_tier_s_and_a_non_admin_s_root_stays_near() {

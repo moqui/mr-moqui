@@ -1702,11 +1702,8 @@ fn store_root(
     if !location.is_dir() {
         return Err(LibError::new(format!("{} is not a directory", location.display())));
     }
-    let runtime = context.factory.runtime_dir().canonicalize().unwrap_or_default();
-    for denied in confine::DENIED_RUNTIME {
-        if confine::inside(&location, &runtime.join(denied)) {
-            return Err(LibError::new(format!("runtime/{denied} is not a root")));
-        }
+    if let Some(denied) = confine::denied_place(&location, context.factory.runtime_dir()) {
+        return Err(LibError::new(format!("runtime/{denied} is not a root")));
     }
     // a directory elsewhere on the host (`/`, a home directory) is an admin's to add: every tier reads a root
     let roots: Vec<&Path> = context.roots.iter().map(|root| root.path.as_path()).collect();

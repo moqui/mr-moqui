@@ -674,6 +674,11 @@ pub fn with_ec<T>(body: impl FnOnce(&crate::context::ExecutionContext) -> T) -> 
         .ok_or_else(|| HostError::message("no execution context is entered"))
 }
 
+/// Refuse the host member `what` to the services of proposed code ([`crate::context::proposed`]).
+pub(super) fn not_proposed(what: &str) -> Result<(), HostError> {
+    moqui_lib::proposal::refuse(what).map_err(HostError::message)
+}
+
 /// What a script's `disableAuthz()` (of `ec.artifactExecution`, a find or a service call) answers where it is refused.
 pub const LOCKED_AUTHZ: &str =
     "Authorization stays on: disableAuthz() and a change of user are not available in a preview of proposed screen text";
