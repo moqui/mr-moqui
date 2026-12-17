@@ -809,6 +809,11 @@ messages before that sequence, for an earlier page).
   [{text, done}], status (presented|expired|superseded|approved|done), file, text, updatedDate}`; `expired` is one whose wait ran
   out, which the agent can present again.
 - `grants` are the documents the agent may change here without asking, as [`GET grants`](#get-grants-post-grants) has them.
+- `tasks` are the cards of the tasks its runs gave to [workers](#workers), the newest 50, oldest first: `taskId`, `title`,
+  `agentId`, `agentName`, `managerRunId`, the worker's `runId` and `conversationId`, `turn`, `state` (`working`, `completed`,
+  `failed`, `canceled`), `cause`, `waitsFor` (a pause kind, while it works), `lastLine`, `modelId`, `fellBackFrom`, `spend` by
+  model, `delivery` (`pending`, `with-user`, `delivered`, `withheld`, `disposed`), `sentAs`, the dates, and while the result waits for the
+  user `answer` (`{text, images, shown}`; an image is read as one of the worker's conversation).
 - `follow` is the follow owner (`clientId`), the page version the server has (`contextVersion`), and whether the
   asking tab is the owner.
 - `canvas` is the conversation's canvas (null when it has none): the merged program, its version, its statement and
@@ -1003,6 +1008,14 @@ Only from a **browser session by its cookie with the session token** (`approval:
 login (Basic, `api_key`, `login_key`) and a session a header login made are 403, so a program can never approve; another
 user's approval is 404; a second decision, an expired approval and one whose run no longer waits are 409. The run
 resumes with the decision (`approval.decided`, then the call's events).
+
+### `POST taskAnswer`
+
+What the user lets go on to the manager of a result of a local worker that waits for them ([Workers](#workers)): `taskId`,
+`as` (`send`, `edit` with the `text` to send instead, at most 64,000 characters, or `done`) and `shown`, the mark of what the
+card showed, so a result is sent only as it was read. Decided as an approval is: only from the user's own session (403
+otherwise). 409 when it was decided already, the manager ended, or the result is another than the one shown. Answers
+`{taskId, sentAs}`, and the manager goes on.
 
 ### `POST allowOnce`
 

@@ -507,11 +507,8 @@ impl AgentTool for TaskSend {
         if let Some(refused) = refused_in_plan(ctx, &facade, &task.agent_id) {
             return refused;
         }
-        let child = match quietly(|| crate::run::load_run(&facade, &task.child_run_id)) {
-            Ok(child) => child,
-            Err(error) => return unread(&error),
-        };
-        if task.state != TaskState::Working && child.is_some_and(|run| !run.state.is_terminal()) {
+        // a message to its run would be lost with it
+        if task.state != TaskState::Working && !task.settled() {
             return fails(
                 "stopping",
                 format!(

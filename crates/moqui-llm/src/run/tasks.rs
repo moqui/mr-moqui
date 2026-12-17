@@ -432,6 +432,12 @@ pub(super) fn admit(
         if task.state == TaskState::Working {
             return Err(refused(format!("task {task_id} is at work again already")));
         }
+        // its share is still set aside for the run before
+        if !task.settled() {
+            return Err(refused(format!(
+                "the worker of task {task_id} is still stopping: send it again in a moment"
+            )));
+        }
         if task.delivery == Some(Delivery::WithUser) {
             return Err(refused(format!(
                 "what task {task_id} left is with the user, who decides what you get of it: wait for that with task_wait"
