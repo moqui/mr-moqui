@@ -1995,6 +1995,10 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
+   The framework's `GIT_REPOSITORY_ADMIN` and `WIKI_ANY_HTML` (Big-Reviews1 2.2) are such seed rows: on a database made
+   before them ADMIN holds neither until that seed load, so until then no one makes or repoints a drive's or a wiki
+   space's mirror or allows any HTML in a space.
+
    For the record registry update, rename `user_recent_record.record_entity` to `record_entity_name`,
    keeping its primary key position. The home screen protocol still calls the parameter `recordEntity`.
    For a BOSS database, rename `resource_trash.attachment_record_entity` and
