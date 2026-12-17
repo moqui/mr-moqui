@@ -565,8 +565,14 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 - **The first column is the record link.**
 - **Names, not IDs:** `display-entity` (`mantle.party.PartyDetail` with `text="PartyNameTemplate"`,
   `moqui.basic.Enumeration`, `moqui.basic.Uom`, `moqui.basic.StatusItem`), or a `*Name`/`*Text` the service returns.
-- **Amounts** with `currency-unit-field` and `align="right"`; quantities with `display format="#,##0.###"` and
-  `align="right"`.
+- **Amounts** with `currency-unit-field`; quantities with `display format="#,##0.###"`. A column whose `default-field`
+  shows a number (a currency, or a number format) is right-aligned by default, so write no `align`; write
+  `align="right"` only where the number is shown in a `conditional-field`.
+- **Write no default.** A list with no `transition` draws no row form (`skip-form` unset), and one with a transition
+  draws it; its find fields are in the Find Options dialog (`header-dialog` true); a drop-down in a `header-field`
+  offers an empty choice (`allow-empty`). Write `skip-form="false"`, `header-dialog="false"` or `allow-empty="false"`
+  only to change that. These differ from Moqui Java (Big-Reviews1 4.3, [Parity-Diffs](../../plans/Parity-Diffs.md));
+  the XSD documents each rule, and `moqui lint --screens` warns of a value that says nothing.
 - **States as chips:** a `status-chip` element, never a `render-mode` with a hand-written `q-chip`: `<status-chip
   text="${stateText}" color="${stateColor}"/>` for a state the service names and colors, `<status-chip
   status-id="${statusId}"/>` for a StatusItem, whose description and `statusColor` it reads. It writes every mode: the
@@ -602,9 +608,11 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 
 ### Inputs
 
-- **Choose records with server-search drop-downs:** `drop-down` with `dynamic-options transition="choices"
-  server-search="true" min-length="0"`, through the shared choices transition, which also returns the label of the
-  selected value. No text inputs for IDs, and no drop-downs that load every record. The choices service is a table of
+- **Choose records with server-search drop-downs:** `drop-down` with `dynamic-options transition="choices"`, through
+  the shared choices transition, which also returns the label of the selected value. A server search from no letters
+  is the default (`server-search` true, `min-length` 0); write `server-search="false"` for options loaded once and
+  filtered in the client. Opening a picker chooses nothing. A hand-written `m-drop-down` in a `.qvue` searches from
+  `:server-min-length` (0 unset). No text inputs for IDs, and no drop-downs that load every record. The choices service is a table of
   named sources, like an operations table: each finds its authorized rows, searches its fields in the query (§4), and
   reads a selected value outside the page on its own; an unknown choice throws. A spec calls every choice once with a
   selected value that is not in the page.
