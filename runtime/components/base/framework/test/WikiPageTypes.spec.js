@@ -285,7 +285,7 @@ feature("deleting a board page takes its co-editing, meeting boards and recurrin
             make("moqui.call.CallBoard", {callSessionId:"SPWT_CALL", wikiPageId, openedByUserId:writerId})
             make("moqui.call.CallLink", {callLinkId:"SPWT_LINK", name:"Weekly", ownerUserId:writerId, wikiPageId})
             make("moqui.resource.CollabDocument", {documentKey:"WikiPage:" + wikiPageId})
-            make("moqui.resource.CollabDocumentEditor", {documentKey:"WikiPage:" + wikiPageId, userId:writerId})
+            make("moqui.resource.CollabDocumentEditor", {documentKey:"WikiPage:" + wikiPageId, userId:writerId, byAssist:"N"})
         } finally { if (!wasDisabled) ec.artifactExecution.enableAuthz() }
         const deleted = invokeAs("spec.wt.user", "delete#WikiPage", {wikiPageId, deleteAttachments:true})
         const count = (entity, keys) => ec.entity.find(entity).condition(keys).disableAuthz().count()

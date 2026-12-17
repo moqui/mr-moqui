@@ -31,6 +31,8 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, get_document)?;
     rust_service!(map, recheck_meeting_boards)?;
     rust_service!(map, append_markdown)?;
+    rust_service!(map, get_board)?;
+    rust_service!(map, edit_board)?;
     Ok(())
 }
 
@@ -53,6 +55,77 @@ fn append_markdown(
     match crate::append(&key, &user_id, &markdown) {
         Ok(appended) => {
             out.insert("appended".to_string(), Value::Bool(appended));
+        }
+        Err(refusal) => {
+            ExecutionContext::with_current(|ec| ec.message().add_error(refusal.message));
+        }
+    }
+    Ok(out)
+}
+
+/// The document key, the current user and the call's leg of a board's service.
+fn board_call(
+    parameters: &BTreeMap<String, Value>,
+) -> Result<(String, String, Option<crate::Meeting>), crate::Refusal> {
+    let key = text(parameters, "documentKey").ok_or_else(|| crate::Refusal::new(400, "documentKey is required"))?;
+    let user_id = moqui_core::user::current_user_id()
+        .ok()
+        .flatten()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| crate::Refusal::new(401, "log in to open a board"))?;
+    let meeting = match (text(parameters, "callSessionId"), text(parameters, "callLegId")) {
+        (Some(call_id), Some(leg_id)) => Some(crate::Meeting {
+            call_id,
+            leg_id,
+            user_id: user_id.clone(),
+            credential: None,
+        }),
+        _ => None,
+    };
+    Ok((key, user_id, meeting))
+}
+
+/// `get#CollabBoard`: a board's scene as it is now (`crate::read_board`). Out: `scene`, `canEdit`.
+fn get_board(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let mut out = BTreeMap::new();
+    let read =
+        board_call(parameters).and_then(|(key, user_id, meeting)| crate::read_board(&key, &user_id, meeting.as_ref()));
+    match read {
+        Ok((scene, can_edit)) => {
+            out.insert("scene".to_string(), Value::string(scene));
+            out.insert("canEdit".to_string(), Value::Bool(can_edit));
+        }
+        Err(refusal) => {
+            ExecutionContext::with_current(|ec| ec.message().add_error(refusal.message));
+        }
+    }
+    Ok(out)
+}
+
+/// `edit#CollabBoard`: whole elements put on a board (`crate::edit_board`). Out: `elementList` as written, or
+/// `changedIdList`, what someone changed since the caller read the board, when nothing was written.
+fn edit_board(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let mut out = BTreeMap::new();
+    let elements = match parameters.get("elementList").map(moqui_lib::json::to_json) {
+        Some(serde_json::Value::Array(elements)) => elements,
+        _ => Vec::new(),
+    };
+    let edited = board_call(parameters)
+        .and_then(|(key, user_id, meeting)| crate::edit_board(&key, &user_id, &elements, meeting.as_ref()));
+    match edited {
+        Ok(crate::BoardEdit::Written(elements)) => {
+            let written = elements.iter().map(moqui_lib::json::from_json).collect();
+            out.insert("elementList".to_string(), Value::List(written));
+        }
+        Ok(crate::BoardEdit::ChangedSince(ids)) => {
+            let ids = ids.into_iter().map(Value::string).collect();
+            out.insert("changedIdList".to_string(), Value::List(ids));
         }
         Err(refusal) => {
             ExecutionContext::with_current(|ec| ec.message().add_error(refusal.message));
@@ -312,10 +385,9 @@ fn get_document(
         open.map_or_else(|| field("snapshotText"), Value::string),
     );
     let editors: Vec<Value> = if row.is_some() {
-        crate::editors_of(facade, &key)?
-            .into_iter()
-            .map(Value::string)
-            .collect()
+        let editors = crate::editors_of(facade, &key)?;
+        let users: std::collections::BTreeSet<&str> = editors.iter().map(|editor| crate::user_of(editor)).collect();
+        users.into_iter().map(Value::string).collect()
     } else {
         Vec::new()
     };

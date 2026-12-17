@@ -97,6 +97,7 @@ fn the_change_card_vectors_hold() {
                     by_edits: false,
                     deleted: change.delete,
                     deleted_hash: String::new(),
+                    drawn: None,
                     kind: kind(file["kind"].as_str().unwrap()),
                     location: change.file.clone(),
                 }
@@ -132,6 +133,7 @@ fn a_deleted_file_that_is_no_text_is_not_new() {
         by_edits: false,
         deleted: true,
         deleted_hash: "h".into(),
+        drawn: None,
         kind: moqui_devkit::ArtifactKind::Other,
         location: String::new(),
     }];

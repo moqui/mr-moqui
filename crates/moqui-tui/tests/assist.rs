@@ -1162,7 +1162,7 @@ fn auto_approve_is_explained_once_and_a_denied_call_is_allowed_once() {
         "who judges: {shown}"
     );
     assert!(
-        shown.contains("Turn on Auto-approve?") && shown.contains("starts in Manual."),
+        words.contains("Turn on Auto-approve?") && words.contains("starts in Manual."),
         "all of it: {shown}"
     );
     press(&mut view, Key::Enter);

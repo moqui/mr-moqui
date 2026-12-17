@@ -385,6 +385,12 @@ next Save.
   frame from the story, leaving the marks outside it. `frame=flow` is the Screen Flow Diagram's, which UI Design's Flow
   screen opens with Open as board: `HempServices.get#HempScreenFlow`'s Mermaid, with links and labels by node id.
 
+- **Dev Assist** reads the open board (`board_read`, a tool of the screen) and draws on it by a change set: in `propose_edit` the
+  file of a board (`.excalidraw`) takes `board`, with the `items`, `links` and `frame` or the `changes` of
+  [Comms' board tools](../ai/Assist.md#whiteboards), and the server makes the file's text (`make#HempBoardText`). A board's
+  JSON is refused from an agent, and the card says in words what is drawn. An open editor shows it once the board is opened
+  again.
+
 The services are `service/org/moqui/devaide/BoardServices.xml` over `Boards.js`, in JavaScript over the Workspace and
 HEMP services. The book's figures are boards too (`book/figures/*.excalidraw`, beside the SVGs the chapters show), and
 the example component's outline has its wireframe as its layout sketch.

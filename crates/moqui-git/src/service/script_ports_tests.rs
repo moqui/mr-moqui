@@ -71,7 +71,12 @@ fn a_wiki_space_on_a_git_repository_keeps_commits_as_versions() {
     let _entered = context.enter();
     let _authz = context.disable_authz();
     crate::install(context.factory()).unwrap();
-    install(&["EntityServices.xml", "resource/WikiServices.xml", "git/GitServices.xml"]);
+    install(&[
+        "EntityServices.xml",
+        "agent/AgentServices.xml",
+        "resource/WikiServices.xml",
+        "git/GitServices.xml",
+    ]);
     seed(
         &facade,
         "moqui.resource.GitRepository",
@@ -144,7 +149,12 @@ fn a_wiki_space_in_a_code_repository_subdirectory_keeps_its_pages_beside_the_cod
     let _entered = context.enter();
     let _authz = context.disable_authz();
     crate::install(context.factory()).unwrap();
-    install(&["EntityServices.xml", "resource/WikiServices.xml", "git/GitServices.xml"]);
+    install(&[
+        "EntityServices.xml",
+        "agent/AgentServices.xml",
+        "resource/WikiServices.xml",
+        "git/GitServices.xml",
+    ]);
     seed(
         &facade,
         "moqui.resource.GitRepository",

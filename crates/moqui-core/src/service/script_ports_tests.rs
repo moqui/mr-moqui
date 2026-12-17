@@ -371,7 +371,11 @@ fn user_wiki_spaces_are_each_listed_once_with_their_page_count() {
     let (facade, context) = setup();
     let _entered = context.enter();
     let _authz = context.disable_authz();
-    install(&["EntityServices.xml", "resource/WikiServices.xml"]);
+    install(&[
+        "EntityServices.xml",
+        "agent/AgentServices.xml",
+        "resource/WikiServices.xml",
+    ]);
     for (space, restrict) in [("WOPEN", "N"), ("WSHUT", "Y"), ("WNONE", "Y")] {
         seed(
             &facade,
@@ -465,7 +469,11 @@ fn wiki_pages_keep_versions_and_move_clone_and_delete() {
     let _entered = context.enter();
     let _authz = context.disable_authz();
     // get#WikiPageManualDocumentData implements add#ManualDocumentData.
-    install(&["EntityServices.xml", "resource/WikiServices.xml"]);
+    install(&[
+        "EntityServices.xml",
+        "agent/AgentServices.xml",
+        "resource/WikiServices.xml",
+    ]);
     let sync = |name: &str, pairs: &[(&str, &str)]| {
         let out = crate::service::sync(&format!("org.moqui.resource.WikiServices.{name}"), &params(pairs))
             .unwrap_or_else(|err| panic!("{name}: {err}; {}", errors(&context)));
@@ -671,7 +679,11 @@ fn wiki_pages_keep_versions_and_move_clone_and_delete() {
 fn a_users_notes_space_is_made_on_first_use_and_kept() {
     let (facade, context) = setup();
     let _entered = context.enter();
-    install(&["EntityServices.xml", "resource/WikiServices.xml"]);
+    install(&[
+        "EntityServices.xml",
+        "agent/AgentServices.xml",
+        "resource/WikiServices.xml",
+    ]);
     {
         let _authz = context.disable_authz();
         seed(
