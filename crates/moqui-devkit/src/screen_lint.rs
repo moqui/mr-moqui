@@ -311,6 +311,10 @@ pub struct FileReport {
     /// `//Name...` or an expression reading `sharedLinks`, `appLinks` or `linkBase` ([`scan_plain_screen_links`]). A
     /// plain url is written as it is, so the browser reads `//People/...` as a host. A warning.
     pub plain_screen_links: Vec<(u32, String)>,
+    /// Written form attributes equal to the default in force, as (line, `element@attribute="value"`)
+    /// ([`crate::form_defaults::written_defaults`], Big-Reviews1 4.3). A warning, counted by attribute: `moqui lint
+    /// --report-defaults` lists the sites.
+    pub written_defaults: Vec<(u32, String)>,
     /// Screen action keys (`shortcut`) that never act: not one character, a key the clients keep, in a form-list row,
     /// or the second of a key in its scope ([`crate::shortcut_lint`]). A warning.
     pub shortcut_findings: Vec<(u32, String)>,
@@ -618,6 +622,21 @@ impl ScreenLintReport {
                     let _ = writeln!(out, "  {}:{line} {detail}", file.path.display());
                 }
             }
+            let mut written: BTreeMap<String, usize> = BTreeMap::new();
+            for file in &self.files {
+                for (_, detail) in &file.written_defaults {
+                    *written.entry(detail.clone()).or_default() += 1;
+                }
+            }
+            let total: usize = written.values().sum();
+            let _ = writeln!(
+                out,
+                "\nForm attributes written with their default: {total}, which say nothing (warning; moqui lint \
+                 --report-defaults lists them)"
+            );
+            for (detail, count) in &written {
+                let _ = writeln!(out, "  {detail}: {count}");
+            }
             let keys: usize = self.files.iter().map(|file| file.shortcut_findings.len()).sum();
             let _ = writeln!(out, "\nScreen action keys (shortcut) that never act: {keys} (warning)");
             for file in &self.files {
@@ -795,6 +814,7 @@ fn scan_screen_text(
     scan_transition_reads(&root, &mut file);
     scan_page_keys(&root, &mut file);
     scan_form_field_names(&root, &mut file);
+    file.written_defaults = crate::form_defaults::written_defaults(&root);
     scan_list_priorities(&root, &mut file);
     crate::shortcut_lint::scan(&root, &mut file.shortcut_findings);
     if root.has_name("screen") {
@@ -837,11 +857,19 @@ const ELEMENT_PROPERTIES: &[&str] = &[
 ];
 
 /// Each field of a form element (a `form-single`, or a `form-list` that is not `skip-form`) named for an
-/// [`ELEMENT_PROPERTIES`] entry. A `skip-form` list renders no `<form>`, so its fields are not checked.
+/// [`ELEMENT_PROPERTIES`] entry. A `skip-form` list renders no `<form>`, so its fields are not checked; whether a list
+/// is one is the renderers' rule ([`moqui_lib::form_defaults::skip_form`]).
 fn scan_form_field_names(node: &MNode, file: &mut FileReport) {
     for child in node.child_iter() {
         let is_form = child.has_name("form-single")
-            || (child.has_name("form-list") && child.attribute("skip-form").as_deref() != Some("true"));
+            || (child.has_name("form-list")
+                && !moqui_lib::form_defaults::skip_form(
+                    child.attribute("skip-form").as_deref(),
+                    child
+                        .attribute("transition")
+                        .is_some_and(|transition| !transition.is_empty()),
+                    moqui_lib::form_defaults::FORM_DEFAULTS_V2,
+                ));
         if is_form {
             for field in child.child_iter().filter(|field| field.has_name("field")) {
                 if let Some(name) = field.attribute("name") {
@@ -1396,6 +1424,11 @@ pub(crate) fn collect_all(path: &Path, xml: &mut Vec<PathBuf>, groovy: &mut Vec<
         collect_all(&entry.path(), xml, groovy)?;
     }
     Ok(())
+}
+
+/// The XML files under `root` the screen lint reads: those in its `screen`, `template` and `screen-extend` directories.
+pub(crate) fn collect_screen_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), Error> {
+    collect(root, false, out)
 }
 
 fn collect(path: &Path, in_screen: bool, out: &mut Vec<PathBuf>) -> Result<(), Error> {

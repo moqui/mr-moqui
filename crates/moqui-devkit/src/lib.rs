@@ -35,6 +35,7 @@ pub mod check;
 pub mod deploy;
 pub mod eca;
 pub mod entity_lint;
+pub mod form_defaults;
 pub mod groovy_convert;
 pub mod hemp;
 pub mod index;
