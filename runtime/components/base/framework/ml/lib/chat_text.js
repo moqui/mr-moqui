@@ -187,20 +187,24 @@ function reply(model, o, tools, ids, started, onToken) {
     const hold = stops.reduce((n, s) => Math.max(n, s.length - 1), 0)
     const use_grammar = pick("grammar", o, c, true) !== false
     const tool_spec = key_name => ({tools, name_key: "name", args_key: key_name})
+    // a reply that starts inside a think block (a template whose generation prompt opens one)
+    let thinking_now = model.think_open !== null && ids.lastIndexOf(model.think_open) > ids.lastIndexOf(model.think_close)
+    const schema_reply = !!o.schema
+    const schema_grammar = () => new ec.ml.Grammar(model.tok, {schema: o.schema})
     const r = {
         // the reply's own grammar (a response schema), or a tool call's once the model opens one
-        grammar: o.schema ? new ec.ml.Grammar(model.tok, {schema: o.schema}) : null,
+        grammar: schema_reply && !thinking_now ? schema_grammar() : null,
+        // the schema's holds what comes after the thought: until then the caller takes a token at a time, as the one
+        // after the thought's end is chosen under its mask
+        schema_waits: schema_reply && thinking_now,
         generated: [],
         text: "",
         finish: "length",
         first_token_ms: null,
         reasoning: 0
     }
-    const schema_reply = !!r.grammar
     let emitted = 0
     let stopped = false
-    // a reply that starts inside a think block (a template whose generation prompt opens one)
-    let thinking_now = model.think_open !== null && ids.lastIndexOf(model.think_open) > ids.lastIndexOf(model.think_close)
     // such a reply's text starts with the tag the prompt opened, so a reader sees a whole thought (Qwen4's template
     // opens <think> itself)
     const opened = thinking_now ? model.tok.decode([model.think_open]) : ""
@@ -222,7 +226,12 @@ function reply(model, o, tools, ids, started, onToken) {
             r.finish = "stop"
             return false
         }
-        if (r.grammar) {
+        if (r.schema_waits) {
+            if (!thinking_now) {
+                r.schema_waits = false
+                r.grammar = schema_grammar()
+            }
+        } else if (r.grammar) {
             // masked, so it is the grammar's; a sampler that drew past the mask leaves the rest unconstrained
             if (!r.grammar.accept(id)) r.grammar = null
         } else if (use_grammar && tools.length) {
