@@ -144,6 +144,7 @@
       "description": "Speech to text in 30 languages and 22 Chinese dialects, for recordings and live captions.",
       "script": "component://framework/ml/qwen3_asr.js",
       "settings": {
+        "gpu_working_mb": 512,
         "max_new_tokens": 512,
         "max_chunk_seconds": 30,
         "context": "",
@@ -255,6 +256,7 @@
       "description": "Speech to text in 30 languages and 22 Chinese dialects, more accurate than the 0.6B, for a GPU: live captions and the voice agent's hearing.",
       "script": "component://framework/ml/qwen3_asr.js",
       "settings": {
+        "gpu_working_mb": 512,
         "max_new_tokens": 512,
         "max_chunk_seconds": 30,
         "context": "",
@@ -378,6 +380,7 @@
       "description": "Text to speech in 10 languages with nine preset speakers (no voice cloning), on its 12 Hz speech tokenizer.",
       "script": "component://framework/ml/qwen3_tts.js",
       "settings": {
+        "gpu_working_mb": 768,
         "voice": "ryan",
         "language": "auto",
         "push_frames": 4,
@@ -539,6 +542,7 @@
       "description": "Text to speech in 10 languages with nine preset speakers (no voice cloning), on its 12 Hz speech tokenizer; more natural than the 0.6B, for a GPU.",
       "script": "component://framework/ml/qwen3_tts.js",
       "settings": {
+        "gpu_working_mb": 768,
         "voice": "ryan",
         "language": "auto",
         "push_frames": 4,

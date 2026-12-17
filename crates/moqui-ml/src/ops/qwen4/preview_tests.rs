@@ -60,7 +60,7 @@ fn the_body_is_the_first_shard_or_the_one_named() {
     );
     // not a Qwen4 model's files: no plan to give
     assert_eq!(
-        report_of(dir, &["model.gguf".to_string()], &json!({}), "cpu", &|_| 0),
+        report_of(dir, &["model.gguf".to_string()], &json!({}), "cpu", &[]),
         None
     );
 }
@@ -73,7 +73,7 @@ fn a_missing_body_is_a_refusal_that_says_why() {
         &files,
         &json!({"max_tokens": 4096}),
         "cpu",
-        &|_| 0,
+        &[],
     )
     .unwrap();
     assert_eq!(report.context, 4096);

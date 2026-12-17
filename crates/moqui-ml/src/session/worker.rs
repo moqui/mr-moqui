@@ -214,33 +214,47 @@ pub(super) enum ToWorker {
         bytes: u64,
         done: Sender<Result<(), String>>,
     },
-    /// Have the model take back what it gave of `device`, as far as that leaves `keep` bytes free there beside its own
-    /// steps' (the script's `move_back`, a part at a time, running calls' steps between them).
-    MoveBack { device: String, keep: u64 },
+    /// Have the model take back what it gave of `device` (the script's `move_back`, a part at a time, running calls' steps
+    /// between them), as long as the engine lets each part go ([`Start::may_go_back`]).
+    MoveBack { device: String },
 }
 
 /// The speech calls running on each GPU. A GPU runs the work of all its models in turn, so a prompt's pieces, each a
 /// large part of a second, would hold up every one of a speech model's many small steps: a model that steps several
-/// calls lets speech end first ([`Speech::give_way`]).
+/// calls holds its prompts back meanwhile ([`batched`]).
 #[derive(Default)]
 pub(super) struct Speech {
     running: std::sync::Mutex<std::collections::HashMap<String, usize>>,
     ended: std::sync::Condvar,
 }
 
-/// The longest a prompt's next piece waits for speech.
-const GIVE_WAY: Duration = Duration::from_secs(1);
-
 impl Speech {
     fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, usize>> {
         self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// A call of `mode` on `gpu`, until the guard drops; none for one that is not speech or not on a GPU.
-    pub(super) fn begin<'a>(&'a self, mode: Mode, gpu: Option<&'a str>) -> Option<Speaking<'a>> {
+    /// A call of `mode` on `gpu`, until the last of its guard goes; none for one that is not speech or not on a GPU.
+    pub(super) fn begin(self: &Arc<Self>, mode: Mode, gpu: Option<&str>) -> Option<Rc<Speaking>> {
         let gpu = gpu.filter(|_| matches!(mode, Mode::Stt | Mode::Tts | Mode::Vad))?;
-        *self.lock().entry(gpu.to_string()).or_default() += 1;
-        Some(Speaking(self, gpu))
+        self.count(gpu, true);
+        Some(Rc::new(Speaking(Arc::clone(self), gpu.to_string())))
+    }
+
+    /// A call on `gpu` runs, or it ended.
+    fn count(&self, gpu: &str, runs: bool) {
+        let mut running = self.lock();
+        let calls = running.entry(gpu.to_string()).or_default();
+        *calls = if runs { *calls + 1 } else { calls.saturating_sub(1) };
+        if *calls == 0 {
+            running.remove(gpu);
+            self.ended.notify_all();
+        }
+    }
+
+    /// Whether a speech call runs on one of `gpus`.
+    pub(super) fn running(&self, gpus: &[String]) -> bool {
+        let running = self.lock();
+        gpus.iter().any(|gpu| running.contains_key(gpu))
     }
 
     /// Waits while a speech call runs on one of `gpus`, for at most `limit`.
@@ -262,18 +276,18 @@ impl Speech {
 }
 
 /// A speech call that runs ([`Speech::begin`]).
-pub(super) struct Speaking<'a>(&'a Speech, &'a str);
+pub(super) struct Speaking(Arc<Speech>, String);
 
-impl Drop for Speaking<'_> {
+impl Speaking {
+    /// The call waits for its caller to take what it made (`true`), and nothing of it runs; or it goes on.
+    pub(super) fn waits(&self, waits: bool) {
+        self.0.count(&self.1, !waits);
+    }
+}
+
+impl Drop for Speaking {
     fn drop(&mut self) {
-        let mut running = self.0.lock();
-        if let Some(calls) = running.get_mut(self.1) {
-            *calls -= 1;
-            if *calls == 0 {
-                running.remove(self.1);
-            }
-        }
-        self.0.ended.notify_all();
+        self.0.count(&self.1, false);
     }
 }
 
@@ -310,6 +324,11 @@ pub(super) struct Start {
     pub released: Released,
     /// Called with what the model holds now, after a release and after it gave or took back room.
     pub holds: Holds,
+    /// Asked before a part goes back to a GPU: the bytes that are to stay free there beside it, or `None` where it is to
+    /// stay in RAM now (another model loads there, or the room went). The part's place is taken until [`Start::holds`].
+    pub may_go_back: MayGoBack,
+    /// What the other models will take of each GPU's free memory, for a model that places itself ([`MlEnv::others`]).
+    pub others: Vec<(String, i64)>,
 }
 
 /// Where a session's `ec.logger` writes.
@@ -320,6 +339,9 @@ pub(super) type Released = Box<dyn Fn(bool) + Send>;
 
 /// The engine's hook for what a loaded model holds now.
 pub(super) type Holds = Box<dyn Fn(Held) + Send>;
+
+/// The engine's answer to a part that would go back to a GPU.
+pub(super) type MayGoBack = Box<dyn Fn(&str) -> Option<u64> + Send>;
 
 /// A session's runtime and the script's objects; the runtime drops last.
 struct Loaded {
@@ -411,8 +433,8 @@ pub(super) fn run(
                     return;
                 }
             }
-            ToWorker::MoveBack { device, keep } => {
-                while move_back(&session, &start, &control, &device, keep) {}
+            ToWorker::MoveBack { device } => {
+                while move_back(&session, &start, &control, &device) {}
                 if control.dead() {
                     return;
                 }
@@ -435,11 +457,9 @@ pub(super) fn run(
                     continue;
                 }
                 control.start(seq, timeout);
-                let speaking = start.speech.begin(mode, start.gpu.as_deref());
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
                     call(&mut session, &start, &control, request, &options, &reply)
                 }));
-                drop(speaking);
                 control.finish();
                 match outcome {
                     Ok(result) => {
@@ -549,6 +569,7 @@ fn load(start: &Start, control: &Arc<Control>) -> Result<Loaded, ErrorKind> {
         logger: Arc::clone(&start.logger),
         lib_roots: start.lib_roots.clone(),
         map_weights: start.map_weights,
+        others: start.others.clone(),
     };
     js::install(&mut context, env).map_err(|e| ErrorKind::Load(format!("installing ec: {e}")))?;
     let filename = start.script.display().to_string();
@@ -623,10 +644,12 @@ pub(super) struct Held {
     pub gpus: Vec<GpuHeld>,
     /// What it moved to RAM for want of room on its GPUs.
     pub aside: Option<Aside>,
+    /// What its conversations kept in RAM take.
+    pub parked: u64,
 }
 
-/// The script's `held(model)`: `{mapped_bytes, gpus: [{device, bytes, movable, steps, back}], aside: {layers, of, rate, rate_before}}`,
-/// each where it is so.
+/// The script's `held(model)`: `{mapped_bytes, parked, gpus: [{device, bytes, movable, steps, back}], aside: {layers, of,
+/// rate, rate_before}}`, each where it is so.
 fn held_of(session: &Loaded) -> Held {
     let mut cx = session.context.clone();
     let Ok(held) = function(&mut cx, &session.script, "held") else {
@@ -665,6 +688,7 @@ fn held_of(session: &Loaded) -> Held {
     });
     Held {
         mapped_bytes: bytes(&value, "mapped_bytes"),
+        parked: bytes(&value, "parked").unwrap_or(0),
         gpus: value
             .get("gpus")
             .and_then(serde_json::Value::as_array)
@@ -718,7 +742,10 @@ fn make_room(session: &Loaded, start: &Start, control: &Control, device: &str, b
 }
 
 /// A part of [`ToWorker::MoveBack`]; whether something moved, so more may.
-fn move_back(session: &Loaded, start: &Start, control: &Control, device: &str, keep: u64) -> bool {
+fn move_back(session: &Loaded, start: &Start, control: &Control, device: &str) -> bool {
+    let Some(keep) = (start.may_go_back)(device) else {
+        return false;
+    };
     match about_room(session, start, control, "move_back", device, keep) {
         Ok(moved) => moved == serde_json::Value::Bool(true),
         Err(error) => {
@@ -883,11 +910,22 @@ fn call(
     };
     let frames = Rc::new(Cell::new(0usize));
     let stopped = Rc::new(Cell::new(false));
+    // until this returns, less the time it waits for a caller slow to take its frames
+    let speaking = start.speech.begin(start.mode, start.gpu.as_deref());
     // The callback's way to the caller, taken away when the call returns: a callback the script kept is inert.
     let channel = Rc::new(RefCell::new(Some(reply.clone())));
     let mut args = args;
     if matches!(request, Request::Speak { .. } | Request::Generate { .. }) {
-        let callback = stream_callback(&mut cx, &request, &channel, control, &frames, &stopped).map_err(contract)?;
+        let callback = stream_callback(
+            &mut cx,
+            &request,
+            &channel,
+            control,
+            &frames,
+            &stopped,
+            speaking.as_ref(),
+        )
+        .map_err(contract)?;
         args.push(callback);
     }
     let result = cx
@@ -1042,8 +1080,11 @@ fn stream_callback(
     control: &Arc<Control>,
     count: &Rc<Cell<usize>>,
     stopped: &Rc<Cell<bool>>,
+    speaking: Option<&Rc<Speaking>>,
 ) -> Result<Value, String> {
     let speak = matches!(request, Request::Speak { .. });
+    // the speech call itself holds it: a script may keep the callback
+    let speaking = speaking.map(Rc::downgrade);
     let channel = Rc::clone(channel);
     let count = Rc::clone(count);
     let stopped = Rc::clone(stopped);
@@ -1081,7 +1122,12 @@ fn stream_callback(
                 // the deadline still ends the wait
                 let reply = channel.borrow().clone();
                 let sent = reply.map_or(Sent::Gone, |reply| {
-                    reply.chunk(chunk, || control.stopped() || control.reason().is_some())
+                    let waits = |waits| {
+                        if let Some(speaking) = speaking.as_ref().and_then(std::rc::Weak::upgrade) {
+                            speaking.waits(waits);
+                        }
+                    };
+                    reply.chunk(chunk, || control.stopped() || control.reason().is_some(), waits)
                 });
                 // a deadline or a close that ended the wait interrupts the script as it goes on
                 if sent == Sent::Gone || control.stopped() {

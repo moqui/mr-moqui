@@ -40,7 +40,7 @@ fn engine_on(host_available: u64, gpu_free: &Arc<AtomicU64>) -> Engine {
             total_bytes: Some(64 * GIB),
             available_bytes: Some(host_available.saturating_sub(mapped)),
         }),
-        device_memory: Arc::new(move |_| {
+        device_memory: Arc::new(move |_, _| {
             Some(Memory {
                 total_bytes: Some(16 * GIB),
                 available_bytes: Some(gpu_free.load(Ordering::SeqCst)),
@@ -49,6 +49,33 @@ fn engine_on(host_available: u64, gpu_free: &Arc<AtomicU64>) -> Engine {
         ..EngineHooks::default()
     };
     Engine::new(config, hooks)
+}
+
+/// What [`Inner::admit`] counted, and who steps aside for it.
+#[derive(Debug)]
+struct Admitted {
+    charged: (u64, u64),
+    aside: Vec<u64>,
+}
+
+impl Inner {
+    /// The admission of a load placed as `place`, carried out but for its own slot.
+    fn admit(&self, st: &mut State, place: &Placement, device: &Device, key: &str) -> Result<Admitted, Refusal> {
+        let admission = self.admission(st, &candidate(place, device, key), true);
+        let Admission {
+            charged, aside, gone, ..
+        } = admission.map_err(|no| no.refusal)?;
+        st.unload(gone);
+        Ok(Admitted { charged, aside })
+    }
+}
+
+fn candidate(place: &Placement, device: &Device, key: &str) -> Candidate {
+    Candidate {
+        device: device.clone(),
+        place: place.clone(),
+        weights_key: key.to_string(),
+    }
 }
 
 /// The device admission reads a GPU's memory of: the test's hook answers for any.
@@ -106,6 +133,8 @@ fn slot(id: u64, model: &str, gpu: Option<&str>, need: Need, loading: bool) -> S
         aside_at_load: 0,
         make_room: MakeRoom::Unload,
         room_since: None,
+        returning: None,
+        parked: 0,
         control: Arc::new(Control::new(Duration::from_millis(10))),
         tx: None,
         affinities: VecDeque::new(),
@@ -365,7 +394,7 @@ fn the_memory_cap_counts_the_hosts_part_alone() {
             }),
             device_memory: {
                 let free = Arc::clone(&free);
-                Arc::new(move |_| {
+                Arc::new(move |_, _| {
                     Some(Memory {
                         total_bytes: Some(16 * GIB),
                         available_bytes: Some(free.load(Ordering::SeqCst)),
@@ -926,11 +955,9 @@ fn what_is_aside_goes_back_after_a_while() {
     let more = |_: &str| Some(3 * GIB);
     assert!(st.going_back(after(500), &more).is_empty());
     let going = st.going_back(after(600), &more);
-    assert_eq!(
-        (going.len(), going[0].2),
-        (1, GIB + BACK_MARGIN_SHARED),
-        "and stays free"
-    );
+    assert_eq!(going.len(), 1);
+    let (_, keep) = st.room_to_go_back(0, &more).expect("room");
+    assert_eq!(keep, GIB + BACK_MARGIN_SHARED, "and stays free");
     st.slots.pop();
     st.slots[0].placed[0].back = 0;
     assert!(st.going_back(after(400), &room).is_empty(), "nothing is aside");
@@ -1018,7 +1045,7 @@ fn a_running_model_makes_room_between_its_steps() {
                 total_bytes: Some(64 * GIB),
                 available_bytes: Some(60 * GIB),
             }),
-            device_memory: Arc::new(move |_| {
+            device_memory: Arc::new(move |_, _| {
                 Some(Memory {
                     total_bytes: Some(16 * GIB),
                     available_bytes: Some(reads.load(Ordering::SeqCst)),
@@ -1045,7 +1072,7 @@ fn a_running_model_makes_room_between_its_steps() {
     let session = engine.open(&spec, "a", serde_json::json!({})).expect("opens");
     let loaded = engine.loaded();
     assert_eq!(loaded[0].gpus[0].bytes, 13 * GIB);
-    assert_eq!((loaded[0].bytes, &loaded[0].aside), (14 * GIB, &None));
+    assert_eq!((loaded[0].bytes, &loaded[0].aside), (13 * GIB, &None));
 
     let device = any_device();
     let tts = on_gpu("cuda:0", 2 * GIB, GIB);
@@ -1057,9 +1084,7 @@ fn a_running_model_makes_room_between_its_steps() {
             .expect("room to be made");
         st.slots.push(slot(id, "tts", Some("cuda:0"), need(2 * GIB, GIB), true));
         drop(st);
-        engine
-            .inner
-            .step_aside(&admitted.aside, "tts", id, &tts, "cuda:0", &device)
+        engine.inner.step_aside(&admitted.aside, "tts", id, "cuda:0", &device)
     };
     let calls = Request::Generate {
         messages: serde_json::json!([]),
@@ -1067,7 +1092,7 @@ fn a_running_model_makes_room_between_its_steps() {
         images: Vec::new(),
     };
     let running = session.send(calls);
-    load(90).expect("2 GiB freed beside the 1 there was");
+    assert!(load(90), "2 GiB freed beside the 1 there was");
     assert_eq!(free.load(Ordering::SeqCst), 3 * GIB);
     match running.wait() {
         Ok(Response::Generated { result, .. }) => assert_eq!(result["aside"], 2, "moved during the call"),
@@ -1082,19 +1107,16 @@ fn a_running_model_makes_room_between_its_steps() {
 
     // a second load beside the first's: 6 GiB wanted, and the script comes to 2 more
     free.store(0, Ordering::SeqCst);
-    let refused = load(91).expect_err("2 of the 3 GiB");
-    assert!(
-        refused.to_string().contains("2048.0 MiB of cuda:0's memory is free"),
-        "{refused}"
-    );
+    assert!(!load(91), "2 of the 3 GiB");
 
+    *lock_map(&engine.inner.pretend_gpus) = vec!["cuda:0".to_string()];
+    free.store(16 * GIB, Ordering::SeqCst);
     let mut st = engine.inner.lock();
     st.slots.retain(|s| s.model == "qwen4");
     let tx = st.slots[0].tx.clone().expect("loaded");
     drop(st);
     tx.send(ToWorker::MoveBack {
         device: "cuda:0".to_string(),
-        keep: 0,
     })
     .expect("told");
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -1110,7 +1132,7 @@ fn a_running_model_makes_room_between_its_steps() {
 /// on another GPU or on the CPU, nor for a model that is none of speech.
 #[test]
 fn a_prompt_gives_way_to_speech_on_its_gpu() {
-    let speech = worker::Speech::default();
+    let speech = Arc::new(worker::Speech::default());
     let gpus = ["cuda:0".to_string()];
     let long = Duration::from_secs(20);
     let others = (
@@ -1124,8 +1146,12 @@ fn a_prompt_gives_way_to_speech_on_its_gpu() {
     let heard = speech.begin(Mode::Stt, Some("cuda:0"));
     speech.give_way(&gpus, Duration::from_millis(30));
     assert!(started.elapsed() >= Duration::from_millis(30), "it waited its longest");
-    let spoken = speech.begin(Mode::Tts, Some("cuda:0"));
+    let spoken = speech.begin(Mode::Tts, Some("cuda:0")).expect("speech");
     drop(heard);
+    assert!(speech.running(&gpus));
+    spoken.waits(true);
+    assert!(!speech.running(&gpus), "it waits for its caller, and nothing runs");
+    spoken.waits(false);
     std::thread::scope(|scope| {
         let piece = scope.spawn(|| {
             speech.give_way(&gpus, long);
@@ -1139,40 +1165,5 @@ fn a_prompt_gives_way_to_speech_on_its_gpu() {
     drop(others);
 }
 
-/// A small model opened while a large one that steps aside loads on its GPU waits for that load, then has it step
-/// aside; a large model is refused at once, and a small one past its wait.
-#[test]
-fn a_small_model_waits_for_a_large_ones_load() {
-    let free = Arc::new(AtomicU64::new(14 * GIB));
-    let engine = engine_on(60 * GIB, &free);
-    let device = any_device();
-    let (mut qwen4, _inbox) = placed(1, "cuda:0", 13 * GIB, 0, MakeRoom::StepAside);
-    (qwen4.loading, qwen4.busy) = (true, true);
-    engine.inner.lock().slots.push(qwen4);
-    let open = |place: &Placement, wait: u64| {
-        let bounds = OpenBounds {
-            wait: Some(Duration::from_millis(wait)),
-            ..OpenBounds::default()
-        };
-        let st = engine.inner.lock();
-        engine.inner.admit_once_loaded(st, place, &device, "tts", &bounds).1
-    };
-    let tts = on_gpu("cuda:0", 2 * GIB, GIB);
-    let chat = Placement {
-        small: false,
-        ..tts.clone()
-    };
-    let started = Instant::now();
-    assert!(open(&chat, 5000).is_err() && started.elapsed() < Duration::from_secs(2));
-    assert!(open(&tts, 50).is_err() && started.elapsed() >= Duration::from_millis(50));
-    std::thread::scope(|scope| {
-        let waiting = scope.spawn(|| open(&tts, 10_000));
-        std::thread::sleep(Duration::from_millis(50));
-        let mut st = engine.inner.lock();
-        free.store(GIB, Ordering::SeqCst);
-        (st.slots[0].loading, st.slots[0].placed[0].movable) = (false, 9 * GIB);
-        drop(st);
-        engine.inner.changed.notify_all();
-        assert_eq!(waiting.join().expect("waits").expect("room").aside, [1]);
-    });
-}
+#[path = "engine_room_tests.rs"]
+mod room;

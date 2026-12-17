@@ -141,6 +141,8 @@ pub struct PlacementConfig {
     pub kv_cache: KvCache,
     /// The vision tower to place too; `None` for a model that sees no images.
     pub vision: Option<VisionSizes>,
+    /// By GPU (its name), the bytes of its free memory other models will take, or free (negative): the plan has the rest.
+    pub others: Vec<(String, i64)>,
 }
 
 impl Default for PlacementConfig {
@@ -160,6 +162,7 @@ impl Default for PlacementConfig {
             mtp: false,
             kv_cache: KvCache::Auto,
             vision: None,
+            others: Vec::new(),
         }
     }
 }
@@ -503,6 +506,19 @@ impl ContextsLimit {
             ),
             ContextsLimit::NoRoom => format!("{more} does not fit"),
         }
+    }
+}
+
+impl PlacementConfig {
+    /// What the other models ([`Self::others`]) leave of `free` bytes on the GPU `name`.
+    pub fn left_of(&self, name: &str, free: u64) -> u64 {
+        let on = |(gpu, _): &&(String, i64)| gpu == name;
+        let taken = self
+            .others
+            .iter()
+            .filter(on)
+            .fold(0i64, |sum, (_, n)| sum.saturating_add(*n));
+        free.saturating_add_signed(taken.saturating_neg())
     }
 }
 

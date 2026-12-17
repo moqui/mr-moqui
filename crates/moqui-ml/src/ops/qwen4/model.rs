@@ -312,6 +312,28 @@ pub struct Qwen4 {
 /// How much more than its steps need a GPU has free before a layer the plan had no room for goes to it.
 const SETTLED: u64 = 1 << 30;
 
+/// What must be free of a GPU for the last of the layers `aside` (each one's experts' bytes, and whether the plan had no
+/// room for it) to go back to it, its steps taking `work`: its own bytes and, while others stay in RAM, the `copied` bytes
+/// of one copied up for a prompt; or, for those the plan had there, room for them all, which needs no such copy once they
+/// are back. A layer the plan had no room for needs [`SETTLED`] more, so that it does not come and go with the plan's own
+/// reserve.
+fn room_to_return(aside: &[(u64, bool)], copied: u64, work: u64) -> u64 {
+    let Some((&(next, unplanned), rest)) = aside.split_last() else {
+        return 0;
+    };
+    let with_a_copy = next + if rest.is_empty() { 0 } else { copied };
+    if unplanned {
+        return with_a_copy + work + SETTLED;
+    }
+    let all: u64 = aside
+        .iter()
+        .filter(|(_, unplanned)| !unplanned)
+        .map(|(bytes, _)| bytes)
+        .sum();
+    let stay = aside.iter().any(|(_, unplanned)| *unplanned);
+    with_a_copy.min(all + if stay { copied } else { 0 }) + work
+}
+
 /// What the model holds on one GPU ([`Qwen4::gpus`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GpuUse {
@@ -775,28 +797,24 @@ impl Qwen4 {
     /// The plan `config` gives the body `body` on this machine now, without loading it (the Built-in page's preview):
     /// as [`Self::load_with`] plans, the devices opened and their free memory read.
     pub fn plan_for(body: &Path, config: &PlacementConfig) -> Result<Plan> {
-        Self::plan_with(ModelSizes::read(body)?, config, &|_| 0)
+        Self::plan_with(ModelSizes::read(body)?, config)
     }
 
-    /// [`Self::plan_for`] of a body whose sizes were read already, with `freed` bytes more free on the GPU it names.
-    pub fn plan_with(sizes: ModelSizes, config: &PlacementConfig, freed: &dyn Fn(&str) -> u64) -> Result<Plan> {
-        Self::placed(sizes, config, freed).map(|(_, _, plan)| plan)
+    /// [`Self::plan_for`] of a body whose sizes were read already.
+    pub fn plan_with(sizes: ModelSizes, config: &PlacementConfig) -> Result<Plan> {
+        Self::placed(sizes, config).map(|(_, _, plan)| plan)
     }
 
     /// The device, the second GPU where the plan puts layers there, and the plan of `config` for the body `body`.
     fn planned(body: &Path, config: &PlacementConfig) -> Result<(Device, Option<Device>, Plan)> {
-        Self::placed(ModelSizes::read(body)?, config, &|_| 0)
+        Self::placed(ModelSizes::read(body)?, config)
     }
 
     /// [`Self::planned`] of a body's sizes.
-    fn placed(
-        mut sizes: ModelSizes,
-        config: &PlacementConfig,
-        freed: &dyn Fn(&str) -> u64,
-    ) -> Result<(Device, Option<Device>, Plan)> {
+    fn placed(mut sizes: ModelSizes, config: &PlacementConfig) -> Result<(Device, Option<Device>, Plan)> {
         let free_of = |device: &Device| {
             let free = crate::device::gpu_memory(device).and_then(|m| m.available_bytes)?;
-            Some(free.saturating_add(freed(&crate::device::device_name(device))))
+            Some(config.left_of(&crate::device::device_name(device), free))
         };
         use moqui_ml_meta::device::DeviceKind;
         let kind = DeviceKind::parse(&config.device).map_err(|e| Error::Device(e.to_string()))?;
@@ -887,7 +905,8 @@ impl Qwen4 {
     /// Moving all of them would not free as much, or the body does not read: those moved before stay moved.
     pub fn make_room(&mut self, device: &Device, need: u64) -> Result<usize> {
         // nothing moves for room there is not
-        let most = free_on(device)? + self.movable(device);
+        let before = free_on(device)?;
+        let most = before + self.movable(device);
         if most < need {
             let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
             return Err(Error::Device(format!(
@@ -896,8 +915,9 @@ impl Qwen4 {
                 gib(most)
             )));
         }
-        let mut moved = 0;
-        while free_on(device)? < need {
+        let (mut moved, mut freed) = (0, 0);
+        // Vulkan may give memory back later than it is dropped: no more moves there than what is short
+        while free_on(device)? < need && !(device.is_vulkan() && before + freed >= need) {
             let next = self
                 .layers
                 .iter()
@@ -908,25 +928,23 @@ impl Qwen4 {
                         need as f64 / (1u64 << 30) as f64
                     ))
                 })?;
+            freed += self.layers[next].moe.experts.bytes();
             self.place_experts(next, &Device::Cpu)?;
             moved += 1;
         }
         Ok(moved)
     }
 
-    /// The layer whose experts are to come back to `device` next, and what must be free there for them: their bytes, what
-    /// the steps then need, and for a layer its plan had no room for also [`SETTLED`], so that it does not come and go
-    /// with the plan's own reserve.
+    /// The layer whose experts are to come back to `device` next, and what must be free there for them ([`room_to_return`]).
     fn back_room(&self, device: &Device) -> Option<(usize, u64)> {
-        let on = |il: &usize| self.layers[*il].device.same_device(device);
-        let il = self.aside.iter().copied().rfind(on)?;
-        let moe = &self.layers[il].moe;
-        let last = self.aside.iter().filter(|il| on(il)).count() == 1;
-        let steps = if last { self.work } else { self.own_room(device) };
+        let on = |il: &&usize| self.layers[**il].device.same_device(device);
+        let there: Vec<usize> = self.aside.iter().filter(on).copied().collect();
+        let bytes = |il: &usize| (self.layers[*il].moe.experts.bytes(), *il < self.planned_aside);
+        let aside: Vec<(u64, bool)> = there.iter().map(bytes).collect();
+        let copied = self.own_room(device).saturating_sub(self.work + self.reserve);
         // the run's own memory is taken by now, so it is not free besides
-        let steps = steps.saturating_sub(super::placement::RUNTIME + if last { 0 } else { self.reserve });
-        let settled = if il < self.planned_aside { SETTLED } else { 0 };
-        Some((il, moe.experts.bytes() + steps + settled))
+        let work = self.work.saturating_sub(super::placement::RUNTIME);
+        Some((*there.last()?, room_to_return(&aside, copied, work)))
     }
 
     /// The experts that went to RAM last back on their GPU `on`, where that leaves `keep` bytes beside what
@@ -1389,4 +1407,26 @@ fn shares_system_memory(device: &Device) -> bool {
         return total.is_some_and(|total| vulkan.info().memory >= total / 10 * 9);
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{room_to_return, SETTLED};
+
+    /// Two layers that fit together go back though a prompt's copy would not fit beside one of them; more than fit go
+    /// while a copy does; and with layers the plan left in RAM the copy stays needed.
+    #[test]
+    fn layers_go_back_when_they_all_fit_or_a_copy_does() {
+        let (layer, copied, work) = (100, 250, 20);
+        assert_eq!(room_to_return(&[], copied, work), 0);
+        assert_eq!(room_to_return(&[(layer, false); 1], copied, work), 120);
+        assert_eq!(room_to_return(&[(layer, false); 2], copied, work), 220, "both");
+        assert_eq!(
+            room_to_return(&[(layer, false); 9], copied, work),
+            370,
+            "one and a copy"
+        );
+        assert_eq!(room_to_return(&[(layer, true), (layer, false)], copied, work), 370);
+        assert_eq!(room_to_return(&[(layer, true); 2], copied, work), 370 + SETTLED);
+    }
 }

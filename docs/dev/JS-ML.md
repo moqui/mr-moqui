@@ -47,7 +47,7 @@ A callback that returns `false` ends a `speak` or `generate` loop. A script may 
 next caller of the session its model (the framework's chat script keeps its conversations' caches there).
 
 A script whose model places itself over the GPUs and the RAM (its settings' `places_itself`) may have three functions more,
-called between its steps: `held(model)`, giving what it holds now, which admission counts, as `{mapped_bytes, gpus:
+called between its steps: `held(model)`, giving what it holds now, which admission counts, as `{mapped_bytes, parked, gpus:
 [{device, bytes, movable, steps, back}], aside: {layers, of, rate, rate_before}}`; `make_room(model, device, bytes)`, which moves a part of it
 to RAM until so much of the GPU is free; and `move_back(model, device, keep)`, which takes a part back and says
 whether it did, so that it is called again ([Built-in models, Room on a GPU](../ai/Built-In-Models.md#room-on-a-gpu)).
@@ -58,7 +58,8 @@ at once (their callers join it rather than load another; past them a caller wait
 their calls together. It has `start(model, messages, opts, onToken)`, which takes a call's prompt (Qwen4's queues it,
 to run a piece a step) and gives back a job of its own, and `step(model, jobs)`, a step of every running call that
 streams each one's tokens through its own `onToken` and answers, aligned with the jobs, a finished call's result or
-`null` for one that goes on; calls start between steps. A result of `{error: "..."}` alone fails that call and no other;
+`null` for one that goes on; calls start between steps. A job whose prompt still runs says so (`prompting: true`): a step
+may then leave it out, while speech runs on the same GPU. A result of `{error: "..."}` alone fails that call and no other;
 a `step` that throws fails every running call, so a script catches what is one call's fault. A call's stop or deadline reaches it alone (its `onToken`
 answers `false`, the script ends it at the next step; past its deadline its answer is an interruption), and its tokens
 go to its caller without waiting on a slow one. `onToken()` with no token sends nothing and answers the same, so a

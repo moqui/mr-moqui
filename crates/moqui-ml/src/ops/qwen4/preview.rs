@@ -147,8 +147,8 @@ fn sizes_of(body: &Path) -> Result<ModelSizes> {
     Ok(sizes)
 }
 
-/// The plan of a Qwen4 model in `dir` with `files` at its `settings` on `device` now ([`Qwen4::plan_for`]), with
-/// `freed` bytes more free on a GPU (what models to be unloaded hold), and the config it was made at; `None` when no body is among its files (not a Qwen4 model, or its files not named so).
+/// The plan of a Qwen4 model in `dir` with `files` at its `settings` on `device` now ([`Qwen4::plan_for`]), beside
+/// `others` ([`PlacementConfig::others`]), and the config it was made at; `None` when no body is among its files (not a Qwen4 model, or its files not named so).
 ///
 /// # Errors
 ///
@@ -159,15 +159,16 @@ pub fn plan_of(
     files: &[String],
     settings: &Value,
     device: &str,
-    freed: &dyn Fn(&str) -> u64,
+    others: &[(String, i64)],
 ) -> Option<Result<(Plan, PlacementConfig)>> {
     let body = body_of(dir, files, settings)?;
     Some((|| {
         let mut config = PlacementConfig::of_settings(settings, device)?;
+        config.others = others.to_vec();
         // a tower that does not read is left out, as the load leaves it
         config.vision = vision_of(dir, files, settings).and_then(|file| VisionSizes::read(&file).ok());
         // the header read once per file; the plan made again each time, against the devices' free memory now
-        let plan = Qwen4::plan_with(sizes_of(&body)?, &config, freed)?;
+        let plan = Qwen4::plan_with(sizes_of(&body)?, &config)?;
         Ok((plan, config))
     })())
 }
@@ -178,9 +179,9 @@ pub fn report_of(
     files: &[String],
     settings: &Value,
     device: &str,
-    freed: &dyn Fn(&str) -> u64,
+    others: &[(String, i64)],
 ) -> Option<PlanReport> {
-    Some(match plan_of(dir, files, settings, device, freed)? {
+    Some(match plan_of(dir, files, settings, device, others)? {
         Ok((plan, config)) => report(&plan, &config),
         Err(error) => PlanReport {
             device: device.to_string(),

@@ -300,6 +300,27 @@ pub fn save_kernel_caches() {
     }
 }
 
+/// The other GPUs of `first`'s backend that a model set to no device may go to when `first` has no room: CUDA's that open,
+/// or Vulkan's discrete ones, with at least half of `first`'s memory (a small card beside a large one is a slower one
+/// too). None for a CPU, Metal or an integrated GPU.
+pub fn other_gpus(first: &Device) -> Vec<Device> {
+    let kinds: Vec<DeviceKind> = if first.is_cuda() {
+        (0..8).map(DeviceKind::Cuda).collect()
+    } else if first.is_vulkan() && !is_integrated_gpu(first) {
+        let gpus = vulkan_gpus();
+        let discrete = gpus.iter().filter(|gpu| gpu.discrete);
+        discrete.map(|gpu| DeviceKind::Vulkan(gpu.ordinal)).collect()
+    } else {
+        return Vec::new();
+    };
+    let total = |device: &Device| gpu_memory(device).and_then(|memory| memory.total_bytes);
+    let least = total(first).map_or(0, |total| total / 2);
+    let opened = kinds.into_iter().filter_map(|kind| device(kind).ok());
+    opened
+        .filter(|other| !other.same_device(first) && total(other).is_some_and(|total| total >= least))
+        .collect()
+}
+
 /// What a GPU has free now and in all, for admission (plans/archive/ML-Helper.md H-6): candle's CUDA by its driver
 /// (`cuMemGetInfo`, for the whole device, other processes' use included); candle's Metal by its working set
 /// (`recommendedMaxWorkingSetSize` less what the device has allocated; compiled only on macOS); candle's Vulkan by its

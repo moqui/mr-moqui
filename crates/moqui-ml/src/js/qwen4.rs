@@ -186,6 +186,7 @@ fn this_sequence(s: &mut Scope<'_>, what: &str) -> Res<Rc<Sequence>> {
 fn placement(s: &mut Scope<'_>, ml: &Ml, o: Option<&ObjectRef>) -> Res<PlacementConfig> {
     let mut config = PlacementConfig {
         device: crate::device::device_name(&ml.env.device),
+        others: ml.env.others.clone(),
         ..PlacementConfig::default()
     };
     if let Some(device) = get_string(s, o, "device")? {

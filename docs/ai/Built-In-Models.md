@@ -73,7 +73,7 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | `voices` | For `tts`: `id`, and optional `name`, `language`, `gender`. |
 | `embedding` | For `embed`, required: `dims`, `query_prefix`, `document_prefix`. |
 | `dtype` | What the script runs the weights at (`f32`, `f16`, `bf16`); absent is f32 on a CPU and the file's own on a GPU. Qwen3-TTS's script loads f16 at f32 (its code predictor overflows at f16). |
-| `working_memory_mb` | The working memory a session needs beyond its weights at the default context (256 when absent). |
+| `working_memory_mb` | The working memory a session needs beyond its weights at the default context (256 when absent). Its script's heap is given it too; where its calls take less of a GPU, its setting `gpu_working_mb` says how much, and that is what admission counts there. |
 | `family` | The family it is a variant of (`qwen3-asr`): a binding may name the family, which resolves when a session opens ([Families](#families)). Lower case as an id, never a model's id; a family's variants share a mode. |
 | `devices` | `gpu`, `cpu` or both (absent): what the variant is meant for among its family's. A family prefers a `["gpu"]` variant on a GPU. |
 | `keeps_up_on` | Device classes (as `dtype_on` names them: `cpu`, `cuda`, `metal`, `vulkan`, `vulkan-integrated`; absent is every one): where the variant keeps up live, for its family. A family passes over it on a device of another class (Qwen3-TTS on a Mac's Metal; [Families](#families)), unless that leaves the family nothing at all; a binding of the model's own id runs it anywhere. For a model meant for a GPU alone (`devices` `["gpu"]`), the GPU build of the helper its Set up page names when that is not here ([Setting up a model](#setting-up-a-model)). |
@@ -157,8 +157,8 @@ pinned revision with only the files its script reads:
   key/value heads of 128), 112 KiB in bf16, for the prompt (the text's tokens and about 11 more) and every frame. At
   the defaults' worst case, 512 text tokens and 2400 frames, that is about 2,920 positions, 640 MiB in f32 (320 MiB in
   bf16), and up to half again for a moment while a buffer doubles; the catalog's `working_memory_mb` (1536) covers it
-  with the prefill's attention (chunks of 512 queries) and the codec's stream. A larger `max_frames` or
-  `max_text_tokens` needs a larger `working_memory_mb`.
+  with the prefill's attention (chunks of 512 queries) and the codec's stream. On a GPU, in bf16, its `gpu_working_mb` (768)
+  is what is counted. A larger `max_frames` or `max_text_tokens` needs more of both.
 - **Qwen4** (plans/Qwen4-Local.md) runs whole in Rust (`ec.ml.Qwen4`, docs/dev/JS-ML.md, "Whole models in Rust"):
   `ml/qwen4.js` renders, streams and keeps the conversation, with `ml/chat.js`'s contract and its text side
   (`lib/chat_text.js`: the template, untrusted text, tool calls held to a grammar, stops). Its own plan places it
@@ -639,23 +639,36 @@ environment name, `moqui_conf__ml__download=auto`):
 
 ### Room on a GPU
 
-A large chat model fills a GPU, and speech, embedding and reranking models are wanted beside it. When a load lacks GPU memory,
-the engine makes room:
+A large chat model fills a GPU, and speech, embedding and reranking models are wanted beside it.
+
+**Where a model goes.** Set to no device, with `ml@device` `auto`, a model goes to the first GPU while it has room, else to
+another of the same backend that does (one that has its weights first), before anything is moved or unloaded for it: on two GPUs
+speech goes beside what Qwen4 leaves free on the second, and Qwen4 keeps its speed. The other GPUs are CUDA's, or Vulkan's
+discrete ones, with at least half the first's memory, opened only when they are wanted. A variant a family chose for the GPU
+moves so too. A model that places itself does not, nor one with a device in its Settings.
+
+When a load lacks GPU memory on each of them, the engine makes room, where the least has to move:
 
 - **By unloading the idle**, those idle the longest first, and only when that makes the load fit. A model over several GPUs
   (Qwen4) counts on each by what it holds there. For Qwen4's own load, idle chat models are unloaded while its plan
   would leave layers' experts in RAM, and the small models only where it would not fit at all. Conversations parked in RAM
   go with their model: the next turn of one runs its prompt from the start.
 - **By stepping aside**: for a speech, embedding or reranking model, a large one set to it first moves the experts of as many
-  layers to RAM as the load needs, where the RAM has room for them. It does so between two steps, so a reply it is
-  writing goes on, more slowly. When that is not enough, the idle are unloaded. A small model opened while the large one
-  loads waits for that load to end.
+  layers to RAM as the load needs, with what its own steps and the loaded models' calls take there (a model's
+  `gpu_working_mb` setting, else its working memory), where the RAM and `ml@max-memory-mb` have room for them. It does so
+  between two steps, so a reply it is writing goes on, more slowly. When that is not enough, the idle are unloaded.
+- **In turn.** A small model that needs room made waits, its thread held, for loads under way on its GPUs to end, and a model
+  that places itself waits for those on any; its plan leaves the loaded models what their calls take. So a call's speech and
+  the model that answers it may open at once.
 - **The layers go back** once their GPU has had the room for a minute (the engine looks every half minute), one between
   two steps, the last to leave first. So do layers the model's load had no room for, unless its settings keep them in RAM
-  (`cpu_expert_layers`).
+  (`cpu_expert_layers`). None goes while another model loads there, and while others are loaded their calls' memory stays
+  free.
 - **Speech goes first.** A GPU runs the work of all its models in turn, so a long prompt would hold up each of a speech
-  model's many small steps. While a speech call runs on one of its GPUs, a model that steps several calls (Qwen4) holds back
-  the next piece of a prompt until the call ends, for at most a second a piece; replies being written go on beside it.
+  model's many small steps. While a speech call runs on one of its GPUs (not while it waits for its caller to take what it
+  made), a model that steps several calls (Qwen4) leaves the prompts out of its steps, and the replies being written go on. A
+  prompt's next piece waits for a second at most, and all of them together for about as long as the prompt runs: beside speech
+  that never pauses a long prompt takes about twice its time.
 
 The setting `make_room`, on a model's Set up page, says what a model does (it applies at its next load):
 
@@ -667,9 +680,6 @@ The setting `make_room`, on a model's Set up page, says what a model does (it ap
 
 The Built-in page shows what each loaded model holds on each GPU, and for one that stepped aside how many layers are in RAM,
 for which model, and its tokens a second now and before.
-
-**With two GPUs, put the speech models on the second** (the device `cuda:1` in their Settings): a model with no device of its
-own loads on the first, which Qwen4 fills, while most of the second is free. Nothing has to move then.
 
 Measured in [Assist-Upgrades2](../../plans/Assist-Upgrades2.md#measured), by the opt-in tests of
 `crates/moqui-ml/tests/qwen4_room.rs` on the real files: what Qwen4's contexts leave, what a layer moved costs, an unload

@@ -31,7 +31,8 @@
 //   experts in RAM; on Metal all), what it holds on each GPU and could free there, and how many layers' experts are in RAM
 //   for want of room with its tokens a second then and before. The engine counts it, and calls
 //   `make_room(model, device, bytes)` to have experts go to RAM until another model has so much of a GPU, and
-//   `move_back(model, device, keep)` to have a layer's come back, where the GPU has the room. Whether it does, the
+//   `move_back(model, device, keep)` to have a layer's come back, where the GPU has the room. A job says `prompting` while
+//   its prompt runs, which the engine then holds back for a speech call on the same GPU. Whether it does, the
 //   `make_room` setting says (`unload`, `step-aside`, `stay`; docs/ai/Built-In-Models.md).
 // - **Thinking.** `reasoning_effort` (`off`, `low`, `high`, `xhigh`: the template's; the conf's levels send it) says how
 //   much it thinks, `off` not at all; without it `enable_thinking` (false) says whether, at the template's `high`.
@@ -172,6 +173,7 @@ function held(model) {
     // a helper of before this has no `held`
     if (!model.q.held) return {}
     const out = model.q.held()
+    out.parked = model.parked_bytes
     const r = model.rates
     if (r.now !== null && r.least !== null && out.aside.layers > r.least) {
         out.aside.rate = r.now
@@ -601,7 +603,6 @@ function lay_out(model, job) {
     job.base = taken.base
     // the prompt queued a segment at a time, each `marks` entry where one ends (an opening kept for others there, or the
     // messages' end, a snapshot taken for the next turn)
-    // typed, whose parts are cut at any length (`Array.slice` loses what is past 65,536)
     job.ids = Uint32Array.from(ids)
     job.images = images
     try {
