@@ -21,6 +21,9 @@
 //! [`decoded_reliably`]) is not as the file has it: both are left out here, so their cells keep their values. An ods's
 //! are OpenFormula (`of:=SUM([.A1:.A3])`), translated by [`open_formula_to_excel`]; one that cannot be (a reference
 //! across sheets, another file's) is left out.
+//!
+//! No xls reaches here today: [`super::check_book`] refuses one before calamine opens it. Its branches stay, tested on
+//! formula text, for a bounded xls reader.
 
 use calamine::{Range, Reader, Sheets};
 use moqui_lib::error::Error as LibError;

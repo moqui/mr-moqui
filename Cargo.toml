@@ -218,7 +218,8 @@ datamatrix = { version = "0.3.3", default-features = false }
 # Dates, times and zones everywhere. 1.0: gix, russh-sftp, revue and huskarl are on it too, so the graph has one jiff.
 jiff = "1"
 regex = "1"
-# The release tools (crates/moqui-release): JUnit reports and component.xml, and version numbers. Already in the graph.
+# The release tools (crates/moqui-release): JUnit reports and component.xml, and version numbers; the ods guard of
+# moqui-core (service/spreadsheet_guard.rs). Already in the graph under calamine.
 quick-xml = "0.42"
 semver = "1"
 # serde is already in the crate's default set. Named so it stays if defaults change.

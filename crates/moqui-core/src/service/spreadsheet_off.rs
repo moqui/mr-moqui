@@ -99,6 +99,7 @@ pub struct SheetText {
     pub sheet_names: Vec<String>,
     pub sheet_name: String,
     pub rows: Vec<Vec<String>>,
+    pub row_numbers: Vec<u32>,
 }
 
 /// # Errors
