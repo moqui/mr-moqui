@@ -714,6 +714,20 @@ fn agents_of(factory: &ExecutionContextFactory, feature: &str) -> Vec<AgentDef> 
         .collect()
 }
 
+/// The features of the agents that `agent_id` may give tasks to.
+pub fn worker_features_of(factory: &ExecutionContextFactory, agent_id: &str) -> Vec<String> {
+    let Ok(facade) = facade(factory) else {
+        return Vec::new();
+    };
+    let agent = quietly(|| AgentDef::load(&facade, agent_id)).ok().flatten();
+    let workers = agent.map(|agent| crate::tools::tasks::workers_of(&facade, &agent));
+    let workers = workers.unwrap_or_default();
+    workers
+        .iter()
+        .map(|worker| worker_feature(worker).to_string())
+        .collect()
+}
+
 /// The reasoning level a feature's calls are made at: that of `agent_id`, or with none of the agents whose feature it
 /// is when they are of one mind, which comes before its binding's ([`feature_reasoning`]).
 pub fn level_used(factory: &ExecutionContextFactory, feature: &str, agent_id: Option<&str>) -> ReasoningLevel {

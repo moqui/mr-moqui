@@ -85,6 +85,35 @@ pub(crate) fn start(manager_id: &str, ask: &Ask<'_>, limits: RunLimits) -> Resul
     super::start_run(&factory, &request).map_err(|error| format!("The worker could not start: {error}"))
 }
 
+/// The conversation of a worker's manager, and whose it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Managed {
+    pub conversation_id: String,
+    pub user_id: String,
+}
+
+/// The conversation that gave the worker's conversation `conversation_id` its task: what is that conversation's own (the
+/// worktree it works in) is read there by its workers, also in a later turn of the user's with one. `None` for a conversation
+/// that is no worker's.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read, or the manager's run is gone: where it worked is not known then.
+pub fn managed_by(facade: &EntityFacade, conversation_id: &str) -> Result<Option<Managed>, Error> {
+    quietly(|| {
+        let Some(parent) = super::model::manager_of(facade, conversation_id)? else {
+            return Ok(None);
+        };
+        let manager = load_run(facade, &parent)?.ok_or_else(|| {
+            Error::new("the conversation that gave this worker its task is gone, and with it where it worked")
+        })?;
+        Ok(Some(Managed {
+            conversation_id: manager.conversation_id,
+            user_id: manager.user_id,
+        }))
+    })
+}
+
 /// Stop the worker's run `run_id`; a failure is logged, and the recovery sweep stops it then ([`sweep`]).
 pub(crate) fn stop(factory: &Arc<ExecutionContextFactory>, run_id: &str) {
     if let Err(error) = super::cancel_run(factory, run_id, None) {

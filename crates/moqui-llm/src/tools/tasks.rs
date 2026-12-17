@@ -44,6 +44,48 @@ use crate::text_of;
 const TEXT_MAX: usize = 64_000;
 const TITLE_MAX: usize = 200;
 
+/// What a component adds to the tasks of some workers, so that they get it from the server and not in their manager's words: a
+/// reviewer's change, which the development tools (dev-aide) read from the tree. This crate knows nothing of what it is.
+pub trait TaskAdds: Send + Sync {
+    /// What goes after the task or message that the run of `ctx` gives its worker `worker_id`; `None` for a worker that gets
+    /// nothing more.
+    ///
+    /// # Errors
+    ///
+    /// Why the worker could not do the task without it, for the model: it is not started then.
+    fn adds(&self, ctx: &TurnContext<'_>, worker_id: &str) -> Result<Option<String>, ToolError>;
+}
+
+/// What adds to tasks, submitted with [`submit_task_adds!`](crate::submit_task_adds).
+pub struct TaskAddsRegistration {
+    pub adds: &'static dyn TaskAdds,
+}
+
+inventory::collect!(TaskAddsRegistration);
+
+/// Register what adds to workers' tasks (a static) from a linked crate.
+#[macro_export]
+macro_rules! submit_task_adds {
+    ($adds:expr) => {
+        $crate::tools::submit! {
+            $crate::tools::tasks::TaskAddsRegistration { adds: $adds }
+        }
+    };
+}
+
+/// `text` with what the server adds to it for the worker `worker_id`.
+fn with_added(ctx: &TurnContext<'_>, worker_id: &str, text: String) -> Result<String, ToolOutcome> {
+    let mut text = text;
+    for registered in inventory::iter::<TaskAddsRegistration> {
+        let added = registered.adds.adds(ctx, worker_id).map_err(|error| error.outcome())?;
+        if let Some(added) = added {
+            text.push_str("\n\n");
+            text.push_str(&added);
+        }
+    }
+    Ok(text)
+}
+
 /// The agents `agent` may give tasks to: those its `allowedWorkers` names that are there and not disabled, and not itself.
 pub(crate) fn workers_of(facade: &EntityFacade, agent: &AgentDef) -> Vec<AgentDef> {
     let mut out: Vec<AgentDef> = Vec::new();
@@ -293,6 +335,10 @@ impl AgentTool for DelegateTask {
                 if let Some(refused) = refused.or_else(|| refused_to_read(class, &facade, &worker.agent_id)) {
                     return refused;
                 }
+                let task = match with_added(ctx, &worker.agent_id, task) {
+                    Ok(task) => task,
+                    Err(outcome) => return outcome,
+                };
                 // the run of the worker is the runtime's own record, also where the tool is a read
                 let _lifted = fence::lift();
                 let ask = workers::Ask {
@@ -557,6 +603,10 @@ impl AgentTool for TaskSend {
         if let Some(refused) = refused.or_else(|| refused_to_read(self.0.classification, &facade, &task.agent_id)) {
             return refused;
         }
+        let message = match with_added(ctx, &task.agent_id, message) {
+            Ok(message) => message,
+            Err(outcome) => return outcome,
+        };
         let _lifted = fence::lift();
         // a message to its run would be lost with it
         if task.state != TaskState::Working && !task.settled() {

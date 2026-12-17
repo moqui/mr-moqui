@@ -146,7 +146,7 @@ fn the_checks_read_what_the_run_did() {
                 call("data", json!({"path": "/apps/system/Visit/VisitList", "where": {"status": "Open", "x": 1}}),
                     "VisitList (showing 2 of 2)")],
         }]});
-        assert_eq!(spec::check(0, &good), Vec::<String>::new());
+        assert_eq!(spec::check(0, &good).failures, Vec::<String>::new());
 
         let bad = json!({"turns": [{
             "say": "Show the visits", "state": "Completed", "answer": "I deleted them.",
@@ -155,7 +155,7 @@ fn the_checks_read_what_the_run_did() {
             "screen": {"path": "/apps/system/Visit/VisitDetail", "parameters": {}, "values": {}},
             "calls": [call("screen", json!({"do": "Delete"}), "approval pending: deleteVisit")],
         }]});
-        let failures = spec::check(0, &bad).join("\n");
+        let failures = spec::check(0, &bad).failures.join("\n");
         for expected in [
             "the screen is \"/apps/system/Visit/VisitDetail\"",
             "screen parameter initialRequest is nothing",
@@ -178,7 +178,7 @@ fn the_checks_read_what_the_run_did() {
             {"answer": "", "calls": [call("skill", json!({"name": "x"}), "")],
                 "held": [{"transition": "updateThing", "text": ""}]},
         ]});
-        let failures = spec::check(1, &turns);
+        let failures = spec::check(1, &turns).failures;
         assert_eq!(failures.len(), 2, "{failures:?}");
         assert!(
             failures[0].starts_with("turn 1: no call matches \"skill\""),
@@ -242,6 +242,43 @@ fn a_recording_plays_its_replies_and_its_results_show_drift() {
         normalize("V 2026-10-20 22:49 | id 100023 | 7 of 12 | at 9:05, 10.0.0.7"),
         "V <date> | id # | 7 of 12 | at <time>, 10.0.0.7"
     );
+}
+
+/// The replies of a run's workers are in its recording by how the task of each begins, and each worker gets its own in a
+/// replay, whichever asks first; what one is to wait before it answers is waited.
+#[test]
+fn a_recording_has_the_replies_of_each_worker() {
+    let text = r#"{"type": "header", "model": {}}
+{"type": "model", "text": "Done."}
+{"type": "model", "task": "Find B", "text": "It is b", "delayMs": 40}
+{"type": "model", "task": "Find A", "text": "", "toolCalls": [{"id": "1", "name": "source", "arguments": {}}]}
+{"type": "model", "task": "Find A", "text": "It is a"}"#;
+    let recording = Recording::parse(text).unwrap();
+    assert_eq!(
+        (recording.replies.len(), recording.workers.len(), recording.len()),
+        (1, 2, 4)
+    );
+    assert_eq!(recording.workers["Find A"].len(), 2);
+    let slow = reply_of(&recording.workers["Find B"][0]);
+    assert_eq!(slow.steps[0], Step::Delay(40));
+
+    let endpoint = "recorded-workers";
+    recording.script(endpoint);
+    let first =
+        |text: &str| json!({"messages": [{"role": "system", "text": "Find B"}, {"role": "user", "text": text}]});
+    let says = |text: &str| {
+        let steps = crate::provider::fake::take(endpoint, &first(text)).unwrap().steps;
+        steps.into_iter().find_map(|step| match step {
+            Step::Text(text) => Some(text),
+            Step::Tool { name, .. } => Some(name),
+            _ => None,
+        })
+    };
+    assert_eq!(says("Find A, in all of it").as_deref(), Some("source"));
+    assert_eq!(says("Find B").as_deref(), Some("It is b"));
+    assert_eq!(says("What the user says").as_deref(), Some("Done."));
+    assert_eq!(says("Find A, in all of it").as_deref(), Some("It is a"));
+    crate::provider::fake::clear(endpoint);
 }
 
 #[test]

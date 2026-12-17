@@ -47,6 +47,8 @@ pub mod waits;
 pub(crate) mod wall;
 pub(crate) mod workers;
 
+pub use workers::{managed_by, Managed};
+
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]

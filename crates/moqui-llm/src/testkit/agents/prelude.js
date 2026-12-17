@@ -137,12 +137,13 @@
 
     // ---- setup and cleanup ----
 
-    const run = (fn) => {
+    const run = (fn, about) => {
         if (typeof fn !== "function") return JSON.stringify({});
-        try { fn(); return JSON.stringify({}); } catch (e) { return JSON.stringify({ error: message(e) }); }
+        try { fn(about || {}); return JSON.stringify({}); } catch (e) { return JSON.stringify({ error: message(e) }); }
     };
     A.specPhase = (name) => run(A.spec && A.spec[name]);
-    A.taskPhase = (index, name) => run(A.spec && A.spec.tasks[index] && A.spec.tasks[index][name]);
+    // a task's setup gets its conversation: {conversationId, userId, replay}
+    A.taskPhase = (index, name, about) => run(A.spec && A.spec.tasks[index] && A.spec.tasks[index][name], about);
 
     // ---- checks ----
 
@@ -272,9 +273,11 @@
         }
         const view = whole(observed);
         if (task.expect) failures.push(...evaluate("", task.expect, view));
+        // what a verify measured, a line each, for the report
+        let notes = [];
         if (typeof task.verify === "function") {
-            try { task.verify(view); } catch (e) { failures.push(`verify: ${message(e)}`); }
+            try { notes = [].concat(task.verify(view) || []).map(String); } catch (e) { failures.push(`verify: ${message(e)}`); }
         }
-        return JSON.stringify({ failures });
+        return JSON.stringify({ failures, notes });
     };
 })(globalThis);

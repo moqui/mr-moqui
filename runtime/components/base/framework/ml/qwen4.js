@@ -274,6 +274,7 @@ function park(model, conv, t) {
         free(conv.base)
     }
     t.park_ms = (t.park_ms || 0) + Date.now() - started
+    ec.logger.debug(`qwen4: parked a conversation of ${ran(live)} tokens in ${Date.now() - started} ms`)
     const shared = base && base.shares_caches(live)
     const bytes = live.bytes + live.cache_bytes + (base ? base.bytes + (shared ? 0 : base.cache_bytes) : 0)
     conv.slot = -1
@@ -484,6 +485,7 @@ function take_context(model, job, scope, ids, images, t) {
         const started = Date.now()
         ctx = ctx.resume(model.slots[slot].root)
         t.resume_ms = Date.now() - started
+        ec.logger.debug(`qwen4: resumed a conversation of ${ran(ctx)} tokens in ${t.resume_ms} ms`)
     } else if (ctx === conv.base) {
         free(conv.live)
     }

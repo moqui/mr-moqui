@@ -410,6 +410,10 @@ impl TaskJob<'_> {
                             .get("reasoningLevel")
                             .and_then(Json::as_str)
                             .unwrap_or("low");
+                        // the workers' replies are in the recording too, whatever their features are bound to here
+                        for feature in profile::worker_features_of(self.factory, &self.spec.agent) {
+                            rows.bind(self.factory, &feature, profile::REPLAY_MODEL, reasoning)?;
+                        }
                         rows.bind(self.factory, self.feature, profile::REPLAY_MODEL, reasoning)
                     }) {
                         failures.push(format!("the replay model could not be set: {error}"));
@@ -461,20 +465,48 @@ impl TaskJob<'_> {
         );
         result.transcript = Some(out.path().to_path_buf());
 
-        if let Err(error) = spec::phase(Some(self.index), "setup") {
-            result.outcome = TaskOutcome::Failed(vec![format!("the task's setup failed: {error}")]);
-            let _ = spec::phase(Some(self.index), "cleanup");
-            out.line(&json!({"type": "result", "passed": false, "failures": [format!("setup: {error}")]}));
-            out.finish();
-            return;
-        }
+        // before the task's setup, which may make what is the conversation's own, such as a worktree; after it for a user whom
+        // the setup makes
+        let username = self.task.user.as_deref().unwrap_or(&self.spec.user);
+        let begin = || -> Result<Option<(String, String)>, String> {
+            let Some(user_id) = user_id_of(self.facade, username) else {
+                return Ok(None);
+            };
+            let made = self.conversation(&user_id);
+            let id = made.map_err(|error| format!("the conversation could not be made: {error}"))?;
+            Ok(Some((user_id, id)))
+        };
+        let begun = begin().and_then(|begun| {
+            let mut about = begun.as_ref().map_or(
+                json!({}),
+                |(user_id, id)| json!({"conversationId": id, "userId": user_id}),
+            );
+            about["replay"] = json!(recording.is_some());
+            spec::phase_with(Some(self.index), "setup", &about)
+                .map_err(|error| format!("the task's setup failed: {error}"))?;
+            begun
+                .map_or_else(begin, |begun| Ok(Some(begun)))?
+                .ok_or_else(|| format!("there is no user {username}"))
+        });
+        let (user_id, conversation_id) = match begun {
+            Ok(begun) => begun,
+            Err(why) => {
+                let _ = spec::phase(Some(self.index), "cleanup");
+                out.line(&json!({"type": "result", "passed": false, "failures": [why]}));
+                out.finish();
+                result.outcome = TaskOutcome::Failed(vec![why]);
+                return;
+            }
+        };
         // the telemetry of the setup and the tasks before, stored before the model looks for it (a task on Monitor's
         // Traces reads spans that would otherwise wait in the export queue)
         moqui_core::telemetry::for_factory(self.factory).flush();
-        let turns = self.turns(&mut failures, &mut result.notes, &mut out);
+        let turns = self.turns(&user_id, &conversation_id, &mut failures, &mut result.notes, &mut out);
         let observed = json!({"turns": turns.iter().map(observe::TurnSeen::to_check).collect::<Vec<_>>()});
         if failures.is_empty() || !turns.is_empty() {
-            failures.extend(spec::check(self.index, &observed));
+            let checked = spec::check(self.index, &observed);
+            failures.extend(checked.failures);
+            result.notes.extend(checked.notes);
         }
         if let Err(error) = spec::phase(Some(self.index), "cleanup") {
             result.notes.push(format!("the task's cleanup failed: {error}"));
@@ -482,11 +514,11 @@ impl TaskJob<'_> {
         let mut drift = Vec::new();
         if let Some(recording) = &recording {
             let made = fake::requests(profile::REPLAY_MODEL).len();
-            if made != recording.replies.len() {
+            if made != recording.len() {
                 failures.push(format!(
                     "the run asked the model {made} time(s); the recording has {} repl{}",
-                    recording.replies.len(),
-                    if recording.replies.len() == 1 { "y" } else { "ies" }
+                    recording.len(),
+                    if recording.len() == 1 { "y" } else { "ies" }
                 ));
             }
             let now: Vec<(String, String)> = turns
@@ -512,25 +544,15 @@ impl TaskJob<'_> {
         out.finish();
     }
 
-    /// The task's turns: a conversation with the start page, a run per message, each read back.
+    /// The task's turns in its conversation: a run per message, each read back.
     fn turns(
         &self,
+        user_id: &str,
+        conversation_id: &str,
         failures: &mut Vec<String>,
         notes: &mut Vec<String>,
         out: &mut transcript::Transcript,
     ) -> Vec<observe::TurnSeen> {
-        let username = self.task.user.as_deref().unwrap_or(&self.spec.user);
-        let Some(user_id) = user_id_of(self.facade, username) else {
-            failures.push(format!("there is no user {username}"));
-            return Vec::new();
-        };
-        let conversation_id = match self.conversation(&user_id) {
-            Ok(id) => id,
-            Err(error) => {
-                failures.push(format!("the conversation could not be made: {error}"));
-                return Vec::new();
-            }
-        };
         let timeout = self
             .task
             .timeout
@@ -546,8 +568,8 @@ impl TaskJob<'_> {
         let mut seen = Vec::new();
         for (at, turn) in self.task.turns.iter().enumerate() {
             let turn_started = Instant::now();
-            let state = crate::screen::load_state(self.facade, &conversation_id).ok().flatten();
-            let attachments = match self.attach(&user_id, &conversation_id, &turn.attach) {
+            let state = crate::screen::load_state(self.facade, conversation_id).ok().flatten();
+            let attachments = match self.attach(user_id, conversation_id, &turn.attach) {
                 Ok(attachments) => attachments,
                 Err(error) => {
                     failures.push(format!("turn {}: {error}", at + 1));
@@ -555,9 +577,9 @@ impl TaskJob<'_> {
                 }
             };
             let request = StartRequest {
-                user_id: user_id.clone(),
+                user_id: user_id.to_string(),
                 agent_id: self.spec.agent.clone(),
-                conversation_id: Some(conversation_id.clone()),
+                conversation_id: Some(conversation_id.to_string()),
                 surface: self.surface,
                 text: turn.say.clone(),
                 tail: Some(self.tail(state.as_ref())),
@@ -583,14 +605,14 @@ impl TaskJob<'_> {
             };
             let ended = self.settle(
                 &started.run_id,
-                &user_id,
+                user_id,
                 timeout,
                 &mut answers,
                 &mut approvals,
                 notes,
                 out,
             );
-            let mut observed = match observe::observe(self.facade, &conversation_id, &started.run_id, &turn.say) {
+            let mut observed = match observe::observe(self.facade, conversation_id, &started.run_id, &turn.say) {
                 Ok(observed) => observed,
                 Err(error) => {
                     failures.push(format!("turn {}: the run could not be read: {error}", at + 1));
@@ -619,7 +641,7 @@ impl TaskJob<'_> {
             }
         }
         if let Some(turn) = seen.last_mut() {
-            turn.prefix_chars = observe::prefix_chars(self.facade, &conversation_id);
+            turn.prefix_chars = observe::prefix_chars(self.facade, conversation_id);
         }
         seen
     }
