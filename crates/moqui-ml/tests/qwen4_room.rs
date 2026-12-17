@@ -84,7 +84,7 @@ fn engine() -> Engine {
     Engine::new(
         EngineConfig {
             max_concurrent: 12,
-            device: DeviceKind::Cuda(0),
+            device: DeviceKind::Auto,
             call_timeout: Duration::from_secs(900),
             caller_session_share: 12,
             ..EngineConfig::default()
@@ -421,7 +421,7 @@ fn span(values: impl Iterator<Item = f64>) -> String {
 }
 
 /// A call's speech (`MOQUI_ASR_MODEL` and `MOQUI_TTS_MODEL`, the 0.6B ones) on a GPU (`MOQUI_SPEECH_DEVICE`, the first),
-/// opened beside the loaded large model, which steps aside for it: how long that takes, the speech's delays alone, while
+/// opened beside the loaded large model, which steps aside for it where no GPU has room: how long that takes, the speech's delays alone, while
 /// the large model writes a reply and while it runs prompts, and the large model's own speeds. With the speech models
 /// unloaded the layers go back, and the model answers as it did.
 #[test]
@@ -431,7 +431,8 @@ fn speech_stays_live_beside_a_reply_on_gpu() {
         env("MOQUI_ASR_MODEL", "qwen3-asr-0.6b"),
         env("MOQUI_TTS_MODEL", "qwen3-tts-0.6b-customvoice"),
     );
-    let on: DeviceKind = DeviceKind::parse(&env("MOQUI_SPEECH_DEVICE", "cuda:0")).expect("a device");
+    // `auto`: where there is room
+    let on: DeviceKind = DeviceKind::parse(&env("MOQUI_SPEECH_DEVICE", "auto")).expect("a device");
     let engine = engine();
     let context: u64 = env("MOQUI_QWEN4_CONTEXT", "131072").parse().expect("a number");
     let model = spec(&large(), &json!({"max_tokens": context, "contexts": 1}));
@@ -470,7 +471,7 @@ fn speech_stays_live_beside_a_reply_on_gpu() {
     let before = answers("Qwen4 alone, as planned");
     let open = |id: &str| {
         let mut small = spec(id, &json!({}));
-        small.device = Some(on);
+        small.device = Some(on).filter(|on| *on != DeviceKind::Auto);
         let started = Instant::now();
         let session = engine
             .open(&small, id, json!({"seed": 7}))
@@ -619,4 +620,246 @@ fn an_unload_and_the_next_answer_on_gpu() {
         );
     }
     engine.shutdown();
+}
+
+/// Two replies at once, each of 300 tokens: their tokens a second.
+fn two_replies(sessions: &[Session; 2]) -> [f64; 2] {
+    let best = std::sync::Mutex::new([0f64; 2]);
+    for _ in 0..3 {
+        std::thread::scope(|scope| {
+            for (n, session) in sessions.iter().enumerate() {
+                let best = &best;
+                scope.spawn(move || {
+                    let (_, r) = reply(session, long(200), json!({"temperature": 0, "max_tokens": 300}));
+                    let mut best = best.lock().expect("no panic");
+                    best[n] = best[n].max(rate(&r));
+                });
+            }
+        });
+    }
+    best.into_inner().expect("no panic")
+}
+
+/// Two contexts, two callers at once: their speeds as loaded, while a speech model has the room of some layers, and once
+/// it is unloaded, when every layer the plan had on the GPU is back.
+#[test]
+#[ignore = "needs the models of a store and a GPU"]
+fn two_callers_have_their_speed_back_on_gpu() {
+    let engine = engine();
+    let model = spec(&large(), &json!({"max_tokens": 131072, "contexts": 2}));
+    let sessions = [0, 1].map(|_| engine.open(&model, "qwen4", json!({})).expect("opens"));
+    let aside = || {
+        let loaded = engine.loaded();
+        let of = loaded.iter().find(|m| m.id == large()).expect("loaded");
+        (of.aside.as_ref().map_or(0, |aside| aside.layers), of.gpus.clone())
+    };
+    let said = |label: &str| println!("   {label}: {} layers in RAM, free {:.2?} GiB", aside().0, free());
+    said("as loaded");
+    let before = two_replies(&sessions);
+    said(&format!("two replies at {before:.0?} tok/s"));
+    let planned = aside().0;
+    let small = ["qwen3-asr-0.6b", "qwen3-tts-0.6b-customvoice"].map(|id| {
+        let mut small = spec(id, &json!({}));
+        small.device = Some(DeviceKind::Cuda(0));
+        small
+    });
+    let [hearing, speaking] = small
+        .each_ref()
+        .map(|small| engine.open(small, &small.id, json!({"seed": 7})).expect("opens"));
+    said("the speech models loaded");
+    println!("   two replies at {:.0?} tok/s", two_replies(&sessions));
+    hear(&hearing);
+    speak(&speaking);
+    // a prompt of many pieces on each context, its experts copied up
+    std::thread::scope(|scope| {
+        for session in &sessions {
+            scope.spawn(|| reply(session, long(6000), json!({"temperature": 0, "max_tokens": 8})));
+        }
+    });
+    said("they heard and spoke, and two prompts ran");
+    drop((hearing, speaking));
+    small.iter().for_each(|small| unload(&engine, &small.id));
+    said("they are unloaded");
+    let deadline = Instant::now() + Duration::from_secs(150);
+    while aside().0 > planned && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    said("after a while");
+    println!("   {:?}", aside().1);
+    println!(
+        "   two replies at {:.0?} tok/s; load {}",
+        two_replies(&sessions),
+        load_average()
+    );
+    assert_eq!(aside().0, planned, "the layers are back");
+    drop(sessions);
+    engine.shutdown();
+}
+
+/// A call's speech models and the large model opened within a moment: all load, and then speak, hear and run a long
+/// prompt, none short of memory.
+#[test]
+#[ignore = "needs the models of a store and a GPU"]
+fn a_call_and_its_model_open_at_once_on_gpu() {
+    for after in [60, 0] {
+        let engine = engine();
+        let model = spec(&large(), &json!({"max_tokens": 131072, "contexts": 1}));
+        let (asr, tts, qwen4) = std::thread::scope(|scope| {
+            let small = |id: &'static str| {
+                let engine = &engine;
+                scope.spawn(move || engine.open(&spec(id, &json!({})), id, json!({"seed": 7})))
+            };
+            let (asr, tts) = (small("qwen3-asr-0.6b"), small("qwen3-tts-0.6b-customvoice"));
+            std::thread::sleep(Duration::from_millis(after));
+            let qwen4 = engine.open(&model, "qwen4", json!({})).expect("Qwen4 opens");
+            let opened = |thread: std::thread::ScopedJoinHandle<'_, _>| -> Session {
+                let open: Result<Session, _> = thread.join().expect("ends");
+                open.unwrap_or_else(|e| panic!("{e}"))
+            };
+            (opened(asr), opened(tts), qwen4)
+        });
+        for model in engine.loaded() {
+            println!("   {}: {:?}, aside {:?}", model.id, model.gpus, model.aside);
+        }
+        println!("   Qwen4 {after} ms after the others: free {:.2?} GiB", free());
+        std::thread::scope(|scope| {
+            let talks = scope.spawn(|| reply(&qwen4, long(12000), json!({"temperature": 0, "max_tokens": 100})).1);
+            let (heard, spoken) = (hear(&asr), speak(&tts));
+            println!("   heard {heard:.0?}, spoken {spoken:.2?}");
+            println!("   {}", talks.join().expect("answers")["timings"]);
+        });
+        println!("   then free {:.2?} GiB", free());
+        drop((asr, tts, qwen4));
+        engine.shutdown();
+    }
+}
+
+/// How long another call's long prompt and speech at once hold up a reply being written: its longest wait between two
+/// tokens, and the long prompt's time.
+#[test]
+#[ignore = "needs the models of a store and a GPU"]
+fn a_reply_goes_on_beside_a_prompt_and_speech_on_gpu() {
+    let engine = engine();
+    let model = spec(&large(), &json!({"max_tokens": 131072, "contexts": 2}));
+    let sessions = [0, 1].map(|_| engine.open(&model, "qwen4", json!({})).expect("opens"));
+    let mut small = spec("qwen3-tts-0.6b-customvoice", &json!({}));
+    small.device = Some(DeviceKind::Cuda(0));
+    let speaking = engine.open(&small, "tts", json!({"seed": 7})).expect("opens");
+    let tokens: usize = env("MOQUI_LONG_PROMPT", "20000").parse().expect("a number");
+    for (label, prompts, speaks) in [
+        ("alone", false, false),
+        ("beside a prompt", true, false),
+        ("beside speech", false, true),
+        ("beside both", true, true),
+    ] {
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let (stop, sessions, speaking) = (&stop, &sessions, &speaking);
+            if speaks {
+                scope.spawn(move || {
+                    while !stop.load(Ordering::SeqCst) {
+                        let (first, rtf, waited) = speak(speaking);
+                        println!("      spoken: first sound {first:.0} ms, RTF {rtf:.2}, waited {waited:.0} ms");
+                    }
+                });
+            }
+            let prompt = prompts.then(|| {
+                scope.spawn(move || {
+                    let started = Instant::now();
+                    reply(&sessions[1], long(tokens), json!({"temperature": 0, "max_tokens": 1}));
+                    started.elapsed().as_secs_f64()
+                })
+            });
+            let (mut last, mut longest, mut count) = (None::<Instant>, 0f64, 0);
+            let started = Instant::now();
+            let o = json!({"temperature": 0, "max_tokens": 400});
+            for event in sessions[0].send(Request::Generate {
+                messages: long(100),
+                options: o,
+                images: Vec::new(),
+            }) {
+                if let Event::Chunk(_) = event {
+                    if let Some(last) = last {
+                        longest = longest.max(Instant::now().duration_since(last).as_secs_f64());
+                    }
+                    (last, count) = (Some(Instant::now()), count + 1);
+                }
+            }
+            let took = started.elapsed().as_secs_f64();
+            let prompt = prompt.map(|prompt| prompt.join().expect("answers"));
+            stop.store(true, Ordering::SeqCst);
+            println!(
+                "   a reply {label}: {count} pieces in {took:.1} s, the longest wait {longest:.2} s; the prompt {prompt:.1?} s; \
+                 load {}",
+                load_average()
+            );
+        });
+    }
+    drop((sessions, speaking));
+    engine.shutdown();
+}
+
+/// The most memory each speech model takes of a GPU, over a minute heard or a long text spoken, beside what is counted for it
+/// there (its settings' `gpu_working_mb` beyond its weights).
+#[test]
+#[ignore = "needs the models of a store and a GPU"]
+fn what_speech_takes_on_gpu() {
+    let gpu = device(DeviceKind::Cuda(0)).expect("the GPU");
+    let free = || gpu_memory(&gpu).and_then(|m| m.available_bytes).expect("known");
+    for id in [
+        "qwen3-asr-0.6b",
+        "qwen3-asr-1.7b",
+        "qwen3-tts-0.6b-customvoice",
+        "qwen3-tts-1.7b-customvoice",
+    ] {
+        let engine = engine();
+        let mut model = spec(id, &json!({}));
+        model.device = Some(DeviceKind::Cuda(0));
+        gpu.synchronize().expect("waits");
+        let before = free();
+        let session = engine.open(&model, id, json!({"seed": 7})).expect("opens");
+        let held = engine.loaded()[0].gpus[0].bytes;
+        gpu.synchronize().expect("waits");
+        let loaded = free();
+        let stop = AtomicBool::new(false);
+        let least = std::thread::scope(|scope| {
+            let sampled = scope.spawn(|| {
+                let mut least = u64::MAX;
+                while !stop.load(Ordering::SeqCst) {
+                    least = least.min(free());
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                least
+            });
+            if id.contains("asr") {
+                session
+                    .call(Request::Transcribe {
+                        pcm: Pcm::F32(recording(65.0)),
+                        language: None,
+                        timestamps: false,
+                    })
+                    .expect("hears");
+            } else {
+                session
+                    .call(Request::Speak {
+                        text: "The meeting of the board starts at nine, and the papers are on the table. ".repeat(12),
+                        voice: Some("ryan".to_string()),
+                        rate: None,
+                    })
+                    .expect("speaks");
+            }
+            stop.store(true, Ordering::SeqCst);
+            sampled.join().expect("reads")
+        });
+        let gib = |b: u64| b as f64 / GIB;
+        println!(
+            "{id}: {:.2} GiB as loaded, {:.2} at the most, {:.2} counted",
+            gib(before - loaded),
+            gib(before - least),
+            gib(held),
+        );
+        assert!(before - least <= held, "more than is counted");
+        drop(session);
+        engine.shutdown();
+    }
 }

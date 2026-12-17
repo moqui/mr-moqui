@@ -423,26 +423,30 @@ about 2 s of 9 for a usual Assist conversation.
 
 **A call beside Qwen4**: the 0.6B speech models, each sentence and each 9 s turn over and over. "Late" is the longest a 100 ms
 push of a turn was held up, "waited" how long a player that starts at the first sound would have stood still in all, in a
-sentence of about 6 s.
+sentence of about 6 s. The machine's load was 6 to 14.
 
 | | Qwen4 alone | Speech alone | Speech while it writes a reply | Speech while it runs 4,600-token prompts |
 | --- | --- | --- | --- | --- |
-| Two GPUs, speech on the second: nothing moves | 126 tok/s | RTF 0.23, first sound 25 ms, late 99 ms | RTF 0.31, 41 ms, late 114 ms, waited 15 ms | RTF 0.25, 80 ms, late 114 ms, waited 1 ms |
-| Two GPUs, speech on the first: 24 layers aside | 52 tok/s | 0.21, 23 ms, 88 ms | 0.34, 32 ms, 440 ms, waited 25 ms | 0.34, 23 ms, 518 ms, waited 0.4 s |
-| One GPU: 22 layers aside, 30 in RAM | 45 tok/s (86 before) | 0.22, 30 ms, 87 ms | 0.36, 43 ms, 526 ms, waited 33 ms | 0.39, 0.57 s, 565 ms, waited 0 |
+| Two GPUs, no device named: speech goes to the second and nothing moves | 125 tok/s | RTF 0.25, first sound 26 ms, late 93 ms | RTF 0.40, 56 ms, late 134 ms, waited 48 ms | RTF 0.29, 90 ms, late 139 ms, waited 20 ms |
+| Two GPUs, speech set to the first: 20 layers aside | 51 tok/s | 0.22, 27 ms, 69 ms | 0.41, 51 ms, 489 ms, waited 57 ms | 0.36, 32 ms, 562 ms, waited 0.45 s |
+| One GPU: 18 layers aside, 26 in RAM | 44 tok/s (78 before) | 0.22, 30 ms, 76 ms | 0.39, 43 ms, 125 ms, waited 48 ms | 0.68, 0.62 s, 824 ms, waited 0.59 s |
 
 - **Moving layers alone did not keep speech live.** Beside prompts the RTF was 4.6 to 4.9 on one GPU, with 25 s of waiting, and 1.3 to
-  1.4 on two: the GPU runs all models' work in turn, and each of speech's small steps waited behind a prompt's. So a
-  prompt's next piece now waits while a speech call runs on its GPU, for a second at most. A prompt of 4,600 tokens then
-  takes 5 to 10 s beside speech that never pauses, against about 4.
+  1.4 on two: the GPU runs all models' work in turn, and each of speech's small steps waited behind a prompt's. So while a
+  speech call runs on its GPU a prompt is left out of the steps, for a second at most before each piece and in all for about
+  as long as it runs. Another caller's reply goes on: beside a 20,000-token prompt and speech at once its longest wait
+  between two tokens was 0.4 to 0.5 s, as beside the prompt alone, and the prompt took 38 s instead of 17.
 - **Nor with no more room than the load asks.** A long prompt ran out of GPU memory beside speech, because the loaded models' working
-  memory was free when the room was counted. What steps aside now leaves that, and what its own steps need, which is
-  about 5 more layers in RAM.
+  memory was free when the room was counted. What steps aside now leaves that, and what its own steps need. The speech
+  models take 0.2 to 0.4 GiB of it, not the 1 and 1.5 their catalog entries said for a CPU too, so a GPU counts 0.5 and 0.75.
 - With both, speech stays live and Qwen4 is usable, so 3 to 5 are built. After the speech models' unload the layers
   were back in 70 to 91 s, and the same prompt gave the same reply at the first speed.
-- **On two GPUs the better answer is the second one**: a model with no device of its own goes to the first, which Qwen4
-  fills. Setting the small models' device to `cuda:1` moves nothing and costs nothing. `auto` could choose the GPU
-  with room by itself; that is not built.
+- **On two GPUs the better answer is the second one**, so a model set to no device goes to a GPU that has room before
+  anything moves.
+- **Opened within a moment of each other**, the speech models and Qwen4 all load and work: it waits for their loads, and
+  they for its own.
+- **Two callers at once** (two contexts, two GPUs, 300-token replies): 83 tokens a second each, 33 with the speech
+  models on the first GPU and 18 layers aside, 84 once they are unloaded and the layers back. On one GPU 40, 23 and 41.
 
 Not measured: the 1.7B speech models, the 4 bit file, and the voice agent in a real call.
 
