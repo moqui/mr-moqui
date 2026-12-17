@@ -300,6 +300,7 @@ fn every_message_round_trips() {
             bounds: OpenBounds {
                 wait: Some(Duration::from_millis(250)),
                 affinity: Some("conversation-7".to_string()),
+                checked: Vec::new(),
             },
         },
         Body::Opened,

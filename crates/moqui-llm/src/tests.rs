@@ -1261,6 +1261,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::local::admin::remove_local_model",
         "moqui_llm::local::admin::load_local_model",
         "moqui_llm::local::admin::unload_local_model",
+        "moqui_llm::local::admin::check_local_model_files",
         "moqui_llm::local::admin::store_local_model_settings",
         "moqui_llm::local::admin::store_local_model_files_location",
         "moqui_llm::local::admin::get_local_model_setup",

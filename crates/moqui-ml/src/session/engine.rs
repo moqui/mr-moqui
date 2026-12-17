@@ -59,6 +59,7 @@ use crate::catalog::{extension, CatalogEntry, FileLoad};
 use crate::device::{self, DeviceKind};
 use crate::hardware::{self, Memory};
 use crate::js::LogLevel;
+use crate::store::checked::CheckedFile;
 use crate::store::need::{device_class, held_on, held_on_device, need_of_files_on, HeldOn, LoadOn, Need};
 use crate::store::{mib, Store, StoreError};
 use crate::tensor::Device;
@@ -311,6 +312,8 @@ pub struct OpenBounds<'a> {
     /// its key/value cache is kept, plans/archive/Machine-Learning.md §2.11). A session remembers the affinities of the
     /// opens it served (each only in the session that served it last), since one session keeps several conversations.
     pub affinity: Option<&'a str>,
+    /// The files whose hash the caller knows: a load checks the others.
+    pub checked: &'a [CheckedFile],
 }
 
 impl fmt::Debug for OpenBounds<'_> {
@@ -1271,6 +1274,7 @@ impl Engine {
                     device: at.device.clone(),
                     leaving,
                     others,
+                    checked: bounds.checked.to_vec(),
                 };
                 let started = Inner::spawn(inner, spec, load);
                 let mut st = inner.lock();
@@ -1705,6 +1709,8 @@ struct Load {
     leaving: Vec<u64>,
     /// What others will take of the GPUs ([`State::others`]).
     others: Vec<(String, i64)>,
+    /// [`OpenBounds::checked`].
+    checked: Vec<CheckedFile>,
 }
 
 impl Placement {
@@ -2546,6 +2552,7 @@ impl Inner {
             device,
             leaving,
             others,
+            checked,
         } = load;
         let need = &need;
         let maps_on_host = !device.is_metal();
@@ -2569,6 +2576,7 @@ impl Inner {
             dir: spec.dir.clone(),
             files: spec.files.clone(),
             file_sha256: spec.file_sha256.clone(),
+            checked,
             lib_roots: spec.lib_roots.clone(),
             device,
             heap_bytes: usize::try_from(heap).unwrap_or(usize::MAX),

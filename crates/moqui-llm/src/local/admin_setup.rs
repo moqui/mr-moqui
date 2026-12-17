@@ -303,8 +303,24 @@ fn ago(elapsed: Duration) -> String {
     match seconds {
         0..=59 => format!("{seconds} s ago"),
         60..=5999 => format!("{} min ago", seconds / 60),
-        _ => format!("{} h ago", seconds / 3600),
+        6000..=172_799 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} days ago", seconds / 86_400),
     }
+}
+
+/// When the files of catalog model `id` were last found to be the catalog's.
+pub fn checked_text(engine: &crate::local::engine::BuiltIn, id: &str) -> String {
+    let at = engine.files_checked(id).and_then(|at| u64::try_from(at).ok());
+    let since = at.and_then(|at| (std::time::UNIX_EPOCH + Duration::from_millis(at)).elapsed().ok());
+    since.map_or_else(
+        || "Its files are read whole and checked at its next load.".to_string(),
+        |since| {
+            format!(
+                "Its files were checked against the catalog's SHA-256 {}, and did not change since.",
+                ago(since)
+            )
+        },
+    )
 }
 
 /// The context window of a chat model for agents: its row's `contextLength`, else its settings' `max_tokens`, else 8192.
@@ -439,6 +455,12 @@ pub(super) fn get(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ("installed", Value::Bool(status == Status::Present)),
         ("loaded", Value::Bool(loaded)),
         ("appliedText", Value::string(APPLIED_TEXT)),
+        (
+            "checkedText",
+            opt(engine
+                .filter(|_| status == Status::Present)
+                .map(|engine| checked_text(engine, &entry.id))),
+        ),
         ("settingList", Value::List(settings)),
         ("placesItself", Value::Bool(places_itself)),
         ("planList", Value::List(plan_lines)),

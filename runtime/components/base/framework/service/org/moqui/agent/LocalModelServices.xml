@@ -123,6 +123,15 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="unloaded" type="Integer"/></out-parameters>
     </service>
 
+    <service verb="check" noun="LocalModelFiles" type="rust" location="moqui_llm::local::admin::check_local_model_files"
+            transaction="ignore" outside-effect="process">
+        <description>Reads the files of a catalog model whole and compares them with the catalog's SHA-256 (also
+            ML_MODEL_ADMIN), as a load does with those that changed since they were checked. An error names those that
+            are not the catalog's; nothing is removed.</description>
+        <in-parameters><parameter name="localModelId" required="true"/></in-parameters>
+        <out-parameters><parameter name="checkedText"/></out-parameters>
+    </service>
+
     <service verb="store" noun="LocalModelSettings" type="rust" location="moqui_llm::local::admin::store_local_model_settings" outside-effect="process">
         <description>The settings of a built-in model, on its LlmLocalModel row (made with no location for a catalog
             model): contextLength (the script's max_tokens), device (cpu, metal, cuda, vulkan or auto, as ml@device takes
@@ -164,6 +173,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="installed" type="Boolean"/>
             <parameter name="loaded" type="Boolean"/>
             <parameter name="appliedText"/>
+            <parameter name="checkedText"><description>When its files were last checked; empty where they are not here.</description></parameter>
             <parameter name="settingList" type="List"/>
             <parameter name="placesItself" type="Boolean"/>
             <parameter name="planList" type="List"/>

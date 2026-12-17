@@ -42,6 +42,7 @@ use super::{
     Transcript,
 };
 use crate::js::{self, LogLevel, MlEnv};
+use crate::store::checked::CheckedFile;
 
 /// The stack each session thread is spawned with, declared to the script engine.
 pub(super) const STACK: usize = 8 * 1024 * 1024;
@@ -303,6 +304,8 @@ pub(super) struct Start {
     pub files: Vec<String>,
     /// The catalog's SHA-256 of files, checked (memoized by file identity) before the first load.
     pub file_sha256: Vec<(String, String)>,
+    /// Those of them the server found to have that hash.
+    pub checked: Vec<CheckedFile>,
     /// Where `ec.ml.require` finds shared libraries.
     pub lib_roots: Vec<PathBuf>,
     pub device: crate::tensor::Device,
@@ -524,6 +527,13 @@ fn checked_source(start: &Start) -> Result<(String, Vec<String>), ErrorKind> {
     let mut left_out = Vec::new();
     for (file, expected) in &start.file_sha256 {
         let path = start.dir.join(file);
+        if start
+            .checked
+            .iter()
+            .any(|known| known.file == *file && known.holds(&path, expected))
+        {
+            continue;
+        }
         let why = match crate::store::sha256_memo(&path) {
             Ok(actual) if actual.eq_ignore_ascii_case(expected) => continue,
             Ok(actual) => format!("{file}: SHA-256 {actual} is not the catalog's {expected}; verify the model"),

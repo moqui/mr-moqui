@@ -81,6 +81,7 @@ use moqui_helper::process::Spawn;
 use moqui_ml_meta::catalog::FileLoad;
 use moqui_ml_meta::catalog::{Catalog, CatalogEntry, Mode};
 use moqui_ml_meta::device::DeviceKind;
+use moqui_ml_meta::store::checked::{CheckedFile, Checks};
 use moqui_ml_meta::store::need::{device_class, need_of_files_with, HeldOn, Need};
 use moqui_ml_meta::store::{mib, Fetch, Progress, Status, Store, StoreError};
 use moqui_ml_proto::types::{
@@ -416,6 +417,8 @@ fn retried(error: &StoreError) -> bool {
     )
 }
 
+/// The record of the checked files, in the runtime's `db/`: the server's own, which the helper may not write.
+const CHECKED_FILES: &str = "ml-checked.json";
 /// How often one that waits for a load looks at its own bounds.
 const LOAD_POLL: Duration = Duration::from_millis(50);
 /// The longest a load waits for its model to be free for the next call.
@@ -467,6 +470,8 @@ pub struct BuiltIn {
     loads: Mutex<HashSet<String>>,
     /// A load of `loads` ended.
     load_ended: Condvar,
+    /// The models' files found to be the catalog's, so a load reads only those that changed whole.
+    checks: Arc<Checks>,
 }
 
 /// The sessions of a model as they open.
@@ -687,6 +692,7 @@ impl BuiltIn {
             opens: Mutex::new(HashMap::new()),
             loads: Mutex::new(HashSet::new()),
             load_ended: Condvar::new(),
+            checks: Checks::open(settings.runtime.join("db").join(CHECKED_FILES)),
         }
     }
 
@@ -879,6 +885,14 @@ impl BuiltIn {
         let last = last.and_then(|id| members.iter().find(|m| m.id == id).copied());
         last.or_else(|| members.iter().find(|m| m.for_cpu()).copied())
             .or_else(|| members.first().copied())
+    }
+
+    /// The same engine with the record of checked files `checks`, for a test.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_checks(mut self, checks: Arc<Checks>) -> BuiltIn {
+        self.checks = checks;
+        self
     }
 
     /// The same engine reading the `LlmLocalModel` rows through `rows` (the server's database; a test's own).
@@ -1092,6 +1106,7 @@ impl BuiltIn {
     /// Stops the sessions and any automatic fetch (what arrived is kept for a resume).
     pub fn shutdown(&self) {
         self.stopping.store(true, Ordering::SeqCst);
+        self.checks.shutdown();
         self.engine.shutdown();
         // the rows reader holds the factory's database: a replaced engine reads it no more
         *write(&self.rows) = Arc::new(|_| None);
@@ -1466,6 +1481,67 @@ impl BuiltIn {
         opens.opening += 1;
     }
 
+    /// The files of `spec` that are as they were when they were found to have their hash.
+    fn checked_files(&self, spec: &ModelSpec) -> Vec<CheckedFile> {
+        let known = |(file, sha256): &(String, String)| {
+            let identity = self.checks.unchanged(&spec.dir.join(file), sha256)?;
+            Some(CheckedFile {
+                file: file.clone(),
+                sha256: sha256.clone(),
+                identity,
+            })
+        };
+        spec.file_sha256.iter().filter_map(known).collect()
+    }
+
+    /// Reads the files of catalog model `id` whole, whatever is known of them, within `call`: those that are not the catalog's,
+    /// with why. A file that changed just now, or on a file system that does not tell, is left to its next load's check.
+    ///
+    /// # Errors
+    ///
+    /// It is in no catalog, is not here, or the call's bound.
+    pub fn check_files(&self, id: &str, call: &Call<'_>) -> Result<Vec<String>, LocalError> {
+        let files = self.files_of(id)?;
+        let paths: Vec<PathBuf> = files.iter().map(|(path, _)| path.clone()).collect();
+        self.checks.check(&paths, true, &|| call.check().is_ok());
+        call.check()?;
+        let wrong = files.iter().filter(|(path, sha256)| {
+            let has = self.checks.has(path);
+            has.is_some_and(|has| !has.eq_ignore_ascii_case(sha256))
+        });
+        Ok(wrong
+            .map(|(path, _)| path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+            .collect())
+    }
+
+    /// When the files of catalog model `id` were last all found to be the catalog's, in milliseconds since 1970; `None`
+    /// when one of them changed since, or was not checked here.
+    pub fn files_checked(&self, id: &str) -> Option<i64> {
+        let files = self.files_of(id).ok()?;
+        let each = files.iter().map(|(path, sha256)| self.checks.checked_at(path, sha256));
+        each.collect::<Option<Vec<i64>>>()?.into_iter().min()
+    }
+
+    /// The files of catalog model `id` that are here, with the catalog's hashes.
+    fn files_of(&self, id: &str) -> Result<Vec<(PathBuf, String)>, LocalError> {
+        let unknown = || LocalError::NotBuiltIn(format!("{id} is in no model catalog"));
+        let entry = self.catalog.get(id).ok_or_else(unknown)?;
+        if self.store.status(entry) != Status::Present {
+            return Err(LocalError::NotDownloaded(format!("{id} is not downloaded")));
+        }
+        let dir = self
+            .store
+            .model_dir(id)
+            .map_err(|error| LocalError::Failed(error.to_string()))?;
+        let vision = entry.vision.iter().filter(|_| self.store.has_vision(entry));
+        Ok(entry
+            .files
+            .iter()
+            .chain(vision)
+            .map(|file| (dir.join(&file.path), file.sha256.clone()))
+            .collect())
+    }
+
     /// Whether a session of model `id` is free for the next call.
     fn idle(&self, id: &str) -> bool {
         let loaded = self.engine.loaded();
@@ -1479,9 +1555,14 @@ impl BuiltIn {
             Some(Named::Catalog(entry, _)) => entry.id.clone(),
             Some(Named::Hand(row)) => row.id,
         };
+        self.place(&id)
+    }
+
+    /// [`BuiltIn::place_of`] the model of id `id`.
+    fn place(&self, id: &str) -> Place {
         let loaded = self.engine.loaded().into_iter().find(|loaded| loaded.id == id);
         let mut opens = lock(&self.opens);
-        let opens = opens.entry(id).or_default();
+        let opens = opens.entry(id.to_string()).or_default();
         // what the helper says may be a moment old
         if opens.opened.is_some_and(|at| at.elapsed() < JUST_OPENED) {
             return Place::InMemory;
@@ -1665,6 +1746,16 @@ impl BuiltIn {
         if let Json::Object(extra) = extra {
             options.extend(extra.into_iter().filter(|(_, value)| !value.is_null()));
         }
+        let mut checked = self.checked_files(spec);
+        let checks = checked.len() < spec.file_sha256.len() && self.place(&spec.id) != Place::InMemory;
+        self.begins_to_open(&spec.id);
+        if checks {
+            // read here, as the record is the server's; the helper checks what has none
+            let paths: Vec<PathBuf> = spec.file_sha256.iter().map(|(file, _)| spec.dir.join(file)).collect();
+            let go_on = || call.check().is_ok() && !self.stopping.load(Ordering::SeqCst);
+            self.checks.check(&paths, false, &go_on);
+            checked = self.checked_files(spec);
+        }
         // the wait for a thread ends at the call's deadline, or when it is canceled
         let canceled = || call.cancel.is_some_and(CancelToken::is_canceled);
         let bounds = OpenBounds {
@@ -1673,10 +1764,19 @@ impl BuiltIn {
                 .map(|deadline| deadline.saturating_duration_since(Instant::now())),
             give_up: call.cancel.is_some().then_some(&canceled as &(dyn Fn() -> bool + Sync)),
             affinity,
+            checked: &checked,
         };
         let who = caller_key.map_or_else(caller, str::to_string);
-        self.begins_to_open(&spec.id);
-        let opened = self.engine.open_bounded(spec, &who, Json::Object(options), bounds);
+        let opened = if call.check().is_ok() {
+            self.engine.open_bounded(spec, &who, Json::Object(options), bounds)
+        } else {
+            let why = "its files are still being checked".to_string();
+            Err(SessionError {
+                model: spec.id.clone(),
+                mode: spec.mode,
+                kind: ErrorKind::Busy(why),
+            })
+        };
         if let Some(opens) = lock(&self.opens).get_mut(&spec.id) {
             opens.opening -= 1;
             if opened.is_ok() {

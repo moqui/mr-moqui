@@ -1707,6 +1707,47 @@ fn a_familys_variant_may_go_to_another_gpu_unless_one_is_set() {
     assert!(!may(Some(DeviceKind::Cuda(1)), auto, DeviceKind::Cuda(1)));
 }
 
+/// The files of a model that were found to be the catalog's are not read whole again, by the next server either, while they
+/// are the files they were; Check the files reads them anew and names one that is not the catalog's.
+#[test]
+fn files_found_to_be_the_catalogs_are_not_read_again() {
+    use moqui_ml_meta::store::checked::Checks;
+    let scratch = Scratch::new("checked");
+    scratch.downloaded("tiny-embed");
+    let record = scratch.0.join("db/ml-checked.json");
+    let engine = || {
+        let checks = Checks::with_settled(record.clone(), Duration::ZERO);
+        scratch
+            .engine("ask", Arc::new(MemoryFetch::default()))
+            .with_checks(checks)
+    };
+    let embedder = model("embed-model", "tiny-embed");
+    let first = engine();
+    assert_eq!(first.files_checked("tiny-embed"), None);
+    first
+        .embed(&embedder, &["a".to_string()], EmbedKind::Document, &within())
+        .unwrap();
+    let Some(checked) = first.files_checked("tiny-embed") else {
+        // a file system that tells no identity: every file is checked at each load
+        return;
+    };
+    let next = engine();
+    assert_eq!(
+        next.files_checked("tiny-embed"),
+        Some(checked),
+        "kept for the next server"
+    );
+    let spec = next.spec(&embedder, Mode::Embed).unwrap();
+    assert_eq!(next.checked_files(&spec).len(), 1);
+    assert_eq!(next.check_files("tiny-embed", &within()).unwrap(), Vec::<String>::new());
+    assert!(next.files_checked("tiny-embed").unwrap() > checked, "read anew");
+    // other bytes in its place
+    scratch.write("models/tiny-embed/config.json", b"{\"hidden_size\": 5}");
+    assert!(next.checked_files(&spec).is_empty());
+    assert_eq!(next.check_files("tiny-embed", &within()).unwrap(), ["config.json"]);
+    assert_eq!(next.files_checked("tiny-embed"), None);
+}
+
 /// A model that is loaded ahead is loaded once: those who ask for it again, and a call that comes meanwhile, wait for that load.
 #[test]
 fn a_load_ahead_is_one_for_all_who_wait_for_it() {
