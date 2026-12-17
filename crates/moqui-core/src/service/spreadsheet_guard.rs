@@ -74,6 +74,50 @@ pub const BACKGROUND_SLOTS: usize = 1;
 pub const USER_SLOTS: usize = 2;
 const SLOT_WAIT: Duration = Duration::from_secs(30);
 
+/// The most elements, of every name, the IronCalc engine is given in all a book's parts: it builds a tree of every part,
+/// a node of each element, so a part of millions of empty elements is gigabytes.
+pub const MAX_ENGINE_ELEMENTS: u64 = 4_000_000;
+
+#[cfg(test)]
+thread_local! {
+    /// A test's shorter wait for a slot.
+    static TEST_SLOT_WAIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// Have this thread's reads wait `wait` for a slot (none: 30 seconds), for a test.
+#[cfg(test)]
+pub(crate) fn set_test_slot_wait(wait: Option<Duration>) {
+    TEST_SLOT_WAIT.with(|slot| slot.set(wait));
+}
+
+fn slot_wait() -> Duration {
+    #[cfg(test)]
+    if let Some(wait) = TEST_SLOT_WAIT.with(std::cell::Cell::get) {
+        return wait;
+    }
+    SLOT_WAIT
+}
+
+/// The source of a read's refusal for want of a slot ([`is_slot_busy`]): the file was not read, so nothing should be
+/// recorded of it.
+#[derive(Debug)]
+pub struct SlotBusy;
+
+impl std::fmt::Display for SlotBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no slot to read a spreadsheet in")
+    }
+}
+
+impl std::error::Error for SlotBusy {}
+
+/// Whether `err` is a refusal for want of a slot, not of the file: a caller that caches what a file holds (the Drive's
+/// text extraction) tries it again later rather than record that it has none.
+#[must_use]
+pub fn is_slot_busy(err: &LibError) -> bool {
+    std::error::Error::source(err).is_some_and(|source| source.is::<SlotBusy>())
+}
+
 /// The first bytes of an OLE compound file, which an xls is.
 const COMPOUND_FILE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
@@ -169,7 +213,7 @@ pub fn book_slot_for(kind: SlotUse) -> Result<BookSlot, LibError> {
         .ok()
         .flatten()
         .filter(|user| !user.is_empty());
-    book_slot_within(kind, user, SLOT_WAIT)
+    book_slot_within(kind, user, slot_wait())
 }
 
 /// [`book_slot_for`] for `user` (none for no one logged in), waiting at most `wait`.
@@ -214,7 +258,7 @@ pub(super) fn book_slot_within(kind: SlotUse, user: Option<String>, wait: Durati
         };
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Err(LibError::new(busy));
+            return Err(LibError::new(busy).with_source(SlotBusy));
         }
         guard = wait_timeout(&SLOT_FREED, guard, left).0;
     }
@@ -229,20 +273,20 @@ pub(super) fn book_slot_within(kind: SlotUse, user: Option<String>, wait: Durati
 /// too many styles, shared strings, sheets, defined names or relationships, or an ods would make more cells or text
 /// than the limits or cannot be read as calamine reads it.
 pub fn check_book(bytes: &[u8], cells: u64) -> Result<(), LibError> {
-    check(bytes, cells, None)
+    check(bytes, cells, u64::MAX, u64::MAX)
 }
 
-/// [`check_book`] for the IronCalc engine (`workbook::open_xlsx`), which also builds every cell of every sheet as a
-/// tree: refused past `cells` cells (`c` elements) in all the sheet parts.
+/// [`check_book`] for the IronCalc engine (`workbook::open_xlsx`), which builds a tree of every part: refused past
+/// `cells` cells (`c` elements) in all the sheet parts, or past [`MAX_ENGINE_ELEMENTS`] elements in all.
 ///
 /// # Errors
 ///
-/// As [`check_book`], and when the sheets hold more than `cells` cells.
+/// As [`check_book`], and when the sheets hold more than `cells` cells or the parts more elements than the cap.
 pub fn check_book_for_engine(bytes: &[u8], cells: u64) -> Result<(), LibError> {
-    check(bytes, cells, Some(cells))
+    check(bytes, cells, cells, MAX_ENGINE_ELEMENTS)
 }
 
-fn check(bytes: &[u8], cells: u64, engine_cells: Option<u64>) -> Result<(), LibError> {
+fn check(bytes: &[u8], cells: u64, engine_cells: u64, engine_elements: u64) -> Result<(), LibError> {
     if bytes.starts_with(&COMPOUND_FILE) {
         return Err(LibError::new(
             "An xls spreadsheet (Excel 97-2003) is not read here: save it as xlsx or ods",
@@ -252,12 +296,32 @@ fn check(bytes: &[u8], cells: u64, engine_cells: Option<u64>) -> Result<(), LibE
     let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(bytes)) else {
         return Ok(());
     };
+    refuse_twice_named(&archive)?;
     let mut counts = [0_u64; COUNTED.len()];
-    check_parts(&mut archive, &mut counts, engine_cells.unwrap_or(u64::MAX))?;
+    check_parts(&mut archive, &mut counts, engine_cells, engine_elements)?;
     let Ok(content) = archive.by_name("content.xml") else {
         return Ok(());
     };
     OdsScan::new(cells, MAX_BOOK_TEXT).scan(BufReader::new(content))
+}
+
+/// Refuse a zip with two entries of one name as calamine looks names up ([`normalized`]): calamine takes the last of
+/// them and a lookup here the first, so one could pass this check as the other is read.
+fn refuse_twice_named(archive: &zip::ZipArchive<Cursor<&[u8]>>) -> Result<(), LibError> {
+    let mut seen = std::collections::HashSet::new();
+    for raw in archive.file_names_raw() {
+        let name: Vec<u8> = raw
+            .iter()
+            .map(|&byte| if byte == b'\\' { b'/' } else { byte.to_ascii_lowercase() })
+            .collect();
+        if !seen.insert(name) {
+            return Err(LibError::new(format!(
+                "Could not read spreadsheet: two of its parts are named {}",
+                String::from_utf8_lossy(raw)
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// A zip entry's name as calamine looks it up: `\` as `/`, ASCII lower case.
@@ -314,8 +378,10 @@ fn check_parts(
     archive: &mut zip::ZipArchive<Cursor<&[u8]>>,
     counts: &mut [u64; COUNTED.len()],
     engine_cells: u64,
+    engine_elements: u64,
 ) -> Result<(), LibError> {
     let named = named_parts(archive)?;
+    let mut elements = 0_u64;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
@@ -330,6 +396,12 @@ fn check_parts(
             loop {
                 match reader.read_event_into(&mut buf) {
                     Ok(Event::Start(element)) => {
+                        elements += 1;
+                        if elements > engine_elements {
+                            return Err(LibError::new(format!(
+                                "The spreadsheet has more than {engine_elements} elements in its parts"
+                            )));
+                        }
                         let local = element.local_name();
                         if let Some(kind) = COUNTED.iter().position(|(counted, _, _)| *counted == local.as_ref()) {
                             counts[kind] += 1;

@@ -35,9 +35,12 @@ mod formula;
 #[path = "spreadsheet_guard.rs"]
 mod guard;
 pub use formula::{open_formula_to_excel, SheetFormula};
+#[cfg(test)]
+pub(crate) use guard::set_test_slot_wait;
 pub use guard::{
-    book_slot, book_slot_for, check_book, check_book_for_engine, BookSlot, SlotUse, BACKGROUND_SLOTS, BOOK_SLOTS,
-    MAX_BOOK_TEXT, MAX_DEFINED_NAMES, MAX_RELATIONSHIPS, MAX_SHARED_STRINGS, MAX_SHEETS, MAX_STYLES, USER_SLOTS,
+    book_slot, book_slot_for, check_book, check_book_for_engine, is_slot_busy, BookSlot, SlotBusy, SlotUse,
+    BACKGROUND_SLOTS, BOOK_SLOTS, MAX_BOOK_TEXT, MAX_DEFINED_NAMES, MAX_ENGINE_ELEMENTS, MAX_RELATIONSHIPS,
+    MAX_SHARED_STRINGS, MAX_SHEETS, MAX_STYLES, USER_SLOTS,
 };
 
 use std::collections::BTreeMap;
@@ -1865,6 +1868,36 @@ mod tests {
         let bytes = xlsx_with_part("xl/worksheets/sheet2.xml", sheet.as_bytes());
         let refused = crate::workbook::open_xlsx(&bytes, "cells").err().expect("refused");
         assert!(refused.message().contains("more than 2000000 cells"), "{refused}");
+        check_book(&bytes, REQUEST_CELLS).unwrap();
+    }
+
+    /// Big-Reviews1 6.6 fourth review: calamine looks a part up by its name with `\` as `/` in ASCII lower case, and takes
+    /// the last entry of a name while a lookup here takes the first; a zip with two entries of one such name is refused,
+    /// so a second package part cannot name a workbook past the check.
+    #[test]
+    fn a_zip_with_two_parts_of_one_name_is_refused() {
+        let package = br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/evil.dat"/></Relationships>"#;
+        let bytes = xlsx_with_parts(&[
+            ("_RELS\\.rels", package.as_slice()),
+            ("xl/evil.dat", b"<workbook><sheets></workbook>"),
+        ]);
+        every_entry_point_refuses(&bytes, "two of its parts are named _RELS\\.rels");
+    }
+
+    /// Big-Reviews1 6.6 fourth review: the engine builds a tree of every part, a node of each element: past
+    /// MAX_ENGINE_ELEMENTS in all its parts a book is refused before open_xlsx reads, while calamine's readers, which
+    /// do not build such trees, are not held to it.
+    #[test]
+    fn the_engine_is_given_no_more_elements_than_its_cap() {
+        let mut part = String::from(r#"<?xml version="1.0" encoding="UTF-8"?><unknown>"#);
+        for _ in 0..=MAX_ENGINE_ELEMENTS {
+            part.push_str("<x/>");
+        }
+        part.push_str("</unknown>");
+        let bytes = xlsx_with_part("xl/custom.xml", part.as_bytes());
+        assert!(bytes.len() < 256 * 1024, "{}", bytes.len());
+        let refused = crate::workbook::open_xlsx(&bytes, "elements").err().expect("refused");
+        assert!(refused.message().contains("more than 4000000 elements"), "{refused}");
         check_book(&bytes, REQUEST_CELLS).unwrap();
     }
 }
