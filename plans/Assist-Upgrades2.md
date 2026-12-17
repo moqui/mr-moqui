@@ -650,8 +650,9 @@ A to D, F and G before H.
 | D's rules and C | building |
 | I | measuring |
 | F4 | merged 2026-12-16 |
-| J3 | fixing its review |
-| J2 | reviewed; merges with J3 |
+| J3 | merged 2026-12-16 |
+| J2 | merged 2026-12-16 |
+| J4 | building |
 
 ## Settled before building
 
