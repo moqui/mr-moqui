@@ -262,12 +262,6 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The operator of the CI's runner pools (find#, store#, delete#RunnerPool, create#RunnerPoolToken, revoke#Runner) -->
     <moqui.security.UserPermission userPermissionId="GIT_CI_ADMIN" description="Run the CI's runner pools, registered runners and their tokens"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0063" userGroupId="ADMIN" userPermissionId="GIT_CI_ADMIN" fromDate="0"/>
-    <!-- The administrator of the hosted repositories (Big-Reviews1 2.2): a mirror made, changed and fetched, a repository
-        collected, checked, exported and imported, and a drive's or a wiki space's mirror, through the GitServices
-        (store#GitRepositoryMirror, fetch#GitRepository, gc#GitRepositories, fsck#GitRepository, export# and
-        import#GitRepository) as an application's screens call them. ADMIN's alone here; an application grants it to its own group. -->
-    <moqui.security.UserPermission userPermissionId="GIT_REPOSITORY_ADMIN" description="Administer the hosted repositories: mirrors, fetch, collection, checks, export and import"/>
-    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_GIT_REPOSITORY_ADMIN" userGroupId="ADMIN" userPermissionId="GIT_REPOSITORY_ADMIN" fromDate="0"/>
 
     <!-- Handy cron strings: [0 0 2 * * ?] every night at 2:00 am, [0 0/15 * * * ?] every 15 minutes, [0 0/2 * * * ?] every 2 minutes -->
 
