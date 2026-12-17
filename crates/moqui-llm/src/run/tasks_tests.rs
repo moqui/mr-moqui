@@ -507,6 +507,23 @@ fn a_managers_message_answers_no_question_of_a_workers_user() {
     let why = super::super::workers::start(&run_id, &ask, super::super::RunLimits::default()).unwrap_err();
     assert!(why.contains("it waits for its user"), "{why}");
     assert!(run_of(&bed, &task.child_run_id).waits_for_user());
+    // a turn of its user's own in its conversation is not the manager's to steer either
+    let run = ("agentRunId", task.child_run_id.as_str());
+    let parent = |value: Value| {
+        let found = bed
+            .facade
+            .find(RUN)
+            .unwrap()
+            .eq(run.0, Value::string(run.1))
+            .disable_authz();
+        found.update_all([("parentRunId".to_string(), value)]).unwrap();
+    };
+    parent(Value::Null);
+    set(&bed, RUN, run, "statusId", RunState::Working.status_id());
+    let why = super::super::workers::start(&run_id, &ask, super::super::RunLimits::default()).unwrap_err();
+    assert!(why.contains("its user is writing with it"), "{why}");
+    set(&bed, RUN, run, "statusId", RunState::InputRequired.status_id());
+    parent(Value::string(&run_id));
     fake::script("asks-a", vec![fake::Reply::text("Done")]);
     super::super::submit_input(&bed.factory, &task.child_run_id, USER, "answer", "Blue", None).unwrap();
     assert_eq!(ended(&bed, &run_id), RunState::Completed);
@@ -890,7 +907,14 @@ fn what_a_stop_left_undone_is_done_after_it() {
         }
     });
     let child = tasks_of(&bed, &run_id)[0].child_run_id.clone();
-    super::super::waits::forget_all(&bed.factory);
+    // the watcher may be just arming it, or have it in hand
+    let mut gone = 0;
+    while gone < 10 {
+        let there = super::super::engine(&bed.factory).waits().has(&run_id);
+        gone = if there { 0 } else { gone + 1 };
+        super::super::waits::forget_all(&bed.factory);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     super::super::in_tx(&bed.facade, || {
         let mut row = rows(&bed, RUN, "agentRunId", &child).remove(0);
         row.set("statusId", Value::string(RunState::Completed.status_id()));

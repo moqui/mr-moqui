@@ -325,7 +325,7 @@ fn its_pictures_go_with_what_is_sent() {
             .unwrap();
         fake::open_gate(&gate);
         let task = put_to_user(&bed, &run_id);
-        assert_eq!(task.images, [named.clone()]);
+        assert_eq!(task.images, std::slice::from_ref(&named));
         assert!(!sent_to("seen-a").contains("failed-spec"));
         decide(
             &bed.factory,
@@ -458,7 +458,7 @@ fn it_writes_nothing() {
         "modelId",
         "reads-near",
     );
-    assert_eq!(refused(&child).0, false);
+    assert!(!refused(&child).0);
     let conversation = rows(
         &bed,
         CONVERSATION,

@@ -67,11 +67,6 @@ pub struct Options {
     pub data_feed: bool,
     /// Every statement is appended here when set.
     pub tape: Option<Arc<Mutex<Vec<String>>>>,
-    /// The tables whose rows are locked as Postgres locks them at read committed, each with its key column
-    /// ([`RowLocks`]). None (the default) locks nothing: a transaction reads what there was when it began.
-    pub row_locks: Vec<(String, String)>,
-    /// The connections of the pool; 0 is 8.
-    pub connections: u32,
 }
 
 /// The rows a transaction wrote or read for update, held until it ends: another that wants one waits, then reads what was
@@ -212,33 +207,46 @@ pub fn open_at(framework_dir: &std::path::Path) -> EntityFacade {
 }
 
 pub fn open_with(framework_dir: &std::path::Path, options: Options) -> EntityFacade {
-    open_group(framework_dir, options, false)
+    open_group(framework_dir, options, false, None, CONNECTIONS)
 }
 
 /// [`open`] with a group whose transactions read one snapshot ([`EntityGroup::with_snapshot_reads`]).
 pub fn open_snapshot_reads() -> EntityFacade {
-    open_group(&framework_dir(), Options::default(), true)
+    open_group(&framework_dir(), Options::default(), true, None, CONNECTIONS)
 }
 
-fn open_group(framework_dir: &std::path::Path, options: Options, snapshot_reads: bool) -> EntityFacade {
-    let connections = if options.connections == 0 {
-        8
-    } else {
-        options.connections
+/// [`open`] with the rows of `tables` locked as Postgres locks them at read committed, each table named with its key
+/// column ([`RowLocks`]), and a pool of `connections`. Elsewhere nothing is locked, and a transaction reads what there was
+/// when it began.
+pub fn open_with_row_locks(tables: &[(&str, &str)], connections: u32) -> EntityFacade {
+    let locks = RowLocks {
+        keys: tables
+            .iter()
+            .map(|(table, key)| ((*table).to_string(), (*key).to_string()))
+            .collect(),
+        held: Mutex::default(),
+        freed: std::sync::Condvar::new(),
     };
+    let options = Options::default();
+    open_group(&framework_dir(), options, false, Some(locks), connections)
+}
+
+/// The connections of a pool: room for two service workers each two force-new levels deep, three ordinary ones apiece.
+const CONNECTIONS: u32 = 8;
+
+fn open_group(
+    framework_dir: &std::path::Path,
+    options: Options,
+    snapshot_reads: bool,
+    locks: Option<RowLocks>,
+    connections: u32,
+) -> EntityFacade {
     let driver: Arc<dyn DbDriver> = Arc::new(MemDriver {
         store: Arc::new(Mutex::new(BTreeMap::new())),
         whole: Arc::default(),
         tape: options.tape,
-        locks: (!options.row_locks.is_empty()).then(|| {
-            Arc::new(RowLocks {
-                keys: options.row_locks.into_iter().collect(),
-                held: Mutex::default(),
-                freed: std::sync::Condvar::new(),
-            })
-        }),
+        locks: locks.map(Arc::new),
     });
-    // Room for two service workers each two force-new levels deep: three ordinary connections apiece.
     let transactions = TransactionManager::new(
         driver,
         PoolConfig {

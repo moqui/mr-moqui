@@ -957,6 +957,13 @@ fn begin_run(
                         "it waits for its user, who answers it on its card: send this once it goes on",
                     ));
                 }
+                // nor is a turn of its user's there the manager's to steer, whose answer it would never read
+                if request.task.is_some() && at_work.as_ref().is_some_and(|run| run.parent_run_id.is_none()) {
+                    return Err(crate::refused(
+                        moqui_core::context::ErrorKind::Conflict,
+                        "its user is writing with it now: send this later",
+                    ));
+                }
                 match at_work.map(|run| run.state) {
                     Some(state) if !state.is_terminal() => {
                         let page = request.page.as_ref().map(|page| json!(page));

@@ -190,21 +190,14 @@ pub(crate) fn bed(name: &str, binds: &str) -> Bed {
         moqui_core::service::ServicePools::idle(),
         moqui_core::context::framework_dir(),
     );
-    // with the row locks of a database: a worker's end and its manager's step write the same run
-    let locked = |table: &str, key: &str| (table.to_string(), key.to_string());
-    let facade = moqui_core::testing::open_with(
-        &moqui_core::testing::framework_dir(),
-        moqui_core::testing::Options {
-            row_locks: vec![
-                locked("agent_run", "agent_run_id"),
-                locked("agent_conversation", "conversation_id"),
-                locked("agent_delegated_task", "task_id"),
-            ],
-            // and room for a manager beside its workers: the agent pool has what the others leave of the connections
-            connections: 1000,
-            ..moqui_core::testing::Options::default()
-        },
-    );
+    // with the row locks of a database, since a worker's end and its manager's step write the same run; and room for a
+    // manager beside its workers: the agent pool has what the others leave of the connections
+    let locked = [
+        ("agent_run", "agent_run_id"),
+        ("agent_conversation", "conversation_id"),
+        ("agent_delegated_task", "task_id"),
+    ];
+    let facade = moqui_core::testing::open_with_row_locks(&locked, 1000);
     facade.assume_db_tables();
     ctx.factory().set_entity(facade.clone());
     for endpoint in ["a", "b", "c", "near", "own"] {
