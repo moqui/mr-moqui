@@ -33,11 +33,14 @@ podman/build.sh --only-build-image --nobuild --chromium --java
 `moqui-agent` (`Containerfile.agent`) is what the Dev AIDE runs an agent's specs and commands in on a developer's machine
 ([Dev-AIDE, The container for agents](../docs/tools/Dev-AIDE.md#the-container-for-agents)): the host's own release with
 the libraries embedded Postgres loads, the time zones with their old names, git, bash, ripgrep, jq and Node, and with
-`--chromium` a Chromium. It holds no `moqui`: the server's own is mounted.
+`--chromium` a Chromium. `--rust` adds what a build of the workspace with no network needs: a C and C++ toolchain, cmake, the
+toolchain of `rust-toolchain.toml` with clippy and rustfmt, and the Postgres archive that a `moqui` embeds. Its labels `moqui.agent.chromium` and
+`moqui.agent.rust` say what is in it. It holds no `moqui`: the server's own is mounted.
 
 ```sh
 podman/build.sh --agent-image --chromium                    # with podman when it is on PATH, else docker
 podman/build.sh --agent-image --chromium --engine docker
+podman/build.sh --agent-image --chromium --rust             # agents build Rust too
 ```
 
 ## The server's container
