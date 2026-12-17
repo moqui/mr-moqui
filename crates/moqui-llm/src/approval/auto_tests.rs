@@ -1083,6 +1083,90 @@ fn a_program_does_not_turn_it_on() {
     assert_eq!(call("mode", "manual").unwrap()["mode"], "manual");
 }
 
+/// What decides security asks by every name the server knows it by: an entity by its alias, its short name, its table or a
+/// relationship, in each form of a data file; a service with its entity so, or written another way.
+#[test]
+fn the_always_ask_list_knows_what_it_names_by_any_name() {
+    let bed = bed("names", r#"enabled="true""#);
+    let _entered = bed.ctx.enter();
+    let data = |rows: &str| format!("<entity-facade-xml type=\"demo\">{rows}</entity-facade-xml>");
+    let asks = |name: &str, text: &str| auto::file_asks(name, &[text]);
+    for rows in [
+        r#"<users username="x"/>"#,
+        r#"<UserAccount username="x"/>"#,
+        r#"<enums enumId="E1"/><users><loginKeys loginKey="k"/></users>"#,
+    ] {
+        assert!(asks("a/data/A.xml", &data(rows)).is_some(), "{rows}");
+        // the rows alone, as an operation puts them in
+        assert!(asks("a/data/A.xml", rows).is_some(), "{rows}");
+    }
+    assert!(asks("a/data/a.json", r#"[{"_entity": "us\u0065rs", "username": "x"}]"#).is_some());
+    assert!(asks("a/data/a.csv", "users,demo\nusername\nx\n").is_some());
+    assert!(asks(
+        "a/entity/E.xml",
+        r#"<entities><seed-data><users username="x"/></seed-data></entities>"#
+    )
+    .is_some());
+    let why = asks("a/data/A.xml", &data(r#"<some.Thing.run-It x="1"/>"#)).unwrap();
+    assert!(why.contains("calls a service as it loads: some.Thing.run#It"), "{why}");
+    let why = asks("a/data/A.xml", &data(r#"<nobodyKnows x="1"/>"#)).unwrap();
+    assert!(
+        why.contains("has rows of nobodyKnows, which this server does not know"),
+        "{why}"
+    );
+    for (name, text) in [
+        (
+            "a/data/A.xml",
+            data(r#"<enums enumId="E1" description="users"/><moqui.basic.StatusItem statusId="S1"/>"#),
+        ),
+        ("a/package.json", r#"{"name": "users"}"#.to_string()),
+    ] {
+        assert_eq!(asks(name, &text), None, "{name}");
+    }
+
+    let act = |name: &str, args: Json| {
+        let request = ApprovalRequest {
+            target_kind: TargetKind::Service,
+            target_name: name.to_string(),
+            args,
+            ..ApprovalRequest::default()
+        };
+        matches!(auto::act_of("try_service", &request), auto::Act::Ask(_))
+    };
+    for name in [
+        "update#users",
+        "update-users",
+        "store#UserAccount",
+        "delete#user_account",
+    ] {
+        assert!(act(name, json!({"userId": "x"})), "{name}");
+    }
+    assert!(act("acme.Things.update#Thing", json!({"entityName": "users"})));
+    assert!(!act(
+        "update#enums",
+        json!({"enumId": "x", "entityName": "enums", "label": "users"})
+    ));
+}
+
+/// A file is what a link on the way to it leads to, for a change of it and for a line of the terminal.
+#[cfg(unix)]
+#[test]
+fn a_file_is_known_through_a_link() {
+    let dir = std::env::temp_dir().join(format!("moqui-auto-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("conf")).unwrap();
+    std::fs::create_dir_all(dir.join("docs")).unwrap();
+    std::os::unix::fs::symlink(dir.join("conf"), dir.join("easy")).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let at = |path: &str| dir.join(path).to_string_lossy().into_owned();
+    assert!(auto::file_asks(&at("easy/new.txt"), &[]).is_some());
+    assert_eq!(auto::file_asks(&at("docs/new.txt"), &[]), None);
+    let root = dir.to_string_lossy();
+    assert!(auto::line::asks("cp a.txt easy/b.txt", &root).is_some());
+    assert_eq!(auto::line::asks("cp a.txt docs/b.txt", &root), None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A card shows a mark for each hidden character in what is read there and says how many there are, here and where there is no card;
 /// what an edit begins from is as it is.
 #[test]

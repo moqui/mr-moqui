@@ -386,6 +386,9 @@ what it reaches, whichever tool makes it (a screen, `run_tool`, a real `try_serv
   files, data (XML, CSV, JSON) with permissions, artifact groups, users, agent definitions, tool policies or approval settings in
   it, as it was or as it would be, an agent's instructions, `AGENTS.md`, `.agents/`, hooks, `moq`, `scripts/`, `build.rs`,
   `.cargo/`, `AUTHORS.md` and what CI runs; a file reached through a link by where it really leads;
+- **by any name**: an entity by its short name, its alias, its table or a relationship of another in an XML, JSON or CSV file, read
+  as the loader reads it (`load_feed::data_rows`), and a service that such a file calls as it loads; a service written another way
+  (`update-users` is `update#moqui.security.UserAccount`); a file by where a link on the way leads, in a line of the terminal too;
 - a text with characters that nobody sees ([What is hidden](#what-is-hidden-in-what-is-approved));
 - a deletion of a file, and a service that may remove rows in bulk (a `delete` with a pattern, a list or no key, a purge);
 - a commit that takes files staged before beside those it names;

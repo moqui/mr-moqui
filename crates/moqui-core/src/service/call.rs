@@ -1297,6 +1297,25 @@ pub(crate) fn canonical(name: &str) -> String {
     name.to_string()
 }
 
+/// The name of the service that a call of `name` runs, written the one way a definition has it: `update-Thing` and
+/// `updateThing` of a defined one as `update#Thing`, and an entity by its short name or alias whole (`update#users` is
+/// `update#moqui.security.UserAccount`). One that is not known is as it is named.
+pub fn whole_name(name: &str) -> String {
+    let name = canonical(name);
+    let name = super::define::defined_name(&name).unwrap_or_else(|| match name.rsplit_once('.') {
+        Some((path, last)) if !name.contains('#') && last.contains('-') => {
+            format!("{path}.{}", last.replacen('-', "#", 1))
+        }
+        _ => name,
+    });
+    match name.split_once('#') {
+        Some((verb, noun)) if !verb.contains('.') => current_facade()
+            .and_then(|facade| crate::entity::info::entity_full_name(&facade, noun))
+            .map_or(name.clone(), |entity| format!("{verb}#{entity}")),
+        _ => name,
+    }
+}
+
 /// The implicit entity-auto definitions made, by service name, kept with the facade whose entities they name. One
 /// definition per name keeps its expanded parameters (see `validate::declared_in`) from one call to the next.
 type ImplicitDefs = crate::entity::ByDefinition<Arc<ServiceDef>>;
