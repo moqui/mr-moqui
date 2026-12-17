@@ -31,8 +31,12 @@ along with this software (see the LICENSE.md file). If not, see
             (Draft, Propos, Creat, Request, Planning, NotStarted, Unassign, Inactive, Produced, New) grey-7; informational
             (Sent, Received, Viewed, Scheduled, Invoiced, Submitted, Ready) info; in progress (Approv, Progress, Open,
             Active, Picking, Assigned, Placed, Process, Running, Sending, Consuming, Started) primary; anything else
-            grey-7.</description>
-        <in-parameters><parameter name="statusIdList" type="List"/></in-parameters>
+            grey-7. With byWords the statusColor is not read: the color the words give, which get#StatusBar reads as the
+            meaning of a status (waiting, ended badly) apart from the color it is shown in.</description>
+        <in-parameters>
+            <parameter name="statusIdList" type="List"/>
+            <parameter name="byWords" type="Boolean" default="false"/>
+        </in-parameters>
         <out-parameters><parameter name="colors" type="Map"/></out-parameters>
         <actions><script><![CDATA[
             const WORDS = [
@@ -43,7 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
                 ['info', /(sent|received|viewed|scheduled|invoiced|submitted|ready)/i],
                 ['primary', /(approv|progress|open|active|picking|assigned|placed|process|running|sending|consuming|started)/i]
             ]
-            const byWords = (text) => {
+            const byWordsOf = (text) => {
                 if (!text) return null
                 for (const [color, pattern] of WORDS) if (pattern.test(String(text))) return color
                 return null
@@ -54,7 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const id = String(raw)
                 if (colors[id]) continue
                 const item = ec.entity.find('moqui.basic.StatusItem').condition('statusId', id).useCache(true).disableAuthz().one()
-                colors[id] = (item && item.statusColor ? String(item.statusColor) : null) || byWords(id) || byWords(item ? item.description : null) || 'grey-7'
+                colors[id] = (item && item.statusColor && !byWords ? String(item.statusColor) : null) || byWordsOf(id) || byWordsOf(item ? item.description : null) || 'grey-7'
             }
         ]]></script></actions>
     </service>
@@ -67,14 +71,19 @@ along with this software (see the LICENSE.md file). If not, see
             a flow other than Default only its StatusFlowItem statuses when it has any), each with its label (its title in
             statusLabels, else the description), color and state: done (before the current one), current or todo. A current
             status that is not a stage shows after the last stage whose sequence is not past its own (On Hold after In
-            Progress), the stages before it done; one that ended badly (negative, such as Cancelled) shows last with nothing
-            done.
+            Progress), the stages before it done; one that ended badly shows last with nothing done.
+
+            What a status means here is the bar's own, not the color it is shown in (an app may seed a cancelled status grey
+            and a submitted one warning): it ended badly when it is cancelled (its id ends in Cancelled or Canceled, as every
+            framework and Mantle cancelled status's does) or its seeded color or the words of its id or description
+            (get#StatusColors byWords) are negative, such as Rejected or Failed; it waits when its words are warning, such as
+            On Hold or Pending.
 
             transitions: the StatusFlowTransition rows of the flow (statusFlowId, Default when not given) from the current
             status, in transitionSequence order, that the user may take: a transition with a userPermissionId needs that
             permission, and with allowedToStatusIds only those statuses (an empty list allows none). Each has toStatusId,
             label (the transition name, localized, else the status's title in statusLabels, else its description), named
-            (whether the label is the transition name), color, isNext and isDanger (its color is negative). next is the
+            (whether the label is the transition name), color, isNext and isDanger (its status ended badly). next is the
             primary action: the transition to the nearest stage after the current one, or with a current status off the stages
             the transition to the earliest stage (Resume, Re-open); it is first in transitions, the ones that end badly last.
 
@@ -124,7 +133,12 @@ along with this software (see the LICENSE.md file). If not, see
                 return item ? (text(item.description) || id) : (id || '')
             }
             const sequenceOf = (id) => { const item = itemOf(id); return item && item.sequenceNum != null ? Number(item.sequenceNum) : 0 }
-            const offPath = (id) => ['warning', 'negative'].includes(colorOf(id))
+            // what a status means to the bar, apart from its color: ended badly (cancelled, or negative by its seed or its words),
+            // or waiting (by its words)
+            const words = ec.service.sync().name('org.moqui.ui.StatusServices.get#StatusColors').parameter('statusIdList', allIds)
+                    .parameter('byWords', true).call()?.colors || {}
+            const endedBadly = (id) => /cancel+ed$/i.test(String(id || '')) || colorOf(id) === 'negative' || words[id] === 'negative'
+            const offPath = (id) => endedBadly(id) || words[id] === 'warning'
 
             // the stages: given, else the type's statuses in order without the ones that wait or end badly
             let stageIds = Array.from(stageStatusIds || []).map(text).filter((id) => id)
@@ -148,7 +162,7 @@ along with this software (see the LICENSE.md file). If not, see
                 reached = -1
                 stageIds.forEach((id, index) => { if (sequenceOf(id) <= sequence) reached = index })
                 insertAfter = reached
-                if (current.color === 'negative') { reached = -1; insertAfter = stageIds.length - 1 }
+                if (endedBadly(currentId)) { reached = -1; insertAfter = stageIds.length - 1 }
             }
             const currentStage = current ? {statusId: currentId, label: current.label, color: current.color, state: 'current'} : null
             stages = []
@@ -169,7 +183,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (row.userPermissionId && !ec.user.hasPermission(String(row.userPermissionId))) continue
                 seen.add(to)
                 transitions.push({toStatusId: to, label: row.transitionName ? ec.l10n.localize(String(row.transitionName)) : labelOf(to), named: !!row.transitionName, color: colorOf(to),
-                    isNext: false, isDanger: colorOf(to) === 'negative', stageIndex: stageIds.indexOf(to)})
+                    isNext: false, isDanger: endedBadly(to), stageIndex: stageIds.indexOf(to)})
             }
             let pick = null
             for (const transition of transitions) {

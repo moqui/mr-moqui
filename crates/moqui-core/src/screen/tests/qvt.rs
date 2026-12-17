@@ -2725,31 +2725,7 @@ fn a_status_chip_writes_its_text_and_color_in_every_mode() {
 fn a_status_chip_of_a_status_reads_its_description_and_color() {
     let context = status_context();
     let _entered = context.enter();
-    {
-        let _authz = context.disable_authz();
-        let facade = context.factory().entity().unwrap();
-        for (entity, fields) in [
-            (
-                "moqui.basic.StatusType",
-                vec![("statusTypeId", "ChipTest"), ("description", "Chip test")],
-            ),
-            (
-                "moqui.basic.StatusItem",
-                vec![
-                    ("statusId", "ChipQueued"),
-                    ("statusTypeId", "ChipTest"),
-                    ("description", "Queued"),
-                    ("statusColor", "info"),
-                ],
-            ),
-        ] {
-            let mut value = facade.make_value(entity).unwrap();
-            for (name, field) in fields {
-                value.set(name, Value::string(field));
-            }
-            value.create(&facade).unwrap();
-        }
-    }
+    add_statuses(&context, "EntitySync", &[("ChipQueued", "5", "Queued", "info")], &[]);
     let render = |mode: &str| -> String {
         make_render(context.factory())
             .root_screen(render_dir().join("status-chips.xml").to_string_lossy().into_owned())
@@ -2772,4 +2748,134 @@ fn a_status_chip_of_a_status_reads_its_description_and_color() {
     for expected in ["Running", "Queued", "Synced", "NoSuchStatus"] {
         assert!(text.contains(expected), "{expected} in {text}");
     }
+}
+
+/// Rows for the status tests of Big-Reviews1 5.1 in a status_context: a status, its sequence, its description and its seeded
+/// color in a type of the context, and the Default flow's transitions between them.
+pub(super) fn add_statuses(
+    context: &crate::context::ExecutionContext,
+    type_id: &str,
+    items: &[(&str, &str, &str, &str)],
+    moves: &[(&str, &str, &str)],
+) {
+    let _authz = context.disable_authz();
+    let facade = context.factory().entity().unwrap();
+    let create = |entity: &str, fields: &[(&str, &str)]| {
+        let mut value = facade.make_value(entity).unwrap();
+        for (name, field) in fields {
+            if !field.is_empty() {
+                value.set(*name, Value::string(*field));
+            }
+        }
+        value.create(&facade).unwrap();
+    };
+    for (id, sequence, description, color) in items {
+        create(
+            "moqui.basic.StatusItem",
+            &[
+                ("statusId", id),
+                ("statusTypeId", type_id),
+                ("sequenceNum", sequence),
+                ("description", description),
+                ("statusColor", color),
+            ],
+        );
+    }
+    for (from, to, name) in moves {
+        create(
+            "moqui.basic.StatusFlowTransition",
+            &[
+                ("statusFlowId", "Default"),
+                ("statusId", from),
+                ("toStatusId", to),
+                ("transitionName", name),
+            ],
+        );
+    }
+}
+
+/// The status-bar reads what a status means apart from the color it is shown in (Big-Reviews1 5.1): a cancelled status
+/// seeded grey-7 still ended badly, so its transition is the danger one and a cancelled record's bar has no stage done with
+/// Cancelled last; a status seeded warning whose words do not wait (Submitted) stays a stage, and one whose words do (On Hold)
+/// is off the stages.
+#[test]
+fn a_status_bar_reads_cancelled_and_waiting_apart_from_the_seeded_color() {
+    let context = status_context();
+    let _entered = context.enter();
+    add_statuses(
+        &context,
+        "EntitySync",
+        &[
+            ("EsSubmitted", "3", "Submitted", "warning"),
+            ("EsOnHold", "3", "On Hold", ""),
+            ("EsCancelled", "99", "Cancelled", "grey-7"),
+        ],
+        &[
+            ("EsRunning", "EsCancelled", "Cancel"),
+            ("EsCancelled", "EsRunning", "Reopen"),
+        ],
+    );
+    let out = make_render(context.factory())
+        .root_screen(render_dir().join("status-cancelled.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("qvt")
+        .render()
+        .unwrap_or_else(|err| panic!("status-cancelled: {err}"))
+        .body_text();
+    let bar = |id: &str| -> serde_json::Value {
+        let start = out
+            .find(&format!("<m-status-bar id=\"{id}\""))
+            .unwrap_or_else(|| panic!("{id} in {out}"));
+        let rest = &out[start..];
+        let at = rest.find(":bar=\"").unwrap() + 6;
+        let text = &rest[at..at + rest[at..].find('"').unwrap()];
+        serde_json::from_str(&text.replace('\'', "\"").replace("&amp;", "&")).unwrap()
+    };
+    let states = |value: &serde_json::Value| -> Vec<String> {
+        value["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|stage| {
+                format!(
+                    "{}:{}",
+                    stage["statusId"].as_str().unwrap(),
+                    stage["state"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    let danger = |value: &serde_json::Value| -> Vec<String> {
+        value["transitions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|tr| tr["isDanger"] == true)
+            .map(|tr| tr["toStatusId"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let running = bar("Running");
+    assert_eq!(
+        states(&running),
+        [
+            "EsNotStarted:done",
+            "EsRunning:current",
+            "EsSubmitted:todo",
+            "EsComplete:todo"
+        ],
+        "{out}"
+    );
+    assert_eq!(danger(&running), ["EsCancelled", "EsOtherError"], "{out}");
+    let cancelled = bar("Cancelled");
+    assert_eq!(
+        states(&cancelled),
+        [
+            "EsNotStarted:todo",
+            "EsRunning:todo",
+            "EsSubmitted:todo",
+            "EsComplete:todo",
+            "EsCancelled:current"
+        ],
+        "{out}"
+    );
 }
