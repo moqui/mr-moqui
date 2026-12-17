@@ -30,7 +30,7 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use serde_json::json;
 
-use crate::git::{Mode, Status};
+use crate::git::{Git, Mode, Status};
 use crate::roots::{Root, ROOT_ENTITY};
 use crate::tier::Tier;
 use crate::vcs::{audit_git, git_write_root};
@@ -142,9 +142,27 @@ fn losses(context: &Context, root: &Root) -> Option<String> {
         Ok(listed) => listed
             .split('\0')
             .any(|entry| entry.starts_with("160000 "))
-            .then(|| "a submodule, which is not looked into".to_string()),
+            .then(|| "a submodule, which is not looked into".to_string())
+            .or_else(|| kept_submodules(&git, &root.path)),
         Err(err) => Some(format!("files that could not be read ({err})")),
     })
+}
+
+/// Whether git keeps the repository of a submodule with the worktree at `path`, one taken out of its index too: it goes with the
+/// worktree, and with it the commits that were made in it. So git removes no such worktree unless it is forced.
+fn kept_submodules(git: &Git, path: &Path) -> Option<String> {
+    let unread = |why: &str| Some(format!("submodules that could not be read ({why})"));
+    let modules = match git.read(path, &["rev-parse", "--git-path", "modules"]) {
+        Ok(modules) => path.join(modules.trim_end_matches('\n')),
+        Err(err) => return unread(&err.to_string()),
+    };
+    match std::fs::read_dir(modules) {
+        Ok(mut entries) => entries
+            .next()
+            .map(|_| "the commits of a submodule, which are not looked into".to_string()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => unread(&err.to_string()),
+    }
 }
 
 /// Remove the worktree `root` of `main`, which holds nothing to keep or is to go all the same. Git is told not to look through

@@ -241,7 +241,10 @@ fn commit_facts(context: &crate::workspace::Context, root: &str, files: &[String
     let staged = read(&["diff", "--cached", "--name-only"]);
     let mut args = vec!["--"];
     args.extend(files.iter().map(String::as_str));
-    let status = context.git().status(&root.path, &args).unwrap_or_default();
+    let status = match context.git().status(&root.path, &args) {
+        Ok(status) => status,
+        Err(why) => return json!({"notRead": format!("what is committed could not be read: {why}")}),
+    };
     let status: Vec<String> = status
         .entries
         .iter()
