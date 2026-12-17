@@ -36,6 +36,7 @@ use crate::tier::Tier;
 use crate::workspace::{flag, json_value, Context};
 
 pub(crate) mod agent;
+pub(crate) mod base;
 mod folder;
 pub(crate) mod session;
 pub(crate) mod tree;

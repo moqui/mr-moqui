@@ -14,7 +14,7 @@
 
 use std::path::Path;
 
-use super::{told, Session, Worktree};
+use super::{is_built, told, Changed, Session, Worktree};
 use crate::container_run::tree::tests::{checkout, git, git_in, Scratch, ADDON};
 use crate::container_run::tree::{Made, Swap, TreeCopy};
 
@@ -52,6 +52,10 @@ fn look(session: &Session, component: Option<&str>) -> (String, Made) {
     (tree.hash(), made)
 }
 
+fn paths(changed: &Changed) -> Vec<&str> {
+    changed.files.iter().map(|file| file.path.as_str()).collect()
+}
+
 fn commit(dir: &Path) {
     git_in(dir, &["add", "."]);
     git_in(dir, &["commit", "-q", "-m", "Change"]);
@@ -63,11 +67,11 @@ fn commit(dir: &Path) {
 fn what_a_worktree_changes_is_found_committed_or_not() {
     let scratch = Scratch::new("session-changed");
     let session = session(&scratch, &["stock", "other", "app"]);
-    let changed = |component: Option<&str>| session.changed(&git(), &look(&session, component).1).unwrap();
+    let changed = |component: Option<&str>| session.changed(&look(&session, component).1).unwrap();
     // `shop` needs `stock` and not `other`
     assert_eq!(
         told(&changed(Some("shop"))),
-        "worktree of stock, no file changed; worktree of app, no file changed"
+        "worktree of app, no file changed; worktree of stock, no file changed"
     );
     scratch.write("wt-stock/service/stock.xml", "committed");
     scratch.write("wt-stock/Cargo.toml", "[package]");
@@ -80,13 +84,13 @@ fn what_a_worktree_changes_is_found_committed_or_not() {
     scratch.write(&format!("app/{ADDON}/stock/service/later.xml"), "main");
     commit(&scratch.0.join("app").join(ADDON).join("stock"));
     let found = changed(Some("shop"));
-    assert_eq!(found[0].files, ["Cargo.toml", "service/stock.xml", "src/data.json"]);
-    assert_eq!(found[0].built, ["Cargo.toml", "src/data.json"], "beside a Cargo file");
-    assert_eq!(found[1].files, ["crates/a/README.md", "moq"]);
-    assert_eq!(found[1].built, ["crates/a/README.md"]);
+    assert_eq!(paths(&found[1]), ["Cargo.toml", "service/stock.xml", "src/data.json"]);
+    assert_eq!(found[1].built(), ["Cargo.toml", "src/data.json"], "beside a Cargo file");
+    assert_eq!(paths(&found[0]), ["crates/a/README.md", "moq"]);
+    assert_eq!(found[0].built(), ["crates/a/README.md"]);
     assert_eq!(
         told(&found),
-        "worktree of stock, 3 files changed; worktree of app, 2 files changed"
+        "worktree of app, 2 files changed; worktree of stock, 3 files changed"
     );
     assert!(told(&changed(None)).contains("worktree of other, 1 file changed"));
     assert_eq!(told(&[]), "the main tree");
@@ -132,4 +136,156 @@ fn a_worktrees_hash_is_known_without_a_copy() {
     assert_eq!(same.worktrees, made.worktrees);
     scratch.write("wt-stock/service/stock.xml", "session again");
     assert_ne!(look(&session, Some("shop")).1.worktrees, made.worktrees);
+}
+
+/// What git is told to hide is found all the same: the files are compared with the commit by what is in them, so neither a
+/// mark of the index, an attribute nor a setting of the repository keeps a change unsaid.
+#[test]
+fn nothing_git_hides_keeps_a_change_unsaid() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("session-hidden");
+    let session = session(&scratch, &["stock"]);
+    let wt = scratch.0.join("wt-stock");
+    let found = || {
+        let changed = session.changed(&look(&session, Some("shop")).1).unwrap();
+        paths(&changed[0]).join(" ")
+    };
+    for mark in ["--assume-unchanged", "--skip-worktree"] {
+        git_in(&wt, &["update-index", mark, "service/stock.xml"]);
+        scratch.write("wt-stock/service/stock.xml", "hidden");
+        assert_eq!(
+            git_in(&wt, &["diff", "--name-only", "HEAD"]),
+            "",
+            "git says nothing of it"
+        );
+        assert_eq!(found(), "service/stock.xml", "{mark}");
+        scratch.write("wt-stock/service/stock.xml", "main");
+        assert_eq!(found(), "");
+        let back = mark.replace("--", "--no-");
+        git_in(&wt, &["update-index", &back, "service/stock.xml"]);
+    }
+    // a filter whose clean gives the old text back, and $Id$, which git sees as one whatever is in it
+    git_in(&wt, &["config", "filter.old.clean", "printf main"]);
+    scratch.write("wt-stock/.gitattributes", "*.xml filter=old\n");
+    commit(&wt);
+    scratch.write("wt-stock/service/stock.xml", "filtered");
+    assert_eq!(git_in(&wt, &["diff", "--name-only", "HEAD"]), "");
+    assert_eq!(found(), ".gitattributes service/stock.xml");
+    scratch.write("wt-stock/service/stock.xml", "main");
+    // permissions that core.fileMode leaves out
+    git_in(&wt, &["config", "core.fileMode", "false"]);
+    let file = wt.join("component.xml");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(found(), ".gitattributes component.xml");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    // a link in a file's place, and a file that is gone though the index has it
+    std::fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink("service/stock.xml", &file).unwrap();
+    assert_eq!(found(), ".gitattributes component.xml");
+    std::fs::remove_file(&file).unwrap();
+    git_in(&wt, &["update-index", "--assume-unchanged", "component.xml"]);
+    let mut tree = TreeCopy::unwritten(1 << 20, "agent-run-disk-mb");
+    let made = session.fill(&mut tree, &git(), Some("shop")).unwrap();
+    assert_eq!(
+        paths(&session.changed(&made).unwrap()[0]),
+        [".gitattributes", "component.xml"]
+    );
+}
+
+/// A file that git writes with other line ends than it keeps (`*.cmd`, and most on Windows) is no change.
+#[test]
+fn line_ends_alone_are_no_change() {
+    let scratch = Scratch::new("session-ends");
+    let session = session(&scratch, &["app"]);
+    let main = scratch.0.join("app");
+    scratch.write("app/run.cmd", "one\ntwo\n");
+    git_in(&main, &["add", "run.cmd"]);
+    git_in(&main, &["commit", "-q", "-m", "Script"]);
+    git_in(&scratch.0.join("wt-app"), &["merge", "-q", "main"]);
+    scratch.write("wt-app/run.cmd", "one\r\ntwo\r\n");
+    let found = || session.changed(&look(&session, Some("example")).1).unwrap();
+    assert_eq!(told(&found()), "worktree of app, no file changed");
+    scratch.write("wt-app/run.cmd", "one\r\nthree\r\n");
+    assert_eq!(told(&found()), "worktree of app, 1 file changed");
+}
+
+/// What a file changes is shown as the lines that differ, from the very text the run gets.
+#[test]
+fn a_change_is_shown_by_its_lines() {
+    let scratch = Scratch::new("session-shown");
+    let session = session(&scratch, &["stock"]);
+    scratch.write("wt-stock/service/stock.xml", "main\nand more\n");
+    scratch.write("wt-stock/new.txt", "here\n");
+    scratch.write("wt-stock/pic.png", "\0\0");
+    scratch.write("wt-stock/big.txt", &"x\n".repeat(50_000));
+    scratch.write("wt-stock/long.txt", &"line\n".repeat(100));
+    std::fs::remove_file(scratch.0.join("wt-stock/component.xml")).unwrap();
+    let changed = changed_of(&session);
+    let shown = |path: &str| {
+        let file = changed.files.iter().find(|file| file.path == path).unwrap();
+        file.told(&git(), &changed.dir)
+    };
+    let (was, now) = shown("service/stock.xml");
+    assert_eq!(was, "the main tree's");
+    assert!(now.starts_with("changed\n@@") && now.contains("\n+and more"), "{now}");
+    let (was, now) = shown("new.txt");
+    assert!(was == "none" && now.ends_with("\n+here"), "{was} {now}");
+    assert_eq!(shown("component.xml").1, "deleted");
+    assert!(shown("pic.png").1.contains("not a text"));
+    assert!(shown("big.txt").1.contains("too large"));
+    assert!(
+        shown("long.txt").1.ends_with("… 61 more lines"),
+        "{}",
+        shown("long.txt").1
+    );
+}
+
+fn changed_of(session: &Session) -> Changed {
+    let mut tree = TreeCopy::unwritten(1 << 30, "agent-run-disk-mb");
+    let made = session.fill(&mut tree, &git(), None).unwrap();
+    session.changed(&made).unwrap().remove(0)
+}
+
+/// Each file that the crates build into a `moqui` is known as one it is built from: a change of it is not in the server's.
+#[test]
+fn what_is_built_in_is_what_the_crates_include() {
+    let top = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(4).unwrap();
+    let include = r#"include_(?:str|bytes)!\(\s*(?:concat!\(\s*(env!\("CARGO_MANIFEST_DIR"\)),\s*)?"([^"]+)""#;
+    let include = regex::Regex::new(include).unwrap();
+    let (mut pending, mut seen) = (vec![top.join("crates"), top.join("runtime/components")], 0);
+    let mut missing = std::collections::BTreeSet::new();
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let (path, kind) = (entry.path(), entry.file_type().unwrap());
+            let name = entry.file_name().to_string_lossy().to_string();
+            if kind.is_dir() && !["tests", "testdata", "target", "node_modules", "addon"].contains(&name.as_str()) {
+                pending.push(path);
+                continue;
+            }
+            // what only tests include is in no moqui
+            if !kind.is_file() || !name.ends_with(".rs") || name.ends_with("tests.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let text = text.split("\n#[cfg(test)]\nmod tests {").next().unwrap_or_default();
+            for found in include.captures_iter(text) {
+                // beside the file, or under its crate's directory
+                let from = if found.get(1).is_some() {
+                    path.ancestors().find(|dir| dir.join("Cargo.toml").is_file()).unwrap()
+                } else {
+                    path.parent().unwrap()
+                };
+                let Ok(target) = from.join(found[2].trim_start_matches('/')).canonicalize() else {
+                    continue;
+                };
+                let target = target.strip_prefix(top.canonicalize().unwrap()).unwrap();
+                seen += 1;
+                if !is_built(top, &target.to_string_lossy()) {
+                    missing.insert(format!("{} of {}", target.display(), path.display()));
+                }
+            }
+        }
+    }
+    assert!(seen > 30, "{seen}");
+    assert!(missing.is_empty(), "BUILT_IN does not name {missing:#?}");
 }

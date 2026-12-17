@@ -724,19 +724,24 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   failure. A dev instance only.
   - **What it tests** is the conversation's own tree, as its files are saved: its worktree where it has one, the main tree
     else. The answer names it (`worktree of mr-mantle, 3 files changed`; committed on its branch or not, what differs from
-    where it left the main tree), so a result is never read as another tree's. An add-on the conversation has no worktree of
+    where it left the main tree, compared by content and not by git's index), so a result is never read as another tree's. An add-on the conversation has no worktree of
     runs as its main tree has it, and the answer says so. The specs run on the server's own `moqui`: when the tree changes
-    Rust code (`crates/`, a component's `src/`, a Cargo file) the answer warns that they say nothing of it.
+    Rust code (`crates/`, a component's `src/`, a Cargo file) or a file built into `moqui` (the framework's `template/`,
+    `MoquiDefaultConf.xml`) the answer warns that they say nothing of it.
   - **Where**: in [a container](#the-container-for-agents), several at once; one past the count waits, which its line
     says. Where there is none (no engine, no image, turned off; for browser specs an image with no Chromium) the same tree is
     put together in a folder under `runtime/tmp` and runs on this machine, one run at a time, for five minutes at most; a
     conversation with no worktree runs the server's own tree there. The answer says where and why.
   - **With no container a worktree's changes are asked for**, since nobody judged them and they run as the server's user:
-    the card names each changed file, and what runs is those very files or nothing. Auto-approve judges it, and Plan refuses it.
-    In a container, and with no change, it runs without asking in every mode.
+    the card says why there is no container, names each changed file and shows what the first twenty change, and what runs is
+    those very files or nothing. Auto-approve judges it, and Plan refuses it. In a container, and with no change, it runs
+    without asking in every mode.
+  - A run in which no feature ran (none matched `feature`, or each was skipped) is no pass: the answer says that nothing was
+    tested.
+  - Over [MCP](../ai/MCP.md) a key or grant that only reads cannot call it, since a call may ask for an approval.
   - What a run prints is the model's as untrusted text. Stop ends it with its server, database and browser, as it ends when
     this server does; the server's `moqui_conf__` settings never reach it.
-  - Each run that ended is kept for 30 days with the hash of the tree it tested (`moqui.dev.DevAideSpecRun`), but not one on
+  - Each run in which a feature ran to its end is kept for 30 days with the hash of the tree it tested (`moqui.dev.DevAideSpecRun`), but not one on
     the server's own tree.
 - `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
   activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are) and **`hosting`**: a

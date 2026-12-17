@@ -33,10 +33,13 @@
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use moqui_core::context::ExecutionContext;
 use moqui_lib::object::Value;
+use moqui_lib::sync::lock;
 use moqui_llm::approval::{self, ApprovalRequest, ChangeRow, PreviewMode, Requested, Resumed, TargetKind};
 use moqui_llm::images::ToolImage;
 use moqui_llm::run::context::TurnContext;
@@ -51,6 +54,7 @@ use super::{arg, list_arg, session_context};
 use crate::container_run::agent::{self as container, AgentRun, HostTree, Progress, Refused, Whose};
 use crate::container_run::session::{told, Changed, Session};
 use crate::container_run::tree::{Made, TreeCopy};
+use crate::git::Git;
 use crate::tier::Tier;
 use crate::workspace::Context;
 
@@ -63,8 +67,11 @@ pub const TIMEOUT: Duration = Duration::from_secs(300);
 const NOT_REGRESSION: [&str; 6] = ["acceptance", "client", "load", "proofs", "agent", "compare"];
 /// The folders of `test/client/` that are not: `process` runs only by hand, with its own setup.
 const NOT_CLIENT: [&str; 1] = ["process"];
-/// The files of a worktree that a card and the facts of an approval name.
+/// The characters of a feature's name that a call gives.
+const FEATURE_CHARS: usize = 200;
+/// The files of a worktree that a card and the facts of an approval name, and those whose change the card shows.
 const MAX_NAMED: usize = 100;
+const MAX_SHOWN: usize = 20;
 /// Where a browser run in a container leaves its pictures: a folder of its tree.
 const OUT: &str = "runtime/tmp/run-specs";
 /// How long a run that ended is kept.
@@ -72,6 +79,8 @@ const KEPT: Duration = Duration::from_secs(30 * 24 * 3600);
 const SPEC_RUN: &str = "moqui.dev.DevAideSpecRun";
 /// How long a child that was told to stop may take: it stops its database and its browser.
 const STOP_WAIT: Duration = Duration::from_secs(10);
+/// How long the output of a child that has ended is waited for.
+const PIPE_WAIT: Duration = Duration::from_secs(3);
 
 pub struct RunSpecsTool(ToolSpec);
 
@@ -181,6 +190,12 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json, approved: Option<&str>) -> Result
         .unwrap_or(main);
     let named = spec_names(&list_arg(args, "specs"), &dir)?;
     let feature = arg(args, "feature");
+    if feature.is_some_and(|feature| feature.chars().count() > FEATURE_CHARS) {
+        return Err(ToolError::new(
+            "bad_feature",
+            format!("Name a feature by at most {FEATURE_CHARS} characters of its name."),
+        ));
+    }
     let groups = groups(&named, &no_container(ctx, &context, session.as_ref())?);
     let (session, host) = (session.ok(), groups.iter().find_map(|group| group.on_host.clone()));
     let mut job = Job {
@@ -193,13 +208,13 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json, approved: Option<&str>) -> Result
     let asked = match (&session, host) {
         (Some(session), Some(why)) if !context.redirect.is_empty() => {
             let fault = |why: String| ToolError::new("no_tree", why);
-            // what the approval is for is known before what changed is looked for, so nothing is changed unseen
             let made = container::looked_at(&context, session, component).map_err(fault)?;
-            let changed = session.changed(&context.git(), &made).map_err(fault)?;
-            let request = asked_for(component, &named, feature, &why, &changed, &made);
-            job.looked = Some(made);
+            let changed = session.changed(&made).map_err(fault)?;
             let asks = approved.is_some() || changed.iter().any(|one| !one.files.is_empty());
-            asks.then_some(request)
+            let git = context.git();
+            let request = asks.then(|| asked_for(component, &named, feature, &why, &changed, &made, &git));
+            job.looked = Some(made);
+            request
         }
         _ => None,
     };
@@ -211,7 +226,7 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json, approved: Option<&str>) -> Result
         },
         (Some(request), Some(id)) => Some((id.to_string(), request)),
         (None, Some(id)) => {
-            approval::not_run(ctx, id, "a container runs it now, which needs no approval");
+            approval::not_run(ctx, id, no_longer_asks(!context.redirect.is_empty()));
             None
         }
         (None, None) => None,
@@ -236,6 +251,15 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json, approved: Option<&str>) -> Result
         result.images = images;
     }
     Ok(outcome)
+}
+
+/// Why an approval is not used after all: what runs needs none, in a conversation that still has a `worktree` or not.
+fn no_longer_asks(worktree: bool) -> &'static str {
+    if worktree {
+        "a container runs it now, which needs no approval"
+    } else {
+        "the conversation has no worktree now, and the main tree's specs need no approval"
+    }
 }
 
 /// Why the specs of a call cannot run in a container: all of them, or the browser specs alone.
@@ -305,33 +329,46 @@ fn asked_for(
     why: &str,
     changed: &[Changed],
     made: &Made,
+    git: &Git,
 ) -> ApprovalRequest {
     let specs = named.all();
-    let hashes: Vec<&String> = made.worktrees.iter().map(|(_, hash)| hash).collect();
-    let mut rows: Vec<ChangeRow> = Vec::new();
+    let hashes: Vec<&String> = made.worktrees.iter().map(|one| &one.hash).collect();
+    let row = |name: String, current: &str, proposed: String| ChangeRow {
+        field: name.clone(),
+        label: name,
+        current: current.to_string(),
+        proposed,
+    };
+    let mut rows = vec![row(
+        "Runs".into(),
+        "in a container",
+        format!("on this machine, as the server's user. {why}"),
+    )];
+    let mut shown = 0;
     for one in changed {
         for file in one.files.iter().take(MAX_NAMED) {
-            rows.push(ChangeRow {
-                field: file.clone(),
-                label: file.clone(),
-                current: String::new(),
-                proposed: format!("changed in the {}", one.label),
-            });
+            let (current, proposed) = if shown < MAX_SHOWN {
+                file.told(git, &one.dir)
+            } else {
+                ("the main tree's", format!("changed in the {}", one.label))
+            };
+            shown += 1;
+            rows.push(row(file.path.clone(), current, proposed));
         }
         if one.files.len() > MAX_NAMED {
-            let more = one.files.len() - MAX_NAMED;
-            rows.push(ChangeRow {
-                field: "more".into(),
-                label: format!("{more} more files"),
-                current: String::new(),
-                proposed: format!("changed in the {}", one.label),
-            });
+            let more = format!("{} more files", one.files.len() - MAX_NAMED);
+            rows.push(row(more, "the main tree's", format!("changed in the {}", one.label)));
         }
     }
     let changes: Vec<Json> = changed
         .iter()
         .map(|one| {
-            let named: Vec<&String> = one.files.iter().take(MAX_NAMED).collect();
+            let named: Vec<&str> = one
+                .files
+                .iter()
+                .take(MAX_NAMED)
+                .map(|file| file.path.as_str())
+                .collect();
             json!({"tree": one.label, "changedFiles": named, "moreFiles": one.files.len() - named.len()})
         })
         .collect();
@@ -411,7 +448,9 @@ fn carry_out(
         }?;
         spent += ran.took;
         ran.ended.tell(&mut answer);
-        if let (Some((hash, _)), Ended::Exited(_)) = (&ran.tree, &ran.ended) {
+        // a run in which nothing ran says nothing of its tree
+        let ran_some = answer["nothing"].is_null();
+        if let (Some((hash, _)), Ended::Exited(_), true) = (&ran.tree, &ran.ended, ran_some) {
             record(job, group, whose, hash, &answer);
         }
         places.push(ran.place);
@@ -436,7 +475,7 @@ fn tree_into(job: &Job<'_>, made: Option<&Made>, answer: &mut Json) {
         return;
     };
     answer["notes"] = json!(made.notes);
-    let (tree, warning) = match session.changed(&job.context.git(), made) {
+    let (tree, warning) = match session.changed(made) {
         Ok(changed) => (
             tree_told(job.component, session.is_main_copy(job.component), &changed),
             old_binary(&changed),
@@ -462,7 +501,7 @@ fn tree_told(component: &str, main_copy: bool, changed: &[Changed]) -> String {
 
 /// What a result does not say of Rust code that the session's tree changed.
 fn old_binary(changed: &[Changed]) -> Option<String> {
-    let built: Vec<&String> = changed.iter().flat_map(|one| &one.built).collect();
+    let built: Vec<&str> = changed.iter().flat_map(Changed::built).collect();
     let first = built.first()?;
     let more = match built.len() - 1 {
         0 => String::new(),
@@ -487,6 +526,7 @@ fn worded(answer: &Json) -> String {
         "where",
         "warning",
         "passed",
+        "nothing",
         "stopped",
         "exitCode",
         "seconds",
@@ -589,7 +629,8 @@ fn on_host(
             let copy = HostTree::prepare(job.context, session, whose, job.component, canceled, &mut progress)
                 .map_err(refused)?;
             // it is what was looked at, and asked for when it has changes
-            if copy.made.worktrees != looked.worktrees {
+            let hashes = |made: &Made| made.worktrees.iter().map(|one| one.hash.clone()).collect::<Vec<_>>();
+            if hashes(&copy.made) != hashes(looked) {
                 return Err(ToolError::new(
                     "changed",
                     "A file of the worktree changed while the run was made, so it did not run.",
@@ -647,7 +688,12 @@ fn record(job: &Job<'_>, group: &Group<'_>, whose: Whose<'_>, hash: &str, answer
         row.set("ranDate", moqui_core::user::now_value());
         row.create(&job.context.facade).map(|_| ())
     };
-    if let Err(err) = store() {
+    // the user's tier was asked: a site extender has no right of their own to the Dev AIDE's records
+    let stored = ExecutionContext::with_current(|ec| {
+        let _authz = ec.disable_authz();
+        store()
+    });
+    if let Some(Err(err)) = stored {
         tracing::error!("Dev AIDE: a spec run of {} was not kept: {err}", job.component);
     }
 }
@@ -720,6 +766,8 @@ struct OutDir(PathBuf);
 impl OutDir {
     fn new(runtime: &Path) -> Result<Self, ToolError> {
         let parent = runtime.join("tmp");
+        std::fs::create_dir_all(&parent)
+            .map_err(|err| ToolError::new("no_dir", format!("{}: {err}", parent.display())))?;
         moqui_lib::private_fs::new_dir_in(&parent, "run-specs")
             .map(Self)
             .map_err(|err| ToolError::new("no_dir", format!("{}: {err}", parent.display())))
@@ -840,6 +888,7 @@ impl Ended {
                 // a spec whose setup or cleanup failed counts in neither the passed nor the failed features
                 if *code != 0 {
                     answer["passed"] = json!(false);
+                    answer["nothing"] = Json::Null;
                 }
                 return;
             }
@@ -847,6 +896,7 @@ impl Ended {
             Ended::Stopped(why) => why,
         };
         answer["passed"] = json!(false);
+        answer["nothing"] = Json::Null;
         answer["stopped"] = json!(stopped);
     }
 }
@@ -855,12 +905,13 @@ impl Ended {
 fn stop(child: &mut Child) {
     #[cfg(unix)]
     {
-        let told = Command::new("kill")
-            .args(["-TERM", &child.id().to_string()])
-            .stderr(Stdio::null())
-            .status();
+        use rustix::process::{kill_process, Pid, Signal};
+        let told = i32::try_from(child.id())
+            .ok()
+            .and_then(Pid::from_raw)
+            .is_some_and(|pid| kill_process(pid, Signal::TERM).is_ok());
         let asked = Instant::now();
-        while told.as_ref().is_ok_and(std::process::ExitStatus::success) && asked.elapsed() < STOP_WAIT {
+        while told && asked.elapsed() < STOP_WAIT {
             if !matches!(child.try_wait(), Ok(None)) {
                 break;
             }
@@ -871,24 +922,59 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Read `pipe` to its end: all of it, and in `last` its newest line that is not blank.
-fn read_lines(pipe: impl Read, last: &Mutex<String>) -> String {
-    let mut pipe = BufReader::new(pipe);
-    let mut bytes = Vec::new();
-    loop {
-        let start = bytes.len();
-        match pipe.read_until(b'\n', &mut bytes) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let line = String::from_utf8_lossy(&bytes[start..]);
-        if !line.trim().is_empty() {
-            let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
-            last.clear();
-            last.push_str(line.trim());
+/// Kill what is left of the process group that a child led ([`run_child`]): what it started and left running would hold its
+/// output open, and the machine's one turn with it.
+fn end_group(leader: u32) {
+    #[cfg(unix)]
+    {
+        use rustix::process::{kill_process_group, Pid, Signal};
+        if let Some(group) = i32::try_from(leader).ok().and_then(Pid::from_raw) {
+            // none is left of one that cleaned up
+            let _ = kill_process_group(group, Signal::KILL);
         }
     }
-    String::from_utf8_lossy(&bytes).into_owned()
+    #[cfg(not(unix))]
+    let _ = leader;
+}
+
+/// What a child prints on one pipe, as it is read.
+#[derive(Default)]
+struct Printed {
+    bytes: Mutex<Vec<u8>>,
+    over: AtomicBool,
+}
+
+impl Printed {
+    /// Read `pipe` to its end on a thread of its own: all of it, and in `last` its newest line that is not blank.
+    fn read(pipe: Option<impl Read + Send + 'static>, last: &Arc<Mutex<String>>) -> Arc<Self> {
+        let (printed, last) = (Arc::new(Self::default()), Arc::clone(last));
+        let to = Arc::clone(&printed);
+        std::thread::spawn(move || {
+            let mut pipe = pipe.map(BufReader::new);
+            while let Some(pipe) = &mut pipe {
+                let mut line = Vec::new();
+                match pipe.read_until(b'\n', &mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                let text = String::from_utf8_lossy(&line);
+                if !text.trim().is_empty() {
+                    *lock(&last) = text.trim().to_string();
+                }
+                lock(&to.bytes).extend(line);
+            }
+            to.over.store(true, Ordering::Release);
+        });
+        printed
+    }
+
+    /// All that was read, once the pipe's end is, or `until` has come: a process that left the child's group may hold it.
+    fn text(&self, until: Instant) -> String {
+        while !self.over.load(Ordering::Acquire) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        String::from_utf8_lossy(&lock(&self.bytes)).into_owned()
+    }
 }
 
 /// Run `command` to its end, `canceled`, or past `left` of the `limit` of its call: its stdout, then its stderr. While it runs `show` gets the
@@ -900,6 +986,9 @@ fn run_child(
     canceled: &dyn Fn() -> bool,
     show: &mut dyn FnMut(&str),
 ) -> Result<(String, Ended), ToolError> {
+    // the leader of a group of its own, so what it leaves running is found
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -907,18 +996,17 @@ fn run_child(
         .spawn()
         .map_err(|err| ToolError::new("not_started", format!("The spec run did not start: {err}")))?;
     let last = Arc::new(Mutex::new(String::new()));
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
-        let last = Arc::clone(&last);
-        std::thread::spawn(move || pipe.map(|pipe| read_lines(pipe, &last)).unwrap_or_default())
-    };
-    let stdout = read(child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
-    let stderr = read(child.stderr.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
+    let stdout = Printed::read(child.stdout.take(), &last);
+    let stderr = Printed::read(child.stderr.take(), &last);
     let started = Instant::now();
     let ended = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ended::Exited(status.code().unwrap_or(-1).into()),
             Ok(None) => {}
-            Err(err) => return Err(ToolError::new("lost", format!("The spec run was lost: {err}"))),
+            Err(err) => {
+                end_group(child.id());
+                return Err(ToolError::new("lost", format!("The spec run was lost: {err}")));
+            }
         }
         if canceled() {
             stop(&mut child);
@@ -929,13 +1017,15 @@ fn run_child(
             break Ended::past(limit);
         }
         std::thread::sleep(Duration::from_millis(250));
-        let line = last.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let line = lock(&last).clone();
         if !line.is_empty() {
             show(&line);
         }
     };
-    let mut output = stdout.join().unwrap_or_default();
-    output.push_str(&stderr.join().unwrap_or_default());
+    end_group(child.id());
+    let until = Instant::now() + PIPE_WAIT;
+    let mut output = stdout.text(until);
+    output.push_str(&stderr.text(until));
     Ok((output, ended))
 }
 

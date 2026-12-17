@@ -30,6 +30,11 @@ const MAX_PICTURES: usize = 4;
 pub(super) const MAX_PICTURE_BYTES: u64 = 20_000_000;
 const PAGE_CHARS: usize = 1_500;
 
+/// What the agent is told of a run in which no feature passed and none failed.
+const NOTHING: &str =
+    "No feature ran, so nothing was tested: none matched, or each was skipped or ignored. Check the name \
+     given as feature against the spec's features.";
+
 /// A run's output as the answer: whether it passed, the summary line, each feature's result, the failures' text, and
 /// the output's tail when there is no summary (a spec that did not load, a build without the feature).
 pub(super) fn read_output(output: &str) -> Json {
@@ -66,17 +71,21 @@ pub(super) fn read_output(output: &str) -> Json {
         }
         at += 1;
     }
-    let failed = features.iter().filter(|feature| feature["result"] == "failed").count();
-    let passed = summary
+    let count = |result: &str| features.iter().filter(|feature| feature["result"] == result).count();
+    let (passed, failed) = (count("passed"), count("failed"));
+    let whole = summary
         .as_deref()
         .is_some_and(|summary| summary.contains(" 0 failed") && !summary.contains("setup or cleanup failures"))
         && failed == 0;
     let mut answer = json!({
-        "passed": passed,
+        "passed": whole && passed > 0,
         "summary": summary,
         "features": features.iter().take(MAX_FEATURES).collect::<Vec<_>>(),
         "failures": failures,
     });
+    if whole && passed == 0 {
+        answer["nothing"] = json!(NOTHING);
+    }
     if features.len() > MAX_FEATURES {
         answer["moreFeatures"] = json!(features.len() - MAX_FEATURES);
     }
@@ -152,7 +161,13 @@ pub(super) fn merged(answers: Vec<Json>) -> Json {
     let mut all = answers.into_iter();
     let mut out = all.next().unwrap_or_else(|| json!({}));
     for other in all {
-        out["passed"] = json!(out["passed"] == true && other["passed"] == true);
+        // the part in which nothing ran says nothing of the other's
+        let (none, other_none) = (out["nothing"].is_string(), other["nothing"].is_string());
+        out["passed"] =
+            json!((none || out["passed"] == true) && (other_none || other["passed"] == true) && !(none && other_none));
+        if !other_none {
+            out["nothing"] = Json::Null;
+        }
         for key in ["features", "failures"] {
             if let (Some(have), Some(more)) = (out[key].as_array_mut(), other[key].as_array()) {
                 have.extend(more.iter().cloned());
@@ -183,6 +198,9 @@ pub(super) fn merged(answers: Vec<Json>) -> Json {
 pub(super) fn brief_of(answer: &Json) -> String {
     if answer["stopped"].is_string() {
         return "stopped".to_string();
+    }
+    if answer["nothing"].is_string() {
+        return "nothing ran".to_string();
     }
     let summary = answer["summary"].as_str().unwrap_or_default();
     // of each run's line

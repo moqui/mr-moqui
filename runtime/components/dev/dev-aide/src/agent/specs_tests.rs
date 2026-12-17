@@ -13,6 +13,8 @@
  */
 
 use super::*;
+use crate::container_run::base::{ChangedFile, InTree};
+use crate::container_run::tree::tests::git;
 
 /// A component directory of its own, with `files` (paths under it) made empty.
 fn component(name: &str, files: &[&str]) -> PathBuf {
@@ -132,6 +134,7 @@ fn what_no_container_runs_is_run_on_this_machine() {
         browser: why(),
     };
     assert_eq!(places(no_chromium), [(false, None), (true, why())]);
+    assert!(no_longer_asks(true).contains("a container") && no_longer_asks(false).contains("main tree"));
     let groups = groups(&named, &NoContainer::default());
     let words = |at: usize| words_of("shop", &groups[at], Some("a feature"), Path::new("/out"));
     assert_eq!(
@@ -154,11 +157,13 @@ fn what_no_container_runs_is_run_on_this_machine() {
     );
 }
 
-fn changed(files: usize, built: &[&str]) -> Changed {
+fn changed(files: usize, more: &[&str]) -> Changed {
+    let names = (0..files).map(|at| format!("service/{at}.xml"));
+    let files = names.chain(more.iter().map(|path| (*path).to_string()));
     Changed {
         label: "worktree of shop".into(),
-        files: (0..files).map(|at| format!("service/{at}.xml")).collect(),
-        built: built.iter().map(|path| (*path).to_string()).collect(),
+        dir: std::env::temp_dir(),
+        files: files.map(|path| ChangedFile::new(&path)).collect(),
     }
 }
 
@@ -167,11 +172,16 @@ fn changed(files: usize, built: &[&str]) -> Changed {
 #[test]
 fn a_worktrees_run_on_this_machine_is_asked_for_by_its_files() {
     let made = |hash: &str| Made {
-        worktrees: vec![(PathBuf::from("/wt"), hash.to_string())],
+        worktrees: vec![InTree {
+            dir: PathBuf::from("/wt"),
+            hash: hash.to_string(),
+            changed: Ok(Vec::new()),
+        }],
         ..Made::default()
     };
     let named = named(&["A"], &[]);
-    let ask = |changed: Changed, hash: &str| asked_for("shop", &named, None, "no engine", &[changed], &made(hash));
+    let ask =
+        |changed: Changed, hash: &str| asked_for("shop", &named, None, "no engine", &[changed], &made(hash), &git());
     let request = ask(changed(2, &[]), "h1");
     assert_eq!(request.classification, Classification::Write);
     assert!(request.plan_allows.is_none(), "Plan refuses it");
@@ -181,7 +191,14 @@ fn a_worktrees_run_on_this_machine_is_asked_for_by_its_files() {
         request.summary
     );
     let rows: Vec<&str> = request.changes.iter().map(|row| row.label.as_str()).collect();
-    assert_eq!(rows, ["service/0.xml", "service/1.xml"]);
+    assert_eq!(rows, ["Runs", "service/0.xml", "service/1.xml"]);
+    assert!(
+        request.changes[0].proposed.contains("no engine"),
+        "the card says why there is no container"
+    );
+    assert!(request.changes.iter().all(|row| !row.current.is_empty()));
+    let shown = &request.changes[1].proposed;
+    assert!(shown.starts_with("new\n") && shown.ends_with("+a line"), "{shown}");
     assert_eq!(
         request.facts["worktrees"][0]["changedFiles"],
         json!(["service/0.xml", "service/1.xml"])
@@ -189,8 +206,9 @@ fn a_worktrees_run_on_this_machine_is_asked_for_by_its_files() {
     assert_eq!(request.facts["noContainer"], "no engine");
     assert_ne!(ask(changed(2, &[]), "h2").args, request.args);
     let many = ask(changed(MAX_NAMED + 7, &[]), "h1");
-    assert_eq!(many.changes.len(), MAX_NAMED + 1);
-    assert_eq!(many.changes[MAX_NAMED].label, "7 more files");
+    assert_eq!(many.changes.len(), MAX_NAMED + 2);
+    assert_eq!(many.changes[MAX_SHOWN + 1].proposed, "changed in the worktree of shop");
+    assert_eq!(many.changes[MAX_NAMED + 1].label, "7 more files");
     assert_eq!(many.facts["worktrees"][0]["moreFiles"], 7);
 }
 
@@ -248,6 +266,40 @@ fn a_linked_spec_is_none() {
     let names = |name: &str| spec_names(&[name.to_string()], &dir);
     assert!(names("Here").is_ok() && names("There").is_err());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What a child leaves running is ended with it, and keeps no one waiting: it would hold the child's output open. One that
+/// left the child's group is not waited for long.
+#[cfg(unix)]
+#[test]
+fn what_a_child_leaves_running_is_ended() {
+    let mut command = Command::new("sh");
+    command.args(["-c", "sleep 60 & echo $!; exit 0"]);
+    let started = Instant::now();
+    let (output, ended) = run_child(command, TIMEOUT, TIMEOUT, &|| false, &mut |_| ()).unwrap();
+    assert_eq!(ended, Ended::Exited(0));
+    assert!(started.elapsed() < PIPE_WAIT, "{:?}", started.elapsed());
+    let left = std::process::Command::new("kill")
+        .args(["-0", output.trim()])
+        .output()
+        .unwrap();
+    assert!(!left.status.success(), "{output} runs still");
+    let mut outer = Command::new("sh");
+    outer.args(["-c", "setsid sleep 8 & echo said; exit 0"]);
+    let started = Instant::now();
+    let (output, _) = run_child(outer, TIMEOUT, TIMEOUT, &|| false, &mut |_| ()).unwrap();
+    assert_eq!(output, "said\n");
+    assert!(started.elapsed() < Duration::from_secs(7), "{:?}", started.elapsed());
+}
+
+/// The pictures of a browser run have a folder on a server that has made no `tmp` yet.
+#[test]
+fn a_files_folder_is_made_where_there_is_none() {
+    let runtime = component("no-tmp", &["conf/x"]);
+    let out = OutDir::new(&runtime).unwrap();
+    assert!(out.0.starts_with(runtime.join("tmp")) && out.0.is_dir());
+    drop(out);
+    std::fs::remove_dir_all(&runtime).unwrap();
 }
 
 /// What a child prints is seen while it runs, not only at its end: it waits for the file made when its line came.

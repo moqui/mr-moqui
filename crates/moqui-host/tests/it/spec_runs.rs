@@ -146,6 +146,18 @@ fn an_extenders_session_works_in_its_worktree() {
     let read = |dir: &Path| std::fs::read_to_string(dir.join("test/Site.spec.js")).unwrap();
     assert_eq!(read(site), "spec({})\n", "the main tree is as it was");
     assert_eq!(read(&session.worktree), "spec({})\n// mine\n");
+    // a run of theirs is kept as anyone's is, and what git is told to hide asks all the same
+    git(
+        &session.worktree,
+        &["update-index", "--assume-unchanged", "test/Site.spec.js"],
+    );
+    let (run_id, state, results) = session.go(factory, Mode::Manual, vec![specs(), Reply::text("Done.")]);
+    assert_eq!(state, RunState::InputRequired, "{results:?}");
+    session.approve(factory, &run_id);
+    assert_eq!(
+        kept(factory, &session.conversation),
+        [["my-site", "Site", "N"].map(str::to_string)]
+    );
     // the main tree's specs would run in Plan; the worktree's changes are refused there
     let (_, _, results) = session.go(factory, Mode::Plan, vec![specs(), Reply::text("Done.")]);
     assert!(results.last().unwrap().contains("\"plan_mode\""), "{results:?}");

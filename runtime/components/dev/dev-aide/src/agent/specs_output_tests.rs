@@ -129,3 +129,34 @@ fn a_failures_picture_goes_with_the_answer() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// A run in which no feature ran has tested nothing, so it is no pass, and the agent is told; beside one in which some ran
+/// it says nothing.
+#[test]
+fn a_run_in_which_nothing_ran_is_no_pass() {
+    let none = || read_output("\n0 features: 0 passed, 0 failed, 0 ignored, 0 skipped; 1 specs in 2s\n");
+    let skipped = read_output("X > a  SKIPPED\n1 features: 0 passed, 0 failed, 0 ignored, 1 skipped; 1 specs in 2s\n");
+    let passing =
+        || read_output("X > a  PASSED (0.1s)\n1 features: 1 passed, 0 failed, 0 ignored, 0 skipped; 1 specs in 2s\n");
+    for nothing in [none(), skipped] {
+        assert_eq!(nothing["passed"], false);
+        assert!(
+            nothing["nothing"].as_str().unwrap().contains("nothing was tested"),
+            "{nothing}"
+        );
+        assert_eq!(brief_of(&nothing), "nothing ran");
+    }
+    assert!(passing()["nothing"].is_null());
+    for both in [merged(vec![none(), passing()]), merged(vec![passing(), none()])] {
+        assert_eq!(
+            (both["passed"].clone(), both["nothing"].is_null()),
+            (json!(true), true),
+            "{both}"
+        );
+    }
+    let neither = merged(vec![none(), none()]);
+    assert_eq!(
+        (neither["passed"].clone(), neither["nothing"].is_string()),
+        (json!(false), true)
+    );
+}

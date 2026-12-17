@@ -27,6 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use sha2::{Digest, Sha256};
 
+use super::base::{Base, InTree, Kind};
 use super::folder::{self, Met, Size};
 use crate::git::{Git, Mode};
 use crate::roots::git_top;
@@ -232,6 +233,17 @@ impl TreeCopy {
         listed: impl IntoIterator<Item = &'a str>,
         into: &str,
     ) -> Result<(), String> {
+        self.add_told(tree, listed, into, &mut |_, _, _| {})
+    }
+
+    /// [`Self::add`], with `told` hearing each file it has put there: its path in `tree` and what is in it.
+    fn add_told<'a>(
+        &mut self,
+        tree: &Path,
+        listed: impl IntoIterator<Item = &'a str>,
+        into: &str,
+        told: &mut dyn FnMut(&str, Kind, &[u8]),
+    ) -> Result<(), String> {
         let tree = std::fs::canonicalize(tree).map_err(|err| format!("{}: {err}", tree.display()))?;
         // the directories of the tree seen to be its own, not links out of it
         let mut own: HashSet<PathBuf> = HashSet::new();
@@ -255,11 +267,19 @@ impl TreeCopy {
             }
             if meta.file_type().is_symlink() {
                 let link = std::fs::read_link(&source).map_err(|err| format!("{relative}: {err}"))?;
+                told(relative, Kind::Link, link.as_os_str().as_encoded_bytes());
                 self.link(&target, link)?;
             } else if meta.is_file() {
                 self.count(meta.len())?;
                 let bytes = std::fs::read(&source).map_err(|err| format!("{relative}: {err}"))?;
-                self.write(&target, &bytes, mode_of(&meta), meta.modified().ok())?;
+                let mode = mode_of(&meta);
+                let kind = if mode & 0o100 == 0 {
+                    Kind::File
+                } else {
+                    Kind::Executable
+                };
+                told(relative, kind, &bytes);
+                self.write(&target, &bytes, mode, meta.modified().ok())?;
             }
         }
         Ok(())
@@ -800,8 +820,40 @@ pub struct Made {
     pub components: Vec<String>,
     /// What is not in it and why, a line each.
     pub notes: Vec<String>,
-    /// The session's worktrees that are in it, each with the hash of its files there.
-    pub worktrees: Vec<(PathBuf, String)>,
+    /// The session's worktrees that are in it.
+    pub worktrees: Vec<InTree>,
+}
+
+/// Put the files `listed` of `dir`, which is in one of the worktrees of `swaps`, in `copy` at `place`, held against the
+/// commit where the worktree left its main tree.
+fn add_worktree(
+    copy: &mut TreeCopy,
+    git: &Git,
+    swaps: &[Swap],
+    dir: PathBuf,
+    listed: &[String],
+    place: &str,
+) -> Result<InTree, String> {
+    let swap = swaps
+        .iter()
+        .find(|swap| dir.starts_with(&swap.worktree))
+        .ok_or_else(|| format!("{} is in no worktree", dir.display()))?;
+    let mut base = Base::of(git, &dir, swap).map_err(|err| err.to_string());
+    copy.add_told(
+        &dir,
+        listed.iter().map(String::as_str),
+        place,
+        &mut |path, kind, bytes| {
+            if let Ok(base) = &mut base {
+                base.met(path, kind, bytes);
+            }
+        },
+    )?;
+    Ok(InTree {
+        hash: copy.part_hash(listed, place),
+        changed: base.map(Base::changed),
+        dir,
+    })
 }
 
 /// Put a whole checkout in `copy`, for a run for the component `asked` (any when `None`): the framework's files, then those
@@ -827,10 +879,11 @@ pub(crate) fn fill(
         made.notes
             .extend(committed_conf(copy, git, &top, &mut framework.files)?);
     }
-    copy.add(&top, framework.files.iter().map(String::as_str), "")?;
-    if top != checkout.top {
-        let hash = copy.part_hash(&framework.files, "");
-        made.worktrees.push((top, hash));
+    if top == checkout.top {
+        copy.add(&top, framework.files.iter().map(String::as_str), "")?;
+    } else {
+        let there = add_worktree(copy, git, swaps, top, &framework.files, "")?;
+        made.worktrees.push(there);
     }
     let needed = checkout.needed(asked);
     for component in &checkout.loaded {
@@ -849,9 +902,11 @@ pub(crate) fn fill(
                 Listed::default()
             };
             made.notes.extend(files.notes(&place));
-            copy.add(&dir, files.files.iter().map(String::as_str), &place)?;
-            if dir != component.dir {
-                made.worktrees.push((dir, copy.part_hash(&files.files, &place)));
+            if dir == component.dir {
+                copy.add(&dir, files.files.iter().map(String::as_str), &place)?;
+            } else {
+                let there = add_worktree(copy, git, swaps, dir, &files.files, &place)?;
+                made.worktrees.push(there);
             }
             made.components.push(component.name.clone());
         }

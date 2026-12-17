@@ -17,6 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::base::{ChangedFile, InTree};
 use super::tree::{self, Checkout, Made, Swap, TreeCopy};
 use crate::git::Git;
 use crate::workspace::Context;
@@ -33,15 +34,23 @@ struct Worktree {
     swap: Swap,
 }
 
-/// What a worktree changes: the files that differ from where it left its main tree, committed on its branch or not.
+/// What a worktree changes: the files that differ from the commit where it left its main tree, committed on its branch or
+/// not ([`super::base`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Changed {
     /// `worktree of mr-mantle`.
     pub label: String,
-    /// Relative to the worktree, with `/`, in order.
-    pub files: Vec<String>,
-    /// Those of them that a `moqui` is built from.
-    pub built: Vec<String>,
+    /// The directory the files are relative to.
+    pub dir: PathBuf,
+    pub files: Vec<ChangedFile>,
+}
+
+impl Changed {
+    /// Those of its files that a `moqui` is built from, by their paths in the repository.
+    pub(crate) fn built(&self) -> Vec<&str> {
+        let paths = self.files.iter().map(|file| file.path.as_str());
+        paths.filter(|path| is_built(&self.dir, path)).collect()
+    }
 }
 
 impl Session {
@@ -103,60 +112,48 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// When git does not say.
-    pub(crate) fn changed(&self, git: &Git, made: &Made) -> Result<Vec<Changed>, String> {
-        let there = |worktree: &&Worktree| {
-            let is = |(dir, _): &(PathBuf, String)| dir.starts_with(&worktree.swap.worktree);
-            made.worktrees.iter().any(is)
-        };
-        self.worktrees
-            .iter()
-            .filter(there)
-            .map(|worktree| {
-                let files = changed_files(git, &worktree.swap)
-                    .map_err(|err| format!("what {} changes is not known: {err}", worktree.label))?;
-                Ok(Changed {
-                    label: worktree.label.clone(),
-                    built: files
-                        .iter()
-                        .filter(|path| is_built(&worktree.swap.worktree, path))
-                        .cloned()
-                        .collect(),
-                    files,
-                })
+    /// When git did not say.
+    pub(crate) fn changed(&self, made: &Made) -> Result<Vec<Changed>, String> {
+        let one = |there: &InTree| {
+            let is = |worktree: &&Worktree| there.dir.starts_with(&worktree.swap.worktree);
+            let label = self
+                .worktrees
+                .iter()
+                .find(is)
+                .map_or("the worktree", |found| &found.label);
+            Ok(Changed {
+                label: label.to_string(),
+                dir: there.dir.clone(),
+                files: there
+                    .changed
+                    .clone()
+                    .map_err(|err| format!("what {label} changes is not known: {err}"))?,
             })
-            .collect()
+        };
+        made.worktrees.iter().map(one).collect()
     }
 }
 
-/// The files of a worktree that are not as in the commit where it left its main tree: changed since, in a commit of its
-/// own or in none, new, or gone.
-fn changed_files(git: &Git, swap: &Swap) -> Result<Vec<String>, moqui_lib::error::Error> {
-    let head = git.read(&swap.main, &["rev-parse", "HEAD"])?;
-    let base = git.read(&swap.worktree, &["merge-base", "HEAD", head.trim()])?;
-    let known = git.read(
-        &swap.worktree,
-        &["diff", "--name-only", "--no-renames", "-z", base.trim(), "--"],
-    )?;
-    let new = git.read(&swap.worktree, &["ls-files", "-z", "--others", "--exclude-standard"])?;
-    let mut files: Vec<String> = known
-        .split('\0')
-        .chain(new.split('\0'))
-        .filter(|path| !path.is_empty())
-        .map(str::to_string)
-        .collect();
-    files.sort();
-    files.dedup();
-    Ok(files)
-}
+/// What a `moqui` has built into it from beside the crates, whatever is on the disk (`include_str!`): paths of the
+/// framework's repository, a folder with a `/` at its end.
+const BUILT_IN: &[&str] = &[
+    "runtime/components/base/framework/template/",
+    "runtime/components/base/framework/conf/MoquiDefaultConf.xml",
+    "runtime/components/base/agent-code/service/org/moqui/code/settings-schema.json",
+    "runtime/components/base/webroot/screen/webroot/js/WebrootAssistCover.js",
+    "podman/chromium-seccomp.json",
+];
 
-/// Whether a `moqui` is built from the file `path` of `worktree`: a crate of the framework, a Cargo file, or what is in the
-/// `src` beside one, as a component's is.
+/// Whether a `moqui` is built from the file `path` of `worktree`: a crate of the framework, a Cargo file, what is in the
+/// `src` beside one, as a component's is, or one of [`BUILT_IN`].
 fn is_built(worktree: &Path, path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     path.starts_with("crates/")
         || path.ends_with(".rs")
         || matches!(name, "Cargo.toml" | "Cargo.lock" | "rust-toolchain.toml")
+        || BUILT_IN
+            .iter()
+            .any(|built| path == *built || (built.ends_with('/') && path.starts_with(built)))
         || Path::new(path)
             .ancestors()
             .filter(|dir| dir.ends_with("src"))
