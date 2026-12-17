@@ -558,6 +558,23 @@ remote manager reads it.
 - **Where it shows**: on the page, in the drawer, and in the local server's log of what was kept back.
 - To decide: whether an administrator alone sets it, or an owner on their own things too.
 
+## What local models cost
+
+The user, 2026-12-17. A call of a local model has no price, so Usage shows no cost, but its cost is in other GL accounts: the
+depreciation of the machine or its rent, and the energy. Nothing takes that apart by model, user or purpose yet.
+- **What there is**: each call's tokens, time, model, user and run (`LlmCall`); prices per million tokens on every model,
+  local ones too (`LlmModel`), so an internal rate set by hand is possible now; assets and their depreciation, and
+  supplier bills, in Mantle.
+- **Energy**: measured where it can be (an NVIDIA GPU reports its power draw, and `nvidia-smi` is already asked for its memory;
+  a server's management board, a rack's power unit or a metering plug for the whole machine), else estimated from the
+  time that the model worked. A reading is a time series like the others of Monitoring, with the price of a kWh by date.
+- **Two questions with two answers**: what one more call costs, mostly energy; and each call's share of the whole, with the
+  hours in which the machine is idle. The second compares with a provider's price, and depends on how busy the machine is.
+- **Sharing it out**: several calls run at once on one GPU, and speech, search and builds use the same machine. By the time
+  each held the GPU, or by tokens, with input, cached input and output weighed apart.
+- **In the books**: an allocation from depreciation, rent and energy to the departments or projects that used it, as a
+  journal that can be reviewed, not a cost made up for each call.
+
 ## Assist: images in Files and Knowledge
 
 Left out of [Assist-Upgrades](archive/Assist-Upgrades.md) (H, item 5) by the user, 2026-12-16, since it adds to the file entities
