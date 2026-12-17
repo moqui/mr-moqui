@@ -209,6 +209,10 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json, approved: Option<&str>) -> Result
     let tree_of = super::tree_conversation(ctx, &context);
     let mut job = Job {
         tree_of: &tree_of,
+        worker: ctx
+            .run
+            .is_some_and(|run| run.conversation_id != tree_of)
+            .then_some(ctx.agent.agent_id.as_str()),
         context: &context,
         session: session.as_ref(),
         component,
@@ -403,6 +407,8 @@ struct Job<'a> {
     feature: Option<&'a str>,
     /// The conversation whose tree runs: a landing of it shows what ran there, a worker's runs too.
     tree_of: &'a str,
+    /// The worker that runs them, for one.
+    worker: Option<&'a str>,
     /// For a run on this machine, what its tree was made of when it was asked for.
     looked: Option<Made>,
 }
@@ -726,6 +732,9 @@ fn record(job: &Job<'_>, group: &Group<'_>, whose: Whose<'_>, (hash, own_moqui):
         row.set("passed", Value::string(if passed { "Y" } else { "N" }));
         row.set("resultText", Value::string(brief_of(answer)));
         row.set("ranDate", moqui_core::user::now_value());
+        if let Some(worker) = job.worker {
+            row.set("workerAgentId", Value::string(worker));
+        }
         row.create(&job.context.facade).map(|_| ())
     };
     // the user's tier was asked: a site extender has no right of their own to the Dev AIDE's records

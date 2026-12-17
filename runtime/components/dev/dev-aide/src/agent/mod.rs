@@ -79,6 +79,19 @@ pub(crate) fn session_context(ctx: &TurnContext<'_>, least: Tier) -> Result<Cont
     context.redirect = of(&context, &run.conversation_id)?;
     let manager = moqui_llm::run::managed_by(&context.facade, &run.conversation_id).map_err(fault)?;
     if let Some(manager) = manager.filter(|manager| manager.user_id == ctx.user.user_id) {
+        // where the manager works now is another tree than the task is about
+        let gone =
+            crate::worktree::gone_since(&context, &manager.conversation_id, &run.conversation_id).map_err(fault)?;
+        if let Some(location) = gone {
+            return Err(ToolError::new(
+                "tree_gone",
+                format!(
+                    "The worktree {location} that this task began with is gone: it was removed since, and nothing is read in \
+                     another tree in its place."
+                ),
+            )
+            .hint("Answer with what you found before, and say that its tree is gone; the rest needs a new task."));
+        }
         for (main, worktree) in of(&context, &manager.conversation_id)? {
             if !context.redirect.iter().any(|(own, _)| *own == main) {
                 context.borrowed.push(worktree.clone());

@@ -129,10 +129,12 @@ fn the_dev_workers_have_their_reads_and_no_other_tool() {
             assert_eq!(offered, expected, "{agent}");
         }
         let every = tools::registered().iter().map(|tool| tool.spec().name.as_str());
-        for name in every.chain(["a_tool_of_tomorrow"]) {
+        for name in every.chain(["a_tool_of_tomorrow", tools::data::RESULTS]) {
+            // of data the rest of a long result, and not the tool that reads screens and tables
+            let named = if name == tools::data::RESULTS { "data" } else { name };
             assert_eq!(
                 policy.rule_as(name, Classification::Read).offered,
-                expected.contains(&name),
+                name != "data" && expected.contains(&named),
                 "{agent}: {name}"
             );
             for class in [
@@ -308,4 +310,170 @@ fn workers_read_their_managers_worktree_and_write_nothing_there() {
     assert_eq!(read(&session.worktree), before);
     assert!(!session.worktree.join("build.rs").exists());
     assert_eq!(read(site), "spec({})\n", "nor in the main tree");
+}
+
+/// What a worker is sent: a short base with nothing of screens and skills, which it has no tool for, and of `data` the rest of a
+/// long result alone, whatever it asks. With no worktree a reviewer has the files that this conversation's change sets wrote; what
+/// else is not committed is named, with no line of it. A worktree that is removed while a worker reads it is gone: no other tree
+/// takes its place.
+#[test]
+fn a_worker_reads_its_task_and_no_more() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = crate::plan_mode::gate();
+    let factory = gate.server.factory();
+    let site = &gate.runtime.join("components/addon/my-site");
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let session = Session::of(factory, site, "EX_JOHN_DOE", "john.doe");
+    std::fs::write(session.worktree.join("notes.md"), "of the worktree\n").unwrap();
+    let remove = || {
+        let own = factory.new_context();
+        let _entered = own.enter();
+        moqui_core::user::internal_login_user("john.doe").unwrap();
+        let facade = factory.entity().unwrap();
+        let location = moqui_lib::object::Value::string(session.worktree.display().to_string());
+        let row = facade.find("moqui.dev.DevAideRoot").unwrap().eq("location", location);
+        assert!(row.disable_authz().one().unwrap().is_some());
+        let parameters = [
+            ("rootId", session.worktree.file_name().unwrap().to_str().unwrap()),
+            ("discardChanges", "true"),
+        ]
+        .map(|(name, value)| (name.to_string(), moqui_lib::object::Value::string(value)));
+        let service = "org.moqui.devaide.WorktreeServices.remove#Worktree";
+        moqui_core::service::sync(service, &parameters.into_iter().collect()).unwrap();
+        assert!(own.message().errors().is_empty(), "{:?}", own.message().errors());
+    };
+
+    // the end of a long file comes by `data`; a screen and a table do not
+    let long: String = (0..4_000).map(|line| format!("line {line}\n")).collect();
+    std::fs::write(session.worktree.join("long.txt"), &long).unwrap();
+    let file = "my-site:notes.md";
+    let replies = vec![
+        calls(&[
+            (
+                "data".to_string(),
+                json!({"path": "/apps/system/Security/UserAccount/UserAccountList"}),
+            ),
+            (
+                "data".to_string(),
+                json!({"entity": "moqui.basic.StatusItem", "artifact": ""}),
+            ),
+            ("source".to_string(), json!({ "file": file })),
+        ]),
+        Reply::steps(vec![
+            fake::Step::Gate("removed".to_string()),
+            fake::Step::Tool {
+                id: "after".to_string(),
+                name: "source".to_string(),
+                arguments: json!({ "file": "component://my-site/test/Site.spec.js" }).to_string(),
+                pieces: 1,
+            },
+            fake::Step::Finish("tool_calls".to_string()),
+        ]),
+        Reply::text("**Found**: the notes"),
+    ];
+    let worker = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let ended = std::time::Instant::now() + WAIT;
+            // its second call is under way
+            while !fake::requests(ENDPOINT)
+                .iter()
+                .any(|sent| sent.to_string().contains("of the worktree"))
+            {
+                assert!(std::time::Instant::now() < ended, "the worker did not read");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            remove();
+            fake::open_gate("removed");
+        });
+        gives(
+            factory,
+            &session,
+            Mode::Manual,
+            "dev-explore",
+            "Find the notes",
+            replies,
+        )
+        .1
+    });
+    let sent: Json = serde_json::from_str(&worker).unwrap();
+    let system = sent["system"].to_string();
+    for told in [
+        "How you work",
+        "`screen`",
+        "`discover`",
+        "`write_ui`",
+        "Skill catalog",
+        "In the drawer",
+    ] {
+        assert!(!system.contains(told), "{told}: {system}");
+    }
+    assert!(
+        system.contains("You are an agent in") && system.contains("## Dev Explorer"),
+        "{system}"
+    );
+    let tools = sent["tools"].as_array().unwrap();
+    let data = tools.iter().find(|tool| tool["name"] == "data").unwrap();
+    let asks: Vec<&String> = data["parameters"]["properties"].as_object().unwrap().keys().collect();
+    assert_eq!(asks, ["artifact", "grep", "limit", "offset"]);
+    let results: Vec<&str> = sent["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(|message| message["text"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(results.len(), 4, "{results:?}");
+    for refused in &results[..2] {
+        assert!(
+            refused.contains("\"error\"") && !refused.contains("showing"),
+            "{refused}"
+        );
+    }
+    assert!(results[2].contains("of the worktree"), "{}", results[2]);
+    assert!(
+        results[3].contains("\"tree_gone\"") && !results[3].contains("spec({})"),
+        "{}",
+        results[3]
+    );
+
+    // the same conversation with no worktree: one file of its own, which its user approved, and one of the user's
+    let spec = "component://my-site/test/Site.spec.js";
+    let edit = json!({"summary": "x", "files": [{"file": spec, "text": "spec({})\n// its own\n"}]});
+    let skill = call("skill", json!({"name": "moqui-dev"}));
+    let replies = vec![skill, call("propose_edit", edit), Reply::text("Done.")];
+    let (run_id, _, results) = session.go(factory, Mode::Manual, replies);
+    assert!(!results.is_empty());
+    session.approve(factory, &run_id);
+    std::fs::write(site.join("mine.txt"), "what nobody is to read\n").unwrap();
+    let review = vec![Reply::text("**Faults**: none")];
+    let (manager, worker) = gives(
+        factory,
+        &session,
+        Mode::Manual,
+        "dev-review",
+        "Review: the spec",
+        review,
+    );
+    assert!(worker.contains("+// its own"), "{worker}");
+    assert!(
+        worker.contains("1 other file not committed, which no change set of this conversation wrote: mine.txt")
+            && !worker.contains("nobody is to read"),
+        "{worker}"
+    );
+    assert!(!manager.contains("nobody is to read"), "{manager}");
+    let (_, worker) = gives(
+        factory,
+        &session,
+        Mode::Manual,
+        "dev-explore",
+        "Find it",
+        vec![call("source", json!({ "file": spec })), Reply::text("**Found**: it")],
+    );
+    assert!(
+        worker.contains("// its own"),
+        "a new task reads the tree there is: {worker}"
+    );
 }

@@ -30,7 +30,11 @@ missing.
 
 ## Review
 Write the request in the user's own words, with what they decided since. Nothing of how you made it, what you think of it or
-where you are unsure: that would lead the reviewer. The server adds the change itself, from the tree.
+where you are unsure: that would lead the reviewer. The server adds the change itself, from the tree: all that your worktree
+changes; with no worktree, the files that this conversation's change sets wrote. What else is not committed there it only names:
+tell the user that it was not reviewed, or name those files in the task when the request is about them.
+
+Leave the files alone until the review is in: the reviewer reads them as they are, and would judge half a change.
 
 Read each fault in the code before you act on it: a reviewer errs too. Mend what is so, run the specs, and send the same task one
 more message when the mending was more than a line. Tell the user what it found and what you did not mend, with why.

@@ -1763,9 +1763,7 @@ fn delete_root(
     let _authz = ec.disable_authz();
     let location = PathBuf::from(text(parameters, "location"));
     let location = location.canonicalize().unwrap_or(location);
-    if let Some(row) = roots::root_row(&context.facade, &location) {
-        row.delete(&context.facade)?;
-    }
+    crate::worktree::forget(&context, &location)?;
     Ok(Parameters::new())
 }
 

@@ -200,7 +200,7 @@ impl ChangedFile {
             "none"
         };
         let (word, diff) = self.diff(git, dir);
-        if diff.is_empty() {
+        if diff.is_empty() || self.kind.is_none() {
             return (was, word);
         }
         let lines: Vec<&str> = diff.lines().collect();
@@ -215,16 +215,16 @@ impl ChangedFile {
     /// What becomes of it in a few words, with why its change is not shown where it is not, and the change as a diff's lines,
     /// empty then. The text of a file named as a secret's is not in it, as an approval keeps what its card shows.
     pub(crate) fn diff(&self, git: &Git, dir: &Path) -> (String, String) {
-        let Some(kind) = self.kind else {
-            return ("deleted".into(), String::new());
-        };
-        let word = self.word(kind);
+        let word = self.kind.map_or_else(|| "deleted".to_string(), |kind| self.word(kind));
         let only = |why: &str| (format!("{word}; {why}"), String::new());
         if secret_name(&self.path) {
             return only("not shown: its name is usually a secret's");
         }
-        let Some(after) = &self.after else {
-            return only("too large to show");
+        // of one that is gone, what it was
+        let after = match (&self.after, self.kind) {
+            (Some(after), _) => after.as_slice(),
+            (None, None) => &[],
+            (None, Some(_)) => return only("too large to show"),
         };
         let before = match self
             .before
@@ -238,7 +238,10 @@ impl ChangedFile {
         let Some(after) = std::str::from_utf8(after).ok().filter(|text| !text.contains('\0')) else {
             return only("not a text");
         };
-        if kind == Kind::Link {
+        if before.contains('\0') {
+            return only("not a text");
+        }
+        if self.kind == Some(Kind::Link) {
             return (format!("{word} {after}"), String::new());
         }
         let diff = moqui_core::resource::textdiff::unified(&before, after, "a", "b");

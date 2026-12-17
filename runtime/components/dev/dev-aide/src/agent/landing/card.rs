@@ -50,6 +50,8 @@ pub(in super::super) struct SpecRun {
     pub passed: bool,
     pub result: String,
     pub ran: String,
+    /// The worker that ran them, such as a reviewer; none for the conversation's own agent.
+    pub worker: String,
     /// The `moqui` that ran them is one that the agent built: a pass on it is its word, and no evidence.
     pub agents_moqui: bool,
     /// What lands and was not in the tree of the run.
@@ -68,11 +70,18 @@ impl SpecRun {
         } else {
             ""
         };
+        let by = match self.worker.as_str() {
+            "" => String::new(),
+            worker => format!(", run by the worker {worker}"),
+        };
         let without = match self.without.join(", ") {
             none if none.is_empty() => none,
             some => format!("; it ran without {some}, which lands too"),
         };
-        format!("{} {}{of}: {}{moqui}{without}", self.component, self.specs, self.result)
+        format!(
+            "{} {}{of}: {}{by}{moqui}{without}",
+            self.component, self.specs, self.result
+        )
     }
 }
 

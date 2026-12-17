@@ -1,4 +1,5 @@
-// The dev agent's tool policy rules are seed-initial (data/DevAideAgentPolicyData.xml): an admin may reorder them, and a
+// The tool policy rules of the dev agent and its workers are seed-initial (data/DevAideAgentPolicyData.xml,
+// DevAideWorkerData.xml): an admin may reorder them, and a
 // reload of the component's seed data leaves the order as the admin left it, with no collision on the unique
 // AGENT_TOOL_POLICY_SEQ (agentId, sequenceNum) that fixed ids and places loaded over it would hit.
 // Run: ./moq test dev-aide --spec DevAidePolicySeed
@@ -20,27 +21,28 @@ const swap = (a, b) => {
     ec.entity.find(POLICY).condition("agentToolPolicyId", a).updateAll({sequenceNum: second})
 }
 
+const PAIRS = [["DEV_AIDE_10", "DEV_AIDE_20"], ["DEV_EXPLORE_10", "DEV_EXPLORE_20"], ["DEV_REVIEW_10", "DEV_REVIEW_20"]]
+
 spec({
     cleanupSpec() {
         sys(() => {
-            if (place("DEV_AIDE_10") != 10) swap("DEV_AIDE_10", "DEV_AIDE_20")
+            for (const [first, second] of PAIRS) if (place(first) != 10) swap(first, second)
         })
     }
 })
 
-feature("an admin's reorder of the dev agent's rules survives a reload of the component's seed data", {
+feature("an admin's reorder of the rules of the dev agent and its workers survives a reload of the component's seed data", {
     when() {
         return sys(() => {
-            swap("DEV_AIDE_10", "DEV_AIDE_20")
+            for (const [first, second] of PAIRS) swap(first, second)
             const messages = [], failures = []
             const loaded = ec.entity.makeDataLoader().componentNameList(["dev-aide"]).dataTypes(["seed"]).load(messages, failures)
-            return {loaded, failures, first: place("DEV_AIDE_10"), second: place("DEV_AIDE_20")}
+            return {loaded, failures, places: PAIRS.map(pair => pair.map(place).join()).join(" ")}
         })
     },
-    then({loaded, failures, first, second}) {
+    then({loaded, failures, places}) {
         loaded > 0
         failures.length == 0
-        first == 20
-        second == 10
+        places == "20,10 20,10 20,10"
     }
 })

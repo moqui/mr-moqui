@@ -169,7 +169,7 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
     let context = session_context(ctx, Tier::View)?;
     if arg(args, "action") == Some("diff") && (arg(args, "path").is_none() || arg(args, "against").is_some()) {
         let root = arg(args, "root").map(|id| main_of(&context, id)).transpose()?;
-        let trees = super::worked::of(&context, root.as_deref())?;
+        let trees = super::worked::of(&context, &super::tree_conversation(ctx, &context), root.as_deref())?;
         let path = arg(args, "path").unwrap_or_default();
         return Ok(ToolOutcome::text(super::worked::answer(trees, &context.git(), path)));
     }
