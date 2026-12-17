@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<eecas xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-eca.xsd">
+    <!-- A repository's remoteUrl that is not https or http (file://, ssh, the scp form, a path) reaches the server's own files
+        or runs the system ssh with the server's keys, so only a holder of GIT_REPOSITORY_ADMIN stores one (Big-Reviews1 2.2),
+        however the row is written: the System app's Git Repositories screens write it through entity-auto, and the services
+        that make mirrors (FileServices, WikiServices, IronStone BOSS) ask the permission first. A write with authorization
+        disabled (a data load, a service writing as the system) is the system's. The rule keeps trustedRemoteUrl, the URL so
+        stored (by a write that gives remoteUrl; another write keeps it while remoteUrl is the same), which
+        fetch#AllGitRepositories needs before it fetches such a remote unattended: a row written without this rule (a write
+        with entity ECAs off, SQL) is skipped there with an error until a holder saves its URL again. A value the write
+        gives for trustedRemoteUrl is never taken, except by a write with entity ECAs off, such as a snapshot restore by a
+        holder of ADMIN_BACKUP_DOWNLOAD or DATABASE_ADMIN, which is right for a restore. -->
+    <eeca id="GitRepositoryRemoteUrl" entity="moqui.resource.GitRepository" on-create="true" on-update="true"
+            run-before="true" get-original-value="true" run-on-error="true">
+        <actions><script><![CDATA[
+            const updating = eecaOperation == 'update' && originalValue != null
+            const given = !updating || entityValue.isFieldGiven('remoteUrl')
+            const url = String((given ? remoteUrl : originalValue.remoteUrl) || '').trim()
+            const kept = updating && originalValue.trustedRemoteUrl === url ? url : null
+            if (url === '' || /^https?:\/\//i.test(url)) {
+                entityValue.trustedRemoteUrl = null
+            } else if (!given) {
+                entityValue.trustedRemoteUrl = kept
+            } else if (ec.artifactExecution.authzDisabled() || ec.user.hasPermission('GIT_REPOSITORY_ADMIN')) {
+                entityValue.trustedRemoteUrl = url
+            } else if (updating && url === String(originalValue.remoteUrl || '').trim()) {
+                // the URL given again unchanged (a form that sends every field): it stays as trusted as it was
+                entityValue.trustedRemoteUrl = kept
+            } else {
+                // a 403, not a fault (Refusals.js)
+                throw ec.resource.script('component://framework/service/org/moqui/Refusals.js').denied('PERMISSION_DENIED: ' +
+                    ec.l10n.localize('Only a holder of GIT_REPOSITORY_ADMIN stores a repository URL that is not https (file, ssh or a path)'))
+            }
+        ]]></script></actions>
+    </eeca>
+</eecas>

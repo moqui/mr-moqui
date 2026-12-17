@@ -85,12 +85,12 @@ fn load_embedded_document<R: BufRead>(
     Ok(total)
 }
 
-fn is_data_root(name: &str) -> bool {
+pub(super) fn is_data_root(name: &str) -> bool {
     name == "seed-data" || name == "entity-facade-xml"
 }
 
 /// The data elements under `node`, outermost first; one inside another is not read again.
-fn collect_data_blocks(node: &MNode, out: &mut Vec<MNode>) {
+pub(super) fn collect_data_blocks(node: &MNode, out: &mut Vec<MNode>) {
     for child in node.child_iter() {
         if is_data_root(&child.name()) {
             out.push(child);
@@ -195,7 +195,7 @@ fn xml_misc(text: &str, eof: bool) -> Result<Option<usize>, Error> {
         }
         let rest = &bytes[i..];
         if rest.starts_with(b"<!--") {
-            match find_marker(rest, b"-->") {
+            match find_end(rest, b"<!--", b"-->") {
                 Some(n) => i += n,
                 None if eof => return Err(Error::new("unclosed comment")),
                 None => return Ok(None),
@@ -203,7 +203,7 @@ fn xml_misc(text: &str, eof: bool) -> Result<Option<usize>, Error> {
             continue;
         }
         if rest.starts_with(b"<?") {
-            match find_marker(rest, b"?>") {
+            match find_end(rest, b"<?", b"?>") {
                 Some(n) => i += n,
                 None if eof => return Err(Error::new("unclosed processing instruction")),
                 None => return Ok(None),
@@ -448,21 +448,21 @@ enum Special {
 
 fn skip_special(bytes: &[u8], eof: bool) -> Result<Special, Error> {
     if bytes.starts_with(b"<!--") {
-        return match find_marker(bytes, b"-->") {
+        return match find_end(bytes, b"<!--", b"-->") {
             Some(end) => Ok(Special::Comment(end)),
             None if eof => Err(Error::new("unclosed comment")),
             None => Ok(Special::Pending),
         };
     }
     if bytes.starts_with(b"<![CDATA[") {
-        return match find_marker(bytes, b"]]>") {
+        return match find_end(bytes, b"<![CDATA[", b"]]>") {
             Some(end) => Ok(Special::Cdata(end)),
             None if eof => Err(Error::new("unclosed cdata")),
             None => Ok(Special::Pending),
         };
     }
     if bytes.starts_with(b"<?") {
-        return match find_marker(bytes, b"?>") {
+        return match find_end(bytes, b"<?", b"?>") {
             Some(end) => Ok(Special::Pi(end)),
             None if eof => Err(Error::new("unclosed processing instruction")),
             None => Ok(Special::Pending),
@@ -752,12 +752,12 @@ fn markup_prefix(bytes: &[u8]) -> bool {
         .any(|marker| bytes.len() < marker.len() && marker.starts_with(bytes))
 }
 
-fn find_marker(bytes: &[u8], marker: &[u8]) -> Option<usize> {
-    if marker.is_empty() || bytes.len() < marker.len() {
-        return None;
-    }
-    bytes
+/// Where what `bytes` begin with, by `opener`, ends: past the first `marker` after the opener, no part of which is of its end
+/// (`<!-->` begins a comment).
+fn find_end(bytes: &[u8], opener: &[u8], marker: &[u8]) -> Option<usize> {
+    let found = bytes
+        .get(opener.len()..)?
         .windows(marker.len())
-        .position(|window| window == marker)
-        .map(|at| at + marker.len())
+        .position(|window| window == marker)?;
+    Some(opener.len() + found + marker.len())
 }

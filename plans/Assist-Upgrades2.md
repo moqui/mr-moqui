@@ -732,8 +732,9 @@ A to D, F and G before H.
 | Small fixes and A | merged 2026-12-16 |
 | B | merged 2026-12-16 |
 | D's rules and C | merged 2026-12-16 |
-| D, landing | building |
-| I | built, fixing its review |
+| D, landing | merged 2026-12-16 |
+| F1, F2, F5 | building |
+| I | reviewed, last fixes |
 | F4 | merged 2026-12-16 |
 | J3 | merged 2026-12-16 |
 | J2 | merged 2026-12-16 |

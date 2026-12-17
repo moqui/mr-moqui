@@ -154,6 +154,7 @@
             assistApprove: "Approve", assistReject: "Reject", assistFeedback: "What should the agent do instead?", assistViewRun: "View run",
             assistSendAnswer: "Send", assistAnswerInAssist: "This question picks a record: answer it in Assist.",
             assistWaitingFor: "Waiting for {0}", assistAskedBy: "Asked by {0}", assistDecidedBy: "{0} by {1}", assistNoDecide: "This could not be decided",
+            assistApproveInAssist: "The whole of it, and Approve, are in Assist.", assistApprovesInAssist: "{0} approves this in Assist", assistOpen: "Open in Assist",
             assistModeratorsDecide: "A moderator of the room decides this", assistPictures: "Pictures it was given: {0}", assistSharedScreen: "{0}'s shared screen",
             assistStates: { pending: "Waiting", approved: "Approved", rejected: "Rejected", executed: "Done", executing: "Running", failed: "Failed",
                 expired: "Expired", conflict: "Changed meanwhile", handedOff: "Handed to the screen", answered: "Answered", done: "Done" } },
@@ -320,9 +321,12 @@
                 kind: card.kind, state, pending, stateLabel, mine,
                 itemId: card.itemId || null, runId: card.runId || null, conversationId: card.conversationId || null,
                 title: card.title || "", summary: card.summary || "",
-                rows: Array.isArray(card.rows) ? card.rows.map((row) => ({ label: row.label || row.field || "", current: row.current ?? "", proposed: row.proposed ?? "" })) : [],
+                rows: Array.isArray(card.rows) ? card.rows.map((row) => Object.assign({ label: row.label || row.field || "", current: row.current ?? "", proposed: row.proposed ?? "" },
+                    row.origin === "failed" ? { failed: true } : null)) : [],
                 options: Array.isArray(card.options) ? card.options.map((option) => (moqui.isPlainObject(option) ? option.label : String(option))).filter((label) => label) : [],
                 canDecide: card.kind === "approval" && pending,
+                // one whose card here is not the whole of it (a landing): the requester approves it in Assist, and anyone may reject it
+                inAssist: card.kind === "approval" && pending && !!card.inAssist ? (mine ? text.assistApproveInAssist : fill(text.assistApprovesInAssist, requester)) : "",
                 // an outside agent's write (a remote member's): only a moderator or owner of the room decides it
                 moderatorsDecide: card.kind === "approval" && pending && !!card.moderatorsDecide ? text.assistModeratorsDecide : "",
                 canAnswer: card.kind === "question" && pending && mine && !card.hasFields,
@@ -3364,13 +3368,15 @@
             '<div v-if="card && card.kind !== \'reply\'" class="m-assist-card" :class="\'m-assist-\' + card.kind + \' m-assist-state-\' + card.state">' +
                 '<div class="m-assist-card-title text-weight-medium">{{card.title}} <span class="m-assist-card-state text-caption">{{card.stateLabel}}</span></div>' +
                 '<div v-if="card.summary" class="m-assist-card-summary">{{card.summary}}</div>' +
-                '<table v-if="card.rows.length" class="m-assist-card-rows"><tr v-for="row in card.rows" :key="row.label">' +
-                    '<th>{{row.label}}</th><td class="m-assist-current">{{row.current}}</td><td>→</td><td class="m-assist-proposed">{{row.proposed}}</td></tr></table>' +
+                '<table v-if="card.rows.length" class="m-assist-card-rows"><tr v-for="row in card.rows" :key="row.label" :class="row.failed ? \'text-negative\' : null">' +
+                    '<th>{{row.label}}</th><td class="m-assist-current">{{row.current}}</td><td><template v-if="row.current !== \'\'">→</template></td><td class="m-assist-proposed">{{row.proposed}}</td></tr></table>' +
                 '<div v-if="card.askedBy" class="m-assist-card-asked text-caption">{{card.askedBy}}</div>' +
                 '<div v-if="card.moderatorsDecide" class="m-assist-card-waiting text-caption">{{card.moderatorsDecide}}</div>' +
+                '<div v-if="card.inAssist" class="m-assist-card-waiting text-caption">{{card.inAssist}}</div>' +
                 '<div v-if="card.canDecide" class="m-assist-card-actions">' +
                     '<q-input v-if="rejecting" v-model="feedback" dense outlined autogrow :label="labels.assistFeedback" class="m-assist-feedback"></q-input>' +
-                    '<q-btn unelevated no-caps dense color="primary" :label="labels.assistApprove" :loading="busy" class="m-assist-approve" @click="approve"></q-btn>' +
+                    '<q-btn v-if="!card.inAssist" unelevated no-caps dense color="primary" :label="labels.assistApprove" :loading="busy" class="m-assist-approve" @click="approve"></q-btn>' +
+                    '<q-btn v-else-if="card.canViewRun" unelevated no-caps dense color="primary" :label="labels.assistOpen" class="m-assist-open" @click="viewRun"></q-btn>' +
                     '<q-btn flat no-caps dense :label="labels.assistReject" :disable="busy" class="m-assist-reject" @click="reject"></q-btn>' +
                 '</div>' +
                 '<div v-if="card.canAnswer" class="m-assist-card-actions">' +

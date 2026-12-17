@@ -1598,3 +1598,75 @@ fn a_repository_left_at_its_old_relative_place_is_refused_naming_both_places() {
     define(&fixture.entity, "dbkept", "db", Some(Path::new("/etc/moqui.git")), None);
     assert_eq!(provider.definition("dbkept").unwrap().path, runtime.join("git/dbkept"));
 }
+
+/// `fetch#AllGitRepositories` fetches a remote whose `remoteUrl` is not https only while its `trustedRemoteUrl` is that
+/// URL, which the GitRepositoryRemoteUrl rule (Git.eecas.xml) sets for a holder of GIT_REPOSITORY_ADMIN or the system: a
+/// row written without the rule (here with entity ECAs off) is skipped with an error, as a failure, and is not fetched.
+#[test]
+fn the_fetch_job_skips_a_host_remote_not_stored_by_its_rule() {
+    if git(&["--version"]).is_none() {
+        eprintln!("skipped: a file:// fetch runs git-upload-pack, and git is not on the PATH");
+        return;
+    }
+    let fixture = fixture_conf(
+        "fetch-due-host",
+        Some(r#"<moqui-conf><git-server webhook-private-network="true"/></moqui-conf>"#),
+    );
+    let _entered = fixture.context.enter();
+    let source = fixture.dir.join("source.git");
+    define(&fixture.entity, "source", "local", Some(&source), None);
+    let resources = fixture.context.factory().resource();
+    resources.write_bytes("git://source/doc.md", b"v1\n").unwrap();
+    let url = format!("file://{}", source.display());
+    define(
+        &fixture.entity,
+        "planted",
+        "remote",
+        Some(&fixture.dir.join("planted.git")),
+        Some(&url),
+    );
+    let set = |id: &str, field: &str, value: Value| {
+        let mut row = fixture
+            .entity
+            .find(super::GIT_REPOSITORY)
+            .unwrap()
+            .eq("repositoryId", Value::string(id))
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set(field, value);
+        row.update(&fixture.entity).unwrap();
+    };
+    set("planted", "fetchIntervalMinutes", Value::I64(5));
+    let provider = crate::provider(fixture.context.factory()).expect("git provider");
+    let (fetched, failed) = provider.fetch_due().unwrap();
+    assert!(fetched.is_empty(), "{fetched:?}");
+    assert_eq!(failed, ["planted"]);
+    assert!(!fixture.dir.join("planted.git").join("HEAD").exists(), "not fetched");
+    // another URL marked trusted is no mark for this one
+    set("planted", "trustedRemoteUrl", Value::string("file:///elsewhere.git"));
+    assert_eq!(provider.fetch_due().unwrap().1, ["planted"]);
+    set("planted", "trustedRemoteUrl", Value::string(&url));
+    let (fetched, failed) = provider.fetch_due().unwrap();
+    assert_eq!(
+        (fetched.as_slice(), failed.len()),
+        (["planted".to_string()].as_slice(), 0)
+    );
+}
+
+#[test]
+fn an_http_url_is_one_by_its_scheme() {
+    for url in ["https://git.example.com/x.git", " HTTP://h/x", "Https://h/x"] {
+        assert!(super::http_url(url), "{url}");
+    }
+    for url in [
+        "file:///srv/x.git",
+        "ssh://git@h/x.git",
+        "git@h:x.git",
+        "/srv/x.git",
+        "git://h/x",
+        "httpsx://h",
+    ] {
+        assert!(!super::http_url(url), "{url}");
+    }
+}

@@ -14,7 +14,7 @@
 
 use std::os::unix::fs::{symlink, PermissionsExt};
 
-use super::{on_branch, runs_with_commit, stays};
+use super::{on_branch, runs_with, stays, CHECKOUT, COMMIT};
 use crate::container_run::tree::tests::{git, git_in, Scratch};
 
 /// A file is in the worktree only when its own folders lead to it: no link, also one that leads nowhere yet or to another
@@ -94,7 +94,7 @@ fn what_a_commit_runs_on_this_machine_is_found() {
         &main,
         &["worktree", "add", "-q", "-b", "one", &one.display().to_string()],
     );
-    let runs = || runs_with_commit(&git(), &one).unwrap();
+    let runs = || runs_with(&git(), &one, &COMMIT).unwrap();
     let hook = |file: &str, mode: u32| {
         scratch.write(file, "#!/bin/sh\n");
         std::fs::set_permissions(scratch.0.join(file), std::fs::Permissions::from_mode(mode)).unwrap();
@@ -116,4 +116,12 @@ fn what_a_commit_runs_on_this_machine_is_found() {
     let mut all = runs();
     all.sort();
     assert_eq!(all, ["commit-msg", "core.fsmonitor", "filter.tidy.clean"]);
+    // making a worktree runs others
+    git_in(&main, &["config", "--unset", "core.hooksPath"]);
+    git_in(&main, &["config", "--unset", "core.fsmonitor"]);
+    let made = || runs_with(&git(), &main, &CHECKOUT).unwrap();
+    assert_eq!(made(), Vec::<String>::new());
+    git_in(&main, &["config", "filter.tidy.smudge", "scripts/tidy.sh"]);
+    hook("main/.git/hooks/post-checkout", 0o755);
+    assert_eq!(made(), ["filter.tidy.smudge", "post-checkout"]);
 }

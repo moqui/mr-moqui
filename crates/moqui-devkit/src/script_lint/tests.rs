@@ -50,8 +50,8 @@ fn model() -> EntityModel {
 }
 
 /// Each finding as `rule line keys`.
-fn found(text: &str, source: Source, owner: Owner) -> (Vec<String>, usize) {
-    let (findings, unresolved) = lint_text("app/Spec.js", text, source, owner, &model());
+fn found(text: &str, source: Source) -> (Vec<String>, usize) {
+    let (findings, unresolved) = lint_text("app/Spec.js", text, source, &model());
     let mut lines: Vec<String> = findings
         .iter()
         .map(|finding| {
@@ -86,7 +86,7 @@ throw new Error(L("PERMISSION_DENIED: localized"))
 throw Object.assign(new Error(L("PERMISSION_DENIED: marked")), ec.message.errorMark("unauthorized"))
 throw new Error(Label("PERMISSION_DENIED: another call"))
 "#;
-    let (findings, _) = lint_text("app/Spec.js", text, Source::Js, Owner::Framework, &model());
+    let (findings, _) = lint_text("app/Spec.js", text, Source::Js, &model());
     let lines: Vec<(usize, Level)> = findings.iter().map(|finding| (finding.line, finding.level)).collect();
     assert_eq!(
         lines,
@@ -99,8 +99,13 @@ throw new Error(Label("PERMISSION_DENIED: another call"))
         ],
         "{findings:#?}"
     );
-    let (findings, _) = lint_text("addon/app/Spec.js", text, Source::Js, Owner::Component, &model());
-    assert!(findings.iter().all(|finding| finding.level == Level::Warning));
+    // an add-on component's refusals are errors too
+    let (findings, _) = lint_text("addon/app/Spec.js", text, Source::Js, &model());
+    assert_eq!(findings.len(), 5);
+    assert!(
+        findings.iter().all(|finding| finding.level == Level::Error),
+        "{findings:#?}"
+    );
 }
 
 #[test]
@@ -129,7 +134,7 @@ one("app.Nothing", {a: 1})
 const found = list.find(row => row.draftId === id)
 // one("app.Draft", {nope: 1})
 "#;
-    let (lines, unresolved) = found(text, Source::Js, Owner::Component);
+    let (lines, unresolved) = found(text, Source::Js);
     assert_eq!(
         lines,
         [
@@ -156,7 +161,7 @@ function first(entity, conditions) {
 one("app.Draft", {draftId: id, siteId: s})
 first("app.Draft", {draftId: id, siteId: s, userId: u})
 "#;
-    let (lines, _) = found(text, Source::Js, Owner::Component);
+    let (lines, _) = found(text, Source::Js);
     assert_eq!(lines, ["find-map-unknown-field 10 userId"]);
 }
 
@@ -175,7 +180,7 @@ function third(row) {
 }
 const row = {entityName: "app.Draft"}
 "#;
-    let (lines, _) = found(text, Source::Js, Owner::Component);
+    let (lines, _) = found(text, Source::Js);
     assert_eq!(
         lines,
         ["find-map-unknown-field 4 userId", "find-map-unknown-field 7 draftId"]
@@ -243,7 +248,7 @@ fn an_xml_files_scripts_and_attribute_expressions_are_read() {
         </actions>
     </service>
 </services>"#;
-    let (lines, _) = found(text, Source::Xml, Owner::Framework);
+    let (lines, _) = found(text, Source::Xml);
     assert_eq!(
         lines,
         [
@@ -261,7 +266,7 @@ fn a_baseline_leaves_out_the_errors_it_holds_and_counts_those_gone() {
 ec.entity.find("app.Draft").condition({userId: u}).list()
 throw new Error("PERMISSION_DENIED: W")
 "#;
-    let (findings, _) = lint_text("addon/app/Spec.js", text, Source::Js, Owner::Component, &model());
+    let (findings, _) = lint_text("addon/app/Spec.js", text, Source::Js, &model());
     let mut report = Report {
         findings,
         ..Report::default()
@@ -269,16 +274,17 @@ throw new Error("PERMISSION_DENIED: W")
     let known: BTreeSet<String> = [
         "find-map-pk-drops addon/app/Spec.js app.Draft siteId".to_string(),
         "find-map-unknown-field addon/app/Gone.js app.Draft userId".to_string(),
+        r#"unmarked-refusal addon/app/Spec.js new Error("PERMISSION_DENIED: W")"#.to_string(),
     ]
     .into();
     report.apply_baseline(&known);
     assert_eq!(
         (report.errors(), report.known, report.retired),
-        (1, 1, 1),
+        (1, 2, 1),
         "{}",
         report.render()
     );
-    assert_eq!(report.findings.len(), 2, "the warning stays");
+    assert_eq!(report.findings.len(), 1, "the unknown field stays");
 }
 
 /// The framework's components (`base` and `dev`) have no unmarked refusal and no dropped find map key (Big-Reviews1

@@ -69,6 +69,13 @@ const ACTS: &[(&str, &str, Do)] = &[
     ("vcs", "push", Do::Ask("other people get what is pushed")),
     ("vcs", "publish", Do::Ask("other people get what is pushed")),
     ("vcs", "commit", Do::Judge),
+    (
+        "vcs",
+        "land",
+        Do::Ask("it lands in the main tree, which this server runs"),
+    ),
+    ("vcs", "worktree", Do::Judge),
+    ("vcs", "merge_main", Do::Judge),
     ("propose_edit", "*", Do::Judge),
     ("try_service", "*", Do::Judge),
     ("run_tool", "*", Do::Judge),
@@ -314,6 +321,13 @@ pub fn file_asks(shown: &str, texts: &[&str]) -> Option<String> {
         .iter()
         .any(|text| (rows || text.contains("<entity-facade-xml")) && decides(DATA, text).is_some())
         .then(|| format!("{shown} has rows that decide who may do what"))
+}
+
+/// Whether a row of data decides who may do what, or what an agent may, by what `text` says of it: its entity, the records in it
+/// and their values.
+#[must_use]
+pub fn row_decides(text: &str) -> bool {
+    decides(DATA, text).is_some()
 }
 
 /// `component://name/path`, `root:path` and a bare name alike in lower case, with a `/` before the path.

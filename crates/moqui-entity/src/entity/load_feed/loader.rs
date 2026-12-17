@@ -1004,7 +1004,7 @@ pub(super) fn canonical_name(facade: &EntityFacade, name: &str) -> Result<String
     facade.with_entity(name, |entity, _, _| Ok(entity.full_name.clone()))
 }
 
-fn element_key(name: &str) -> String {
+pub(super) fn element_key(name: &str) -> String {
     let rest = name.rsplit(':').next().unwrap_or(name);
     rest.replace('-', "#")
 }

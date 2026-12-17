@@ -1249,6 +1249,28 @@ fn a_mesh_decider_decides_only_inside_an_unlocked_admin_session() {
     bed.ctx.set_agent_origin(None);
     let decider = Decider::mesh(&bed.facade, "S1").unwrap();
     assert_eq!((decider.user_id(), decider.channel()), (USER, Channel::Mesh));
+    // a landing is approved by neither a line of a mesh nor a room's card, which do not show it whole
+    let kind = |kind: &str| {
+        let row = bed
+            .facade
+            .find(APPROVAL)
+            .unwrap()
+            .eq("agentApprovalId", Value::string(&approval_id));
+        row.update_all(vec![("targetKind".to_string(), Value::string(kind))])
+            .unwrap();
+    };
+    let was = view(&bed, &approval_id).target_kind.as_str();
+    kind("landing");
+    let in_room = Decider {
+        channel: Channel::Chat,
+        ..decider.clone()
+    };
+    for decider in [&decider, &in_room] {
+        let refused = decide(&bed.factory, &approval_id, decider, &approve()).unwrap_err();
+        assert!(refused.to_string().contains("where the whole of it shows"), "{refused}");
+    }
+    assert_eq!(view(&bed, &approval_id).status, ApprovalStatus::Pending);
+    kind(was);
     let decided = decide(&bed.factory, &approval_id, &decider, &approve()).unwrap();
     assert_eq!(decided.status, ApprovalStatus::Approved);
     assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);

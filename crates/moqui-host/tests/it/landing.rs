@@ -1,0 +1,387 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+//! A session's worktrees from their making to their landing (docs/tools/Dev-AIDE.md, Dev Assist), on a server like
+//! [`crate::plan_mode`]'s: what is free in Auto-approve, what is the user's in every mode, and that what lands is what was
+//! shown. The merges themselves are tested in the dev-aide crate.
+
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use moqui_core::context::ExecutionContextFactory;
+use moqui_lib::object::Value;
+use moqui_llm::approval::mode::Mode;
+use moqui_llm::approval::ApprovalView;
+use moqui_llm::provider::fake::{self, Reply};
+use moqui_llm::run::RunState;
+use serde_json::{json, Value as Json};
+
+use crate::auto_mode::{approvals, JUDGE};
+use crate::plan_mode::{calls, lazy, running_in};
+use crate::spec_runs::{git, specs, Session};
+
+fn out(dir: &Path, args: &[&str]) -> String {
+    let done = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    String::from_utf8(done.stdout).unwrap().trim().to_string()
+}
+
+fn write(dir: &Path, path: &str, text: &str) {
+    let path = dir.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn commit(dir: &Path, message: &str) {
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", message]);
+}
+
+fn vcs(args: Json) -> Vec<Reply> {
+    vec![
+        calls(&[("run_tool".to_string(), lazy("vcs", args))]),
+        Reply::text("Done."),
+    ]
+}
+
+/// What the last call answered, of all that the model was sent.
+fn last(told: &str) -> String {
+    let told: Json = serde_json::from_str(told).unwrap();
+    let messages = told["messages"].as_array().unwrap().iter().rev();
+    let mut answers = messages.filter(|message| message["role"] == "tool");
+    answers.next().unwrap()["text"].as_str().unwrap().to_string()
+}
+
+/// The last approval of `run_id`.
+fn asked(factory: &Arc<ExecutionContextFactory>, run_id: &str) -> ApprovalView {
+    let rows = factory.entity().unwrap().find("moqui.agent.AgentApproval").unwrap();
+    let rows = rows
+        .eq("agentRunId", Value::string(run_id))
+        .order_by("createdDate", true)
+        .disable_authz()
+        .list()
+        .unwrap();
+    ApprovalView::of(&rows.values()[0])
+}
+
+/// The repository of `dir` commits as a test does, whatever this machine's settings say.
+fn settle(dir: &Path) {
+    for (key, value) in [
+        ("user.name", "Test"),
+        ("user.email", "test@example.com"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(dir, &["config", key, value]);
+    }
+}
+
+/// A root that is a repository of its own, beside my-site.
+fn repository(dir: &Path) {
+    git(dir, &["init", "-q", "-b", "master"]);
+    settle(dir);
+    commit(dir, "Start");
+}
+
+/// The agent makes a worktree of each root its work is in, always on a new branch: free in Auto-approve, as nothing live
+/// changes, the user's in Manual, and refused in Plan. One that runs a hook is judged.
+#[test]
+fn the_agent_makes_its_worktrees() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = crate::plan_mode::gate();
+    let factory = gate.server.factory();
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let components = gate.runtime.join("components/addon");
+    for name in ["my-site", "upstream-app"] {
+        repository(&components.join(name));
+    }
+    let site = components.join("my-site");
+    let (first, _, _) = running_in(factory, "EX_JOHN_DOE", Mode::Manual, None, vec![Reply::text("Hello.")]);
+    let facade = factory.entity().unwrap();
+    let session = Session {
+        user: "EX_JOHN_DOE",
+        conversation: moqui_llm::run::load_run(&facade, &first)
+            .unwrap()
+            .unwrap()
+            .conversation_id,
+        worktree: PathBuf::new(),
+    };
+    let make = |root: &str, branch: &str| vcs(json!({"action": "worktree", "root": root, "branch": branch}));
+    let trees = || out(&site, &["worktree", "list"]).lines().count();
+    let (_, _, results) = session.go(factory, Mode::Plan, make("my-site", ""));
+    assert!(results.last().unwrap().contains("\"plan_mode\""), "{results:?}");
+    let (run_id, state, results) = session.go(factory, Mode::Manual, make("my-site", ""));
+    assert_eq!(state, RunState::InputRequired, "{results:?}");
+    session.decide(factory, &run_id, "reject");
+    fake::clear(JUDGE);
+    let (_, state, results) = session.go(factory, Mode::Auto, make("my-site", "master"));
+    assert_eq!(state, RunState::Completed, "{results:?}");
+    assert!(
+        results.last().unwrap().contains("has a branch master already"),
+        "{results:?}"
+    );
+    assert_eq!(trees(), 1);
+    // a branch that an earlier worktree of the conversation left is not taken again
+    let own = format!("agent/{}", session.conversation.to_lowercase());
+    git(&site, &["branch", &own]);
+    write(&site, "docs/mine.md", "mine\n");
+    for root in ["my-site", "upstream-app"] {
+        let (run_id, state, results) = session.go(factory, Mode::Auto, make(root, ""));
+        assert_eq!(state, RunState::Completed, "{results:?}");
+        assert_eq!(
+            approvals(factory, &run_id),
+            [["AgaExecuted", "auto", "needs no judging"].map(str::to_string)]
+        );
+        let told = results.last().unwrap();
+        assert_eq!(told.contains("1 file of the main tree"), root == "my-site", "{told}");
+    }
+    assert!(fake::requests(JUDGE).is_empty());
+    assert!(out(&site, &["worktree", "list"]).contains(&format!("[{own}-2]")));
+    let (_, _, results) = session.go(factory, Mode::Auto, make("my-site", ""));
+    assert!(
+        results.last().unwrap().contains("has a worktree of my-site already"),
+        "{results:?}"
+    );
+    assert_eq!(trees(), 2);
+
+    // what git runs as it fills the tree is judged
+    let bare = components.join("bare-app");
+    repository(&bare);
+    write(&bare, ".git/hooks/post-checkout", "#!/bin/sh\n");
+    let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(bare.join(".git/hooks/post-checkout"), runs).unwrap();
+    fake::script(JUDGE, vec![crate::auto_mode::answer("ask")]);
+    let (run_id, state, results) = session.go(factory, Mode::Auto, make("bare-app", ""));
+    assert_eq!(state, RunState::InputRequired, "{results:?}");
+    assert!(fake::requests(JUDGE)[0].to_string().contains("post-checkout"));
+    session.decide(factory, &run_id, "reject");
+}
+
+/// A landing asks in every mode but Plan, which refuses it, and shows the specs that ran on exactly what lands. Approved, it is
+/// merged and signed as git is set up; one whose branch or main tree moved since is not.
+#[test]
+fn a_landing_is_the_users_and_is_what_was_shown() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = crate::plan_mode::gate();
+    let factory = gate.server.factory();
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let site = &gate.runtime.join("components/addon/my-site");
+    let session = Session::of(factory, site, "EX_JOHN_DOE", "john.doe");
+    settle(site);
+    let worktree = &session.worktree;
+    let land = || vcs(json!({"action": "land", "summary": "Land the docs"}));
+    let head = || out(site, &["rev-parse", "HEAD"]);
+    let start = head();
+    let (_, _, results) = session.go(factory, Mode::Auto, land());
+    assert!(results.last().unwrap().contains("nothing to land"), "{results:?}");
+    write(worktree, "docs/a.md", "# A\n");
+    write(worktree, "service/Site.xml", "<services/>\n");
+    write(worktree, "src/lib.rs", "// rust\n");
+    let (_, _, results) = session.go(factory, Mode::Auto, land());
+    assert!(results.last().unwrap().contains("\"uncommitted\""), "{results:?}");
+    commit(worktree, "Docs");
+    let run_specs = || {
+        let (run_id, state, results) = session.go(factory, Mode::Manual, vec![specs(), Reply::text("Done.")]);
+        assert_eq!(state, RunState::InputRequired, "{results:?}");
+        session.approve(factory, &run_id);
+    };
+    let (_, _, results) = session.go(factory, Mode::Plan, land());
+    assert!(results.last().unwrap().contains("\"plan_mode\""), "{results:?}");
+    fake::clear(JUDGE);
+    let ask = |mode: Mode| {
+        let (run_id, state, results) = session.go(factory, mode, land());
+        assert_eq!(state, RunState::InputRequired, "{results:?}");
+        (asked(factory, &run_id), run_id)
+    };
+    let specs_of = |view: &ApprovalView| view.to_json()["landing"]["specs"].clone();
+    let (card, run_id) = ask(Mode::Manual);
+    assert_eq!(specs_of(&card)["runs"], json!([]));
+    assert_eq!(specs_of(&card)["notes"], json!(["No specs ran on exactly what lands"]));
+    session.decide(factory, &run_id, "reject");
+    run_specs();
+    let (card, run_id) = ask(Mode::Auto);
+    assert!(fake::requests(JUDGE).is_empty(), "no model says what lands");
+    let shown = card.to_json();
+    assert_eq!(shown["targetKind"], "landing");
+    assert_eq!(
+        shown["landing"]["files"][0]["path"], "service/Site.xml",
+        "{}",
+        shown["landing"]
+    );
+    let specs = specs_of(&card);
+    assert!(
+        specs["runs"][0]["line"].as_str().unwrap().starts_with("my-site Site: "),
+        "{specs}"
+    );
+    assert!(specs["notes"].to_string().contains("moqui is built from"), "{specs}");
+    assert!(card.changes()[0].label == "Into my-site", "{:?}", card.changes()[0]);
+
+    // moved while it waited, it is another landing
+    write(worktree, "docs/a.md", "# B\n");
+    commit(worktree, "Another");
+    let told = last(&session.approve(factory, &run_id));
+    assert!(told.contains("A commit was made meanwhile"), "{told}");
+    assert_eq!(approvals(factory, &run_id)[0][0], "AgaConflict");
+    let (card, run_id) = ask(Mode::Auto);
+    let specs = specs_of(&card);
+    assert_eq!(specs["runs"], json!([]), "a run on another tree is not shown");
+    assert!(
+        specs["notes"]
+            .to_string()
+            .contains("1 run not counted: on another state"),
+        "{specs}"
+    );
+    write(site, "docs/b.md", "# Main\n");
+    commit(site, "Main");
+    let told = last(&session.approve(factory, &run_id));
+    assert!(told.contains("A commit was made meanwhile"), "{told}");
+    let (card, run_id) = ask(Mode::Manual);
+    assert!(specs_of(&card)["notes"][0]
+        .as_str()
+        .unwrap()
+        .contains("commits that the worktree has not"));
+    session.decide(factory, &run_id, "reject");
+    let moved = head();
+    assert!(moved != start && out(site, &["status", "--porcelain"]).is_empty());
+
+    // a program that signs leaves a mark, here with no signature, so there is no commit and the tree is as it was
+    let mark = gate.runtime.join("tmp/signed");
+    let signs = gate.runtime.join("tmp/sign.sh");
+    write(
+        &gate.runtime,
+        "tmp/sign.sh",
+        &format!("#!/bin/sh\ntouch {}\n", mark.display()),
+    );
+    std::fs::set_permissions(&signs, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    git(site, &["config", "gpg.program", &signs.display().to_string()]);
+    git(site, &["config", "gpg.format", "openpgp"]);
+    git(site, &["config", "commit.gpgsign", "true"]);
+    let (card, run_id) = ask(Mode::Manual);
+    assert_eq!(card.to_json()["landing"]["repositories"][0]["signed"], true);
+    let told = last(&session.approve(factory, &run_id));
+    assert!(mark.exists() && told.contains("Nothing has landed"), "{told}");
+    assert_eq!(approvals(factory, &run_id)[0][0], "AgaFailed");
+    assert_eq!((head(), out(site, &["status", "--porcelain"])), (moved, String::new()));
+    git(site, &["config", "commit.gpgsign", "false"]);
+    let (_, run_id) = ask(Mode::Auto);
+    let told = last(&session.approve(factory, &run_id));
+    assert!(
+        told.contains("restartNeeded") && told.contains("worktree stays"),
+        "{told}"
+    );
+    assert_eq!(out(site, &["log", "-1", "--format=%s"]), "Land the docs");
+    assert_eq!(
+        out(site, &["rev-list", "--parents", "-1", "HEAD"]).split(' ').count(),
+        3
+    );
+    assert!(site.join("service/Site.xml").is_file() && worktree.is_dir());
+}
+
+/// What conflicts is solved in the worktree: the main tree's branch is merged into it, free in Auto-approve, and lands then. Two
+/// worktrees land together; where the second is not merged, the answer says what stays.
+#[test]
+fn a_conflict_is_solved_in_the_worktree_and_worktrees_land_together() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = crate::plan_mode::gate();
+    let factory = gate.server.factory();
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let components = gate.runtime.join("components/addon");
+    let (site, other) = (&components.join("my-site"), &components.join("upstream-app"));
+    repository(other);
+    let session = Session::of(factory, site, "EX_JOHN_DOE", "john.doe");
+    settle(site);
+    let worktree = &session.worktree;
+    let go = |mode: Mode, args: Json| session.go(factory, mode, vcs(args));
+    write(site, "test/Site.spec.js", "spec({})\n// main\n");
+    commit(site, "Main");
+    write(worktree, "test/Site.spec.js", "spec({})\n// mine\n");
+    commit(worktree, "Mine");
+    let (_, _, results) = go(Mode::Auto, json!({"action": "land"}));
+    let told = results.last().unwrap();
+    assert!(told.contains("\"conflict\"") && told.contains("merge_main"), "{told}");
+    let merge = || json!({"action": "merge_main", "root": "my-site"});
+    let (_, _, results) = go(Mode::Plan, merge());
+    assert!(results.last().unwrap().contains("\"plan_mode\""), "{results:?}");
+    let (run_id, state, results) = go(Mode::Manual, merge());
+    assert_eq!(state, RunState::InputRequired, "{results:?}");
+    session.decide(factory, &run_id, "reject");
+    fake::clear(JUDGE);
+    let (_, state, results) = go(Mode::Auto, merge());
+    assert_eq!(state, RunState::Completed, "{results:?}");
+    assert!(
+        results
+            .last()
+            .unwrap()
+            .contains("\"conflicts\":[\"test/Site.spec.js\"]"),
+        "{results:?}"
+    );
+    assert_eq!(out(site, &["status", "--porcelain"]), "", "the main tree is as it was");
+    let (_, _, results) = go(Mode::Auto, json!({"action": "land"}));
+    assert!(results.last().unwrap().contains("\"in_progress\""), "{results:?}");
+    write(worktree, "test/Site.spec.js", "spec({})\n// both\n");
+    let solved =
+        json!({"action": "commit", "root": "my-site", "files": ["test/Site.spec.js"], "summary": "Merge master"});
+    let (_, state, results) = go(Mode::Auto, solved);
+    assert_eq!(state, RunState::Completed, "{results:?}");
+    assert!(fake::requests(JUDGE).is_empty());
+
+    let (_, _, results) = go(Mode::Auto, json!({"action": "worktree", "root": "upstream-app"}));
+    let second = gate
+        .runtime
+        .join("worktrees")
+        .join(format!("upstream-app-{}", session.conversation.to_lowercase()));
+    assert!(second.is_dir(), "{results:?}");
+    write(&second, "docs/c.md", "# C\n");
+    commit(&second, "C");
+    let (_, _, results) = go(Mode::Auto, json!({"action": "land", "root": "my-site"}));
+    assert!(results.last().unwrap().contains("land together"), "{results:?}");
+    // the second asks for a signature that its program does not give
+    write(other, ".git/sign.sh", "#!/bin/sh\necho not today >&2\nexit 1\n");
+    let sign = other.join(".git/sign.sh");
+    std::fs::set_permissions(&sign, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    git(other, &["config", "gpg.program", &sign.display().to_string()]);
+    git(other, &["config", "gpg.format", "openpgp"]);
+    git(other, &["config", "commit.gpgsign", "true"]);
+    let (run_id, _, _) = go(Mode::Auto, json!({"action": "land"}));
+    let card = asked(factory, &run_id).to_json();
+    assert_eq!(card["landing"]["repositories"].as_array().unwrap().len(), 2, "{card}");
+    let told = last(&session.approve(factory, &run_id));
+    assert!(
+        told.contains("Only a part has landed") && told.contains("not today") && told.contains("It is as it was"),
+        "{told}"
+    );
+    let landed = |dir: &Path| out(dir, &["log", "-1", "--format=%s"]).starts_with("Merge branch 'agent/");
+    assert_eq!((landed(site), landed(other)), (true, false));
+    git(other, &["config", "commit.gpgsign", "false"]);
+    let (run_id, _, _) = go(Mode::Auto, json!({"action": "land"}));
+    session.approve(factory, &run_id);
+    assert!(landed(other) && other.join("docs/c.md").is_file());
+
+    // a site extender may not merge into a main tree, and is not asked whether to
+    let (_, state, results) = running_in(factory, "PLAN_EXT", Mode::Manual, None, vcs(json!({"action": "land"})));
+    assert_eq!(state, RunState::Completed, "{results:?}");
+    assert!(results.last().unwrap().contains("\"not_allowed\""), "{results:?}");
+}

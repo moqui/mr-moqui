@@ -302,24 +302,41 @@ mod unix {
             if !std::fs::read_to_string(process.join("cgroup")).is_ok_and(|groups| groups.contains(id)) {
                 continue;
             }
-            let open = match descriptors(&process) {
-                Ok(open) => open,
-                Err(err) if err.kind() == ErrorKind::PermissionDenied => return Size::Unknown,
-                Err(_) => continue,
-            };
-            for open in open {
-                looked += 1;
-                if looked > DESCRIPTORS || (looked.is_multiple_of(256) && Instant::now() > until) {
-                    return Size::Late;
-                }
-                if let Ok(meta) = std::fs::metadata(open) {
-                    if meta.is_file() && meta.nlink() == 0 && meta.dev() == disk {
-                        files.insert(meta.ino(), meta.blocks().saturating_mul(512));
-                    }
-                }
+            if let Some(why) = taken_out(&process, disk, &mut files, &mut looked, until) {
+                return why;
             }
         }
         Size::Bytes(files.values().sum())
+    }
+
+    /// Add the files on `disk` that `process` (its folder in `/proc`) holds open and that are in no folder any more to `files`, by
+    /// their inodes with their bytes; `looked` counts the descriptors of all. Why the bytes are not known, when they are not; a
+    /// process that is gone holds none.
+    pub(in super::super) fn taken_out(
+        process: &Path,
+        disk: u64,
+        files: &mut std::collections::BTreeMap<u64, u64>,
+        looked: &mut usize,
+        until: Instant,
+    ) -> Option<Size> {
+        use std::os::unix::fs::MetadataExt;
+        let open = match descriptors(process) {
+            Ok(open) => open,
+            Err(err) if err.kind() == ErrorKind::PermissionDenied => return Some(Size::Unknown),
+            Err(_) => return None,
+        };
+        for open in open {
+            *looked += 1;
+            if *looked > DESCRIPTORS || (looked.is_multiple_of(256) && Instant::now() > until) {
+                return Some(Size::Late);
+            }
+            if let Ok(meta) = std::fs::metadata(open) {
+                if meta.is_file() && meta.nlink() == 0 && meta.dev() == disk {
+                    files.insert(meta.ino(), meta.blocks().saturating_mul(512));
+                }
+            }
+        }
+        None
     }
 
     /// The descriptors of `process` (its folder in `/proc`), by the threads it has left: its first one may have ended while

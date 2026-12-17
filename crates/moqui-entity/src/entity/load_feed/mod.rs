@@ -27,6 +27,7 @@ mod json;
 mod loader;
 mod locations;
 mod pull;
+mod rows;
 mod xml;
 mod zip;
 
@@ -59,6 +60,7 @@ pub use loader::{
     location_in_components, seed_load_running,
 };
 pub use locations::{component_data_locations, data_directory_locations, data_types_of};
+pub use rows::{data_rows, DataRow};
 
 /// A data-file service element. It is called as it is read, and kept here for [`data_file_services`].
 #[derive(Clone, Debug, PartialEq, Eq)]
