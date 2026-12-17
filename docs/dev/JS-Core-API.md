@@ -153,6 +153,7 @@ the user services call.
 | `hasPermission(permissionId)` | Whether the user has the permission |
 | `isInGroup(userGroupId)` | Whether the user is in the group |
 | `isPermissionWithheld(userPermissionId)` | Whether the session's user turned the permission off for agents in Assist settings and this session is narrowed so (an agent's run): `hasPermission` is false for it then, and a screen can say why it hides an action the user holds. False outside a narrowing and for a permission that restricts (never withheld) |
+| `withheldArtifactGroupIds()` | The artifact groups the session's user turned off for agents in Assist settings, when this session is narrowed so (an agent's run), as a list in id order; empty outside a narrowing. The framework leaves their allow and always-allow records out of the user's checks (a deny stays), so code that reads `ArtifactAuthz` records itself leaves the same ones out |
 | `heldBeyond(userId)` | Why the user may not act as or on that account (bounded delegation: the account is in a privileged group the user is not in, or holds through a current group a sealed permission the user lacks), or null when they may |
 | `getUserGroupIdSet(userId)` | The group ids of the current user, or of the user given, as a list (so it works as the value of an `in` condition) |
 | `visitId`, `visit` | The `moqui.server.Visit` of the session, its id and the record as a map; null outside one |

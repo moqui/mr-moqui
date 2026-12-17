@@ -1076,3 +1076,25 @@ fn the_script_reads_whether_the_sessions_user_withheld_a_permission() {
     set_withheld(None);
     assert_eq!(withheld("W_PERM"), Value::Bool(false));
 }
+
+/// `ec.user.withheldArtifactGroupIds()`: the artifact groups the session's user turned off for agents in this narrowed
+/// session, in id order, for an app that reads the authorization records itself (mr-boss's AppAccess.js) to leave out
+/// their allow and always-allow records as the framework does. Empty outside a narrowing and with no user.
+#[test]
+fn the_script_reads_the_withheld_artifact_groups() {
+    let world = world();
+    let _entered = world.context.enter();
+    let ids = || crate::script::eval_value("ec.user.withheldArtifactGroupIds()").unwrap();
+    assert_eq!(ids(), Value::List(Vec::new()), "no user");
+    session::set_user("nobody", "nobody");
+    assert_eq!(ids(), Value::List(Vec::new()), "no narrowing");
+    set_withheld(groups(&["N_SECOND", "N_FIRST"]));
+    assert_eq!(
+        ids(),
+        Value::List(vec![Value::string("N_FIRST"), Value::string("N_SECOND")])
+    );
+    set_withheld(Some(perms(&["W_PERM"])));
+    assert_eq!(ids(), Value::List(Vec::new()), "a permission only");
+    set_withheld(None);
+    assert_eq!(ids(), Value::List(Vec::new()));
+}

@@ -1055,6 +1055,8 @@ interface MoquiUserFacade {
     heldBeyond(userId: string): string | null;
     /** Whether the session's user turned the permission off for agents (Assist settings) and this session is narrowed so: hasPermission is false for it then. False outside a narrowing and for a permission that restricts. */
     isPermissionWithheld(userPermissionId: string): boolean;
+    /** The artifact groups the session's user turned off for agents (Assist settings), in id order, when this session is narrowed so; empty otherwise. Their allow and always-allow records do not count for the user, so code that reads ArtifactAuthz records itself leaves them out. */
+    withheldArtifactGroupIds(): string[];
     /** Logs out and marks the account hasLoggedOut, which ends its sessions in every browser. */
     logoutUser(): boolean;
     /** Ends this context's login only, writing nothing to the account: the end of a job's internalLoginUser. */
