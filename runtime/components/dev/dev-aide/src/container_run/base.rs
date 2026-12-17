@@ -192,19 +192,34 @@ impl ChangedFile {
         }
     }
 
-    /// What was there and what becomes of it, for a person: the change as a diff's lines, cut. The text of a file named as a
-    /// secret's is not in it, as an approval keeps what its card shows.
+    /// What was there and what becomes of it, for a person: the change as a diff's lines, cut.
     pub(crate) fn told(&self, git: &Git, dir: &Path) -> (&'static str, String) {
         let was = if self.before.is_some() {
             "the main tree's"
         } else {
             "none"
         };
+        let (word, diff) = self.diff(git, dir);
+        if diff.is_empty() {
+            return (was, word);
+        }
+        let lines: Vec<&str> = diff.lines().collect();
+        let shown = moqui_llm::tools::format::cut(&lines[..lines.len().min(DIFF_LINES)].join("\n"), DIFF_CHARS);
+        let more = match lines.len().saturating_sub(DIFF_LINES) {
+            0 => String::new(),
+            more => format!("\n… {more} more lines"),
+        };
+        (was, format!("{word}\n{shown}{more}"))
+    }
+
+    /// What becomes of it in a few words, with why its change is not shown where it is not, and the change as a diff's lines,
+    /// empty then. The text of a file named as a secret's is not in it, as an approval keeps what its card shows.
+    pub(crate) fn diff(&self, git: &Git, dir: &Path) -> (String, String) {
         let Some(kind) = self.kind else {
-            return (was, "deleted".into());
+            return ("deleted".into(), String::new());
         };
         let word = self.word(kind);
-        let only = |why: &str| (was, format!("{word}; {why}"));
+        let only = |why: &str| (format!("{word}; {why}"), String::new());
         if secret_name(&self.path) {
             return only("not shown: its name is usually a secret's");
         }
@@ -224,20 +239,11 @@ impl ChangedFile {
             return only("not a text");
         };
         if kind == Kind::Link {
-            return (was, format!("{word} {after}"));
+            return (format!("{word} {after}"), String::new());
         }
         let diff = moqui_core::resource::textdiff::unified(&before, after, "a", "b");
         // after the two lines that name the file
-        let lines: Vec<&str> = diff.lines().skip(2).collect();
-        if lines.is_empty() {
-            return (was, word);
-        }
-        let shown = moqui_llm::tools::format::cut(&lines[..lines.len().min(DIFF_LINES)].join("\n"), DIFF_CHARS);
-        let more = match lines.len().saturating_sub(DIFF_LINES) {
-            0 => String::new(),
-            more => format!("\n… {more} more lines"),
-        };
-        (was, format!("{word}\n{shown}{more}"))
+        (word, diff.lines().skip(2).collect::<Vec<_>>().join("\n"))
     }
 
     /// What becomes of it in a few words, with what it is when that is no plain file or another thing than before.

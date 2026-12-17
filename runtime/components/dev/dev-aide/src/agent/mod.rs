@@ -39,6 +39,7 @@ pub mod terminal;
 pub mod try_service;
 mod unjudged;
 pub mod vcs;
+mod worked;
 
 use std::path::{Path, PathBuf};
 
@@ -63,14 +64,56 @@ pub(crate) fn context(least: Tier) -> Result<Context, ToolError> {
 }
 
 /// [`context`] for a tool call of an agent's session: the conversation's worktrees (21.8, `crate::worktree`) stand in
-/// for their main trees, so the session's file and git tools are rooted in them.
+/// for their main trees, so the session's file and git tools are rooted in them. A worker's session has those of its
+/// manager's conversation too, where it has none of its own: the manager gives its task about what is there. They are the
+/// same user's, and the worker writes nothing in them ([`owned`]).
 pub(crate) fn session_context(ctx: &TurnContext<'_>, least: Tier) -> Result<Context, ToolError> {
     let mut context = context(least)?;
-    if let Some(run) = ctx.run {
-        context.redirect = crate::worktree::session_redirects(&context, &run.conversation_id, &ctx.user.user_id)
-            .map_err(|err| ToolError::new("no_worktree", err.to_string()))?;
+    let Some(run) = ctx.run else {
+        return Ok(context);
+    };
+    let fault = |err: moqui_lib::error::Error| ToolError::new("no_worktree", err.to_string());
+    let of = |context: &Context, conversation_id: &str| {
+        crate::worktree::session_redirects(context, conversation_id, &ctx.user.user_id).map_err(fault)
+    };
+    context.redirect = of(&context, &run.conversation_id)?;
+    let manager = moqui_llm::run::managed_by(&context.facade, &run.conversation_id).map_err(fault)?;
+    if let Some(manager) = manager.filter(|manager| manager.user_id == ctx.user.user_id) {
+        for (main, worktree) in of(&context, &manager.conversation_id)? {
+            if !context.redirect.iter().any(|(own, _)| *own == main) {
+                context.borrowed.push(worktree.clone());
+                context.redirect.push((main, worktree));
+            }
+        }
     }
     Ok(context)
+}
+
+/// The conversation whose tree a run's tools work on, for what is kept of that tree: the worker's manager's.
+pub(crate) fn tree_conversation(ctx: &TurnContext<'_>, context: &Context) -> String {
+    let Some(run) = ctx.run else {
+        return String::new();
+    };
+    moqui_llm::run::managed_by(&context.facade, &run.conversation_id)
+        .ok()
+        .flatten()
+        .filter(|manager| manager.user_id == ctx.user.user_id)
+        .map_or_else(|| run.conversation_id.clone(), |manager| manager.conversation_id)
+}
+
+/// Refuse a write in `root` by a session that only reads it: a worktree of its manager's.
+pub(crate) fn owned(context: &Context, root: &Root) -> Result<(), ToolError> {
+    if !context.borrowed.contains(&root.id) {
+        return Ok(());
+    }
+    Err(ToolError::new(
+        "not_yours",
+        format!(
+            "{} is the worktree of the agent that gave you this task: you read it, and change nothing there. Say in your \
+             answer what should change.",
+            root.label
+        ),
+    ))
 }
 
 /// The file a tool of `conversation_id`'s session reaches by `named` (as `source`, `check` and `propose_edit` name
@@ -292,18 +335,17 @@ mod title_tests;
 
 #[cfg(test)]
 mod tests {
-    /// The dev agent's instructions fit the prompt's agent section whole: one over its cap is cut at a line, and the
-    /// dev agent lost its last rules so (an eval run logged the cut on every task).
+    /// The instructions of the dev agent and its workers fit the prompt's agent section whole: one over its cap is cut at a
+    /// line, and the dev agent lost its last rules so (an eval run logged the cut on every task).
     #[test]
-    fn the_dev_agent_instructions_fit_their_cap() {
-        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/prompt/dev.md")).unwrap();
-        let section = format!("## Instructions for this agent\n{}", text.trim());
-        let cap = moqui_llm::prompt::caps::AGENT_INSTRUCTIONS;
-        assert!(
-            section.chars().count() <= cap,
-            "{} characters, over {cap}",
-            section.chars().count()
-        );
+    fn the_dev_agents_instructions_fit_their_cap() {
+        for name in ["dev", "dev-explore", "dev-review"] {
+            let file = format!("{}/prompt/{name}.md", env!("CARGO_MANIFEST_DIR"));
+            let text = std::fs::read_to_string(file).unwrap();
+            let length = format!("## Instructions for this agent\n{}", text.trim()).chars().count();
+            let cap = moqui_llm::prompt::caps::AGENT_INSTRUCTIONS;
+            assert!(length <= cap, "{name}: {length} characters, over {cap}");
+        }
     }
 
     fn names(list: &[&str]) -> Vec<String> {

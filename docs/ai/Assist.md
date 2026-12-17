@@ -2757,6 +2757,8 @@ receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HT
 
 ### Workers
 
+Dev Assist ships with two, `dev-explore` and `dev-review`, which only read ([Dev-AIDE, Workers](../tools/Dev-AIDE.md#workers)).
+
 A manager agent may give tasks to the agents its `allowedWorkers` names (System › LLM › Agents, Workers), several at
 once, and goes on while they work. Such an agent's runs have five tools (`crates/moqui-llm/src/tools/tasks.rs`), on every
 surface but MCP; a worker's run has none of them.
@@ -2777,6 +2779,11 @@ surface but MCP; a worker's run has none of them.
 - **The worker's run** (`run/workers.rs`) is the requesting user's, on the manager's surface, in a conversation of its own
   whose `parentRunId` names the manager's run (the history leaves it out), narrowed as the manager is and bounded by the
   worker's role group and policy as any of its runs is. Its mode is never wider than its manager's.
+- **What a component adds to a task.** A linked crate may add to the tasks of some workers what they are to have from the server and not in their
+  manager's words (`TaskAdds`, `submit_task_adds!` in `tools/tasks.rs`): Dev AIDE gives a reviewer the change it reviews. Where there is nothing to add
+  it may refuse the task, with why, and no worker starts.
+- **What is the conversation's own** (a worktree) a worker finds by the conversation that gave it its task (`run::managed_by`), in a later turn of the
+  user's too.
 - **What a worker leaves comes to the manager by itself.** A working manager reads it at its next step, one that waits is
   woken. The model reads it in a form of its own, `<worker-task id agent title state>`, with the answer wrapped as
   `<untrusted from="agent:<id>">`: a stored message of role `system`, as the notes of the mode are, which the drawer and an

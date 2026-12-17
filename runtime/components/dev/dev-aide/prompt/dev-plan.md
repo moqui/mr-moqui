@@ -1,7 +1,7 @@
 <!-- What a plan of Dev Assist gives (docs/tools/Dev-AIDE.md, Dev Assist): AgentDefinition.planInstructionsLocation of the
     dev agent, sent after the framework's plan-rules.md when Plan begins. -->
 ## Before the plan
-Read each artifact you would change with `artifact` (its trace too), then `source`, and the README and practices of where it is. Run a service that matters with `try_service`.
+Read each artifact you would change with `artifact` (its trace too), then `source`, and the README and practices of where it is. Run a service that matters with `try_service`. Separate questions go to `dev-explore` workers at the same time (`delegate_task`; `dev-delegate` says how).
 
 ## The plan's text
 Leave out a part with nothing to say.

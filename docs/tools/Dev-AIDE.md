@@ -816,6 +816,35 @@ Agents outside the app edit files on disk, the watcher makes that live, and they
 `moqui check`, `moqui refs`, `moqui lsp` and the MCP tools `artifact`, `source` and `check` ([MCP](../ai/MCP.md)); the
 coding-agent skill (`runtime/components/base/framework/skill/moqui-coding-agent.md`) says how.
 
+### Workers
+
+Dev Assist may give work to two other agents, up to three tasks at once, and goes on meanwhile ([Assist, Workers](../ai/Assist.md#workers)). Each
+has a card under its answer, with its state and what it spent.
+
+| Agent | For | Uses |
+| --- | --- | --- |
+| `dev-explore` | One question each: where a thing is, how it works, what uses it | `artifact`, `source`, `check`, `vcs` (status, log, diff), and `data` for the rest of a long result |
+| `dev-review` | Finished work, read with fresh eyes: its faults, the worst first | Those, with `run_specs`, and `container` with no `keep` |
+
+- **They only read.** The rules of their tool policies say so, and not their prompts: the last rule offers nothing but the tools above, also of tools
+  that are added later. So they work in Plan too, where an exploration belongs.
+- **They read your conversation's tree**: its worktree where it has one, with what is not committed, else the main tree. They write nothing there, and
+  an agent of your own that Dev Assist gives work to, whose rules let it write, is refused in that worktree as well.
+- **The reviewer gets your request and the change**, and nothing that the agent which made it thinks of it. The server adds the change to its task from the
+  tree: the lines themselves, or only the files where they come to more than 24,000 characters, which it then reads one at a time. With no
+  worktree it is all that is not committed in the main trees, your own changes among them. With nothing changed no reviewer starts.
+- **An answer has a form**: what was found, each fact with `file:line`, and what was not looked at. The specs that a reviewer ran count on the card
+  of a landing as your conversation's.
+- **When**: separate questions, a wide search, a review of finished work; not for one file. Ask for it in words ("have it reviewed") or leave it to the agent; its
+  skill `dev-delegate` has the practice.
+- **Their models**: with none set they run on the model of your conversation. System › LLM › Models has a feature for each (`dev-explore`,
+  `dev-review`), so a local or a small model may do the searching and a strong one the review: `<bind feature="dev-explore" model="qwen4"
+  reasoning="low"/>`. One that keeps to local models under a remote Dev Assist has its answer wait for you
+  ([Assist, Workers](../ai/Assist.md#workers)).
+
+`vcs` with `diff` and no path, or with `against` `main`, answers what the conversation's work changes, committed or not, for any of them and for Dev Assist
+itself.
+
 ### Work in a worktree
 
 **Sessions** (a Workspace tab) makes a git **worktree** of a root for an Assist conversation, on a branch of its own

@@ -158,6 +158,8 @@ mod smtp;
 mod landing;
 #[cfg(feature = "devtools")]
 mod spec_runs;
+#[cfg(feature = "devtools")]
+mod dev_workers;
 mod ssh;
 mod sso;
 mod system_sync;

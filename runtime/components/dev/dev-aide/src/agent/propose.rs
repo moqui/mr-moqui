@@ -42,7 +42,7 @@ use serde_json::{json, Value as Json};
 
 use super::check::{problems_of, upstream_problem};
 use super::{act_place, plan_files};
-use super::{file, session_context, NamedFile};
+use super::{file, owned, session_context, NamedFile};
 use crate::tier::Tier;
 use crate::workspace::{remove_path, save_text, sha256, Context};
 
@@ -477,6 +477,9 @@ pub(super) fn offer(
         return Err(ToolError::new("no_files", "A change set names at least one file."));
     }
     let prepared = prepare(context, &set)?;
+    for file in &prepared {
+        owned(context, file.named.root)?;
+    }
     let plan_allows = mode::planning(ctx)
         .then(|| plan_files::allowed(ctx, context, &prepared))
         .transpose()?;
@@ -687,6 +690,9 @@ pub(super) fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, b
             };
         }
     };
+    if let Some(error) = prepared.iter().find_map(|file| owned(&context, file.named.root).err()) {
+        return Came::Refused(error.to_text());
+    }
     let stale: Vec<&str> = prepared.iter().filter_map(|file| file.stale.as_deref()).collect();
     if !stale.is_empty() {
         let reasons: Vec<Json> = stale.iter().map(|reason| json!({ "reason": reason })).collect();

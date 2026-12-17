@@ -80,6 +80,9 @@ pub(crate) struct Context {
     /// An agent's session with worktrees (21.8): each main root's id and its worktree root's id, which the session's
     /// tools use in its place. Empty outside an agent's session.
     pub redirect: Vec<(String, String)>,
+    /// Those worktree roots of `redirect` that are the manager's of a worker's session, which the worker reads and never
+    /// writes.
+    pub borrowed: Vec<String>,
 }
 
 impl Context {
@@ -101,6 +104,7 @@ impl Context {
             roots,
             tier,
             redirect: Vec::new(),
+            borrowed: Vec::new(),
         })
     }
 
@@ -120,6 +124,7 @@ impl Context {
             roots,
             tier: Tier::View,
             redirect: Vec::new(),
+            borrowed: Vec::new(),
         })
     }
 
