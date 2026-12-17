@@ -378,10 +378,11 @@ impl Git {
             .checked("check-attr")?;
         // the path, the attribute and its value of each
         let parts: Vec<&str> = out.stdout.split('\0').collect();
-        let of = parts.chunks_exact(3);
-        Ok(of
-            .filter(|part| emptied.iter().any(|name| name == part[2]))
-            .map(|part| part[0].to_string())
+        let (each, _) = parts.as_chunks::<3>();
+        Ok(each
+            .iter()
+            .filter(|[_, _, filter]| emptied.iter().any(|name| name == filter))
+            .map(|[path, _, _]| (*path).to_string())
             .collect())
     }
 
