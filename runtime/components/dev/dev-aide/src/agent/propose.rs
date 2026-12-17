@@ -19,7 +19,8 @@
 //! kind `file`: the card reads the change as artifacts with Preview, Accept all, Review and Reject. Accept writes each
 //! file through the save pipeline when it is still at its base, or when the change still applies to what it is now (a
 //! three-way merge by the change's own operations); Review hands the change set to the Workspace's editor, whose save
-//! resolves it with what the user did.
+//! resolves it with what the user did. A change set that stays in the session's own worktree is not live, so Auto-approve lets it
+//! through unjudged ([`act_place`]).
 
 use std::collections::BTreeMap;
 
@@ -27,7 +28,7 @@ use moqui_devkit::index::{self, extract};
 use moqui_devkit::{Problem, Severity};
 use moqui_lib::node::MNode;
 use moqui_llm::approval::{
-    self, auto, mode, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind,
+    self, auto, mode, ActPlace, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind,
 };
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
@@ -37,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 use super::check::{problems_of, upstream_problem};
-use super::plan_files;
+use super::{act_place, plan_files};
 use super::{file, session_context, NamedFile};
 use crate::tier::Tier;
 use crate::workspace::{remove_path, save_text, sha256, Context};
@@ -424,7 +425,14 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
         0 => summary,
         count => format!("{summary} (deletes {})", title::counted(count, "file")),
     };
+    let place = act_place::of_files(
+        &context,
+        prepared
+            .iter()
+            .map(|file| (file.named.root, file.named.relative.as_str())),
+    );
     let request = ApprovalRequest {
+        place,
         target_kind: TargetKind::File,
         target_name: prepared
             .iter()
@@ -462,7 +470,7 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolEr
                 .or_else(|| auto::file_asks(&file.named.relative, &texts))
                 .or_else(|| auto::file_asks(&file.named.shown, &texts))
         }),
-        facts: if mode::judging(ctx) {
+        facts: if mode::judging(ctx) && place != ActPlace::Worktree {
             json!({"files": prepared.iter().map(|file| fact_of(&context, file)).collect::<Vec<_>>(),
                 "target": set.target, "entities": entities_of(&prepared)})
         } else {

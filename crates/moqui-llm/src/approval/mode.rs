@@ -36,7 +36,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
-use super::ApprovalRequest;
+use super::{ActPlace, ApprovalRequest};
 use crate::prompt::Surface;
 use crate::run::context::TurnContext;
 use crate::run::{AgentDef, RunRow, CONVERSATION, RUN};
@@ -325,19 +325,20 @@ pub fn refuse(ctx: &TurnContext<'_>) -> Option<ToolOutcome> {
     planning(ctx).then(|| refusal(ctx).outcome())
 }
 
-/// [`super::request`]'s check: why a write may not be asked for in Plan. The call then answers `plan_mode` however its
+/// [`super::request`]'s check: why a write may not be asked for in Plan, where it changes nothing only in a container. The call then answers `plan_mode` however its
 /// tool words a refusal ([`settle`]).
 pub(super) fn check(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Option<String> {
-    if !planning(ctx) || request.plan_allows.is_some() {
+    if !planning(ctx) || request.place == ActPlace::Container || request.plan_allows.is_some() {
         return None;
     }
     ctx.approvals.plan_refused = true;
     Some(refusal(ctx).to_text())
 }
 
-/// Whether `request` is approved by Plan itself, with no card.
+/// Whether `request` is approved by the mode itself, with no card: what a container holds in, in every mode, and Plan's own
+/// file.
 pub(super) fn approves(ctx: &TurnContext<'_>, request: &ApprovalRequest) -> bool {
-    planning(ctx) && request.plan_allows == Some(PlanAllows::OwnPlanFile)
+    request.place == ActPlace::Container || (planning(ctx) && request.plan_allows == Some(PlanAllows::OwnPlanFile))
 }
 
 /// The plan files of this conversation, each `{file, hash}`: those of the change sets made in Plan (an entry for each

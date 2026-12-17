@@ -338,7 +338,25 @@ authority, what the user turned off, and the list that always asks.
 - A client sends the mode it shows with each message (`shownMode`), and a message from a page that shows another is
   refused: a tab that missed a change neither runs in Auto-approve unseen nor thinks it is in Manual.
 
-**What always asks**, whatever the classifier would say. The list is in one place, `approval/auto.rs`, and goes by the act and
+**Where an act takes effect comes first**, in every mode. A tool says it in `ApprovalRequest.place` (`ActPlace`), a fact its code on
+the server checked and never the model's word; a tool that says nothing is live. A saved file is judged because it is live a moment
+later, and in a conversation's own worktree or a container nothing is:
+
+| Act | `place` | Manual | Auto-approve | Plan |
+| --- | --- | --- | --- | --- |
+| What runs in [a container](../tools/Dev-AIDE.md#the-container-for-agents) (`run_specs`) | `Container` | runs | runs | runs |
+| `run_specs` of a worktree with changes on this machine, where no container runs | `WorktreeHost` | asks | the classifier | refused |
+| A change, a new file or a deletion in the conversation's worktree, a file of the list below too | `Worktree` | asks | runs, no classifier | refused |
+| A commit on the worktree's own branch | `Worktree` | asks | runs, no classifier | refused |
+| The same in the main tree | `Live` | asks | the classifier, or asks by the list below | refused, but for plan files |
+
+Dev AIDE (`dev-aide/src/agent/act_place.rs`) takes for the worktree only what it sees to stay in it: the conversation's own
+worktree under `runtime/worktrees`, never another's; a file that its own folders lead to, with no link on the way and nothing of
+`.git`; every file of a change set. A commit stays when `HEAD` is the branch the worktree was made on and no other tree has it,
+and git runs nothing with it: with a hook (`core.hooksPath` may be a folder of the tree), a monitor of files or a filter (but Git
+LFS's) the worktree's code may run on this machine, so it goes to the classifier with their names. Anything else is live.
+
+**What always asks** in a live place, whatever the classifier would say. The list is in one place, `approval/auto.rs`, and goes by the act and
 what it reaches, whichever tool makes it (a screen, `run_tool`, a real `try_service`, a canvas):
 
 - opening a shell (its Approve acts in the user's page) and ending a session;
@@ -359,7 +377,7 @@ what it reaches, whichever tool makes it (a screen, `run_tool`, a real `try_serv
 - a commit that takes files staged before beside those it names;
 - `remember`, `save_skill`, `set_field` and a plan, which a person must answer.
 
-Everything else that writes is judged, specs and documents too, since a saved file is live a moment later. A tool the list
+Everything else that writes in a live place is judged, specs and documents too. A tool the list
 does not know is judged, never let through unseen. Arrow keys, Esc and Tab in a terminal run nothing, so they need no model.
 
 **The terminal.** Each `run` and each `send` is judged by itself, whatever was approved before in the run, and an approval

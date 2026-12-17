@@ -40,7 +40,7 @@ use std::time::{Duration, Instant};
 use moqui_core::context::ExecutionContext;
 use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
-use moqui_llm::approval::{self, ApprovalRequest, ChangeRow, PreviewMode, Requested, Resumed, TargetKind};
+use moqui_llm::approval::{self, ActPlace, ApprovalRequest, ChangeRow, PreviewMode, Requested, Resumed, TargetKind};
 use moqui_llm::images::ToolImage;
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
@@ -338,6 +338,7 @@ fn asked_for(
         label: name,
         current: current.to_string(),
         proposed,
+        ..ChangeRow::default()
     };
     let mut rows = vec![row(
         "Runs".into(),
@@ -384,6 +385,7 @@ fn asked_for(
         ),
         changes: rows,
         preview: PreviewMode::None,
+        place: ActPlace::WorktreeHost,
         facts: json!({"runs": "the worktree's code, as the server's user, with no container around it",
             "noContainer": why, "worktrees": changes}),
         ..ApprovalRequest::default()

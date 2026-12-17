@@ -774,8 +774,10 @@ it; a plan partly done keeps its file.
 
 **Auto-approve** (a mode of Dev Assist, [Assist, Auto-approve](../ai/Assist.md#auto-approve)) is there when the server has it on
 (`moqui_conf__llm_facade__auto_approve__enabled=true`; off by default, on in the development conf). A classifier lets safe
-changes you asked for through, asks you about the others and denies what looks harmful. Every change set is judged, specs and
-docs too, and so is every line typed in a terminal, each by itself. Opening or ending a shell, a push, what goes to the group
+changes you asked for through, asks you about the others and denies what looks harmful. Every change set in a main tree is judged, specs and
+docs too, and so is every line typed in a terminal, each by itself. **In a conversation's worktree** its edits, deletions and
+commits on the worktree's own branch run without asking and without the classifier, since nothing there is live; a commit that
+runs a git hook is judged, and Manual still asks for each. So make a worktree first (Sessions) for work you want done alone. Opening or ending a shell, a push, what goes to the group
 server, deletions, and files that decide security (conf, `.env`, permissions, agent definitions, `AUTHORS.md`, CI) always ask.
 Any model may be the judge; the dialog, the mode's menu and System › LLM › Models say which one it is and how it did in our test.
 A step it let through has an "auto" mark with the reason; one it denied has **Allow once**. Say what you want done and what

@@ -15,7 +15,8 @@
 //! Approvals (plans/archive/LLM-A2A-Assist.md 4.8, D3 and D4): every write an agent makes is an `AgentApproval` the server
 //! issues, bound to the user, the agent, the tool and the canonical hash of exactly what runs, single use and
 //! expiring, and decided by its user in an interactive session. Five things decide in the user's place, each named by the
-//! row's `decisionChannel`: a background agent's policy rule (`policy`), Plan for a plan's own file (`mode`), the leave the
+//! row's `decisionChannel`: a background agent's policy rule (`policy`), the mode for a plan's own file in Plan and for what a
+//! container holds in (`mode`), the leave the
 //! user gave for a document in the conversation (`grant`, [`grant`]), and in Auto-approve, which the user turned on for the
 //! conversation, its classifier and its rules (`auto`, [`auto`]), which may approve or deny; a room member decides a chat
 //! run's card in its requester's place. An approval of any of them runs through
@@ -290,6 +291,22 @@ impl PreviewMode {
     }
 }
 
+/// Where an act takes effect: a fact that its tool's code on the server checked, never the model's word. The modes' rules go by
+/// it before all else ([`mode::check`], [`auto::act_of`]): what stays in a worktree or a container is not live.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ActPlace {
+    /// The main tree, this server, or anything else outside the other places.
+    #[default]
+    Live,
+    /// The session's own worktree and nothing outside it: files that no server loads, or a commit on its own branch that runs
+    /// no program of the repository.
+    Worktree,
+    /// A container that the server made, with no network, on a copy of the tree.
+    Container,
+    /// This machine, which runs the code of a changed worktree: nobody judged those changes as they were made.
+    WorktreeHost,
+}
+
 /// What a tool asks the user to approve, after its precheck.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ApprovalRequest {
@@ -311,7 +328,9 @@ pub struct ApprovalRequest {
     pub preview: PreviewMode,
     /// Edit in screen is offered: where it takes the user.
     pub handoff: Option<HandoffTarget>,
-    /// Only a person decides it: no policy approves it (a file's deletion).
+    /// Where it takes effect.
+    pub place: ActPlace,
+    /// Only a person decides it: no policy approves it (a file's deletion in a live tree).
     pub always_asks: bool,
     /// Why it may be asked for in Plan; `None` is a write, refused there ([`mode`]).
     pub plan_allows: Option<mode::PlanAllows>,
@@ -586,7 +605,8 @@ fn factory_and_facade() -> Option<(Arc<ExecutionContextFactory>, EntityFacade)> 
 /// (its write rule, or a DESTRUCTIVE call without `allowDestructive`), when the call has no run, or when nobody can be
 /// asked and no policy decides; approved at once by a policy rule of a background agent; else a Pending row, the
 /// `approval.requested` event and a pause. A tool with `previewMode` always (or a DESTRUCTIVE one that has not turned
-/// it off) is previewed first when the sim is available. In Plan only what [`mode::PlanAllows`] names is asked for.
+/// it off) is previewed first when the sim is available. In Plan only what [`mode::PlanAllows`] names is asked for. What a
+/// container holds in ([`ActPlace::Container`]) is approved at once in every mode.
 ///
 /// In Auto-approve the act is judged first ([`auto::judge`]): approved it runs at once, denied the call fails, and asked it
 /// is the card it would have been, with the reason on it. Whatever the mode, an Allow once of the user's for exactly this
@@ -667,7 +687,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         }
     }
     let mut judged = None;
-    if mode::judging(ctx) && !by_policy && by_grant.is_none() {
+    if mode::judging(ctx) && !by_policy && !by_mode && by_grant.is_none() {
         let Some(verdict) = auto::judge::judge(ctx, &factory, &facade, request) else {
             return Requested::Refused("the run was stopped, so nothing was changed".to_string());
         };
@@ -749,6 +769,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         _ => Channel::Policy,
     };
     let policy_name = policy.then(|| match (&ctx.approvals.mcp_policy, rule.sequence) {
+        _ if request.place == ActPlace::Container => "container".to_string(),
         _ if by_mode => Mode::Plan.as_str().to_string(),
         _ if by_grant.is_some() => format!("AgentDocumentGrant {}", by_grant.as_deref().unwrap_or_default()),
         _ if by_auto => auto::judge::FEATURE.to_string(),

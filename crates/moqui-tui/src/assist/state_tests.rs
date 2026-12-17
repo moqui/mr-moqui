@@ -242,6 +242,7 @@ fn a_change_of_several_lines_is_one_line_of_the_card() {
             label: "a.xml".into(),
             current: current.into(),
             proposed: proposed.into(),
+            ..Change::default()
         }
         .line()
     };

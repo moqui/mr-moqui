@@ -16,12 +16,13 @@
 //! files with its message (a write the user approves, the card naming the files); and a push (EXTERNAL, the card naming
 //! the remote and the commits). For the extend tier the push is Publish of the site component, which may name the
 //! activities its commit delivers (plans/Dev-HEMP.md H21), checked as publish#Site checks them. Each runs the dev-aide's
-//! own VcsServices as the user, so the git layer's rules (argv, no prompt, the author, the audit) hold.
+//! own VcsServices as the user, so the git layer's rules (argv, no prompt, the author, the audit) hold. Auto-approve lets a
+//! commit on the branch of the session's own worktree through unjudged, when git runs nothing with it ([`super::act_place`]).
 
 use std::collections::BTreeMap;
 
 use moqui_lib::object::Value;
-use moqui_llm::approval::{self, ApprovalRequest, ChangeRow, Requested, Resumed, TargetKind};
+use moqui_llm::approval::{self, ActPlace, ApprovalRequest, ChangeRow, Requested, Resumed, TargetKind};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::schema::{object, Property};
@@ -149,11 +150,17 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                     "A commit names its files and a summary.",
                 ));
             }
-            let facts = if approval::mode::judging(ctx) {
-                commit_facts(&context, &root, &files)
-            } else {
-                Json::Null
-            };
+            let (place, runs) = context
+                .root(&root)
+                .map(|root| super::act_place::of_commit(&context, root))
+                .unwrap_or_default();
+            let mut facts = Json::Null;
+            if approval::mode::judging(ctx) && place != ActPlace::Worktree {
+                facts = commit_facts(&context, &root, &files);
+                if !runs.is_empty() {
+                    facts["runsOnThisMachine"] = json!(runs);
+                }
+            }
             // git commits all that is staged, not the files named alone
             let others = facts["alsoStaged"].as_array().map_or(0, Vec::len);
             let asks = (others > 0).then(|| {
@@ -161,6 +168,7 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                 format!("it also commits {files} staged before, which the call does not name")
             });
             let request = ApprovalRequest {
+                place,
                 asks,
                 facts,
                 target_kind: TargetKind::Tool,

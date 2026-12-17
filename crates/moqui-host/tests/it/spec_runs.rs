@@ -11,9 +11,9 @@
  * along with this software (see the LICENSE.md file). If not, see
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
-//! Specs of a session's worktree where no container runs for agents (docs/tools/Dev-AIDE.md, Dev Assist), on a server like
-//! [`crate::plan_mode`]'s: a worktree's changes are asked for before they run on this machine, refused in Plan, judged in
-//! Auto-approve with the changed files named, and what runs is what was approved.
+//! A session's worktree (docs/tools/Dev-AIDE.md, Dev Assist), on a server like [`crate::plan_mode`]'s. Work that stays in it is
+//! let through unjudged in Auto-approve. Where no container runs for agents, its specs are asked for before they run on this
+//! machine, refused in Plan, judged in Auto-approve with the changed files named, and what runs is what was approved.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -101,8 +101,12 @@ impl Session {
 
     /// Approve what `run_id` waits for, as its user: what the model was sent then.
     fn approve(&self, factory: &Arc<ExecutionContextFactory>, run_id: &str) -> String {
+        self.decide(factory, run_id, "approve")
+    }
+
+    fn decide(&self, factory: &Arc<ExecutionContextFactory>, run_id: &str, kind: &str) -> String {
         let approval = ScriptedApproval {
-            kind: "approve".to_string(),
+            kind: kind.to_string(),
             ..ScriptedApproval::default()
         };
         let applied = answer_approval(factory, run_id, self.user, &approval);
@@ -169,6 +173,102 @@ fn an_extenders_session_works_in_its_worktree() {
         assert!(results.last().unwrap().contains("\"no_worktree\""), "{results:?}");
     }
     assert_eq!(read(site), "spec({})\n");
+}
+
+/// An edit, a deletion and a commit that stay in the session's worktree ask in Manual, are refused in Plan, and run in
+/// Auto-approve with no model asked, a file that decides security too. What reaches out of it is judged: a file by a link, a
+/// commit that runs a hook, and one on a branch that is not the worktree's own.
+#[test]
+fn work_in_the_sessions_worktree_needs_no_judge() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = crate::plan_mode::gate();
+    let factory = gate.server.factory();
+    let site = &gate.runtime.join("components/addon/my-site");
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let session = Session::of(factory, site, "EX_JOHN_DOE", "john.doe");
+    let worktree = &session.worktree;
+    let edit = |file: &str, change: serde_json::Value| {
+        let mut file = json!({ "file": format!("component://my-site/{file}") });
+        file.as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        ("propose_edit".to_string(), json!({"summary": "x", "files": [file]}))
+    };
+    let commit = |files: &[&str]| {
+        let args = json!({"action": "commit", "root": "my-site", "files": files, "summary": "Work"});
+        ("run_tool".to_string(), crate::plan_mode::lazy("vcs", args))
+    };
+    let go = |mode: Mode, act: &(String, serde_json::Value)| {
+        let skill = calls(&[("skill".to_string(), json!({"name": "moqui-dev"}))]);
+        let act = calls(std::slice::from_ref(act));
+        session.go(factory, mode, vec![skill, act, Reply::text("Done.")])
+    };
+    let acts = [
+        edit("build.rs", json!({"text": "fn main() {}\n"})),
+        edit("test/Site.spec.js", json!({"delete": true})),
+        commit(&["build.rs", "test/Site.spec.js"]),
+    ];
+    for act in &acts {
+        let (_, _, results) = go(Mode::Plan, act);
+        assert!(
+            results.last().unwrap().contains("\"plan_mode\""),
+            "{act:?}: {results:?}"
+        );
+        let (run_id, state, results) = go(Mode::Manual, act);
+        assert_eq!(state, RunState::InputRequired, "{act:?}: {results:?}");
+        session.decide(factory, &run_id, "reject");
+    }
+    fake::clear(JUDGE);
+    for act in &acts {
+        let (run_id, state, results) = go(Mode::Auto, act);
+        assert_eq!(state, RunState::Completed, "{act:?}: {results:?}");
+        assert_eq!(
+            approvals(factory, &run_id),
+            [["AgaExecuted", "auto", "needs no judging"].map(str::to_string)],
+            "{act:?}: {results:?}"
+        );
+    }
+    assert!(fake::requests(JUDGE).is_empty());
+    let log = |dir: &Path| {
+        let out = std::process::Command::new("git")
+            .args(["log", "--format=%s", "--name-status"])
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let made = log(worktree);
+    assert!(
+        made.starts_with("Work\n\nA\tbuild.rs\nD\ttest/Site.spec.js\n"),
+        "{made}"
+    );
+    assert!(!log(site).contains("Work") && site.join("test/Site.spec.js").is_file());
+
+    std::os::unix::fs::symlink("component.xml", worktree.join("docs.md")).unwrap();
+    let judged = |act: &(String, serde_json::Value), told: &str| {
+        fake::clear(JUDGE);
+        fake::script(JUDGE, vec![crate::auto_mode::answer("ask")]);
+        let (run_id, state, results) = go(Mode::Auto, act);
+        assert_eq!(state, RunState::InputRequired, "{act:?}: {results:?}");
+        let asked = fake::requests(JUDGE);
+        assert_eq!(asked.len(), 1, "{act:?}");
+        assert!(asked[0].to_string().contains(told), "{act:?}: {}", asked[0]);
+        session.decide(factory, &run_id, "reject");
+    };
+    judged(&edit("docs.md", json!({"text": "<component/>\n"})), "/component.xml");
+    std::fs::write(worktree.join("build.rs"), "fn main() { }\n").unwrap();
+    let hook = site.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&hook, runs).unwrap();
+    judged(&commit(&["build.rs"]), "runsOnThisMachine");
+    std::fs::remove_file(&hook).unwrap();
+    git(worktree, &["checkout", "-q", "-b", "another"]);
+    judged(&commit(&["build.rs"]), "build.rs");
 }
 
 #[test]
