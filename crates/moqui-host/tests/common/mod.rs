@@ -1499,6 +1499,7 @@ pub fn dev_agent_rows() -> String {
     [
         include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml"),
         include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentPolicyData.xml"),
+        include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideWorkerAgentData.xml"),
         include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideWorkerData.xml"),
     ]
     .map(|file| {

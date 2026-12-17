@@ -721,7 +721,9 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   works in Plan and is never judged. A proposal that does not parse or compile comes back with its problems, and one whose page
   would call a service that acts outside the database as it is drawn is refused with its name. It shows neither an open dialog nor what you typed.
 - **`try_service`** runs a service in the sim, as it is saved, as a change set of yours defines it, or as files it
-  names.
+  names. As proposed, its code reads only the components' files and the sim's rows, with no encrypted value: no `.env`, conf secret,
+  environment or SQL text, and few of the framework's Rust services
+  ([Attack-Surface-Dev](../security/Attack-Surface-Dev.md#tiers-as-the-services-check-them)). What needs those is tried once it is written.
 - **`run_specs`** runs a component's regression specs (`test/`, not acceptance, load or agent specs; at most
   five a call) as `moqui test <component> --spec ...` does, in a scratch database of the run's own, and answers each
   feature's result and each failure's text. A spec of `test/client/` runs as
@@ -844,9 +846,9 @@ has a card under its answer, with its state and what it spent.
   `dev-review`), so a local or a small model may do the searching and a strong one the review: `<bind feature="dev-explore" model="qwen4"
   reasoning="low"/>`. One that keeps to local models under a remote Dev Assist has its answer wait for you
   ([Assist, Workers](../ai/Assist.md#workers)).
-- **Their rules** are yours to change and to reorder (System › LLM › Tools › Policies); a load of the seed leaves them as they are. The two agents and their
-  rules are in one seed-initial file: an instance that had Dev AIDE before them loads it once, `./moq load -l
-  runtime/components/dev/dev-aide/data/DevAideWorkerData.xml`.
+- **Their rules** are yours to change and to reorder (System › LLM › Tools › Policies); a load of the seed leaves them as they are. They are
+  seed-initial, so an instance that had Dev AIDE before them loads them once, `./moq load -l
+  runtime/components/dev/dev-aide/data/DevAideWorkerData.xml`; until then the two have no tool.
 
 Their evaluations (`test/agent/workers.agent.js`, `review.agent.js`, `explorers.agent.js`; [Build-Test](../Build-Test.md#agent-evaluation)) plant a change in a
 worktree of this repository. One that is killed (`kill -9`) leaves its scratch runtime under `runtime/tmp/mt-<pid>-...` with that worktree and a running

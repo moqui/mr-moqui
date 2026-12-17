@@ -53,6 +53,14 @@ pub struct Rendered {
     pub fallbacks: BTreeMap<String, String>,
 }
 
+/// A section's `text` without the retrieval hint at its end, for an agent that has none of the tools it tells of.
+#[must_use]
+pub fn without_hint(text: &str) -> String {
+    let text = text.trim_end();
+    let hint = HINTS.iter().find_map(|(_, hint)| text.strip_suffix(hint));
+    hint.unwrap_or(text).trim_end().to_string()
+}
+
 /// The retrieval hint for `locale` (its language, else English).
 pub fn hint(locale: &str) -> &'static str {
     let language = locale::normalize(locale).map(|locale| locale::language(&locale).to_string());

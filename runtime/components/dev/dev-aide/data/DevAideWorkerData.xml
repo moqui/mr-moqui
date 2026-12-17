@@ -12,32 +12,16 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The workers of the dev agent (docs/ai/Assist.md, Workers; DevAideAgentData.xml has that agent): they read the tree of the
-    conversation that gives them a task, and change nothing. Each has a feature of its own name (System > LLM > Models), and
-    with none bound the model of its manager, so no featureId, tier or reasoningLevel is set here. A worker runs on its
-    manager's surface whatever its own are; job alone keeps them out of the agent menus, as nobody talks to them. What they
-    may use is said by the rules and not by their prompts: the last rule offers nothing else, whatever tools there are.
-
-    The agents and their rules are in one file, as an agent with no rule is offered writes: they come together or not at all.
-    The file is seed-initial, as the dev agent's rules are (DevAideAgentPolicyData.xml), so a load of the seed leaves an
-    administrator's order of them alone. An instance that had dev-aide before has them after a load of this file. -->
+<!-- The tools of the dev agent's workers (DevAideWorkerAgentData.xml has them and the last rule, which offers nothing else):
+    starting rows that an administrator may reorder or change (System > LLM > Tools > Policies), so seed-initial, as the dev
+    agent's are (DevAideAgentPolicyData.xml). An instance that had dev-aide before loads this file once. -->
 <entity-facade-xml type="seed-initial">
-    <moqui.agent.AgentDefinition agentId="dev-explore" agentName="Dev Explorer" maxSteps="80" maxRunSeconds="3600"
-            surfaces="job" constitutionDomains="dev" modes="manual,plan,auto"
-            instructionsLocation="component://dev-aide/prompt/dev-explore.md"
-            description="Finds and explains: where a thing is, how it works, what uses it. Reads only, in this conversation's tree. Its task: one question and where to begin."/>
-    <moqui.agent.AgentDefinition agentId="dev-review" agentName="Dev Reviewer" maxSteps="120" maxRunSeconds="3600"
-            surfaces="job" constitutionDomains="dev" modes="manual,plan,auto"
-            instructionsLocation="component://dev-aide/prompt/dev-review.md"
-            description="Reads finished work with fresh eyes, runs specs on it and reports its faults. Its task: the request in the user's own words, and nothing of what you think of the work; the server adds the diff."/>
-    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_EXPLORE_LAST" agentId="dev-explore" sequenceNum="1000" toolPattern="*" approvalModeEnumId="AgamNever"/>
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_EXPLORE_10" agentId="dev-explore" sequenceNum="10" toolPattern="artifact" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_EXPLORE_20" agentId="dev-explore" sequenceNum="20" toolPattern="source" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_EXPLORE_30" agentId="dev-explore" sequenceNum="30" toolPattern="check" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_EXPLORE_40" agentId="dev-explore" sequenceNum="40" toolPattern="vcs" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
     <!-- the rest of a result that was too long for an answer, and no screen or table that data reads too -->
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_EXPLORE_50" agentId="dev-explore" sequenceNum="50" toolPattern="data:artifact" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
-    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_REVIEW_LAST" agentId="dev-review" sequenceNum="1000" toolPattern="*" approvalModeEnumId="AgamNever"/>
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_REVIEW_10" agentId="dev-review" sequenceNum="10" toolPattern="artifact" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_REVIEW_20" agentId="dev-review" sequenceNum="20" toolPattern="source" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_REVIEW_30" agentId="dev-review" sequenceNum="30" toolPattern="check" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>

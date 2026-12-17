@@ -312,6 +312,17 @@ fn workers_read_their_managers_worktree_and_write_nothing_there() {
     assert_eq!(read(site), "spec({})\n", "nor in the main tree");
 }
 
+/// The id of the last task that a run of `conversation` gave.
+fn last_task(factory: &Arc<ExecutionContextFactory>, conversation: &str) -> String {
+    let facade = factory.entity().unwrap();
+    let value = moqui_lib::object::Value::string(conversation);
+    let rows = facade.find("moqui.agent.AgentDelegatedTask").unwrap();
+    let rows = rows.eq("parentConversationId", value).order_by("createdDate", true);
+    let rows = rows.disable_authz().list().unwrap();
+    let id = rows.iter().next().unwrap().get("taskId").cloned();
+    id.map(|id| moqui_lib::object::to_plain_string(&id)).unwrap()
+}
+
 /// What a worker is sent: a short base with nothing of screens and skills, which it has no tool for, and of `data` the rest of a
 /// long result alone, whatever it asks. With no worktree a reviewer has the files that this conversation's change sets wrote; what
 /// else is not committed is named, with no line of it. A worktree that is removed while a worker reads it is gone: no other tree
@@ -438,6 +449,13 @@ fn a_worker_reads_its_task_and_no_more() {
         "{}",
         results[3]
     );
+
+    // one more message would find that tree gone as well: it is refused, with what to do
+    let task = last_task(factory, &session.conversation);
+    let more = call("task_send", json!({"task": task, "message": "And the specs"}));
+    let (_, _, sent) = session.go(factory, Mode::Manual, vec![more, Reply::text("Done.")]);
+    let sent = sent.last().unwrap();
+    assert!(sent.contains("\"tree_gone\"") && sent.contains("Start a new task"), "{sent}");
 
     // the same conversation with no worktree: one file of its own, which its user approved, and one of the user's
     let spec = "component://my-site/test/Site.spec.js";

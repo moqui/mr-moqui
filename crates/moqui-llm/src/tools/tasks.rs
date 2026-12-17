@@ -54,6 +54,15 @@ pub trait TaskAdds: Send + Sync {
     ///
     /// Why the worker could not do the task without it, for the model: it is not started then.
     fn adds(&self, ctx: &TurnContext<'_>, worker_id: &str) -> Result<Option<Added>, ToolError>;
+
+    /// Whether the worker in the conversation `worker` can go on with one more message.
+    ///
+    /// # Errors
+    ///
+    /// Why not, for the model: it needs a new task.
+    fn goes_on(&self, _ctx: &TurnContext<'_>, _worker: &str) -> Result<(), ToolError> {
+        Ok(())
+    }
 }
 
 /// What is added to a task.
@@ -616,6 +625,11 @@ impl AgentTool for TaskSend {
         let refused = refused_in_plan(ctx, &facade, &task.agent_id);
         if let Some(refused) = refused.or_else(|| refused_to_read(self.0.classification, &facade, &task.agent_id)) {
             return refused;
+        }
+        for registered in inventory::iter::<TaskAddsRegistration> {
+            if let Err(error) = registered.adds.goes_on(ctx, &task.child_conversation_id) {
+                return error.outcome();
+            }
         }
         let message = match with_added(ctx, &task.agent_id, message) {
             Ok(added) => added.text,

@@ -79,18 +79,10 @@ pub(crate) fn session_context(ctx: &TurnContext<'_>, least: Tier) -> Result<Cont
     context.redirect = of(&context, &run.conversation_id)?;
     let manager = moqui_llm::run::managed_by(&context.facade, &run.conversation_id).map_err(fault)?;
     if let Some(manager) = manager.filter(|manager| manager.user_id == ctx.user.user_id) {
-        // where the manager works now is another tree than the task is about
-        let gone =
-            crate::worktree::gone_since(&context, &manager.conversation_id, &run.conversation_id).map_err(fault)?;
-        if let Some(location) = gone {
-            return Err(ToolError::new(
-                "tree_gone",
-                format!(
-                    "The worktree {location} that this task began with is gone: it was removed since, and nothing is read in \
-                     another tree in its place."
-                ),
-            )
-            .hint("Answer with what you found before, and say that its tree is gone; the rest needs a new task."));
+        if let Some(gone) = tree_gone(&context, &manager.conversation_id, &run.conversation_id)? {
+            return Err(
+                gone.hint("Answer with what you found before, and say that its tree is gone; the rest needs a new task.")
+            );
         }
         for (main, worktree) in of(&context, &manager.conversation_id)? {
             if !context.redirect.iter().any(|(own, _)| *own == main) {
@@ -100,6 +92,22 @@ pub(crate) fn session_context(ctx: &TurnContext<'_>, least: Tier) -> Result<Cont
         }
     }
     Ok(context)
+}
+
+/// The refusal of the conversation `worker`, which the conversation `manager` gave a task, when the worktree that the task is
+/// about was removed since: where the manager works now is another tree.
+pub(crate) fn tree_gone(context: &Context, manager: &str, worker: &str) -> Result<Option<ToolError>, ToolError> {
+    let gone = crate::worktree::gone_since(context, manager, worker)
+        .map_err(|err| ToolError::new("no_worktree", err.to_string()))?;
+    Ok(gone.map(|location| {
+        ToolError::new(
+            "tree_gone",
+            format!(
+                "The worktree {location} that this task began with is gone: it was removed since, and nothing is read in \
+                 another tree in its place."
+            ),
+        )
+    }))
 }
 
 /// The conversation whose tree a run's tools work on, for what is kept of that tree: the worker's manager's.

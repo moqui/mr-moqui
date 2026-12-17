@@ -345,7 +345,8 @@ With that run gone the tools are refused, and do not go to the main tree. A work
 `propose_edit`, the files of `container` and a commit, push, merge or landing in such a worktree are refused (`owned`). The shipped two
 (`dev-explore`, `dev-review`) are bounded before that by their policies (`data/DevAideWorkerData.xml`): each tool by name with a ceiling of read, so a call of it that would ask
 for a write is refused too, and last a rule that offers no tool of any other name. Of `data` they have the rest of a long result alone (`data:artifact`), and not its
-reads of screens and tables. The rules are in one file with the agents, as an agent without rules is offered writes. A worktree that was removed since the worker's
+reads of screens and tables. The rule that offers nothing else is seed with the agents, as an agent without rules is offered writes; those that offer a tool are
+seed-initial. A worktree that was removed since the worker's
 conversation began (`DevAideWorktreeGone`) refuses every dev tool of the worker, which would read the main tree in its place. A reviewer's task has the change from the tree as `<untrusted from="change">` (`src/agent/worked.rs`), without the text of a
 file named as a secret's or that git ignores, and with what looks like a secret in others taken out (`tools/title.rs` `file_as_read`: a name with a value in
 quotes, in a file of settings any value, and token-shaped words). With no worktree it has the files that the conversation's accepted change sets wrote, and of

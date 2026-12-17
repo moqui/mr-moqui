@@ -1817,7 +1817,9 @@ impl Turn {
                         let domains = crate::constitution::snapshot::kept_domains(facade, &conversation_id)
                             .unwrap_or_else(|| self.agent.constitution_domains.clone());
                         let compact = crate::constitution::snapshot::compact_for(target.model.context_window);
-                        crate::constitution::snapshot::section(facade, picked, &domains, compact)
+                        let has = |name: &str| tools.iter().any(|tool| tool.name == name);
+                        let looks_up = has("find_tools") && has("run_tool");
+                        crate::constitution::snapshot::section(facade, picked, &domains, compact, looks_up)
                     })
                     .unwrap_or_default();
                 let instructions = self

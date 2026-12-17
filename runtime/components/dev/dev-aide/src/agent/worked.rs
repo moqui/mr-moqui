@@ -289,6 +289,18 @@ impl TaskAdds for Reviewed {
             said: said(&trees),
         }))
     }
+
+    /// Not a worker whose tree was removed since it began: its tools would all refuse ([`super::tree_gone`]).
+    fn goes_on(&self, ctx: &TurnContext<'_>, worker: &str) -> Result<(), ToolError> {
+        let Some(run) = ctx.run.filter(|_| ctx.caps.has(caps::DEV)) else {
+            return Ok(());
+        };
+        let context = super::context(Tier::View)?;
+        match super::tree_gone(&context, &run.conversation_id, worker)? {
+            Some(gone) => Err(gone.hint("Start a new task with delegate_task: a new worker reads the tree there is now.")),
+            None => Ok(()),
+        }
+    }
 }
 
 /// What a reviewer was given, for the call's line and the agent that asked.

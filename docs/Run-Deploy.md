@@ -2011,6 +2011,10 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
+   A development instance that had Dev AIDE before its workers (December 2026) loads their rules once, by their file, after that
+   seed load: `./moqui load location=runtime/components/dev/dev-aide/data/DevAideWorkerData.xml`. Until then they have no tool, so
+   Dev Assist's `dev-explore` and `dev-review` find nothing.
+
    The framework's `GIT_REPOSITORY_ADMIN` and `WIKI_ANY_HTML` (Big-Reviews1 2.2) are such seed rows: on a database made
    before them ADMIN holds neither until that seed load, so until then no one makes or repoints a drive's or a wiki
    space's mirror or allows any HTML in a space.
