@@ -104,8 +104,9 @@
     };
 
     // The runtime. Its source is run once for each script engine, and every unit reads it as $v.
-    // parseOrder is ScreenSupport's, given to the runtime as source (the runtime is run from its own source).
-    const runtimeFunction = function (parseOrder) {
+    // parseOrder is ScreenSupport's, given to the runtime as source (the runtime is run from its own source), and so is $F,
+    // the form defaults in force (S.formDefaults).
+    const runtimeFunction = function (parseOrder, $F) {
         "use strict";
 
         const ENT = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
@@ -850,7 +851,7 @@
             const id = fid(n);
             const name = fnm(n);
             const multiple = xn(at(n, "allow-multiple")) === "true";
-            const allowEmpty = xn(at(n, "allow-empty")) === "true";
+            const allowEmpty = $F.allowEmpty(xn(at(n, "allow-empty")), !!n.parent && n.parent.name === "header-field");
             const dyn = first(n, "dynamic-options");
             const options = sri.getFieldOptions(n);
             let current = sri.getFieldValuePlainString(fieldOf(n), "");
@@ -881,11 +882,14 @@
             };
             if (dyn) {
                 const remoteInfo = remote(dyn, at(dyn, "transition"));
+                const serverSearch = $F.serverSearch(at(dyn, "server-search"));
                 Object.assign(attrs, {
                     "options-url": remoteInfo.url, "options-method": remoteInfo.method, "value-field": at(dyn, "value-field") || "value", "label-field": at(dyn, "label-field") || "label",
                     "depends-optional": at(dyn, "depends-optional") === "true" ? true : null, ":depends-on": js_(remoteInfo.dependsOn),
-                    ":options-parameters": js_(remoteInfo.params), "server-search": at(dyn, "server-search") === "true" ? true : null,
-                    ":server-delay": at(dyn, "delay") || null, ":server-min-length": at(dyn, "min-length") || null,
+                    ":options-parameters": js_(remoteInfo.params), "server-search": serverSearch || null,
+                    ":server-delay": at(dyn, "delay") || null,
+                    // with the new answers the resolved length, always: the browser's own default is 1
+                    ":server-min-length": $F.v2 && serverSearch ? String($F.minLength(at(dyn, "min-length"))) : at(dyn, "min-length") || null,
                     // A single dependency still needs its initial options before form validation.
                     "options-load-init": remoteInfo.hasDepends || (dyn.children || []).length > 1 || undefined
                 });
@@ -950,7 +954,7 @@
                 const field = fieldOf(n);
                 const sub = n.parent;
                 const alsoHidden = at(n, "also-hidden");
-                const align = at(field, "align");
+                const align = $F.align(at(field, "align"), !!field.parent && field.parent.name === "form-list" && $F.numberDisplay(n));
                 const titled = [sub, first(field, "header-field"), first(field, "default-field")]
                     .some((holder) => holder && holder.attrs && String(holder.attrs.title ?? "").indexOf("${") >= 0);
                 d = {
@@ -1833,10 +1837,10 @@
             st.formName = at(n, "name");
             const skipStart = at(n, "skip-start") === "true";
             const skipEnd = at(n, "skip-end") === "true";
-            const skipForm = at(n, "skip-form") === "true";
+            const skipForm = $F.skipForm(at(n, "skip-form"), !!at(n, "transition"));
             const skipHeader = !skipStart && at(n, "skip-header") === "true";
             const needHeaderForm = !skipHeader && cfg.headerForm;
-            cfg.headerDialog = needHeaderForm && at(n, "header-dialog") === "true";
+            cfg.headerDialog = needHeaderForm && $F.headerDialog(at(n, "header-dialog"));
             const multi = !skipForm && at(n, "multi") === "true";
             cfg.savedFinds = at(n, "saved-finds") === "true" && !sri.buildUrl("formSaveFind").getDisableLink();
             cfg.selectColumns = at(n, "select-columns") === "true" && !sri.buildUrl("formSelectColumns").getDisableLink();
@@ -2586,7 +2590,7 @@
         Object.defineProperty(globalThis, "$mqQvt", { value: h, configurable: true });
     };
 
-    const runtime = "(" + runtimeFunction.toString() + ")(" + S.parseOrder.toString() + ");";
+    const runtime = "(" + runtimeFunction.toString() + ")(" + S.parseOrder.toString() + ", " + S.formDefaultsSource() + ");";
     // a unit keeps the render state of the unit around it and gives it back when it ends (enter and leave above)
     const prelude = "const $v = globalThis.$mqQvt;\n$v.enter($depth);\ntry {\n";
     const epilogue = "} finally {\n$v.leave($depth);\n}\n";
@@ -2778,7 +2782,7 @@
         const isSubmit = !!child(sub, "submit");
         const isHidden = !!child(sub, "hidden");
         const style = attr(sub, "container-style");
-        const align = attr(field, "align");
+        const align = S.columnAlign(field);
         // the list's row-open-field: its cell is marked, so Enter on the row follows its link (moqui.listKeys)
         const list = field.parent;
         const openArg = list && list.name === "form-list" && attr(list, "row-open-field") && attr(list, "row-open-field") === attr(field, "name")
@@ -2812,7 +2816,7 @@
         if (child(sub, "hidden") || child(sub, "ignored")) return null;
         const hide = attr(field, "hide");
         const body = js`
-            $v.rowCellOpen("", ${lit(attr(field, "align"))}, false);
+            $v.rowCellOpen("", ${lit(S.columnAlign(field))}, false);
             sri.pushContext();
             try {
                 ${setCode(sub)}
@@ -2865,7 +2869,7 @@
         return js`
             {
                 "name": ${lit(attr(field, "name"))},
-                "align": ${lit(attr(field, "align"))},
+                "align": ${lit(S.columnAlign(field))},
                 "headerStyle": ${noL10n(headerField ? attr(headerField, "container-style") : "")},
                 "orderBy": ${lit(orderBy)},
                 "sub": ${attr(field, "aggregate") === "sub-list"},

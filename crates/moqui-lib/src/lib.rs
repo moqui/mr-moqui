@@ -35,6 +35,7 @@ pub mod docker;
 pub mod env;
 pub mod error;
 pub mod etl;
+pub mod form_defaults;
 pub mod format;
 pub mod fs_link;
 pub mod geo;

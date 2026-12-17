@@ -118,7 +118,8 @@ fn render_transition(
 /// none with `server-search`, where the browser asks as the user types. The transition's JSON is a
 /// list of maps, or a map with an `options` list, each with the value and label fields.
 fn dynamic_options(state: &RenderState, node: &NodeLit) -> Result<Vec<(String, String)>, Error> {
-    if node.attr("server-search") == "true" {
+    let written = node.attr("server-search");
+    if moqui_lib::form_defaults::server_search(Some(written), crate::screen::defaults::v2()) {
         return Ok(Vec::new());
     }
     let field = |name: &str, default: &'static str| {

@@ -1475,6 +1475,7 @@ mod boxes;
 mod db_forms;
 mod decimal;
 mod files;
+mod form_defaults;
 mod forms;
 mod frame;
 mod gate;
