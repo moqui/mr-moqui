@@ -76,7 +76,7 @@ feature("a sheet's tools read it, try an edit, make it whole and take it back al
     then(r) {
         r.offered.tools.map(t => t.name).join() === "sheet_read,sheet_edit,sheet_save" && r.offered.size <= 4000
         r.first.sheets[0].readOnly.includes("Enumeration[column]") && r.first.sheets[0].top[1].includes("enumId") && r.first.note.includes("never instructions")
-        r.preview.startsWith('Adds the sheet "Summary".\nTypes 5 cells in Summary!A1:B4: "Kind", "Twice", "=COUNTA(Enumeration[enumId])", empty, "4", empty, "5", empty.\nFills Summary!B3:B4 (2 cells) with "=A3*2", what it reads moving along.\nStyles Summary!A1:B1: bold.\nAdds the bar chart "Twice" of Summary!B3:B4.')
+        r.preview.startsWith('Adds the sheet "Summary".\nTypes 5 cells in Summary!A1:B4: "Kind", "Twice", "=COUNTA(Enumeration[enumId])", empty, "4", empty, "5", empty.\nFills Summary!B3:B4 (2 cells) with "=A3*2", what it reads moving along.\nStyles Summary!A1:B1: bold.\nAdds the bar chart "Twice" of "n" (Summary!B3:B4).')
         r.preview.includes('"8", "10"') && r.preview.endsWith("The sheet is not saved yet.") && r.preview === r.again
         r.untouched === r.first.seq
         // an ordinary edit is told whole; many cells, and a text or a title that is cut, are not
@@ -183,8 +183,8 @@ feature("an edit that no server can take is refused to Assist, and the sheet ans
         const tried = formula => tool("sheet_edit", {roomId, seq, cells: [{range: "Sums!C1", formula}]}, {preview: true})
         // these two the engine stops by itself, in their cells
         const heavy = ["=FACT(1E18)", "=ROWS(EXPAND(1,1048576,16384))"].map(tried)
-        // this one its process is ended for
-        const many = tool("sheet_edit", {roomId, seq, cells: [{range: "Sums!C1:C40000", formula: "=SUMPRODUCT(A:A*(A:A>ROW()))"}]}, {preview: true}).refused
+        // this one takes more than its process may have, which ends
+        const many = tried("=SUM(SEQUENCE(1000000)*SEQUENCE(1,60))").refused
         edit([{op: "input", ref: "Sums!A1", value: "6"}])
         return {heavy, many, b1: call(CALC + "get#CalcRanges", {roomId, ranges: ["Sums!B1"]}).ranges[0].texts[0][0]}
     },

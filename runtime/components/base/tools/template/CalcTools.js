@@ -245,7 +245,7 @@ function plan(room, p) {
         ranges.forEach(range => { const area = areaOf(range, `${what}: range`); if (!names.some(one => one.name.toLowerCase() === area.sheet.trim().toLowerCase())) throw refused(`${what}: the document has no sheet ${quoted(area.sheet)}`) })
         const made = {...(old ? {id: old.id} : {title: "", type: "column", categories: ""}), ...(chart.title !== null && chart.title !== undefined ? {title: String(chart.title).slice(0, 200)} : {}), ...(given(chart.type) ? {type: chart.type} : {}),
             ...(chart.categories !== null && chart.categories !== undefined ? {categories: String(chart.categories)} : {}), ...(series ? {series: series.map((one, at) => ({name: String(one.name ?? `Series ${at + 1}`).slice(0, 100), values: String(one.range)}))} : {})}
-        const drawn = [...(given(chart.categories) ? [plain(chart.categories, 60)] : []), ...(series || []).map(one => `${given(one.name) ? quoted(one.name) + " " : ""}${plain(one.range, 60)}`)].join(", ")
+        const drawn = [...(given(chart.categories) ? [plain(chart.categories, 60)] : []), ...(series || []).map(one => given(one.name) ? `${quoted(one.name)} (${plain(one.range, 60)})` : plain(one.range, 60))].join(", ")
         add({op: "chart", chart: made}, old ? `Changes the chart ${quoted(old.title)}${given(chart.title) && chart.title !== old.title ? ` to ${quoted(chart.title)}` : ""}${given(chart.type) && chart.type !== old.type ? `, from a ${old.type} to a ${chart.type} chart` : ""}${drawn ? `, of ${drawn}` : ""}.`
             : `Adds the ${made.type} chart ${quoted(made.title)} of ${drawn}.`)
     })

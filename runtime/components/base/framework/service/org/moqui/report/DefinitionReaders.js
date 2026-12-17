@@ -2,7 +2,7 @@
 // (org.moqui.agent.AgentServices.get#DocumentReaders): its owner and the members of the one group it is shared with
 // (crates/moqui-report/src/definitions.rs `readable`). Asked with a definition the engine gave the current user, so it
 // names these to one who may read it.
-const find = (entity, fields) => ec.entity.find(entity).condition(fields).disableAuthz()
+const {find} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const short = text => { const line = String(text ?? "").replace(/\s+/g, " ").trim(); return line.length > 60 ? line.slice(0, 59) + "…" : line }
 function nameOf(userId) {
     const user = find("moqui.security.UserAccount", {userId}).one()

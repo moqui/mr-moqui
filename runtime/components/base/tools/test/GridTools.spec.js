@@ -58,7 +58,7 @@ feature("rows are read, and a save of them is told, made, and refused when it is
         const many = tool("grid_save", {entity: KIND, deletes: remove.deletes, creates: Array.from({length: 45}, (_, i) => ({fields: {enumTypeId: `SpecGridN${i}`, description: "New"}}))}, {preview: true})
         const untold = p => tool("grid_save", {entity: KIND, ...p}, {untold: true}).join()
         const more = [untold({creates: [{fields: {enumTypeId: "SpecGridC", description: "Third"}}]}), untold({updates: [{pk, stamp: tool("grid_read", {entity: KIND, filter}).rows.find(row => row.enumTypeId === "SpecGridA")._stamp, fields: {description: "Again"}}], deletes: remove.deletes}),
-            untold({creates: [{fields: {enumTypeId: "SpecGridC", description: "Long ".repeat(20)}}], deletes: remove.deletes}), untold({creates: Array.from({length: 45}, (_, i) => ({fields: {enumTypeId: `SpecGridN${i}`, description: "New"}}))})]
+            untold({creates: [{fields: {enumTypeId: "SpecGridC", description: "Long ".repeat(20)}}], deletes: remove.deletes}), untold({creates: Array.from({length: 45}, (_, i) => ({fields: {enumTypeId: `SpecGridN${i}`, description: `New kind ${i}`}}))})]
         return {more, many, values, again, offered, told, made, read, total, change, unsaved, saved, stale, removal, refused}
     },
     then(r) {
