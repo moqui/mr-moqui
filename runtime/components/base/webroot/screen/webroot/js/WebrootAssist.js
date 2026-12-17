@@ -1682,7 +1682,7 @@
         streaming: false, polling: false, error: "", announce: "", busy: {}, canvasLoaded: false, canvasError: "",
         // 13.14: the files of the draft, the suggested prompts and response actions of the page, dictation, the panes' lists, the
         // skill editor, and the features a call the server does not have (501, 404) turned off
-        attachments: [], prompts: { list: [], actions: null, pageActions: [], key: "" }, codeActionCount: 0, dictation: { recording: false, busy: false }, off: {},
+        attachments: [], workerDrafts: {}, prompts: { list: [], actions: null, pageActions: [], key: "" }, codeActionCount: 0, dictation: { recording: false, busy: false }, off: {},
         // listening for the assistant's name on this device (on, and its state: waiting, transcribing, following, speaking)
         listen: { on: false, state: "off", followUntil: 0 },
         // a web page the desktop app handed over (plans/archive/Autofill-Tools.md §3.11): {url, title, text}, sent with the next turn
@@ -1856,7 +1856,9 @@
             const search = root.location && root.location.search ? root.location.search : "";
             const match = /[?&]assist=([^&#]+)/.exec(search);
             const card = /[?&]assistTask=([^&#]+)/.exec(search);
-            if (match) return { id: decodeURIComponent(match[1]), taskId: card ? decodeURIComponent(card[1]) : null, open: true };
+            // one that is not well formed names nothing
+            const named = (found) => { try { return found ? decodeURIComponent(found[1]) : null; } catch (err) { return null; } };
+            if (named(match)) return { id: named(match), taskId: named(card), open: true };
             return { id: kept("sessionStorage", "moqui.assist.conversation"), open: kept("sessionStorage", "moqui.assist.open") === "true" };
         },
 
@@ -3608,11 +3610,15 @@
     components["m-assist-body"] = {
         name: "mAssistBody",
         props: { floated: { type: Boolean, default: false } },
-        data() { return { escArmed: false }; },
+        data() { return { escArmed: false, width: 0 }; },
         computed: {
             labels() { return labelsOf(this); },
             s() { return st(); },
             convo() { return st().convo; },
+            // what the header has no room for beside the agent's name is in its menu
+            narrow() { return this.width > 0 && this.width < 480; },
+            slim() { return this.width > 0 && this.width < 400; },
+            actionsInMenu() { return this.narrow || this.pageActions.length > 1; },
             phone() { return this.$q.screen.width < 600; },
             // Undock is offered where something may float (not below 600 px nor on a handheld screen)
             canFloat() { return !!(moqui.floats && moqui.floats.canFloat()); },
@@ -3656,6 +3662,13 @@
                 this.$nextTick(() => { if (this.$refs.thread && this.$refs.thread.restoreScroll) this.$refs.thread.restoreScroll(kept); });
             }
         },
+        mounted() {
+            const el = this.$el;
+            if (!root.ResizeObserver || !el || el.nodeType !== 1) return;
+            this.sizes = new root.ResizeObserver(() => { this.width = el.clientWidth; });
+            this.sizes.observe(el);
+        },
+        beforeUnmount() { if (this.sizes) this.sizes.disconnect(); },
         methods: {
             showCanvas() { assist.showCanvas(); },
             // ask the next run to summarize the earlier messages, or take the request back (POST summarize)
@@ -3757,13 +3770,17 @@
                             '<q-menu anchor="bottom right" self="top right"><q-list dense style="min-width:220px;">' +
                                 '<q-item clickable v-close-popup id="m-assist-summarize" :disable="convo.summarizeNext" @click="summarize(true)"><q-item-section>{{labels.summarizeEarlier}}</q-item-section></q-item>' +
                             '</q-list></q-menu></div>' +
-                        '<q-btn v-for="action in pageActions" :key="action.source + (action.agent || action.screen)" flat round dense :icon="action.icon || \'sym_o_bolt\'" :aria-label="action.label"' +
+                        '<q-btn v-for="action in actionsInMenu ? [] : pageActions" :key="action.source + (action.agent || action.screen)" flat round dense :icon="action.icon || \'sym_o_bolt\'" :aria-label="action.label"' +
                             ' :data-assist-page-action="action.agent || action.screen" @click="runPageAction(action)"><q-tooltip>{{action.label}}</q-tooltip></q-btn>' +
                         '<q-btn flat round dense icon="sym_o_edit_square" id="m-assist-new" :aria-label="labels.newConversation" @click="newConversation"><q-tooltip>{{labels.newConversation}}</q-tooltip></q-btn>' +
-                        '<q-btn flat round dense icon="sym_o_history" id="m-assist-history" :class="{\'text-primary\': s.pane === \'history\'}" :aria-label="labels.history" @click="pane(\'history\')"><q-tooltip>{{labels.history}}</q-tooltip></q-btn>' +
+                        '<q-btn v-if="!slim" flat round dense icon="sym_o_history" id="m-assist-history" :class="{\'text-primary\': s.pane === \'history\'}" :aria-label="labels.history" @click="pane(\'history\')"><q-tooltip>{{labels.history}}</q-tooltip></q-btn>' +
                         '<q-btn flat round dense icon="sym_o_checklist" id="m-assist-tasks" :class="{\'text-primary\': s.pane === \'tasks\'}" :aria-label="labels.tasks" @click="pane(\'tasks\')">' +
                             '<q-badge v-if="s.taskCount" floating rounded color="negative">{{s.taskCount}}</q-badge><q-tooltip>{{labels.tasks}}</q-tooltip></q-btn>' +
                         '<q-btn flat round dense icon="sym_o_more_vert" id="m-assist-menu" :aria-label="labels.menu"><q-menu anchor="bottom right" self="top right"><q-list dense style="min-width:220px;">' +
+                            '<template v-if="actionsInMenu"><q-item v-for="action in pageActions" :key="action.source + (action.agent || action.screen)" clickable v-close-popup :data-assist-page-action="action.agent || action.screen" @click="runPageAction(action)">' +
+                                '<q-item-section avatar style="min-width:32px;"><q-icon :name="action.icon || \'sym_o_bolt\'" size="xs"></q-icon></q-item-section><q-item-section>{{action.label}}</q-item-section></q-item>' +
+                                '<q-separator v-if="pageActions.length"></q-separator></template>' +
+                            '<q-item v-if="slim" clickable v-close-popup id="m-assist-history" :active="s.pane === \'history\'" @click="pane(\'history\')"><q-item-section>{{labels.history}}</q-item-section></q-item>' +
                             '<q-item tag="label" clickable id="m-assist-follow-toggle"><q-item-section>{{labels.followOn}}</q-item-section>' +
                                 '<q-item-section side><q-toggle dense :model-value="s.followOn" @update:model-value="toggleFollow"></q-toggle></q-item-section></q-item>' +
                             '<q-item v-if="memoryOn" tag="label" clickable id="m-assist-remember-toggle"><q-item-section>{{labels.remember}}</q-item-section>' +

@@ -28,7 +28,8 @@
         workerFallback: "fallback", workerAt: "at {at}", workerMinutes: "min", workerHours: "h",
         workerSent: "You sent its answer", workerSentEdit: "You sent your own text of its answer", workerSentDone: "You said only that it is done",
         workerTimedOut: "The time to decide ran out, so {name} was told only that it is done", workerKept: "Its answer was not sent on",
-        workerAnswer: "Its answer", workerShowAll: "Show all of it", workerShowLess: "Show less", workerNoText: "It left no text.", workerRunsOn: "{name} runs on {model}. This answer has not been sent there.",
+        workerAnswer: "Its answer", workerHidden: "{count} hidden characters were taken out of it.", workerHiddenOne: "1 hidden character was taken out of it.", workerAgain: "You sent it, and {name} runs on another model now, so nothing was sent. Decide again.",
+        workerKeeps: "What you send stays in this conversation, which from then on keeps to that provider and to models on this site.", workerShowAll: "Show all of it", workerShowLess: "Show less", workerNoText: "It left no text.", workerRunsOn: "{name} runs on {model}. This answer has not been sent there.",
         workerRunsLocal: "{name} runs on {model}, which is on this site now. This answer has not been sent there.",
         workerRunsUnknown: "Where it would go could not be read now.",
         workerFiles: "Pictures it names", workerFilesGo: "They go with the answer if you send it as it is, and not with your own text.",
@@ -57,6 +58,8 @@
             const task = (state.tasks || []).find((one) => one.runId === payload.workerRunId && one.state === "working");
             if (task) task.lastLine = String(payload.line || "");
         },
+        // the call that gave a task, which its card says in its place
+        isGiven(state, row) { return row.kind === "step" && (state.tasks || []).some((task) => task.toolCallId && task.toolCallId === row.toolCallId); },
         isOpen(task) { return task.state === "working" || !!task.answer; },
         // the cards that wait for the user with a worker's run: its approvals, questions and hand-offs
         waitingOf(state, task) {
@@ -82,7 +85,9 @@
         sentOf(task, labels) {
             if (task.timedOut) return labels.workerTimedOut;
             if (task.sentAs) return { send: labels.workerSent, edit: labels.workerSentEdit, done: labels.workerSentDone }[task.sentAs] || "";
-            return task.delivery === "withheld" ? labels.workerKept : "";
+            // the agent that asked for it ended before it had it
+            const unread = task.delivery === "disposed" && task.state !== "canceled";
+            return unread || task.delivery === "withheld" ? labels.workerKept : "";
         },
         // the seconds since a worker began, those of one at work with the time since they were read
         secondsOf(task, now) { return (Number(task.seconds) || 0) + (task.state === "working" ? Math.max(0, Math.floor((now - (task.at || now)) / 1000)) : 0); },
@@ -124,7 +129,7 @@
                 // before the line that the run is done
                 const ends = row.runId && last[row.runId] === index;
                 if (ends && row.kind === "done") out.push(card(row.runId, byRun[row.runId]));
-                out.push(row);
+                if (!workers.isGiven(state, row)) out.push(row);
                 if (ends && row.kind !== "done") out.push(card(row.runId, byRun[row.runId]));
             });
             Object.keys(byRun).filter((runId) => last[runId] === undefined).forEach((runId) => {
@@ -145,6 +150,7 @@
             if (as === "edit") params.text = text;
             return assist.busy("worker:" + task.taskId, assist.call("taskAnswer", params, "POST").then((json) => {
                 // as the conversation will say it, so nothing is decided twice meanwhile
+                delete S().workerDrafts[task.taskId];
                 Object.assign(task, { answer: null, sentAs: json.sentAs || as, delivery: "pending" });
                 assist.resume();
                 assist.refresh();
@@ -157,7 +163,12 @@
             }));
         },
         // a worker's thread in the place of the conversation
-        open(task) { return assist.load(task.conversationId, { pane: "chat" }).catch((err) => { S().error = err.errors; }); },
+        open(task) {
+            return assist.load(task.conversationId, { pane: "chat" }).then(() => setTimeout(() => {
+                const back = root.document && root.document.querySelector('[data-assist-action="worker-back"]');
+                if (back) back.focus();
+            }, 80)).catch((err) => { S().error = err.errors; });
+        },
         // a conversation at the card of one of its tasks (a link's, a room card's): another user's says what a missing one does
         openAt(conversationId, taskId) {
             assist.openDrawer();
@@ -191,10 +202,15 @@
     components["m-assist-worker-answer"] = {
         name: "mAssistWorkerAnswer",
         props: { task: { type: Object, required: true } },
-        data() { return { editing: false, text: "", all: false }; },
+        // a text being written outlives the card: another pane, another conversation
+        data() { const draft = S().workerDrafts[this.task.taskId]; return { editing: draft !== undefined, text: draft || "", all: false }; },
         computed: {
             labels() { return labelsOf(); },
             answer() { return this.task.answer || {}; },
+            known() { return !!(this.answer.to && this.answer.to.name); },
+            // a text that is the answer itself is sent by Send it, which the user chose to do
+            changed() { return !!this.text.trim() && this.text.trim() !== String(this.answer.text || "").trim(); },
+            hidden() { const count = this.answer.hidden; return !count ? "" : count === 1 ? this.labels.workerHiddenOne : fill(this.labels.workerHidden, { count }); },
             goesTo() { return workers.goesTo(this.answer, this.labels); },
             until() { return this.answer.until ? fill(this.labels.workerUntil, { date: new Date(this.answer.until).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) }) : ""; },
             images() { return this.answer.images || []; },
@@ -202,10 +218,13 @@
             long() { const text = this.answer.text || ""; return text.length > 900 || text.split("\n").length > 14; },
             busy() { return !!st().busy["worker:" + this.task.taskId]; }
         },
+        watch: {
+            text(text) { if (this.editing) st().workerDrafts[this.task.taskId] = text; }
+        },
         methods: {
-            edit() { this.text = this.answer.text || ""; this.editing = true; },
+            edit() { this.text = this.answer.yours || this.answer.text || ""; this.editing = true; },
             // back on the button that began it
-            stopEditing() { this.editing = false; this.$nextTick(() => { const el = this.$el.querySelector('[data-assist-action="worker-edit"]'); if (el) el.focus(); }); },
+            stopEditing() { this.editing = false; delete st().workerDrafts[this.task.taskId]; this.$nextTick(() => { const el = this.$el.querySelector('[data-assist-action="worker-edit"]'); if (el) el.focus(); }); },
             decide(as) { workers.answer(this.task, as, this.text).catch(() => {}); }
         },
         template:
@@ -214,16 +233,21 @@
                 '<div v-if="!editing" class="m-assist-pre m-assist-worker-text" :class="{\'m-assist-worker-text--all\': all || !long}" tabindex="0" role="region" :aria-label="labels.workerAnswer + \': \' + task.title">{{answer.text || labels.workerNoText}}</div>' +
                 '<q-btn v-if="!editing && long" flat dense no-caps size="sm" :icon="all ? \'sym_o_unfold_less\' : \'sym_o_unfold_more\'" :label="all ? labels.workerShowLess : labels.workerShowAll" data-assist-action="worker-all" @click="all = !all"></q-btn>' +
                 '<q-input v-if="editing" v-model="text" type="textarea" autogrow dense outlined autofocus class="m-assist-worker-text" :label="labels.workerEditLabel" data-assist-worker-text @keydown.esc.prevent.stop="stopEditing"></q-input>' +
+                '<div v-if="hidden" class="text-caption text-warning" data-assist-worker-hidden>{{hidden}}</div>' +
                 '<div v-if="images.length" class="text-caption q-mt-xs" data-assist-worker-files><m-assist-images :images="images"></m-assist-images>{{labels.workerFiles}}: {{images.map((image) => image.name).join(", ")}}. {{labels.workerFilesGo}}</div>' +
+                '<div v-if="answer.again" class="text-caption text-warning q-mt-xs" data-assist-worker-again>{{labels.workerAgain}}</div>' +
                 '<div class="text-caption q-mt-xs" data-assist-worker-to>{{goesTo}}</div>' +
+                '<div v-if="known && !answer.to.local" class="text-caption m-muted" data-assist-worker-keeps>{{labels.workerKeeps}}</div>' +
                 '<div v-if="until" class="text-caption m-muted" data-assist-worker-until>{{until}}</div>' +
-                '<div class="row q-gutter-xs q-mt-xs">' +
+                // the three look alike and none has the focus by itself; under Edit and send comes Cancel, so a second click sends nothing
+                '<div class="row q-gutter-xs q-mt-xs m-assist-worker-choices">' +
                     '<template v-if="!editing">' +
-                        '<q-btn unelevated no-caps dense color="primary" :label="labels.workerSend" :loading="busy" data-assist-action="worker-send" @click="decide(\'send\')"></q-btn>' +
-                        '<q-btn unelevated no-caps dense class="m-btn-tonal" :label="labels.workerEdit" :disable="busy" data-assist-action="worker-edit" @click="edit"></q-btn>' +
-                        '<q-btn flat no-caps dense :label="labels.workerSayDone" :disable="busy" data-assist-action="worker-done" @click="decide(\'done\')"></q-btn></template>' +
-                    '<template v-else><q-btn unelevated no-caps dense color="primary" :label="labels.workerSendEdit" :loading="busy" :disable="!text.trim()" data-assist-action="worker-send-edit" @click="decide(\'edit\')"></q-btn>' +
-                        '<q-btn flat no-caps dense :label="labels.cancel" :disable="busy" data-assist-action="worker-edit-cancel" @click="stopEditing"></q-btn></template>' +
+                        '<q-btn unelevated no-caps dense class="m-btn-tonal" :label="labels.workerSend" :loading="busy" :disable="!known" data-assist-action="worker-send" @click="decide(\'send\')"></q-btn>' +
+                        '<q-btn unelevated no-caps dense class="m-btn-tonal" :label="labels.workerEdit" :disable="busy || !known" data-assist-action="worker-edit" @click="edit"></q-btn>' +
+                        '<q-btn unelevated no-caps dense class="m-btn-tonal" :label="labels.workerSayDone" :disable="busy" data-assist-action="worker-done" @click="decide(\'done\')"></q-btn></template>' +
+                    '<template v-else><q-btn unelevated no-caps dense class="m-btn-tonal invisible" :label="labels.workerSend" tabindex="-1" aria-hidden="true"></q-btn>' +
+                        '<q-btn unelevated no-caps dense class="m-btn-tonal" :label="labels.cancel" :disable="busy" data-assist-action="worker-edit-cancel" @click="stopEditing"></q-btn><q-space></q-space>' +
+                        '<q-btn unelevated no-caps dense class="m-btn-tonal" :label="labels.workerSendEdit" :loading="busy" :disable="!known || !changed" data-assist-action="worker-send-edit" @click="decide(\'edit\')"></q-btn></template>' +
                 '</div>' +
             '</div>'
     };
@@ -252,7 +276,7 @@
             '<q-card flat bordered class="m-assist-card m-assist-workers q-mb-sm" data-assist-card="workers" role="group" :aria-label="labels.workers">' +
                 '<div v-for="row in rows" :key="row.task.taskId" class="m-assist-worker q-px-sm q-py-xs" :data-assist-worker="row.task.taskId" :data-state="row.task.state" :data-asks="row.state.asks ? \'true\' : undefined" tabindex="-1">' +
                     '<div class="row items-center no-wrap">' +
-                        '<q-spinner v-if="!row.state.icon" size="14px" class="q-mr-xs" aria-hidden="true"></q-spinner><q-icon v-else :name="row.state.icon" :color="row.state.color || undefined" size="xs" class="q-mr-xs" aria-hidden="true"></q-icon>' +
+                        '<q-spinner v-if="!row.state.icon" size="14px" class="q-mr-xs m-assist-worker-icon" aria-hidden="true"></q-spinner><q-icon v-else :name="row.state.icon" :color="row.state.color || undefined" size="xs" class="q-mr-xs m-assist-worker-icon" aria-hidden="true"></q-icon>' +
                         '<span class="m-assist-worker-title" :class="{\'text-weight-medium m-assist-worker-title--open\': row.open}" :title="row.task.title">{{row.task.title}}</span>' +
                         '<span class="m-assist-worker-state text-caption q-pl-sm" data-assist-worker-state>{{row.state.text}}</span>' +
                         '<span v-if="!row.open" class="m-assist-worker-meta ellipsis text-caption m-muted q-pl-sm" :title="row.meta">{{row.meta}}</span><q-space></q-space>' +

@@ -1329,7 +1329,7 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-resize { position:absolute; left:-3px; top:0; bottom:0; width:6px; cursor:col-resize; z-index:2; }
 .m-assist-resize:hover { background:color-mix(in srgb, var(--q-primary) 30%, transparent); }
 .m-assist-header { min-height:44px; }
-.m-assist-agent { max-width:180px; }
+.m-assist-agent { max-width:180px; min-width:48px; flex:1 1 auto; }
 .m-assist-tier { flex:none; font-size:.8125rem; }
 .m-assist-thread { overflow-y:auto; overscroll-behavior:contain; }
 .m-assist-status--go:hover, .m-assist-status--go:focus-visible { color:var(--q-primary); text-decoration:underline; }
@@ -1367,6 +1367,7 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-worker + .m-assist-worker { border-top:1px solid color-mix(in srgb, currentColor 14%, transparent); }
 .m-assist-worker:focus { outline:2px solid var(--q-primary); outline-offset:-2px; }
 .m-assist-worker-title { min-width:0; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.m-assist-worker-icon { flex:none; }
 .m-assist-worker-state { flex:none; white-space:nowrap; }
 .m-assist-worker-title--open { white-space:normal; overflow-wrap:anywhere; }
 /* on the line of a finished one its title goes last */

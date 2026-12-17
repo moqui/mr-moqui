@@ -40,14 +40,15 @@ const said = (el) => el.textContent.replace(/\s+/g, " ").trim();
 
 const TO = { modelId: "c", name: "Claude Sonnet", at: "Anthropic (api.anthropic.com)", local: false };
 const ANSWER = { text: "Three <b>people</b>\nof <script>alert(1)</script> them", shown: "mark", to: TO, images: [], until: Date.UTC(2026, 11, 24, 12) };
-const task = (id, more) => Object.assign({ taskId: id, title: "Task " + id, agentName: "Explore", managerRunId: "R1", runId: "W" + id, conversationId: "C" + id, turn: 1, state: "working",
+const task = (id, more) => Object.assign({ taskId: id, toolCallId: "call" + id, title: "Task " + id, agentName: "Explore", managerRunId: "R1", runId: "W" + id, conversationId: "C" + id, turn: 1, state: "working",
     cause: null, waitsFor: null, lastLine: null, seconds: 130, spend: [{ modelId: "q", inputTokens: 4000, outputTokens: 120 }], model: { name: "Qwen4", local: true },
     fellBackFrom: null, answer: null, delivery: null, sentAs: null }, more);
 const THREE = [task("1", { lastLine: "search orders", fellBackFrom: "big" }), task("2", { waitsFor: "question" }), task("3", { state: "completed", delivery: "with-user", answer: ANSWER })];
 const QUESTION = { questionId: "Q1", runId: "W2", text: "Which store?", options: ["A", "B"], freeText: false };
 const conversation = (tasks, more) => Object.assign({ conversation: { conversationId: "C0", title: "The move", agentId: "dev" },
     activeRun: { runId: "R1", state: "TASK_STATE_INPUT_REQUIRED", pauseKind: "AgpsWorker", lastEventSeq: 10 }, runs: [],
-    items: [{ messageId: "M1", seq: 1, role: "user", runId: "R1", parts: [{ kind: "text", text: "Plan it" }] }, { messageId: "M2", seq: 2, role: "assistant", runId: "R1", parts: [{ kind: "text", text: "They are at it." }] }],
+    items: [{ messageId: "M1", seq: 1, role: "user", runId: "R1", parts: [{ kind: "text", text: "Plan it" }] }, { messageId: "M2", seq: 2, role: "assistant", runId: "R1", parts: [{ kind: "text", text: "They are at it." },
+        { kind: "tool-call", toolCallId: "call1", name: "delegate_task", title: "delegate_task · explore: Task 1" }, { kind: "tool-call", toolCallId: "other", name: "search", title: "search · stores" }] }],
     tasks, pending: { questions: [QUESTION] } }, more);
 const open = async (tasks, more) => {
     calls = [];
@@ -71,6 +72,10 @@ test("one card for the tasks of a run: each worker's state, line, time, spend an
     const done = worker("4");
     assert.ok(/Task 4Done/.test(said(done)) && !button(done, "worker-stop"));
     assert.equal(said($("[data-assist-worker-sent]", done)), "The time to decide ran out, so Dev Assist was told only that it is done");
+    // the call that gave a task is said by the card alone
+    assert.ok(/search · stores/.test(document.body.textContent) && !/delegate_task/.test(document.body.textContent));
+    // an answer the agent ended before it had it was not sent
+    assert.equal(assist.workers.sentOf(task("8", { state: "completed", delivery: "disposed" }), assist.namedLabels()), "Its answer was not sent on");
     // what a worker does now comes live, and a change is read with the conversation
     assert.deepEqual(assist.apply(s.convo, "R1", { type: "worker.step", payload: { workerRunId: "W1", line: "read order 7" } }, {}), []);
     await settle();
@@ -102,17 +107,33 @@ test("an answer that waits is whole and plain text, says where it would go, and 
     await settle();
     assert.ok(long().scrollHeight <= long().clientHeight + 1);
     await open(THREE);
-    // a text begun from it
+    // the three look alike, and none has the focus by itself
+    const looks = ["worker-send", "worker-edit", "worker-done"].map((action) => button(box(), action).className.replace(/\s+/g, " "));
+    assert.ok(looks.every((look) => look === looks[0]) && !box().contains(document.activeElement), looks.join(" | "));
+    // a text begun from it; a second click where Edit and send was is on Cancel, and nothing unchanged is sent
+    const spot = button(box(), "worker-edit").getBoundingClientRect();
     button(box(), "worker-edit").click();
     await settle();
+    const under = document.elementFromPoint(spot.left + 6, (button(box(), "worker-edit-cancel").getBoundingClientRect().top + 8));
+    assert.ok(button(box(), "worker-edit-cancel").contains(under), under && under.outerHTML);
+    assert.ok(button(box(), "worker-send-edit").disabled);
+    button(box(), "worker-send-edit").click();
+    await settle();
+    assert.equal(made("taskAnswer").length, 0);
     const area = $("[data-assist-worker-text] textarea, textarea[data-assist-worker-text]", box());
     assert.equal(area.value, ANSWER.text);
     area.value = "Three";
     area.dispatchEvent(new Event("input", { bubbles: true }));
     await settle();
-    // what is typed stays while the conversation is read again
+    // what is typed stays while the conversation is read again, and while another pane is open
     await assist.load("C0");
     await settle();
+    assist.state.pane = "history";
+    await settle();
+    assert.ok(!box());
+    assist.state.pane = "chat";
+    await settle();
+    assert.equal($("[data-assist-worker-text] textarea, textarea[data-assist-worker-text]", box()).value, "Three");
     answers.taskAnswer = () => ({ taskId: "3", sentAs: "edit" });
     button(box(), "worker-send-edit").click();
     await settle();
@@ -133,6 +154,16 @@ test("an answer that waits is whole and plain text, says where it would go, and 
     await settle();
     assert.equal(s.error, "this was decided already");
     assert.ok(!box() && /You sent its answer/.test(said(worker("3"))));
+    // asked again, with what was taken out; from a text of theirs; and with nowhere known to send it, it is only told as done
+    await open([task("3", { state: "completed", answer: Object.assign({}, ANSWER, { hidden: 16, again: true, yours: "Four" }) })]);
+    assert.equal(said($("[data-assist-worker-hidden]", box())), "16 hidden characters were taken out of it.");
+    assert.ok(/Dev Assist runs on another model now, so nothing was sent/.test(said(box())) && /keeps to that provider/.test(said(box())));
+    button(box(), "worker-edit").click();
+    await settle();
+    assert.equal($("[data-assist-worker-text] textarea, textarea[data-assist-worker-text]", box()).value, "Four");
+    button(box(), "worker-edit-cancel").click();
+    await open([task("3", { state: "completed", answer: Object.assign({}, ANSWER, { to: null }) })]);
+    assert.deepEqual(["worker-send", "worker-edit", "worker-done"].map((action) => button(box(), action).disabled), [true, true, false]);
     const says = (to) => assist.workers.goesTo({ to }, assist.namedLabels());
     assert.ok(/which is on this site now/.test(says(Object.assign({}, TO, { local: true }))));
     assert.equal(says(null), "Where it would go could not be read now.");
@@ -143,7 +174,9 @@ test("a worker's thread is read in place with a way back to its card, and a link
     const child = { conversation: { conversationId: "C3", title: "Task 3", agentId: "explore", openedFrom: { conversationId: "C0", title: "The move", taskId: "3", taskTitle: "Task 3" } }, items: [], tasks: [], pending: {} };
     answers.conversation = (params) => (params.conversationId === "C3" ? child : conversation(THREE));
     button(worker("3"), "worker-open").click();
+    await new Promise((resolve) => setTimeout(resolve, 120));
     await settle();
+    assert.ok(document.activeElement === button(document, "worker-back"));
     assert.ok(!$("#m-assist-composer") && said($("#m-assist-worker-bar")).startsWith("You read the thread of a worker: Task 3"));
     button(document, "worker-back").click();
     await new Promise((resolve) => setTimeout(resolve, 120));
@@ -151,6 +184,18 @@ test("a worker's thread is read in place with a way back to its card, and a link
     assert.ok($("#m-assist-composer") && document.activeElement === worker("3"));
     assert.deepEqual(assist.workers.linkOf("/qapps?assist=C0&assistTask=3"), { conversationId: "C0", taskId: "3" });
     assert.equal(assist.workers.linkOf("/qapps/tools?x=1"), null);
+    // through the click of the reminder's notification, over the page the user is on
+    moqui.webrootVue = { linkBasePath: "/qapps", setUrl: (url) => calls.push({ name: "setUrl", url }) };
+    assist.newConversation();
+    calls = [];
+    moqui.linkNotifyAction("/qapps?assist=C0&assistTask=3").handler();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    await settle();
+    assert.ok(!made("setUrl").length && s.convo.conversationId === "C0" && document.activeElement === worker("3"));
+    moqui.openLink("/qapps/tools?assist=C0");
+    assert.deepEqual(made("setUrl"), [{ name: "setUrl", url: "/qapps/tools?assist=C0" }]);
+    const link = options.methods.getLinkPath.bind({ appRootPath: "", linkBasePath: "/qapps" });
+    assert.deepEqual([link("/qapps?assist=C0&assistTask=3"), link("/apps#a/b"), link("/apps/x/y?z=/1")], ["/qapps?assist=C0&assistTask=3", "/qapps#a/b", "/qapps/x/y?z=/1"]);
     // another user's, or one that is gone: the server's refusal, and nothing of it
     assist.newConversation();
     answers.conversation = () => Promise.reject({ status: 404, errors: "there is no conversation C0" });
@@ -158,4 +203,26 @@ test("a worker's thread is read in place with a way back to its card, and a link
     await settle();
     assert.equal(s.error, "there is no conversation C0");
     assert.ok(!worker("3") && !s.convo.conversationId);
+});
+
+test("the header has room for the agent's name: the page's actions, and at a phone's width the history, are in its menu", async () => {
+    s.prompts.pageActions = [{ source: "p", screen: "/a", label: "Design this page", icon: "sym_o_draw" }, { source: "p", screen: "/b", label: "Add to a dashboard", icon: "sym_o_add" }];
+    s.bootstrap = { agents: [{ agentId: "dev", name: "Dev Assist", tiers: ["fast", "balanced"] }, { agentId: "assist", name: "Assist" }], features: {} };
+    await open(THREE, { context: { usedTokens: 2000, windowTokens: 200000, percent: 2 } });
+    const body = $(".m-assist-body"), header = $(".m-assist-header");
+    const at = async (width) => {
+        body.style.setProperty("width", width + "px", "important");
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        await settle();
+        const close = $("#m-assist-close").getBoundingClientRect(), name = $(".m-assist-agent", header).getBoundingClientRect();
+        assert.ok(header.scrollWidth <= header.clientWidth && close.right <= body.getBoundingClientRect().right && name.width >= 70, width + ": " + header.scrollWidth + " of " + header.clientWidth + ", name " + name.width);
+        return !!$("#m-assist-history", header);
+    };
+    assert.deepEqual([await at(420), await at(360)], [true, false]);
+    assert.ok(!$("[data-assist-page-action]", header));
+    $("#m-assist-menu").click();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await settle();
+    assert.deepEqual(Array.from(document.querySelectorAll(".q-menu [data-assist-page-action]")).map((item) => item.lastElementChild.textContent.trim()), ["Design this page", "Add to a dashboard"]);
+    assert.ok($(".q-menu #m-assist-history"));
 });
