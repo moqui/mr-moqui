@@ -12,7 +12,7 @@ feature("a review is judged by the fault it names, and not by its words", {
     },
     then({right, wrong}) {
         right == Array(11).fill(true).join()
-        wrong == Array(9).fill(false).join()
+        wrong == Array(10).fill(false).join()
     }
 })
 

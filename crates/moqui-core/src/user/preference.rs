@@ -319,7 +319,8 @@ fn group_values(user_id: Option<&str>) -> Result<Vec<Value>, Error> {
 /// attribute is read from the preference rows alone ([`crate::context::identity::script_refused_property`], as for
 /// `System.getProperty` in a script).
 fn property(key: &str) -> Option<String> {
-    if crate::context::identity::script_refused_property(key) {
+    // nor any to proposed code, which has no environment ([`crate::context::proposed`])
+    if crate::context::identity::script_refused_property(key) || moqui_lib::proposal::current().is_some() {
         return None;
     }
     let value = moqui_lib::env::get_prop_or_env(key);

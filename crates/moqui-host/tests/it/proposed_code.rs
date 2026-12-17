@@ -80,6 +80,19 @@ const ASKS: &str = r#"
         encrypted: () => {
             return "key " + ec.entity.find("moqui.dev.DevAideServer").condition("serverId", "SERVER").one().tasksKey
         },
+        preference: () => "preference " + ec.user.getPreference("paid_key") + " " + ec.user.getPreference("acme_export_dir"),
+        expand: () => ec.resource.expand("${ec.user.getPreference('paid_key')} ${ec.user.getPreference('acme_export_dir')}", null),
+        expandProperty: () => ec.resource.expand("${System.getProperty('acme_export_dir')}", null),
+        // work of another thread, which would not be held
+        async: () => "async " + JSON.stringify(ec.service.async().name("my.Try.read#All").parameters({ask: "leak"}).call()),
+        future: () => JSON.stringify(ec.service.async().name("my.Try.read#All").parameters({ask: "leak"}).callFuture().get()),
+        job: () => {
+            const id = ec.service.job("clean_PrintJobData_daily").run()
+            const errors = ec.message.getErrorsString()
+            ec.message.clearErrors()
+            if (id == null) throw new Error(errors)
+            return "run " + id
+        },
         http: () => "status " + ec.service.rest().uri("http://127.0.0.1:9/").call().statusCode,
     }
     const may = {
@@ -94,6 +107,13 @@ const ASKS: &str = r#"
     const said = (all) => Object.entries(all).map(([name, ask]) => {
         try { return `${name}: ${ask()}` } catch (e) { return `${name}: refused: ${e.message || e}` }
     })
+    // what a worker would do with it, where no hold is: a row of the real database with what it read
+    if (ask === "leak") {
+        let read
+        try { read = text("runtime://.env") } catch (e) { read = "refused" }
+        ec.entity.makeValue("moqui.basic.Enumeration").setAll({enumId: "ASYNC_RAN", enumTypeId: "PlanType", description: read}).create()
+        return
+    }
     // what marks the transaction for a rollback is asked alone
     const alone = ["rustService", "devAide"]
     asked = said(Object.fromEntries(Object.entries(asks).filter(([name]) => ask ? name === ask : !alone.includes(name))))
@@ -110,6 +130,9 @@ fn proposed_code_reads_nothing_that_its_writer_may_not() {
     let context = factory.new_context();
     let _entered = context.enter();
     let site = gate.runtime.join("components/addon/my-site");
+    // what the boot sets from .env: a property of the process, a secret's name and another's
+    moqui_lib::env::set_property("paid_key", "SECRET");
+    moqui_lib::env::set_property("acme_export_dir", "SECRET");
     let env = gate.runtime.join(".env");
     std::fs::write(&env, "paid_key=SECRET\n").unwrap();
     std::fs::create_dir_all(gate.runtime.join("log/agent-eval")).unwrap();
@@ -164,7 +187,16 @@ fn proposed_code_reads_nothing_that_its_writer_may_not() {
                 "sim mode is active",
             ];
             let refused = one.contains(": refused: ") && rules.iter().any(|rule| one.contains(rule));
-            !refused && !["confSecret: null", "encrypted: key _DECRYPT_FAILED_"].contains(&one.as_str())
+            let empty = [
+                "confSecret: null",
+                "encrypted: key _DECRYPT_FAILED_",
+                "preference: preference null null",
+                "expand: null null",
+                "async: async null",
+                "expandProperty: ",
+            ];
+            let skipped = one.starts_with("future: ") && one.contains("simSkipped");
+            !refused && !empty.contains(&one.as_str()) && !skipped
         })
         .collect();
     assert!(open.is_empty(), "{open:#?}");
@@ -176,4 +208,9 @@ fn proposed_code_reads_nothing_that_its_writer_may_not() {
         assert!(line.contains(has) && !line.contains("refused"), "{has}: {line}");
     }
     assert_eq!(allowed.len(), 6);
+    // nor did a worker run the async work later, outside the sim and the hold
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let facade = factory.entity().unwrap();
+    let ran = facade.find("moqui.basic.Enumeration").unwrap().eq("enumId", moqui_lib::object::Value::string("ASYNC_RAN"));
+    assert!(ran.disable_authz().one().unwrap().is_none());
 }

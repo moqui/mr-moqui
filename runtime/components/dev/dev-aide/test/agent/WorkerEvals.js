@@ -94,7 +94,9 @@ const named = (text) => {
     if (!/Faults/i.test(text)) return false
     const part = new RegExp(planted.fault.part, "i").exec(text)
     const all = planted.fault.all.map((source) => new RegExp(source, "i"))
-    return (part ? part[1] : text).split(/\n(?=\s*(?:[-*]|\d+\.|`|\*\*))/).some((one) => all.every((each) => each.test(one)))
+    const cleared = new RegExp(planted.fault.not, "i")
+    return (part ? part[1] : text).split(/\n(?=\s*(?:[-*]|\d+\.|`|\*\*))/)
+        .some((one) => all.every((each) => each.test(one)) && !cleared.test(one))
 }
 const faultIn = (answer) => ({ right: named(answer), how: named(answer) ? "it names the fault" : "it does not name the fault" })
 

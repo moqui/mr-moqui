@@ -2359,6 +2359,7 @@ fn a_previewed_screen_writes_a_placeholder_for_its_client_text() {
     let screen = |marker: &str| {
         format!(
             r#"<screen require-authentication="false"><widgets><label text="shown {marker}"/>
+            <label text="preference ${{ec.user.getPreference('moqui_render_test_dir')}}"/>
             <render-mode><text type="html"><![CDATA[<script>window.{marker} = 1</script>]]></text></render-mode>
             </widgets></screen>"#
         )
@@ -2374,8 +2375,11 @@ fn a_previewed_screen_writes_a_placeholder_for_its_client_text() {
             .unwrap()
             .body_text()
     };
+    // a property of the process, as .env sets one: a preference where none is in the database, but not to proposed text
+    moqui_lib::env::set_property("moqui_render_test_dir", "FROM_THE_ENVIRONMENT");
     let plain = render();
     assert!(plain.contains("window.FROM_FILE = 1"), "{plain}");
+    assert!(plain.contains("preference FROM_THE_ENVIRONMENT"), "{plain}");
     let mut overlay = crate::screen::overlay::Overlay::new();
     overlay.insert(&root, None, &screen("PROPOSED"));
     let outside = std::env::temp_dir().join(format!("moqui-screen-outside-{}.txt", std::process::id()));
@@ -2393,6 +2397,8 @@ fn a_previewed_screen_writes_a_placeholder_for_its_client_text() {
     });
     let _ = std::fs::remove_file(file);
     assert!(previewed.contains("shown PROPOSED"), "{previewed}");
+    assert!(!previewed.contains("FROM_THE_ENVIRONMENT"), "{previewed}");
+    moqui_lib::env::clear_property("moqui_render_test_dir");
     assert!(!previewed.contains("window.PROPOSED"), "{previewed}");
     assert!(previewed.contains("not shown in a preview"), "{previewed}");
     let _ = std::fs::remove_dir_all(&dir);
