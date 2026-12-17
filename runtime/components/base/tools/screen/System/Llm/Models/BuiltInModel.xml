@@ -45,6 +45,11 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><if condition="!ec.message.hasError()"><message type="success">${settingName}: ${storeOut.valueText}. It applies at the model's next load.</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
+    <transition name="checkFiles">
+        <service-call name="org.moqui.agent.LocalModelServices.check#LocalModelFiles" out-map="checkOut" in-map="{localModelId: localModelId}"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">${checkOut.checkedText}</message></if></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
     <transition name="makeAgentModel">
         <service-call name="org.moqui.agent.LocalModelServices.create#LocalModelAgentModel" out-map="agentOut"
                 in-map="{localModelId: localModelId}"/>
@@ -69,6 +74,10 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="SetupSection" condition="recordFound"><widgets>
             <label type="p" style="m-muted" condition="description" text="${description}"/>
             <label type="p" style="text-warning" condition="helperText" text="${helperText}"/>
+            <section name="FilesSection" condition="checkedText"><widgets><container id="SetupFiles" style="row items-center q-mb-sm">
+                <label type="span" style="m-muted q-mr-sm" text="${checkedText}"/>
+                <link url="checkFiles" link-type="hidden-form-link" text="Check the files" icon="sym_o_fact_check" parameter-map="{localModelId: localModelId}" tooltip="Reads each file whole, half a minute for 40 GB"/>
+            </container></widgets></section>
 
             <section name="PlanSection" condition="placesItself || refusedText"><widgets>
             <container-box id="SetupPlanBox"><box-header title="Where it would load"/><box-body>

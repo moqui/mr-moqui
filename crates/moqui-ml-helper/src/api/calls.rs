@@ -374,6 +374,7 @@ fn open(
         wait: None,
         give_up: Some(&gone),
         affinity,
+        checked: &[],
     };
     state
         .engine

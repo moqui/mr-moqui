@@ -1070,6 +1070,43 @@ fn a_file_that_is_not_the_catalogs_is_refused_before_it_is_used() {
     );
 }
 
+/// A file the caller found to have its hash is not read again while it is that file; one that changed since is.
+#[test]
+fn a_file_the_caller_checked_is_taken_while_it_is_unchanged() {
+    let scratch = Scratch::new("checked");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let mut model = spec(&scratch, "known", Mode::Embed, EMBED, 1);
+    // what the caller says it found, which the helper would not
+    let said = super::worker::sha256_hex(b"what the caller found");
+    model.file_sha256 = vec![("config.json".to_string(), said.clone())];
+    let path = scratch.path().join("models/known/config.json");
+    let told = |identity| {
+        vec![crate::store::checked::CheckedFile {
+            file: "config.json".to_string(),
+            sha256: said.clone(),
+            identity,
+        }]
+    };
+    let Some(identity) = crate::store::checked::FileIdentity::of_path(&path) else {
+        // a file system that tells no identity: every file is checked
+        return;
+    };
+    let open = |checked: &[crate::store::checked::CheckedFile]| {
+        let bounds = OpenBounds {
+            checked,
+            ..OpenBounds::default()
+        };
+        engine.open_bounded(&model, "a", serde_json::json!({}), bounds)
+    };
+    drop(open(&told(identity)).expect("taken as the caller found it"));
+    settled(&engine);
+    engine.unload("known");
+    let mut other = identity;
+    other.changed += 1;
+    let err = open(&told(other)).expect_err("checked again");
+    assert!(err.to_string().contains("config.json: SHA-256"), "{err}");
+}
+
 #[test]
 fn loads_under_way_count_against_the_free_memory() {
     let scratch = Scratch::new("concurrent");
@@ -1448,6 +1485,7 @@ fn sessions_of_a_batching_model_share_its_thread_and_steps() {
                 wait: Some(Duration::from_millis(200)),
                 give_up: None,
                 affinity: None,
+                checked: &[],
             },
         )
         .expect_err("no place");
@@ -1576,6 +1614,7 @@ fn a_shared_model_holds_the_sessions_its_loaded_model_says() {
                 wait: Some(Duration::from_millis(100)),
                 give_up: None,
                 affinity: None,
+                checked: &[],
             },
         )
         .expect_err("no place");
@@ -1653,6 +1692,7 @@ fn a_caller_arriving_mid_load_joins_once_the_capacity_is_known() {
                     wait: Some(Duration::from_millis(50)),
                     give_up: None,
                     affinity: None,
+                    checked: &[],
                 },
             )
             .expect_err("no place yet");

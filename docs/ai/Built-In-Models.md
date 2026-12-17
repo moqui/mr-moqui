@@ -400,6 +400,26 @@ models/
 - Every path is held to `ml@models-location` and `ml@model-roots`, with symbolic links resolved: a model directory
   linked elsewhere is refused.
 
+### Checked files
+
+Reading a model's files whole for their SHA-256 takes as long as reading them (Qwen4's 37 GB half a minute), so it is done
+once, not at each start of the server or of its helper (`moqui-ml-meta`'s `store/checked.rs`). The server reads them itself,
+a few at once in threads of their own that finish whoever still waits, and keeps what each was found to have with what the
+file was then: its device and inode (a Windows file id), its size, the time of its last write and the time of its last
+change of any kind (`ctime`, which no copy, `touch` or restore sets back; Windows' change time), to the nanosecond. A file
+that is still all of these is unchanged, and is not read again; one whose change time is less than 10 s old when it is
+read is not recorded, as its times may not show a later write. A model's first use, a file replaced, a restore of the
+runtime on another machine (other inodes) or a disk mounted anew read them again, and a download's and an import's checks
+are as before. Only file systems whose inodes stay and whose change time the kernel keeps count (ext4, XFS, Btrfs, F2FS,
+bcachefs, ZFS, tmpfs, overlayfs; APFS and HFS+; NTFS and ReFS): on any other, a network mount, FUSE or FAT, each start
+checks the files as before. A link is the file it leads to.
+
+The record is `db/ml-checked.json` in the runtime, written by the server alone (owner-only; one that others may write is
+not used): not beside the models, and not where the helper, a model script or the media helper may write. A file that
+is not the catalog's is not recorded as one, and loads nothing. **Check the files** on a model's Set up page
+(`check#LocalModelFiles`, ML_MODEL_ADMIN) reads them anew and says which are not the catalog's; the page says when they
+were last found to be.
+
 ### Where a model's files are
 
 A catalog model's files are in the store's directory of its id unless its `LlmLocalModel` row has a `filesLocation`: a
@@ -483,8 +503,10 @@ It has a thread and a script runtime of its own (a runtime cannot move between t
    not heeded within the grace, or the engine closing the session.
 2. `ec` is installed with only `ec.ml` and `ec.logger`: no transaction, entity, resource or network access.
 3. The script is evaluated; its value is an object of functions, as a script module is written.
-4. The catalog's SHA-256 of each file is checked first (once per file identity, so a file copied in by hand is
-   checked before its first use), and a script confirmed by an admin must still have its confirmed SHA-256.
+4. The catalog's SHA-256 of each file is checked first, and a script confirmed by an admin must still have its
+   confirmed SHA-256. The files are read whole once: the server keeps which it found to be the catalog's
+   ([Checked files](#checked-files)), and the helper takes its word for those that did not change since, and checks any
+   other itself (once per file identity in its process, so a file copied in by hand is checked before its first use).
 5. `load(weights, conf)` runs once, with `weights` as `{dir, files: {"<path>": "<absolute path>"}, working_bytes}`
    (the model's directory and its files by the catalog's names, which `ec.ml.load` and `ec.ml.tokenizer` may open,
    only inside `dir`, and the working memory its admission counted) and `conf` the entry's `settings`. What it returns is the model, kept with any stream's state for as long as
@@ -1083,6 +1105,8 @@ A catalog model's Set up (`tools/screen/System/Llm/Models/BuiltInModel.xml`, fro
 AgentAdmin's) is the page for what running it takes, before its files are here as well as after (plans/Qwen4-Local.md
 §6, "Setting up a local model"):
 
+- **Its files**: when they were last found to be the catalog's and did not change since, with Check the files
+  ([Checked files](#checked-files)).
 - **Its settings**: those its catalog entry offers (`settings_offered`), each with its value set here, the catalog's,
   or what an unset one does, what it takes and what it does. Change sets one alone on the row's `settingsJson`, read
   as its type and refused outside its range or choices (`contexts 99 is not 1 to 16`); empty clears it. A choice or a

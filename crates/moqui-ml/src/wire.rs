@@ -163,6 +163,7 @@ impl From<&OpenBounds<'_>> for w::OpenBounds {
         w::OpenBounds {
             wait: bounds.wait,
             affinity: bounds.affinity.map(str::to_string),
+            checked: bounds.checked.to_vec(),
         }
     }
 }
@@ -173,6 +174,7 @@ pub fn open_bounds<'a>(bounds: &'a w::OpenBounds, give_up: Option<&'a (dyn Fn() 
         wait: bounds.wait,
         give_up,
         affinity: bounds.affinity.as_deref(),
+        checked: &bounds.checked,
     }
 }
 

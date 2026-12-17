@@ -44,6 +44,7 @@
 //! - [`need`]: the memory a model's weights take at the dtype it runs in, for the engine's admission check.
 //! - [`gguf`]: a GGUF's metadata, for a chat model's working memory.
 
+pub mod checked;
 pub mod download;
 pub mod gguf;
 pub mod hand;

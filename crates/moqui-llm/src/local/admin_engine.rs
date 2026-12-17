@@ -1317,6 +1317,32 @@ pub(super) fn load(parameters: &Parameters, facade: &EntityFacade) -> Out {
     Ok(BTreeMap::new())
 }
 
+pub(super) fn check_files(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    let Some(id) = text(parameters, "localModelId") else {
+        add_error("localModelId is required");
+        return Ok(BTreeMap::new());
+    };
+    let engine = match engine::active() {
+        Ok(engine) => engine,
+        Err(why) => {
+            add_error(format!("The built-in engine is not running: {why}"));
+            return Ok(BTreeMap::new());
+        }
+    };
+    match engine.check_files(&id, &Call::within(ADMIN_CALL)) {
+        Ok(wrong) if wrong.is_empty() => {}
+        Ok(wrong) => add_error(format!(
+            "{id}: not the catalog's, so it does not load: {}. Remove the model and download it again",
+            wrong.join(", ")
+        )),
+        Err(error) => add_error(format!("{id}: {}", error.message())),
+    }
+    Ok(out([(
+        "checkedText",
+        Value::string(super::setup::checked_text(&engine, &id)),
+    )]))
+}
+
 pub(super) fn unload(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     let Some(id) = text(parameters, "localModelId") else {
         add_error("localModelId is required");

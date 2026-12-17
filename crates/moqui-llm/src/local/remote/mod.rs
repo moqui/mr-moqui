@@ -55,6 +55,7 @@ use moqui_helper::process::{Backoff, CommandSpawn, Spawn, Supervisor};
 use moqui_lib::sync::lock;
 use moqui_ml_meta::catalog::{extension, FileLoad};
 use moqui_ml_meta::hardware::{self, Gpu, GpuVendor, Hardware};
+use moqui_ml_meta::store::checked::CheckedFile;
 use moqui_ml_meta::store::need::{device_class, need_of_files_on, HeldOn, LoadOn, Need};
 use moqui_ml_proto::message::{Body, Configure, DeviceInfo, Envelope, Hello, Status, CUDA_CACHE_ENV, CUDA_KERNELS};
 use moqui_ml_proto::types::{
@@ -116,6 +117,8 @@ pub struct OpenBounds<'a> {
     pub wait: Option<Duration>,
     pub give_up: Option<&'a (dyn Fn() -> bool + Sync)>,
     pub affinity: Option<&'a str>,
+    /// The files whose hash the server found and that did not change since.
+    pub checked: &'a [CheckedFile],
 }
 
 /// What came back on a call: a chunk, then its answer.
@@ -425,6 +428,7 @@ impl RemoteEngine {
                 bounds: moqui_ml_proto::types::OpenBounds {
                     wait: bounds.wait,
                     affinity: bounds.affinity.map(str::to_string),
+                    checked: bounds.checked.to_vec(),
                 },
             },
         );

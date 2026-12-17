@@ -235,6 +235,7 @@ fn the_engine_s_types_round_trip() {
         wait: Some(Duration::from_millis(40)),
         give_up: Some(&give_up),
         affinity: Some("conv-1"),
+        checked: &[],
     };
     let body = Body::Open {
         spec: spec.clone().into(),

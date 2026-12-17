@@ -101,7 +101,9 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
 - **The server numbers each request** (`call`); every chunk, the answer and a `cancel` of it carry the number. A
   session's messages carry its id (`session`) too.
 - **`open`** (a model spec, the caller, the options every call gets as defaults, the bounds: the most it may wait in
-  the engine's queue and the conversation it is for) answers `opened` with the new session's id in `session`, or
+  the engine's queue, the conversation it is for, and `checked`, the files the server found to have the catalog's SHA-256
+  with what each was then, its device, inode, size and times, which the helper takes while its own look at each finds the
+  same, and checks any other) answers `opened` with the new session's id in `session`, or
   `failed`. A `cancel` of an open's call gives up its wait (the engine's `give_up`): it answers `failed` busy.
 - **`call`** on a session (a request, its deadline) answers its `chunk`s (speech frames, tokens) as they come, then
   `done` or `failed`. A session's calls run in the order they came, one at a time. A `cancel` stops the call and every

@@ -89,6 +89,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, remove_local_model)?;
     rust_service!(map, load_local_model)?;
     rust_service!(map, unload_local_model)?;
+    rust_service!(map, check_local_model_files)?;
     rust_service!(map, store_local_model_settings)?;
     rust_service!(map, store_local_model_files_location)?;
     rust_service!(map, try_local_model)?;
@@ -1073,6 +1074,22 @@ pub(crate) fn unload_local_model(parameters: &Parameters, facade: &EntityFacade)
     #[cfg(feature = "ml")]
     {
         engine_side::unload(parameters, facade)
+    }
+    #[cfg(not(feature = "ml"))]
+    {
+        engine_side::refuse(parameters, facade)
+    }
+}
+
+/// `check#LocalModelFiles`: reads the files of catalog model `localModelId` whole and compares them with the catalog's hashes
+/// (AgentAdmin and ML_MODEL_ADMIN). Out: `checkedText`.
+pub(crate) fn check_local_model_files(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !manager() {
+        return Ok(BTreeMap::new());
+    }
+    #[cfg(feature = "ml")]
+    {
+        engine_side::check_files(parameters, facade)
     }
     #[cfg(not(feature = "ml"))]
     {
