@@ -659,14 +659,15 @@ const ods = tables =>
         ["mimetype"]
     )
 
-feature("an xlsx or ods file is staged as a CSV of its sheet: saved values, ISO dates, and a sheet past a limit refused", {
+feature("an xlsx or ods file is staged as a CSV of its sheet, rows named as in it; past a limit, or an xls, refused", {
     when() {
         const header = ["original", "locale", "localized", "count", "day"]
         const first = header.map((name, index) => inline("ABCDE"[index] + "1", name)).join("")
         // a formula whose saved value is not what it would calculate to: the saved value is read
-        const second = [inline("A2", "Spec sheet hello"), inline("B2", "es"), inline("C2", "Hola libro")].join("")
-        const formulaAndDate = '<c r="D2"><f>1+1</f><v>7</v></c><c r="E2" s="1"><v>45352</v></c>'
-        const book = xlsx(`<row r="1">${first}</row><row r="2">${second}${formulaAndDate}</row>`)
+        const second = [inline("A3", "Spec sheet hello"), inline("B3", "es"), inline("C3", "Hola libro")].join("")
+        const formulaAndDate = '<c r="D3"><f>1+1</f><v>7</v></c><c r="E3" s="1"><v>45352</v></c>'
+        // a blank row 2: the row is named by its row in the sheet, 3, not its line in the text made of it
+        const book = xlsx(`<row r="1">${first}</row><row r="3">${second}${formulaAndDate}</row>`)
         const date = {attributes: 'office:value-type="date" office:date-value="2024-03-01"'}
         const sum = {attributes: 'table:formula="of:=1+1" office:value-type="float" office:value="7"'}
         const sheets = ods([
@@ -691,19 +692,29 @@ feature("an xlsx or ods file is staged as a CSV of its sheet: saved values, ISO 
                 firstSheet: step("stage#Import", {importFile: sheets}),
                 missing: step("stage#Import", {importFile: sheets, sheetName: "Other"}),
                 wide: step("stage#Import", {importFile: wide}),
+                // an xls (an OLE compound file) is refused before it is parsed, whatever it holds
+                xls: step("stage#Import", {
+                    importFile: uploadedFile(
+                        "old.xls",
+                        "\u00d0\u00cf\u0011\u00e0\u00a1\u00b1\u001a\u00e1" + "\u0000".repeat(504),
+                        "application/vnd.ms-excel",
+                        true
+                    )
+                }),
                 binary: step("stage#Import", {
                     importFile: uploadedFile("data.bin", "ÿþ\u0001\u0002 not a workbook", "application/octet-stream", true)
                 })
             }
         })
     },
-    then({staged, read, applied, second, secondRead, firstSheet, missing, wide, binary}) {
+    then({staged, read, applied, second, secondRead, firstSheet, missing, wide, xls, binary}) {
         !staged.error
         staged.state == "staged"
         staged.rowCount == 1
         staged.mapping.localized == "localized"
         staged.sheetName == "Data"
         has(staged.sourceNote, /leading zeros/)
+        rowOf(read, 1).rowNumber == 3
         rowOf(read, 1).sourceValues.count == "7"
         rowOf(read, 1).sourceValues.day == "2024-03-01"
         !applied.error
@@ -722,6 +733,8 @@ feature("an xlsx or ods file is staged as a CSV of its sheet: saved values, ISO 
         has(missing.reason, /no sheet named Other, it has Notes, Rows/)
         wide.reasonCode == "FILE_UNREADABLE"
         has(wide.reason, /Sheet Wide has more than 50 columns/)
+        xls.reasonCode == "FILE_UNREADABLE"
+        has(xls.reason, /An xls spreadsheet \(Excel 97-2003\) is not read here: save it as xlsx or ods/)
         binary.reasonCode == "FILE_NOT_TEXT"
         has(binary.reason, /xlsx or ods/)
     }

@@ -4,8 +4,9 @@
 // mappingRevision, inputFingerprint (the batch's inputHash), importRows and the counts), so one wizard serves both.
 //
 // What a file may hold. Delimited UTF-8 text within the target's bounds (bytes, rows; 50 columns, 2000 characters a cell),
-// or a workbook (xlsx, xls, ods) whose sheet is read as that text would be (each cell its saved value, a formula never
-// calculated, a date ISO; ec.resource.readSheet): anything else is refused before it is kept. A file with a column named like a secret (a password, a token, a factor, a
+// or a workbook (xlsx, xlsm, xlsb, ods; an xls is refused) whose sheet is read as that text would be (each cell its saved
+// value, a formula never calculated, a date ISO; ec.resource.readSheet): anything else is refused before it is kept. A
+// file with a column named like a secret (a password, a token, a factor, a
 // hash) or like one the target refuses is refused whole, with the column named: such a column is never read, mapped or
 // stored. A row carries only the target's registered fields, by a mapping from the file's headers; nothing else of a row is
 // given to the owner's services.
@@ -224,9 +225,10 @@ function cleared(values, names) {
 
 // ===== stage =====
 // A workbook's sheet (sheetName, else the first) as the CSV text a delimited file of it would be, so it is read, bounded
-// and hashed as one: {source, sheetName, sheetNames}, or null when the bytes are not a spreadsheet. Each cell is its
-// saved value as text (a formula is never calculated), a date ISO; a sheet past the target's rows (with its header) or
-// columns, or past its bytes as text, is refused with the limit named. A long cell is left to the row's own check.
+// and hashed as one: {source, sheetName, sheetNames, rowNumbers}, or null when the bytes are not a spreadsheet. An xls
+// is refused with what to save it as. Each cell is its saved value as text (a formula is never calculated), a date ISO;
+// a sheet past the target's rows (with its header) or columns, or past its bytes as text, is refused with the limit
+// named. A long cell is left to the row's own check.
 function workbookSheet(bytes, p, bounds) {
     const read = ec.resource.readSheet(bytes, {
         sheetName: text(p.sheetName) || null,
@@ -240,7 +242,8 @@ function workbookSheet(bytes, p, bounds) {
     return {
         source: Array.from(read.rows, row => Array.from(row, quoted).join(",")).join("\n") + "\n",
         sheetName: String(read.sheetName),
-        sheetNames: Array.from(read.sheetNames, String)
+        sheetNames: Array.from(read.sheetNames, String),
+        rowNumbers: Array.from(read.rowNumbers, Number)
     }
 }
 function stage(target, p) {
@@ -261,7 +264,7 @@ function stage(target, p) {
         } finally {
             stream.close()
         }
-        // by its content, whatever its name or declared type says: UTF-8 text, else a workbook (xlsx, xls, ods)
+        // by its content, whatever its name or declared type says: UTF-8 text, else a workbook (xlsx, xlsm, xlsb, ods)
         if (lib.validUtf8(bytes)) source = file.getString("UTF-8")
         else {
             try {
@@ -287,6 +290,8 @@ function stage(target, p) {
     } catch (error) {
         return refusal("FILE_UNREADABLE", String(error?.message ?? error))
     }
+    // a row of a workbook is named by its row in the sheet, not its line in the text made of it
+    if (sheet) parsed.rows.forEach((row, index) => (row.rowNumber = sheet.rowNumbers[index + 1] ?? row.rowNumber))
     const secret = refusedColumn(target, parsed.headers)
     if (secret)
         return refusal(

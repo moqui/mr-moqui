@@ -37,7 +37,8 @@
 //!                                             or the PDF does not open: logged)
 //! ec.resource.readSheetPreview(location, sheetName, maxRows, maxCols)
 //!                                          -> {sheetNames, sheetName, rows, truncated} or null (not a spreadsheet)
-//! ec.resource.readSheet(source, options)   -> {sheetNames, sheetName, rows: [[text]]} or null (not a spreadsheet):
+//! ec.resource.readSheet(source, options)   -> {sheetNames, sheetName, rows: [[text]], rowNumbers} or null (not a
+//!                                             spreadsheet; an xls is refused):
 //!                                             one sheet as a CSV's rows, each cell its saved value as text, within
 //!                                             limits that refuse the sheet; source a location, bytes, an uploaded
 //!                                             file or a stream
@@ -886,9 +887,7 @@ fn files_read_sheet(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .map_or(0, |index| index as usize);
     let max_bytes = number("maxBytes", SHEET_MAX_BYTES);
     let bytes = match call.value_or_null(0) {
-        Value::String(location) => {
-            read_location(&location)?.map_err(|err| HostError::message(format!("readSheet: {location}: {err}")))?
-        }
+        Value::String(location) => read_at_most(&location, max_bytes as u64)?,
         other => content_bytes(other)?,
     };
     if bytes.len() > max_bytes {
@@ -923,11 +922,40 @@ fn files_read_sheet(call: &mut Call<'_>) -> Result<Ret, HostError> {
                 .collect(),
         ),
     );
+    map.insert(
+        "rowNumbers".to_string(),
+        Value::List(
+            read.row_numbers
+                .into_iter()
+                .map(|row| Value::I64(i64::from(row)))
+                .collect(),
+        ),
+    );
     Ok(Ret::Value(Value::Map(map)))
 }
 
-/// The extensions of the spreadsheets [`files_extract_text`] and `readSheetPreview` read.
-const SHEET_EXTENSIONS: [&str; 5] = ["xlsx", "xlsm", "xlsb", "xls", "ods"];
+/// The bytes at `location`, read as a stream and refused once they pass `max`, so a large file is never read whole.
+fn read_at_most(location: &str, max: u64) -> Result<Vec<u8>, HostError> {
+    use std::io::Read as _;
+    let opened = with_ec(|ec| ec.factory().resource().open(location))?
+        .map_err(HostError::Context)?
+        .ok_or_else(|| HostError::message(format!("readSheet: no file at {location}")))?;
+    let mut bytes = Vec::new();
+    crate::resource::source::SourceReader::from(opened.source, 0)
+        .take(max.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|err| HostError::message(format!("readSheet: {location} could not be read: {err}")))?;
+    if bytes.len() as u64 > max {
+        return Err(HostError::message(format!(
+            "The spreadsheet is larger than {} KiB",
+            max / 1024
+        )));
+    }
+    Ok(bytes)
+}
+
+/// The extensions of the spreadsheets [`files_extract_text`] reads. An xls is not read (`spreadsheet_guard.rs`).
+const SHEET_EXTENSIONS: [&str; 4] = ["xlsx", "xlsm", "xlsb", "ods"];
 /// The pages of a PDF whose text is extracted.
 const TEXT_PAGES: u32 = 50;
 
