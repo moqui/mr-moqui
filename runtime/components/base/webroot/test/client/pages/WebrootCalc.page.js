@@ -123,6 +123,14 @@ test("the view's own user's other tab is named as theirs, in its chip and in wha
     assert.equal(calc.changedText({ type: "changed", kind: "save", userId: "ann", name: "Ann" }, "ann"), "You saved the document in another tab");
     assert.equal(calc.changedText({ type: "changed", kind: "edit", userId: "otto", name: "Otto" }, "ann"), "Otto edited");
     assert.equal(calc.changedText({ type: "changed", kind: "refresh", userId: "otto", name: "Otto" }, "ann"), "Otto read the data again");
+    // what an agent does for the view's user is not theirs
+    assert.equal(calc.changedText({ type: "changed", kind: "edit", userId: "assist:ann", name: "Assist for Ann" }, "ann"), "Assist for Ann edited");
+    // the sheet shown, as Assist's tools name it
+    const cells = { row: 2, column: 2, lastRow: 7, lastColumn: 4 };
+    assert.deepEqual(calc.shownState({ roomId: "d1", definitionId: "goods", title: "Goods", unsaved: 2 }, cells, { name: "Summary" }),
+        { roomId: "d1", documentId: "goods", sheetTitle: "Goods", selectedRange: "Summary!B2:D7", unsavedEdits: 2 });
+    assert.equal(calc.shownState({ roomId: "r1" }, cells, null).unsavedEdits, "never saved");
+    assert.deepEqual(calc.shownState(null, cells, null), {});
     // their outline is drawn as another's is
     assert.equal(calc.peerCells([Object.assign({ sheet: 0, area: { row: 2, column: 2 } }, own)], 0).get("2:2"), calc.peerColor(0));
 });

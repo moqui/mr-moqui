@@ -332,25 +332,13 @@ function ownDashboard(dashboardId, deny = failCoded) {
     return dashboard
 }
 // The saved panel placed on it by reference, as its last panel.
-function placeOn(dashboard, panel, title) {
-    const body = dashboard.body || {}
-    body.panels = body.panels || {}
-    body.panels[panel.id] = {panelRef: panel.id}
-    const layout = body.layout && Array.isArray(body.layout.items) ? body.layout : {type: "autoGrid", items: []}
-    layout.items.push({panelId: panel.id})
-    body.layout = layout
-    return ask("save#Definition", {
-        definition: {
-            id: dashboard.id,
-            type: "dashboard",
-            title: dashboard.title,
-            body,
-            version: dashboard.version,
-            userGroupId: dashboard.userGroupId || null
-        },
+const placeOn = (dashboard, panel, title) =>
+    ask("change#DashboardPanels", {
+        definitionId: dashboard.id,
+        expectedVersion: dashboard.version,
+        changes: [{do: "add", id: panel.id, panel: {panelRef: panel.id}}],
         note: "Added analysis " + title
     })
-}
 // saveAnalysis: the choices saved as a library panel the viewer owns, private or shared with a group offered here
 // (ReportShare.js; the engine's save checks the group), and optionally placed by reference on a dashboard of their
 // own. An analysis the engine's guards refuse is not saved. Answers the panel's id, or null with the refusal.
@@ -399,6 +387,7 @@ function save(p) {
     visualizations,
     visualizationOptions,
     fieldsOf,
+    sources,
     choicesOf,
     calendarParameters,
     queryOf,

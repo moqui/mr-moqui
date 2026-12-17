@@ -113,6 +113,10 @@ pub struct Change {
     pub given: bool,
     /// Where such a value comes from when the call does not give it.
     pub origin: String,
+    /// It is told under Details.
+    pub folded: bool,
+    /// Of such a one: the tool's words do not say it whole.
+    pub more: bool,
 }
 
 impl Change {
@@ -381,6 +385,8 @@ fn approval_of(card: &Value, run_id: &str) -> Approval {
                 proposed: text(change, "proposed"),
                 given: text(card, "targetKind") == "screen-tool",
                 origin: text(change, "origin"),
+                folded: change["folded"] == true,
+                more: change["more"] == true,
             })
             .collect(),
         status: Some(text(card, "status"))

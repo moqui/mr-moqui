@@ -1,8 +1,8 @@
 # Recordings of the agent tasks (the default profile)
 
-`assist/<task>-1.jsonl` and `headless/<task>-1.jsonl` are the recordings
+`assist/<task>-1.jsonl`, `headless/<task>-1.jsonl` and `documents/<task>-1.jsonl` are the recordings
 `moqui test tools --agents --replay runtime/components/base/tools/test/agent/replay` plays, one per task of
-`../assist.agent.js` and `../headless.agent.js`; the baseline is `../baseline-replay.json`. The JSON tool mode
+`../assist.agent.js`, `../headless.agent.js` and `../documents.agent.js`; the baseline is `../baseline-replay.json`. The JSON tool mode
 recordings of a small model are in `../replay-small/`.
 
 **The model replies are hand-authored, not recorded from a model.** Each `model` line is a plausible, correct reply of

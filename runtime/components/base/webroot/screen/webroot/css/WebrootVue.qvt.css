@@ -1356,6 +1356,10 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-changes td + td { flex:1 1 60%; }
 .m-assist-current { text-decoration:line-through; opacity:0.7; }
 .m-assist-proposed { font-weight:500; }
+/* what the words of a screen's tool say already, opened by the person who wants it */
+[data-assist-details] > summary { display:list-item; list-style:disclosure-closed inside; cursor:pointer; padding:4px 0; }
+[data-assist-details][open] > summary { list-style-type:disclosure-open; }
+[data-assist-details] > summary:focus-visible { outline:2px solid var(--m-link); outline-offset:2px; }
 /* a proposal of several lines, as what a file changes, keeps them and scrolls */
 .m-assist-changes .m-assist-proposed, .m-assist-card-rows .m-assist-proposed { display:inline-block; vertical-align:top; max-width:100%; max-height:200px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
 /* a landing's card (m-assist-landing): its files, each opened by itself to its change */

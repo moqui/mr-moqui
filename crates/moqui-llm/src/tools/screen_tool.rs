@@ -23,7 +23,8 @@
 //! arguments are the page, the tool and what the call gives it, and its card shows what the tool's `preview` says it would
 //! change, else what the sim shows where it can run it. A tool held to one document asks once for it in a conversation
 //! ([`crate::approval::grant`]). As it begins, the call is checked again, and one whose page, defaults or document are not
-//! what the card showed, or whose document someone new from outside sees, runs nothing.
+//! what the card showed, or whose document someone new from outside sees, runs nothing. One that its user edited, and that
+//! then comes to something else than their edit, is shown again before it runs.
 //!
 //! The run and the preview make their own transaction and fence, so nothing here wraps them, and the read fence that
 //! `run_tool` is called under is lifted for an approved write.
@@ -53,10 +54,14 @@ use crate::text_of;
 use moqui_core::context::{Error as ContextError, ErrorKind, ExecutionContextFactory};
 use moqui_core::entity::{fence, EntityFacade, EntityValue};
 use moqui_core::screen::agent_tools::{self, CheckedCall, RunError, ScreenTool, ScreenTools, ToolAnswer, ToolCall};
+use moqui_core::screen::agent_words::Words;
 use moqui_core::screen::RenderOrigin;
 use moqui_lib::error::Error;
 use moqui_lib::json::{from_json, to_json};
 use moqui_lib::object::Value;
+
+#[path = "screen_tool_said.rs"]
+mod said;
 
 /// The most pages kept for a conversation, the last told ones.
 const OFFERS: usize = 12;
@@ -590,8 +595,14 @@ impl Secrets {
 
     /// The text of an error for the agent.
     fn error(&self, text: &str) -> String {
-        super::format::cut(&self.out_of(text), 600)
+        super::format::cut(&self.out_of(without_trace(text)), 600)
     }
+}
+
+/// An error's words without the trace of the script that threw it, which is in the log: an agent can do nothing with it.
+fn without_trace(text: &str) -> &str {
+    let words = text.split("\n    at ").next().unwrap_or(text);
+    words.strip_prefix("Error: ").unwrap_or(words)
 }
 
 /// What the path's screens set of the tool's parameters, as `preview` ran with them: those the call does not give and that
@@ -607,23 +618,33 @@ fn screen_values(checked: &CheckedCall, ran: &BTreeMap<String, Value>) -> BTreeM
         .collect()
 }
 
+/// Whether the card of `view` had no words of a preview.
+fn shown_hash_is_none(view: &ApprovalView) -> bool {
+    view.snapshot["screenTool"]["previewHash"].is_null()
+}
+
 /// The rows of the card, each saying where its value comes from (`origin`): what the call gives, the defaults, the page's
 /// values, what the path's screens set (`set`, when the preview told it), and what the page has that is no parameter of the
-/// tool, which the screens may still go by.
+/// tool, which the screens may still go by. With a preview that says `all`, what the call gives and the page's own values
+/// are folded; what the screen adds or sets, and a value that is hidden, never is. A value of more than [`VALUE_CHARS`]
+/// characters is cut in its row, with how many more there are.
 fn rows(
     checked: &CheckedCall,
     set: Option<&BTreeMap<String, Value>>,
     page: &ScreenBinding,
     secrets: &Secrets,
+    all: bool,
 ) -> Vec<ChangeRow> {
     let row = |name: &String, value: &Value, origin: &str| {
-        let shown = secrets.shown(name, value);
+        let hidden = secrets.hides(name, &lazy::plain(&to_json(value)));
         ChangeRow {
             field: name.clone(),
             label: crate::prompt::one_line(name, 100),
             current: String::new(),
-            proposed: shown,
+            proposed: secrets.shown(name, value),
             origin: origin.to_string(),
+            folded: all && !hidden && matches!(origin, "" | "page" | "pageOnly"),
+            more: false,
         }
     };
     // the value the screen set, when that is known: the origin is the screen's where it is not the one it stood at
@@ -720,9 +741,9 @@ pub(crate) fn check_edit(
     ))
 }
 
-/// What a tool's preview says, whole, and the parameters it had.
+/// What a tool's preview says, whole (empty when it answers nothing), and the parameters it had.
 struct Previewed {
-    text: String,
+    words: Words,
     ran: BTreeMap<String, Value>,
 }
 
@@ -733,15 +754,63 @@ fn preview_of(
 ) -> Result<Option<Previewed>, ContextError> {
     let shown = held.with(factory, agent_id, run_id, |call| agent_tools::preview(factory, call))?;
     Ok(shown.map(|shown| {
-        let text = match &shown.value {
-            Value::String(text) => text.to_string(),
-            other => serde_json::to_string_pretty(&lazy::strip_nulls(&lazy::plain_json(other, 0))).unwrap_or_default(),
-        };
+        let words = Words::of(&shown.value).unwrap_or_else(|| Words {
+            text: match &shown.value {
+                value if moqui_lib::object::is_empty(value) => String::new(),
+                other => {
+                    serde_json::to_string_pretty(&lazy::strip_nulls(&lazy::plain_json(other, 0))).unwrap_or_default()
+                }
+            },
+            tells: Vec::new(),
+        });
         Previewed {
-            text: text.trim().to_string(),
+            words,
             ran: shown.parameters,
         }
     }))
+}
+
+/// `get#PageState`: what the page of the user shows (`path`, `shown`), as their tab last told the conversation whose agent
+/// runs this tool; neither when no agent's run calls it, or no page follows it. A tool asks it for what only the browser
+/// holds, such as the rows with changes not saved.
+pub(crate) fn page_state(facade: &EntityFacade) -> Result<BTreeMap<String, Value>, Error> {
+    match moqui_core::screen::gate::current_origin() {
+        Some(RenderOrigin::Agent {
+            run_id: Some(run_id), ..
+        }) => page_state_of(facade, &run_id),
+        _ => Ok(BTreeMap::new()),
+    }
+}
+
+/// What the page shows that follows the conversation of `run_id`; nothing when none follows it, whose last word may be of a
+/// page long gone.
+pub(crate) fn page_state_of(facade: &EntityFacade, run_id: &str) -> Result<BTreeMap<String, Value>, Error> {
+    let mut out = BTreeMap::new();
+    let kept = quietly(|| {
+        let Some(run) = facade
+            .find(run::RUN)?
+            .eq("agentRunId", Value::string(run_id))
+            .disable_authz()
+            .one()?
+        else {
+            return Ok(None);
+        };
+        facade
+            .find(run::CONVERSATION)?
+            .eq(
+                "conversationId",
+                run.get("conversationId").cloned().unwrap_or(Value::Null),
+            )
+            .eq("userId", run.get("userId").cloned().unwrap_or(Value::Null))
+            .disable_authz()
+            .one()
+    })?;
+    let follows = kept.filter(|row| crate::text_of(row, "clientId").is_some());
+    let text = follows.and_then(|row| crate::text_of(&row, "pageStateJson"));
+    if let Some(Json::Object(state)) = text.and_then(|text| serde_json::from_str(&text).ok()) {
+        out.extend(state.iter().map(|(name, value)| (name.clone(), from_json(value))));
+    }
+    Ok(out)
 }
 
 /// What a preview is compared by: a cut text does not say all that changed.
@@ -841,7 +910,6 @@ fn begin(
     shapes: Option<&Json>,
 ) -> Result<ToolOutcome, ToolError> {
     let factory = factory()?;
-    let facade = lazy::facade()?;
     let schema = to_json(&target.tool.input_schema);
     let repaired = super::repair::repair(parameters, &schema);
     let mut args = repaired.args;
@@ -878,7 +946,6 @@ fn begin(
             agent_tools::check(&factory, call)
         })
         .map_err(|error| refused_by_check(entry, &error, &Secrets::of(&factory, None)))?;
-    let secrets = Secrets::of(&factory, Some(&checked));
     held.arguments = given(&checked);
     let ignored: Vec<String> = repaired
         .ignored
@@ -886,9 +953,9 @@ fn begin(
         .filter(|name| !checked.page_values.contains_key(name) && !checked.replaceable.contains_key(name))
         .collect();
     lazy::claim(ctx, entry)?;
-    let mut answer = Answer {
+    let answer = Answer {
         tool: entry.name.clone(),
-        page: secrets.address(&target.binding),
+        page: Secrets::of(&factory, Some(&checked)).address(&target.binding),
         ignored,
         resolved,
         ..Answer::default()
@@ -900,6 +967,24 @@ fn begin(
         return Ok(answer.outcome(ran));
     }
     lazy::set_write_rule(ctx, entry)?;
+    ask(ctx, entry, target, &held, &checked, answer, false)
+}
+
+/// Ask for a write, as the user's approval stands: run it when they gave it already. With `again` they edited the call,
+/// which then says something else than they saw: it asks whatever they allowed.
+fn ask(
+    ctx: &mut TurnContext<'_>,
+    entry: &Entry,
+    target: &ScreenTarget,
+    held: &Held,
+    checked: &CheckedCall,
+    mut answer: Answer,
+    again: bool,
+) -> Result<ToolOutcome, ToolError> {
+    let factory = factory()?;
+    let facade = lazy::facade()?;
+    let secrets = Secrets::of(&factory, Some(checked));
+    let (agent_id, run_id) = whose(ctx);
     let document = checked.document.as_ref().map(|document| {
         let audience = audience::of(
             &facade,
@@ -908,10 +993,11 @@ fn begin(
             &document.id,
             checked.tool.readers.as_deref(),
         );
+        // with no title the card's row of its id, which is not folded, says which
         let title = audience
             .title
             .clone()
-            .unwrap_or_else(|| format!("{} {}", target.screen_title, document.id));
+            .unwrap_or_else(|| format!("a document of {}", target.screen_title));
         DocumentAsk {
             screen_location: target.location.clone(),
             field: document.field.clone(),
@@ -923,11 +1009,11 @@ fn begin(
     // a change the user already allowed shows no card
     let covered = document
         .as_ref()
-        .is_some_and(|document| approval::granted(ctx, document, entry.classification));
+        .is_some_and(|document| !again && approval::granted(ctx, document, entry.classification));
     let preview = if covered || !checked.tool.has_preview {
         None
     } else {
-        preview_of(&factory, &held, (&agent_id, run_id.as_deref())).map_err(|error| {
+        preview_of(&factory, held, (&agent_id, run_id.as_deref())).map_err(|error| {
             ToolError::new(
                 "preview",
                 format!(
@@ -938,16 +1024,35 @@ fn begin(
             )
         })?
     };
-    let set = preview.as_ref().map(|shown| screen_values(&checked, &shown.ran));
-    let hash = preview.as_ref().map(|shown| preview_hash(&shown.text));
-    let preview = preview.map(|shown| super::format::cut(&shown.text, PREVIEW_CHARS));
+    let set = preview.as_ref().map(|shown| screen_values(checked, &shown.ran));
+    let hash = preview.as_ref().map(|shown| preview_hash(&shown.words.text));
+    // one that says nothing is none, and one that is cut, or has a secret taken out, does not say all
+    let words = preview.map(|shown| shown.words).filter(|words| !words.text.is_empty());
+    let preview = (words.as_ref()).map(|words| super::format::cut(&secrets.out_of(&words.text), PREVIEW_CHARS));
+    let words = words.filter(|words| preview.as_ref() == Some(&words.text));
+    let says_all = words.is_some();
     answer.document = document.as_ref().map(named);
     let label = if entry.title.is_empty() {
         &entry.name
     } else {
         &entry.title
     };
-    let mut changes = rows(&checked, set.as_ref(), &target.binding, &secrets);
+    let mut changes = rows(checked, set.as_ref(), &target.binding, &secrets, says_all);
+    for row in changes.iter_mut().filter(|row| row.folded) {
+        match document.as_ref().filter(|document| row.field == document.field) {
+            // its title says which it is
+            Some(document) => row.folded = document.audience.title.is_some(),
+            None => {
+                let value = checked.arguments.get(&row.field).filter(|_| row.origin.is_empty());
+                let told = |value| {
+                    words
+                        .as_ref()
+                        .is_some_and(|words| words.tell(&row.field, &to_json(value)))
+                };
+                row.more = value.is_some_and(|value| !told(value));
+            }
+        }
+    }
     // the card has the Mermaid text, not the shapes it came to, which the preview counts
     for row in changes
         .iter_mut()
@@ -968,17 +1073,22 @@ fn begin(
     let facts = json!({"tool": entry.name, "description": entry.description, "screen": target.screen_title,
         "service": checked.tool.service, "document": answer.document, "preview": preview,
         "outsideReaders": document.as_ref().map(|document| document.audience.outside.len())});
+    let mut snapshot = json!({"tool": entry.name, "title": label, "page": secrets.page(&target.binding),
+        "screen": target.screen_title, "preview": preview, "previewHash": hash,
+        "screenValues": set.as_ref().map(json_map), "around": around(checked)});
+    if again {
+        snapshot["again"] = json!(true);
+    }
     let request = ApprovalRequest {
         target_kind: TargetKind::ScreenTool,
         target_name: checked.tool.artifact.clone(),
         classification: entry.classification,
-        args: serde_json::to_value(&held).map_err(|error| ToolError::new("unavailable", error.to_string()))?,
+        args: serde_json::to_value(held).map_err(|error| ToolError::new("unavailable", error.to_string()))?,
         summary,
         changes,
-        snapshot: json!({"tool": entry.name, "title": label, "page": secrets.page(&target.binding),
-            "screen": target.screen_title, "preview": preview, "previewHash": hash,
-            "screenValues": set.as_ref().map(json_map), "around": around(&checked)}),
+        snapshot,
         preview: PreviewMode::OnDemand,
+        always_asks: again,
         document,
         facts,
         ..ApprovalRequest::default()
@@ -1121,12 +1231,14 @@ fn execute(
     let shown_hash = view.snapshot["screenTool"]["previewHash"].as_str();
     if let Some(shown_hash) = shown_hash.filter(|_| !edited && document.is_none()) {
         let now = preview_of(factory, &held, (&agent_id, run_id.as_deref()));
-        let same = matches!(&now, Ok(Some(now)) if preview_hash(&now.text) == shown_hash);
+        let same = matches!(&now, Ok(Some(now)) if preview_hash(&now.words.text) == shown_hash);
         if !same {
             approval::conflict(ctx, &view.approval_id, &json!({"preview": "changed"}));
             let now = match now {
-                Ok(Some(now)) => format!("it now says: {}", secrets.error(&now.text)),
-                Ok(None) => "it says nothing now".to_string(),
+                Ok(Some(now)) if !now.words.text.is_empty() => {
+                    format!("it now says: {}", secrets.error(&now.words.text))
+                }
+                Ok(_) => "it says nothing now".to_string(),
                 Err(error) => secrets.error(error.message()),
             };
             return Ok(ToolOutcome::text(format!(
@@ -1180,6 +1292,39 @@ fn execute(
         }
         answer.document = Some(named(document));
     }
+    // the user edited the call and saw no words of what it comes to now: when those say more than the edit, they are asked
+    // again, and what they allowed of the document waits for that
+    if edited && !shown_hash_is_none(view) {
+        let again = match preview_of(factory, &held, (&agent_id, run_id.as_deref())) {
+            Ok(now) => {
+                let text = now.as_ref().map(|now| now.words.text.as_str()).unwrap_or_default();
+                let values = now.as_ref().map(|now| json_map(&screen_values(&checked, &now.ran)));
+                !said::is_the_edit(
+                    view,
+                    &json_map(&checked.arguments),
+                    &secrets.out_of(text),
+                    values.as_ref(),
+                )
+            }
+            Err(error) => {
+                let why = format!(
+                    "it could not say what the edited call would change: {}",
+                    secrets.error(error.message())
+                );
+                return Ok(lazy::refuse_approved(ctx, view, &name, &why));
+            }
+        };
+        if again {
+            let Target::ScreenTool(target) = &entry.target else {
+                return Ok(lazy::refuse_approved(ctx, view, &name, "it is no tool of a screen now"));
+            };
+            approval::conflict(ctx, &view.approval_id, &json!({"preview": "edited"}));
+            return ask(ctx, &entry, target, &held, &checked, answer, true);
+        }
+    }
+    if edited {
+        approval::edited_grant(ctx, facade, view);
+    }
     let grant = match approval::begin(ctx, &view.approval_id, &view.args) {
         Ok(grant) => grant,
         Err(why) => return Ok(ToolOutcome::text(why)),
@@ -1196,7 +1341,7 @@ fn execute(
     };
     let result = match &ran {
         Ok(ran) => json!({"ok": true, "result": lazy::strip_nulls(&lazy::plain_json(&ran.value, 0))}),
-        Err(failed) => json!({"ok": false, "error": failed.message(), "stays": failed.stays}),
+        Err(failed) => json!({"ok": false, "error": without_trace(failed.message()), "stays": failed.stays}),
     };
     approval::finish(ctx, &grant.approval_id, ran.is_ok(), &result);
     if let Some(inverse) = ran.as_ref().ok().and_then(|ran| ran.inverse.as_ref()) {
@@ -1229,7 +1374,7 @@ fn execute(
     }
     answer.line = Some((line, grant.approval_id));
     Ok(answer.outcome(ran.map_err(|failed| RunError {
-        error: ContextError::new(secrets.out_of(failed.message())),
+        error: ContextError::new(secrets.out_of(without_trace(failed.message()))),
         ..failed
     })))
 }
@@ -1303,7 +1448,10 @@ impl Answer {
                 }
             }
             Err(failed) => {
-                body.insert("error".to_string(), json!(super::format::cut(failed.message(), 1200)));
+                body.insert(
+                    "error".to_string(),
+                    json!(super::format::cut(without_trace(failed.message()), 1200)),
+                );
             }
         }
         if !self.ignored.is_empty() {

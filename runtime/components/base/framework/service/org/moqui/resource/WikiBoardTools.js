@@ -77,36 +77,45 @@ function takeBack(wikiPageId, inverse) {
 }
 
 // In words what a call would do, for the card its user approves: worked out on the board as it is, so what cannot be done
-// is told before anyone is asked.
+// is told before anyone is asked. With the words go the names of the parameters that they tell whole ({words, tells}).
 const previewDraw = p => wordsOfDraw(p, open(p.wikiPageId, true).board)
 const previewChange = p => wordsOfChange(p, open(p.wikiPageId, true).board)
-// where the shapes of a call lead, each address once
-const linksOf = links => {
-    const all = [...new Set(links.filter(given).map(link => short(link, 120)))]
-    return all.length ? `\nWith ${all.length === 1 ? 'a link' : 'links'} to ${all.slice(0, 10).join(', ')}${all.length > 10 ? ` and ${all.length - 10} more` : ''}` : ''
+const MAX_SAID = 24
+// whether a text stands whole where it is cut at `max`
+const fits = (text, max) => !given(text) || short(text, max) === String(text).trim()
+const some = parts => parts.slice(0, MAX_SAID).join(', ') + (parts.length > MAX_SAID ? ` and ${parts.length - MAX_SAID} more` : '')
+const place = p => [...(given(p.x) || given(p.y) ? [`at ${p.x ?? 'its x'}, ${p.y ?? 'its y'}`] : []), ...(given(p.width) || given(p.height) ? [`${p.width ?? 'its width'} by ${p.height ?? 'its height'}`] : [])]
+// a shape of a call and how it is to be, as: "Ship" (a diamond, green, with a link to /apps/x)
+function wordsOfItem(item) {
+    const how = [...(given(item.shape) && item.shape !== 'rectangle' ? [String(item.shape)] : []), ...(given(item.color) ? [String(item.color)] : []), ...place(item), ...(given(item.link) ? [`with a link to ${short(item.link, 120)}`] : [])]
+    return (given(item.text) ? `"${short(item.text, 60)}"` : 'one with no text') + (how.length ? ` (${how.join(', ')})` : '')
 }
 function wordsOfDraw(p, b) {
     const asked = plan(p), made = drawing(p)(b)
-    if (given(p.mermaid)) return `Draws a Mermaid diagram of ${count(made.shapes.length, 'shape')} and ${count(made.arrows.length, 'line')} in the new frame "${short(p.frame || 'Mermaid', 60)}".`
-    const texts = asked.items.map(item => short(item.text, 40)).filter(Boolean)
-    const some = texts.slice(0, 12).map(text => `"${text}"`).join(', ') + (texts.length > 12 ? ` and ${texts.length - 12} more` : '')
-    const parts = [...(asked.items.length ? [count(asked.items.length, 'shape') + (some ? ` (${some})` : '')] : []), ...(asked.links.length ? [count(made.arrows.length, 'arrow')] : [])]
-    return `Draws ${parts.join(' and ')}${made.frame ? ` in the ${made.newFrame ? 'new ' : ''}frame "${short(p.frame, 60)}"` : ' in free room'}.`
-        + linksOf(asked.items.map(item => item.link)) + (made.overlaps.length ? `\n${made.overlaps.join('\n')}` : '')
+    // its source is not told: the card has it under Details
+    if (given(p.mermaid)) return {tells: fits(p.frame, 60) ? ['frame'] : [], words: `Draws a Mermaid diagram of ${count(made.shapes.length, 'shape')} and ${count(made.arrows.length, 'line')} in the new frame "${short(p.frame || 'Mermaid', 60)}".`}
+    // an arrow goes from and to a shape of the call by its text, or one on the board by what is in it
+    const end = id => { const item = asked.items.find(one => given(one.id) && String(one.id) === String(id)); if (item) return given(item.text) ? `"${short(item.text, 40)}"` : short(id, 40); const e = b.find(id, 'link'); return named(e.id, b.textOf(e)) }
+    const arrow = link => `${end(link.from)} to ${end(link.to)}` + (given(link.text) || given(link.color) || String(link.dashed) === 'true' ? ` (${[...(given(link.text) ? [`"${short(link.text, 60)}"`] : []), ...(given(link.color) ? [String(link.color)] : []), ...(String(link.dashed) === 'true' ? ['dashed'] : [])].join(', ')})` : '')
+    const lines = [...(asked.items.length ? [`Draws ${count(asked.items.length, 'shape')}: ${some(asked.items.map(wordsOfItem))}.`] : []), ...(asked.links.length ? [`Draws ${count(made.arrows.length, 'arrow')}: ${some(asked.links.map(arrow))}.`] : [])]
+    lines.push((made.frame ? `In the ${made.newFrame ? 'new ' : ''}frame "${short(p.frame, 60)}"` : 'In free room') + (given(p.direction) ? `, laid out to go ${short(p.direction, 10)}.` : '.'))
+    const tells = [...(asked.items.length <= MAX_SAID && asked.items.every(item => fits(item.text, 60) && fits(item.link, 120)) ? ['items'] : []), ...(asked.links.length <= MAX_SAID && asked.links.every(link => fits(link.text, 60)) ? ['links'] : []), ...(fits(p.frame, 60) ? ['frame'] : []), 'direction']
+    return {words: [...lines, ...made.overlaps].join('\n'), tells}
 }
 function wordsOfChange(p, b) {
     const changes = Array.from(p.changes || [])
     const lines = changes.map((c, i) => {
         const e = b.find(c.id, `change ${i + 1}`), name = `${e.type} ${named(e.id, b.textOf(e))}`
         if (String(c.delete) === 'true') return `Deletes the ${name}${e.type === 'frame' ? ' with what is in it' : ''}`
-        const does = [...(['x', 'y', 'dx', 'dy'].some(k => given(c[k])) ? ['moves it'] : []), ...(given(c.text) ? [`its text to "${short(c.text, 80)}"`] : c.text === '' ? ['takes its text out'] : []),
-            ...(given(c.width) || given(c.height) ? ['its size'] : []), ...(given(c.color) ? [`its color to ${c.color}`] : []),
+        const does = [...(given(c.x) || given(c.y) ? ['moves it to ' + place({x: c.x, y: c.y})[0].slice(3)] : []), ...(given(c.dx) || given(c.dy) ? [`moves it by ${c.dx ?? 0}, ${c.dy ?? 0}`] : []), ...(given(c.text) ? [`its text to "${short(c.text, 80)}"`] : c.text === '' ? ['takes its text out'] : []),
+            ...(given(c.width) || given(c.height) ? ['its size to ' + place({width: c.width, height: c.height})[0]] : []), ...(given(c.color) ? [`its color to ${c.color}`] : []),
             ...(given(c.link) ? [`its link to ${short(c.link, 120)}`] : c.link === '' ? ['takes its link out'] : []), ...(given(c.frame) ? [`puts it in the frame ${short(c.frame, 60)}`] : c.frame === '' ? ['takes it out of its frame'] : [])]
         return `Changes the ${name}: ${does.join(', ')}`
     })
     const made = b.change(changes)
     if (made.alsoDeleted.length) lines.push(`Deletes ${count(made.alsoDeleted.length, 'more part')} that hung on those`)
-    return [...lines.slice(0, 40), ...(lines.length > 40 ? [`and ${lines.length - 40} more`] : []), ...made.overlaps].join('\n')
+    const whole = lines.length <= 40 && changes.every(c => fits(c.text, 80) && fits(c.link, 120) && fits(c.frame, 60))
+    return {words: [...lines.slice(0, 40), ...(lines.length > 40 ? [`and ${lines.length - 40} more`] : []), ...made.overlaps].join('\n'), tells: whole ? ['changes'] : []}
 }
 
 // A board kept as a file (Dev AIDE's): its text after a call's shapes or changes, made by the same rules, and what that does in
@@ -114,7 +123,7 @@ function wordsOfChange(p, b) {
 function redraw(text, p, schemes) {
     const scene = text ? JSON.parse(text) : {type: 'excalidraw', elements: []}
     const changing = p.changes && p.changes.length
-    const words = changing ? wordsOfChange(p, board(scene, schemes)) : wordsOfDraw(p, board(scene, schemes))
+    const {words} = changing ? wordsOfChange(p, board(scene, schemes)) : wordsOfDraw(p, board(scene, schemes))
     const made = changing ? board(scene, schemes).change(Array.from(p.changes)) : drawing(p)(board(scene, schemes))
     return {text: fileText(scene, made.elements), words, overlaps: made.overlaps}
 }

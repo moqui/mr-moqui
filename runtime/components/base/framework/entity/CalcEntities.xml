@@ -15,21 +15,23 @@
         <field name="savedSeq" type="number-integer"/>
         <field name="savedVersion" type="number-integer"/>
         <field name="lastEditDate" type="date-time"/>
-        <field name="lastEditUserId" type="id"/>
+        <field name="lastEditUserId" type="text-short"/>
     </entity>
     <entity entity-name="CalcDocumentEdit" package="moqui.calc" use="transactional" cache="never">
         <description>One edit of a CalcGrid document since it was saved, in the order of the document's log. kind is edit
             (ops: the edits as the view sent them, which each room applies over its own data), undo (targetSeq: the edit
             or redo it takes back, which each room undoes with what it took of that edit), redo (ops again, targetSeq: the
-            undo it takes back) or revert (the saved version again: each room is opened anew). Only what was typed is
-            here, never a value computed from the data. undoneSeq is the undo or redo that took this one back.</description>
+            undo it takes back), takeBack (ops: the steps that set back an agent's edit, targetSeq, on its own) or revert (the
+            saved version again: each room is opened anew). Only what was typed is here, never a value computed from the data.
+            undoneSeq is the undo, redo or taking back that took this one back. userId is who edited, assist:(userId) for what
+            an agent edits for its user.</description>
         <field name="definitionId" type="id-long" is-pk="true"/>
         <field name="editSeq" type="number-integer" is-pk="true"/>
         <field name="kind" type="text-short"/>
         <field name="opsJson" type="text-very-long"/>
         <field name="targetSeq" type="number-integer"/>
         <field name="undoneSeq" type="number-integer"/>
-        <field name="userId" type="id"/>
+        <field name="userId" type="text-short"/>
         <field name="editDate" type="date-time"/>
     </entity>
 </entities>

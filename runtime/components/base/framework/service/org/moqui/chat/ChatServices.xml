@@ -5317,7 +5317,9 @@ along with this software (see the LICENSE.md file). If not, see
             content.assist {kind (approval, question, reply, or waiting: a worker of the agent waits for the requester, who
             decides in Assist), runId, conversationId, itemId (the approval or question, what the worker waits with, or the
             message of a reply given while the run goes on),
-            requesterUserId, requesterName, title, summary, rows (an approval's changes: field, label, current, proposed)
+            requesterUserId, requesterName, title, summary, rows (an approval's changes: field, label, current, proposed; of a
+            landing and of a screen's tool what it is in numbers), inAssist (the card is short of what is approved, as those
+            two are: the requester approves it in Assist),
             or options (a question's), state (pending, then the decision: approved, rejected, executed, expired, answered;
             done for a reply), pictures (a reply's: what the agent was given to see: {name, chatAttachmentId} of a room's
             picture, {name, screen: true} of the screen that person shared in the room's call)}, the pattern of

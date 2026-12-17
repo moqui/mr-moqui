@@ -166,7 +166,12 @@ function readersOf(chatRoomId) {
     if (agents.length) lines.push(`${agents.length === 1 ? 'An agent in the room reads' : 'Agents in the room read'} it too and may answer: ${some(agents.map((person) => quoted(person.name, 40)), 6)}.`)
     return {room, lines}
 }
+// The card's words, and which of the values given they tell whole: the room and a message by what they are.
 function previewSend(p) {
+    const tells = ['room', 'message', 'thread', 'reaction', 'pin', ...(lined(p.text, CARD) === String(p.text ?? '').replace(/\r\n?/g, '\n').trim() ? ['text'] : [])]
+    return {words: wordsOfSend(p), tells}
+}
+function wordsOfSend(p) {
     const {what, room, target, root} = plan(p), {room: full, lines: readers} = readersOf(room.chatRoomId), where = `the ${room.roomType === 'direct' ? 'direct chat' : 'room'} ${quoted(nameOf(room), 80)}`
     if (what === 'pin') return [`${p.pin ? 'Pins' : 'Takes the pin off'} a message in ${where}, for everyone in it.`, ...readers, `It is ${ofMessage(target)}`].join('\n')
     if (what === 'reaction') return [`Reacts with ${quoted(p.reaction, 32)} to a message in ${where}.`, ...readers, ...(target.assist?.runId && /^(👍|👎)/u.test(String(p.reaction).trim()) ? ['On an agent\'s answer it is the user\'s score of that answer too.'] : []), `It is ${ofMessage(target)}`].join('\n')

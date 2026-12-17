@@ -230,7 +230,8 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
   sheet) is made at once in what they see, and no rollback takes it back. So read, work out and check everything, then
   make the one change, and do nothing after it that can fail. A call that fails after such a change is told that the
   document was changed, and one whose failure came after the commit (a commit hook) that its change was saved. Give a
-  sheet its edits in one `edit#CalcDocument` with `allOrNone`, which keeps none of them when one is refused.
+  sheet its edits in one `edit#CalcDocument` with `allOrNone`, which keeps none of them when one is refused, and try them
+  for the preview with `tryOnly`.
 - **The answer** is what a script of the actions returns (the last line of actions written in XML is then
   `<script>return out</script>`), or the results of the service. Return plain data: the agent reads it as JSON.
 - **The parameters** are a service's `in-parameters`: the same types, defaults, checks and nesting. A List's nested
@@ -270,7 +271,15 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
   the same names as the actions and runs in the read fence. Write one for what the sim cannot show, such as a change of an
   open document. It must say the same each time for the same data, with no time and no random id in it: for a tool with no
   `document` it runs again once the user has approved, and another text is a conflict. With a preview the card also shows
-  the values that the always-actions set, and the run is held to them, so do not set a parameter to the time there.
+  the values that the always-actions set, and the run is held to them, so do not set a parameter to the time there. The
+  card keeps what the call gives under Details, closed, when there is a preview: say in it everything that the call would
+  change, what is lost first, and name records by their titles. Where there is no room for all, say how many are left out and
+  their keys. For a value that the text does not have whole the card says "more than is said above", which is for what the
+  user would miss and not for every call. So a preview whose words tell a value in their own way (a record by its title, a
+  time by its day) returns `{words, tells}`: the text, and the names of the parameters that it tells in full in this call.
+  Leave out the name of one that was cut, or that the call gives and the text says nothing of. Test an ordinary call with
+  [`agentTool`](JS-Testkit.md#agenttool) and `{ untold: true }`: it has none. A preview that returns nothing or an empty
+  text is none.
 - **`take-back`** undoes a call when its user takes it back from the call's line, once. The actions return what undoes the
   call as `inverse` (a plain value: the ids added, the values before), which is taken out of the answer, so the agent does
   not see it, and is kept with the call, up to 256 KB. The script has the call's parameters and that value as `inverse`. It
@@ -280,9 +289,9 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
   `take-back`, so the user's undo never takes back Assist's work, nor the reverse. Rust code that changes such a document
   names its editor by `moqui_core::screen::agent_tools::editor_key(user_id)`.
 - **`readers`** names the service that tells who sees the document, for the card. It implements
-  `org.moqui.agent.AgentServices.get#DocumentReaders`: from `documentId` the `title` the card calls it by, `readers` (a
-  line, such as "Ana, Ben and the members of Design"), and `outsideList`, the people outside who see it (`id`, the same at
-  each look, and `name`), such as by a public link. It runs as the user in the read fence, with no right to it asked: it
+  `org.moqui.agent.AgentServices.get#DocumentReaders`: from `documentId` the `title` the card calls it by (with none the
+  card shows its id), `readers` (a line, such as "Ana, Ben and the members of Design"), and `outsideList`, the people
+  outside who see it (`id`, the same at each look, and `name`), such as by a public link. It runs as the user in the read fence, with no right to it asked: it
   refuses itself a document the user may not see. When someone new is outside, the
   user is asked again; when the service fails, each change asks. `moqui check` refuses a `document` tool without it, and
   one whose `authz-action` is `delete`: what deletes asks each time. The guests of live calls are looked at without it.
@@ -290,6 +299,10 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
   text. Before the tool runs, and before its user is asked, their open page turns it into shapes, and the tool has the
   parameter as a Map: `source`, and `shapes`, the List of Excalidraw's converter. When the page cannot, nothing runs and the agent is told why. With no page that follows it stays the text,
   and the tool says what else it takes. The shapes come from a browser: take from them only what you check.
+- **What only the page knows**, such as which rows hold changes not saved: the component says it in the `state` of its
+  `m-screen-context`, and the script reads it with `org.moqui.agent.AgentServices.get#PageState` (`shown`, by name, with
+  authorization disabled). It is told with each message and, while the agent works, whenever it changes. It is empty where no
+  page of the user's follows the conversation.
 - **No request reaches a tool**: it has no URL, and a transition does not call it. Put what a button and a tool both do
   in a service or a script module. Screens outside a component, a proposed screen, a preview, and a screen that has
   `ai-opt-out` or is under one offer no tools.
