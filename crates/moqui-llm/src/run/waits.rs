@@ -26,6 +26,11 @@
 //! event when the pause commits, the tab's answer ends it ([`answered`]), on whichever node takes it, and the watcher only
 //! ends it when none came in [`PAGE_WAIT`].
 //!
+//! A manager that waits for its workers ([`PauseKind::Worker`], [`super::tasks`]) waits on rows of the database, so any
+//! node ends it, on every surface and however long it takes: at once when a worker's end is committed ([`tasks_moved`]),
+//! and the watcher sees to one that was missed. It may wait in no call at all: a manager that answered while its tasks
+//! are open.
+//!
 //! `pauseRef` is the tool's own key of the wait, `@`, and when it began (epoch milliseconds).
 
 use std::collections::HashMap;
@@ -41,7 +46,7 @@ use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
 use super::context::TurnContext;
-use super::{engine, facade_of, narrow, now_millis, quietly, step, EventSink, RunRow, RunState, RUN};
+use super::{engine, facade_of, narrow, now_millis, quietly, step, tasks, EventSink, RunRow, RunState, RUN};
 use crate::text_of;
 use crate::tools::live::LiveLine;
 use crate::tools::{self, AgentTool, Pause, PauseKind, Waited};
@@ -54,6 +59,8 @@ const LOOK: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 1000 })
 const REST: u32 = 10;
 /// The longest rest after a slow look or a failed one.
 const REST_MAX: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
+/// How often a manager that waits for its workers is looked at: their ends wake it.
+const TASKS_LOOK: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5000 });
 /// In a cluster, how long past the longest wait a node that does not have what the run waits on ends it.
 const ELSEWHERE: Duration = Duration::from_secs(120);
 /// What a run waits on is gone once it was not found this many times in a row.
@@ -128,6 +135,43 @@ pub fn ask_page(key: &str, event_type: &str, mut payload: Json) -> Pause {
         expires: None,
         event: Some((event_type.to_string(), payload)),
     }
+}
+
+/// The pause of a run until what `until` names has come of its tasks.
+pub(crate) fn for_tasks(until: &tasks::Until, event: Option<(String, Json)>) -> Pause {
+    Pause {
+        kind: PauseKind::Worker,
+        reference: format!("{}@{}", until.key(), now_millis()),
+        expires: None,
+        event,
+    }
+}
+
+/// Something came of a task of `run_id`: the run goes on when that is what it waits for. A failure is logged, and the
+/// watcher looks again.
+pub(crate) fn tasks_moved(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run_id: &str) {
+    let went = quietly(|| -> Result<(), Error> {
+        let Some(run) = super::load_run(facade, run_id)?.filter(waits_for_tasks) else {
+            return Ok(());
+        };
+        let reference = run.pause_ref.clone().unwrap_or_default();
+        if tasks::wait_over(facade, run_id, parts(&reference).0)?
+            && end(facade, run_id, &reference, Why::Over, &Json::Null)? != End::Not
+        {
+            super::resume_paused(factory, facade, run_id)?;
+        }
+        Ok(())
+    });
+    match went {
+        Ok(()) => {}
+        // another end woke it at the same moment
+        Err(error) if super::is_lease_lost(&error) => tracing::debug!("run {run_id} went on already: {error}"),
+        Err(error) => tracing::error!("run {run_id} was not woken by its worker, so the watcher will: {error}"),
+    }
+}
+
+fn waits_for_tasks(run: &RunRow) -> bool {
+    run.state.is_paused() && run.pause_kind == Some(PauseKind::Worker)
 }
 
 /// The user's page answered what `reference` asked for `run_id`: the run goes on with `found`. False when it waits for it
@@ -252,10 +296,16 @@ fn waits_on(run: &RunRow, reference: &str) -> bool {
 }
 
 /// A run that just paused, in the transaction that paused it: a message its user sent while the tool waited in place, or
-/// while its approval was open, ends the wait as one sent now does. The watcher resumes it.
+/// while its approval was open, ends the wait as one sent now does, and so does a worker that ended before its manager
+/// waited for it. The watcher resumes it.
 pub(super) fn paused(facade: &EntityFacade, run: &RunRow) -> Result<(), Error> {
     if step::open_inputs(facade, &run.run_id)?.iter().any(ends_wait) {
-        end_for_message(facade, run)?;
+        return end_for_message(facade, run);
+    }
+    if let Some(reference) = run.pause_ref.as_ref().filter(|_| waits_for_tasks(run)) {
+        if tasks::wait_over(facade, &run.run_id, parts(reference).0)? {
+            end(facade, &run.run_id, reference, Why::Over, &Json::Null)?;
+        }
     }
     Ok(())
 }
@@ -455,6 +505,13 @@ fn look(
         return match PAGE_WAIT.checked_sub(waited) {
             Some(left) if !left.is_zero() => Ok(Some(left.min(LOOK))),
             _ => go_on(Why::Time, &Json::Null),
+        };
+    }
+    if run.pause_kind == Some(PauseKind::Worker) {
+        return if quietly(|| tasks::wait_over(&facade, run_id, parts(&reference).0))? {
+            go_on(Why::Over, &Json::Null)
+        } else {
+            Ok(Some(TASKS_LOOK))
         };
     }
     if waiting.call.is_none() {

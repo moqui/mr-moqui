@@ -48,6 +48,7 @@ pub(crate) mod read;
 pub(crate) use read::surface_agents;
 mod settings;
 pub mod state;
+mod workers;
 pub(crate) mod write;
 
 #[cfg(test)]

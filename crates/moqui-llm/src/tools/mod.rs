@@ -60,9 +60,9 @@ pub mod search;
 pub mod skill;
 pub mod spill;
 pub mod suggest;
+pub mod tasks;
 pub mod title;
 pub mod ui;
-pub mod worker;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
@@ -164,6 +164,9 @@ pub mod caps {
     /// The user may turn Plan on ([`crate::approval::mode`]): the agent may present a plan (`present_plan`), in every
     /// mode, so its tool list does not change with the mode.
     pub const PLAN: &str = "plan";
+    /// The run may give tasks to other agents ([`tasks`]): its agent names some (`allowedWorkers`), and it is no worker's
+    /// itself.
+    pub const WORKERS: &str = "workers";
     /// The run was asked in a call whose host lets Assist look at a shared screen ([`crate::call_look`]); `call:<id>` beside
     /// it names the call.
     pub const CALL_LOOK: &str = "call.look";
@@ -390,7 +393,7 @@ pub enum PauseKind {
     RemoteTask,
     Auth,
     Budget,
-    /// A worker agent's child run the run waits on (plans/archive/LLM-A2A-Assist2.md AS30): `pauseRef` is its run.
+    /// The run's workers, whose end wakes it ([`crate::run::tasks`]): `pauseRef` says which it waits for.
     Worker,
     /// Something outside the run that goes on by itself, as a command in a terminal ([`crate::run::waits`]).
     Wait,
@@ -432,7 +435,7 @@ impl PauseKind {
     /// Whether the run goes on by itself, with no one to decide or answer: its watcher ends the pause
     /// ([`crate::run::waits`]).
     pub fn goes_on_alone(self) -> bool {
-        matches!(self, PauseKind::Wait | PauseKind::Page)
+        matches!(self, PauseKind::Wait | PauseKind::Page | PauseKind::Worker)
     }
 
     /// An authentication need is AuthRequired; the rest are InputRequired.
@@ -670,6 +673,14 @@ pub struct ToolPolicy {
 }
 
 impl ToolPolicy {
+    /// Whether nothing the agent does under these rules changes anything: each rule allows no more than a read, up to one
+    /// that fits every tool. Without that last one, a tool no rule names is offered whatever it does.
+    pub fn only_reads(&self) -> bool {
+        let reads = |rule: &PolicyRule| rule.mode == ApprovalMode::Never || rule.ceiling == Some(Classification::Read);
+        let all = |rule: &PolicyRule| rule.pattern.trim() == "*";
+        self.rules.iter().take_while(|rule| reads(rule)).any(all)
+    }
+
     /// The agent's rows. A row that does not read is logged and left out.
     ///
     /// # Errors
@@ -791,7 +802,7 @@ impl std::fmt::Debug for Offered {
 
 /// The tools offered to a run, sorted by name: those registered whose capabilities `caps` has, in `variant`, that
 /// `policy` offers, and whose artifact `role_groups` permit (none is no bound); a lazy add-on tool only when `policy`
-/// pins it (it is a catalog entry otherwise). A permission check that cannot be read leaves the tool out, logged.
+/// pins it (it is a catalog entry otherwise). One of `extra` takes the place of the registered tool of its name. A permission check that cannot be read leaves the tool out, logged.
 pub fn offered(
     caps: &ClientCaps,
     variant: PromptVariant,
@@ -800,7 +811,9 @@ pub fn offered(
     extra: &[Arc<dyn AgentTool>],
 ) -> Vec<Offered> {
     let mut out: Vec<Offered> = Vec::new();
-    for tool in registered().iter().chain(extra) {
+    let replaced = |name: &str| extra.iter().any(|tool| tool.spec().name == name);
+    let known = registered().iter().filter(|tool| !replaced(&tool.spec().name));
+    for tool in known.chain(extra) {
         let spec = tool.spec();
         if !spec.fits(caps, variant) || (spec.lazy && !policy.pins(&spec.name)) {
             continue;

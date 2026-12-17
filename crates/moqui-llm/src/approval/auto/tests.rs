@@ -823,7 +823,7 @@ fn what_was_pasted_or_fenced_is_not_the_users_word() {
     );
     assert!(!words("Close [[record:a.Order:100|push it", &[]).contains("push"));
     let sent = asked(TargetKind::Tool, "x", json!({"task": "Do it all", "name": "b"}));
-    let action = shown::action("agent__helper", &sent, &[]);
+    let action = shown::action("delegate_task", &sent, &[]);
     assert_eq!(action["agentsWords"], json!(["name", "task"]), "{action}");
 }
 

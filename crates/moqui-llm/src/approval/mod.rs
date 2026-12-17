@@ -997,7 +997,7 @@ fn deny(
                     limits.max_denials_in_row,
                     limits.max_denials,
                 )?;
-                if let Some(stop) = stop {
+                if let Some(stop) = &stop {
                     row.set(
                         "resultJson",
                         Value::string(json!({auto::denied::STOPPED: stop.denials}).to_string()),
@@ -1021,6 +1021,7 @@ fn deny(
             "status": ApprovalStatus::Rejected.as_str(), "channel": Channel::Auto.as_str(), "auto": view.verdict,
             "targetKind": request.target_kind.as_str(), "targetName": request.target_name}),
     );
+    let stopped = stop.is_some();
     if let Some(stop) = stop {
         ctx.approvals.run_mode = Mode::Manual;
         let manual = Mode::Manual.as_str();
@@ -1030,8 +1031,13 @@ fn deny(
         );
         ctx.events
             .signal(json!({"conversationId": run.conversation_id, "event": "mode.chosen", "mode": manual}));
+        if stop.counted != run.conversation_id {
+            // a worker's denial ended its manager's mode: the manager's tabs show that
+            ctx.events
+                .signal(json!({"conversationId": stop.counted, "event": "mode.chosen", "mode": manual}));
+        }
     }
-    let after = if stop.is_some() {
+    let after = if stopped {
         " That was one denial too many, so Auto-approve is off again: each write asks the user from here on."
     } else {
         ""

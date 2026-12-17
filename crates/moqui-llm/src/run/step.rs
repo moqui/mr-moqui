@@ -447,6 +447,7 @@ pub(crate) fn open_inputs(facade: &EntityFacade, run_id: &str) -> Result<Vec<Ope
                 Some("AgikDecision") => "decision",
                 Some("AgikRemote") => "remote",
                 Some("AgikWait") => "wait",
+                Some("AgikTask") => "task",
                 _ => "message",
             }
             .to_string(),
@@ -674,20 +675,36 @@ pub(super) fn waiting_call(facade: &EntityFacade, run_id: &str) -> Result<Option
 }
 
 /// Close the call a run that ended was waiting in: it ran, and what it waited on goes on without the run.
-pub(super) fn close_waiting_call(facade: &EntityFacade, run: &RunRow, sink: &mut EventSink) -> Result<(), Error> {
+pub(super) fn close_waiting_call(
+    facade: &EntityFacade,
+    run: &RunRow,
+    kind: tools::PauseKind,
+    sink: &mut EventSink,
+) -> Result<(), Error> {
     let Some(call) = last_calls(facade, &run.run_id)?
         .into_iter()
         .find(|call| call.status == "AgtcAwaiting")
     else {
         return Ok(());
     };
+    let (text, brief) = if kind == tools::PauseKind::Worker {
+        (
+            "The run ended while it waited for its tasks, so their workers were stopped.",
+            "stopped",
+        )
+    } else {
+        (
+            "The run ended while it waited. What it waited on may still be running: a command goes on in its terminal \
+             until it ends or the user stops it there. Look before you start it again.",
+            "left running",
+        )
+    };
     store_result_with(
         facade,
         run,
         &call,
-        "The run ended while it waited. What it waited on may still be running: a command goes on in its terminal until \
-         it ends or the user stops it there. Look before you start it again.",
-        Some("left running"),
+        text,
+        Some(brief),
         &[],
         true,
         "AgtcFailed",
@@ -1090,13 +1107,27 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         Some(snapshot) => snapshot,
         None => withheld.as_ref().map(|held| held.tools.clone()).unwrap_or_default(),
     };
+    let own = if run.caps.has(caps::WORKERS) {
+        tools::tasks::of_agent(&facade, &agent)
+    } else {
+        Vec::new()
+    };
     let offered = tools::without(
-        tools::offered(&run.caps, variant, &policy, &agent.role_groups(), &[]),
+        tools::offered(&run.caps, variant, &policy, &agent.role_groups(), &own),
         &tools_off,
     );
     let per_tool = quietly(|| tool_counts(&facade, run_id))?;
     let mode = quietly(|| crate::approval::mode::of_run(&facade, &run))?;
+    let mut bounded = run.parent_run_id.is_some();
+    let (mut aside_tokens, mut aside_cost) = Default::default();
+    if run.caps.has(caps::WORKERS) {
+        (aside_tokens, aside_cost) = quietly(|| super::tasks::aside(&facade, run_id))?;
+        bounded |= quietly(|| super::tasks::any_open(&facade, run_id))?;
+    }
     let budget = Budget {
+        bounded,
+        aside_tokens,
+        aside_cost,
         caps: run.limits.clone(),
         steps: run.step_count,
         tool_calls: run.tool_call_count,
@@ -1178,7 +1209,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     next
 }
 
-/// The record references the conversation's tool results and user messages hold (plan 7.7).
+/// The record references the conversation's tool results, user messages and workers' answers hold (plan 7.7).
 pub(crate) fn seen_references(facade: &EntityFacade, conversation_id: &str) -> Result<tools::format::Seen, Error> {
     // the active window only, as the model reads it (HL-013): its summary stands for the compacted turns
     let conversation = facade
@@ -1196,7 +1227,12 @@ pub(crate) fn seen_references(facade: &EntityFacade, conversation_id: &str) -> R
         .condition(window::active_messages(conversation_id, through))
         .condition(Condition::is_in(
             "role",
-            vec![Value::string("tool"), Value::string("user")],
+            vec![
+                Value::string("tool"),
+                Value::string("user"),
+                // what a worker left
+                Value::string(super::mode_note::ROLE),
+            ],
         ))
         .disable_authz()
         .list()?;
@@ -1357,6 +1393,15 @@ impl Turn {
                         consume_input(&facade, &input.input_id)?;
                         return Ok(false);
                     }
+                    if input.kind == "task" {
+                        consume_input(&facade, &input.input_id)?;
+                        let news = input.data.clone().unwrap_or(Json::Null);
+                        let Some(told) = super::tasks::tell(&self.factory, &facade, &self.run, &news)? else {
+                            return Ok(false);
+                        };
+                        super::mode_note::store_parts(&facade, &self.run, &told.parts, &told.metadata)?;
+                        return Ok(true);
+                    }
                     let tail = input.tail();
                     let said = input
                         .data
@@ -1412,7 +1457,7 @@ impl Turn {
             }
         }
         if let Some(exhausted) = self.budget.exhausted() {
-            return self.budget_stop(exhausted);
+            return self.at_cap(exhausted);
         }
         if let Some(reason) = self.over_quota()? {
             return self.quota_stop(&reason);
@@ -1501,10 +1546,49 @@ impl Turn {
         })
     }
 
-    /// A cap is reached: an interactive run asks whether to go on, a background one fails.
+    /// The run is at a cap. One that is there by what it set aside for its tasks waits for the next to end, which gives
+    /// back what it did not use.
+    fn at_cap(&mut self, exhausted: Exhausted) -> Result<Next, Error> {
+        if self.budget.only_aside() && self.tasks_open()? {
+            return self.wait_for_tasks(&super::tasks::Until::Any);
+        }
+        self.budget_stop(exhausted)
+    }
+
+    fn tasks_open(&self) -> Result<bool, Error> {
+        quietly(|| super::tasks::any_open(&self.facade, &self.run.run_id))
+    }
+
+    /// Pause, in no call, until what `until` names has come of the run's tasks.
+    fn wait_for_tasks(&mut self, until: &super::tasks::Until) -> Result<Next, Error> {
+        match self.pause(super::waits::for_tasks(until, None))? {
+            ToolsEnd::Canceled => self.end_canceled(),
+            _ => Ok(Next::Stop),
+        }
+    }
+
+    /// What the next model call of the step may use ([`Budget::room`]), what the calls beside its own spent taken off.
+    fn room(&self) -> Option<provider::Room> {
+        let spent = *moqui_lib::sync::lock(&self.side);
+        self.budget.room().map(|room| provider::Room {
+            tokens: room
+                .tokens
+                .map(|tokens| tokens.saturating_sub(spent.usage.input + spent.usage.output)),
+            cost: room
+                .cost
+                .map(|cost| (cost - spent.cost).max(rust_decimal::Decimal::ZERO)),
+        })
+    }
+
+    /// A cap is reached: an interactive run asks whether to go on, a background one fails, and so does a worker that used
+    /// its share of its manager's budget, which its manager may give it more of.
     fn budget_stop(&mut self, exhausted: Exhausted) -> Result<Next, Error> {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
+        if self.run.parent_run_id.is_some() && matches!(exhausted, Exhausted::Tokens | Exhausted::Cost) {
+            let text = format!("the worker used its share of the {}", exhausted.as_str());
+            return fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
+        }
         if !self.run.caps.interactive() {
             let text = format!("the run reached its {} limit", exhausted.as_str());
             return fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
@@ -1793,6 +1877,7 @@ impl Turn {
         options.deadline = Some(Instant::now() + limit);
         options.length_retry = false;
         options.quota = Some("agent");
+        options.room = self.room();
         options.recorder = Some(Recorder {
             llm,
             facade: &self.facade,
@@ -1841,6 +1926,7 @@ impl Turn {
             holder: &holder,
             cancel: &self.local.cancel,
             side: &self.side,
+            room: self.room(),
             notes: super::mode_note::ModeNotes {
                 factory: &self.factory,
                 facade: &self.facade,
@@ -1927,6 +2013,7 @@ impl Turn {
         };
         // a compaction of this step rewrote the prompt the cache holds
         let cached = compactions.is_empty().then(|| self.cached_prompt(target)).flatten();
+        let room = self.room();
         let sink = &mut self.sink;
         // the program of a write_ui call as it streams, for the canvas's canvas.delta
         let mut canvases = crate::ui::StreamingPrograms::default();
@@ -1967,6 +2054,7 @@ impl Turn {
         // each attempt (a retry, the larger-output re-ask, the nudge) is admitted with what it may use
         options.quota = Some("agent");
         options.cached = cached;
+        options.room = room;
         options.compact = Some(&mut compact);
         options.recorder = Some(Recorder {
             llm: &llm,
@@ -2006,6 +2094,7 @@ impl Turn {
             options.deadline = deadline;
             options.nudge = Some(provider::EMPTY_NUDGE.to_string());
             options.quota = Some("agent");
+            options.room = room;
             options.recorder = Some(Recorder {
                 llm: &llm,
                 facade: &facade,
@@ -2178,6 +2267,18 @@ impl Turn {
         if let Some(reason) = provider::quota_refused(&reply.finish) {
             return self.quota_stop(reason);
         }
+        // what is left of its budget does not hold the call
+        if provider::room_refused(&reply.finish) {
+            return if self.run.parent_run_id.is_some() {
+                let tokens = self.budget.caps.max_cost.is_none() || target.model.prices.is_unknown();
+                self.budget_stop(if tokens { Exhausted::Tokens } else { Exhausted::Cost })
+            } else if self.tasks_open()? {
+                self.wait_for_tasks(&super::tasks::Until::Any)
+            } else {
+                // they ended meanwhile, and what they did not use is the run's again
+                Ok(Next::Continue)
+            };
+        }
         match &reply.finish {
             Finish::Stop | Finish::ToolCalls | Finish::Length => {
                 if reply.cut_tool_calls > 0 {
@@ -2217,8 +2318,12 @@ impl Turn {
                         },
                     )
                 })?;
-                // a message that came during this step is folded in by the next one, which answers it
                 if quietly(|| load_run(&facade, &run_id))?.is_some_and(|run| run.state == RunState::Working) {
+                    // what came during this step is folded in by the next one, which answers it; else its tasks are
+                    // open: the answer is shown, and the run ends once they did
+                    if quietly(|| open_inputs(&facade, &run_id))?.is_empty() {
+                        return self.wait_for_tasks(&super::tasks::Until::All);
+                    }
                     return Ok(Next::Continue);
                 }
                 super::engine(&self.factory).forget_if(&run_id, &self.local);
@@ -3405,6 +3510,8 @@ struct Compactor<'a> {
     holder: &'a Holder,
     cancel: &'a provider::CancelToken,
     side: &'a std::sync::Mutex<SideSpend>,
+    /// What a summary may use ([`Turn::room`]).
+    room: Option<provider::Room>,
     notes: super::mode_note::ModeNotes<'a>,
     screens: super::screen_note::ScreenNotes<'a>,
 }
@@ -3555,6 +3662,7 @@ impl Compactor<'_> {
         options.deadline = Some(Instant::now() + Duration::from_secs(120));
         options.length_retry = false;
         options.quota = Some("agent");
+        options.room = self.room;
         options.recorder = Some(Recorder {
             llm: &llm,
             facade: self.facade,

@@ -29,8 +29,8 @@ use crate::conf::{LlmConf, ReasoningLevel};
 use crate::provider::fake::{self, Step};
 use crate::text_of;
 
-const USER: &str = "model.tester";
-const WAIT: Duration = Duration::from_secs(15);
+pub(crate) const USER: &str = "model.tester";
+pub(crate) const WAIT: Duration = Duration::from_secs(15);
 
 /// A registry with two models on an endpoint elsewhere and, when `near`, two on a local one, and `binds`.
 fn registry(near: bool, binds: &str) -> Registry {
@@ -148,13 +148,13 @@ fn local_only_goes_down_to_a_worker() {
     }
 }
 
-struct Bed {
-    ctx: ExecutionContext,
-    factory: Arc<ExecutionContextFactory>,
-    facade: EntityFacade,
+pub(crate) struct Bed {
+    pub ctx: ExecutionContext,
+    pub factory: Arc<ExecutionContextFactory>,
+    pub facade: EntityFacade,
 }
 
-fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
+pub(crate) fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
     let mut value = facade.make_value(entity).unwrap();
     for (field, text) in fields {
         value.set(*field, Value::string(*text));
@@ -164,7 +164,7 @@ fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
 
 /// `assist` with the workers `explore` and `review`; each model is on an endpoint of its own, `<name>-a` and so on.
 /// `binds` are the conf's, with NAME for `name`.
-fn bed(name: &str, binds: &str) -> Bed {
+pub(crate) fn bed(name: &str, binds: &str) -> Bed {
     let conf = format!(
         r#"<moqui-conf><llm-facade>
             <endpoint id="NAME-a" protocol="fake"/><endpoint id="NAME-b" protocol="fake"/><endpoint id="NAME-c" protocol="fake"/>
@@ -182,7 +182,21 @@ fn bed(name: &str, binds: &str) -> Bed {
         moqui_core::service::ServicePools::idle(),
         moqui_core::context::framework_dir(),
     );
-    let facade = moqui_core::testing::open();
+    // with the row locks of a database: a worker's end and its manager's step write the same run
+    let locked = |table: &str, key: &str| (table.to_string(), key.to_string());
+    let facade = moqui_core::testing::open_with(
+        &moqui_core::testing::framework_dir(),
+        moqui_core::testing::Options {
+            row_locks: vec![
+                locked("agent_run", "agent_run_id"),
+                locked("agent_conversation", "conversation_id"),
+                locked("agent_delegated_task", "task_id"),
+            ],
+            // and room for a manager beside its workers: the agent pool has what the others leave of the connections
+            connections: 1000,
+            ..moqui_core::testing::Options::default()
+        },
+    );
     facade.assume_db_tables();
     ctx.factory().set_entity(facade.clone());
     for endpoint in ["a", "b", "c", "near"] {
@@ -219,11 +233,11 @@ fn bed(name: &str, binds: &str) -> Bed {
 }
 
 fn calls_worker(worker: &str) -> fake::Reply {
-    let arguments = json!({"name": format!("agent__{worker}"), "parameters": {"message": "Look"}}).to_string();
+    let arguments = json!({"agent": worker, "title": "Look", "task": "Look", "mode": "wait"}).to_string();
     fake::Reply::steps(vec![
         Step::Tool {
             id: format!("call-{worker}"),
-            name: "run_tool".to_string(),
+            name: "delegate_task".to_string(),
             arguments,
             pieces: 1,
         },
@@ -231,7 +245,7 @@ fn calls_worker(worker: &str) -> fake::Reply {
     ])
 }
 
-fn start(bed: &Bed) -> String {
+pub(crate) fn start(bed: &Bed) -> String {
     let request = StartRequest {
         user_id: USER.to_string(),
         text: "Do it".to_string(),
@@ -241,12 +255,12 @@ fn start(bed: &Bed) -> String {
 }
 
 /// Wait for a run's end, its waits for its workers included.
-fn ended(bed: &Bed, run_id: &str) -> RunState {
+pub(crate) fn ended(bed: &Bed, run_id: &str) -> RunState {
     until(|| load_run(&bed.facade, run_id).unwrap().unwrap().state.is_terminal());
     wait_for(&bed.factory, run_id, WAIT).unwrap()
 }
 
-fn until(done: impl Fn() -> bool) {
+pub(crate) fn until(done: impl Fn() -> bool) {
     let deadline = std::time::Instant::now() + WAIT;
     while !done() {
         assert!(std::time::Instant::now() < deadline, "it did not come to that");
@@ -255,7 +269,7 @@ fn until(done: impl Fn() -> bool) {
 }
 
 /// Change a row's field.
-fn set(bed: &Bed, entity: &str, key: (&str, &str), field: &str, value: &str) {
+pub(crate) fn set(bed: &Bed, entity: &str, key: (&str, &str), field: &str, value: &str) {
     let mut row = bed.facade.make_value(entity).unwrap();
     row.set(key.0, Value::string(key.1));
     row.set(field, Value::string(value));
@@ -263,17 +277,17 @@ fn set(bed: &Bed, entity: &str, key: (&str, &str), field: &str, value: &str) {
 }
 
 /// How many calls an endpoint had.
-fn asked(endpoint: &str) -> usize {
+pub(crate) fn asked(endpoint: &str) -> usize {
     fake::requests(endpoint).len()
 }
 
 /// An endpoint that takes no call, through every retry.
-fn down() -> Vec<fake::Reply> {
+pub(crate) fn down() -> Vec<fake::Reply> {
     vec![fake::Reply::steps(vec![Step::Cut]); 20]
 }
 
 /// A worker's answer that comes once the gate opens.
-fn behind(gate: &str) -> fake::Reply {
+pub(crate) fn behind(gate: &str) -> fake::Reply {
     fake::Reply::steps(vec![
         Step::Gate(gate.to_string()),
         Step::Text("Found".to_string()),
@@ -282,7 +296,7 @@ fn behind(gate: &str) -> fake::Reply {
 }
 
 /// The user's own turn in a run's conversation.
-fn turn_in(bed: &Bed, run: &RunRow, text: &str) -> String {
+pub(crate) fn turn_in(bed: &Bed, run: &RunRow, text: &str) -> String {
     let turn = StartRequest {
         user_id: USER.to_string(),
         agent_id: run.agent_id.clone(),
@@ -300,7 +314,7 @@ fn run(bed: &Bed) -> String {
     run_id
 }
 
-fn rows(bed: &Bed, entity: &str, field: &str, id: &str) -> Vec<EntityValue> {
+pub(crate) fn rows(bed: &Bed, entity: &str, field: &str, id: &str) -> Vec<EntityValue> {
     bed.facade
         .find(entity)
         .unwrap()
@@ -313,7 +327,7 @@ fn rows(bed: &Bed, entity: &str, field: &str, id: &str) -> Vec<EntityValue> {
 }
 
 /// Each step of a run: its model and what that answered in place of.
-fn steps(bed: &Bed, run_id: &str) -> Vec<(String, Option<String>)> {
+pub(crate) fn steps(bed: &Bed, run_id: &str) -> Vec<(String, Option<String>)> {
     let mut steps = rows(bed, "moqui.agent.AgentRunStep", "agentRunId", run_id);
     steps.sort_by_key(|step| crate::int_of(step, "stepSeq"));
     steps
@@ -322,7 +336,7 @@ fn steps(bed: &Bed, run_id: &str) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-fn worker_run(bed: &Bed, manager: &str, worker: &str) -> String {
+pub(crate) fn worker_run(bed: &Bed, manager: &str, worker: &str) -> String {
     rows(bed, RUN, "parentRunId", manager)
         .iter()
         .find(|run| text_of(run, "agentId").as_deref() == Some(worker))
@@ -524,6 +538,7 @@ fn a_run_says_when_its_fallback_changes_and_when_its_own_model_answers_again() {
     replies.extend(down());
     fake::script("turns-b", replies);
     fake::script("turns-near", vec![calls_worker("explore")]);
+    fake::script("turns-a", vec![fake::Reply::text("Done")]);
     fake::script("turns-c", vec![fake::Reply::text("Found"), behind("turns-gate")]);
     let run_id = start(&bed);
     until(|| asked("turns-c") == 2);

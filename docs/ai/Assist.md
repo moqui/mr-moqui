@@ -449,7 +449,7 @@ out. An act over 60,000 characters is not judged: it asks.
 - **Allow once** ([`POST allowOnce`](#post-allowonce)) is the user's approval of exactly the denied call, by its hash, good for
   one use within `approval-ttl-minutes`: a row of its own whose `allowsApprovalId` is the denied one. The agent is told to make
   the call again.
-- **It ends by itself** after 3 denials in a row or 10 in all, of those a model judged: the conversation is back in Manual at once, the event
+- **It ends by itself** after 3 denials in a row or 10 in all, of those a model judged, its [workers'](#workers) counted with it: the conversation is back in Manual at once, the event
   `auto.stopped` and the agent are told, and the counts begin again if the user turns it on again.
 - **A change of mode holds at once.** The mode is read again before an act is judged and after: an approval that comes when the
   user has chosen another mode asks instead. A card that waits stays the user's to decide, in any mode.
@@ -2640,20 +2640,54 @@ receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HT
 
 ### Workers
 
-A manager agent may hand a task to the agents its `allowedWorkers` names (System › LLM › Agents, Workers; plans/LLM-A2A-
-Assist2.md AS30): each is a lazy tool `agent__<id>` (`crates/moqui-llm/src/tools/worker.rs`) the model finds with
-`find_tools` and calls through `run_tool` with a `message`, everything the worker needs, since it sees nothing else.
+A manager agent may give tasks to the agents its `allowedWorkers` names (System › LLM › Agents, Workers), several at
+once, and goes on while they work. Such an agent's runs have five tools (`crates/moqui-llm/src/tools/tasks.rs`), on every
+surface but MCP; a worker's run has none of them.
 
-- **The run.** The call starts the worker's run (`run::workers`): the requesting user's, on the manager's surface, in a
-  conversation of its own whose `parentRunId` names the manager run (the history leaves it out), narrowed as the manager
-  is and bounded by the worker's role group as any of its runs is. The manager pauses (`InputRequired`, pause kind
-  `AgpsWorker`, `pauseRef` the worker's run) and takes no message meanwhile; when the worker's run ends, its last answer,
-  wrapped as `<untrusted from="agent:<id>">`, is the tool's result (an end without an answer is an error the model
-  reads), and the manager goes on.
-- **The budget.** The worker's caps are what the manager has left of its tokens, cost and seconds, within the worker's
-  own agent's; when it ends, its tokens and cost are added to the manager run's totals, which the manager's next step
-  reads its budget from. Two workers at once may each go one step past what was left. The tokens cap counts every model's
-  alike, so a local worker that costs nothing still spends it.
+| Tool | Does |
+| --- | --- |
+| `delegate_task` | Starts a worker: `agent`, `title`, `task` (all it needs; it sees nothing else), `mode` `async` (the default) or `wait`. Answers with the task's id at once; with `wait` the call goes on when the task ended |
+| `task_status` | The state of the conversation's tasks, what each worker does now, its steps, tokens and cost |
+| `task_wait` | Pauses the manager until all its tasks ended (`until` `any`: the next one; `task`: that one) |
+| `task_send` | One more message to a worker: read at its next step while it works, and a new turn of the same task, in the same conversation, once it ended |
+| `task_cancel` | Stops a worker |
+
+- **The record** is `AgentDelegatedTask` (`run/tasks.rs`), one row for each task, changed only under the lock of the
+  manager's run. The first end stays (`terminalCause`: `answered`, `failed`, `stopped` by its user, `canceled` by its
+  manager, `manager-ended`). It is written in the transaction that ends the worker's run, with the spend and the news for
+  the manager, so a server that stops loses none of it.
+- **The worker's run** (`run/workers.rs`) is the requesting user's, on the manager's surface, in a conversation of its own
+  whose `parentRunId` names the manager's run (the history leaves it out), narrowed as the manager is and bounded by the
+  worker's role group and policy as any of its runs is. Its mode is never wider than its manager's.
+- **What a worker leaves comes to the manager by itself.** A working manager reads it at its next step, one that waits is
+  woken. The model reads it in a form of its own, `<worker-task id agent title state>`, with the answer wrapped as
+  `<untrusted from="agent:<id>">`: a stored message of role `system`, as the notes of the mode are, which the drawer and an
+  export leave out and which counts as none of the user's words. The pictures of the worker's tools that its answer names
+  (`F12`, or their name) go with it, as images of the manager's own conversation.
+- **A manager that answers while tasks are open does not end.** The answer is shown, and the run waits for all of them and
+  then goes on, so no task outlives its run. Waiting holds no thread and no lease (pause kind `AgpsWorker`,
+  [Long waits](#long-waits)) and has no longest time. The user's message wakes it at once; the tasks go on.
+- **The end of the manager** (a cancel, a failure) ends its tasks and stops their workers. The recovery sweep stops those
+  left by a server that stopped in between, and takes over a worker's run as any run. A `delegate_task` or `task_send`
+  that a crash cut off is made again and finds what it started by its call's id.
+- **The budget.** A worker gets an equal share of the tokens and cost its manager has left, one part for each worker it may
+  still start and one for itself. The share is set aside while the worker works, and when it ended, what it spent is added
+  to the manager's totals and the rest is the manager's again. A model call of a worker, and of a manager with open tasks, is held to
+  what is left: its output is cut to that, and with no room for its prompt it is not made. So all together stay within the
+  manager's caps, as well as a prompt's tokens can be estimated. A worker that used its share fails, saying so, and its
+  manager may send it more (`task_send`, with a new share) or do the rest; nobody is asked. A manager with no room beside
+  the shares waits for the next task to end. The seconds a worker may work are those its manager has left. The token cap counts every model's alike, so a local worker that costs
+  nothing still spends it.
+- **The most at once** is `llm-facade/limits@run-workers` (3) for a run; one more is refused until one ended. Workers do not
+  count in `user-open-runs`, so a manager beside its workers does not keep its user from another chat. `max-concurrent-runs`
+  is the node's, theirs too: a worker past it waits in line. Where the agent pool has fewer
+  (the log says at the start how many the connection pool leaves room for), fewer work at the same time.
+- **Plan** gives tasks only to a worker whose tool policy does nothing but read: each rule allows no more than a read, up
+  to one that fits every tool (`*`). In Manual and Auto-approve giving a task asks nothing, since each write of the worker's
+  asks or is judged by itself.
+- **Auto-approve's stops** count the denials of a manager and its workers together; the last one puts the manager's
+  conversation in Manual, and all its workers with it. A worker is given no leave for a document
+  ([Screen tools](#screen-tools)): each change of one asks.
 - **Its model** (`run/model.rs`). The one bound to the worker's feature: its `featureId`, else a feature of its own name
   (`<bind feature="my-explorer" model="qwen4" reasoning="low"/>`), with its own fallback, reasoning level and
   `local-only`. A worker whose feature is not bound has the model of its own `tier` when it sets one, else **its
@@ -2667,13 +2701,15 @@ Assist2.md AS30): each is a lazy tool `agent__<id>` (`crates/moqui-llm/src/tools
   manager reads.
 - **The spend by model.** `run/spend.rs` adds up the tokens and cost of a run by model, with its side calls and its
   workers' runs: on the run's page (System › LLM › Runs) and `spendList` of `get#AgentAuditView`.
-- **Its questions and approvals.** They are the user's to decide in the manager's conversation: `GET conversation`
-  gives the cards of the conversation's runs and of their workers' runs, and the manager's stream carries
-  `worker.waiting` (`{runId, workerRunId, pauseKind}`) when a worker pauses, so the drawer reads them again.
-- **Limits.** One level: a worker's run that calls `agent__…` is told it calls no workers, a later turn in its
-  conversation too. Canceling or ending the
-  manager cancels its workers still at work. An agent is not its own worker, and a name that is not an agent is
-  refused when the agent is saved.
+- **What the user sees.** `GET conversation` gives a card for each task (`tasks`: title, agent, state, what it waits for, its
+  last tool line, the model that answers and what it stands in for, the spend by model, and the worker's run and conversation to
+  open or stop) beside the approvals and questions of the conversation's runs and of their workers' runs, which are the
+  user's to decide there, each by itself, while the others work on. A worker's question is never answered by its manager:
+  `task_send` is refused while it waits for the user. The manager's stream carries `worker.started`, `worker.waiting`
+  (`{runId, workerRunId, pauseKind}`) and `worker.ended` (`{runId, taskId, workerRunId, state}`), also sent as signals
+  to the user's tabs.
+- **One level.** A worker gives no tasks, nor does a later turn in its conversation, the user's own too. An agent is not
+  its own worker, and a name that is not an agent is refused when the agent is saved.
 
 ### Triggers
 

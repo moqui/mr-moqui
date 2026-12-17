@@ -318,14 +318,23 @@ The Agent Code services (`org.moqui.code.*`, `crates/moqui-code`) check `AgentCo
 
 ### Worker agents
 
-A manager agent's run may start a worker's run with `agent__<id>`, for an agent its `allowedWorkers` names (an admin's
-field of the agent, checked when saved). The worker runs as the same requesting user, narrowed as the manager's run is
-(its `narrowUserId`, `narrowScope` and `runAsUserId` copied) and bounded by its own role group, so it reaches nothing
-the user and its own agent could not. Its writes need approvals as any run's do, decided by the user in the manager's
-conversation through the same decider. Its caps are what the manager has left, and its spend is charged to the
-manager. A worker cannot start workers, and the manager's end cancels its workers. The worker reads only the manager's
-message; its answer comes back to the manager as untrusted text (`crates/moqui-llm/src/tools/worker.rs`,
-`run/workers.rs`; plans/archive/LLM-A2A-Assist2.md AS30).
+A manager agent's run may start runs of other agents with `delegate_task`, for the agents its `allowedWorkers` names (an
+admin's field of the agent, checked when saved), several at once. A worker runs as the same requesting user, narrowed as
+the manager's run is (its `narrowUserId`, `narrowScope` and `runAsUserId` copied) and bounded by its own role group and
+tool policy, so it reaches nothing the user and its own agent could not. Its writes need approvals as any run's do,
+decided by the user in the manager's conversation through the same decider, each by itself; it is given no leave for a document, and in Auto-approve its
+denials count with its manager's, so several workers have no more tries than one agent. In Plan only a worker whose policy does nothing
+but read is started. Its question to the user is never answered by its manager's message.
+
+A worker cannot start workers, by its run or by its conversation, and the manager's end stops its workers. How many work
+at once is `limits@run-workers` (3) for each run; they do not count in `user-open-runs`, so a user may have up to 4 managers with 3 workers
+each waiting for the node's `max-concurrent-runs` (8), one for each place. Their tokens and cost are shares of what the manager has left,
+set aside under the lock of its run and read from the rows, so starts at the same moment, a cancel or a crash give none of it twice, and
+each model call of theirs is held to what is left. The user's daily quota holds for all of them beside that.
+
+The worker reads only the manager's messages. What it leaves comes back as untrusted text in a form (`<worker-task>`)
+that no text of its own can close, as a message that is none of the user's: Auto-approve's classifier does not take it
+for their words (`crates/moqui-llm/src/run/tasks.rs`, `run/workers.rs`, `tools/tasks.rs`).
 
 ### The presenter
 

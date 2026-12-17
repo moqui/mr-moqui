@@ -101,6 +101,34 @@ impl Standing {
     }
 }
 
+/// The model that answered the last step of a run, and the one it answered in place of; none before its first.
+///
+/// # Errors
+///
+/// Returns an error when the row cannot be read.
+pub(crate) fn last_model(facade: &EntityFacade, run_id: &str) -> Result<Option<(String, Option<String>)>, Error> {
+    let steps = facade
+        .find("moqui.agent.AgentRunStep")?
+        .eq("agentRunId", Value::string(run_id))
+        .order_by("stepSeq", true)
+        .limit(1)
+        .disable_authz()
+        .list()?;
+    Ok(steps
+        .values()
+        .first()
+        .and_then(|step| Some((text_of(step, "modelId")?, text_of(step, "fellBackFromModelId")))))
+}
+
+/// The run that made a conversation, for a worker's.
+///
+/// # Errors
+///
+/// Returns an error when the row cannot be read.
+pub(crate) fn manager_of(facade: &EntityFacade, conversation_id: &str) -> Result<Option<String>, Error> {
+    Ok(conversation_of(facade, conversation_id)?.0)
+}
+
 /// The run that made a conversation, for a worker's, and whether it is held to local models.
 fn conversation_of(facade: &EntityFacade, conversation_id: &str) -> Result<(Option<String>, bool), Error> {
     let row = facade
@@ -420,4 +448,4 @@ fn enabled(facade: &EntityFacade) -> Result<Vec<AgentDef>, Error> {
 
 #[cfg(test)]
 #[path = "model_tests.rs"]
-mod tests;
+pub(crate) mod tests;

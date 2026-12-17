@@ -454,7 +454,6 @@ impl Catalog {
         self.entries.extend(super::delegate::entries(facade, agent_id, policy));
         self.entries
             .extend(super::mcp_client::entries(facade, agent_id, user_id, policy));
-        self.entries.extend(super::worker::entries(facade, agent_id, policy));
         self.settled()
     }
 

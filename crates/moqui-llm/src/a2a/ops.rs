@@ -153,13 +153,21 @@ pub(crate) fn owned(ctx: &Ctx<'_>, task_id: &str) -> Result<TaskRow, Failure> {
 
 /// Whether the run waits for no one here: ended, or paused with no step of it still running on this node.
 fn settled(factory: &ExecutionContextFactory, task: &TaskRow) -> bool {
-    (task.run.state.is_terminal() || task.run.state.is_paused())
+    (task.run.state.is_terminal() || task.run.waits_for_user())
         && run::engine(factory)
             .local_if(task.id())
             .is_none_or(|local| !local.busy.load(Ordering::SeqCst))
 }
 
 // ---------- the wire objects of tasks ----------
+
+/// The state a client sees: a run that waits for what goes on by itself (its workers) asks nothing of it, and works.
+fn wire_state(run: &run::RunRow) -> &'static str {
+    if run.state.is_paused() && !run.waits_for_user() {
+        return RunState::Working.wire();
+    }
+    run.state.wire()
+}
 
 /// What a page of paused tasks waits for, loaded at once.
 #[derive(Default)]
@@ -458,7 +466,7 @@ pub fn tasks(
                     .or(task.ended)
                     .or(Some(task.submitted));
                 let mut wire = json!({"id": task.id(), "contextId": task.run.conversation_id,
-                    "status": types::status(task.run.state.wire(), status_message(task, base_url, &pauses), millis)});
+                    "status": types::status(wire_state(&task.run), status_message(task, base_url, &pauses), millis)});
                 if artifacts {
                     if let Some(text) = &task.result_text {
                         wire["artifacts"] = json!([types::response_artifact(text)]);
@@ -789,17 +797,11 @@ fn continue_task(ctx: &Ctx<'_>, task_id: &str, message: &InMessage) -> Result<Ta
     check_callable(ctx, &task.run.agent_id)?;
     let paused = task.run.state.is_paused();
     let kind = match task.run.pause_kind.filter(|_| paused) {
-        // these are the drawer's and the terminal's alone, and a message ends them
-        None | Some(PauseKind::Wait | PauseKind::Page) => "AgikMessage",
+        // it goes on by itself, and a message ends the wait
+        None | Some(PauseKind::Wait | PauseKind::Page | PauseKind::Worker) => "AgikMessage",
         // a remote's link (Auth, 13.12) is answered Done or Cancel as a question is
         Some(PauseKind::Question | PauseKind::Budget | PauseKind::Auth) => "AgikAnswer",
         Some(PauseKind::RemoteTask) => "AgikRemote",
-        Some(PauseKind::Worker) => {
-            return Err(A2aError::unsupported(
-                "the task waits on one of its worker agents and takes no message meanwhile; it goes on by itself once the worker ends",
-            )
-            .into())
-        }
         Some(PauseKind::Approval | PauseKind::Handoff) => {
             return Err(A2aError::unsupported(
                 "the task waits for its owner's approval in Moqui and takes no message meanwhile; it goes on by itself once they decide",
@@ -1105,7 +1107,13 @@ impl Projector {
                 let Some(state) = payload["state"].as_str().and_then(RunState::from_wire) else {
                     return Ok((Vec::new(), false));
                 };
-                if state == RunState::Working {
+                let alone = payload["pauseKind"]
+                    .as_str()
+                    .and_then(PauseKind::from_enum_id)
+                    .is_some_and(PauseKind::goes_on_alone);
+                // it goes on by itself, so the client sees it work
+                let state = if alone { RunState::Working } else { state };
+                if state == RunState::Working && !alone {
                     self.resumed = true;
                 }
                 let mut out = Vec::new();
@@ -1193,7 +1201,7 @@ impl run::stream::Reader for A2aReader<'_> {
 
     fn settled(&mut self, facade: &EntityFacade, run_id: &str) -> Result<bool, Error> {
         Ok(load_task(facade, run_id)?
-            .is_none_or(|task| task.run.state.is_terminal() || (task.run.state.is_paused() && self.close_on_pause)))
+            .is_none_or(|task| task.run.state.is_terminal() || (task.run.waits_for_user() && self.close_on_pause)))
     }
 }
 

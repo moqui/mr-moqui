@@ -199,6 +199,35 @@ pub fn store_beside(
     })
 }
 
+/// A copy of the stored `image` for `place`, an artifact of its own: what one conversation has goes with it, and is read
+/// from no other.
+///
+/// # Errors
+///
+/// Returns an error when its file cannot be read, or the copy not written.
+pub fn copy(
+    resources: &ResourceFacade,
+    facade: &EntityFacade,
+    place: &Place<'_>,
+    image: &ImageRef,
+) -> Result<ImageRef, Error> {
+    let (bytes, _) = read(resources, facade, image).map_err(|error| match error {
+        Unread::Passing(error) | Unread::Lasting(error) => error,
+    })?;
+    let media_type = if image.media_type == "image/png" {
+        "image/png"
+    } else {
+        "image/jpeg"
+    };
+    let made = ModelImage {
+        media_type,
+        width: image.width,
+        height: image.height,
+        bytes,
+    };
+    store_made(resources, facade, place, &image.name, &made)
+}
+
 /// The image [`store_beside`] put beside the attached file `artifact_id`, when it did.
 ///
 /// # Errors
