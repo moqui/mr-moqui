@@ -417,7 +417,7 @@ fn fifty_thousand_nested_folders_are_deleted() {
 /// the way shut, and a tree that has them is neither measured nor looked through past where a path may lead.
 fn nested_folders_are_deleted(levels: usize) {
     use rustix::fs::{fchmod, mkdirat, open, openat, Mode, OFlags};
-    let scratch = Scratch::new("deep");
+    let scratch = Scratch::new(&format!("deep-{levels}"));
     let mut copy = TreeCopy::new(scratch.0.join("copy"), 1024, "agent-run-disk-mb").unwrap();
     copy.put("a.txt", b"a").unwrap();
     std::os::unix::fs::symlink(&scratch.0, copy.dir.join("out")).unwrap();
