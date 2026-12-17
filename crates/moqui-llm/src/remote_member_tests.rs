@@ -1840,6 +1840,42 @@ fn read_as_person_and_agent(other: &str, timer: Option<i64>) -> Vec<String> {
                 ("location", "dbresource://chat/words.txt"),
             ],
         );
+        // a code and an event of the room, and the notice of a mention that has the message's text
+        bed.facade
+            .find("moqui.chat.ChatEvent")
+            .unwrap()
+            .eq("chatRoomId", text(&room))
+            .eq("eventSeq", Value::I64(root))
+            .update_all([
+                ("senderUserId".to_string(), Value::Null),
+                ("contentJson".to_string(), text(r#"{"otp":{"code":"words"}}"#)),
+            ])
+            .unwrap();
+        row(
+            &bed.facade,
+            "moqui.chat.ChatCalEvent",
+            &[
+                ("chatRoomId", &room),
+                ("eventSeq", &root.to_string()),
+                ("title", "words"),
+            ],
+        );
+        let notice = json!({"chatRoomId": room, "eventSeq": root, "roomName": "Room", "authorName": "Olaf", "summary": "root words"});
+        row(
+            &bed.facade,
+            "moqui.security.user.NotificationMessage",
+            &[
+                ("notificationMessageId", "MENTION"),
+                ("topic", "ChatMention"),
+                ("titleText", "Olaf mentioned you in Room: root words"),
+                ("messageJson", &notice.to_string()),
+            ],
+        );
+        row(
+            &bed.facade,
+            "moqui.security.user.NotificationMessageUser",
+            &[("notificationMessageId", "MENTION"), ("userId", "erin")],
+        );
     }
     login("erin");
     let in_an_hour = moqui_lib::json::from_json(&json!(crate::run::now_millis() + 3_600_000));
@@ -1857,7 +1893,7 @@ fn read_as_person_and_agent(other: &str, timer: Option<i64>) -> Vec<String> {
             .iter()
             .map(|(name, value)| ((*name).to_string(), value.clone()))
             .collect();
-        let out = moqui_core::service::sync(&format!("org.moqui.chat.{service}"), &parameters);
+        let out = moqui_core::service::sync(&format!("org.moqui.{service}"), &parameters);
         let refused = ExecutionContext::with_current(|ec| {
             let errors = ec.message().errors().join("; ");
             ec.message().clear_errors();
@@ -1868,27 +1904,50 @@ fn read_as_person_and_agent(other: &str, timer: Option<i64>) -> Vec<String> {
     };
     let reads = || {
         vec![
-            read("ChatServices.get#Timeline", &[in_room()]),
+            read("chat.ChatServices.get#Timeline", &[in_room()]),
             read(
-                "ChatServices.get#Timeline",
+                "chat.ChatServices.get#Timeline",
                 &[in_room(), ("threadRootEventSeq", Value::I64(root))],
             ),
-            read("ChatServices.get#Room", &[in_room()]),
-            read("ChatServices.find#Rooms", &[]),
-            read("ChatServices.find#RoomThreads", &[in_room()]),
-            read("ChatServices.find#ChatActivity", &[]),
-            read("ChatServices.search#ChatEvents", &[("searchText", text("words"))]),
-            read("ChatServices.find#RoomReactions", &[in_room()]),
-            read("ChatServices.find#RoomFiles", &[in_room()]),
-            read("ChatServices.find#RoomLinks", &[in_room()]),
+            read("chat.ChatServices.get#Room", &[in_room()]),
+            read("chat.ChatServices.find#Rooms", &[]),
+            read("chat.ChatServices.find#RoomThreads", &[in_room()]),
+            read("chat.ChatServices.find#ChatActivity", &[]),
+            read("chat.ChatServices.search#ChatEvents", &[("searchText", text("words"))]),
+            read("chat.ChatServices.find#RoomReactions", &[in_room()]),
+            read("chat.ChatServices.find#RoomFiles", &[in_room()]),
+            read("chat.ChatServices.find#RoomLinks", &[in_room()]),
             read(
-                "ChatServices.get#MessageSummaries",
+                "chat.ChatServices.get#MessageSummaries",
                 &[in_room(), ("eventSeqList", moqui_lib::json::from_json(&json!([root])))],
             ),
-            read("ChatServices.get#Attachment", &[("chatAttachmentId", text("WORDS"))]),
-            read("ChatScheduleServices.get#ChatSchedule", &[]),
+            read(
+                "chat.ChatServices.get#Attachment",
+                &[("chatAttachmentId", text("WORDS"))],
+            ),
+            read("chat.ChatScheduleServices.get#ChatSchedule", &[]),
+            read("chat.ChatPrivacyServices.get#RecentCodes", &[]),
+            read("ui.NotificationServices.get#UserNotifications", &[]),
         ]
     };
+    let search = || {
+        read(
+            "ui.NotificationServices.get#UserNotifications",
+            &[("text", text("root words"))],
+        )
+    };
+    let calendar_file = || {
+        read(
+            "chat.ChatCalServices.get#CalEventIcs",
+            &[in_room(), ("eventSeq", Value::I64(root))],
+        )
+    };
+    assert!(search().contains("\"notificationListCount\":1"), "{}", search());
+    assert!(
+        calendar_file().contains("noIcs"),
+        "past the access, where only the tool is missing: {}",
+        calendar_file()
+    );
     for (nth, said) in reads().iter().enumerate() {
         assert!(said.contains("words"), "a person reads it ({nth}): {said}");
     }
@@ -1902,7 +1961,15 @@ fn read_as_person_and_agent(other: &str, timer: Option<i64>) -> Vec<String> {
         }));
     });
     let agent = reads();
+    let (found, file) = (search(), calendar_file());
     ExecutionContext::with_current(|ec| ec.set_agent_origin(None));
+    assert!(
+        agent.last().unwrap().contains("Olaf mentioned you in Room\""),
+        "{agent:?}"
+    );
+    // nor does a search of the notices, or the file of the event, tell that it is there
+    assert!(found.contains("\"notificationListCount\":0"), "{found}");
+    assert!(file.contains("notFound"), "{file}");
     for (nth, said) in agent.iter().enumerate() {
         assert!(!said.contains("words"), "read {nth}: {said}");
     }

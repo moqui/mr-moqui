@@ -339,6 +339,19 @@ function agentWithheld(p) {
     .concat(expiringOf({ messageList: sent.filter((item) => !hidden.has(item.chatRoomId)) }).keyList) }
 }
 
+/** noticeList, notifications ({titleText, message}), as an agent reads them: one of a message agentWithheld names has
+ * neither the message's summary nor the title that ends with it. A person's are left as they are. */
+function agentNotices(p) {
+  const told = ec.user.agentId ? Array.from(p.noticeList || []).filter((notice) => notice.message && notice.message.chatRoomId && notice.message.summary) : []
+  const withheld = new Set(agentWithheld({ messageList: told.map((notice) => notice.message) }).keyList)
+  for (const notice of told) {
+    if (!withheld.has(notice.message.chatRoomId + ':' + Number(notice.message.eventSeq))) continue
+    delete notice.message.summary
+    notice.titleText = ec.resource.expand('${authorName} mentioned you in ${roomName}', '', notice.message)
+  }
+  return {}
+}
+
 /** Of messageList ({chatRoomId, eventSeq}), the disappearing ones, as keyList chatRoomId:eventSeq. */
 function expiringOf(p) {
   const asked = Array.from(p.messageList || []).filter((item) => item && item.eventSeq != null)
@@ -557,7 +570,7 @@ function expireRoom(p) {
 }
 
 const operations = {
-  expiryOf, checkForward, checkViewOnce, checkBridge, setRoomTimer, openViewOnce, viewOnceFile, fileKind, timelineView, agentWithheld, agentView, expireDue, expireRoom,
+  expiryOf, checkForward, checkViewOnce, checkBridge, setRoomTimer, openViewOnce, viewOnceFile, fileKind, timelineView, agentWithheld, agentNotices, agentView, expireDue, expireRoom,
 }
 
 function execute(op, parameters) {
