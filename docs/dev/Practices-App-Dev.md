@@ -267,9 +267,15 @@ to Rust:
   return operations[op](parameters)
   ```
 
-- Put shared helpers in one library module (`ProductsLib.js`: `find`/`one`/`rows`/`rowsIn`, `ms`, `dateText`,
-  `blankToNull`, `enumOptions`, `page`), not a copy in each file. Copies drift: Products had three versions of the
-  empty-value check and two date conversions with different results.
+- **Use the script library, never a copy.** The helpers every module wants (`blank`, `text`/`textOrNull`, `dec`,
+  `toMillis`, `nowMillis`, `dayText`, `yes`, `likeText`, `find`/`one`/`rows`/`rowsIn`, `enumText`, `statusText`,
+  `refused`, `page`, `call`, `probe`) are the framework's `ScriptLib.js`, imported by destructuring, under the file's
+  own name where it differs: `const {blank, textOrNull: text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")`
+  ([JS-Globals, The script library](JS-Globals.md#the-script-library)). Do not define a local `blank`, `text` or `ms`:
+  `moqui lint --scripts` refuses a new copy (`script-lib-copy`). A helper with another meaning gets another name.
+  Copies drift: Products had three versions of the empty-value check and two date conversions with different results.
+- Put an app's own shared helpers in one library module (`ProductsLib.js`: `forCall`, `blankToNull`, `enumOptions`),
+  not a copy in each file.
 - Per-call state (the app route, cached access, record reads) lives in an object made for the call
   (`lib.forCall(appRoot)`), not in module variables.
 - Write code people read: real names for variables and functions, short lines. Products' first scripts averaged

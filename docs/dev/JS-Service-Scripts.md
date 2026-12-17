@@ -137,6 +137,11 @@ returns a map, which `putAll` sets in the context so that the declared out-param
 
 `<script location="..."/>` in actions runs a file the same way and discards its value.
 
+The helpers scripts share (`blank`, `text`, `toMillis`, `find`, `enumText`, `call` and the rest) are the framework's
+script library, imported by destructuring and never copied:
+`const {blank, find} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")`
+([JS-Globals, The script library](JS-Globals.md#the-script-library)).
+
 ## Calling other services
 
 A script calls a service through a builder on `ec.service`; an XML `service-call` compiles to the same call. The
