@@ -77,6 +77,11 @@ fn in_own_branch(context: &Context, root: &Root, act: &Act) -> (ActPlace, Vec<St
     by_what_runs(runs_with(&git, &root.path, act))
 }
 
+/// Where a merge in `root` takes effect, and the programs of this machine it would run, as [`of_commit`] says of a commit.
+pub(super) fn of_merge(context: &Context, root: &Root) -> (ActPlace, Vec<String>) {
+    in_own_branch(context, root, &MERGE)
+}
+
 /// Where making a worktree of `main` takes effect: nothing live changes, unless git runs a program of the repository's settings
 /// as it fills the new tree.
 pub(super) fn of_new_worktree(context: &Context, main: &Root) -> (ActPlace, Vec<String>) {
@@ -129,6 +134,21 @@ pub(super) const CHECKOUT: Act = Act {
     hooks: &["post-checkout", "post-index-change", "reference-transaction"],
     filters: "smudge|process",
     merges: false,
+};
+
+/// A merge commit, and the files it brings.
+pub(super) const MERGE: Act = Act {
+    hooks: &[
+        "pre-merge-commit",
+        "prepare-commit-msg",
+        "commit-msg",
+        "post-merge",
+        "post-index-change",
+        "reference-transaction",
+        "pre-auto-gc",
+    ],
+    filters: "clean|smudge|process",
+    merges: true,
 };
 
 /// What git runs on this machine with `act` in `dir`, by its settings: its hooks, a monitor of the files, a filter but Git

@@ -104,6 +104,17 @@ impl Session {
         tree::fill(copy, git, &self.checkout, component, &self.swaps())
     }
 
+    /// The hash of the tree that a run for `component` is given, with nothing copied: what a kept run says it tested.
+    ///
+    /// # Errors
+    ///
+    /// When the tree cannot be made out.
+    pub(crate) fn hash_for(&self, git: &Git, component: &str, max_bytes: u64) -> Result<String, String> {
+        let mut tree = TreeCopy::unwritten(max_bytes, "agent-run-disk-mb");
+        self.fill(&mut tree, git, Some(component))?;
+        Ok(tree.hash())
+    }
+
     /// Whether the session has a worktree of any root.
     pub(crate) fn has_worktrees(&self) -> bool {
         !self.worktrees.is_empty()

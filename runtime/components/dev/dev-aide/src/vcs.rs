@@ -970,16 +970,27 @@ pub(crate) fn pull_remote(
         .filter(|path| !path.is_empty())
         .map(|path| root.path.join(path))
         .collect();
-    let report = moqui_devkit::reload_paths(&context.factory, &changed);
+    let (report, affected) = reload_changed(&context, &changed);
     out.insert("reload".into(), json_value(&report));
-    // the HEMP links and tags whose target the pull removed or renamed (plans/Dev-HEMP.md §3.5, H32)
-    let broken = moqui_devkit::index::take_broken_links(&context.factory, &changed);
+    out.extend(affected);
+    Ok(out)
+}
+
+/// Reload the files `changed` that git brought at once, and name what they broke: the HEMP links and tags whose target is
+/// removed or renamed (plans/Dev-HEMP.md §3.5, H32), and the site's extensions whose targets are.
+pub(crate) fn reload_changed(
+    context: &Context,
+    changed: &[std::path::PathBuf],
+) -> (moqui_devkit::reload::ReloadReport, Parameters) {
+    let mut out = Parameters::new();
+    let report = moqui_devkit::reload_paths(&context.factory, changed);
+    let broken = moqui_devkit::index::take_broken_links(&context.factory, changed);
     out.insert(
         "hempLinksAffected".into(),
         Value::I64(i64::try_from(broken.len()).unwrap_or(i64::MAX)),
     );
     out.insert("brokenHempLinks".into(), json_value(&broken));
-    match crate::artifacts::customizations(&context) {
+    match crate::artifacts::customizations(context) {
         Ok((extensions, broken)) => {
             let affected: Vec<&serde_json::Value> = extensions
                 .iter()
@@ -991,9 +1002,9 @@ pub(crate) fn pull_remote(
             );
             out.insert("brokenExtensions".into(), json_value(&affected));
         }
-        Err(err) => tracing::error!("Dev AIDE: the extensions were not checked after a pull: {err}"),
+        Err(err) => tracing::error!("Dev AIDE: the extensions were not checked after git changed files: {err}"),
     }
-    Ok(out)
+    (report, out)
 }
 
 /// The current branch, which a push needs.

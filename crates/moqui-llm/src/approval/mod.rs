@@ -194,6 +194,9 @@ pub enum TargetKind {
     /// A tool a screen defines ([`crate::tools::screen_tool`]): the arguments are the page it was offered on, its name
     /// and what the call gives it.
     ScreenTool,
+    /// The branches of worktrees merged into the trees they are of, which the dev tools' `vcs` asks for: the arguments are the
+    /// commits and the trees the merges give, which no one edits; the snapshot's `landing` is what the card shows.
+    Landing,
 }
 
 impl TargetKind {
@@ -205,6 +208,7 @@ impl TargetKind {
             TargetKind::File => "file",
             TargetKind::Plan => "plan",
             TargetKind::ScreenTool => "screen-tool",
+            TargetKind::Landing => "landing",
         }
     }
 
@@ -221,6 +225,7 @@ impl TargetKind {
             TargetKind::File,
             TargetKind::Plan,
             TargetKind::ScreenTool,
+            TargetKind::Landing,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == text.trim())
@@ -515,6 +520,8 @@ impl ApprovalView {
             // a change set's card: the artifacts it changes, its files with their counts, and its editable values
             "changeSet": self.snapshot.get("changeSet").cloned().unwrap_or(Json::Null),
             "plan": self.plan(),
+            // a landing's: where it lands, its files with their changes, and the specs that ran on exactly it
+            "landing": self.snapshot["landing"],
             // a screen's tool: its page, what it says it would change, and the document it asks for
             "screenTool": crate::tools::screen_tool::card(&self.snapshot["screenTool"]),
             "document": self.document(),
@@ -722,6 +729,8 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         json!({"summary": what, "changes": request.changes, "plan": request.snapshot})
     } else if request.target_kind == TargetKind::ScreenTool {
         json!({"summary": what, "changes": request.changes, "screenTool": request.snapshot})
+    } else if request.target_kind == TargetKind::Landing {
+        json!({"summary": what, "changes": request.changes, "landing": request.snapshot})
     } else {
         // `pageAction` is the card's, not the record's: its Approve acts in the page first, with the arguments
         let mut record = request.snapshot.clone();
@@ -1884,7 +1893,7 @@ pub(crate) fn decider_may_write(
             .map_err(|_| refused(target_name))
             .and_then(|service| crate::tools::catalog::user_permitted(&service).map_err(|_| refused(target_name))),
         TargetKind::ScreenTool => crate::tools::screen_tool::may_run(factory, args).map_err(|_| refused(target_name)),
-        TargetKind::Tool | TargetKind::File | TargetKind::Plan => Err(refused(target_name)),
+        TargetKind::Tool | TargetKind::File | TargetKind::Plan | TargetKind::Landing => Err(refused(target_name)),
     }
 }
 
@@ -2000,6 +2009,11 @@ fn decide_in(
                 if view.target_kind == TargetKind::Screen {
                     return Err(DecideError::Refused(
                         "a screen write is edited in the screen: use Edit in screen".to_string(),
+                    ));
+                }
+                if view.target_kind == TargetKind::Landing {
+                    return Err(DecideError::Refused(
+                        "a landing is approved as it was shown: reject it, and say what to change".to_string(),
                     ));
                 }
                 // a plan that does not read is refused while it still waits: approving it would end Plan
