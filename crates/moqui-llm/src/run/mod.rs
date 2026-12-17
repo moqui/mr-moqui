@@ -71,7 +71,7 @@ use crate::provider::CancelToken;
 use crate::tools::{ClientCaps, Pause, PauseKind};
 use crate::{decimal_of, flag_of, int_of, text_of};
 use moqui_core::context::{Authz, ExecutionContext, ExecutionContextFactory, Tarpit};
-use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::entity::{is_transaction_conflict, EntityFacade, EntityValue};
 use moqui_core::transaction::TransactionAttribute;
 
 pub use context::{AgentDef, Budget, RunLimits, TurnContext};
@@ -1819,10 +1819,41 @@ impl Change {
 /// signal, in one transaction (or the one in place). Leaving Working for a pause or an end gives up the lease; an end
 /// clears the conversation's active run and closes the tool calls it left waiting.
 ///
+/// An end writes the rows of two runs, a worker's and its manager's, so the database may end its transaction for another
+/// one's ([`is_transaction_conflict`]): a transaction of its own is then begun again.
+///
 /// # Errors
 ///
 /// Returns an error when the table does not allow the move or the rows cannot be written.
 pub(crate) fn transition(
+    facade: &EntityFacade,
+    sink: &mut EventSink,
+    run_id: &str,
+    to: RunState,
+    change: &Change,
+) -> Result<(), Error> {
+    let own = !facade.transactions_for(RUN)?.in_transaction();
+    let mark = sink.mark();
+    for again in 1..CONFLICTS {
+        match moved(facade, sink, run_id, to, change) {
+            Err(error) if own && is_transaction_conflict(&error) => {
+                tracing::warn!(
+                    "agent run {run_id} could not move to {}, so it is tried again: {error}",
+                    to.wire()
+                );
+                sink.back_to(&mark);
+                std::thread::sleep(std::time::Duration::from_millis(20 * again));
+            }
+            other => return other,
+        }
+    }
+    moved(facade, sink, run_id, to, change)
+}
+
+/// How often [`transition`] begins its transaction in all.
+const CONFLICTS: u64 = 6;
+
+fn moved(
     facade: &EntityFacade,
     sink: &mut EventSink,
     run_id: &str,

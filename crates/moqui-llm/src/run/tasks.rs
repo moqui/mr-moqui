@@ -29,7 +29,7 @@
 //! set aside is read from the rows and counted nowhere else, so none is lost with a crash; a settled task's is free again.
 //!
 //! The order of the locks: a worker's run, its conversation, its manager's run, the manager's tasks. A manager's own
-//! transactions begin at its run.
+//! transactions begin at its run. Work on many runs (the renewal of the leases, a sweep) holds one at a time.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

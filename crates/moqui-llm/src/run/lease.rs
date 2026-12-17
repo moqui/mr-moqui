@@ -141,7 +141,9 @@ pub struct Renewal {
     pub lost: Vec<String>,
 }
 
-/// Renew the leases of every run this node works, in one update, and read back their `cancelRequested` and owners.
+/// Renew the leases of every run this node works and read back their `cancelRequested` and owners. Each is renewed in a
+/// transaction of its own, so that this holds no run while it waits for another: a worker's end holds its own and waits
+/// for its manager's, and two that wait for each other's are a deadlock. One that fails is logged.
 ///
 /// # Errors
 ///
@@ -158,20 +160,22 @@ pub fn renew(factory: &ExecutionContextFactory) -> Result<Renewal, Error> {
     let node = engine.node().to_string();
     let in_ids = || Condition::is_in("agentRunId", ids.iter().map(Value::string).collect());
     let rows = quietly(|| -> Result<Vec<RunRow>, Error> {
-        renewal.renewed = usize::try_from(facade.transactions_for(RUN)?.run(
-            TransactionAttribute::ForceNew,
-            None,
-            || {
+        let runs = facade.transactions_for(RUN)?;
+        for run_id in &ids {
+            let renewed = runs.run(TransactionAttribute::ForceNew, None, || {
                 facade
                     .find(RUN)?
-                    .condition(in_ids())
+                    .eq("agentRunId", Value::string(run_id))
                     .eq("leaseOwner", Value::string(&node))
                     .for_update(true)
                     .disable_authz()
                     .update_all([("leaseExpireDate".to_string(), stamp(now_millis() + lease))])
-            },
-        )?)
-        .unwrap_or(0);
+            });
+            match renewed {
+                Ok(renewed) => renewal.renewed += usize::try_from(renewed).unwrap_or(0),
+                Err(error) => tracing::error!("the lease of agent run {run_id} could not be renewed: {error}"),
+            }
+        }
         Ok(facade
             .find(RUN)?
             .condition(in_ids())

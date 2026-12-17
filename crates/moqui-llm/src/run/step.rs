@@ -59,7 +59,7 @@ use crate::window;
 use crate::{int_of, text_of};
 use moqui_core::context::framework_thread;
 use moqui_core::context::{AgentOrigin, ExecutionContext, ExecutionContextFactory};
-use moqui_core::entity::{fence, EntityFacade, EntityValue};
+use moqui_core::entity::{fence, is_transaction_conflict, EntityFacade, EntityValue};
 use moqui_core::user::withhold::Withheld;
 
 /// A tool result over this many characters is cut when the model gives no `result-cap-chars`.
@@ -937,6 +937,13 @@ pub(crate) fn run_step(factory: &Arc<ExecutionContextFactory>, run_id: &str) {
             return;
         }
         Ok(Ok(Next::Stop)) => return,
+        // the database ended a transaction of the step for another's, again and again: nothing failed but that, so the
+        // run keeps its state and its lease lapses, and the recovery sweep takes it over and counts the attempt
+        Ok(Err(error)) if is_transaction_conflict(&error) => {
+            tracing::error!("a step of agent run {run_id} was given up, so the recovery sweep takes it over: {error}");
+            engine.forget_if(run_id, &local);
+            return;
+        }
         Ok(Err(error)) => error.to_string(),
         Err(_) => "the step panicked".to_string(),
     };

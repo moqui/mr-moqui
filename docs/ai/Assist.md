@@ -2668,7 +2668,8 @@ surface but MCP; a worker's run has none of them.
 - **The record** is `AgentDelegatedTask` (`run/tasks.rs`), one row for each task, changed only under the lock of the
   manager's run. The first end stays (`terminalCause`: `answered`, `failed`, `stopped` by its user, `canceled` by its
   manager, `manager-ended`). It is written in the transaction that ends the worker's run, with the spend and the news for
-  the manager, so a server that stops loses none of it.
+  the manager, so a server that stops loses none of it. When the database ends that transaction for another's (a deadlock)
+  it is done again (`run::transition`); it is never the worker's failure.
 - **The worker's run** (`run/workers.rs`) is the requesting user's, on the manager's surface, in a conversation of its own
   whose `parentRunId` names the manager's run (the history leaves it out), narrowed as the manager is and bounded by the
   worker's role group and policy as any of its runs is. Its mode is never wider than its manager's.
