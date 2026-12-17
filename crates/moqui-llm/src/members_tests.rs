@@ -870,7 +870,8 @@ fn an_agent_that_waits_for_its_worker_says_so_in_the_room() {
     tasks::decide(&bed.factory, &task.task_id, &ann, SentAs::Done, None, &task.shown()).unwrap();
     until("the card says so at once", &|| states() == ["answered", "answered"]);
     fake::open_gate("chatworker");
-    until("the run ends", &|| manager().state == RunState::Completed);
+    until("its last answer is there", &|| of_kind("reply").len() == 3);
+    assert_eq!(manager().state, RunState::Completed);
     assert!(observe::settle(&bed.factory, WAIT));
     let replies: Vec<String> = of_kind("reply")
         .into_iter()

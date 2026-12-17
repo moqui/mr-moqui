@@ -105,8 +105,9 @@ fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) {
 /// A server whose Assist is on a fake model with the attributes `model`.
 fn bed(name: &str, model: &str) -> Bed {
     let endpoint = format!("image-{name}");
+    // the slots are the process's: with the shipped 2, on a busy machine, the other tests' pictures would be waited for
     let conf = format!(
-        r#"<moqui-conf><llm-facade>
+        r#"<moqui-conf><resource-facade image-max-concurrent="64"/><llm-facade>
             <endpoint id="{endpoint}" protocol="fake"/>
             <model id="{endpoint}" endpoint="{endpoint}" name="fake-1" context-window="65536" {model}/>
             <bind feature="assist" model="{endpoint}" reasoning="none"/>
