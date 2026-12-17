@@ -233,6 +233,9 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   the status line says how many there are. Save document makes a version of everything up to then; Discard takes
   every unsaved edit back, everyone's. A version saved outside CalcGrid (a definition restored, a git pull) begins the
   log again from it.
+- **Assist's edits** ([Assist](../ai/Assist.md#sheets-and-data-grids)) are in the log as "Assist for" their person, apart from
+  the person's own undo. One of them is taken back on its own (`takeBack#CalcEdit`, `room_takeback.rs`), after a save too,
+  with the cells found where rows, columns and sheets moved them and what was changed since left as it is.
 - **Refresh** reads the data sheets again and calculates. When a data sheet has as many rows as before, its rows are
   replaced in the open workbook and only what reads them is calculated again; with another number, the workbook is made
   again from its stored form and every formula over the data moves with the rows. **XLSX** downloads the workbook as it

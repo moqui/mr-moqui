@@ -34,6 +34,7 @@ use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::{fence, EntityFacade};
 use moqui_core::extension::RustServiceFn;
 use moqui_core::rust_service;
+use moqui_core::screen::agent_tools::{self, for_agent};
 use moqui_core::service::call::{sync_checked, CallOptions};
 use moqui_core::workbook;
 use moqui_lib::error::Error as LibError;
@@ -44,6 +45,7 @@ use moqui_tools::grid::{self, Source};
 use serde_json::{json, Value as Json};
 
 use crate::fill::{self, CellData, SheetRows};
+use crate::log;
 use crate::profile::{self, Profile};
 use crate::room::{DataSheet, Opening, Room, Rooms, SharedRoom, REOPEN};
 use crate::together::{self, Presence};
@@ -184,6 +186,9 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, render_calc_document)?;
     rust_service!(map, revert_calc_document)?;
     rust_service!(map, get_calc_state)?;
+    rust_service!(map, get_calc_ranges)?;
+    rust_service!(map, get_calc_room)?;
+    rust_service!(map, take_back_calc_edit)?;
     Ok(())
 }
 
@@ -629,6 +634,7 @@ const ROOM_GONE: &str = "ROOM_GONE: this document is no longer open on the serve
 /// and a caller whose scope is no longer the room's leaves it and opens the document in theirs (SEC-TLS-94).
 fn room_of(parameters: &BTreeMap<String, Value>, access: &Access, facade: &EntityFacade) -> Option<SharedRoom> {
     let user_id = moqui_core::user::current_user_id().ok().flatten()?;
+    let for_agent = for_agent();
     let rooms = ExecutionContext::with_current(|ec| Rooms::of(ec.factory()))?;
     let id = text(parameters, "roomId");
     let room = rooms.get(&user_id, &id).and_then(|room| {
@@ -643,15 +649,28 @@ fn room_of(parameters: &BTreeMap<String, Value>, access: &Access, facade: &Entit
         add_error(ROOM_GONE);
         return None;
     };
-    if rooms.scope_due(&user_id, &id, filled_at) && !in_callers_scope(facade, &room, access) {
-        rooms.close(&user_id, &id);
-        add_error(ROOM_GONE);
-        return None;
-    }
-    if let Err(reason) = may_still_read(&room) {
-        leave_revoked(facade, &rooms, &room, &user_id, &reason);
-        add_error(ROOM_GONE);
-        return None;
+    if for_agent {
+        // what is turned off for agents, or holds no value there, is no reason to close the sheet its user has open
+        if !in_callers_scope(facade, &room, access) || may_still_read(&room).is_err() {
+            add_error(ROOM_GONE);
+            return None;
+        }
+        let sheets = moqui_lib::sync::lock(&room).data_sheets.clone();
+        if let Some(reason) = kept_from_agents(facade, &sheets) {
+            add_error(reason);
+            return None;
+        }
+    } else {
+        if rooms.scope_due(&user_id, &id, filled_at) && !in_callers_scope(facade, &room, access) {
+            rooms.close(&user_id, &id);
+            add_error(ROOM_GONE);
+            return None;
+        }
+        if let Err(reason) = may_still_read(&room) {
+            leave_revoked(facade, &rooms, &room, &user_id, &reason);
+            add_error(ROOM_GONE);
+            return None;
+        }
     }
     let caught = together::catch_up(facade, &mut moqui_lib::sync::lock(&room));
     if let Err(err) = caught {
@@ -727,6 +746,39 @@ fn in_callers_scope(facade: &EntityFacade, room: &SharedRoom, access: &Access) -
     // the scope is read with the room unlocked: a viewport of it is answered meanwhile
     let scope = crate::scope::fingerprint(facade, &sheets, access);
     crate::room::document_room_id(&definition_id, access.profile_id().as_deref(), &scope) == room_id
+}
+
+/// Why a document over `sheets` is not an agent's to read, or None: a sheet with a field kept from AI (`ai-opt-out`), or one
+/// over SQL, whose columns do not say which field they are. A formula beside such a sheet may hold its values, so the
+/// whole document is kept.
+fn kept_from_agents(facade: &EntityFacade, sheets: &[DataSheet]) -> Option<String> {
+    sheets.iter().find_map(|sheet| {
+        let spec = from_json(&sheet.spec);
+        let part = |key: &str| match &spec {
+            Value::Map(map) => map.get(key).cloned(),
+            _ => None,
+        };
+        if crate::dataset::source_id(part("source").as_ref()).is_some() {
+            return None;
+        }
+        match Source::parse(part("source").as_ref(), facade) {
+            Ok(Source::Entity { entity_name, .. }) => {
+                let kept = grid::kept_from_ai(facade, &entity_name, &requested_columns(part("columns")));
+                (!kept.is_empty()).then(|| {
+                    format!(
+                        "This sheet is not shared with AI: {} has fields that are kept from it ({})",
+                        sheet.name,
+                        kept.join(", ")
+                    )
+                })
+            }
+            Ok(source) if source.is_sql() => Some(format!(
+                "This sheet is not shared with AI: {} is read by SQL, which may hold fields that are kept from it",
+                sheet.name
+            )),
+            _ => None,
+        }
+    })
 }
 
 /// The caller's user id, for the rooms and the log.
@@ -911,6 +963,11 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         Ok(base) => base,
         Err(err) => return refused(err.message()),
     };
+    if for_agent() {
+        if let Some(reason) = kept_from_agents(facade, &sheets) {
+            return refused(reason);
+        }
+    }
     let Some(rooms) = ExecutionContext::with_current(|ec| Rooms::of(ec.factory())) else {
         return refused("no execution context is entered");
     };
@@ -1443,13 +1500,28 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
         }
     }
     let user = user_id();
-    let all_or_none = parameters
-        .get("allOrNone")
-        .is_some_and(|value| to_plain_string(value) == "true");
+    // an agent's edits are its own in the log, so neither its user's undo nor theirs takes back the other's
+    let editor = agent_tools::editor_key(&user);
+    let flag = |key: &str| {
+        parameters
+            .get(key)
+            .is_some_and(|value| to_plain_string(value) == "true")
+    };
+    let how = together::How {
+        all_or_none: flag("allOrNone"),
+        read_at: text(parameters, "readSeq").parse().ok(),
+        keeps_undo: flag("keepUndo"),
+    };
+    let ranges = requested_columns(parameters.get("readRanges").cloned());
+    if flag("tryOnly") {
+        return try_edits(facade, &room, &editor, &ops, how, &ranges);
+    }
+    let mut undo = None;
     let mut held = moqui_lib::sync::lock(&room);
     if held.shared {
-        match together::edit(facade, &mut held, &user, &ops, all_or_none) {
+        match together::edit(facade, &mut held, &editor, &ops, how) {
             Ok(edited) => {
+                undo = edited.undo;
                 if let Some(err) = edited.refused {
                     add_error(err.message());
                 }
@@ -1464,8 +1536,15 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
             }
             Err(err) => add_caught(&err),
         }
-    } else if let Err(err) = held.edit(&user, &ops, all_or_none) {
-        add_error(err.message());
+    } else {
+        match edit_scratch(&mut held, &editor, &ops, how) {
+            Ok(kept) => undo = kept,
+            Err(err) => add_error(err.message()),
+        }
+        // its person's view is told of what an agent did there: their own edits are answered to the view
+        if editor != user {
+            log::announce(facade, &held.id, held.seq, &editor, log::EDIT);
+        }
     }
     // an undo passes by what another changed or deleted since (a conditional format, a sheet), and says so
     let passed = held.take_rules_passed();
@@ -1484,7 +1563,176 @@ fn edit_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     if let Some(changed) = held.changed() {
         out.insert("changed".to_string(), from_json(&together::areas_json(changed)));
     }
+    if let Some(undo) = undo {
+        out.insert("undo".to_string(), from_json(&undo));
+    }
+    if !ranges.is_empty() {
+        // the edit is made: cells that do not read are no failure of it
+        if let Ok(read) = held.ranges(&ranges) {
+            out.insert("ranges".to_string(), from_json(&read));
+        }
+    }
     Ok(out)
+}
+
+/// A new edit of a scratch room, as [`together::edit`] makes one of a shared room; what takes it back when asked for.
+fn edit_scratch(room: &mut Room, editor: &str, ops: &[Json], how: together::How) -> Result<Option<Json>, Error> {
+    if let Some(read) = how.read_at {
+        let since = room.own_log().partition_point(|row| row.seq <= read);
+        crate::room::check_unmoved(&room.own_log()[since..], room.seq, read)?;
+    }
+    let (before, charts) = (room.seq, room.charts.clone());
+    room.edit(editor, ops, how.all_or_none)?;
+    let applied = room
+        .own_log()
+        .last()
+        .filter(|row| row.seq > before)
+        .map(|row| row.ops.clone());
+    Ok(applied
+        .filter(|_| how.keeps_undo)
+        .and_then(|applied| room.kept_undo(room.seq, &applied, &charts)))
+}
+
+/// What `ops` would do, tried on a copy of the room ([`Room::trial`]) that nobody sees: the cells of `ranges` after them
+/// (`ranges`), and before them (`rangesBefore`) those that are there then. A refusal is the call's error.
+fn try_edits(
+    facade: &EntityFacade,
+    room: &SharedRoom,
+    editor: &str,
+    ops: &[Json],
+    how: together::How,
+    ranges: &[String],
+) -> Out {
+    let mut copy = {
+        let held = moqui_lib::sync::lock(room);
+        if let (true, Some(read), Some(id)) = (held.shared, how.read_at, held.definition_id.as_deref()) {
+            let since = log::rows_after(facade, id, read)?;
+            if let Err(err) = crate::room::check_unmoved(&since, held.seq, read) {
+                return refused(err.message());
+            }
+        } else if let Some(read) = how.read_at {
+            let since = held.own_log().partition_point(|row| row.seq <= read);
+            if let Err(err) = crate::room::check_unmoved(&held.own_log()[since..], held.seq, read) {
+                return refused(err.message());
+            }
+        }
+        match held.trial() {
+            Ok(copy) => copy,
+            Err(err) => return refused(err.message()),
+        }
+    };
+    let before: Vec<Json> = ranges
+        .iter()
+        .map(|range| {
+            copy.ranges(std::slice::from_ref(range))
+                .map_or(Json::Null, |mut read| read[0].take())
+        })
+        .collect();
+    if let Err(err) = copy.edit(editor, ops, true) {
+        return refused(err.message());
+    }
+    let mut out = BTreeMap::new();
+    match copy.ranges(ranges) {
+        Ok(read) => {
+            out.insert("ranges".to_string(), from_json(&read));
+            out.insert("rangesBefore".to_string(), from_json(&Json::Array(before)));
+            out.insert("charts".to_string(), from_json(&copy.charts()));
+            Ok(out)
+        }
+        Err(err) => refused(err.message()),
+    }
+}
+
+/// `takeBack#CalcEdit`: one edit of an agent taken back on its own ([`Room::steps_back`]), by what `edit#CalcDocument`
+/// answered as its `undo`. Only for the taking back of an agent's tool, whose edits have an editor of their own: what is
+/// set back is written as it was kept, with no check of who kept it.
+fn take_back_calc_edit(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
+    let editor = agent_tools::editor_key(&user_id());
+    if !for_agent() {
+        return refused("Only a change that an agent made is taken back so");
+    }
+    let Some(access) = Access::of(parameters, facade) else {
+        return Ok(BTreeMap::new());
+    };
+    if matches!(access, Access::Profile(_)) && !profile::may_author() {
+        return refused("Not available");
+    }
+    let Some(room) = room_of(parameters, &access, facade) else {
+        return Ok(BTreeMap::new());
+    };
+    let kept = parameters.get("undo").map_or(Json::Null, to_json);
+    let mut held = moqui_lib::sync::lock(&room);
+    let taken = if held.shared {
+        together::take_back(facade, &mut held, &editor, &kept)
+    } else {
+        let taken = held.take_back_own(&editor, &kept);
+        log::announce(facade, &held.id, held.seq, &editor, log::TAKE_BACK);
+        taken
+    };
+    match taken {
+        Ok(left) => {
+            let mut out = BTreeMap::new();
+            out.insert("seq".to_string(), Value::I64(held.seq));
+            out.insert(
+                "left".to_string(),
+                Value::List(left.into_iter().map(Value::String).collect()),
+            );
+            Ok(out)
+        }
+        Err(err) if err.message().contains(REOPEN) => {
+            let id = held.id.clone();
+            drop(held);
+            if let Some(rooms) = ExecutionContext::with_current(|ec| Rooms::of(ec.factory())) {
+                rooms.drop_room(&id);
+            }
+            refused(ROOM_GONE)
+        }
+        Err(err) => refused(err.message()),
+    }
+}
+
+/// `get#CalcRoom`: which document a room is that the caller has open, and what it is called. It reads no cell, so it asks
+/// neither the access nor the scope, which a caller outside the sheet's screen does not have.
+fn get_calc_room(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
+    let room_id = text(parameters, "roomId");
+    let found = ExecutionContext::with_current(|ec| Rooms::of(ec.factory()))
+        .filter(|rooms| rooms.has_member(&user_id(), &room_id))
+        .and_then(|rooms| rooms.get(&user_id(), &room_id));
+    let Some(room) = found else {
+        return refused(ROOM_GONE);
+    };
+    if let Err(reason) = may_still_read(&room) {
+        tracing::info!(room = %room_id, reason, "A CalcGrid room's document is not told: it may no longer be read");
+        return refused(ROOM_GONE);
+    }
+    let room = moqui_lib::sync::lock(&room);
+    let mut out = BTreeMap::new();
+    out.insert("title".to_string(), Value::string(&room.title));
+    out.insert(
+        "definitionId".to_string(),
+        room.definition_id.as_ref().map_or(Value::Null, Value::string),
+    );
+    Ok(out)
+}
+
+/// `get#CalcRanges`: the cells of several ranges, what was typed and what is shown ([`Room::ranges`]).
+fn get_calc_ranges(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
+    let Some(access) = Access::of(parameters, facade) else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(room) = room_of(parameters, &access, facade) else {
+        return Ok(BTreeMap::new());
+    };
+    let room = moqui_lib::sync::lock(&room);
+    match room.ranges(&requested_columns(parameters.get("ranges").cloned())) {
+        Ok(read) => {
+            let mut out = BTreeMap::new();
+            out.insert("ranges".to_string(), from_json(&read));
+            out.insert("seq".to_string(), Value::I64(room.seq));
+            Ok(out)
+        }
+        Err(err) => refused(err.message()),
+    }
 }
 
 /// `get#CalcCellContent`: what was typed into a cell (a formula with its `=`), for the formula bar and a cell's editor.
@@ -1589,6 +1837,11 @@ fn get_calc_frame(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -
         }
     };
     let room = moqui_lib::sync::lock(&room);
+    if for_agent() {
+        if let Some(reason) = kept_from_agents(facade, &room.data_sheets) {
+            return refused(reason);
+        }
+    }
     let mut out = BTreeMap::new();
     let framed = if chart.is_empty() {
         room.frame(&range, MAX_FRAME_ROWS)

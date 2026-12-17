@@ -323,6 +323,22 @@ fn hidden_value(entity: &EntityDefinition, field: &str) -> bool {
     is_secret(field) || entity.field(field).is_some_and(|field| field.encrypt)
 }
 
+/// The fields of `entity_name` whose text reaches no model (`ai-opt-out`), of those in `requested` or with none of the ones
+/// the grid shows.
+#[must_use]
+pub fn kept_from_ai(facade: &EntityFacade, entity_name: &str, requested: &[String]) -> Vec<String> {
+    definition(facade, entity_name).map_or_else(
+        |_| Vec::new(),
+        |entity| {
+            grid_fields(&entity, requested)
+                .into_iter()
+                .filter(|field| field.ai_opt_out)
+                .map(|field| field.name.clone())
+                .collect()
+        },
+    )
+}
+
 /// The related entity a field is the single key of: a `one` relationship whose one key pair is this field.
 fn related_of(entity: &EntityDefinition, field: &str) -> Option<(String, String)> {
     entity

@@ -216,7 +216,8 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
   sheet) is made at once in what they see, and no rollback takes it back. So read, work out and check everything, then
   make the one change, and do nothing after it that can fail. A call that fails after such a change is told that the
   document was changed, and one whose failure came after the commit (a commit hook) that its change was saved. Give a
-  sheet its edits in one `edit#CalcDocument` with `allOrNone`, which keeps none of them when one is refused.
+  sheet its edits in one `edit#CalcDocument` with `allOrNone`, which keeps none of them when one is refused, and try them
+  for the preview with `tryOnly`.
 - **The answer** is what a script of the actions returns (the last line of actions written in XML is then
   `<script>return out</script>`), or the results of the service. Return plain data: the agent reads it as JSON.
 - **The parameters** are a service's `in-parameters`: the same types, defaults, checks and nesting. A List's nested

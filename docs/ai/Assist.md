@@ -623,6 +623,31 @@ The skill `board-drawing` (basic-comms) says how to draw a process from a text. 
 `BoardDraw.spec.js` (framework), the tools by `Boards.spec.js` (basic-comms), and the measure of text against the browser's
 by `BoardTextWidths.spec.js` (framework, client).
 
+### Sheets and data grids
+
+On a [sheet](../tools/Database.md#calcgrid-and-access-profiles) (Dashboards › CalcGrid, Insights, and the calc mode of
+Tools › Data › Grid) Assist has three tools, defined in `Dashboards/CalcGrid.xml` (`tools/template/CalcTools.js`):
+
+| Tool | Does | Asks |
+| --- | --- | --- |
+| `sheet_read` | What is typed in a range and what it comes to; with no range the sheets, the top of each and the charts | no |
+| `sheet_edit` | Cells, rows and columns, styles, charts, a new sheet | once for the sheet |
+| `sheet_save` | Saves it: the formulas and charts, with everyone's edits | each time |
+
+- **The open sheet.** They work in the room the user has it open in (`roomId`, which the page's state says with the range
+  selected and how many edits are not saved), so an edit shows at once to everyone who has it open. `sheet_read` with a
+  `documentId` opens a saved one. A sheet not saved yet lives on one server: on another the tool says to save it first.
+- **An edit is whole or nothing**, and an agent's own: "Assist for Ana" in the document's log. The user's undo never takes it
+  back, nor the reverse. Cells are named by their place, so an edit gives the `seq` it read the sheet at, and is refused when
+  rows, columns or sheets moved since.
+- **The card** says what is typed, filled, styled and drawn, what is written over, and what the formulas come to: it is tried
+  on a copy that nobody sees. An edit that would be refused is told before anyone is asked.
+- **Take back** sets back that call's cells, sizes and charts where they are now, also after a save, but for what was changed
+  since. Rows, columns and sheets it put in or took out go back only while nothing else changed. After a discard, or for a
+  sheet that was closed or first saved since, it says that it cannot.
+- **What a sheet may not tell.** A sheet with a data sheet whose entity has an [opted-out](#ai-opt-out) field, or one over
+  SQL, is refused whole to an agent, its panels on a dashboard too: a formula beside it may hold the value.
+
 ## Choosing a model
 
 The agent evaluation ([Build-Test, Agent evaluation](../Build-Test.md#agent-evaluation)) runs the same tasks on each

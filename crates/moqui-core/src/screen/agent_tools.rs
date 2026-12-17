@@ -617,11 +617,18 @@ impl std::ops::Deref for RunError {
     }
 }
 
+/// Whether this thread works for an agent: a tool it called, a screen rendered for it. What is kept from AI
+/// (`ai-opt-out`) is not read then.
+#[must_use]
+pub fn for_agent() -> bool {
+    gate::rendering_for_agent()
+}
+
 /// Whose a change of an open document is, for the document's log and its undo: `assist:<user_id>` within a tool an agent
 /// called and within its taking back, else the user's own.
 #[must_use]
 pub fn editor_key(user_id: &str) -> String {
-    if gate::rendering_for_agent() {
+    if for_agent() {
         format!("{ASSIST_EDITOR}{user_id}")
     } else {
         user_id.to_string()

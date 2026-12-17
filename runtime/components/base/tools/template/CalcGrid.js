@@ -57,6 +57,15 @@ function schedulesPath(mount) {
 // use.
 function access() {
     const mount = mountLib.state()
+    const schedules = schedulesPath(mount)
+    return Object.assign(offers(mount), {
+        canShare: mount.policy.features.share === true,
+        canSchedule: !!schedules,
+        schedulesPath: schedules
+    })
+}
+// The part of it that no screen is needed for: the accesses, the current one, and whether they author.
+function offers(mount = mountLib.state()) {
     const found = ask(CALC + ".get#CalcProfiles", {})
     const fixed = mount.policy.calcProfile
     const profiles = Array.from(found.profiles || []).filter(profile => !fixed || profile.profileId === fixed)
@@ -75,7 +84,6 @@ function access() {
               : profiles.length
                 ? profiles[0].profileId
                 : null
-    const schedules = schedulesPath(mount)
     return {
         errors: found.errors,
         userId: ec.user.userId,
@@ -83,10 +91,7 @@ function access() {
         tools,
         current,
         profiles,
-        canAuthor: found.canAuthor === true,
-        canShare: mount.policy.features.share === true,
-        canSchedule: !!schedules,
-        schedulesPath: schedules
+        canAuthor: found.canAuthor === true
     }
 }
 // Keep the access the viewer chose (a profile, or the Tools app's own) as their current one: what a dashboard panel and
@@ -266,4 +271,4 @@ function shareGroups() {
     }
 }
 
-;({access, choose, entities, documents, dashboards, addPanel, open, upload, cells, edit, content, refresh, revert, state, save, exported, close, remove, shareGroups, profileId})
+;({access, offers, choose, entities, documents, dashboards, addPanel, open, upload, cells, edit, content, refresh, revert, state, save, exported, close, remove, shareGroups, profileId})

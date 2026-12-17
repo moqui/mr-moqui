@@ -590,8 +590,14 @@ impl Secrets {
 
     /// The text of an error for the agent.
     fn error(&self, text: &str) -> String {
-        super::format::cut(&self.out_of(text), 600)
+        super::format::cut(&self.out_of(without_trace(text)), 600)
     }
+}
+
+/// An error's words without the trace of the script that threw it, which is in the log: an agent can do nothing with it.
+fn without_trace(text: &str) -> &str {
+    let words = text.split("\n    at ").next().unwrap_or(text);
+    words.strip_prefix("Error: ").unwrap_or(words)
 }
 
 /// What the path's screens set of the tool's parameters, as `preview` ran with them: those the call does not give and that
@@ -1196,7 +1202,7 @@ fn execute(
     };
     let result = match &ran {
         Ok(ran) => json!({"ok": true, "result": lazy::strip_nulls(&lazy::plain_json(&ran.value, 0))}),
-        Err(failed) => json!({"ok": false, "error": failed.message(), "stays": failed.stays}),
+        Err(failed) => json!({"ok": false, "error": without_trace(failed.message()), "stays": failed.stays}),
     };
     approval::finish(ctx, &grant.approval_id, ran.is_ok(), &result);
     if let Some(inverse) = ran.as_ref().ok().and_then(|ran| ran.inverse.as_ref()) {
@@ -1229,7 +1235,7 @@ fn execute(
     }
     answer.line = Some((line, grant.approval_id));
     Ok(answer.outcome(ran.map_err(|failed| RunError {
-        error: ContextError::new(secrets.out_of(failed.message())),
+        error: ContextError::new(secrets.out_of(without_trace(failed.message()))),
         ..failed
     })))
 }
@@ -1303,7 +1309,10 @@ impl Answer {
                 }
             }
             Err(failed) => {
-                body.insert("error".to_string(), json!(super::format::cut(failed.message(), 1200)));
+                body.insert(
+                    "error".to_string(),
+                    json!(super::format::cut(without_trace(failed.message()), 1200)),
+                );
             }
         }
         if !self.ignored.is_empty() {
