@@ -646,10 +646,12 @@ A to D, F and G before H.
 | --- | --- |
 | Fence and J1 | merged 2026-12-16 |
 | Small fixes and A | merged 2026-12-16 |
-| B | fixing its review |
+| B | merged 2026-12-16 |
+| D's rules and C | building |
+| I | measuring |
 | F4 | merged 2026-12-16 |
 | J3 | fixing its review |
-| J2 | second review |
+| J2 | reviewed; merges with J3 |
 
 ## Settled before building
 
