@@ -616,7 +616,7 @@ function board(text) {
         const elements = [...touched.values()].filter(e => before.get(e.id) || !e.isDeleted)
         const added = elements.filter(e => !before.get(e.id)).map(e => e.id)
         const inverse = {added: added.map(id => [id, mark(touched.get(id))]), before: [...before].map(([id, e]) => ({element: e, after: mark(touched.get(id))}))}
-        return {elements, inverse}
+        return {elements: JSON.parse(JSON.stringify(elements)), inverse: JSON.parse(JSON.stringify(inverse))}
     }
 
     // Items and links drawn: what has no x and y is laid out along the links, in free room or in the frame named.

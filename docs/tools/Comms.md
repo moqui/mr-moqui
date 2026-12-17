@@ -735,6 +735,10 @@ to export the drawing as Excalidraw JSON, SVG or PNG.
 to revise its source. Replacing the diagram replaces hand edits to shapes inside that frame. The wireframe
 and flowchart shapes in **Library** and the editor’s fonts load from the server.
 
+Ask Assist to draw on the open board, such as a process from a text, or to change what is there. It asks once for the board,
+everyone who has the board open sees its work at once, and **Take back** in its answer undoes a step
+([Assist, Whiteboards](../ai/Assist.md#whiteboards)).
+
 In a room, open **Room → Boards** to list or create boards. Room boards follow current membership. Archiving
 the room keeps its drawings available to read. In a call, **Whiteboard** opens a board on the stage. Viewers
 can follow the presenter’s viewport or pan independently and choose **Follow again**. Hosts can change who draws.

@@ -557,6 +557,35 @@ board_draw (write): Draw on the board. Add shapes, text and arrows, or a flow th
 The tests are in `tools/screen_tool_tests.rs` and `run/screen_note_tests.rs`, and of MCP in `tests/mcp_present.rs` of
 `moqui-llm`.
 
+### Whiteboards
+
+On a [whiteboard](../tools/Comms.md#whiteboards) (Boards › Board) Assist has four tools, defined in `Boards/Board.xml`:
+
+| Tool | Does | Asks |
+| --- | --- | --- |
+| `board_read` | The frames, shapes, texts and arrows as text, with ids, places and links: the whole board, a frame, or ids | no |
+| `board_draw` | Adds shapes, notes and texts with arrows between them, in free room or in a frame | once for the board |
+| `board_change` | Moves, rewords, recolors, resizes or deletes parts by id; arrows go along with their shapes | once for the board |
+| `board_create` | A new board, in the user's notes or a wiki space | each time |
+
+- **The live board.** They work on the scene as it is now. A change shows at once to everyone who has the board open, and one
+  that someone made meanwhile is never written over: the tool works its change out anew. A board nobody has open is saved
+  as one version a minute after the last call ([Revision-Management](../data/Revision-Management.md#whiteboard-revisions)).
+  A version's note names Assist for the user.
+- **The model gives a simple form**, words and links, never Excalidraw's JSON. The server makes whole elements, sized by the
+  widths of the board's fonts (`org/moqui/resource/WikiBoardDraw.js`). Shapes without a place are laid out along their links as
+  a flow: in layers, with few crossings, room for the words on the arrows, and a way around for a step that goes back. The
+  answer names what stands on something else.
+- **Access** is the page's (`get#WikiPageAccess`). In a call that shows the board a member may also do there what the call
+  lets them. The card says who sees it (`WikiServices.get#WikiPageReaders`): those the space or the page lets in, or the
+  members of the chat room. A link in a shape must be one a click may open.
+- **Take back** leaves out a shape that someone changed since, with its words, and one that someone tied an arrow of theirs
+  to.
+
+The skill `board-drawing` (basic-comms) says how to draw a process from a text. The scripts are tested by
+`BoardDraw.spec.js` (framework), the tools by `Boards.spec.js` (basic-comms), and the measure of text against the browser's
+by `BoardTextWidths.spec.js` (framework, client).
+
 ## Choosing a model
 
 The agent evaluation ([Build-Test, Agent evaluation](../Build-Test.md#agent-evaluation)) runs the same tasks on each

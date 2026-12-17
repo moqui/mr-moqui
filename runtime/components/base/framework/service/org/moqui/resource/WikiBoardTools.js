@@ -1,0 +1,143 @@
+// CC0 plus patent grant. What the tools of a whiteboard's screens do (board_read, board_draw, board_change), as the user
+// and on the board as it is now: the live one when people have it open. The shapes are WikiBoardDraw.js's. A change reads
+// the board, works out its elements and writes them all at once (CollabServices.edit#CollabBoard); when someone changed one
+// of them in between it is worked out anew, so nothing is written over.
+
+const COLLAB = 'org.moqui.resource.CollabServices.'
+const {board, short, given} = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardDraw.js')
+const call = (name, parameters) => ec.service.sync().name(name).parameters(parameters).disableAuthz().call() || {}
+const find = (name, fields) => ec.entity.find(name).condition(fields).disableAuthz()
+const failed = () => { if (ec.message.hasError()) { const why = ec.message.errorsString; ec.message.clearErrors(); throw Error(why) } }
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+const named = (id, text) => text ? `"${short(text, 40)}"` : id
+
+// The user's leg in a live call that has the board open and lets them do more there than the wiki does: a board on a call's
+// stage is seen and drawn on by those in the call, whoever may open its page.
+function legOf(wikiPageId, edit) {
+    const access = call('org.moqui.resource.WikiServices.get#WikiPageAccess', {wikiPageId})
+    ec.message.clearErrors()
+    if (access.canView && (!edit || access.canUpdate && !access.readOnly)) return {}
+    for (const shown of find('moqui.call.CallBoard', {wikiPageId, closedDate: null}).list()) {
+        const people = find('moqui.call.CallParticipant', {callSessionId: shown.callSessionId, userId: ec.user.userId, admissionStatusId: 'CasAdmitted'}).list()
+        for (const person of people) for (const leg of find('moqui.call.CallLeg', {callParticipantId: person.callParticipantId, statusId: 'ClsAnswered'}).list()) {
+            const place = {callSessionId: shown.callSessionId, callLegId: leg.callLegId}
+            const grant = call('org.moqui.call.MeetingBoardServices.get#MeetingBoardGrant', {wikiPageId, userId: ec.user.userId, ...place})
+            ec.message.clearErrors()
+            if (edit ? grant.canEdit : grant.canView) return place
+        }
+    }
+    return {}
+}
+function open(wikiPageId, edit) {
+    if (!wikiPageId) throw Error('wikiPageId is required: the id of the board\'s page')
+    const leg = legOf(wikiPageId, edit)
+    const read = call(COLLAB + 'get#CollabBoard', {documentKey: 'WikiPage:' + wikiPageId, ...leg})
+    failed()
+    if (edit && !read.canEdit) throw Error('You may look at this board and not change it')
+    return {leg, board: board(read.scene)}
+}
+// Work out a change of the board and write it; again when someone changed a part of it meanwhile.
+function write(wikiPageId, work) {
+    for (let turn = 0; turn < 4; turn++) {
+        const at = open(wikiPageId, true), made = work(at.board)
+        if (!made.elements.length) return made
+        const out = call(COLLAB + 'edit#CollabBoard', {documentKey: 'WikiPage:' + wikiPageId, elementList: made.elements, ...at.leg})
+        failed()
+        if (!out.changedIdList?.length) return made
+    }
+    throw Error('Others are changing these shapes just now: read the board and try again')
+}
+
+function read({wikiPageId, frame, ids}) {
+    return open(wikiPageId).board.describe({frame, ids: Array.from(ids || [])})
+}
+const overlapsOf = made => made.overlaps.length ? {overlaps: made.overlaps, hint: 'Put these right with board_change, or tell the user.'} : {}
+const plan = p => ({items: Array.from(p.items || []), links: Array.from(p.links || []), frame: p.frame, direction: p.direction})
+function draw(p) {
+    const made = write(p.wikiPageId, b => b.draw(plan(p)))
+    const out = {at: made.at, shapes: made.shapes, arrows: made.arrows, ...(made.frame ? {frame: made.frame} : {}), ...(Object.keys(made.ids).length ? {idsMade: made.ids} : {}), ...overlapsOf(made)}
+    return {...out, inverse: made.inverse}
+}
+function change(p) {
+    const made = write(p.wikiPageId, b => b.change(Array.from(p.changes || [])))
+    return {changed: made.changed, ...(made.alsoDeleted.length ? {alsoDeleted: made.alsoDeleted} : {}), ...overlapsOf(made), inverse: made.inverse}
+}
+function takeBack(wikiPageId, inverse) {
+    const made = write(wikiPageId, b => b.takeBack(inverse))
+    if (made.left.length) ec.message.addMessage('Left as they are, since someone changed them: ' + made.left.map(l => named(l.id, l.text)).join(', '))
+    return {undone: made.elements.length}
+}
+
+// In words what a call would do, for the card its user approves: worked out on the board as it is, so what cannot be done
+// is told before anyone is asked.
+function previewDraw(p) {
+    const asked = plan(p), made = open(p.wikiPageId, true).board.draw(asked)
+    const texts = asked.items.map(item => short(item.text, 40)).filter(Boolean)
+    const some = texts.slice(0, 12).map(text => `"${text}"`).join(', ') + (texts.length > 12 ? ` and ${texts.length - 12} more` : '')
+    const parts = [...(asked.items.length ? [count(asked.items.length, 'shape') + (some ? ` (${some})` : '')] : []), ...(asked.links.length ? [count(made.arrows.length, 'arrow')] : [])]
+    return `Draws ${parts.join(' and ')}${made.frame ? ` in the ${made.newFrame ? 'new ' : ''}frame "${short(p.frame, 60)}"` : ' in free room'}.`
+        + (made.overlaps.length ? `\n${made.overlaps.join('\n')}` : '')
+}
+function previewChange(p) {
+    const b = open(p.wikiPageId, true).board, changes = Array.from(p.changes || [])
+    const lines = changes.map((c, i) => {
+        const e = b.find(c.id, `change ${i + 1}`), name = `${e.type} ${named(e.id, b.textOf(e))}`
+        if (String(c.delete) === 'true') return `Deletes the ${name}${e.type === 'frame' ? ' with what is in it' : ''}`
+        const does = [...(['x', 'y', 'dx', 'dy'].some(k => given(c[k])) ? ['moves it'] : []), ...(given(c.text) ? [`its text to "${short(c.text, 80)}"`] : c.text === '' ? ['takes its text out'] : []),
+            ...(given(c.width) || given(c.height) ? ['its size'] : []), ...(given(c.color) ? [`its color to ${c.color}`] : []),
+            ...(given(c.link) ? [`its link to ${short(c.link, 120)}`] : c.link === '' ? ['takes its link out'] : []), ...(given(c.frame) ? [`puts it in the frame ${short(c.frame, 60)}`] : c.frame === '' ? ['takes it out of its frame'] : [])]
+        return `Changes the ${name}: ${does.join(', ')}`
+    })
+    const made = b.change(changes)
+    if (made.alsoDeleted.length) lines.push(`Deletes ${count(made.alsoDeleted.length, 'more part')} that hung on those`)
+    return lines.slice(0, 40).join('\n') + (lines.length > 40 ? `\nand ${lines.length - 40} more` : '')
+}
+
+// A new board in a space, or in the user's own notes, and the screen that shows it.
+function create({wikiSpaceId, pageName}) {
+    const made = call('org.moqui.resource.WikiServices.create#WikiBoard', {wikiSpaceId: wikiSpaceId || null, pageName})
+    failed()
+    const root = (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms').replace(/\/+$/, '').replace(/^\/qapps\//, '/apps/')
+    return {wikiPageId: made.wikiPageId, screen: `${root}/Boards/Board?wikiPageId=${encodeURIComponent(made.wikiPageId)}`}
+}
+
+// Who sees a wiki page, for the card of an agent's tool that changes it (AgentServices.get#DocumentReaders).
+function readers(wikiPageId) {
+    const page = find('moqui.resource.wiki.WikiPage', {wikiPageId}).one()
+    const may = page && (call('org.moqui.resource.WikiServices.get#WikiPageAccess', {wikiPageId}).canView || legOf(wikiPageId).callLegId)
+    ec.message.clearErrors()
+    if (!may) { ec.message.addError(ec.l10n.localize('Page not found')); return {} }
+    const space = find('moqui.resource.wiki.WikiSpace', {wikiSpaceId: page.wikiSpaceId}).one()
+    const title = String(page.pagePath || '').split('/').pop() || space?.description || page.wikiSpaceId
+    const people = ids => {
+        const others = [...new Set(ids)].filter(id => id !== ec.user.userId)
+        const names = others.slice(0, 5).map(id => { const user = find('moqui.security.UserAccount', {userId: id}).one(); return user?.userFullName || user?.username || id })
+        return others.length > 5 ? `${names.join(', ')} and ${others.length - 5} more` : names.join(', ')
+    }
+    const said = []
+    const room = find('moqui.chat.ChatRoom', {wikiSpaceId: page.wikiSpaceId}).one()
+    if (room) {
+        const members = find('moqui.chat.ChatRoomMember', {chatRoomId: room.chatRoomId, leftDate: null}).list().map(m => m.userId).filter(Boolean)
+        const others = people(members)
+        said.push(others ? `${others} in the room ${short(room.roomName || 'of the chat', 60)}` : `only you in the room ${short(room.roomName || 'of the chat', 60)}`)
+        if (room.visibilityEnumId && room.visibilityEnumId !== 'CrvMembers') said.push('everyone else who may read the room')
+    } else {
+        // a page is seen by those its space lets in, and one restricted by those of them it names
+        const rows = entity => find(entity, entity.endsWith('PageUser') ? {wikiPageId} : {wikiSpaceId: page.wikiSpaceId}).list().filter(u => u.allowView === 'Y' || u.allowAdmin === 'Y').map(u => u.userId)
+        const limited = [...(space?.restrictView === 'Y' ? [rows('moqui.resource.wiki.WikiSpaceUser')] : []), ...(page.restrictView === 'Y' ? [rows('moqui.resource.wiki.WikiPageUser')] : [])]
+        if (!limited.length) said.push(`every user, in the space ${short(space?.description || page.wikiSpaceId, 60)}`)
+        else {
+            const others = people(limited.reduce((a, b) => a.filter(id => b.includes(id))))
+            said.push(others || 'only you')
+            said.push('administrators')
+        }
+    }
+    // a public site shows a page's published version, which a change leaves as it is
+    const outsideList = []
+    for (const shown of find('moqui.call.CallBoard', {wikiPageId, closedDate: null}).list()) {
+        const session = find('moqui.call.CallSession', {callSessionId: shown.callSessionId}).one()
+        if (session && session.statusId !== 'CssEnded') said.push('those in the call that shows it')
+    }
+    return {title, readers: [...new Set(said)].join(', and '), outsideList}
+}
+;({read, draw, change, takeBack, previewDraw, previewChange, create, readers})

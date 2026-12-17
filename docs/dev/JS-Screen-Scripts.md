@@ -265,7 +265,8 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
 - **`readers`** names the service that tells who sees the document, for the card. It implements
   `org.moqui.agent.AgentServices.get#DocumentReaders`: from `documentId` the `title` the card calls it by, `readers` (a
   line, such as "Ana, Ben and the members of Design"), and `outsideList`, the people outside who see it (`id`, the same at
-  each look, and `name`), such as by a public link. It runs as the user in the read fence. When someone new is outside, the
+  each look, and `name`), such as by a public link. It runs as the user in the read fence, with no right to it asked: it
+  refuses itself a document the user may not see. When someone new is outside, the
   user is asked again; when the service fails, each change asks. `moqui check` refuses a `document` tool without it, and
   one whose `authz-action` is `delete`: what deletes asks each time. The guests of live calls are looked at without it.
 - **No request reaches a tool**: it has no URL, and a transition does not call it. Put what a button and a tool both do
