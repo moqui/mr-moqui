@@ -31,7 +31,7 @@ use crate::user::{grant_not_ended, grant_open};
 
 const DEFAULT_PRIVILEGED_GROUPS: &str = "ADMIN,ADMIN_ADV,SYSMSG_RECEIVE";
 const DEFAULT_SEALED_PERMISSIONS: &str =
-    "GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,REPORT_SAVE_LOCATION,ENCRYPTION_REWRAP,KEY_ROTATE,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin,MESH_ADMIN,MESH_ADMIN_TRUST,MESH_RADIO_KEY,ML_MODEL_ADMIN";
+    "GROOVY_SHELL_WEB,SQL_RUNNER_WEB,SSH_SHELL,TERMINAL_HOST,LOAD_RUNNER,INSTANCE_ADMIN,ADMIN_LOGIN_AS,ADMIN_PASSWORD,SearchRemote,DashboardRemote,REST_SCHEMA,LlmGatewayUse,COMPONENT_DEPLOY,CONF_EDIT,LISTENER_CONTROL,DATABASE_ADMIN,DATABASE_EXTERNAL,ADMIN_CONSTITUTION_GLOBAL,ADMIN_IDENTITY_GLOBAL,ADMIN_ACCESS_MANAGE,ADMIN_BACKUP_DOWNLOAD,GIT_CI_ADMIN,GIT_REPOSITORY_ADMIN,REPORT_SAVE_LOCATION,ENCRYPTION_REWRAP,KEY_ROTATE,VAULT_ADMIN,VAULT_RECOVERY,AgentCodeHost,AgentCodeAdmin,MESH_ADMIN,MESH_ADMIN_TRUST,MESH_RADIO_KEY,ML_MODEL_ADMIN,WIKI_ANY_HTML";
 
 /// How many times `UserSecurityChecks` ran on this thread, for a load report to show the ECAs fired.
 pub fn security_checks_run() -> u64 {
@@ -544,6 +544,30 @@ mod tests {
             "LISTENER_CONTROL",
         ] {
             assert!(sealed.contains(permission), "{permission}");
+        }
+    }
+
+    /// The defaults are the fallback copy of `MoquiDefaultConf.xml`'s `user-facade/authz` lists, used when a conf has
+    /// none: they are the same ids, so a permission the conf seals is sealed without it too.
+    #[test]
+    fn the_defaults_are_the_framework_confs_lists() {
+        let conf = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../runtime/components/base/framework/conf/MoquiDefaultConf.xml");
+        let root = moqui_lib::node::MNode::parse_file(&conf).unwrap();
+        let authz = root
+            .first_named("user-facade")
+            .and_then(|user| user.first_named("authz"))
+            .expect("user-facade/authz");
+        for (attribute, defaults) in [
+            ("sealed-permissions", DEFAULT_SEALED_PERMISSIONS),
+            ("privileged-groups", super::DEFAULT_PRIVILEGED_GROUPS),
+        ] {
+            let listed = authz.attribute(attribute).unwrap_or_default();
+            assert_eq!(
+                join_ids(None, defaults, &[]),
+                join_ids(Some(&listed), "", &[]),
+                "{attribute}"
+            );
         }
     }
 

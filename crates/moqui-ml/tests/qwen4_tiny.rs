@@ -526,6 +526,80 @@ fn a_call_that_fails_in_its_prompt_fails_alone() {
     assert_eq!(ask(&session, &messages, json!({})).0, alone);
 }
 
+/// A prompt of more tokens than a JavaScript array's first 65,536 slots is queued whole (and stopped, as it would run for
+/// long).
+#[test]
+fn a_prompt_past_65536_tokens_is_queued() {
+    let dir = scratch("long");
+    let engine = shared_engine();
+    let mut spec = shared_spec(&dir, 1);
+    spec.settings["max_tokens"] = json!(80_000);
+    let session = engine.open(&spec, "test", json!({})).unwrap();
+    let pending = session.send(Request::Generate {
+        messages: json!([{"role": "user", "content": "a".repeat(70_000)}]),
+        options: json!({"max_tokens": 1}),
+        images: Vec::new(),
+    });
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    pending.stop();
+    match pending.wait() {
+        Ok(Response::Generated { result, .. }) => {
+            assert_eq!(result["finish"], "stop", "{result}");
+            assert!(result["usage"]["input"].as_u64().unwrap() > 70_000, "{result}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// `held` says what the model's replies slowed to since layers went to RAM: the speed of a reply that ran alone with the
+/// fewest there, and of one since; nothing while only one of them is known. `info` answers it after each reply, with as
+/// many layers there as `AT` says.
+const RATES: &str = r#"(() => {
+const M = ec.ml.require("qwen4.js")
+const AT = [1, 1, 3, 3, 1]
+return Object.assign({}, M, {
+    load(weights, conf) {
+        const model = M.load(weights, conf)
+        const q = model.q
+        model.at = 0
+        model.q = {mtp: q.mtp, image_token: q.image_token, plan: q.plan, step: (c, o) => q.step(c, o),
+            make_room: () => 0, held: () => ({gpus: [], aside: {layers: AT[model.at], of: 4}})}
+        return model
+    },
+    info(model) {
+        const run = jobs => { while (M.step(model, jobs).some(r => !r)) {} }
+        const ask = text => M.start(model, [{role: "user", content: text}], {max_tokens: 40}, () => true)
+        const out = []
+        for (model.at = 0; model.at < AT.length; model.at++) {
+            if (model.at === 2) M.make_room(model, "cuda:0", 1)
+            else run([ask("a question")])
+            out.push(M.held(model).aside)
+            if (model.at === 3) { model.rates.now = null; run([ask("one"), ask("another")]); out.push(M.held(model).aside) }
+        }
+        return {asides: out}
+    }
+})
+})()"#;
+
+#[test]
+fn held_says_what_layers_in_ram_cost() {
+    let dir = scratch("rates");
+    let mut spec = shared_spec(&dir, 2);
+    spec.script = dir.join("rates.js");
+    std::fs::write(&spec.script, RATES).unwrap();
+    let engine = shared_engine();
+    let session = engine.open(&spec, "test", json!({})).unwrap();
+    let Ok(Response::Info(info)) = session.call(Request::Info) else {
+        panic!("{:?}", session.call(Request::Info))
+    };
+    let asides = info["asides"].as_array().unwrap();
+    let rates = |n: usize| (asides[n]["rate"].is_number(), asides[n]["rate_before"].is_number());
+    let got: Vec<_> = (0..asides.len()).map(rates).collect();
+    let (no, both) = ((false, false), (true, true));
+    // as loaded, twice; moved and no reply since; a reply since; two at once, which say nothing; back
+    assert_eq!(got, [no, no, no, both, no, no], "{info}");
+}
+
 /// An image token the model wrote as its reply's last is not the next prompt's image, which is read whole.
 #[test]
 fn a_written_image_token_is_no_image() {
