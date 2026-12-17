@@ -568,7 +568,11 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 - **Pagination comes from the service.** A list a service pages returns its `<list>PageIndex`, `PageSize`,
   `PageMaxIndex`, `PageRangeLow` and `PageRangeHigh` (`ProductsLib.page`, Accounting's `find#Records`). A short,
   bounded list (a preview's findings, an audit trail, a document's lines) is `paginate="false"`. Never set the page
-  fields by hand to fake one page: Accounting P2 had sixty such lines.
+  fields by hand to fake one page: Accounting P2 had sixty such lines. The keys are named for the list the form-list
+  shows (`list="slipRows"` reads `slipRowsCount` and `slipRowsPageMaxIndex`), not for the service's out-parameter it was
+  copied from; `moqui lint --screens` fails a paged list whose screen sets another list's keys. A list the service cuts at
+  a limit says so ("Showing the first 500"), and a list drawn with more than `screen-facade@list-warn-rows` (500) rows and
+  no page keys is logged as a warning.
 - **A row action's dialog id carries the row's key** (`EditLine_${acctgTransEntrySeqId}`); a fixed id repeats on
   every row.
 - **Columns by width.** The browser leaves out a list's lowest-priority columns as the window narrows and puts them back as
