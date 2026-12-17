@@ -95,7 +95,8 @@ password widgets.
 - `state` is what the page's own components show now, by name: the shapes selected on a board, a sheet's range, how many
   cells are not saved. A component gives it with `<m-screen-context :state="...">`, a screen with the `state` of its
   [`context`](../ui/Qvt-Client.md#shell-data-and-providers) element. At most 20 names with plain values of 200 characters;
-  a secret name, the name of an `ai-opt-out` field and a component in an `ai-opt-out` section or screen are left out. The
+  a secret name, the name of an `ai-opt-out` field and a component in an `ai-opt-out` section or screen are left out; the
+  server leaves out the names of the opted-out fields of the path's screens too, whatever a client sends. The
   tail has it in one line of at most 400 characters, each value in quotes. The terminal sends the `context` element's
   record and state, as the server rendered them.
 - `editor` is a dev-aide page's file ([Dev-AIDE](../tools/Dev-AIDE.md#the-guided-tools-and-the-workspace)): its root and
@@ -504,7 +505,7 @@ It is told when it comes to the screen (`crates/moqui-llm/src/run/screen_note.rs
 
 ```
 <screen-tools screen="/apps/comms/Board?wikiPageId=100" title="Board">
-This screen has tools for you. Run one with run_tool, with its name and the parameters as they are here; ...
+This screen has tools for you. Run one with run_tool, with its name and the parameters as they are here: ...
 
 Read the board before you change it. ...
 
@@ -519,17 +520,20 @@ board_draw (write): Draw on the board. Add shapes, text and arrows, or a flow th
   with the names and the page. `turn` and `retry` keep the page with the message (`page` in its metadata).
 - **The agent goes there.** The answer of `screen` `go`, or of a press that leads to another screen, ends with the same
   block, and so does that of `page` `go`, outside the text of the page, which is untrusted. It is not cut with a long
-  answer. Going there again gives the line.
+  answer. Another page of a screen already told (another board) gives the line, and the page told last nothing more.
+- **A page** is the screen's path with the parameters its tools declare; others, as a list's page, make no other. The URL told
+  is encoded, its path too, and leaves out parameters named or shaped like secrets.
 - **Once for a screen in a conversation.** Each message that told has a mark in its metadata (`screenTools`: the path and a
   hash of the block), so the messages still sent say what was told. The block is told again when it changed (other tools,
   or other parameters since the page has a value for one), and at the end of the history after a compaction that took it
-  out, when the user's page or the agent's own screen is still there. Nothing sent before is changed, so the provider's
-  cache holds.
+  out, when the user's page or the agent's own screen is still there. The page told last stays the last, as a call without
+  `screen` works on it. Nothing sent before is changed, so the provider's cache holds.
 - **An MCP client** keeps a context of its own, so each `screen` `go` there has the whole block, which says to name the page
   in `run_tool`'s `screen`.
 - **From elsewhere** `find_tools` and `discover` (`screens` and `services`) name the tools of screens that match the words,
-  with the paths to go to. They are matched in the screen index, which is in memory; at most 12 screens of a search are then
-  asked what the user may run there.
+  with the paths to go to. They are matched in the screen index, which is in memory; a search then asks at most 50 screens
+  what the user may run there, until 12 have something. The first look at every screen takes seconds, so until `discover`
+  has made it `find_tools` only points there.
 - **What it names** is what the user may run, the agent's policy and role offer, and the user did not
   [turn off for agents](#turning-things-off-for-agents). A screen in an `ai-opt-out` place, a proposed screen and a preview
   have none. A screen with nothing to tell adds nothing to the prompt.

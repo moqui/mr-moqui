@@ -101,18 +101,39 @@ pub(super) fn state_of(caller: &Caller, params: &Params) -> Option<DrawerState> 
     let extra = crate::facade(&caller.factory).conf().content_log.redact_keys.clone();
     params.json("state").map(|value| {
         let mut state = DrawerState::of(&value, &extra);
-        // the clients leave out what is opted out of AI; a screen under one that is has nothing to show here either
-        if !state.shown.is_empty() && kept_from_agents(&caller.factory, &state.path) {
-            state.shown.clear();
+        // what is opted out of AI is not shown here, whatever the client says: the terminal does not know its fields
+        if !state.shown.is_empty() {
+            drop_opted_out(&caller.factory, &mut state);
         }
         state
     })
 }
 
-/// Whether the screen at `path`, or one above it, is opted out of AI (`ai-opt-out`).
-fn kept_from_agents(factory: &ExecutionContextFactory, path: &str) -> bool {
-    moqui_core::screen::ScreenUrlInfo::parse(factory, &crate::screen::root_screen(factory), path, 0)
-        .is_ok_and(|info| info.path_defs.iter().any(|def| def.ai_opt_out))
+/// Leave out of what the page shows what its screens keep from AI (`ai-opt-out`): all of it on a screen that is opted out or
+/// below one, else the values with the name of an opted-out field, or that name as a multi row's or a find's has it.
+fn drop_opted_out(factory: &ExecutionContextFactory, state: &mut DrawerState) {
+    const ENDS: [&str; 8] = ["op", "not", "ic", "from", "thru", "period", "poffset", "pdate"];
+    let root = crate::screen::root_screen(factory);
+    let Ok(info) = moqui_core::screen::ScreenUrlInfo::parse(factory, &root, &state.path, 0) else {
+        return;
+    };
+    if info.path_defs.iter().any(|def| def.ai_opt_out) {
+        state.shown.clear();
+        return;
+    }
+    for def in &info.path_defs {
+        for field in moqui_core::screen::form::ai_opt_out_fields(factory, def) {
+            state.shown.retain(|name, _| {
+                name.strip_prefix(&field).is_none_or(|rest| {
+                    let end = rest.strip_prefix('_');
+                    let of_field = end.is_some_and(|end| {
+                        ENDS.contains(&end) || (!end.is_empty() && end.bytes().all(|byte| byte.is_ascii_digit()))
+                    });
+                    !rest.is_empty() && !of_field
+                })
+            });
+        }
+    }
 }
 
 /// Make `client_id` the conversation's follow owner (or, with `release`, give it up when it is), and raise its page
