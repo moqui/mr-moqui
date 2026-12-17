@@ -28,11 +28,10 @@ const MANAGE = "ADMIN_SETTINGS_MANAGE"
 const scanLimit = 2000
 const maxTranslation = 4000
 
-const likeText = value => "%" + String(value).replace(/[\\%_]/g, character => "\\" + character) + "%"
 function anyLike(fields, value) {
     const factory = ec.entity.conditionFactory
     return factory.makeCondition(
-        fields.map(field => factory.makeCondition(field, "like", likeText(value)).ignoreCase()),
+        fields.map(field => factory.makeCondition(field, "contains", value).ignoreCase()),
         "or"
     )
 }
