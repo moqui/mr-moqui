@@ -177,7 +177,7 @@ feature("a board's tools draw on it, tell it in words and take a call back, unde
         const after = agentTool(page, "board_read", {frame: "Returns"})
         const back = agentTool(page, "board_change", {changes: [{id: "ok", delete: true}, {id: "ask", text: "They ask"}]}, {takeBack: changed.inverse})
         const again = agentTool(page, "board_read", {})
-        const bad = [{items: [{text: "x", link: "javascript:alert(1)"}]}, {items: [{text: "x"}], links: [{from: "x", to: "gone"}]}].map(p => {
+        const bad = [{items: [{text: "x", link: "javascript:alert(1)"}]}, {items: [{text: "x"}], links: [{from: "x", to: "gone"}]}, {mermaid: "flowchart LR; A-->B"}].map(p => {
             try { agentTool(page, "board_draw", p); return "drawn" } catch (e) { return String(e.message) }
         })
         const told = boardCall("org.moqui.resource.WikiServices.get#WikiPageReaders", {documentId: wikiPageId})
@@ -196,7 +196,7 @@ feature("a board's tools draw on it, tell it in words and take a call back, unde
         r.changed.value.alsoDeleted.join() === "ask-to-ok"
         r.after.includes('ask rectangle "They ask"') && !r.after.includes("diamond")
         r.back.undone > 0 && r.again.includes('"Customer asks"') && r.again.includes("ask-to-ok arrow: ask -> ok")
-        r.bad[0].includes("is not one a board may have") && r.bad[1].includes('no "gone" on the board')
+        r.bad[0].includes("is not one a board may have") && r.bad[1].includes('no "gone" on the board') && r.bad[2].includes("give items and links instead")
         r.told.title === "Tool sketch" && r.told.readers.startsWith("only you") && !r.told.outsideList?.length
         r.made.screen.endsWith("/Boards/Board?wikiPageId=" + r.made.wikiPageId)
         r.other.includes("board not found") && r.otherReaders.includes("Page not found")

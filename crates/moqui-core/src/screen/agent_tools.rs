@@ -108,6 +108,8 @@ pub struct AgentTool {
     pub document: Option<String>,
     /// The service that tells who sees that document (`org.moqui.agent.AgentServices.get#DocumentReaders`).
     pub readers: Option<String>,
+    /// The parameter that takes Mermaid source, which the user's page turns into shapes before the tool runs.
+    pub mermaid: Option<String>,
     /// The single service of one with a `service-call`.
     pub service: Option<String>,
     authz_action: Option<String>,
@@ -246,6 +248,7 @@ impl AgentTool {
                 .unwrap_or_default(),
             document: set("document"),
             readers: set("readers"),
+            mermaid: set("mermaid"),
             authz_action,
             service,
             parameters,
@@ -256,6 +259,15 @@ impl AgentTool {
         };
         if tool.readers.is_some() && tool.document.is_none() {
             return Err(format!("agent-tool {}: readers is for a document", tool.name));
+        }
+        if let Some(name) = &tool.mermaid {
+            let own = tool.parameters.as_ref();
+            if !own.is_some_and(|def| def.in_params.iter().any(|param| param.name == *name)) {
+                return Err(format!(
+                    "agent-tool {}: mermaid names no parameter of it: {name}",
+                    tool.name
+                ));
+            }
         }
         if tool.take_back.is_some() {
             if tool.read_only() {
@@ -502,6 +514,9 @@ pub struct ScreenTool {
     pub document: Option<String>,
     /// The service that tells who sees that document.
     pub readers: Option<String>,
+    /// The parameter whose Mermaid source the user's page turns into shapes first: the call then has it as
+    /// `{source, shapes}`.
+    pub mermaid: Option<String>,
     /// It can say what a call would change ([`preview`]).
     pub has_preview: bool,
     /// A call of it that answered an inverse can be undone ([`take_back`]).
@@ -860,6 +875,7 @@ impl Shape {
                 read_only: tool.read_only(),
                 document: tool.document.clone(),
                 readers: tool.readers.clone(),
+                mermaid: tool.mermaid.clone(),
                 has_preview: tool.has_preview(),
                 has_take_back: tool.has_take_back(),
                 service: tool.service.clone(),

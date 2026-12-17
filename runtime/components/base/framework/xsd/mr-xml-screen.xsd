@@ -399,6 +399,10 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="readers" type="name-full"><xs:annotation><xs:documentation>The service that tells who sees the
             document, for the card that asks (it implements org.moqui.agent.AgentServices.get#DocumentReaders). It runs as the
             user in the read fence; one that fails makes every change ask.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="mermaid" type="name-field"><xs:annotation><xs:documentation>The parameter (type Object) that takes
+            Mermaid source. Before the tool runs the user's open page turns it into shapes, and the tool has the parameter as a Map:
+            source, the text, and shapes, the List that Excalidraw's converter gives (type, x, y, width, height, label, points,
+            start, end). With no page that answers it stays the text.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="agent-tool-include"><xs:annotation><xs:documentation>
         A tool that another screen defines, or an extension of it (not one it includes), as if it were defined here:

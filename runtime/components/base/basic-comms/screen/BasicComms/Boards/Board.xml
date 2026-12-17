@@ -85,7 +85,7 @@
         </in-parameters>
         <actions><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').read(context)</script></actions>
     </agent-tool>
-    <agent-tool name="board_draw" title="Draw on the board" document="wikiPageId" readers="org.moqui.resource.WikiServices.get#WikiPageReaders">
+    <agent-tool name="board_draw" title="Draw on the board" document="wikiPageId" mermaid="mermaid" readers="org.moqui.resource.WikiServices.get#WikiPageReaders">
         <description>Add shapes, notes and texts with arrows between them. Without x and y they are laid out along the links, as a flow, in free room. Answers their ids and what overlaps.</description>
         <in-parameters>
             <parameter name="wikiPageId" required="true"/>
@@ -103,6 +103,7 @@
                     <parameter name="color"/><parameter name="dashed" type="Boolean"/></parameter></parameter>
             <parameter name="frame"><description>Title of a new frame around it, or a frame on the board to draw in</description></parameter>
             <parameter name="direction"><description>right or down</description></parameter>
+            <parameter name="mermaid" type="Object"><description>Mermaid source, in place of items and links, for other kinds of diagram. Needs the user's open page</description></parameter>
         </in-parameters>
         <preview><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').previewDraw(context)</script></preview>
         <take-back><script>return ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').takeBack(wikiPageId, inverse)</script></take-back>

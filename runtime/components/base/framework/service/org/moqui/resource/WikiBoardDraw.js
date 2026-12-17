@@ -144,11 +144,17 @@ function textElement(id, text, size, family = HAND) {
     return {...base(id, 'text', 0, 0, width, height), text, originalText: text, fontSize: size, fontFamily: family, textAlign: 'left', verticalAlign: 'top',
         containerId: null, autoResize: true, lineHeight: lineHeightOf(family)}
 }
-// Put a shape's words in its middle, wrapped to it; the shape grows when they need it.
+// Put a shape's words in its middle, wrapped to it; the shape grows when they need it, on both sides for a long word.
 function fitText(shape, label, text = label.originalText || label.text) {
     const size = label.fontSize, family = label.fontFamily
     let room = inside(shape)
-    if (room.width < size) { shape.width = round(Math.max(shape.width, holding(shape.type, {width: size * 4, height: size}).width)); room = inside(shape) }
+    const word = Math.min(TEXT_WIDTH, Math.max(size, ...String(text).split(/\s+/).map(part => lineWidth(part, size, family))))
+    if (room.width < word) {
+        const wider = Math.max(shape.width, holding(shape.type, {width: word, height: size}).width)
+        shape.x = round(shape.x - (wider - shape.width) / 2)
+        shape.width = round(wider)
+        room = inside(shape)
+    }
     const wrapped = wrap(text, room.width, size, family), need = measure(wrapped, size, family)
     if (need.height > room.height) { shape.height = round(Math.max(shape.height, holding(shape.type, need).height)); room = inside(shape) }
     const across = {left: 0, center: (room.width - need.width) / 2, right: room.width - need.width}[label.textAlign] ?? 0
@@ -740,6 +746,72 @@ function board(text) {
             shapes: specs.map(s => s.id), arrows: ties.map(t => t.arrow.id), at: place(whole), overlaps: overlaps(drawn.map(e => e.id))}
     }
 
+    // The shapes a Mermaid source came to (Excalidraw's converter gives them, in the user's page), placed as they are in a
+    // frame that keeps the source, so that the editor's Edit as Mermaid takes it from there.
+    function trace({source, shapes}, title) {
+        shapes = Array.from(shapes || [])
+        if (!shapes.length) refuse('the Mermaid came to no shapes')
+        if (shapes.length > MAX_ITEMS * 5) refuse('the diagram is too large: draw a part of it')
+        const hex = (value, other) => /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value) || value === 'transparent' ? value : other
+        const of = (value, some, other) => some.includes(value) ? value : other
+        // the converter is ahead of the editor in the names of a relation's ends
+        const ends = {cardinality_one: 'crowfoot_one', cardinality_exactly_one: 'crowfoot_one', cardinality_zero_or_one: 'crowfoot_one', cardinality_many: 'crowfoot_many',
+            cardinality_one_or_many: 'crowfoot_one_or_many', cardinality_zero_or_many: 'crowfoot_many'}
+        const head = value => ends[value] || (/^[a-z_]{1,40}$/.test(value || '') ? value : null)
+        const made = new Map(), groups = new Map(), all = [], links = []
+        const group = ids => Array.from(ids || []).slice(0, 5).map(id => { if (!groups.has(id)) groups.set(id, freeId(null, 'group-' + (groups.size + 1))); return groups.get(id) })
+        const name = title || 'Mermaid'
+        const wordsOf = (s, e) => {
+            const label = s.label && words(s.label.text)
+            if (!label) return
+            const text = labelled(e, isLine(e) ? wrap(label, TEXT_WIDTH, LABEL_SIZE, HAND) : label, Math.min(60, Math.max(8, Number(s.label.fontSize) || FONT_SIZE)), hex(s.label.strokeColor, INK))
+            if (isLine(e)) return placeLabel(e, text)
+            Object.assign(text, {textAlign: of(s.label.textAlign, ['left', 'center', 'right'], 'center'), verticalAlign: of(s.label.verticalAlign, ['top', 'middle', 'bottom'], 'middle'), groupIds: e.groupIds})
+            fitText(e, text)
+        }
+        for (const s of shapes) {
+            const x = number(s.x || 0, 'x'), y = number(s.y || 0, 'y')
+            let e
+            if (s.type === 'text') {
+                e = add({...textElement(freeId(null, s.text || 'text'), words(s.text) || ' ', Math.min(60, Math.max(8, Number(s.fontSize) || FONT_SIZE)))})
+                Object.assign(e, {x: round(s.textAlign === 'center' ? x - e.width / 2 : x), y: round(y), textAlign: of(s.textAlign, ['left', 'center', 'right'], 'left')})
+            } else if (['rectangle', 'ellipse', 'diamond'].includes(s.type)) {
+                e = add(base(freeId(/^[A-Za-z0-9_-]{1,40}$/.test(s.id || '') ? s.id : null, s.label?.text || s.type), s.type, x, y, Math.max(1, number(s.width || 1, 'width')), Math.max(1, number(s.height || 1, 'height'))))
+                if (s.roundness) e.roundness = {type: 3}
+                e.backgroundColor = hex(s.backgroundColor, 'transparent')
+                if (/^https?:\/\//i.test(s.link || '')) e.link = s.link
+            } else if (['arrow', 'line'].includes(s.type)) {
+                e = add({...base(freeId(null, s.type), s.type, 0, 0, 0, 0), lastCommittedPoint: null, startBinding: null, endBinding: null, startArrowhead: s.type === 'arrow' ? head(s.startArrowhead) : null,
+                    endArrowhead: s.type === 'line' || s.endArrowhead === null ? null : head(s.endArrowhead) || 'arrow', roundness: s.roundness ? {type: 2} : null})
+                if (s.type === 'arrow') e.elbowed = false
+                const points = Array.from(s.points || []).slice(0, 200).map(p => [x + number(p[0], 'a point'), y + number(p[1], 'a point')])
+                if (points.length < 2) refuse('a line of the diagram has no points')
+                setPoints(e, points)
+                links.push([e, s])
+            } else refuse(`the diagram has a ${short(s.type || 'shape of no type', 20)}, which a board does not take from Mermaid`)
+            Object.assign(e, {strokeColor: hex(s.strokeColor, INK), strokeStyle: of(s.strokeStyle, ['solid', 'dashed', 'dotted'], 'solid'), strokeWidth: Math.min(4, Math.max(1, Number(s.strokeWidth) || 2)), groupIds: group(s.groupIds)})
+            if (s.roughness === 0) e.roughness = 0
+            if (s.id) made.set(String(s.id), e)
+            all.push(e)
+            wordsOf(s, e)
+        }
+        for (const [e, s] of links) for (const [end, key, at] of [[s.start, 'startBinding', 0], [s.end, 'endBinding', -1]]) {
+            const shape = end && made.get(String(end.id))
+            if (!shape || !isShape(shape)) continue
+            e[key] = binding(shape, endsOf(e).at(at), false)
+            bindTo(shape, e.id, 'arrow')
+        }
+        const parts = all.flatMap(e => [e, labelOf(e)]).filter(Boolean), bounds = around(parts.map(box))
+        const width = bounds.right - bounds.left + 2 * MARGIN, height = bounds.bottom - bounds.top + 2 * MARGIN
+        // room beside what the board had: what is made here does not count
+        for (const e of parts) touched.delete(e.id)
+        const [fx, fy] = room(width, height)
+        const frame = {...base(freeId(null, name), 'frame', fx, fy, width, height), strokeColor: '#bbb', roughness: 0, name, customData: {mermaid: String(source)}}
+        for (const e of parts) { e.x = round(e.x - bounds.left + fx + MARGIN); e.y = round(e.y - bounds.top + fy + MARGIN); e.frameId = frame.id; touched.set(e.id, e) }
+        add(frame)
+        return {...result(), frame: frame.id, newFrame: true, ids: {}, shapes: all.filter(isShape).map(e => e.id), arrows: all.filter(isLine).map(e => e.id), at: place(box(frame)), overlaps: []}
+    }
+
     // Changes of what is there, each by id: x and y, or dx and dy, text, width, height, color, link, frame, delete.
     function change(changes) {
         changes = changes || []
@@ -914,7 +986,7 @@ function board(text) {
         for (; at < lines.length && out.length + lines[at].length + 1 <= maxChars; at++) out += '\n' + lines[at]
         return at < lines.length ? `${out}\n${lines.length - at} more lines: read one frame, or ids` : out
     }
-    return {draw, change, takeBack, describe, find, textOf, get, frames, live}
+    return {draw, trace, change, takeBack, describe, find, textOf, get, frames, live}
 }
 const place = b => `${Math.round(b.left)},${Math.round(b.top)} ${Math.round(b.right - b.left)}x${Math.round(b.bottom - b.top)}`
 // Whether the line from a to b runs through a box, its edge aside.

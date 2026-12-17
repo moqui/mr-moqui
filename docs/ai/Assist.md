@@ -576,6 +576,10 @@ On a [whiteboard](../tools/Comms.md#whiteboards) (Boards › Board) Assist has f
   widths of the board's fonts (`org/moqui/resource/WikiBoardDraw.js`). Shapes without a place are laid out along their links as
   a flow: in layers, with few crossings, room for the words on the arrows, and a way around for a step that goes back. The
   answer names what stands on something else.
+- **Mermaid**, for other kinds of diagram (a sequence, classes, a Gantt chart), is laid out only in a browser. `board_draw`
+  with `mermaid` first asks the tab that follows for the shapes (`page.request` with action `mermaid`, as the
+  [`page` tool](#the-users-page) asks), and the server checks them and puts them in a frame that keeps the source, for
+  **Edit as Mermaid**. With no tab that answers the tool says to give items and links.
 - **Access** is the page's (`get#WikiPageAccess`). In a call that shows the board a member may also do there what the call
   lets them. The card says who sees it (`WikiServices.get#WikiPageReaders`): those the space or the page lets in, or the
   members of the chat room. A link in a shape must be one a click may open.

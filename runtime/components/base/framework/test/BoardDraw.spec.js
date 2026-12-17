@@ -62,6 +62,20 @@ feature("an addition goes in free room, and what stands on something is told", {
     }
 })
 
+// what Excalidraw's converter makes of `flowchart LR; A[Receive]-->B((Backorders))`, cut down
+feature("shapes of Mermaid are placed as they are, in a frame that keeps their source", {
+    expect() {
+        const scene = write(empty, board(empty).draw(flow).elements)
+        const shapes = [{type: "arrow", start: {id: "A"}, end: {id: "B"}, points: [[0, 0], [80, 0]], x: 100, y: 30, label: {text: "late"}},
+            {type: "rectangle", id: "A", x: 0, y: 0, width: 100, height: 60, backgroundColor: "#ffffff", strokeColor: "red;}", label: {text: "Receive"}},
+            {type: "ellipse", id: "B", x: 180, y: 0, width: 60, height: 60, label: {text: "Backorders"}}]
+        const made = board(scene).trace({source: "flowchart LR", shapes}, "Late orders"), at = byId(write(scene, made.elements)), frame = at["late-orders"]
+        assert.deepEqual([made.shapes, frame.customData.mermaid, at.arrow.startBinding.elementId, at.arrow.endBinding.elementId, at.A.strokeColor], [["A", "B"], "flowchart LR", "A", "B", "#1e1e1e"])
+        assert.equal(at["B-text"].text === "Backorders" && at.B.width > 60 && at.B.x - at.A.x - 100 < 80 && frame.x >= 700, true)
+        assert.throws(() => board(scene).trace({source: "x", shapes: [{type: "image", x: 0, y: 0}]}), /does not take from Mermaid/)
+    }
+})
+
 feature("a change moves what hangs on a shape, and is taken back but for what someone changed since", {
     expect() {
         const scene = write(empty, board(empty).draw(flow).elements), lines = s => board(s).describe().split("\n").sort(), was = lines(scene)

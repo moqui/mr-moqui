@@ -82,6 +82,12 @@
         await moqui.loadScript(base + "converter.js", null, () => !!root.MoquiBoardMermaid);
         return root.MoquiBoardMermaid;
     };
+    /** The shapes a Mermaid source comes to, as the converter's element skeletons; one it can only draw as a picture is refused. */
+    board.shapesOf = async source => {
+        const made = await (await board.converter()).parseMermaidToExcalidraw(source);
+        if (!made.elements.length || made.elements.some(e => e.type === "image")) throw Error("The diagram has no shapes");
+        return clean(made.elements);
+    };
     const defaultLibraries = ["wireframe", "flowchart"].map(name => base + "library/" + name + ".excalidrawlib");
     function serialize(elements, state, files) {
         const shown = elements.filter(e => !e.isDeleted && board.allowed(e)).slice().sort(sortElements);

@@ -53,8 +53,15 @@ function read({wikiPageId, frame, ids}) {
 }
 const overlapsOf = made => made.overlaps.length ? {overlaps: made.overlaps, hint: 'Put these right with board_change, or tell the user.'} : {}
 const plan = p => ({items: Array.from(p.items || []), links: Array.from(p.links || []), frame: p.frame, direction: p.direction})
+// Shapes of Mermaid come as {source, shapes} once the user's page turned it into them (agent-tool mermaid), else as its text.
+function drawing(p) {
+    if (!given(p.mermaid)) return b => b.draw(plan(p))
+    if (!p.mermaid.shapes) throw Error('Mermaid is turned into shapes by the user\'s open page, and none did: give items and links instead')
+    if (p.items?.length || p.links?.length) throw Error('Give mermaid, or items and links, not both')
+    return b => b.trace(p.mermaid, p.frame)
+}
 function draw(p) {
-    const made = write(p.wikiPageId, b => b.draw(plan(p)))
+    const made = write(p.wikiPageId, drawing(p))
     const out = {at: made.at, shapes: made.shapes, arrows: made.arrows, ...(made.frame ? {frame: made.frame} : {}), ...(Object.keys(made.ids).length ? {idsMade: made.ids} : {}), ...overlapsOf(made)}
     return {...out, inverse: made.inverse}
 }
@@ -71,7 +78,8 @@ function takeBack(wikiPageId, inverse) {
 // In words what a call would do, for the card its user approves: worked out on the board as it is, so what cannot be done
 // is told before anyone is asked.
 function previewDraw(p) {
-    const asked = plan(p), made = open(p.wikiPageId, true).board.draw(asked)
+    const asked = plan(p), made = drawing(p)(open(p.wikiPageId, true).board)
+    if (given(p.mermaid)) return `Draws a Mermaid diagram of ${count(made.shapes.length, 'shape')} and ${count(made.arrows.length, 'line')} in the new frame "${short(p.frame || 'Mermaid', 60)}".`
     const texts = asked.items.map(item => short(item.text, 40)).filter(Boolean)
     const some = texts.slice(0, 12).map(text => `"${text}"`).join(', ') + (texts.length > 12 ? ` and ${texts.length - 12} more` : '')
     const parts = [...(asked.items.length ? [count(asked.items.length, 'shape') + (some ? ` (${some})` : '')] : []), ...(asked.links.length ? [count(made.arrows.length, 'arrow')] : [])]

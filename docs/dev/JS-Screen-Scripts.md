@@ -269,6 +269,10 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
   refuses itself a document the user may not see. When someone new is outside, the
   user is asked again; when the service fails, each change asks. `moqui check` refuses a `document` tool without it, and
   one whose `authz-action` is `delete`: what deletes asks each time. The guests of live calls are looked at without it.
+- **`mermaid`** names a parameter (`type="Object"`) that takes Mermaid source, which only a browser lays out. The model gives
+  text. Before the tool runs, and before its user is asked, their open page turns it into shapes, and the tool has the
+  parameter as a Map: `source`, and `shapes`, the List of Excalidraw's converter. With no page that answers it stays the text,
+  and the tool says what else it takes. The shapes come from a browser: take from them only what you check.
 - **No request reaches a tool**: it has no URL, and a transition does not call it. Put what a button and a tool both do
   in a service or a script module. Screens outside a component, a proposed screen, a preview, and a screen that has
   `ai-opt-out` or is under one offer no tools.

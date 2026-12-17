@@ -85,6 +85,14 @@ fn boards(name: &str) -> Boards {
                 <widgets><label text="wiki"/></widgets></screen>"#,
         ),
         (
+            "screen/Root/apps/Flow.xml",
+            r#"<screen default-menu-title="Flow" default-menu-index="2">
+                <agent-tool name="board_read" authz-action="view" mermaid="mermaid"><description>Of a diagram.</description>
+                    <in-parameters><parameter name="mermaid" type="Object"/></in-parameters>
+                    <actions><script>return mermaid.shapes ? `${mermaid.source}: ${mermaid.shapes.length}` : `no page for ${mermaid}`</script>
+                    </actions></agent-tool><widgets><label text="flow"/></widgets></screen>"#,
+        ),
+        (
             "screen/Root/apps/Plain.xml",
             r#"<screen><widgets><label text="plain"/></widgets></screen>"#,
         ),
@@ -142,7 +150,7 @@ fn boards(name: &str) -> Boards {
             ("artifactGroupId", "BOARDS"),
             (
                 "artifactName",
-                "component://boards/screen/Root/apps/(Board|Sketch|Wiki).xml/board_(read|draw|off)",
+                "component://boards/screen/Root/apps/(Board|Sketch|Wiki|Flow).xml/board_(read|draw|off)",
             ),
             ("artifactTypeEnumId", "AT_XML_SCREEN_TRANS"),
             ("nameIsPattern", "Y"),
@@ -415,6 +423,83 @@ fn a_drawers_message_carries_its_page_also_when_it_is_sent_again_or_queued() {
         sent[sent.len() - 1].starts_with("<screen-tools screen=\"/apps/Board?wikiPageId=P2\">"),
         "{sent:#?}"
     );
+}
+
+/// A screen's tool that takes Mermaid has the user's tab turn it into shapes before it runs, and has the text alone when
+/// none answers.
+#[test]
+fn mermaid_is_turned_into_shapes_by_the_tab_before_the_tool_runs() {
+    let boards = boards("note-mermaid");
+    let _entered = boards.bed.ctx.enter();
+    let bed = &boards.bed;
+    row(
+        &bed.facade,
+        CONVERSATION,
+        &[
+            ("conversationId", "MM1"),
+            ("userId", USER),
+            ("agentId", "assist"),
+            ("statusId", "AgcActive"),
+            ("surfaceEnumId", Surface::Drawer.enum_id()),
+            ("contextVersion", "1"),
+            ("clientId", "tab"),
+        ],
+    );
+    let draw = |caps: Vec<String>| {
+        let call = json!({"name": "board_read", "screen": "/apps/Flow", "parameters": {"mermaid": "graph LR; A-->B"}});
+        fake::script(
+            &bed.endpoint,
+            vec![tools(vec![tool("m1", "run_tool", call)]), fake::Reply::text("Done.")],
+        );
+        let request = StartRequest {
+            conversation_id: Some("MM1".to_string()),
+            surface: Surface::Drawer,
+            extra_caps: caps,
+            ..request("Draw it")
+        };
+        let run_id = start_run(&bed.factory, &request).unwrap().run_id;
+        wait_for(&bed.factory, &run_id, WAIT).unwrap();
+        run_id
+    };
+    let read = || boards.sent().pop().unwrap();
+    let run_id = draw(vec![caps::PAGE.to_string()]);
+    let asked = stored(bed, &run_id)
+        .into_iter()
+        .find(|event| event.event_type == "page.request")
+        .unwrap()
+        .payload;
+    assert_eq!(
+        (&asked["action"], &asked["source"]),
+        (&json!("mermaid"), &json!("graph LR; A-->B"))
+    );
+    let body = json!({"runId": run_id, "requestId": asked["requestId"], "clientId": asked["clientId"],
+        "contextVersion": asked["contextVersion"],
+        "answer": {"ok": true, "path": "/qapps/Flow", "shapes": [{"type": "rectangle"}, {"type": "arrow"}]}});
+    {
+        let ctx = bed.factory.new_context();
+        let _entered = ctx.enter();
+        moqui_core::user::internal_login_user(USER).unwrap();
+        assist::call("page", &Params::of_json(&body)).unwrap();
+    }
+    wait_for(&bed.factory, &run_id, WAIT).unwrap();
+    let last = |run_id: &str| {
+        let deadline = Instant::now() + WAIT;
+        while !wait_for(&bed.factory, run_id, WAIT).unwrap().is_terminal() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        read()
+    };
+    let told = last(&run_id);
+    assert!(told.contains("graph LR; A-->B: 2"), "{told}");
+    // a tab that does not answer, and a client that has none
+    let silent = draw(vec![caps::PAGE.to_string()]);
+    let told = last(&silent);
+    assert!(told.contains("no page for graph LR; A-->B"), "{told}");
+    let none = draw(Vec::new());
+    assert!(!stored(bed, &none)
+        .iter()
+        .any(|event| event.event_type == "page.request"));
+    assert!(last(&none).contains("no page for graph LR"));
 }
 
 /// The answer of `page` go to a screen ends with its tools, outside the text of the page, which is not trusted; a page that
