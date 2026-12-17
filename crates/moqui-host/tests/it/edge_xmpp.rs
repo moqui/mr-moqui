@@ -37,7 +37,6 @@ use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
-use futures_util::StreamExt as _;
 use moqui_core::edge::LinkState;
 use moqui_host::edge_link::{local_web, xmpp_probe, Backoff, Dialer, LocalConfig};
 use moqui_lib::object::Value;
@@ -47,10 +46,9 @@ use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio_xmpp::minidom::Element;
 use tokio_xmpp::xmlstream::Timeouts;
-use tokio_xmpp::{Client, Event};
 
 use crate::edge_web::{authority, down, issue, pair_node, wait_status, wait_until};
-use crate::xmpp::{as_user, call, get, next_where, stanza, tls_over, DirectTls, Raw, WAIT};
+use crate::xmpp::{as_user, call, get, next_where, stanza, tls_over, Client, DirectTls, Raw, WAIT};
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserAccount userId="EDGE_XMPP_ANN" username="edge.ann" userFullName="Ann Outside"/>
@@ -249,13 +247,7 @@ fn outside_xmpp_clients_chat_through_the_edge_nodes_tunnel_ports() {
         // ---- Ann: tokio-xmpp on the direct TLS tunnel, SCRAM-SHA-256-PLUS ----
         let jid: tokio_xmpp::jid::Jid = "edge.ann@moqui.local".parse().unwrap();
         let mut ann = Client::new_with_connector(jid, ann_password, DirectTls(tunnel_tls), Timeouts::tight());
-        let online = tokio::time::timeout(WAIT, ann.next())
-            .await
-            .expect("signed in in time")
-            .expect("an event");
-        let Event::Online { bound_jid, .. } = online else {
-            panic!("not online: {online:?}");
-        };
+        let bound_jid = ann.online().await;
         assert!(bound_jid.to_string().starts_with("edge.ann@moqui.local/"), "{bound_jid}");
         ann.send_stanza(stanza("<presence xmlns='jabber:client'/>")).await.unwrap();
 
