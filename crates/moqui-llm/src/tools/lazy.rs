@@ -185,6 +185,9 @@ fn screens_text(ctx: &TurnContext<'_>, facade: &EntityFacade, catalog: &Catalog,
     let Some(search) = super::screen_find::Search::of(&judge, &factory, place).filter(|_| !text.is_empty()) else {
         return String::new();
     };
+    if !search.ready() && !judge.usable(super::discover::NAME) {
+        return String::new();
+    }
     if !search.ready() {
         // the first look at every screen takes seconds, which a look for services is not to wait for
         return "\nTools of screens are not among these yet: discover with the same text finds them.".to_string();

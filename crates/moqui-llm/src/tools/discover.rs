@@ -59,7 +59,7 @@ use moqui_core::screen::{PathDecision, PathRefusal};
 use moqui_core::service::call::ToolService;
 use moqui_core::user::withhold::{self, ArtifactGroupRef, Withheld};
 
-const NAME: &str = "discover";
+pub(super) const NAME: &str = "discover";
 const DEFAULT_LIMIT: usize = 10;
 const MAX_LIMIT: usize = 25;
 /// The most characters of a summary.
@@ -590,7 +590,7 @@ impl<'a> Judge<'a> {
     }
 
     /// Whether the agent may use the tool `name` here: offered, and not turned off by the user.
-    fn usable(&self, name: &str) -> bool {
+    pub(super) fn usable(&self, name: &str) -> bool {
         self.offered.contains(name) && !self.tools_off.contains(name)
     }
 

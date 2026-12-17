@@ -90,20 +90,18 @@ impl ScreenBinding {
             .collect();
         all.extend(parameters.iter().map(|(name, value)| (name.clone(), value.clone())));
         all.retain(|name, value| !name.is_empty() && !value.is_empty());
-        let names: Vec<String> = crate::assist::state::session_path(bare)?
-            .split('/')
-            .filter(|name| !name.is_empty())
-            .map(moqui_core::web::percent_decode_path)
-            .collect();
-        if names.iter().any(|name| name == "..") {
-            return None;
+        let mut encoded = String::new();
+        for name in crate::assist::state::session_path(bare)?.split('/') {
+            if name.is_empty() || name == "." {
+                continue;
+            }
+            encoded.push('/');
+            encoded.push_str(&path_name(name)?);
         }
-        let path = if names.is_empty() {
-            String::new()
-        } else {
-            moqui_core::screen::encode_path(&names)
-        };
-        Some(Self { path, parameters: all })
+        Some(Self {
+            path: encoded,
+            parameters: all,
+        })
     }
 
     /// Whether `other` is the same page to tools that declare the parameters `takes`: another page of a list, or a
@@ -141,6 +139,36 @@ impl ScreenBinding {
     pub fn tools(&self, factory: &Arc<ExecutionContextFactory>) -> Result<ScreenTools, ContextError> {
         agent_tools::screen_tools(factory, &crate::screen::root_screen(factory), &self.path, &self.page())
     }
+}
+
+/// A name of a path as it came, encoded once, so that a screen's path reads the same from it; None for `..`.
+fn path_name(name: &str) -> Option<String> {
+    // a parameter of the page (`~name=value`), told by its marks as they are written and its value decoded after: only
+    // what a URL cannot hold is encoded
+    if name.starts_with('~') {
+        let kept = |byte: u8| byte.is_ascii_alphanumeric() || b"-._~:@!$'()*+,;=%".contains(&byte);
+        return Some(name.bytes().fold(String::new(), |mut out, byte| {
+            if kept(byte) {
+                out.push(char::from(byte));
+            } else {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+            out
+        }));
+    }
+    // what is a mark only when it is written plain stays encoded
+    let name = moqui_core::web::percent_decode_path(name);
+    Some(match name.as_str() {
+        ".." => return None,
+        "." => "%2E".to_string(),
+        _ => {
+            let encoded = moqui_core::screen::encode_path_name(&name);
+            match encoded.strip_prefix('~') {
+                Some(rest) => format!("%7E{rest}"),
+                None => encoded,
+            }
+        }
+    })
 }
 
 /// A page whose tools the agent of a conversation was told of.

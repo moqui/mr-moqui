@@ -482,6 +482,8 @@ pub struct ScreenTools {
     /// The names of every parameter the tools declare, what the page or the screen has among them: two pages of the screen
     /// with the same values of these are one to its tools.
     pub parameters: BTreeSet<String>,
+    /// The names of the parameters the screen declares itself.
+    pub screen_parameters: BTreeSet<String>,
 }
 
 /// A tool as it is offered on a page.
@@ -623,6 +625,11 @@ pub fn screen_tools(
         skill: None,
         tools: Vec::new(),
         parameters: BTreeSet::new(),
+        screen_parameters: screen
+            .parameters
+            .iter()
+            .map(|parameter| parameter.name.clone())
+            .collect(),
     };
     if !path_offers(&info) {
         return Ok(offered);

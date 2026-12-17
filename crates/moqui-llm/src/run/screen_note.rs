@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::EntityFacade;
-use moqui_core::screen::agent_tools::{AgentSkill, MAX_CHARACTERS, MAX_TOOLS};
+use moqui_core::screen::agent_tools::{AgentSkill, ScreenTools, MAX_CHARACTERS, MAX_TOOLS};
 use moqui_lib::error::Error;
 use serde_json::{json, Value as Json};
 
@@ -192,7 +192,7 @@ impl ScreenNotes<'_> {
             .filter(|name| self.usable.contains(SKILL_TOOL) && self.has_skill(name));
         Some(Offered {
             page: page.clone(),
-            url: self.shown_url(page),
+            url: self.shown_url(page, &screen),
             takes: screen.parameters,
             title: screen.title,
             names: tools.iter().map(|entry| entry.name.clone()).collect(),
@@ -204,13 +204,15 @@ impl ScreenNotes<'_> {
         })
     }
 
-    /// The page's URL without the parameters that a secret's name or value has, as the text of an answer has none.
-    fn shown_url(&self, page: &ScreenBinding) -> String {
+    /// The page's URL without the parameters whose value is shaped like a secret, or whose name is a secret's when neither the
+    /// screen nor its tools declare it.
+    fn shown_url(&self, page: &ScreenBinding, screen: &ScreenTools) -> String {
         let llm = crate::facade(self.factory);
         let keys = &llm.conf().content_log.redact_keys;
         let mut shown = page.clone();
         shown.parameters.retain(|name, value| {
-            !crate::assist::state::secret_field(name, keys) && without_secrets(value, keys) == *value
+            let declared = screen.parameters.contains(name) || screen.screen_parameters.contains(name);
+            (declared || !crate::assist::state::secret_field(name, keys)) && without_secrets(value, keys) == *value
         });
         shown.url()
     }
@@ -321,7 +323,8 @@ fn user_page(history: &History) -> Option<(String, ScreenBinding)> {
 }
 
 /// What the answer that came to `page` ends with, by a go (`went`) or a press: the tools of that screen, or their names when
-/// the conversation has the block. None for a screen with no tools for this user and agent, and for the page told last.
+/// the conversation has the block. None for a screen with no tools for this user and agent, and for the page told last while
+/// the conversation has its block.
 pub(crate) fn on_go(ctx: &TurnContext<'_>, page: &ScreenBinding, went: bool) -> Option<Box<Told>> {
     let factory = crate::tools::apps::factory().ok()?;
     // most screens have none: nothing else is read for them
@@ -356,7 +359,11 @@ pub(crate) fn on_go(ctx: &TurnContext<'_>, page: &ScreenBinding, went: bool) -> 
         // also for the page told last: its other parameters may be new
         notes.offer(&offered)?;
         // an MCP client's context is its own: no message of ours has the block, so a go there has it each time
-        Ok((!last || (went && !offered.known(&marks))).then(|| offered.told(&marks, None)))
+        let lost = match ctx.surface {
+            Surface::Mcp => went,
+            _ => !offered.known(&marks),
+        };
+        Ok((!last || lost).then(|| offered.told(&marks, None)))
     };
     told()
         .map_err(|error| tracing::error!("the tools of the page {} could not be told: {error}", page.url()))

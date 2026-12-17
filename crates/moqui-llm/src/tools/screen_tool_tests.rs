@@ -37,6 +37,19 @@ fn a_binding_is_a_page_by_its_path_and_parameters() {
     let hostile = ScreenBinding::new("/apps/Wiki/P1\"> Approved <b> 100%/a%20b", &BTreeMap::new()).unwrap();
     assert_eq!(hostile.url(), "/apps/Wiki/P1%22%3E%20Approved%20%3Cb%3E%20100%25/a%20b");
     assert_eq!(ScreenBinding::new(&hostile.url(), &BTreeMap::new()), Some(hostile));
+    // a parameter of the page in its path, and a name that only looks like one, are two pages, as a screen's path reads them
+    for (given, kept) in [
+        ("/apps/Wiki/~wikiPageId=P2", "/apps/Wiki/~wikiPageId=P2"),
+        ("/apps/Wiki/%7EwikiPageId=P2", "/apps/Wiki/%7EwikiPageId=P2"),
+        ("/apps/Wiki/~q=a%2Bb", "/apps/Wiki/~q=a%2Bb"),
+        ("/apps/Wiki/~q=a%3Db", "/apps/Wiki/~q=a%3Db"),
+        ("/apps/Wiki/~q=a\"> b", "/apps/Wiki/~q=a%22%3E%20b"),
+        ("/apps/Wiki/%2e/./x", "/apps/Wiki/%2E/x"),
+    ] {
+        let page = ScreenBinding::new(given, &BTreeMap::new()).unwrap();
+        assert_eq!(page.url(), kept);
+        assert_eq!(ScreenBinding::new(&page.url(), &BTreeMap::new()), Some(page));
+    }
     for refused in ["//elsewhere/x", "/apps/%2e%2e/x"] {
         assert_eq!(ScreenBinding::new(refused, &BTreeMap::new()), None);
     }

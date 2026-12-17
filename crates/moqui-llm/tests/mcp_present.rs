@@ -29,7 +29,8 @@ use moqui_lib::object::Value;
 use moqui_llm::browser::{BrowserAnswer, BrowserCommand, BrowserError, BrowserSessions};
 use moqui_llm::mcp::{Answer, HttpRequest};
 use moqui_llm::presenter::{Control, ControlStart, PresenterHooks, RoomRequest, Routed};
-use moqui_llm::run::observe::RunEvents;
+use moqui_llm::provider::fake;
+use moqui_llm::run::{self, observe::RunEvents};
 use moqui_llm::screen::{
     ApprovalGrant, BrowserState, FieldConflict, FollowEvent, OpenSpec, PendingWrite, ScreenAnswer, ScreenCommand,
     ScreenError, ScreenSessions,
@@ -276,6 +277,9 @@ fn bed(name: &str) -> Bed {
         r#"<moqui-conf>
             <webapp-list><webapp name="webroot"><root-screen host=".*" location="{root}"/></webapp></webapp-list>
             <llm-facade>
+                <endpoint id="{name}" protocol="fake"/>
+                <model id="{name}" endpoint="{name}" name="fake-1" context-window="32768"/>
+                <bind feature="assist" model="{name}" reasoning="none"/>
                 <mcp server-enabled="true" request-state-key="{KEY}" approval-wait="1" tools-ttl-ms="0"/>
             </llm-facade>
         </moqui-conf>"#,
@@ -750,4 +754,78 @@ fn a_screens_tools_run_on_the_page_named_and_each_write_asks() {
         assert_eq!(count("moqui.agent.AgentApproval"), asked);
     }
     assert_eq!(count("moqui.agent.AgentDocumentGrant"), 0);
+}
+
+/// In the drawer a press that stays on the page told last says nothing of its tools, but when a compaction took the block
+/// out, they are told whole again.
+#[test]
+fn a_press_tells_the_tools_again_once_the_conversation_lost_them() {
+    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bed = bed("screen-lost");
+    let _entered = bed.ctx.enter();
+    ready(&bed, HOST);
+    let facade = bed.factory.entity().unwrap();
+    row(
+        &facade,
+        "moqui.agent.AgentDefinition",
+        &[
+            ("agentId", "assist"),
+            ("agentName", "Assist"),
+            ("featureId", "assist"),
+            ("surfaces", "drawer"),
+        ],
+    );
+    let mut conversation: Option<String> = None;
+    let mut say = |replies: Vec<fake::Reply>| -> String {
+        fake::script("screen-lost", replies);
+        let started = run::start_run(
+            &bed.factory,
+            &run::StartRequest {
+                user_id: HOST.to_string(),
+                text: "Go on".to_string(),
+                conversation_id: conversation.clone(),
+                ..run::StartRequest::default()
+            },
+        )
+        .unwrap();
+        run::wait_for(&bed.factory, &started.run_id, std::time::Duration::from_secs(15)).unwrap();
+        conversation = Some(started.conversation_id.clone());
+        let sent = fake::requests("screen-lost").pop().unwrap();
+        let last = sent["messages"].as_array().unwrap().last().unwrap().clone();
+        last["text"].as_str().unwrap().to_string()
+    };
+    let press = || {
+        vec![
+            fake::Reply::steps(vec![
+                fake::Step::Tool {
+                    id: "s1".to_string(),
+                    name: "screen".to_string(),
+                    arguments: json!({"do": "Board"}).to_string(),
+                    pieces: 1,
+                },
+                fake::Step::Finish("tool_calls".to_string()),
+            ]),
+            fake::Reply::text("There."),
+        ]
+    };
+    assert!(say(press()).contains("This screen has tools for you"));
+    assert!(say(press()).ends_with("--- ok"), "the page told last");
+    for _ in 0..3 {
+        say(vec![fake::Reply::text("Yes.")]);
+    }
+    let mut row = facade
+        .find("moqui.agent.AgentConversation")
+        .unwrap()
+        .eq("userId", Value::string(HOST))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap();
+    row.set("summarizeNext", Value::string("Y"));
+    row.update(&facade).unwrap();
+    let mut replies = vec![fake::Reply::text("Earlier: a board.")];
+    replies.extend(press());
+    let again = say(replies);
+    assert!(again.contains("This screen has tools for you"), "{again}");
+    moqui_core::user::logout().unwrap();
 }
