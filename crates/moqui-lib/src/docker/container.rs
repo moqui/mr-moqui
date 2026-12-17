@@ -54,13 +54,29 @@ pub struct ContainerInfo {
     pub labels: BTreeMap<String, String>,
 }
 
+/// How long [`DockerHost::volume_sizes`] may take.
+const SIZES_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
 /// What the host says of a volume.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VolumeInfo {
     pub name: String,
     pub driver: String,
+    /// Where it is on the host's disk.
     pub mountpoint: String,
     pub labels: BTreeMap<String, String>,
+}
+
+impl VolumeInfo {
+    fn of(volume: &serde_json::Value) -> Self {
+        let text = |key: &str| volume[key].as_str().unwrap_or_default().to_string();
+        Self {
+            name: text("Name"),
+            driver: text("Driver"),
+            mountpoint: text("Mountpoint"),
+            labels: string_map(&volume["Labels"]),
+        }
+    }
 }
 
 pub(super) fn string_map(value: &serde_json::Value) -> BTreeMap<String, String> {
@@ -399,10 +415,52 @@ impl DockerHost {
             .map_err(|err| Error::new(format!("inspecting volume {name}: the answer is not JSON: {err}")))?;
         Ok(Some(VolumeInfo {
             name: body["Name"].as_str().unwrap_or(name).to_string(),
-            driver: body["Driver"].as_str().unwrap_or_default().to_string(),
-            mountpoint: body["Mountpoint"].as_str().unwrap_or_default().to_string(),
-            labels: string_map(&body["Labels"]),
+            ..VolumeInfo::of(&body)
         }))
+    }
+
+    /// The volumes with all of `labels` (`name=value`, or a name alone for any value).
+    ///
+    /// # Errors
+    ///
+    /// When the host refuses the listing, or its answer is not JSON.
+    pub fn list_volumes(&self, labels: &[String]) -> Result<Vec<VolumeInfo>, Error> {
+        let filters = json!({ "label": labels }).to_string();
+        let path = format!("/volumes?filters={}", super::encode(&filters));
+        let response = self.send(Method::Get, &path, None, CALL_TIMEOUT)?;
+        if response.status() >= 300 {
+            return Err(Self::problem("listing volumes", &response));
+        }
+        let body: serde_json::Value = serde_json::from_str(response.body())
+            .map_err(|err| Error::new(format!("listing volumes: the answer is not JSON: {err}")))?;
+        Ok(body["Volumes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(VolumeInfo::of)
+            .collect())
+    }
+
+    /// What each volume of the host takes on its disk, in bytes by its name, as the host counts it: it walks them all, so
+    /// this takes a while. One it does not know the size of is left out.
+    ///
+    /// # Errors
+    ///
+    /// When the host refuses it, or its answer is not JSON.
+    pub fn volume_sizes(&self) -> Result<BTreeMap<String, u64>, Error> {
+        // a host with an API before 1.42 does not read the type, and counts its images too
+        let response = self.send(Method::Get, "/system/df?type=volume", None, SIZES_TIMEOUT)?;
+        if response.status() >= 300 {
+            return Err(Self::problem("asking the volumes' sizes", &response));
+        }
+        let body: serde_json::Value = serde_json::from_str(response.body())
+            .map_err(|err| Error::new(format!("asking the volumes' sizes: the answer is not JSON: {err}")))?;
+        let sizes = body["Volumes"].as_array().into_iter().flatten().filter_map(|volume| {
+            // -1 is not known
+            let size = volume["UsageData"]["Size"].as_u64()?;
+            Some((volume["Name"].as_str()?.to_string(), size))
+        });
+        Ok(sizes.collect())
     }
 
     /// Remove the volume `name` and what is in it; one that is not there is removed. One a container still uses is

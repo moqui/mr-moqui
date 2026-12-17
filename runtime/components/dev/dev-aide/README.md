@@ -68,7 +68,8 @@ See [the two suites](../../../../docs/Build-Test.md#the-two-suites). The regress
   local runs, the worktrees, and the HEMP operations on texts (`cargo test -p dev-aide --lib hemp`). The opt-in runs on a real engine
   (`MOQUI_CI_DOCKER_SOCKET=/run/user/1000/podman/podman.sock cargo test -p dev-aide --lib in_a_real -- --ignored`) need
   Podman or Docker, for an agent's runs the image of `podman/build.sh --agent-image`, and for its specs a built `moqui`
-  (`MOQUI_AGENT_MOQUI=$PWD/target/debug/moqui`).
+  (`MOQUI_AGENT_MOQUI=$PWD/target/debug/moqui`). `in_a_real_engine_this_checkout_is_built` builds this checkout as an agent does, with
+  the image of `--agent-image --rust`: six minutes and 17 GB of the engine's disk, which it gives back.
 - `moqui test-client runtime/components/dev/dev-aide --offline`: the client in headless Chromium. `test/vectors/` are
   the visual views' operations, which the page tests make and the crate's tests apply
   (`MOQUI_REGENERATE_VECTORS=1 cargo test -p dev-aide` writes their outlines and texts again).

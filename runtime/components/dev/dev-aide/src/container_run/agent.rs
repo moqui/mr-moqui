@@ -13,7 +13,7 @@
  */
 
 //! An agent's runs in a container: its component's specs and its commands, on a copy of the checkout with the session's
-//! worktrees in it ([`super::tree`]), with the server's own `moqui`. The agent's loop stays in the server, so the container
+//! worktrees in it ([`super::tree`]), with the server's own `moqui`, or the tree's own where it was built ([`super::build`]). The agent's loop stays in the server, so the container
 //! holds no model key and no login and has no network. A caller waits for its turn and makes the tree ([`AgentRun::prepare`]),
 //! runs one command or more on it ([`AgentRun::run`]), reads what came of the tree, and drops it, which deletes the tree.
 //!
@@ -30,9 +30,11 @@ use moqui_git::ci::driver::docker::{start_local, DockerHost, Hardening, LocalMou
 use moqui_lib::sync::lock;
 use serde::Serialize;
 
-use super::session::Session;
+use super::build::{self, Build, Own, Uses};
+use super::session::{moqui_hash, Session, Unbuilt};
+use super::slots::{self, Owner, Slot};
 use super::tree::{Change, Made, TreeCopy};
-use super::{Bounds, End, Followed, Line, LocalEngine, NoRoom, Phase, Turn, Writes, LABEL_CONVERSATION};
+use super::{Bounds, End, Followed, Line, LocalEngine, NoRoom, Phase, Target, Turn, Writes, LABEL_CONVERSATION};
 use crate::settings::Settings;
 use crate::workspace::Context;
 
@@ -41,7 +43,7 @@ pub const NAME_PREFIX: &str = "moqui-agent-";
 /// Where the tree is in the container.
 pub const WORKDIR: &str = "/workspace";
 /// Where the server's executable is in the container: on its `PATH`.
-const MOQUI: &str = "/usr/local/bin/moqui";
+pub(super) const MOQUI: &str = "/usr/local/bin/moqui";
 /// The image's label that says where its Chromium is, empty when it has none. It is where nothing looks for one: a server
 /// that finds a browser prints PDFs with it, and it starts only in a run made for it ([`Command::browser`]).
 const CHROMIUM_LABEL: &str = "moqui.agent.chromium";
@@ -55,18 +57,25 @@ const SECCOMP: &str = include_str!("../../../../../../podman/chromium-seccomp.js
 const LOG_MB: u32 = 16;
 const LOG_LINES: u32 = moqui_lib::docker::MAX_LOG_LINES;
 
+/// What an agent's run has of the processors when others want them, of everyone's 1024, and how much sooner than others it is
+/// ended when the machine has no memory left.
+const CPU_SHARES: i64 = 256;
+const OOM_SCORE: i64 = 500;
+
 /// How long a caller waits, once its command is over or was stopped, for the engine to say that its container is gone: one
 /// that does not answer is left to the command's own thread, which goes on.
 const CLEANUP: Duration = Duration::from_secs(3);
 
 /// The line agents' runs wait in.
 static RUNS: Line = Line::new();
+/// The line builds wait in.
+static BUILDS: Line = Line::new();
 /// The line of those that run on this machine with no container.
 static HOST: Line = Line::new();
 /// The setting that bounds a tree, for a refusal.
 const DISK_LIMIT: &str = "agent-run-disk-mb";
 
-/// The limits of an agent's runs (the conf's `dev-aide` `agent-run-*` attributes).
+/// The limits of an agent's runs (the conf's `dev-aide` `agent-run-*` attributes), or of its builds (`agent-build-*`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Limits {
@@ -102,6 +111,8 @@ pub(crate) struct Image {
     pub executable: Option<PathBuf>,
     /// Where its Chromium is, when it has one for browser specs.
     pub chromium: Option<String>,
+    /// The version of its Rust, when it has one for builds.
+    pub rust: Option<String>,
 }
 
 /// The image's name: the conf's, or where this server's executable is not Linux's, the build image.
@@ -113,7 +124,7 @@ pub(crate) fn image_name(settings: &Settings) -> String {
     }
 }
 
-fn agent_dir(runtime: &Path) -> PathBuf {
+pub(super) fn agent_dir(runtime: &Path) -> PathBuf {
     runtime.join("tmp").join("dev-aide-agent")
 }
 
@@ -202,13 +213,11 @@ fn check_on(
         .image(name)
         .map_err(|err| err.to_string())?
         .ok_or_else(|| format!("No image {name} on {}: make it with {to_make}", engine.name()))?;
+    let label = |name: &str| found.labels.get(name).filter(|value| !value.is_empty()).cloned();
     let image = Image {
         executable,
-        chromium: found
-            .labels
-            .get(CHROMIUM_LABEL)
-            .filter(|path| !path.is_empty())
-            .cloned(),
+        chromium: label(CHROMIUM_LABEL),
+        rust: label(build::RUST_LABEL),
         name: name.to_string(),
         engine,
     };
@@ -271,6 +280,7 @@ fn runs_moqui(image: &Image, limits: &Limits, runtime: &Path) -> Result<Result<(
         &image.engine.host,
         run,
         Duration::from_secs(60),
+        None,
         None,
         &|| super::cancelled(&name),
         &mut |_| {},
@@ -446,11 +456,15 @@ fn container(
         user: tree.and_then(super::owner_of).map(|(uid, gid)| format!("{uid}:{gid}")),
         memory_mb: limits.memory_mb,
         cpus: limits.cpus,
+        // the server and its users come first
+        cpu_shares: CPU_SHARES,
+        oom_score_adj: OOM_SCORE,
         pids_limit: limits.pids,
         log_mb: LOG_MB,
         file_mb: limits.disk_mb,
         network_mode: "none".to_string(),
         chromium_seccomp: seccomp,
+        volumes: Vec::new(),
     }
 }
 
@@ -461,7 +475,7 @@ pub(crate) enum Ended {
     TimedOut,
     /// Stopped for what it wrote, with why.
     NoRoom(NoRoom),
-    /// It, or something in it, was killed at `agent-run-memory-mb`.
+    /// It, or something in it, was killed at `agent-run-memory-mb`, a build at what it was given ([`build::fitted`]).
     OutOfMemory,
     /// Stopped by the user, or with the agent's run.
     Canceled,
@@ -475,7 +489,9 @@ impl Ended {
             Ended::Canceled => "stopped with the run".to_string(),
             Ended::TimedOut => format!("stopped after {} seconds", limit.as_secs()),
             Ended::OutOfMemory => {
-                "stopped: it took more memory than a run may (dev-aide agent-run-memory-mb)".to_string()
+                "stopped: it took more memory than it may (dev-aide agent-run-memory-mb; for a build \
+                 agent-build-memory-mb, or less where this machine had less free)"
+                    .to_string()
             }
             Ended::NoRoom(why) => format!("stopped: {why}"),
         })
@@ -516,17 +532,19 @@ impl Drop for Started<'_> {
     }
 }
 
-/// Start `run` and follow it to its end, held to `timeout` and to what it may write (`writes`: its folder, and the most bytes),
-/// read what it printed and remove it, then do `after`. `live` hears its newest line as it changes.
+/// Start `run` and follow it to its end, held to `timeout` and to what it may write (`writes`: its folder, and the most bytes;
+/// `target`, a build's volume), read what it printed and remove it, then do `after`. `live` hears its newest line as it changes.
 ///
 /// The engine is asked by a thread of the command's own, and the caller waits for it only while there is something to wait
 /// for: once the command is over or stopped, [`CLEANUP`] at most. The thread then goes on alone, so `after` holds
 /// what must outlast the container.
+#[allow(clippy::too_many_arguments)]
 fn to_its_end(
     host: &Arc<DockerHost>,
     run: LocalRun,
     timeout: Duration,
     writes: Option<(PathBuf, u64)>,
+    target: Option<Target>,
     canceled: &dyn Fn() -> bool,
     live: &mut dyn FnMut(&str),
     after: impl FnOnce() + Send + 'static,
@@ -539,7 +557,12 @@ fn to_its_end(
         let (host, told) = (Arc::clone(host), Arc::clone(&told));
         let work = move || {
             let writes = writes.as_ref().map(|(folder, most)| Writes { folder, most: *most });
-            let outcome = carried_out(&host, &run, &Bounds { timeout, writes }, &told, started);
+            let bounds = Bounds {
+                timeout,
+                writes,
+                target: target.as_ref(),
+            };
+            let outcome = carried_out(&host, &run, &bounds, &told, started);
             after();
             // the caller may be gone
             let _ = answer.send(outcome);
@@ -701,6 +724,37 @@ pub(crate) fn image(context: &Context, canceled: &dyn Fn() -> bool) -> Result<Im
     unless_canceled(canceled, move || check(&settings, &runtime, Ask::Once))?.map_err(Refused::Unavailable)
 }
 
+/// Why nothing is built in `image` here, with what to do about it; `None` when agents' builds run.
+pub(super) fn no_builds(settings: &Settings, image: &Image) -> Option<String> {
+    if settings.agent_build.at_once == 0 {
+        return Some("Builds are turned off (dev-aide agent-build-slots)".into());
+    }
+    if image.rust.is_none() {
+        return Some(build::no_rust(image));
+    }
+    let crates = build::crates(build::cargo_home().as_deref()).err();
+    crates.or_else(|| build_limits(settings).err())
+}
+
+/// The limits a build would have now, and how many jobs cargo would run.
+///
+/// # Errors
+///
+/// Why none would start.
+pub(super) fn build_limits(settings: &Settings) -> Result<(Limits, usize), String> {
+    build::fitted(&settings.agent_build, build::Memory::now())
+}
+
+/// When the server's `moqui` was built, by its file.
+fn server_built() -> Option<std::time::SystemTime> {
+    let running = if cfg!(target_os = "linux") {
+        PathBuf::from("/proc/self/exe")
+    } else {
+        std::env::current_exe().ok()?
+    };
+    std::fs::metadata(running).ok()?.modified().ok()
+}
+
 /// Whose run it is.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Whose<'a> {
@@ -738,6 +792,16 @@ pub(crate) struct AgentRun {
     limits: Limits,
     runtime: PathBuf,
     commands: AtomicUsize,
+    /// The build slot it has, for a build or for the `moqui` of one.
+    uses: Option<Uses>,
+    /// What of its tree the server's `moqui` does not have.
+    pub unbuilt: Unbuilt,
+    /// The most that slot may take.
+    target_bytes: u64,
+    /// Its last command left the tree's own `moqui` in its slot.
+    built: AtomicBool,
+    /// The slot of its last command is emptied, though what ended it does not say so.
+    emptied: AtomicBool,
 }
 
 /// Wait for a turn of `line` and fill the tree of the run `name`.
@@ -769,11 +833,52 @@ fn made_tree(
         return Err(Refused::Failed(NoRoom::DiskFull.to_string()));
     }
     let mut tree = TreeCopy::new(dir.join(name), limits.disk_bytes(), DISK_LIMIT).map_err(Refused::Failed)?;
-    let made = fill(&mut tree).map_err(Refused::Failed)?;
+    let made = match fill(&mut tree) {
+        Err(_) if stopped() => return Err(Refused::Canceled),
+        made => made.map_err(Refused::Failed)?,
+    };
     if stopped() {
         return Err(Refused::Canceled);
     }
     Ok((Kept(Arc::new(tree), Arc::new(followed), Arc::new(turn)), made))
+}
+
+/// Whether a build that ended so left its slot too large to keep, or its disk too full.
+fn fills_its_slot(ended: Ended) -> bool {
+    matches!(ended, Ended::NoRoom(NoRoom::Target | NoRoom::DiskFull))
+}
+
+/// A build slot for `owner`, waited for while those there are in use; `waits` is called once when that is so.
+fn slot_for(
+    engine: &LocalEngine,
+    runtime: &Path,
+    owner: Owner<'_>,
+    limits: &Limits,
+    stopped: &dyn Fn() -> bool,
+    waits: &mut dyn FnMut(),
+) -> Result<Slot, String> {
+    let mut told = false;
+    let mut asked: Option<Instant> = None;
+    loop {
+        if stopped() {
+            return Err("stopped while it waited for a build slot".into());
+        }
+        if asked.is_none_or(|asked| asked.elapsed() > Duration::from_secs(2)) {
+            if let Some(slot) = slots::take(engine, runtime, owner, limits.at_once)? {
+                let folder = slot.disk.as_deref();
+                let most = limits.disk_bytes();
+                if folder.is_some_and(|folder| Writes { folder, most }.disk_full()) {
+                    return Err(NoRoom::DiskFull.to_string());
+                }
+                return Ok(slot);
+            }
+            asked = Some(Instant::now());
+            if !std::mem::replace(&mut told, true) {
+                waits();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// A session's tree on this machine itself, for what runs with no container: one at a time on the server. The folder goes
@@ -784,6 +889,11 @@ pub(crate) struct HostTree {
 }
 
 impl HostTree {
+    /// What of it the server's `moqui`, which runs on it, does not have.
+    pub(crate) fn unbuilt(&self, session: &Session) -> Unbuilt {
+        session.unbuilt(&self.made, self.tree(), server_built())
+    }
+
     /// Wait for the turn and make the tree, as [`AgentRun::prepare`] does.
     ///
     /// # Errors
@@ -847,7 +957,7 @@ impl AgentRun {
         canceled: &dyn Fn() -> bool,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<Self, Refused> {
-        Self::prepare_on(
+        let mut run = Self::prepare_on(
             image(context, canceled)?,
             &Limits::of(&context.settings),
             context.factory.runtime_dir(),
@@ -855,7 +965,177 @@ impl AgentRun {
             canceled,
             progress,
             &mut |tree| session.fill(tree, &context.git(), component),
-        )
+        )?;
+        run.unbuilt = session.unbuilt(&run.made, run.tree(), server_built());
+        run.uses = run.own_moqui(context, session, whose.user).map(Uses::Own);
+        Ok(run)
+    }
+
+    /// The `moqui` that `user` built from the very files of this run's session, worktree or main tree, when those are not what
+    /// the server's was built from.
+    fn own_moqui(&self, context: &Context, session: &Session, user: &str) -> Option<Own> {
+        if !self.unbuilt.any() || !slots::any_moqui(&self.runtime) {
+            return None;
+        }
+        let moqui = session.moqui_hash(&context.git(), self.limits.disk_bytes()).ok()?;
+        self.own_of(user, moqui)
+    }
+
+    /// The `moqui` of the hash `moqui` in a slot of `user`'s, with its place in the tree made.
+    fn own_of(&self, user: &str, moqui: String) -> Option<Own> {
+        let slot = slots::with_moqui(&self.image.engine, &self.runtime, user, &moqui)?;
+        if let Err(why) = self.tree().folder(build::TARGET) {
+            tracing::warn!("Dev AIDE: the tree's own moqui is not used: {why}");
+            return None;
+        }
+        Some(Own {
+            slot: Arc::new(slot),
+            moqui,
+        })
+    }
+
+    /// Wait for a turn and a build slot, and make the tree of `session` with all its components, for a build that starts in
+    /// `folder` of it.
+    ///
+    /// # Errors
+    ///
+    /// Why there is no run; that nothing is built here, with what to do about it.
+    pub(crate) fn prepare_build(
+        context: &Context,
+        session: &Session,
+        whose: Whose<'_>,
+        folder: &str,
+        canceled: &dyn Fn() -> bool,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<Self, Refused> {
+        let image = image(context, canceled)?;
+        if let Some(why) = no_builds(&context.settings, &image) {
+            return Err(Refused::Unavailable(why));
+        }
+        let mut unbuilt = Unbuilt::default();
+        let run = Self::build_on(
+            image,
+            &context.settings.agent_build,
+            &build::Memory::now,
+            context.settings.agent_build_target_bytes(),
+            build::crates(build::cargo_home().as_deref()),
+            context.factory.runtime_dir(),
+            whose,
+            &session.repository_of(folder),
+            canceled,
+            progress,
+            &mut |tree| {
+                let made = session.fill(tree, &context.git(), None)?;
+                unbuilt = session.unbuilt(&made, tree, server_built());
+                Ok(made)
+            },
+        )?;
+        Ok(Self { unbuilt, ..run })
+    }
+
+    /// [`Self::prepare_build`] of the main tree `root` with the image, the limits, the machine's memory and the crates given, and
+    /// the tree filled by `fill`.
+    #[allow(clippy::too_many_arguments)]
+    fn build_on(
+        image: Image,
+        limits: &Limits,
+        memory: &dyn Fn() -> Option<build::Memory>,
+        target_bytes: u64,
+        crates: Result<Vec<LocalMount>, String>,
+        runtime: &Path,
+        whose: Whose<'_>,
+        root: &Path,
+        canceled: &dyn Fn() -> bool,
+        progress: &mut dyn FnMut(Progress),
+        fill: &mut dyn FnMut(&mut TreeCopy) -> Result<Made, String>,
+    ) -> Result<Self, Refused> {
+        if image.rust.is_none() {
+            return Err(Refused::Unavailable(build::no_rust(&image)));
+        }
+        let crates = crates.map_err(Refused::Unavailable)?;
+        let name = super::run_name(NAME_PREFIX).map_err(|err| Refused::Failed(err.to_string()))?;
+        let owner = Owner { user: whose.user, root };
+        let progress = std::cell::RefCell::new(progress);
+        let (mut uses, mut other, mut fitted) = (None, None, *limits);
+        let filled = made_tree(
+            &BUILDS,
+            limits.at_once,
+            limits,
+            runtime,
+            &name,
+            whose,
+            canceled,
+            &mut |now| (progress.borrow_mut())(now),
+            &mut |tree| {
+                // after the wait for its turn, which another build's memory may end with
+                let (now, jobs) = build::fitted(limits, memory()).inspect_err(|why| other = Some(why.clone()))?;
+                fitted = now;
+                // before the tree, which is of now
+                let slot = slot_for(
+                    &image.engine,
+                    runtime,
+                    owner,
+                    limits,
+                    &|| canceled() || super::cancelled(&name),
+                    &mut || {
+                        (progress.borrow_mut())(Progress::Waits(0));
+                    },
+                )?;
+                (progress.borrow_mut())(Progress::Copying);
+                let made = fill(tree)?;
+                other = build::other_rust(&image, tree);
+                if let Some(why) = &other {
+                    return Err(why.clone());
+                }
+                tree.folder(build::TARGET)?;
+                let before = slot.begin()?;
+                uses = Some(Uses::Build(Build {
+                    stamps: tree.stamp(&before.stamps)?,
+                    moqui: moqui_hash(tree),
+                    stay: slot.needed(&before),
+                    slot: Arc::new(slot),
+                    crates: crates.clone(),
+                    jobs,
+                    before,
+                }));
+                Ok(made)
+            },
+        );
+        let (kept, made) = match (filled, other) {
+            (Err(Refused::Failed(_)), Some(why)) => return Err(Refused::Unavailable(why)),
+            (filled, _) => filled?,
+        };
+        Ok(Self {
+            uses,
+            target_bytes,
+            ..Self::new(kept, made, image, name, &fitted, runtime, whose)
+        })
+    }
+
+    fn new(
+        kept: Kept,
+        made: Made,
+        image: Image,
+        name: String,
+        limits: &Limits,
+        runtime: &Path,
+        whose: Whose<'_>,
+    ) -> Self {
+        Self {
+            labels: labels(runtime, &name, whose.user, whose.conversation),
+            kept,
+            made,
+            image,
+            name,
+            limits: *limits,
+            runtime: runtime.to_path_buf(),
+            commands: AtomicUsize::new(0),
+            uses: None,
+            unbuilt: Unbuilt::default(),
+            target_bytes: 0,
+            built: AtomicBool::new(false),
+            emptied: AtomicBool::new(false),
+        }
     }
 
     /// [`Self::prepare`] with the image and the limits given, and the tree filled by `fill`.
@@ -880,16 +1160,22 @@ impl AgentRun {
             progress,
             fill,
         )?;
-        Ok(Self {
-            labels: labels(runtime, &name, whose.user, whose.conversation),
-            kept,
-            made,
-            image,
-            name,
-            limits: *limits,
-            runtime: runtime.to_path_buf(),
-            commands: AtomicUsize::new(0),
-        })
+        Ok(Self::new(kept, made, image, name, limits, runtime, whose))
+    }
+
+    /// Whether its commands run the `moqui` that was built from its tree, in place of the server's.
+    pub(crate) fn has_own_moqui(&self) -> bool {
+        matches!(self.uses, Some(Uses::Own(_)))
+    }
+
+    /// Whether its last command, a build, left the `moqui` of its tree for the runs to come.
+    pub(crate) fn built_moqui(&self) -> bool {
+        self.built.load(Ordering::Relaxed)
+    }
+
+    /// Whether the slot of its last command, a build, is emptied, where how that ended does not say so.
+    pub(crate) fn lost_its_slot(&self) -> bool {
+        self.emptied.load(Ordering::Relaxed)
     }
 
     /// The run's tree.
@@ -906,7 +1192,11 @@ impl AgentRun {
         if self.tree().is_held() {
             return Err("its container was not seen to end, so its files are not read".into());
         }
-        self.tree().changes()
+        let mut changes = self.tree().changes()?;
+        if matches!(self.uses, Some(Uses::Build(_))) {
+            changes.retain(|change| change.path != build::MARK);
+        }
+        Ok(changes)
     }
 
     /// Run `command` on the tree in a new container, to its end, and remove the container. `live` hears its newest line.
@@ -934,8 +1224,13 @@ impl AgentRun {
         } else {
             None
         };
+        let argv = match &self.uses {
+            Some(uses) => uses.argv(command.argv),
+            None => command.argv.to_vec(),
+        };
         let command = &Command {
             env: &env,
+            argv: &argv,
             ..command.clone()
         };
         let timeout = command
@@ -946,7 +1241,7 @@ impl AgentRun {
             0 => self.name.clone(),
             count => format!("{}.{}", self.name, count + 1),
         };
-        let run = container(
+        let mut run = container(
             &self.image,
             &name,
             &self.labels,
@@ -956,6 +1251,9 @@ impl AgentRun {
             seccomp,
             timeout.as_secs(),
         );
+        if let Some(uses) = &self.uses {
+            uses.fit(&mut run);
+        }
         let tree = self.tree();
         let engine = &self.image.engine;
         // the mark names one container, the one that may write the tree
@@ -967,22 +1265,54 @@ impl AgentRun {
             return Err(why);
         }
         let (kept, host) = (self.kept.clone(), Arc::clone(&engine.host));
-        to_its_end(
+        let slot = self.uses.as_ref().map(|uses| Arc::clone(uses.slot()));
+        let build = match &self.uses {
+            Some(Uses::Build(build)) => Some(build),
+            _ => None,
+        };
+        let target = build.map(|build| Target {
+            volume: build.slot.volume.clone(),
+            most: self.target_bytes,
+            disk: build.slot.disk.clone(),
+            files: build.before.files,
+            free_files: build.slot.disk.as_deref().and_then(super::free_files),
+        });
+        let outcome = to_its_end(
             &engine.host,
             run,
             timeout,
             Some((tree.dir.clone(), self.limits.disk_bytes())),
+            target.clone(),
             &|| canceled() || super::cancelled(&self.name),
             live,
             move || {
                 if super::seen_to_end(&host, &name) {
                     kept.0.hold(false);
                 }
+                drop(slot);
             },
-        )
+        )?;
+        if let (Some(build), Some(target)) = (build, target) {
+            let changes = self.changes();
+            let left = build::Left {
+                marked: changes.is_ok() && tree.read(build::MARK, 64).is_ok(),
+                // it may have ended before it was looked at
+                spent: fills_its_slot(outcome.ended) || target.has_too_many(),
+                files: target.files_now(),
+            };
+            let built = build.end(tree, changes.as_deref().ok(), &left);
+            self.built.store(built, Ordering::Relaxed);
+            let unsaid = left.spent && outcome.ended != Ended::NoRoom(NoRoom::Target);
+            self.emptied.store(unsaid, Ordering::Relaxed);
+        }
+        Ok(outcome)
     }
 }
 
 #[cfg(all(test, unix))]
 #[path = "agent_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "build_tests.rs"]
+mod build_tests;

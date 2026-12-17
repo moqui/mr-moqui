@@ -43,6 +43,7 @@ fn image(engine: &FakeEngine, browser: bool) -> Image {
         name: IMAGE.into(),
         executable: Some(PathBuf::from("/srv/bin/moqui-1")),
         chromium: browser.then(|| "/opt/chromium/chrome".to_string()),
+        rust: None,
     }
 }
 
@@ -350,10 +351,10 @@ fn the_image_is_asked_whether_the_servers_moqui_runs_in_it() {
     assert_eq!(why(check(IMAGE, Ask::Once)), old, "known, so not asked again");
     assert_eq!(engine.containers_ever().len(), 3);
     engine.label_image(IMAGE, "moqui.agent.chromium", "/opt/chromium/chrome");
-    assert_eq!(
-        check(IMAGE, Ask::Again).unwrap().chromium.as_deref(),
-        Some("/opt/chromium/chrome")
-    );
+    engine.label_image(IMAGE, "moqui.agent.rust", "1.100.0");
+    let image = check(IMAGE, Ask::Again).unwrap();
+    assert_eq!(image.chromium.as_deref(), Some("/opt/chromium/chrome"));
+    assert_eq!(image.rust.as_deref(), Some("1.100.0"));
     assert!(check(IMAGE, Ask::Never).is_ok());
     let made = engine.containers_ever();
     assert_eq!(made.len(), 4);
@@ -398,6 +399,7 @@ fn in_a_real_engine_an_agents_run_is_kept_in() {
         name,
         executable: None,
         chromium: chromium.clone(),
+        rust: None,
     };
     let limits = Limits { disk_mb: 32, ..LIMITS };
     let run = AgentRun::prepare_on(image, &limits, &scratch.0, ANN, &|| false, &mut |_| {}, &mut |tree| {
@@ -561,6 +563,7 @@ fn in_a_real_engine_runs_started_together_all_start() {
                         name: name.clone(),
                         executable: None,
                         chromium: None,
+                        rust: None,
                     };
                     let run =
                         AgentRun::prepare_on(image, &limits, &scratch.0, ANN, &|| false, &mut |_| {}, &mut |tree| {
@@ -586,7 +589,7 @@ fn in_a_real_engine_runs_started_together_all_start() {
 }
 
 /// This checkout with its components, as a server that runs from it has them.
-fn this_checkout() -> Checkout {
+pub(super) fn this_checkout() -> Checkout {
     let top = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(4).unwrap();
     let mut components = Vec::new();
     for set in ["base", "addon", "dev"] {
