@@ -208,7 +208,7 @@ pub(crate) static CONDITION_FACTORY: HostClass = HostClass {
 /// another id. Operators are names here, so the result is what `makeCondition` takes.
 const FACTORY_JS: &str = r#"(function (proto) {
     const operators = { ENTCO_LESS: "less", ENTCO_GREATER: "greater", ENTCO_LESS_EQ: "less-equals",
-        ENTCO_GTR_EQ: "greater-equals", ENTCO_EQUALS: "equals", ENTCO_NOT_EQUALS: "not-equals", ENTCO_IN: "in",
+        ENTCO_GREATER_EQ: "greater-equals", ENTCO_EQUALS: "equals", ENTCO_NOT_EQUALS: "not-equals", ENTCO_IN: "in",
         ENTCO_NOT_IN: "not-in", ENTCO_BETWEEN: "between", ENTCO_NOT_BETWEEN: "not-between", ENTCO_LIKE: "like",
         ENTCO_NOT_LIKE: "not-like", ENTCO_IS_NULL: "is-null", ENTCO_IS_NOT_NULL: "is-not-null" };
     Object.defineProperty(proto, "comparisonOperatorFromEnumId", { writable: true, configurable: true,
