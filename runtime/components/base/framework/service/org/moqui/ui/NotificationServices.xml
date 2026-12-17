@@ -46,7 +46,8 @@ along with this software (see the LICENSE.md file). If not, see
             and the counts the screens show beside them. Filters: inboxEnumId (NinNotifications by default; 'all' for both),
             reasonEnumId, appName, topic, topicList (any of these topics, for an app's own list), viewed (N unread, Y read, empty both), fromDate and thruDate (on sentDate), text
             (in the title, ignoring case) and approvals (only the approvals waiting: unviewed, of a topic with an approve
-            service).</description>
+            service). An agent gets no text of a chat message kept from it (ChatExpiry.js agentNotices), and its text finds no
+            chat mention.</description>
         <in-parameters>
             <parameter name="inboxEnumId" default-value="NinNotifications"/>
             <parameter name="reasonEnumId"/>
@@ -146,6 +147,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (fromDate) find = find.condition('sentDate', '>=', fromDate)
             if (thruDate) find = find.condition('sentDate', '<', thruDate)
             if (text) find = find.condition(cf.makeCondition('titleText', 'like', '%' + text + '%', false, true))
+            // an agent's search is not answered by the words of a chat message, which may be kept from it
+            if (text && ec.user.agentId) find = find.condition(cf.makeCondition([cf.makeCondition('topic', 'not-equals', 'ChatMention'),
+                    cf.makeCondition('topic', 'equals', null)], 'or'))
             notificationListCount = find.copy().count()
             notificationListPageMaxIndex = Math.max(0, Math.ceil(notificationListCount / notificationListPageSize) - 1)
             const rows = Array.from(find.orderBy(orderByField || '-sentDate').orderBy('-notificationMessageId')
@@ -182,6 +186,7 @@ along with this software (see the LICENSE.md file). If not, see
                     canApprove: !!topicRow?.approveServiceName, canRefuse: !!topicRow?.refuseServiceName,
                     refuseReasonRequired: topicRow?.refuseReasonRequired === 'Y'})
             }
+            ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('agentNotices', {noticeList: notificationList})
         ]]></script></actions>
     </service>
 

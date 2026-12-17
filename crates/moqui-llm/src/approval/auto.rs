@@ -230,6 +230,8 @@ const FELT_NOUNS: &[(&[&str], &str)] = &[
         "it changes what decides who may do what",
     ),
 ];
+/// A word of a screen tool's name that says others are invited or told by it, as `event_create` and `event_move` do.
+const FELT_TOOL_WORD: &str = "event";
 /// The first word of a verb that only looks, whatever its noun.
 const LOOKS: &[&str] = &[
     "get", "find", "list", "count", "search", "check", "preview", "validate", "compare", "view",
@@ -478,9 +480,13 @@ fn screen_tool_asks(request: &ApprovalRequest) -> Option<String> {
     if request.document.is_some() {
         return None;
     }
+    let tool = args["tool"].as_str().unwrap_or_default();
+    if tool.split('_').any(|word| word == FELT_TOOL_WORD) {
+        return Some("other people are invited or told by it".to_string());
+    }
     // chat_send as chatSend: felt reads the words of a service's verb
     let mut name = String::new();
-    for word in args["tool"].as_str().unwrap_or_default().split('_') {
+    for word in tool.split('_') {
         let mut chars = word.chars();
         if let Some(first) = chars.next() {
             name.push(first.to_ascii_uppercase());
