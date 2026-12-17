@@ -544,6 +544,48 @@ Left by [Assist-Upgrades](archive/Assist-Upgrades.md), archived 2026-12-16. Its 
 - **Screenshots for an account with `ipAllowed`**: the server signs in from loopback for a picture, so an account that does
   not allow it gets none, and is told so.
 
+## A self audit of the system, with reports for upstream
+
+The user, 2026-12-16: what people ask Assist, and what they refuse or take back, says more of what is wrong than clicks do.
+A tool with which the owner of an instance has their own system reviewed, by a model of their choice, a local one too. Its
+main result is an internal report. As an option it also makes one that can be filed upstream, or a pair of them when it finds
+security problems.
+
+- **What it reads**, all on the instance and only for the time asked for: Assist's conversations, the thumbs with their notes
+  (`AgentScore`), refused approvals with their reasons, calls taken back, tools that failed, and beside them what Monitoring
+  has for the same screens (errors, slow requests). Nothing of a conversation that was deleted or is past its retention.
+- **What it looks for**: what people ask again and again, or at the same time each month (a button or a checklist that is
+  missing); what is corrected or undone after one screen (a design that lets people go wrong); what Assist could not do or
+  did wrong; errors nobody reported; settings and permissions that do not fit how the system is used.
+- **The internal report** is the detailed one: the findings by weight, each with how often, for how many people, on which
+  screens, its examples as links to the records, and what to do: a setting, a customization in the site's own component (Dev
+  Assist can take it from there), training, or a report upstream. It is for who may administer agents. It speaks of
+  patterns and not of persons, since it reads what colleagues wrote: how people are told, and whether one may leave their
+  conversations out, is to be decided first.
+- **The upstream report** is made from the internal one, when asked: one page, at most ten findings, so that a person reads
+  all of it before it goes. Each has what people tried, what happened, the screen, the version, and exact steps or a spec
+  that fails on the demo data. The spec is the proof, for us as for them, and it keeps real data out. No names, records,
+  texts of conversations or the site's own component. A finding that needs these stays internal.
+- **Security findings go apart**, in a second file with the private address of [SECURITY.md](../SECURITY.md) at its top (from
+  0.1.0; before it, findings are filed openly). In doubt a finding is private. The public file begins by asking its
+  reader to check that nothing in it is a security problem, since a model misses some.
+- **Nothing is sent by itself.** The owner edits the files and files them under their own name, as issues anyone can read. The
+  tool looks for an issue that is there first (a list kept with the release, or a search the owner allows) and then
+  writes an addition to it.
+- **Built on what is there**: a skill and a report's template, with a service that groups the conversations in steps, as a
+  year of them fits no window: the facets of each, groups of like ones, then the report from the groups alone. Run by
+  hand first; a schedule later.
+- **To hold it to**: the logs have text from mail and web pages, which may try to write itself into a public report. So
+  conversations are untrusted text to the model, the model has no tool that sends, and a person reads the page. Our own
+  evaluation has seeded conversations: repeated questions, a planted security problem, a planted instruction, and
+  a name that must not come out.
+- **Our side of it**: a template for such issues, and a label; a spec that comes with one runs before anybody reads the rest.
+
+What others do: [Clio](https://www.anthropic.com/research/clio) ([paper](https://arxiv.org/abs/2412.13678)) groups
+conversations so that people read of the groups alone; [Go's transparent telemetry](https://research.swtch.com/telemetry-design)
+collects locally, shows what it collects, and [became opt-in](https://research.swtch.com/telemetry-opt-in); and curl
+[ended its bug bounty](https://www.theregister.com/2026/01/21/curl_ends_bug_bounty/) under reports that models wrote without proof.
+
 ## Assist: images in Files and Knowledge
 
 Left out of [Assist-Upgrades](archive/Assist-Upgrades.md) (H, item 5) by the user, 2026-12-16, since it adds to the file entities
