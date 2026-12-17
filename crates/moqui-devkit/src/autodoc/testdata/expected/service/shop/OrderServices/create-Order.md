@@ -65,7 +65,7 @@ flowchart LR
 
 | Name | Full name | How |
 |---|---|---|
-| [Orders](../../../screen/Shop/Orders.autodoc-shop.md) | `component://autodoc-shop/screen/Shop/Orders.xml` | service-call in transition createOrder |
+| [Orders](../../../screen/Shop/Orders.autodoc-shop.md) | `component://autodoc-shop/screen/Shop/Orders.xml` | service-call in agent-tool orders\_add, service-call in transition createOrder |
 
 **ECA rules** (1)
 

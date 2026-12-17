@@ -29,6 +29,7 @@ const TASKS: &str = r#"{
   "v": 1,
   "screen": { "path": "/apps/tasks/Tasks", "title": "Tasks" },
   "c": [
+    { "t": "context", "id": "ctx", "entity": "mantle.work.effort.WorkEffort", "record": "T1", "title": "Ship it", "state": { "open": "4" } },
     { "t": "text", "id": "intro", "text": "Open tasks" },
     { "t": "link", "id": "open", "text": "Ship it", "url": "/apps/tasks/EditTask?taskId=T1" }
   ]
@@ -178,6 +179,8 @@ fn a_thread_in_the_pane_over_the_canvas_and_beside_it() {
     assert_eq!(turn["agentId"], "assist");
     let state: Value = serde_json::from_str(&turn["state"]).unwrap();
     assert_eq!(state["path"], "/apps/tasks/Tasks");
+    let record = json!({"entityName": "mantle.work.effort.WorkEffort", "id": "T1", "label": "Ship it"});
+    assert_eq!((&state["record"], &state["state"]), (&record, &json!({"open": "4"})));
     assert!(!turn["clientMessageId"].is_empty());
     let narrow = view.screen_text(100, 40);
     assert!(narrow.contains("> How many tasks are open?"), "{narrow}");
@@ -199,6 +202,65 @@ fn a_thread_in_the_pane_over_the_canvas_and_beside_it() {
         view.session_mut().take_open().as_deref(),
         Some("/apps/tasks/Tasks?assist=c1")
     );
+}
+
+/// The card of a screen's tool whose page the agent filled with long values: what the screen sets and that it is another page
+/// come first, and Enter approves nothing until all of it was shown.
+#[test]
+fn a_card_that_does_not_fit_is_read_to_its_end_before_it_is_approved() {
+    let (mut view, link, _) = asked("Note it");
+    let long = "z".repeat(2000);
+    let given = |name: &str, value: &str, origin: &str| json!({"field": name, "label": name, "current": "", "proposed": value, "origin": origin});
+    events(
+        &link,
+        0,
+        vec![
+            event(1, "run.state", json!({"runId": "r1", "state": "TASK_STATE_WORKING"})),
+            event(
+                2,
+                "approval.requested",
+                json!({"approvalId": "ap1", "runId": "r1", "toolCallId": "t1", "classification": "write",
+                    "targetKind": "screen-tool", "summary": "Note on the board", "status": "pending",
+                    "changes": [given("note", "N", ""), given("tenantId", "VICTIM", "screen"), given("a", &long, "pageOnly"), given("b", &long, "pageOnly")],
+                    "screenTool": {"screen": "Board", "page": {"path": "/apps/board", "parameters": {"a": long, "b": long}}}}),
+            ),
+            event(
+                3,
+                "run.state",
+                json!({"runId": "r1", "state": "TASK_STATE_INPUT_REQUIRED", "pauseKind": "approval"}),
+            ),
+        ],
+        "TASK_STATE_INPUT_REQUIRED",
+    );
+    press(&mut view, Key::Enter);
+    view.screen_text(100, 30);
+    press(&mut view, Key::Tab);
+    press(&mut view, Key::Enter);
+    let first = view.screen_text(100, 30);
+    for part in [
+        "This is not the page you are on.",
+        "tenantId (set by the screen): VICTIM",
+        "below: PgUp, PgDn",
+        "[ Approve ]",
+    ] {
+        assert!(first.contains(part), "{part}: {first}");
+    }
+    let decided = || !assist_calls(&link, "decide").is_empty();
+    press(&mut view, Key::Enter);
+    let next = view.screen_text(100, 30);
+    assert!(!decided(), "it was not all shown: {next}");
+    assert!(
+        first.contains("(0 lines above") && !next.contains("(0 lines above"),
+        "it went on a page: {next}"
+    );
+    for _ in 0..10 {
+        press(&mut view, Key::PageDown);
+        view.screen_text(100, 30);
+    }
+    let end = view.screen_text(100, 30);
+    assert!(end.contains(" 0 below"), "{end}");
+    press(&mut view, Key::Enter);
+    assert!(decided(), "{end}");
 }
 
 #[test]

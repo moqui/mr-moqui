@@ -2424,11 +2424,13 @@
 
         // The screen context of the suite shell (the context element): m-screen-context registers it with the root while the
         // screen is shown. The title is localized; an expression that comes to nothing (or null) leaves its attribute out.
-        const screenContext = (n) => {
+        // state: what the state expression gave, null without one
+        const screenContext = (n, state) => {
             const value = (text) => (text && text !== "null" ? text : null);
             w("<m-screen-context" + A({
                 "record-entity": value(xn(at(n, "record-entity"))), "record-id": value(xn(at(n, "record-id"))),
-                title: value(at(n, "title") ? x(at(n, "title")) : ""), "selection-form": value(xn(at(n, "selection-form")))
+                title: value(at(n, "title") ? x(at(n, "title")) : ""), "selection-form": value(xn(at(n, "selection-form"))),
+                ":state": state ? js_(state) : null
             }) + "></m-screen-context>\n");
         };
 
@@ -3251,7 +3253,7 @@
         "image": widget("image", true),
         "label": widget("label", false),
         "editable": widget("editable"),
-        "context": widget("screenContext", false),
+        "context": stmt((node) => `$v.screenContext(${wlit(node, false)}, ${attr(node, "state") ? `(${attr(node, "state")})` : "null"});\n`),
         "report-panel": reportWidget,
         "report-dashboard": reportWidget,
         "map-view": mapViewWidget,

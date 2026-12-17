@@ -1,0 +1,66 @@
+# moqui-agent: the image the Dev AIDE runs an agent's specs and commands in (docs/tools/Dev-AIDE.md, "A container for
+# agents"). The container has no network, a read-only root and a user that is not root, with the checkout at /workspace
+# and a tmpfs at /tmp; the server mounts a copy of its own moqui, read only, so none is in the image.
+#
+# The base is the host's own release (podman/build.sh --agent-image reads /etc/os-release): a moqui built on the host needs
+# a glibc no older than the host's. In the image: the libraries embedded Postgres loads (libxml2.so.2 from the
+# server's shim where the release has only libxml2.so.16), the time zones with their old names (tzdata-legacy: US/Central
+# and the like, which a user's or an organization's time zone may be stored as), and what a command needs: git, bash,
+# ripgrep, jq and Node with npm (Containerfile.build's).
+# With --chromium, Chromium for the browser specs too: Debian's own package, or where the release has none (Ubuntu's is a
+# snap) the snapshot of ./moq chromium-download, in the build context's chromium/. It is in /opt/chromium, where nothing
+# looks for a browser, and the label moqui.agent.chromium says where: the server names it to a browser spec's run alone,
+# since only that run's container lets a Chromium make its sandbox.
+ARG BASE=docker.io/library/debian:testing-slim
+FROM docker.io/library/node:24.22.3-bookworm-slim AS node
+FROM ${BASE}
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+ARG WITH_CHROMIUM=0
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && xml2=libxml2 \
+    && if apt-cache show libxml2-16 >/dev/null 2>&1; then xml2=libxml2-16; fi \
+    && apt-get install -y --no-install-recommends \
+        bash \
+        ca-certificates \
+        file \
+        git \
+        jq \
+        libgcc-s1 \
+        libgssapi-krb5-2 \
+        liblz4-1 \
+        libpq5 \
+        libssl3t64 \
+        libstdc++6 \
+        "$xml2" \
+        libzstd1 \
+        patch \
+        perl \
+        procps \
+        ripgrep \
+        tar \
+        tzdata \
+        tzdata-legacy \
+        unzip \
+        zlib1g \
+    && if [ "$WITH_CHROMIUM" = "package" ]; then apt-get install -y --no-install-recommends chromium fonts-liberation; fi \
+    && if [ "$WITH_CHROMIUM" = "snapshot" ]; then apt-get install -y --no-install-recommends \
+        fonts-liberation libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 \
+        libdbus-1-3 libdrm2 libexpat1 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 \
+        libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2; fi \
+    && rm -rf /var/lib/apt/lists/*
+
+# chromium/ is empty in an image without the snapshot
+COPY chromium/ /opt/chromium/
+RUN if [ "$WITH_CHROMIUM" = "package" ]; then \
+        rm /usr/bin/chromium && cp -a /usr/lib/chromium/. /opt/chromium/ && rm -r /usr/lib/chromium; fi
+
+ARG CHROMIUM=
+LABEL moqui.agent.chromium=${CHROMIUM}
+USER 1000:1000
+WORKDIR /workspace
+CMD ["bash"]

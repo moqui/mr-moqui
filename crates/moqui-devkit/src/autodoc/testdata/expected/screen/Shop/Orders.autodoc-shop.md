@@ -26,6 +26,12 @@ The orders of the shop, with Create order.
 |---|---|---|
 | `OrderList` | form-list | orderId, grandTotal |
 
+## Tools for agents
+
+| Tool | Title | Asks the user | Description |
+|---|---|---|---|
+| `orders_add` | Add an order | each time | Create an order of the shop. |
+
 ## Used by and uses
 
 ```mermaid

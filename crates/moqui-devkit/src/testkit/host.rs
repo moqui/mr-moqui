@@ -21,6 +21,8 @@
 //! __moquiTestHost.uploadedFile(fileName, text, contentType?, binary?) -> an uploaded file (binary: each character
 //!                                                                     a byte, 0 to 255)
 //! __moquiTestHost.setProperty(name, value | null) -> the property as it was, or null
+//! __moquiTestHost.agentTools(path) -> '{"location", "title", "skill", "tools": [...]}'
+//! __moquiTestHost.agentTool(path, name, argsJson, preview) -> the tool's answer as JSON
 //! __moquiTestHost.call(name, argsJson) -> the client host's answer (moqui test-client)
 //! __moquiTestHost.settle(promise) -> {status: "fulfilled" | "rejected", value}
 //! ```
@@ -75,6 +77,15 @@ pub(super) static TEST_HOST: HostClass = HostClass {
             None,
             leaf,
             sandbox_body
+        ),
+        // a tool's scripts run in the thread's script runtime, not the spec's
+        host_method!("__moquiTestHost", "agentTools", [Text], None, agent_tools),
+        host_method!(
+            "__moquiTestHost",
+            "agentTool",
+            [Text, Text, Text, Text],
+            None,
+            agent_tool
         ),
         // a client host's call may reach anything
         host_method!("__moquiTestHost", "call", [Text, Text], None, call),
@@ -177,6 +188,107 @@ fn set_conf(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .set_conf_value(&selector, value.as_deref(), false)
         .map(Ret::from)
         .map_err(|err| HostError::message(err.message()))
+}
+
+/// `agentTools(path)`: what the screen at `path` (from the webroot, its query the page's parameters) offers agents, for the
+/// current user.
+fn agent_tools(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let path = call.text(0).unwrap_or_default();
+    let factory = entered_factory("agentTools")?;
+    let offered = moqui_core::screen::agent_tools::screen_tools(
+        &factory,
+        moqui_core::screen::ROOT_SCREEN,
+        path,
+        &std::collections::BTreeMap::new(),
+    )
+    .map_err(|err| HostError::message(err.message()))?;
+    let tools: Vec<serde_json::Value> = offered
+        .tools
+        .iter()
+        .map(|tool| {
+            serde_json::json!({
+                "name": tool.name,
+                "title": tool.title,
+                "description": tool.description,
+                "authzAction": tool.authz_action,
+                "readOnly": tool.read_only,
+                "document": tool.document,
+                "hasPreview": tool.has_preview,
+                "hasTakeBack": tool.has_take_back,
+                "inputSchema": moqui_lib::json::to_json(&tool.input_schema),
+            })
+        })
+        .collect();
+    let skill = offered
+        .skill
+        .as_ref()
+        .map(|skill| serde_json::json!({"text": skill.text, "skill": skill.skill}));
+    Ok(serde_json::json!({
+        "location": offered.location,
+        "title": offered.title,
+        "skill": skill,
+        "tools": tools,
+        "size": offered.size(),
+    })
+    .to_string()
+    .into())
+}
+
+/// `agentTool(path, name, argsJson, optionsJson)`: the answer of a tool of the screen at `path`, run as the current user as an
+/// agent's call of it is once it may run; its refusal or error is thrown. With `preview` in the options, what its preview
+/// says; with `takeBack`, the answer of its take-back with that inverse; with `inverse`, `{value, inverse, messages}`.
+fn agent_tool(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    use moqui_core::screen::agent_tools::{self, ToolCall};
+    let factory = entered_factory("agentTool")?;
+    let parse = |text: &str| -> Result<std::collections::BTreeMap<String, moqui_lib::object::Value>, HostError> {
+        let json: serde_json::Value =
+            serde_json::from_str(text).map_err(|err| HostError::message(format!("agentTool parameters: {err}")))?;
+        match moqui_lib::json::from_json(&json) {
+            moqui_lib::object::Value::Map(map) => Ok(map.into_iter().collect()),
+            moqui_lib::object::Value::Null => Ok(std::collections::BTreeMap::new()),
+            _ => Err(HostError::message("agentTool parameters are an object")),
+        }
+    };
+    let arguments = parse(call.text(2).unwrap_or("null"))?;
+    let tool = ToolCall {
+        root: moqui_core::screen::ROOT_SCREEN,
+        path: call.text(0).unwrap_or_default(),
+        tool: call.text(1).unwrap_or_default(),
+        page: &std::collections::BTreeMap::new(),
+        arguments: &arguments,
+        screen_values: None,
+        origin: moqui_core::screen::RenderOrigin::Agent {
+            agent_id: "test".to_string(),
+            run_id: None,
+        },
+    };
+    let options: serde_json::Value = serde_json::from_str(call.text(3).unwrap_or("null"))
+        .map_err(|err| HostError::message(format!("agentTool options: {err}")))?;
+    let answer = if options["preview"] == true {
+        agent_tools::preview(&factory, &tool).map_err(|err| HostError::message(err.message()))?
+    } else if let Some(inverse) = options.get("takeBack").filter(|inverse| !inverse.is_null()) {
+        let answer = agent_tools::take_back(&factory, &tool, &moqui_lib::json::from_json(inverse));
+        Some(answer.map_err(|err| HostError::message(err.message()))?)
+    } else {
+        Some(agent_tools::run(&factory, &tool).map_err(|err| HostError::message(err.message()))?)
+    };
+    let to_json = moqui_lib::json::to_json;
+    Ok(answer
+        .map_or(serde_json::Value::Null, |answer| match &answer.inverse {
+            inverse if options["inverse"] == true => serde_json::json!({
+                "value": to_json(&answer.value),
+                "inverse": inverse.as_ref().map(to_json),
+                "messages": answer.messages,
+            }),
+            _ => to_json(&answer.value),
+        })
+        .to_string()
+        .into())
+}
+
+fn entered_factory(name: &str) -> Result<Arc<moqui_core::context::ExecutionContextFactory>, HostError> {
+    ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
+        .ok_or_else(|| HostError::message(format!("{name} needs an execution context")))
 }
 
 /// `sandboxBody(source, names)`: the source as the body of `runInContext`'s function on an engine without `with`

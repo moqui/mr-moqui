@@ -1889,6 +1889,22 @@ fn check_javascript(service: &str, text: &str) -> Result<(), String> {
     crate::script::parse_js(text).map_err(|err| format!("service {service} {err}"))
 }
 
+/// A definition with the `in-parameters` of `list` alone, for a screen's agent tool: its schema and the check of its
+/// input are then those of a service ([`super::call::ToolService`]). It is not registered and never called.
+pub(crate) fn tool_definition(name: &str, list: &MNode) -> Result<ServiceDef, String> {
+    let mut errors = Vec::new();
+    if !expressions_ok(name, list, &mut errors) {
+        return Err(errors.join("; "));
+    }
+    Ok(ServiceDef {
+        kind: ServiceKind::Inline,
+        service_type: "inline".to_string(),
+        validate_input: true,
+        in_params: parse_param_list(list),
+        ..ServiceDef::implicit(name, "", "")
+    })
+}
+
 fn parse_param_list(node: &MNode) -> Vec<ParamDef> {
     let mut params = Vec::new();
     for child in node.child_iter() {

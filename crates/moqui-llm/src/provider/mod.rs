@@ -158,6 +158,15 @@ pub struct Message {
     /// A user message's or a tool result's images ([`crate::images`]): where they are stored, never their bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ImageRef>,
+    /// The bytes at the end of a tool result's text that are the server's own words: the tools of the screen it came to
+    /// ([`crate::run::screen_note`]).
+    #[serde(default, skip_serializing_if = "is_none_told")]
+    pub told: usize,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // as serde calls it
+fn is_none_told(told: &usize) -> bool {
+    *told == 0
 }
 
 impl Message {
@@ -173,6 +182,7 @@ impl Message {
             raw: None,
             note: false,
             images: Vec::new(),
+            told: 0,
         }
     }
 

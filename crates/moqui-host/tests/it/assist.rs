@@ -412,6 +412,17 @@ fn the_drawer_calls_over_http_on_postgres() {
     );
     assert_eq!((status, back["statusId"].as_str()), (200, Some("AgcActive")), "{back}");
 
+    // the leave to change documents: read by a GET, which ends none, and ended by a POST; the owner's alone
+    let grants = format!("conversationId={conversation_id}");
+    let (status, none) = john.get("grants", &grants);
+    assert_eq!((status, &none["grants"]), (200, &json!([])), "{none}");
+    assert_eq!(john.get("grants", &format!("{grants}&end=all")).0, 400);
+    let end = json!({"conversationId": conversation_id, "end": "all"});
+    assert_eq!((john.post("grants", &end).0, ann.post("grants", &end).0), (200, 404));
+    assert_eq!(ann.get("grants", &grants).0, 404);
+    let (status, _) = john.post("takeBack", &json!({"toolCallId": "none"}));
+    assert_eq!(status, 404);
+
     // History's rename, attach and export (AS24): the owner's conversation only
     let (status, renamed) = john.post(
         "renameConversation",

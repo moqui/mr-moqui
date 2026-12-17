@@ -32,9 +32,12 @@ pub mod external;
 pub mod hub;
 pub mod lease;
 pub(crate) mod mode_note;
+pub(crate) mod model;
 pub mod narrow;
 pub mod observe;
 pub mod pool;
+pub mod screen_note;
+pub mod spend;
 pub mod state;
 pub mod step;
 pub mod stream;
@@ -379,6 +382,8 @@ pub struct RunRow {
     pub active_seconds: i64,
     /// The tier the client chose; the agent's own tier wins.
     pub tier: Option<Tier>,
+    /// The model a call of this run would have gone to, where another answered in its place.
+    pub fell_back_from: Option<String>,
     /// The Constitution the run uses, resolved when it started ([`crate::constitution::snapshot`]).
     pub constitution: Option<crate::constitution::snapshot::RunConstitution>,
     /// The `AgentTrigger` that started the run, whose service user is checked by the trigger.
@@ -437,6 +442,7 @@ impl RunRow {
             },
             active_seconds: int_of(row, "activeSeconds").unwrap_or(0),
             tier: text_of(row, "tier").and_then(|tier| Tier::parse(&tier)),
+            fell_back_from: text_of(row, "fellBackFromModelId"),
             constitution: crate::constitution::snapshot::RunConstitution::of_run(row),
             trigger_id: text_of(row, "triggerId"),
             parent_run_id: text_of(row, "parentRunId"),
@@ -490,6 +496,8 @@ pub struct StartRequest {
     pub text: String,
     /// The volatile `<context>` block of this message ([`crate::prompt::build_tail`]).
     pub tail: Option<String>,
+    /// The page it was sent from, whose tools the agent is told of ([`screen_note`]).
+    pub page: Option<crate::tools::screen_tool::ScreenBinding>,
     /// The caller's id of the request: the same request again gets the same run.
     pub client_request_id: Option<String>,
     pub client_message_id: Option<String>,
@@ -502,6 +510,10 @@ pub struct StartRequest {
     /// The tools run as the agent's `runAsUserId` instead of the user: for internal callers only (a trigger or a
     /// scheduled job), never from a service a user calls.
     pub run_as_agent_user: bool,
+    /// It answers what is there for all, not words its caller gives it: a trigger's record, a message of a chat room. So
+    /// a run that keeps to local models and brought it about does not hold it to them ([`model::started_local`]). Set by
+    /// the adapter that read those itself, never from a service's parameter.
+    pub answers_all: bool,
     /// The tier the client chose (the drawer's Fast, Balanced, Thorough); an agent that names its own keeps it, and a
     /// message queued to an active run leaves that run's as it is.
     pub tier: Option<Tier>,
@@ -528,11 +540,15 @@ pub struct StartRequest {
     pub said: Option<Json>,
 }
 
-/// The metadata of a user message: the `<context>` it was sent with, and the mark that its user wrote it.
-fn message_metadata(tail: Option<&str>, said: Option<&Json>) -> Option<Json> {
+/// The metadata of a user message: the `<context>` it was sent with, the page it was sent from, and the mark that its user
+/// wrote it.
+fn message_metadata(tail: Option<&str>, page: Option<&Json>, said: Option<&Json>) -> Option<Json> {
     let mut metadata = serde_json::Map::new();
     if let Some(tail) = tail.filter(|tail| !tail.is_empty()) {
         metadata.insert("tail".to_string(), json!(tail));
+    }
+    if let Some(page) = page {
+        metadata.insert(screen_note::PAGE.to_string(), page.clone());
     }
     if let Some(said) = said {
         metadata.insert(crate::approval::auto::shown::SAID.to_string(), said.clone());
@@ -736,6 +752,7 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                 quietly(|| moqui_core::service::mesh_admin::mark_run(&facade, &active, mark))?;
             }
         }
+        let hold_local = model::started_local(&llm, &facade, request);
         // one try, and one more when the active run the conversation names turns out to have ended
         for _ in 0..2 {
             let outcome = in_tx(&facade, || {
@@ -751,6 +768,7 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                     mentions.as_ref(),
                     &constitution,
                     llm.conf().limits.user_open_runs,
+                    hold_local,
                 )
             })?;
             match outcome {
@@ -889,6 +907,7 @@ fn begin_run(
     mentions: Option<&crate::skills::SkillIndex>,
     constitution: &crate::constitution::snapshot::RunConstitution,
     open_runs: u32,
+    hold_local: bool,
 ) -> Result<Begun, Error> {
     let now = now_millis();
     let conversation_id = match &request.conversation_id {
@@ -912,11 +931,15 @@ fn begin_run(
                     return Err(crate::refused(moqui_core::context::ErrorKind::Conflict, why));
                 }
             }
+            if hold_local {
+                model::hold_local(facade, conversation_id)?;
+            }
             if let Some(active) = text_of(&row, "activeRunId") {
                 let state = load_run(facade, &active)?.map(|run| run.state);
                 match state {
                     Some(state) if !state.is_terminal() => {
-                        let mut attached = message_metadata(None, request.said.as_ref());
+                        let page = request.page.as_ref().map(|page| json!(page));
+                        let mut attached = message_metadata(None, page.as_ref(), request.said.as_ref());
                         if !request.attachments.is_empty() {
                             attached.get_or_insert_with(|| json!({}))["attachments"] = json!(request.attachments);
                         }
@@ -967,6 +990,9 @@ fn begin_run(
             );
             if !domains.is_empty() {
                 row.set("constitutionDomains", Value::string(domains.join(",")));
+            }
+            if hold_local {
+                row.set("localOnly", Value::string("Y"));
             }
             if let Some(mode) = request.mode {
                 mode.set_on(&mut row);
@@ -1114,7 +1140,8 @@ fn begin_run(
     // the AT_LLM tarpit counts a run where it is made, under the conversation's lock: never a message handed to the
     // active run, a step, a start that found the conversation taken, or a send again (J25); a refusal rolls this back
     count_run_hit(&agent.agent_id)?;
-    let metadata = message_metadata(request.tail.as_deref(), request.said.as_ref());
+    let page = request.page.as_ref().map(|page| json!(page));
+    let metadata = message_metadata(request.tail.as_deref(), page.as_ref(), request.said.as_ref());
     step::append_message(
         facade,
         &conversation_id,
@@ -1386,6 +1413,11 @@ pub fn submit_input(
         }
         in_tx(&facade, || {
             add_input(&facade, run_id, user_id, kind_enum_id, text, data, None)?;
+            // input with the words of another run, one that keeps to local models, holds this conversation to them
+            let other = kind != "remote" && model::context_run().is_some_and(|context| context != run_id);
+            if other && model::started_local(&crate::facade(factory), &facade, &StartRequest::default()) {
+                model::hold_local(&facade, &run.conversation_id)?;
+            }
             // input from a narrowed context drives the run no wider than a run it starts
             if let Some(narrowed) = narrow::started_narrowed(&facade, user_id) {
                 narrow::mark_queued(&facade, run_id, &narrowed)?;

@@ -1961,6 +1961,11 @@ OpenSearch, and `podman/quadlet/` runs the single container as a systemd service
 (2222), and the image's health check asks `https://127.0.0.1:8443/health`. Everything is in
 [podman/README.md](../podman/README.md).
 
+On a dev instance `podman/build.sh --agent-image --chromium` makes the image that Dev Assist's specs run in
+([Dev-AIDE, The container for agents](tools/Dev-AIDE.md#the-container-for-agents)): make it on the server's own machine, and again
+after an upgrade of its system. Without it the specs run on the machine itself, and those of a worktree with changes ask
+first. On a shared dev server it is used once an administrator sets `dev-aide@agent-container` to `true`.
+
 ### Upgrading
 
 A Constitution document customized before the revision of Nov 28, 2026 (`runtime/conf/Constitution.json`, or an

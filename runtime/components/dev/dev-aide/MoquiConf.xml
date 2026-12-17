@@ -19,6 +19,9 @@ along with this software (see the LICENSE.md file). If not, see
     (plans/archive/design-dev-aide.md 16), and the limits of Run locally in a job's image (21.5): local-run-memory-mb and
     local-run-pids of each container, local-run-timeout-minutes before a run is stopped, local-run-limit, the runs a user
     may have going at once, and local-run-copy-mb, the most the copy of a working tree a run works on may hold; and
+    agent-container (true, false, or empty: on, but off on a shared dev server), agent-image (made by
+    podman/build.sh) and the agent-run-* limits of an agent's specs and commands in a container: its memory, CPUs, processes,
+    minutes, the MB its tree and what it writes there may take, and how many go at once on the server, the others waiting; and
     hosted-max-deleted, the most files a delete of a hosted root's folder removes in its one commit. -->
 <moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
     <screen-facade>
@@ -34,6 +37,8 @@ along with this software (see the LICENSE.md file). If not, see
             allow-upstream-edits="false" git-command="git" git-read-timeout="15" git-network-timeout="300" git-write-timeout="120"
             max-edit-bytes="2097152" local-run-memory-mb="4096" local-run-pids="1024" local-run-timeout-minutes="60"
             local-run-limit="2" local-run-copy-mb="1024"
+            agent-container="" agent-image="localhost/moqui-agent:latest" agent-run-memory-mb="4096" agent-run-cpus="4"
+            agent-run-pids="1024" agent-run-timeout-minutes="10" agent-run-disk-mb="4096" agent-run-limit="4"
             coedit-max-rooms="20" coedit-max-total-bytes="67108864" hosted-max-deleted="2000">
         <!-- the apps a task opens in (plans/archive/design-dev-aide.md 14); Settings adds more as DevAideTaskApp rows -->
         <task-app name="projects" title="IronStone Projects"

@@ -349,6 +349,19 @@ impl crate::screen::PdfEngine for FakePdf {
     }
 }
 
+/// An engine whose every document fails, with a browser that starts or not.
+struct FailingPdf(bool);
+
+impl crate::screen::PdfEngine for FailingPdf {
+    fn render(&self, _html: &str) -> Result<Vec<u8>, crate::context::Error> {
+        Err(crate::context::Error::new("no page"))
+    }
+
+    fn able(&self) -> bool {
+        self.0
+    }
+}
+
 /// One test owns the process-wide engine slot: none, a reason, then an engine.
 #[test]
 fn the_pdf_renderer_uses_the_installed_engine_or_reports_that_it_is_not_available() {
@@ -362,6 +375,29 @@ fn the_pdf_renderer_uses_the_installed_engine_or_reports_that_it_is_not_availabl
     let thrown = crate::script::eval_condition("(() => { try { ec.resource.xslFoTransform('<html></html>', null, null, 'application/pdf'); return false } catch (e) { return String(e).includes('PDF is not available') } })()")
         .unwrap();
     assert!(thrown);
+
+    // a demo data file's service goes on with a page that says so; another file's fails
+    let dir = std::env::temp_dir().join(format!("moqui-pdf-loading-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |kind: &str| {
+        let path = dir.join(format!("{kind}.xml"));
+        std::fs::write(&path, format!("<entity-facade-xml type=\"{kind}\"/>")).unwrap();
+        path.display().to_string()
+    };
+    {
+        let _loading = crate::screen::pdf::loading(&file("demo"));
+        let page = PdfRenderer::render("<p>").unwrap();
+        assert!(page.starts_with(b"%PDF-1.4") && page.ends_with(b"%%EOF\n"));
+        let _inner = crate::screen::pdf::loading(&file("install"));
+        assert_eq!(PDF_UNAVAILABLE, PdfRenderer::render("<p>").unwrap_err().message());
+        // a browser that does not start is none; one that runs and fails to print is an error in any file
+        let _demo = crate::screen::pdf::loading(&file("demo"));
+        crate::screen::install_pdf_engine(std::sync::Arc::new(FailingPdf(false)));
+        assert!(PdfRenderer::render("<p>").is_ok());
+        crate::screen::install_pdf_engine(std::sync::Arc::new(FailingPdf(true)));
+        assert!(PdfRenderer::render("<p>").is_err());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 
     crate::screen::install_pdf_unavailable("built without the pdf feature");
     assert_eq!(

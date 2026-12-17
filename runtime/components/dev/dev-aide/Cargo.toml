@@ -23,11 +23,22 @@ tracing = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+# The id git gives a file's text, to compare a worktree by content (src/container_run/base.rs). A workspace dependency already.
+sha1 = { workspace = true }
 # The PKCE challenge of a group server sign-in (src/hosting).
 base64 = { workspace = true }
 regex = { workspace = true }
 # The URLs a group server hands back (a fork's remote, the addons template, the gateway): parsed, not split by hand.
 url = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# The folder a container run wrote, walked and deleted by descriptors (src/container_run/folder.rs), and the server's own
+# user. A workspace dependency already.
+rustix = { workspace = true, features = ["fs", "process"] }
+
+[dev-dependencies]
+# The fake container engine (src/container_run).
+moqui-lib = { workspace = true, features = ["docker", "docker-fake"] }
 
 [lints]
 workspace = true

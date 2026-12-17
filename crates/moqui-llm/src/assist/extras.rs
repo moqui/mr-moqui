@@ -472,17 +472,8 @@ pub(super) fn text_action(caller: &Caller, params: &Params) -> Answer {
         timeout: Some(std::time::Duration::from_secs(90)),
         ..crate::CompleteRequest::default()
     };
-    // the text-action binding, else (none, or one whose model cannot take a call) the fast tier
     let answer = llm
-        .complete(&caller.facade, &ask)
-        .or_else(|first| {
-            let by_tier = crate::CompleteRequest {
-                feature: None,
-                ..ask.clone()
-            };
-            llm.complete(&caller.facade, &by_tier)
-                .map_err(|second| moqui_lib::error::Error::new(format!("{first}; the fast tier: {second}")))
-        })
+        .complete_or_by_tier(&caller.facade, &ask)
         .map_err(|error| DrawerError {
             status: 503,
             code: "unavailable",

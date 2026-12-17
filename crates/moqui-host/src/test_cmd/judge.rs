@@ -32,9 +32,10 @@ use super::{agents, drop_unloaded, fixture, TestArgs, TestComponent};
 const SET: &str = "test/agent/auto-approve";
 
 pub(super) fn dispatch(args: &TestArgs, runtime: &Path, framework: &Path) -> Result<(), Error> {
-    let Some(profile) = args.llm_profile.clone().filter(|_| args.replay.is_none()) else {
+    let one = |profile: &String| !profile.contains('=') && args.mix_name.is_none() && args.replay.is_none();
+    let Some(profile) = args.llm_profile.clone().filter(one) else {
         return Err(Error::new(
-            "--auto-approve needs --llm-profile <model>, and takes no --replay\nRun 'moqui help test' for details.",
+            "--auto-approve needs --llm-profile <model>, one model, and takes no --replay\nRun 'moqui help test' for details.",
         ));
     };
     if let Some(kind) = args.kind.as_deref().filter(|kind| !KINDS.contains(kind)) {

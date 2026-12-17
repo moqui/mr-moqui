@@ -636,7 +636,7 @@ test("an m-screen-context registers with the root, follows its props and leaves 
     const comp = qvt.components["m-screen-context"];
     const make = (props) => {
         const self = Object.assign({ $root: root }, props, comp.data());
-        Object.defineProperty(self, "value", { get: () => comp.computed.value.call(self) });
+        ["value", "stateOnly"].forEach((name) => Object.defineProperty(self, name, { get: () => comp.computed[name].call(self) }));
         return self;
     };
     const page = make({ recordEntity: "moqui.basic.Enumeration", recordId: "STT_INTERNAL", title: "Internal", selectionForm: undefined });
@@ -659,6 +659,13 @@ test("an m-screen-context registers with the root, follows its props and leaves 
     page.recordId = "null";
     comp.watch.value.call(page, page.value);
     assert.equal(screenContext().record, null);
+    // a component of the screen with only a state is listed for Assist while it is mounted, and takes the place of no context
+    const board = make({ state: { selected: 3 } });
+    comp.mounted.call(board);
+    assert.equal(root.screenContexts.length, 1);
+    assert.equal(moqui.screenStates[moqui.screenStates.length - 1], board);
+    comp.unmounted.call(board);
+    assert.equal(moqui.screenStates.indexOf(board), -1);
     comp.unmounted.call(page);
     assert.deepEqual(root.screenContexts, []);
     // the canvas the reach list names is in the shell

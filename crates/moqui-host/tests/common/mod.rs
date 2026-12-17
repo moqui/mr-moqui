@@ -473,6 +473,30 @@ pub fn start_with_files_and_links(
     )
 }
 
+/// [`start_with_files_and_links`] on copies: the base set and the components of `copies` are the runtime's own
+/// directories, none a link into this checkout. For a test that works on every repository the server finds (Fetch all, Pull
+/// all): the checkout is the owner's, whose branch no test moves and whose remote none asks.
+#[allow(dead_code)]
+pub fn start_apart(
+    label: &str,
+    data: Option<&str>,
+    properties: &[(&str, &str)],
+    files: &[(&str, &str)],
+    copies: &[(&str, &str)],
+) -> Gate {
+    start_seeded_under(
+        Some(serial()),
+        label,
+        false,
+        data.map(|text| (text, None)),
+        "",
+        properties,
+        files,
+        copies,
+        true,
+    )
+}
+
 /// [`start_with_files_and_links`] with more conf in the runtime's `MoquiDevConf.xml` too.
 pub fn start_with_conf_files_and_links(
     label: &str,
@@ -673,6 +697,12 @@ fn copy_dir(from: &Path, to: &Path) {
         .status()
         .expect("cp");
     assert!(status.success(), "cp {} {}", from.display(), to.display());
+}
+
+/// Build the template now if it is missing. A test that logs before its gate starts calls this first: the load of a
+/// template runs a server of its own in this process, whose search would take the lines waiting for the gate's.
+pub fn build_missing_template() {
+    template();
 }
 
 fn template() -> &'static Template {
@@ -935,6 +965,7 @@ pub fn start_second(label: &str, data: Option<&str>, extra_conf: &str) -> Gate {
         &[],
         &[],
         &[],
+        false,
     )
 }
 
@@ -943,7 +974,7 @@ pub fn start_second(label: &str, data: Option<&str>, extra_conf: &str) -> Gate {
 /// first gate's server has read its own properties already; the two still share every property neither sets.
 #[allow(dead_code)]
 pub fn start_second_with(label: &str, extra_conf: &str, properties: &[(&str, &str)], files: &[(&str, &str)]) -> Gate {
-    start_seeded_under(None, label, false, None, extra_conf, properties, files, &[])
+    start_seeded_under(None, label, false, None, extra_conf, properties, files, &[], false)
 }
 
 /// Another member of a gate's cluster, in this process (a child process the gate's test started): a server on its own
@@ -1060,6 +1091,7 @@ fn start_seeded(
         properties,
         files,
         links,
+        false,
     )
 }
 
@@ -1073,6 +1105,7 @@ fn start_seeded_under(
     properties: &[(&str, &str)],
     files: &[(&str, &str)],
     links: &[(&str, &str)],
+    apart: bool,
 ) -> Gate {
     assert_own_process();
     let mut reset = PropertyReset::of(&properties.iter().map(|(name, _)| *name).collect::<Vec<_>>());
@@ -1090,6 +1123,15 @@ fn start_seeded_under(
     std::fs::create_dir_all(&runtime).unwrap();
     std::fs::create_dir_all(&cluster_dir).unwrap();
     prepare_runtime(&runtime, template, extra_conf);
+    if apart {
+        for link in ["components/base", "components/addon/example"] {
+            let link = runtime.join(link);
+            let from = link.canonicalize().unwrap();
+            std::fs::remove_file(&link).unwrap();
+            std::fs::create_dir(&link).unwrap();
+            copy_dir(&from, &link);
+        }
+    }
     copy_dir(&template.cluster, &cluster_dir);
     if static_fixture {
         let component = runtime.join("components/addon/gate-static");
@@ -1108,9 +1150,18 @@ fn start_seeded_under(
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
-        moqui_lib::fs_link::link(Path::new(from), &dest).unwrap();
+        if apart {
+            std::fs::create_dir(&dest).unwrap();
+            copy_dir(Path::new(from), &dest);
+        } else {
+            moqui_lib::fs_link::link(Path::new(from), &dest).unwrap();
+        }
     }
-    let framework = repo_root().join("runtime/components/base/framework");
+    let framework = if apart {
+        runtime.join("components/base/framework")
+    } else {
+        repo_root().join("runtime/components/base/framework")
+    };
     if let Some((data, data_types)) = data {
         let extra = runtime.join("test-data.xml");
         std::fs::write(&extra, data).unwrap();

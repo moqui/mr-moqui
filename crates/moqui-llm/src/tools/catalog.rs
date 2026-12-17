@@ -27,6 +27,8 @@
 //!   [`super::delegate`]), from the admin's rows for the run's agent ([`Catalog::with_remotes`]); their prefixes are
 //!   reserved, so no exposure may take them ([`reserved`]). They are EXTERNAL unless an admin marks an MCP tool
 //!   otherwise, so they ask for approvals as writes do.
+//! - **The tools of a screen** ([`super::screen_tool`]), of the pages whose tools the conversation's agent was told of, or of
+//!   the page a call names. They are READ when they are authorized for view, DESTRUCTIVE for delete, else WRITE.
 //!
 //! A run's catalog ([`Catalog::for_run`]) keeps every entry with whether the agent may run it (its policy for the
 //! entry's name and class, its role group for the service), so `find_tools` lists what it may run and `run_tool` says
@@ -206,6 +208,8 @@ pub enum RefusalKind {
 pub enum Target {
     Service(Exposure),
     AddOn(Arc<dyn AgentTool>),
+    /// A tool a screen defines, on a page of it.
+    ScreenTool(Box<super::screen_tool::ScreenTarget>),
 }
 
 /// One tool of the catalog.
@@ -236,14 +240,14 @@ impl Entry {
     pub fn service_name(&self) -> Option<&str> {
         match &self.target {
             Target::Service(exposure) => Some(&exposure.service_name),
-            Target::AddOn(_) => None,
+            Target::AddOn(_) | Target::ScreenTool(_) => None,
         }
     }
 
     pub fn exposure(&self) -> Option<&Exposure> {
         match &self.target {
             Target::Service(exposure) => Some(exposure),
-            Target::AddOn(_) => None,
+            Target::AddOn(_) | Target::ScreenTool(_) => None,
         }
     }
 
@@ -292,6 +296,7 @@ impl Entry {
                     .map_err(|error| error.to_string())
             }
             Target::AddOn(tool) => Ok(tool.spec().parameters.clone()),
+            Target::ScreenTool(target) => Ok(moqui_lib::json::to_json(&target.tool.input_schema)),
         }
     }
 
@@ -301,7 +306,7 @@ impl Entry {
             Target::Service(exposure) => ToolService::of(&exposure.service_name)
                 .ok()
                 .map(|service| moqui_lib::json::to_json(&service.output_schema(Some(facade)))),
-            Target::AddOn(_) => None,
+            Target::AddOn(_) | Target::ScreenTool(_) => None,
         }
     }
 
@@ -318,7 +323,7 @@ impl Entry {
     }
 
     /// Whether the user may run it ([`user_may_permitted`], asked and not used); an add-on tool checks its own when it
-    /// runs.
+    /// runs, and a screen's tool is an entry only for one who may.
     pub fn user_may_run(&self) -> bool {
         let Some(name) = self.service_name() else {
             return true;
@@ -377,21 +382,8 @@ impl Catalog {
             let classification = exposure
                 .classification
                 .unwrap_or_else(|| service_classification(&service));
-            let mut refusal = policy_refusal(policy, &exposure.tool_name, classification);
-            if refusal.is_none() && !role_groups.is_empty() {
-                match moqui_core::user::group_permits(role_groups, "AT_SERVICE", service.name(), service.authz_action())
-                {
-                    Ok(true) => {}
-                    Ok(false) => refusal = Some("this agent's role does not permit it".to_string()),
-                    Err(error) => {
-                        tracing::error!(
-                            "whether the role group may run {} could not be read, so it is refused: {error}",
-                            service.name()
-                        );
-                        refusal = Some("whether this agent may run it could not be checked".to_string());
-                    }
-                }
-            }
+            let refusal = policy_refusal(policy, &exposure.tool_name, classification)
+                .or_else(|| role_refusal(role_groups, "AT_SERVICE", service.name(), service.authz_action()));
             entries.push(Entry {
                 name: exposure.tool_name.clone(),
                 title: exposure.title.clone().unwrap_or_default(),
@@ -412,25 +404,10 @@ impl Catalog {
             {
                 continue;
             }
-            let mut refusal = policy_refusal(policy, &spec.name, spec.classification);
-            if let (Some(artifact), None, false) = (&spec.artifact, &refusal, role_groups.is_empty()) {
-                match moqui_core::user::group_permits(
-                    role_groups,
-                    &artifact.artifact_type,
-                    &artifact.name,
-                    &artifact.action,
-                ) {
-                    Ok(true) => {}
-                    Ok(false) => refusal = Some("this agent's role does not permit it".to_string()),
-                    Err(error) => {
-                        tracing::error!(
-                            "whether the role group may use tool {} could not be read: {error}",
-                            spec.name
-                        );
-                        refusal = Some("whether this agent may run it could not be checked".to_string());
-                    }
-                }
-            }
+            let refusal = policy_refusal(policy, &spec.name, spec.classification).or_else(|| {
+                let artifact = spec.artifact.as_ref()?;
+                role_refusal(role_groups, &artifact.artifact_type, &artifact.name, &artifact.action)
+            });
             entries.push(Entry {
                 name: spec.name.clone(),
                 title: spec.title.clone(),
@@ -441,10 +418,15 @@ impl Catalog {
                 target: Target::AddOn(Arc::clone(tool)),
             });
         }
-        entries.sort_by(|left, right| left.name.cmp(&right.name));
-        let mut catalog = Self { entries };
-        catalog.withhold();
-        catalog
+        Self { entries }.settled()
+    }
+
+    /// This catalog sorted by name, with what the user turned off withheld.
+    #[must_use]
+    pub(super) fn settled(mut self) -> Self {
+        self.entries.sort_by(|left, right| left.name.cmp(&right.name));
+        self.withhold();
+        self
     }
 
     /// Mark the entries the session's user turned off for agents in Assist settings (on a drawer or terminal run's
@@ -473,9 +455,7 @@ impl Catalog {
         self.entries
             .extend(super::mcp_client::entries(facade, agent_id, user_id, policy));
         self.entries.extend(super::worker::entries(facade, agent_id, policy));
-        self.entries.sort_by(|left, right| left.name.cmp(&right.name));
-        self.withhold();
-        self
+        self.settled()
     }
 
     /// The entry of a tool name, else of a service name (a skill may name the service).
@@ -608,6 +588,22 @@ pub(crate) fn policy_refusal(policy: &ToolPolicy, name: &str, classification: Cl
     (!rule.offered).then(|| format!("this agent may not make {} calls with it", classification.as_str()))
 }
 
+/// Why the agent's role does not let it use the artifact, if it does not: no role groups bound nothing, and a check that
+/// fails refuses.
+pub(crate) fn role_refusal(role_groups: &[String], artifact_type: &str, name: &str, action: &str) -> Option<String> {
+    if role_groups.is_empty() {
+        return None;
+    }
+    match moqui_core::user::group_permits(role_groups, artifact_type, name, action) {
+        Ok(true) => None,
+        Ok(false) => Some("this agent's role does not permit it".to_string()),
+        Err(error) => {
+            tracing::error!("whether the role group may use {name} could not be read, so it is refused: {error}");
+            Some("whether this agent may run it could not be checked".to_string())
+        }
+    }
+}
+
 /// Every catalog name of the site, for the guidance a direct call of one gets: each exposure's tool and service name,
 /// every lazy add-on tool's, and the remote tools' of the admin's rows (no remote is asked).
 pub fn all_names(facade: &EntityFacade) -> Vec<String> {
@@ -631,8 +627,34 @@ pub fn all_names(facade: &EntityFacade) -> Vec<String> {
 }
 
 /// The values of a JSON schema's properties as `describe_tools` writes them, one line each: `- name: type, required,
-/// format, one of a|b|c (+N), default x: description`.
+/// format, one of a|b|c (+N), default x: description`, and under a list or a map its own, indented.
 pub fn parameter_lines(schema: &Json) -> Vec<String> {
+    let mut lines = parameter_text(schema, 120);
+    let mut within = 0;
+    let before = lines.len();
+    lines.retain(|line| {
+        within += usize::from(line.starts_with(' '));
+        !line.starts_with(' ') || within <= NESTED_LINES
+    });
+    let left = before - lines.len();
+    if left > 0 {
+        lines.push(format!("({left} more parameters within these are left out)"));
+    }
+    lines
+}
+
+/// The most lines of parameters within parameters that `describe_tools` gives of a tool.
+const NESTED_LINES: usize = 30;
+
+/// [`parameter_lines`] with each description cut at `most` characters.
+pub(crate) fn parameter_text(schema: &Json, most: usize) -> Vec<String> {
+    parameters_at(schema, most, 0)
+}
+
+/// How deep the parameters within parameters are given.
+const PARAMETER_DEPTH: usize = 4;
+
+fn parameters_at(schema: &Json, most: usize, depth: usize) -> Vec<String> {
     let required: Vec<&str> = schema
         .get("required")
         .and_then(Json::as_array)
@@ -643,7 +665,7 @@ pub fn parameter_lines(schema: &Json) -> Vec<String> {
     };
     properties
         .iter()
-        .map(|(name, property)| {
+        .flat_map(|(name, property)| {
             let mut parts = vec![property.get("type").and_then(Json::as_str).unwrap_or("any").to_string()];
             if required.contains(&name.as_str()) {
                 parts.push("required".to_string());
@@ -669,11 +691,17 @@ pub fn parameter_lines(schema: &Json) -> Vec<String> {
                 .map(|text| {
                     format!(
                         ": {}",
-                        super::format::cut(text.split('\n').next().unwrap_or_default().trim(), 120)
+                        super::format::cut(text.split('\n').next().unwrap_or_default().trim(), most)
                     )
                 })
                 .unwrap_or_default();
-            format!("- {name}: {}{description}", parts.join(", "))
+            let mut lines = vec![format!("{}- {name}: {}{description}", "  ".repeat(depth), parts.join(", "))];
+            // the entries of a list are its items' parameters
+            let within = property.get("items").unwrap_or(property);
+            if depth < PARAMETER_DEPTH {
+                lines.extend(parameters_at(within, most, depth + 1));
+            }
+            lines
         })
         .collect()
 }

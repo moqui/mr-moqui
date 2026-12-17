@@ -221,7 +221,7 @@
     };
     ops.clientLibrary = (outline, id) => {
         if (children(outline, ["client-library"]).some(item => attrOf(item, "library") === id && attrOf(item, "render-mode") === "qvt")) return [];
-        const next = (outline.children || []).find(item => !["macro-template", "web-settings", "parameter", "always-actions", "transition", "transition-include",
+        const next = (outline.children || []).find(item => !["macro-template", "web-settings", "parameter", "always-actions", "transition", "transition-include", "agent-skill", "agent-tool", "agent-tool-include",
             "subscreens","shell-providers","ext-action","ext-panel","client-library"].includes(item.name));
         const body = xml("client-library", [["library", id], ["render-mode", "qvt"]]);
         return [{op:"insert", at:next ? next.path : outline.path, position:next ? "before" : "last", xml:body}];

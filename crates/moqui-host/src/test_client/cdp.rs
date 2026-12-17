@@ -193,7 +193,11 @@ impl Browser {
                 return Err(format!("could not start {}: {err}", launch.binary.display()));
             }
         };
-        lock(&OPEN).push((child.id(), profile.clone()));
+        lock(&OPEN).push(Open {
+            pid: child.id(),
+            profile: profile.clone(),
+            watcher: watch(child.id(), &profile),
+        });
         let mut guard = ChildGuard(Some(child), profile.clone());
         let child = guard.0.as_mut().ok_or("the browser did not start")?;
         let url = crate::chromium::devtools_url(&profile, child, Duration::from_secs(30)).map_err(|err| {
@@ -1244,16 +1248,70 @@ fn isolate_process_group(command: &mut Command) {
     }
 }
 
-/// The browsers that run, by process and profile, for [`kill_open`].
-static OPEN: Mutex<Vec<(u32, PathBuf)>> = Mutex::new(Vec::new());
+/// A browser that runs: its process (and group), its profile, and what ends it with this process ([`watch`]).
+struct Open {
+    pid: u32,
+    profile: PathBuf,
+    watcher: Option<Child>,
+}
+
+/// The browsers that run, for [`kill_open`].
+static OPEN: Mutex<Vec<Open>> = Mutex::new(Vec::new());
+
+/// A process that kills the browser `pid` with its group and removes `profile` once this one is gone, however it ended: a
+/// SIGKILL reaches neither a drop nor a signal handler, and the browser is in a group of its own. It is a shell that reads
+/// a pipe whose other end only this process holds, in a group of its own too, so a signal to this one's leaves it. None on
+/// Windows and where there is no `sh`: there only a run that ends by itself or by a signal it catches takes its browser.
+fn watch(pid: u32, profile: &Path) -> Option<Child> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        let started = Command::new("sh")
+            .args([
+                "-c",
+                // a helper may still be writing to the profile for a moment
+                "read -r _; kill -KILL \"-$1\"; for _ in 1 2 3 4 5; do rm -rf -- \"$2\" && break; sleep 1; done",
+                "moqui-browser-watch",
+                &pid.to_string(),
+            ])
+            .arg(profile)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn();
+        match started {
+            Ok(watcher) => Some(watcher),
+            Err(err) => {
+                tracing::warn!("The browser is not watched, so it stays when this process is killed: {err}");
+                None
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (pid, profile);
+        None
+    }
+}
+
+/// End a watcher whose browser is gone.
+fn end_watcher(watcher: Option<Child>) {
+    if let Some(mut watcher) = watcher {
+        // killed before its pipe closes, which would make it act
+        let _ = watcher.kill();
+        let _ = watcher.wait();
+    }
+}
 
 /// Kill the browsers of this process and remove their profiles: a signal ends the process with no drop, and a browser is
 /// in a group of its own.
 pub(super) fn kill_open() {
     let open = std::mem::take(&mut *lock(&OPEN));
-    for (pid, profile) in open {
-        kill_process_group(pid);
-        remove_profile(&profile);
+    for browser in open {
+        kill_process_group(browser.pid);
+        end_watcher(browser.watcher);
+        remove_profile(&browser.profile);
     }
 }
 
@@ -1277,9 +1335,16 @@ fn kill_process_group(pid: u32) {
 fn kill_group(child: &mut Child) {
     let pid = child.id();
     kill_process_group(pid);
+    // before the browser is waited for, which frees its process id
+    let opened = {
+        let mut open = lock(&OPEN);
+        open.iter()
+            .position(|browser| browser.pid == pid)
+            .map(|at| open.swap_remove(at))
+    };
+    end_watcher(opened.and_then(|browser| browser.watcher));
     let _ = child.kill();
     let _ = child.wait();
-    lock(&OPEN).retain(|(open, _)| *open != pid);
 }
 
 fn remove_profile(profile: &Path) {
@@ -1357,6 +1422,52 @@ mod tests {
         let joined = lower_case_headers(&json!({"Set-Cookie": "a=1", "set-cookie": "b=2"}));
         let text = joined["set-cookie"].as_str().unwrap_or_default();
         assert!(text == "a=1\nb=2" || text == "b=2\na=1", "{text}");
+    }
+
+    /// What a killed run leaves: its end of the watcher's pipe closed, and nothing else done.
+    #[cfg(unix)]
+    #[test]
+    fn a_browser_whose_run_was_killed_is_killed_with_its_group_and_its_profile() {
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+        let profile = std::env::temp_dir().join(format!("moqui-watch-test-{}", std::process::id()));
+        std::fs::create_dir_all(profile.join("Default")).expect("profile");
+        // a stand-in: a process of a group of its own that has a child
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 60 & echo $!; wait"]).stdout(Stdio::piped());
+        super::isolate_process_group(&mut command);
+        let mut browser = command.spawn().expect("sh");
+        let mut helper = String::new();
+        std::io::BufRead::read_line(
+            &mut std::io::BufReader::new(browser.stdout.take().expect("its output")),
+            &mut helper,
+        )
+        .expect("the helper's id");
+        let mut watcher = super::watch(browser.id(), &profile).expect("a watcher");
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            browser.try_wait().expect("asked").is_none() && watcher.try_wait().expect("asked").is_none(),
+            "it ended while its run goes on"
+        );
+
+        drop(watcher.stdin.take());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let helper_runs = || {
+            Command::new("kill")
+                .args(["-0", helper.trim()])
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        while Instant::now() < deadline
+            && (browser.try_wait().expect("asked").is_none() || helper_runs() || profile.exists())
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = watcher.wait();
+        assert!(browser.try_wait().expect("asked").is_some(), "the browser runs on");
+        assert!(!helper_runs(), "its helper runs on");
+        assert!(!profile.exists(), "its profile stays");
     }
 
     #[test]

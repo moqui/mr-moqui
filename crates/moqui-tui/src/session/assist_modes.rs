@@ -234,6 +234,8 @@ impl Session {
         match command {
             Command::New => self.run_assist_act(Act::New),
             Command::Allow => self.ask_to_allow(),
+            Command::Back => self.ask_to_take_back(),
+            Command::Grants => self.read_grants(),
             Command::Help => self.assist.thread.note(plan::help(&modes)),
             Command::Plan(_) | Command::Mode(_) if modes.is_empty() => {
                 self.set_message(format!("{} has no modes to choose.", self.assist.agent_name()), true);

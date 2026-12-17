@@ -28,7 +28,6 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use crate::prompt::Surface;
-use crate::registry::Want;
 use crate::run::{self, AgentDef};
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
@@ -120,18 +119,17 @@ fn start_chat_command_assist(parameters: &Parameters, facade: &EntityFacade) -> 
     };
     // the model the run would call must be one that can take a call; one that cannot be reached at call time falls
     // back to the binding's fallback or a local endpoint (run/step.rs)
-    let bound = llm.registry(facade).resolve(&Want {
-        feature: Some(agent.feature_id.as_deref().unwrap_or("assist")),
-        tier: agent.tier,
-        reasoning: agent.reasoning,
-        local_only: agent.local_only,
-        ..Want::default()
-    });
-    if let Err(error) = bound {
+    if let Err(error) = run::model::of_agent(&llm.registry(facade), &agent, None) {
         tracing::info!("assist in chat room {room_id} for {user_id}: no model: {error}");
         return not_started("noModel", "No model is reachable for assist here.");
     }
     let conversation_id = crate::chat::conversation_of(facade, &room_id, None, &user_id, &agent.agent_id)?;
+    // what the line in the room asks, and not a text of the caller's own
+    let in_room = match seq.parse() {
+        Ok(seq) => crate::chat::room_message(facade, &room_id, seq)?
+            .is_some_and(|message| message.body_text.trim().ends_with(text.trim())),
+        Err(_) => false,
+    };
     let request_id = format!("chatcmd:{room_id}:{seq}");
     let request = run::StartRequest {
         user_id: user_id.clone(),
@@ -141,6 +139,7 @@ fn start_chat_command_assist(parameters: &Parameters, facade: &EntityFacade) -> 
         text: text.clone(),
         client_request_id: Some(request_id.clone()),
         client_message_id: Some(request_id),
+        answers_all: in_room,
         defer_submit: true,
         ..run::StartRequest::default()
     };

@@ -334,6 +334,11 @@ fn run_write(factory: &Arc<ExecutionContextFactory>, target: &PreviewTarget<'_>)
             .map(|_| ())
             .map_err(|error| Error::new(error.to_string()))
         }
+        TargetKind::ScreenTool => {
+            crate::tools::screen_tool::run_held(factory, target.args, target.agent_id, target.run_id)
+                .map(|_| ())
+                .map_err(|failed| Error::new(failed.message().to_string()))
+        }
         TargetKind::Tool | TargetKind::File | TargetKind::Plan => Err(Error::new("this kind of write has no preview")),
     }
 }

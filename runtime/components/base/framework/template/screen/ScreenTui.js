@@ -311,6 +311,7 @@ $w("]");
     const typeNames = (type) => (type || "").split(",").map((name) => name.trim()).filter((name) => name);
     // ai-opt-out on a field, section or screen: in an agent's render its text is $aiOffText() (design-people PE-21)
     const aiOff = (node) => !!node && attr(node, "ai-opt-out") === "true";
+    const inAiOff = (node) => !!node && (aiOff(node) || inAiOff(node.parent));
     const aiOffNames = (fields) => fields.filter(aiOff).map((field) => attr(field, "name")).filter((name) => name);
     const aiOffBranch = (node, placeholder, code) => (aiOff(node) && code ? `if ($isAgent()) ${placeholder}\nelse {\n${code}}\n` : code);
     const exprOf = (text) => (text && String(text).includes("${") ? S.expandExpr(text) : jsString(text || ""));
@@ -2059,13 +2060,17 @@ ${items}$closeChildren();
 `);
     const macros = Object.assign({}, T.noops(formInternals), overrides);
     // The screen's record (the context element, as qvt's m-screen-context): not drawn; the terminal's quick create takes it,
-    // as the browser's + menu does (recordEntity, recordId, recordTitle), and offers the kinds that need a record. With no
-    // entity or id (an expression that comes to nothing) nothing is sent.
+    // as the browser's + menu does (recordEntity, recordId, recordTitle), and offers the kinds that need a record. Assist's
+    // page state takes it and the state, up to 20 values by name, which an ai-opt-out section or screen does not send. With
+    // no entity or id (an expression that comes to nothing) and no state nothing is sent.
     macros.context = stmt((node) => `{
     const $value = (text) => (text && text !== "null" ? String(text) : "");
     const $entity = $value(${S.expandNoL10nExpr(attr(node, "record-entity") || "")});
     const $record = $value(${S.expandNoL10nExpr(attr(node, "record-id") || "")});
-    if ($entity && $record) $emit({t:"context",id:$uid(${jsString(idOf(node))}),entity:$entity,record:$record,title:${attr(node, "title") ? `$value(${S.expandExpr(attr(node, "title"))})` : '""'}});
+    const $state = ${attr(node, "state") && !inAiOff(node) ? `Object.entries((${attr(node, "state")}) || {}).filter(([, $one]) => ["string", "number", "boolean"].includes(typeof $one)).slice(0, 20)` : "[]"};
+    const $found = !!($entity && $record);
+    if ($found || $state.length) $emit(Object.assign({t:"context",id:$uid(${jsString(idOf(node))}),entity:$found ? $entity : "",record:$found ? $record : "",title:${attr(node, "title") ? `$found ? $value(${S.expandExpr(attr(node, "title"))}) : ""` : '""'}},
+        $state.length ? {state:Object.fromEntries($state.map(([$name, $one]) => [$name, String($one)]))} : {}));
 }
 `);
     macros.chatter = stmt(recordPanel("STRT_CHATTER_SCREEN"));

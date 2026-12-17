@@ -735,6 +735,10 @@ fn the_screen_context_is_bound_over_the_scope_in_a_static_template() {
         html.contains(r#"<m-screen-context record-entity="moqui.test.Order" :record-id="ec.resource.expandNoL10n('${orderId}',{'orderId':()=&gt;(orderId)})" :title="ec.resource.expand('${orderName}',{'orderName':()=&gt;(orderName)})" selection-form="ItemList"></m-screen-context>"#),
         "{html}"
     );
+    assert!(
+        html.contains(r#"<m-screen-context :state="({unsaved: 2, order: orderId, none: null})"></m-screen-context>"#),
+        "{html}"
+    );
     assert!(!html.contains("SO10023") && !html.contains("quick-create"), "{html}");
 }
 

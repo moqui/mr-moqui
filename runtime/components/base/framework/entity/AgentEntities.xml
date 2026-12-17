@@ -214,10 +214,15 @@ along with this software (see the LICENSE.md file). If not, see
             earlier messages)</description></field>
         <field name="compactionSummary" type="text-very-long"/>
         <field name="screenStateJson" type="text-very-long"/>
+        <field name="screenToolsJson" type="text-long"><description>The pages whose tools its agent was told of, the last
+            told last (path, parameters, tools): a call of a screen's tool is of the page it was offered on</description></field>
         <field name="recordEntityName" type="text-medium"/>
         <field name="recordId" type="text-medium"/>
         <!-- a worker's conversation: the manager run that started it (AS30); the user's history leaves it out -->
         <field name="parentRunId" type="id"/>
+        <field name="localOnly" type="text-indicator"><description>Y: a run that keeps to local models put its words here (a
+            conversation its tool started or wrote in), so its runs keep to them too, whatever its agent does
+            (crates/moqui-llm/src/run/model.rs)</description></field>
         <!-- the Constitution domains its prefix carries, set at its start: its agent's and its screen's (AS31) -->
         <field name="constitutionDomains" type="text-medium"/>
         <field name="clientId" type="id"/>
@@ -303,9 +308,9 @@ along with this software (see the LICENSE.md file). If not, see
             raises it</description></field>
         <field name="capsText" type="text-medium"><description>The surface capabilities in effect for the run (a comma
             list), which decide the tools offered</description></field>
-        <field name="fellBackFromModelId" type="id"><description>The model a call of this run could not reach (a connect
-            error or a timeout), whose binding's fallback or a local endpoint's model answered instead (plans/archive/Chat-Mesh.md
-            §4.5; the run's event model.fallback)</description></field>
+        <field name="fellBackFromModelId" type="id"><description>The last model that could not take a call of this run,
+            in whose place its binding's fallback or a local endpoint's model answered (plans/archive/Chat-Mesh.md §4.5;
+            the run's event model.fallback; each step says its own)</description></field>
         <field name="tier" type="text-short"><description>The tier the client chose for this run (fast, balanced,
             thorough); an agent that names its own tier keeps it</description></field>
         <field name="deadlineDate" type="date-time"/>
@@ -354,6 +359,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="stepSeq" type="number-integer" is-pk="true"/>
         <field name="callId" type="id"/>
         <field name="modelId" type="id"/>
+        <field name="fellBackFromModelId" type="id"><description>The model that could not take this step's call (it is
+            disabled or not local where it must be, or its endpoint did not answer), in whose place modelId
+            answered</description></field>
         <field name="finishReason" type="text-short"/>
         <field name="inputTokens" type="number-integer"/>
         <field name="cachedInputTokens" type="number-integer"/>
@@ -458,7 +466,8 @@ along with this software (see the LICENSE.md file). If not, see
             does. The result goes to the model as resultSummary; a large one is spilled to spillLocation for a later read.
             agentApprovalId is the approval a write waited for. surfaceEnumId and clientId say where the call came from (a
             direct MCP tools/call has no run). catalogToolName is the lazy catalog entry a run_tool call ran, which its
-            calls-per-run limit counts.</description>
+            calls-per-run limit counts. inverseJson is what undoes the call of a screen's tool (its take-back), run once by
+            the user (takenBackDate).</description>
         <field name="toolCallId" type="id" is-pk="true"/>
         <field name="providerCallId" type="text-medium"/>
         <field name="agentRunId" type="id"/>
@@ -474,6 +483,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="resultSummary" type="text-very-long"/>
         <field name="spillLocation" type="text-medium"/>
         <field name="agentApprovalId" type="id"/>
+        <field name="inverseJson" type="text-very-long"/>
+        <field name="takenBackDate" type="date-time"/>
         <field name="surfaceEnumId" type="id"/>
         <field name="clientId" type="id"/>
         <field name="userId" type="id"/>
@@ -490,7 +501,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A write the agent asked to make, decided by its user (userId) in an interactive session, or in their place as
             decisionChannel says: bound to
             the tool and the canonical hash of its arguments, single use and expiring (expireDate). targetKind and
-            targetName are what it calls (a service, a screen transition); snapshotJson is the current values of the
+            targetName are what it calls (a service, a screen transition, a screen's tool); snapshotJson is the current values of the
             records it changes (recordRefsJson), shown against the proposed ones, and checked again before it runs (a
             change meanwhile is Conflict). previewJson is the result of the optional sim preview. An edited approval keeps
             the edited arguments; HandedOff passes it to the user's own Save in the screen. policy names the policy rule
@@ -512,7 +523,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="decisionUserId" type="id"/>
         <field name="decisionDate" type="date-time"/>
         <field name="decisionChannel" type="text-short"><description>drawer, chat, tui, link, mesh, canvas (the click), policy
-            (a background agent's), mode (a plan file written in Plan) or auto (Auto-approve)</description></field>
+            (a background agent's), mode (a plan file written in Plan), grant (the user's leave for the document, AgentDocumentGrant)
+            or auto (Auto-approve)</description></field>
         <field name="feedback" type="text-long"/>
         <field name="feedbackWords" type="text-long"><description>The feedback without what its user pasted or quoted in it, for
             Auto-approve; none when all of it is their own words</description></field>
@@ -545,6 +557,29 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="classificationEnumId"/></relationship>
         <index name="AGENT_APPR_RUN"><index-field name="agentRunId"/></index>
         <index name="AGENT_APPR_USER"><index-field name="userId"/><index-field name="statusId"/></index>
+    </entity>
+
+    <entity entity-name="AgentDocumentGrant" package="moqui.agent" use="transactional" cache="never">
+        <description>A user's leave for their agent to change one document (documentField, the id field of its kind, and
+            documentId) with the tools of one screen, in one conversation, without asking again: given by approving the first
+            change (agentApprovalId). audienceJson is who saw the document when the user was last asked; someone new from
+            outside (a guest of a call) makes the next change ask again. It ends (endedDate) when the user ends it or the
+            conversation is archived.</description>
+        <field name="agentDocumentGrantId" type="id" is-pk="true"/>
+        <field name="conversationId" type="id"/>
+        <field name="userId" type="id"/>
+        <field name="screenLocation" type="text-medium"/>
+        <field name="documentField" type="text-medium"/>
+        <field name="documentId" type="text-medium"/>
+        <field name="documentTitle" type="text-medium"/>
+        <field name="audienceJson" type="text-very-long"/>
+        <field name="agentApprovalId" type="id"/>
+        <field name="grantedDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation" short-alias="conversation"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentApproval" short-alias="approval"/>
+        <index name="AGENT_DOC_GRANT_CONV"><index-field name="conversationId"/><index-field name="userId"/></index>
     </entity>
 
     <entity entity-name="AgentQuestion" package="moqui.agent" use="transactional" cache="never">

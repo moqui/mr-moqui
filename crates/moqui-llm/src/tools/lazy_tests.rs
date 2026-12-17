@@ -1427,3 +1427,19 @@ fn a_user_with_too_many_open_runs_is_refused_a_new_one() {
     fake::script(&bed.endpoint, vec![fake::Reply::text("Done.")]);
     run::start_run(&bed.factory, &request).unwrap();
 }
+
+/// The parameters within a list or a map are given under it, as many as fit in an answer, and the rest counted.
+#[test]
+fn the_parameters_within_parameters_are_given_to_a_bound() {
+    let within: serde_json::Map<String, Json> = (0..40)
+        .map(|n| (format!("within{n}"), json!({"type": "string"})))
+        .collect();
+    let schema = json!({"type": "object", "required": ["rows"], "properties": {
+        "rows": {"type": "array", "items": {"type": "object", "properties": within}}, "zone": {"type": "string"}}});
+    let lines = catalog::parameter_lines(&schema);
+    assert_eq!(lines[..2], ["- rows: array, required", "  - within0: string"]);
+    assert_eq!(
+        lines[lines.len() - 2..],
+        ["- zone: string", "(10 more parameters within these are left out)"]
+    );
+}

@@ -209,9 +209,10 @@ definition for that call.
 
 `outside-effect` says what a service written in Rust does outside the database: `resource` (writes or removes files),
 `process` (runs a program, or changes what the server runs: its conf, a listener, a component), `remote-call`, `sql` (a
-database other than through the entity facade), `mail` or `print`. Such a service is refused before it runs wherever nothing
-may be changed ([the read fence](../security/Attack-Surface-AI.md#the-read-fence)) and in a try in the sim. A service whose
-script writes through `ec.resource`, mail or HTTP needs none, since those refuse themselves.
+database other than through the entity facade), `live` (changes a document people have open, before it is written),
+`mail` or `print`. Such a service is refused before it runs wherever nothing may be changed
+([the read fence](../security/Attack-Surface-AI.md#the-read-fence)) and in a try in the sim. A service whose script writes
+through `ec.resource`, mail or HTTP needs none, since those refuse themselves.
 
 A service that refuses with an error and is called from a `pre-service` SECA rule needs `transaction="force-new"`.
 Otherwise it joins the guarded service's transaction and marks it rollback-only, and the user sees "Transaction marked

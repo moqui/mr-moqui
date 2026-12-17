@@ -12,8 +12,8 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The dev-aide's records (plans/archive/design-dev-aide.md 16): an audit row for every write, the roots and settings Settings
-    adds over the conf, and the tokens a shared dev server's admin sets for network git. -->
+<!-- The dev-aide's records (plans/archive/design-dev-aide.md 16): an audit row for every write, the spec runs of agents,
+    the roots and settings Settings adds over the conf, and the tokens a shared dev server's admin sets for network git. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
     <entity entity-name="DevAideAudit" package="moqui.dev" use="transactional" cache="never">
         <description>A write of the dev-aide: a save, create, move, delete, or a git command that writes, with who, where,
@@ -33,6 +33,25 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="DevAideAction" related="moqui.basic.Enumeration">
             <key-map field-name="actionEnumId"/></relationship>
         <index name="DEV_AIDE_AUDIT_DATE"><index-field name="auditDate"/></index>
+    </entity>
+    <entity entity-name="DevAideSpecRun" package="moqui.dev" use="transactional" cache="never">
+        <description>Specs an agent's run_specs ran to their end, with the hash of the very tree they tested
+            (src/container_run/tree.rs, TreeCopy::hash), so that a landing of the same files can show what passed on them.
+            Not a run on the server's own tree, nor one that was stopped. The job sweep_DevAideContainerRuns_frequent
+            deletes those older than 30 days.</description>
+        <field name="devAideSpecRunId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="conversationId" type="id"/>
+        <field name="treeHash" type="text-medium"/>
+        <field name="componentName" type="text-medium"/>
+        <field name="specNames" type="text-long"><description>Comma separated</description></field>
+        <field name="featureText" type="text-medium"><description>Only the features whose name contains this ran</description></field>
+        <field name="passed" type="text-indicator"/>
+        <field name="resultText" type="text-medium"><description>32 passed; 2 failed, 30 passed</description></field>
+        <field name="ranDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <index name="DEV_AIDE_SPEC_RUN_CONV"><index-field name="conversationId"/><index-field name="treeHash"/></index>
+        <index name="DEV_AIDE_SPEC_RUN_DATE"><index-field name="ranDate"/></index>
     </entity>
     <entity entity-name="DevAideRoot" package="moqui.dev" use="configuration">
         <description>A root added in Settings, or the settings of a discovered one, by its location.</description>

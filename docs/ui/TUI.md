@@ -861,6 +861,13 @@ denied one why; `/allow` shows the call denied last and, on a Yes, lets exactly 
 `--server` turning it on asks for the password, as a decision does, and messages count as the user's own words while that
 confirmation holds. A paste goes into the composer (and the F4 prompt) and is told as pasted with the message; one into an answer or a rejection is told with that.
 
+**A screen's tools** (docs/ai/Assist.md "Screen tools"; `assist/tool.rs`). The card says which document the agent asks to change
+in the conversation, who sees it, whether the page is another than the one shown, each value and where it comes from, the page, and what the tool
+says it would change. Enter opens it in a box; when it has no room for all, PgUp, PgDn and the arrows scroll it (Tab goes to
+the next button), and nothing is approved before all of it was shown. Under a step that can be
+undone is `/back takes it back`: on a Yes it undoes the last such call, as a decision. `/grants` lists the documents that
+change without asking and, on a Yes, ends that for all of them.
+
 A plan that waits is in the thread as written, with its card under it. Enter reviews it: **Approve, ask for each change** (for
 Assist **Approve, show me each step**), **Approve, auto-approve** where the server offers it, or **Keep planning**, which asks
 what should change. Approved, its steps end the thread, `[x]` for one that is done. A plan is edited in its file or in the

@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     <actions>
         <entity-find-one entity-name="moqui.agent.AgentConversation" value-field="conversation"/>
         <!-- the prompt, title, summary and screen state are content: they come only through the service -->
-        <script>if (conversation) { for (const name of ['title', 'summary', 'searchText', 'systemText', 'compactionSummary', 'screenStateJson']) conversation[name] = null }</script>
+        <script>if (conversation) { for (const name of ['title', 'summary', 'searchText', 'systemText', 'compactionSummary', 'screenStateJson', 'screenToolsJson']) conversation[name] = null }</script>
         <service-call name="org.moqui.agent.AgentAdminServices.get#AgentAuditView" in-map="{conversationId:conversationId}" out-map="audit"/>
         <set field="messageList" from="audit?.messageList ?? []"/>
         <set field="runList" from="audit?.runList ?? []"/>
@@ -44,6 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="surfaceEnumId"><default-field title="Surface"><display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
                 <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" text="${description}"/></default-field></field>
                 <field name="activeRunId"><default-field title="Active Run"><display/></default-field></field>
+                <field name="localOnly"><default-field title="Local Models Only" tooltip="Y: an agent that keeps to local models put its words here, so every run here keeps to them"><display/></default-field></field>
                 <field name="clientId"><default-field title="Follow Owner"><display/></default-field></field>
                 <field name="contextVersion"><default-field title="Page Version"><display/></default-field></field>
                 <field name="recordEntityName"><default-field title="Record Entity"><display/></default-field></field>

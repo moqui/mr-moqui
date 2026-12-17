@@ -554,6 +554,10 @@ impl MemConn {
                 }],
             ));
         }
+        // a sim's own schema: a test that only asks whether a sim is entered needs none of its tables
+        if sql.starts_with("CREATE SCHEMA sim_") || sql.starts_with("DROP SCHEMA IF EXISTS sim_") {
+            return Ok((0, Vec::new()));
+        }
         if sql.contains("ON CONFLICT") && sql.contains("sequence_value_item") {
             return self.sequence(params);
         }

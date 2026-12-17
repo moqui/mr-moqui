@@ -19,7 +19,8 @@
 //! `discover` and `skill`, then the services an exposure opts in with `exposeMcp` that the agent's policy and role group and the
 //! caller's own permissions let run, each by its tool name made safe for MCP (`[A-Za-z0-9_.-]`, at most 128), with
 //! the exposure's title and description (an admin renames them for local terms) and `lockVersion`; past
-//! `max-direct-tools` services, `find_tools`, `describe_tools` and `run_tool` stand for them. Sorted by name.
+//! `max-direct-tools` services, `find_tools`, `describe_tools` and `run_tool` stand for them. `run_tool` is there wherever
+//! `screen` is: it runs the tools of the screen of the page its `screen` names. Sorted by name.
 //!
 //! `present` (the presenter in a call, [`crate::tools::present`]) is listed when this node can work one.
 //!
@@ -432,6 +433,11 @@ pub fn listed(ctx: &Ctx<'_>) -> Vec<Listed> {
             });
         }
     }
+    // the tools of a screen are run by it on the page `screen` answered, so it is there wherever `screen` is
+    let has = |name: &str| out.iter().any(|listed| listed.name == name);
+    if has(SCREEN) && !has(RUN_TOOL) {
+        out.extend(registry_tool(RUN_TOOL).map(of_tool));
+    }
     out.sort_by(|left, right| left.name.cmp(&right.name));
     out
 }
@@ -773,10 +779,27 @@ fn read_only_may_call(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json) -> bool 
     if listed.name != RUN_TOOL {
         return false;
     }
-    let name = arguments.get("name").and_then(Json::as_str).unwrap_or_default();
-    Catalog::for_mcp(&ctx.facade, &ctx.caps, &ctx.policy, &ctx.agent.role_groups())
-        .get(name)
-        .is_some_and(entry_reads)
+    named_entry(ctx, arguments).as_ref().is_some_and(entry_reads)
+}
+
+/// The catalog entry a call of `run_tool` names: a tool of the page its `screen` is, or a service of the MCP catalog.
+fn named_entry(ctx: &Ctx<'_>, arguments: &Json) -> Option<Entry> {
+    let text = |key: &str| {
+        arguments
+            .get(key)
+            .and_then(Json::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+    };
+    let (name, screen) = (text("name"), text("screen"));
+    let roles = ctx.agent.role_groups();
+    let mut catalog = Catalog::for_mcp(&ctx.facade, &ctx.caps, &ctx.policy, &roles);
+    if !screen.is_empty() {
+        catalog = catalog
+            .with_page(ctx.factory, screen, &[name.to_string()], &ctx.policy, &roles)
+            .ok()?;
+    }
+    catalog.get(name).cloned()
 }
 
 /// Whether a catalog entry only reads, as [`Listed::may_write`] judges a tool: a read service, or an add-on tool that is a
@@ -785,7 +808,7 @@ pub(super) fn entry_reads(entry: &Entry) -> bool {
     entry.classification.is_read()
         && match &entry.target {
             tools::catalog::Target::AddOn(tool) => !tool.spec().may_pause && tool.spec().classification.is_read(),
-            tools::catalog::Target::Service(_) => true,
+            tools::catalog::Target::Service(_) | tools::catalog::Target::ScreenTool(_) => true,
         }
 }
 
@@ -795,10 +818,7 @@ fn writes(ctx: &Ctx<'_>, listed: &Listed, arguments: &Json) -> bool {
     match &listed.runs {
         Runs::Service(entry) => waits(entry, ctx.remote_member),
         Runs::Tool(tool) if tool.spec().name == RUN_TOOL => {
-            let name = arguments.get("name").and_then(Json::as_str).unwrap_or_default();
-            Catalog::for_mcp(&ctx.facade, &ctx.caps, &ctx.policy, &ctx.agent.role_groups())
-                .get(name)
-                .is_some_and(|entry| waits(entry, ctx.remote_member))
+            named_entry(ctx, arguments).is_some_and(|entry| waits(&entry, ctx.remote_member))
         }
         Runs::Tool(_) | Runs::Reply => false,
     }
@@ -1217,7 +1237,9 @@ impl CallRun {
         };
         match outcome {
             ToolOutcome::Done(result) => {
-                let text = session_note(fit(&result.text)) + &unsent(&result.images);
+                // a client keeps a context of its own, so each go to a screen with tools has them whole
+                let told = result.told.as_ref().map(|told| format!("\n{}", told.text));
+                let text = session_note(fit(&result.text)) + &unsent(&result.images) + &told.unwrap_or_default();
                 let mut answer = tool_result(&text, false);
                 if meta.mcp_apps() && listed.ui_resource.is_some() {
                     if let Some(structured) = structured(ctx, &listed.name, &result, &fit(&result.text)) {
