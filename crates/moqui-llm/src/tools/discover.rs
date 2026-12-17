@@ -1102,10 +1102,9 @@ pub(super) fn services_text(
         elsewhere = dev.map(|dev| dev.matching(&query)).unwrap_or_default();
         elsewhere.extend(
             screens
-                .map(|screens| screens.matching(text, BETTER_PLACES))
+                .map(|screens| screens.matching(text, BETTER_PLACES, |name| catalog.get(name).is_some()))
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|found| catalog.get(&found.entry.name).is_none())
                 .map(|found| {
                     let line = Found {
                         status: entry_status_for(&found.entry, judge).0,
@@ -1392,7 +1391,7 @@ fn screens_text(
         .then(|| Search::of(judge, factory, Place { ..*place }))
         .flatten();
     if let Some(tools) = tools.as_ref().filter(|_| !text.is_empty()) {
-        for found in tools.matching(text, BETTER_PLACES) {
+        for found in tools.matching(text, BETTER_PLACES, |_| false) {
             for path in found.paths {
                 if !ranked.iter().take(limit).any(|known| *known == path) {
                     ranked.retain(|known| *known != path);

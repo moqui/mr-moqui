@@ -24,10 +24,12 @@ use super::discover::{query_of, score, Judge, Place, Reach};
 use super::screen_tool::ScreenBinding;
 use super::ToolPolicy;
 use moqui_core::context::ExecutionContextFactory;
-use moqui_core::screen::index::{screen_index, ScreenIndex};
+use moqui_core::screen::index::{is_built, screen_index, ScreenIndex};
 
-/// The most screens one search asks for their tools.
-const ASKED: usize = 12;
+/// The most screens with tools for the user that one search reads, and the most it asks: those that refuse the user take
+/// none of the places of those that do not.
+const OFFERING: usize = 12;
+const ASKED: usize = 50;
 /// The most screens named for a tool.
 const PATHS: usize = 3;
 
@@ -60,6 +62,11 @@ impl<'a> Search<'a> {
 }
 
 impl Search<'_> {
+    /// Whether a search reads no screen first.
+    pub fn ready(&self) -> bool {
+        is_built(self.factory, self.place.root, self.place.top)
+    }
+
     fn index(&self) -> Option<Arc<ScreenIndex>> {
         screen_index(self.factory, self.place.root, self.place.top)
             .map_err(|error| tracing::error!("the screen index for the screens' tools could not be built: {error}"))
@@ -76,8 +83,8 @@ impl Search<'_> {
     }
 
     /// The tools that match `text`, best first, at most `limit`; with no words, the first ones. Each is named once, with
-    /// the screens that have it.
-    pub fn matching(&self, text: &str, limit: usize) -> Vec<Found> {
+    /// the screens that have it. One that `known` says the caller has already takes no place.
+    pub fn matching(&self, text: &str, limit: usize, known: impl Fn(&str) -> bool) -> Vec<Found> {
         let Some(index) = self.index().filter(|_| limit > 0) else {
             return Vec::new();
         };
@@ -92,7 +99,7 @@ impl Search<'_> {
             if !self.place.within(&screen.path) || !reach.to(&screen.user_groups) {
                 continue;
             }
-            for tool in &screen.tools {
+            for tool in screen.tools.iter().filter(|tool| !known(&tool.name)) {
                 let about = format!("{} {}", tool.description, screen.title);
                 let found = score(&query, &whole, &tool.name, &tool.title, &about);
                 if found > 0 || query.is_empty() {
@@ -109,15 +116,17 @@ impl Search<'_> {
             if at.is_none() && out.len() >= limit {
                 continue;
             }
-            let known = asked.iter().position(|(one, _)| *one == path);
-            if at.is_some_and(|at| out[at].paths.len() >= PATHS) || (known.is_none() && asked.len() >= ASKED) {
+            let before = asked.iter().position(|(one, _)| *one == path);
+            let offering = || asked.iter().filter(|(_, tools)| !tools.is_empty()).count();
+            let full = before.is_none() && (asked.len() >= ASKED || offering() >= OFFERING);
+            if full || at.is_some_and(|at| out[at].paths.len() >= PATHS) {
                 continue;
             }
-            let known = known.unwrap_or_else(|| {
+            let here = before.unwrap_or_else(|| {
                 asked.push((path, self.of_screen(path)));
                 asked.len() - 1
             });
-            let Some(entry) = asked[known].1.iter().find(|entry| entry.name == name) else {
+            let Some(entry) = asked[here].1.iter().find(|entry| entry.name == name) else {
                 continue;
             };
             match at {

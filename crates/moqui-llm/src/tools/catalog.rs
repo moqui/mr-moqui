@@ -629,8 +629,22 @@ pub fn all_names(facade: &EntityFacade) -> Vec<String> {
 /// The values of a JSON schema's properties as `describe_tools` writes them, one line each: `- name: type, required,
 /// format, one of a|b|c (+N), default x: description`, and under a list or a map its own, indented.
 pub fn parameter_lines(schema: &Json) -> Vec<String> {
-    parameter_text(schema, 120)
+    let mut lines = parameter_text(schema, 120);
+    let mut within = 0;
+    let before = lines.len();
+    lines.retain(|line| {
+        within += usize::from(line.starts_with(' '));
+        !line.starts_with(' ') || within <= NESTED_LINES
+    });
+    let left = before - lines.len();
+    if left > 0 {
+        lines.push(format!("({left} more parameters within these are left out)"));
+    }
+    lines
 }
+
+/// The most lines of parameters within parameters that `describe_tools` gives of a tool.
+const NESTED_LINES: usize = 30;
 
 /// [`parameter_lines`] with each description cut at `most` characters.
 pub(crate) fn parameter_text(schema: &Json, most: usize) -> Vec<String> {
