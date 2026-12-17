@@ -706,8 +706,10 @@ From [Assist-Upgrades](archive/Assist-Upgrades.md), checked against the code on 
 | --- | --- | --- | --- |
 | 2026-12-17 | `boards.agent.js`, two tasks, three runs each | Sonnet 5.5 | 6 of 6, 5 to 7 s and about 0.012 USD a run |
 | 2026-12-17 | the same | `qwen4-iq3`, no reasoning | 6 of 6, 3 to 5 s a run once loaded |
+| 2026-12-17 | `calendar.agent.js` (mr-boss), a free hour for three people, three runs | Sonnet 5.5 | 3 of 3, 4 to 5 s and about 0.016 USD a run |
+| 2026-12-17 | the same | `qwen4-iq3`, no reasoning | 3 of 3, 3 s a run once loaded |
 
-Paid in all so far: about 0.22 USD of the 100 agreed.
+Paid in all so far: about 0.27 USD of the 100 agreed.
 
 ## Build order
 
