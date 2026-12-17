@@ -304,15 +304,15 @@ Keep `const L = text => ec.l10n.localize(text)` in each file: a table of `L("...
 | `map(row)`, `pick(row, fields)` | A row as a plain map; the fields it has |
 | `enumText(id)`, `statusText(id)` | The `Enumeration` or `StatusItem` description (cached and localized by the entity), else the id; `""` for none. An app's own status words stay its own (`StatusLabels.js`) |
 | `page(query, p, field, count, options)`, `pageList(list, p, field, options)` | One page with a form-list's page fields; `pageSize` 1 to 100, `options.pageSize` when the request gives none (else 20) |
-| `refused(code, reason, extra)` | A refusal as an answer: `{applied: false, reasonCode, reason, ...extra}` |
-| `denied(text)` | Refusals.js's: an error to throw for a caller without the right, a 403 |
+| `refusal(code, reason, extra)` | A refusal as an answer: `{applied: false, reasonCode, reason, ...extra}`. Not Refusals.js's `refused`, an error to throw |
+| `denied(text)` | Refusals.js's: **returns** an error, which the caller throws (`throw denied("PERMISSION_DENIED: ...")`), a 403. Mantle's `EntityLib.denied(reason, message)` throws by itself: a call written for one does nothing, or the wrong thing, with the other |
 | `reasonCode(error)`, `check(test)` | A refusal's code (`error.reason`, else the `CODE:` of its text); whether a check passes, `{allowed, reasonCode}` |
 | `call(name, parameters)`, `probe(name, parameters)`, `errorsError()` | A service called with authorization off, its errors thrown; the same in its own transaction and error frame, for an expected failure; the errors left as an error to throw |
 
-**The reads and calls turn authorization off**: the script checks its own permission first. A read that must keep
-authorization on calls `ec.entity.find` itself. `moqui lint --scripts` refuses a new local copy of one of these
+**The reads and calls turn authorization off**: the script checks its own permission first. A read or call that must
+keep authorization on calls `ec.entity.find` or `ec.service` itself, in a function of another name. `moqui lint --scripts` refuses a new local copy of one of these
 functions ([JS-Types-Tooling](JS-Types-Tooling.md), `script-lib-copy`); the copies there were are being replaced where
-they answer the same (`plans/big-reviews1/scan/libeq.mjs`). Mantle's `EntityLib.js` keeps its own (`money`, `amount`,
+they are proved to answer the same (`plans/big-reviews1/scan/libeq.mjs`). Mantle's `EntityLib.js` keeps its own (`money`, `amount`,
 `dateText`, `partyName`, the posting operations) beside the ones it shares.
 
 ## Helper objects

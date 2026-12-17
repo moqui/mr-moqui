@@ -3,7 +3,7 @@
 const LIB = "component://framework/service/org/moqui/ScriptLib.js"
 const lib = () => ec.resource.script(LIB)
 const MOMENT = 1709647629123
-// the inputs of plans/big-reviews1/scan/eq.mjs, by name
+// the inputs of plans/big-reviews1/scan/libeq.mjs (eq.mjs's, and white space inside text, a tab and an invalid Date), by name
 const inputs = () => ({
     null: null,
     undef: undefined,
@@ -29,7 +29,11 @@ const inputs = () => ({
     bad: "xyz",
     neg: "-5",
     dec: toDecimal("1.50"),
-    date: new Date(MOMENT)
+    date: new Date(MOMENT),
+    inner: " a  b ",
+    tab: "\t",
+    tabbed: "\ta\t",
+    invalidDate: new Date(NaN)
 })
 const isDecimal = value =>
     value != null && typeof value === "object" && typeof value.compare === "function" && typeof value.toNumber === "function"
@@ -82,8 +86,9 @@ feature("text: blank, text, textOrNull, yes and likeText over the table", {
         const words = {pad: "a", nulltext: "null", zero: "0", one: "1", false: "false", true: "true", ttrue: "true"}
         const kept = {TRUE: "TRUE", Y: "Y", y: "y", yes: "yes", on: "on", t1: "1", epoch: "1709647629000", neg: "-5"}
         const dated = {iso: "2026-01-02T03:04:05Z", day: "2026-01-02", local: "2026-01-02 03:04:05", bad: "xyz", dec: "1.50"}
-        const texts = {...words, ...kept, ...dated, date: String(new Date(MOMENT))}
-        assert.deepEqual(answers(blank), table(false, {null: true, undef: true, empty: true, space: true}))
+        const spaced = {inner: "a  b", tabbed: "a", invalidDate: "Invalid Date"}
+        const texts = {...words, ...kept, ...dated, ...spaced, date: String(new Date(MOMENT))}
+        assert.deepEqual(answers(blank), table(false, {null: true, undef: true, empty: true, space: true, tab: true}))
         assert.deepEqual(answers(text), table("", texts))
         assert.deepEqual(answers(textOrNull), table(null, texts))
         assert.deepEqual(answers(yes), table(false, {true: true, ttrue: true, Y: true}))
@@ -94,7 +99,10 @@ feature("text: blank, text, textOrNull, yes and likeText over the table", {
             undef: "%undefined%",
             empty: "%%",
             space: "% %",
-            pad: "% a %"
+            pad: "% a %",
+            inner: "% a  b %",
+            tab: "%\t%",
+            tabbed: "%\ta\t%"
         })
         likeText("50%_a\\b") == "%50\\%\\_a\\\\b%"
     }
@@ -293,9 +301,9 @@ feature("entity reads turn authorization off, and enumText and statusText answer
     }
 })
 
-feature("refusals and calls: refused, denied, reasonCode, check, call, probe and errorsError", {
+feature("refusals and calls: refusal, denied, reasonCode, check, call, probe and errorsError", {
     when() {
-        const {refused, denied, reasonCode, check, call, probe, errorsError} = lib()
+        const {refusal, denied, reasonCode, check, call, probe, errorsError} = lib()
         const thrown = fn => {
             try {
                 fn()
@@ -304,7 +312,7 @@ feature("refusals and calls: refused, denied, reasonCode, check, call, probe and
                 return error
             }
         }
-        const refusal = denied("PERMISSION_DENIED: X is required")
+        const deniedError = denied("PERMISSION_DENIED: X is required")
         const echoed = call("org.moqui.impl.BasicServices.echo#Data", {textIn1: "a"})
         const failed = thrown(() => probe("org.moqui.impl.BasicServices.echo#Data", {numberIn: "not a number"}))
         const leftErrors = ec.message.hasError()
@@ -312,14 +320,14 @@ feature("refusals and calls: refused, denied, reasonCode, check, call, probe and
         const collected = errorsError().message
         ec.message.clearErrors()
         return {
-            answer: refused("NOT_OPEN", "It is closed", {rowCount: 0}),
-            bare: refused("NOT_OPEN", "It is closed", null),
-            reason: refusal.reason,
-            marked: !!refusal.moquiRefusal,
-            codes: [reasonCode(refusal), reasonCode({message: "OTHER: x"}), reasonCode(new Error("plain")), reasonCode(null)],
+            answer: refusal("NOT_OPEN", "It is closed", {rowCount: 0}),
+            bare: refusal("NOT_OPEN", "It is closed", null),
+            reason: deniedError.reason,
+            marked: !!deniedError.moquiRefusal,
+            codes: [reasonCode(deniedError), reasonCode({message: "OTHER: x"}), reasonCode(new Error("plain")), reasonCode(null)],
             passes: check(() => true),
             fails: check(() => {
-                throw refusal
+                throw deniedError
             }),
             unnamed: check(() => {
                 throw new Error("plain")

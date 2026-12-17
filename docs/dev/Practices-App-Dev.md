@@ -269,10 +269,13 @@ to Rust:
 
 - **Use the script library, never a copy.** The helpers every module wants (`blank`, `text`/`textOrNull`, `dec`,
   `toMillis`, `nowMillis`, `dayText`, `yes`, `likeText`, `find`/`one`/`rows`/`rowsIn`, `enumText`, `statusText`,
-  `refused`, `page`, `call`, `probe`) are the framework's `ScriptLib.js`, imported by destructuring, under the file's
+  `refusal`, `page`, `call`, `probe`) are the framework's `ScriptLib.js`, imported by destructuring, under the file's
   own name where it differs: `const {blank, textOrNull: text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")`
   ([JS-Globals, The script library](JS-Globals.md#the-script-library)). Do not define a local `blank`, `text` or `ms`:
-  `moqui lint --scripts` refuses a new copy (`script-lib-copy`). A helper with another meaning gets another name.
+  `moqui lint --scripts` refuses a new copy (`script-lib-copy`). A helper with another meaning gets another name, and so
+  does a read or call that keeps artifact authorization on (the library's turn it off). The library's `denied(text)`
+  returns the error for the caller to throw; Mantle's `EntityLib.denied(reason, message)` throws by itself, so never
+  trade one for the other without changing the calls.
   Copies drift: Products had three versions of the empty-value check and two date conversions with different results.
 - Put an app's own shared helpers in one library module (`ProductsLib.js`: `forCall`, `blankToNull`, `enumOptions`),
   not a copy in each file.

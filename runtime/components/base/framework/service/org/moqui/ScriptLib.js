@@ -202,8 +202,10 @@ function pageList(list, p, field, options = {}) {
 // ----- refusals and service calls -----
 
 // A refusal a person can act on, as an answer, not an error: {applied: false, reasonCode, reason} and extra's fields.
-const refused = (reasonCode, reason, extra) => Object.assign({applied: false, reasonCode, reason}, extra || {})
-// A caller without the right, as an error to throw (a 403): Refusals.js's (`throw denied("PERMISSION_DENIED: ...")`).
+// (Refusals.js's refused is another thing: an error to throw.)
+const refusal = (reasonCode, reason, extra) => Object.assign({applied: false, reasonCode, reason}, extra || {})
+// A caller without the right, as an error to throw (a 403): Refusals.js's (`throw denied("PERMISSION_DENIED: ...")`). It
+// returns the error and the caller throws it, where Mantle's EntityLib.denied(reason, message) throws by itself.
 const {denied} = refusals
 // The reason code of a refusal: error.reason, else the CODE of a "CODE: message" text.
 function reasonCode(error) {
@@ -273,7 +275,7 @@ function probe(name, parameters) {
     statusText,
     page,
     pageList,
-    refused,
+    refusal,
     denied,
     reasonCode,
     check,
