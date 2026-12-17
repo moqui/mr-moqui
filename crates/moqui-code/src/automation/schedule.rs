@@ -35,6 +35,8 @@ use crate::support::{in_tx, int_of, json_of, json_text, millis_of, stamp, text_o
 
 /// The launch effect of one occurrence.
 pub const LAUNCH: &str = "schedule.launch";
+const TRIGGER_STATE: &str = "moqui.agent.AgentTriggerState";
+
 /// Failures in a row that open the trigger breaker when the trigger sets no `failureLimit`.
 pub const FAILURE_LIMIT: i64 = 3;
 const RUN_MODES: [&str; 3] = ["approval-required", "auto-accept-edits", "full-access"];
@@ -513,6 +515,11 @@ pub fn delete(facade: &EntityFacade, user: &str, trigger_id: &str, now: i64) -> 
         {
             hook.delete(facade)?;
         }
+        facade
+            .find(TRIGGER_STATE)?
+            .eq("triggerId", Value::string(trigger_id))
+            .disable_authz()
+            .delete_all()?;
         row.delete(facade)?;
         Ok(Ok(()))
     })
@@ -686,7 +693,17 @@ pub(crate) fn admit(
         .disable_authz()
         .count()?;
     let limit = int_of(trigger, "maxRunsPerHour").unwrap_or(60);
-    let reason = if text_of(trigger, "breakerState").as_deref() == Some("open") {
+    let state = facade
+        .find(TRIGGER_STATE)?
+        .eq("triggerId", Value::string(&trigger_id))
+        .disable_authz()
+        .one()?;
+    let reason = if state
+        .as_ref()
+        .and_then(|row| text_of(row, "breakerStateCode"))
+        .as_deref()
+        == Some("open")
+    {
         Some("breaker")
     } else if !manual && !signed {
         Some("unsigned")
@@ -835,18 +852,35 @@ pub fn settle(
         }
         occ.update(facade)?;
         if let Some(mut trigger) = trigger {
-            let failures = int_of(&trigger, "failureCount").unwrap_or(0);
+            let mut state = match facade
+                .find(TRIGGER_STATE)?
+                .eq("triggerId", Value::string(trigger_id))
+                .for_update(true)
+                .disable_authz()
+                .one()?
+            {
+                Some(state) => state,
+                None => {
+                    let mut state = facade.make_value(TRIGGER_STATE)?;
+                    state.set("triggerId", Value::string(trigger_id));
+                    state
+                }
+            };
+            let failures = int_of(&state, "failureCount").unwrap_or(0);
             match outcome {
                 Outcome::Failed { .. } => {
                     let failures = failures + 1;
-                    trigger.set("failureCount", Value::I64(failures));
+                    state.set("failureCount", Value::I64(failures));
                     if failures >= int_of(&trigger, "failureLimit").unwrap_or(FAILURE_LIMIT) {
-                        trigger.set("breakerState", Value::string("open"));
-                        trigger.set("breakerOpenedDate", stamp(now));
+                        state.set("breakerStateCode", Value::string("open"));
+                        state.set("breakerOpenedDate", stamp(now));
                     }
                 }
-                Outcome::Succeeded => trigger.set("failureCount", Value::I64(0)),
+                Outcome::Succeeded => state.set("failureCount", Value::I64(0)),
                 _ => {}
+            }
+            if matches!(outcome, Outcome::Succeeded | Outcome::Failed { .. }) {
+                state.create_or_update(facade)?;
             }
             if !matches!(outcome, Outcome::Running { .. }) {
                 trigger.set(

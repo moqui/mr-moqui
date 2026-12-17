@@ -932,7 +932,9 @@ pub(crate) fn run_step(factory: &Arc<ExecutionContextFactory>, run_id: &str) {
                     "the next step of agent run {run_id} could not be queued, so the recovery sweep will: {error}"
                 );
                 if let Some(facade) = factory.entity() {
-                    if let Err(error) = quietly(|| lease::release(&facade, run_id, engine.node())) {
+                    if let Err(error) =
+                        quietly(|| lease::release_generation(&facade, run_id, engine.node(), local.generation()))
+                    {
                         tracing::error!("the lease of agent run {run_id} could not be given up: {error}");
                     }
                 }

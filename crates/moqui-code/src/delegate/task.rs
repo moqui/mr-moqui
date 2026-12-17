@@ -223,7 +223,7 @@ pub fn notify_parent(
             .disable_authz()
             .one()?
         {
-            return Ok(Ok(text_of(&prior, "messageId").unwrap_or_default()));
+            return Ok(Ok(text_of(&prior, "agentMessageId").unwrap_or_default()));
         }
         let parent_row = refuse!(member(facade, channel_id, parent)?
             .filter(|m| state(m) == "active" && text_of(m, "role").as_deref() == Some("parent"))

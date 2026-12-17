@@ -62,7 +62,7 @@ fn message_input(facade: &EntityFacade, d: &EntityValue, run: &str) -> Result<Op
     let message_id = text_of(d, "messageId").unwrap_or_default();
     let Some(m) = facade
         .find(MESSAGE)?
-        .eq("messageId", Value::string(&message_id))
+        .eq("agentMessageId", Value::string(&message_id))
         .disable_authz()
         .one()?
     else {
@@ -74,7 +74,7 @@ fn message_input(facade: &EntityFacade, d: &EntityValue, run: &str) -> Result<Op
         channel_id,
         message_id,
         seq: int_of(d, "messageSeq").unwrap_or(0),
-        from_run: text_of(&m, "runId").unwrap_or_default(),
+        from_run: text_of(&m, "agentRunId").unwrap_or_default(),
         intent: text_of(d, "intent").unwrap_or_default(),
         body: text_of(&m, "bodyText").unwrap_or_default(),
         refs: FileRef::from_json(&json_of(&m, "fileRefsJson")),

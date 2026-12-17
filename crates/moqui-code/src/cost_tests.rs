@@ -130,7 +130,7 @@ fn co_tokens_one_hundred_broker_calls_sum_to_the_provider_usage() {
     let source = facade
         .find(super::LLM_CALL)
         .unwrap()
-        .eq("runId", Value::string("run_100"))
+        .eq("agentRunId", Value::string("run_100"))
         .disable_authz()
         .list()
         .unwrap();

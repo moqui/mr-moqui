@@ -173,7 +173,7 @@ fn lock_run(facade: &EntityFacade, target: &RunTarget) -> Result<i64, Error> {
         .one()?;
     let run = facade
         .find(RUN)?
-        .eq("runId", Value::string(&target.run_id))
+        .eq("agentRunId", Value::string(&target.run_id))
         .for_update(true)
         .disable_authz()
         .one()?
@@ -297,7 +297,7 @@ pub fn record_gap(
         let now = now_millis();
         let mut run = facade
             .find(RUN)?
-            .eq("runId", Value::string(&target.run_id))
+            .eq("agentRunId", Value::string(&target.run_id))
             .disable_authz()
             .one()?
             .ok_or_else(|| Error::new(format!("there is no agent run {}", target.run_id)))?;

@@ -281,6 +281,8 @@ pub(crate) struct State {
     pub(crate) jobs: VecDeque<JobWork>,
     /// Job workers running a job now.
     pub(crate) jobs_active: usize,
+    /// Scheduler claims in progress. Manual submissions cannot spend these slots.
+    pub(crate) jobs_reserved: usize,
 }
 
 /// What a job worker runs.
@@ -635,19 +637,35 @@ impl ServicePools {
     /// scheduler runs them later (HL-025); others are stored as a queued job then, which the scheduler runs later (here
     /// or on another member), and a failure to store them is logged with the service and phase. With no worker threads
     /// they run now.
-    pub(crate) fn spawn_rules(&self, factory: &Arc<ExecutionContextFactory>, rules: TxRules, outbox: Option<String>) {
+    pub(crate) fn spawn_rules(
+        &self,
+        factory: &Arc<ExecutionContextFactory>,
+        rules: TxRules,
+        outbox: Option<super::outbox::OutboxEntry>,
+    ) {
         let job = RulesJob {
             rules,
             factory: Arc::clone(factory),
             user_name: crate::user::current_username().ok().flatten(),
             origin: current_origin(),
             trace_context: crate::telemetry::capture(),
-            outbox: outbox.map(|id| super::outbox::OutboxEntry { id, claimed: false }),
+            outbox,
         };
         let Some(shared) = &self.shared else {
             run_rules(job, false);
             return;
         };
+        // A workflow uses the same bounded worker pool on commit and on recovery.
+        if job.outbox.is_some() && job.rules.service == super::outbox::START_WORKFLOW {
+            let Some(slot) = shared.reserve_job_slot() else {
+                left_in_outbox(&job, "the job worker pool is full or stopping");
+                return;
+            };
+            if !slot.submit(JobWork::Rules(Box::new(job))) {
+                tracing::warn!("workflow delivery will resume from the outbox after shutdown");
+            }
+            return;
+        }
         let job = {
             let mut state = lock(&shared.state);
             if !state.stop && state.queue.len() < shared.queue_cap {
@@ -1579,7 +1597,7 @@ fn caller_factory(shared: &Shared) -> Result<Arc<ExecutionContextFactory>, Error
 
 /// Run tx rules in a context of their own, as the caller that committed. `own_cleanup` is false on the inline path,
 /// whose caller ends the work. A failure is logged with the service and phase.
-fn run_rules(job: RulesJob, own_cleanup: bool) {
+pub(super) fn run_rules(job: RulesJob, own_cleanup: bool) {
     let RulesJob {
         mut rules,
         factory,
@@ -1602,8 +1620,7 @@ fn run_rules(job: RulesJob, own_cleanup: bool) {
             }
         }
         ctx.set_agent_origin(origin);
-        let outbox_id = outbox.as_ref().map(|entry| entry.id.as_str());
-        super::call::run_tx_rules(&factory, &mut rules, outbox_id).map(|()| BTreeMap::new())
+        super::call::run_tx_rules(&factory, &mut rules, outbox.as_ref()).map(|()| BTreeMap::new())
     })));
     if let Err(err) = outcome {
         tracing::error!(service = %rules.service, when = %rules.when, error = %err, "service tx rules failed");
@@ -1620,18 +1637,37 @@ fn left_in_outbox(job: &RulesJob, why: &str) {
     tracing::warn!(service = %job.rules.service, when = %job.rules.when, outbox = %id, "{why}: the service tx rules stay in the outbox for the scheduler");
 }
 
+/// A place in the job pool held across a database claim. Never hold the queue mutex during SQL.
+pub(super) struct JobSlot<'a>(&'a Shared);
+
 impl Shared {
-    /// Queue tx rules from the outbox for the job workers. False when the job queue is full or the pool stopped.
-    pub(crate) fn submit_rules_job(&self, job: RulesJob) -> bool {
+    pub(super) fn reserve_job_slot(&self) -> Option<JobSlot<'_>> {
+        let mut state = lock(&self.state);
+        if state.stop || state.jobs_active + state.jobs.len() + state.jobs_reserved >= self.job_workers {
+            return None;
+        }
+        state.jobs_reserved += 1;
+        Some(JobSlot(self))
+    }
+}
+
+impl JobSlot<'_> {
+    pub(super) fn submit(self, work: JobWork) -> bool {
         {
-            let mut state = lock(&self.state);
-            if state.stop || state.jobs.len() >= self.job_queue_max.max(self.job_pool_max) {
+            let mut state = lock(&self.0.state);
+            if state.stop {
                 return false;
             }
-            state.jobs.push_back(JobWork::Rules(Box::new(job)));
+            state.jobs.push_back(work);
         }
-        self.job_wake.notify_all();
+        self.0.job_wake.notify_one();
         true
+    }
+}
+
+impl Drop for JobSlot<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.state).jobs_reserved -= 1;
     }
 }
 

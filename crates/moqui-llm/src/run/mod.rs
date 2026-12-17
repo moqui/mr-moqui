@@ -293,6 +293,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
     if engine.started.swap(true, Ordering::SeqCst) {
         return;
     }
+    lease::report_bindings(factory);
     lease::start_keeper(factory);
     let weak = Arc::downgrade(factory);
     factory.service_pools().add_tick_hook(move || {
@@ -822,7 +823,7 @@ pub fn submit_started(factory: &Arc<ExecutionContextFactory>, started: &Started)
         return Ok(());
     }
     let facade = facade_of(factory)?;
-    submit_when_committed(factory, &facade, &started.run_id)
+    submit_when_committed(factory, &facade, &started.run_id, 1)
 }
 
 /// Queue the run's next step on the agent pool once the rows written for it are committed: with a transaction in
@@ -837,6 +838,7 @@ fn submit_when_committed(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
     run_id: &str,
+    generation: i64,
 ) -> Result<(), Error> {
     let submit = {
         let factory = Arc::clone(factory);
@@ -847,7 +849,7 @@ fn submit_when_committed(
             engine.local(&run_id);
             if let Err(error) = pool::submit(&factory, &run_id) {
                 tracing::error!("agent run {run_id} could not be queued, so the recovery sweep will start it: {error}");
-                quietly(|| lease::release(&facade, &run_id, engine.node()))?;
+                quietly(|| lease::release_generation(&facade, &run_id, engine.node(), Some(generation)))?;
                 engine.forget(&run_id);
             }
             Ok(())
@@ -1102,7 +1104,10 @@ fn begin_run(
         run.set("endedDate", stamp(now));
     } else {
         run.set("leaseOwner", Value::string(engine.node()));
-        run.set("leaseExpireDate", stamp(now + lease));
+        run.set(
+            "leaseExpireDate",
+            stamp(moqui_core::cluster::db_now(facade).saturating_add(lease)),
+        );
         run.set("leaseGeneration", Value::I64(1));
     }
     run.create(facade)?;
@@ -1482,7 +1487,7 @@ fn resume(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, run_id:
     engine.claimed(run_id, generation);
     sink.hold_at(Some(generation));
     transition(facade, &mut sink, run_id, RunState::Working, &Change::default())?;
-    submit_when_committed(factory, facade, run_id)
+    submit_when_committed(factory, facade, run_id, generation)
 }
 
 fn affirmative(input: &step::OpenInput) -> bool {
@@ -1683,6 +1688,14 @@ pub(crate) fn held(facade: &EntityFacade, run_id: &str, holder: &Holder, hold: H
         })?;
     let node = holder.node();
     if let Some(mine) = holder.generation() {
+        if text_of(&row, "leaseOwner").as_deref() == Some(node)
+            && row
+                .get("leaseExpireDate")
+                .and_then(crate::millis_of)
+                .is_some_and(|expiry| expiry <= moqui_core::cluster::db_now(facade))
+        {
+            return Err(Error::new(format!("{LEASE_LOST} agent run {run_id} lease expired")));
+        }
         let generation = int_of(&row, "leaseGeneration").unwrap_or(0);
         if generation != mine {
             return Err(Error::new(format!(

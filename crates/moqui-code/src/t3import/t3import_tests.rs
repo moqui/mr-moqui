@@ -311,7 +311,10 @@ fn threads_import_once_and_withhold_secrets() {
     let parts = facade
         .find(crate::run::PART)
         .unwrap()
-        .eq("messageId", Value::string(text_of(withheld, "messageId").unwrap()))
+        .eq(
+            "agentMessageId",
+            Value::string(text_of(withheld, "agentMessageId").unwrap()),
+        )
         .disable_authz()
         .list()
         .unwrap()

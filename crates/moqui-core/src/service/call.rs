@@ -596,6 +596,12 @@ fn sync_input(
             }
         }
     }
+    // Protect the entire delivery, including nested services. Ordinary calls keep their normal behavior.
+    let _local = (name == "org.moqui.workflow.WorkflowServices.deliver#Workflow")
+        .then(|| crate::entity::fence::enter_local(name.clone()));
+    if crate::entity::fence::local_active() && delegated.is_some() {
+        return Err(Error::new("a local workflow cannot delegate a service call"));
+    }
     if let Some(entry) = delegated {
         return delegate_checked(&name, def.as_deref(), &entry, &parameters);
     }
@@ -689,6 +695,17 @@ fn sync_input(
     };
     let tx = facade.transactions_for(&entity_name)?;
     let attribute = options.attribute(base_transaction(&def, options));
+    if crate::entity::fence::local_active()
+        && (!matches!(
+            attribute,
+            TransactionAttribute::UseOrBegin | TransactionAttribute::Cache
+        ) || !tx.shares_stack(&facade.default_transactions()?))
+    {
+        return Err(Error::new(format!(
+            "{} cannot join the local workflow transaction",
+            def.name
+        )));
+    }
     // A call that begins its own transaction is a business operation: the frame's hooks tell its outcome.
     let mut operation = crate::telemetry::current().and_then(|telemetry| {
         let operation = telemetry.operation(&def.name, def.operation.as_deref(), def.operation_ref.as_deref())?;
@@ -1139,6 +1156,10 @@ fn register_tx_rules(
         .map_err(LibError::from)?,
         _ => None,
     };
+    // A scheduled delivery has no immediate owner. Leave its first claim to the scheduler.
+    if outbox.as_ref().is_some_and(|entry| entry.generation != 0) {
+        return Ok(());
+    }
     let hook = move || {
         if sim {
             tracing::info!("Skipping {when} rules of {} in a sim session", rules.service);
@@ -1162,7 +1183,7 @@ fn register_tx_rules(
 pub(crate) fn run_tx_rules(
     factory: &crate::context::ExecutionContextFactory,
     rules: &mut super::pool::TxRules,
-    outbox: Option<&str>,
+    outbox: Option<&super::outbox::OutboxEntry>,
 ) -> Result<(), Error> {
     let facade = factory
         .entity()
@@ -1179,9 +1200,9 @@ pub(crate) fn run_tx_rules(
     let action = resolve(service, Some(&facade)).map_or("all", |def| verb_action(&def.verb));
     let _restored = ExecutionContext::with_current(|ctx| ctx.restore_authz(authz, "AT_SERVICE", service, action));
     tx.run(TransactionAttribute::UseOrBegin, None, || {
-        if let Some(id) = outbox {
-            if !super::outbox::take(&facade, id).map_err(LibError::from)? {
-                tracing::info!(service = %service, when = %when, outbox = id, "the tx rules were run from the outbox already");
+        if let Some(entry) = outbox {
+            if !super::outbox::take(&facade, entry).map_err(LibError::from)? {
+                tracing::info!(service = %service, when = %when, outbox = %entry.id, "the outbox delivery is no longer current");
                 return Ok(());
             }
         }

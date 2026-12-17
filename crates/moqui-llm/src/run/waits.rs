@@ -320,6 +320,7 @@ pub(crate) fn sweep(factory: &Arc<ExecutionContextFactory>) {
                         .collect(),
                 ))
                 .condition(Condition::is_null("externalHarnessId"))
+                .condition(Condition::is_null("durableJobRunId"))
                 .order_by("agentRunId", false)
                 .limit(super::lease::SWEEP_MAX)
                 .disable_authz()

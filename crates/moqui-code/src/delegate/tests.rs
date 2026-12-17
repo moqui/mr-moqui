@@ -884,7 +884,7 @@ fn channel_messages_are_signed_and_checked_at_intake() {
     let mut row = facade
         .find(MESSAGE)
         .unwrap()
-        .eq("messageId", Value::string(&id))
+        .eq("agentMessageId", Value::string(&id))
         .disable_authz()
         .one()
         .unwrap()

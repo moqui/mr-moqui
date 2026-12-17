@@ -279,13 +279,13 @@ fn write(
         if let Some(prior) = facade
             .find(MESSAGE)?
             .eq("conversationId", Value::string(post.channel))
-            .eq("runId", Value::string(&caller.run_id))
+            .eq("agentRunId", Value::string(&caller.run_id))
             .eq("channelToolCallId", Value::string(&caller.tool_call_id))
             .disable_authz()
             .one()?
         {
             return Ok(if text_of(&prior, "inputHash").as_deref() == Some(hash.as_str()) {
-                Ok(text_of(&prior, "messageId").unwrap_or_default())
+                Ok(text_of(&prior, "agentMessageId").unwrap_or_default())
             } else {
                 Err(Refusal::KeyReused)
             });
@@ -566,7 +566,7 @@ pub fn ask_outcome(
                 if readable {
                     let reply = facade
                         .find(MESSAGE)?
-                        .eq("messageId", Value::string(&reply_id))
+                        .eq("agentMessageId", Value::string(&reply_id))
                         .disable_authz()
                         .one()?;
                     if let Some(m) = &reply {

@@ -83,7 +83,7 @@ pub fn bind_durable_run(facade: &EntityFacade, spec: DurableBindSpec<'_>) -> Res
     in_tx(facade, RUN, || {
         let Some(mut row) = facade
             .find(RUN)?
-            .eq("runId", Value::string(spec.run_id))
+            .eq("agentRunId", Value::string(spec.run_id))
             .for_update(true)
             .disable_authz()
             .one()?
@@ -110,7 +110,7 @@ pub fn bind_durable_run(facade: &EntityFacade, spec: DurableBindSpec<'_>) -> Res
 pub fn durable_job_run_id(facade: &EntityFacade, run_id: &str) -> Result<Option<String>, Error> {
     let Some(row) = facade
         .find(RUN)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .disable_authz()
         .one()?
     else {
@@ -195,7 +195,7 @@ mod tests {
         conv.create(&facade).unwrap();
 
         let mut run = facade.make_value(RUN).unwrap();
-        run.set("runId", Value::string("run-de1"));
+        run.set("agentRunId", Value::string("run-de1"));
         run.set("conversationId", Value::string("conv-de1"));
         run.set("statusId", Value::string(WORKING));
         run.create(&facade).unwrap();

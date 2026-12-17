@@ -521,7 +521,7 @@ pub fn clear_switch(
             }
             let incident = facade
                 .find(INCIDENT)?
-                .eq("incidentId", Value::string(&incident_id))
+                .eq("monitorIncidentId", Value::string(&incident_id))
                 .disable_authz()
                 .one()?;
             let s0 =
@@ -715,7 +715,7 @@ pub fn open_incident(facade: &EntityFacade, fields: &IncidentFields, now: i64) -
     let record = ErrorRecord::new(fields.scope, fields.class);
     let mut incident = facade.make_value(INCIDENT)?;
     incident.set_sequenced_id_primary(facade)?;
-    let incident_id = text_of(&incident, "incidentId").ok_or_else(|| Error::new("no incident ID"))?;
+    let incident_id = text_of(&incident, "monitorIncidentId").ok_or_else(|| Error::new("no incident ID"))?;
     incident.set("title", Value::string(fields.class.as_str()));
     incident.set("severity", Value::string(fields.severity.monitor_word()));
     incident.set("opsSeverity", Value::string(fields.severity.as_str()));
@@ -744,7 +744,7 @@ pub fn open_incident(facade: &EntityFacade, fields: &IncidentFields, now: i64) -
 pub fn recovered(facade: &EntityFacade, incident_id: &str) -> Result<bool, Error> {
     Ok(facade
         .find(INCIDENT)?
-        .eq("incidentId", Value::string(incident_id))
+        .eq("monitorIncidentId", Value::string(incident_id))
         .disable_authz()
         .one()?
         .is_some_and(|row| text_of(&row, "recoveredDate").is_some()))
@@ -828,7 +828,7 @@ fn update_incident(
     in_tx(facade, INCIDENT, || {
         let Some(mut row) = facade
             .find(INCIDENT)?
-            .eq("incidentId", Value::string(incident_id))
+            .eq("monitorIncidentId", Value::string(incident_id))
             .for_update(true)
             .disable_authz()
             .one()?
@@ -891,7 +891,7 @@ pub fn record_crash(
         }
         if let Some(mut row) = facade
             .find(RUN)?
-            .eq("runId", Value::string(run))
+            .eq("agentRunId", Value::string(run))
             .for_update(true)
             .disable_authz()
             .one()?

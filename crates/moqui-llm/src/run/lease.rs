@@ -27,11 +27,9 @@
 //! a node that lost the run without its keeper noticing (a renewal that failed past the lease) writes nothing more,
 //! even once it claims the run again (plans/archive/High-Level-Review.md HL-042).
 //!
-//! Expiry is each node's own clock against the stored `leaseExpireDate`. A node whose clock runs ahead of the holder's
-//! by more than the lease less one heartbeat (45 seconds by default) takes over a healthy run; the generation fence
-//! makes that cost a takeover and an attempt (the old holder stops at its next write), never two writers. Keep the
-//! nodes' clocks within a few seconds of each other (NTP), well inside that bound.
+//! Claim, renewal, recovery and write checks use database time. A lapsed claim requires a new generation.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -39,7 +37,7 @@ use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
-use super::{engine, facade_of, now_millis, quietly, stamp, Change, EventSink, RunRow, RunState, RUN};
+use super::{engine, facade_of, quietly, stamp, Change, EventSink, RunRow, RunState, RUN};
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::EntityFacade;
 use moqui_core::transaction::TransactionAttribute;
@@ -64,7 +62,7 @@ pub fn claim(facade: &EntityFacade, run_id: &str, owner: &str, lease: i64) -> Re
 }
 
 /// [`claim`], with the lease generation `owner` holds the run at now; `None` when another node holds it. A renewal
-/// (the lease is `owner`'s already, lapsed or not) keeps the generation; any other claim (a free run, one whose lease
+/// (the lease still belongs to `owner` and has not expired) keeps the generation; any other claim (a free run, one whose lease
 /// another node let lapse) moves it on by one, so the writes of an older holding are refused ([`super::held`],
 /// plans/archive/High-Level-Review.md HL-042). The row is read for update and written in a transaction of its own.
 ///
@@ -72,7 +70,9 @@ pub fn claim(facade: &EntityFacade, run_id: &str, owner: &str, lease: i64) -> Re
 ///
 /// Returns an error when the row cannot be read or written.
 pub fn claim_generation(facade: &EntityFacade, run_id: &str, owner: &str, lease: i64) -> Result<Option<i64>, Error> {
-    let now = now_millis();
+    if owner.trim().is_empty() || lease <= 0 {
+        return Ok(None);
+    }
     facade
         .transactions_for(RUN)?
         .run(TransactionAttribute::ForceNew, None, || {
@@ -90,21 +90,23 @@ pub fn claim_generation(facade: &EntityFacade, run_id: &str, owner: &str, lease:
                 return Ok(None);
             }
             // a durable job owns a bound run; the legacy lease never claims it
-            if crate::text_of(&row, "durableJobRunId").is_some() {
+            if let Some(job) = crate::text_of(&row, "durableJobRunId") {
+                tracing::error!(run = %run_id, job = %job, "a legacy durable binding requires reconciliation");
                 return Ok(None);
             }
             let holder = crate::text_of(&row, "leaseOwner");
-            let renewal = holder.as_deref() == Some(owner);
+            let now = moqui_core::cluster::db_now(facade);
             let lapsed = row
                 .get("leaseExpireDate")
                 .and_then(crate::millis_of)
-                .is_some_and(|expires| expires < now);
+                .is_none_or(|expires| expires <= now);
+            let renewal = holder.as_deref() == Some(owner) && !lapsed;
             if !renewal && holder.is_some() && !lapsed {
                 return Ok(None);
             }
             let generation = crate::int_of(&row, "leaseGeneration").unwrap_or(0) + i64::from(!renewal);
             row.set("leaseOwner", Value::string(owner));
-            row.set("leaseExpireDate", stamp(now + lease));
+            row.set("leaseExpireDate", stamp(now.saturating_add(lease)));
             row.set("leaseGeneration", Value::I64(generation));
             row.update(facade)?;
             Ok(Some(generation))
@@ -117,19 +119,37 @@ pub fn claim_generation(facade: &EntityFacade, run_id: &str, owner: &str, lease:
 ///
 /// Returns an error when the row cannot be written.
 pub fn release(facade: &EntityFacade, run_id: &str, owner: &str) -> Result<(), Error> {
+    release_generation(facade, run_id, owner, None)
+}
+
+pub(crate) fn release_generation(
+    facade: &EntityFacade,
+    run_id: &str,
+    owner: &str,
+    generation: Option<i64>,
+) -> Result<(), Error> {
     facade
         .transactions_for(RUN)?
         .run(TransactionAttribute::ForceNew, None, || {
-            facade
+            let mut query = facade
                 .find(RUN)?
                 .eq("agentRunId", Value::string(run_id))
                 .eq("leaseOwner", Value::string(owner))
+                .condition(Condition::is_null("externalHarnessId"))
+                .condition(Condition::is_null("durableJobRunId"));
+            if let Some(generation) = generation {
+                query = query.eq("leaseGeneration", Value::I64(generation));
+            }
+            query
                 .for_update(true)
                 .disable_authz()
                 .update_all([
                     ("leaseOwner".to_string(), Value::Null),
                     // lapsed now, so the next sweep takes it
-                    ("leaseExpireDate".to_string(), stamp(now_millis() - 1)),
+                    (
+                        "leaseExpireDate".to_string(),
+                        stamp(moqui_core::cluster::db_now(facade).saturating_sub(1)),
+                    ),
                 ])
                 .map(|_| ())
         })
@@ -160,41 +180,76 @@ pub fn renew(factory: &ExecutionContextFactory) -> Result<Renewal, Error> {
     let facade = facade_of(factory)?;
     let lease = lease_millis(factory);
     let node = engine.node().to_string();
-    let in_ids = || Condition::is_in("agentRunId", ids.iter().map(Value::string).collect());
-    let rows = quietly(|| -> Result<Vec<RunRow>, Error> {
+    let now = moqui_core::cluster::db_now(&facade);
+    // One grouped update keeps a delayed heartbeat from extending a later claim on this same node.
+    let mut groups: BTreeMap<i64, Vec<Value>> = BTreeMap::new();
+    let mut claims = BTreeMap::new();
+    for id in ids {
+        let Some(generation) = engine.local_if(&id).and_then(|local| local.generation()) else {
+            continue;
+        };
+        groups.entry(generation).or_default().push(Value::string(&id));
+        claims.insert(id, generation);
+    }
+    if claims.is_empty() {
+        return Ok(renewal);
+    }
+    let owned = Condition::or(
+        groups
+            .into_iter()
+            .map(|(generation, ids)| {
+                Condition::and(vec![
+                    Condition::equals("leaseGeneration", Value::I64(generation)),
+                    Condition::is_in("agentRunId", ids),
+                ])
+            })
+            .collect(),
+    );
+    let rows = quietly(|| -> Result<Vec<(RunRow, Option<i64>)>, Error> {
         renewal.renewed = usize::try_from(facade.transactions_for(RUN)?.run(
             TransactionAttribute::ForceNew,
             None,
             || {
                 facade
                     .find(RUN)?
-                    .condition(in_ids())
+                    .condition(owned)
                     .eq("leaseOwner", Value::string(&node))
+                    .condition(Condition::greater("leaseExpireDate", stamp(now)))
+                    .condition(Condition::is_null("externalHarnessId"))
+                    .condition(Condition::is_null("durableJobRunId"))
                     .for_update(true)
                     .disable_authz()
-                    .update_all([("leaseExpireDate".to_string(), stamp(now_millis() + lease))])
+                    .update_all([("leaseExpireDate".to_string(), stamp(now.saturating_add(lease)))])
             },
         )?)
         .unwrap_or(0);
         Ok(facade
             .find(RUN)?
-            .condition(in_ids())
+            .condition(Condition::is_in(
+                "agentRunId",
+                claims.keys().map(Value::string).collect(),
+            ))
             .disable_authz()
             .list()?
             .values()
             .iter()
-            .map(RunRow::of)
+            .map(|row| (RunRow::of(row), crate::int_of(row, "leaseGeneration")))
             .collect())
     })?;
-    for run in rows {
+    for (run, generation) in rows {
         let Some(local) = engine.local_if(&run.run_id) else {
             continue;
         };
+        if local.generation() != claims.get(&run.run_id).copied() {
+            continue;
+        }
         if run.cancel_requested && !local.cancel.is_canceled() {
             local.cancel.cancel();
             renewal.canceled.push(run.run_id.clone());
         }
-        let held_elsewhere = run.lease_owner.as_deref().is_some_and(|owner| owner != node);
+        let held_elsewhere = generation != local.generation()
+            || run.lease_owner.as_deref().is_some_and(|owner| owner != node)
+            || (run.lease_owner.as_deref() == Some(&node) && run.lease_expire.is_none_or(|expiry| expiry <= now));
         if held_elsewhere {
             tracing::warn!(
                 "agent run {} is held by {} now, so this node stops working it",
@@ -233,6 +288,34 @@ pub(crate) fn start_keeper(factory: &Arc<ExecutionContextFactory>) {
     }
 }
 
+/// Surface old bindings once on startup. Neither executor may infer that the external action completed.
+pub(crate) fn report_bindings(factory: &Arc<ExecutionContextFactory>) {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    match quietly(|| {
+        facade_of(factory)?
+            .find(RUN)?
+            .condition(Condition::is_not_null("durableJobRunId"))
+            .condition(Condition::is_null("externalHarnessId"))
+            .condition(Condition::is_in(
+                "statusId",
+                vec![
+                    Value::string(RunState::Submitted.status_id()),
+                    Value::string(RunState::Working.status_id()),
+                ],
+            ))
+            .disable_authz()
+            .count()
+    }) {
+        Ok(0) => {}
+        Ok(count) => tracing::error!(
+            count,
+            "native agent runs with legacy durableJobRunId require reconciliation before recovery"
+        ),
+        Err(error) => tracing::error!("could not inspect legacy agent bindings: {error}"),
+    }
+}
+
 /// [`sweep`] with its failure logged.
 pub(crate) fn sweep_logged(factory: &Arc<ExecutionContextFactory>) {
     let context = factory.new_context();
@@ -257,7 +340,7 @@ pub(crate) fn sweep_logged(factory: &Arc<ExecutionContextFactory>) {
 pub fn sweep(factory: &Arc<ExecutionContextFactory>) -> Result<usize, Error> {
     let facade = facade_of(factory)?;
     let engine = engine(factory);
-    let now = now_millis();
+    let now = moqui_core::cluster::db_now(&facade);
     let candidates: Vec<RunRow> = quietly(|| -> Result<Vec<RunRow>, Error> {
         Ok(facade
             .find(RUN)?
@@ -271,7 +354,7 @@ pub fn sweep(factory: &Arc<ExecutionContextFactory>) -> Result<usize, Error> {
                 ],
             ))
             .condition(Condition::or(vec![
-                Condition::less("leaseExpireDate", stamp(now)),
+                Condition::less_equal("leaseExpireDate", stamp(now)),
                 // a run never leased is left a lease's time to start
                 Condition::and(vec![
                     Condition::is_null("leaseExpireDate"),
@@ -395,7 +478,12 @@ pub fn expire_pauses(factory: &Arc<ExecutionContextFactory>) -> Result<usize, Er
                     Value::string(RunState::AuthRequired.status_id()),
                 ],
             ))
-            .condition(Condition::less("pauseExpireDate", stamp(now_millis())))
+            .condition(Condition::is_null("externalHarnessId"))
+            .condition(Condition::is_null("durableJobRunId"))
+            .condition(Condition::less(
+                "pauseExpireDate",
+                stamp(moqui_core::cluster::db_now(&facade)),
+            ))
             .order_by("pauseExpireDate", false)
             .order_by("agentRunId", false)
             .limit(SWEEP_MAX)

@@ -50,7 +50,7 @@ fn setup(facade: &EntityFacade, generation: i64) -> RunTarget {
         facade,
         RUN,
         &[
-            ("runId", Value::string("R1")),
+            ("agentRunId", Value::string("R1")),
             ("conversationId", Value::string("C1")),
             ("statusId", Value::string(SUBMITTED)),
             ("cancelRequested", Value::string("N")),
@@ -65,6 +65,7 @@ fn setup(facade: &EntityFacade, generation: i64) -> RunTarget {
         harness_session_id: "S1".into(),
         harness_thread_id: "T1".into(),
         attempt_seq: 1,
+        lease: None,
     }
 }
 
@@ -72,7 +73,7 @@ fn events(facade: &EntityFacade) -> Vec<(i64, String)> {
     facade
         .find(RUN_EVENT)
         .unwrap()
-        .eq("runId", Value::string("R1"))
+        .eq("agentRunId", Value::string("R1"))
         .order_by("eventSeq", false)
         .disable_authz()
         .list()

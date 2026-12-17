@@ -69,7 +69,7 @@ pub fn create_code(
     let id = format!("pc{}", random_hex(8)?);
     let secret = random_hex(16)?;
     let mut row = facade.make_value(CODE)?;
-    row.set("pairingCodeId", Value::string(&id));
+    row.set("clientPairingCodeId", Value::string(&id));
     row.set("codeHash", Value::string(sha256_hex(secret.as_bytes())));
     row.set("kindEnumId", Value::string(kind.code_kind()));
     row.set("userId", Value::string(user));
@@ -128,7 +128,7 @@ pub fn redeem(facade: &EntityFacade, offer: &Offer<'_>, now: i64) -> Result<Resu
     in_tx(facade, CODE, || {
         let Some(mut code) = facade
             .find(CODE)?
-            .eq("pairingCodeId", Value::string(code_id))
+            .eq("clientPairingCodeId", Value::string(code_id))
             .for_update(true)
             .disable_authz()
             .one()?

@@ -985,21 +985,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
     </entity>
 
-    <entity entity-name="ClientPairingCode" package="moqui.security" use="transactional" cache="never">
-        <field name="pairingCodeId" type="id" is-pk="true"/>
-        <field name="codeHash" type="text-medium"/>
-        <field name="kindEnumId" type="id"><description>CpcDevice, CpcLink, CpcApproval</description></field>
-        <field name="userId" type="id"/>
-        <field name="scopeText" type="text-long"/>
-        <field name="accessEnumId" type="id"/>
-        <field name="label" type="text-long"/>
-        <field name="createdDate" type="date-time"/>
-        <field name="expireDate" type="date-time"/>
-        <field name="usedDate" type="date-time"/>
-        <field name="usedByLoginKey" type="text-medium"/>
-        <field name="attempts" type="number-integer"/>
-    </entity>
-
     <entity entity-name="AgentCodeCleanupRun" package="moqui.agent.code" use="transactional" cache="never">
         <field name="cleanupRunId" type="id" is-pk="true"/>
         <field name="startedDate" type="date-time"/>

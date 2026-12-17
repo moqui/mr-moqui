@@ -372,7 +372,7 @@ pub fn check_install(
         .unwrap_or_default();
     let Some(artifact) = facade
         .find(ARTIFACT)?
-        .eq("artifactId", Value::string(input.artifact_id))
+        .eq("agentArtifactId", Value::string(input.artifact_id))
         .disable_authz()
         .one()?
     else {

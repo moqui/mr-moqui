@@ -43,10 +43,10 @@ pub fn local_owner() -> String {
     }
 }
 
-fn lock_run(facade: &EntityFacade, run_id: &str) -> Result<Option<EntityValue>, Error> {
+pub(super) fn lock_run(facade: &EntityFacade, run_id: &str) -> Result<Option<EntityValue>, Error> {
     facade
         .find(RUN)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .for_update(true)
         .disable_authz()
         .one()
@@ -140,15 +140,21 @@ pub fn renew(
 pub fn held(facade: &EntityFacade, run_id: &str, owner: &str, generation: i64, now: i64) -> Result<bool, Error> {
     let Some(row) = facade
         .find(RUN)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .disable_authz()
         .one()?
     else {
         return Ok(false);
     };
-    Ok(text_of(&row, "leaseOwner").as_deref() == Some(owner)
-        && int_of(&row, "leaseGeneration") == Some(generation)
-        && millis_of(&row, "leaseExpireDate").is_some_and(|exp| exp > now))
+    Ok(owns(&row, owner, generation, now))
+}
+
+pub(super) fn owns(row: &EntityValue, owner: &str, generation: i64, now: i64) -> bool {
+    text_of(row, "leaseOwner").as_deref() == Some(owner)
+        && int_of(row, "leaseGeneration") == Some(generation)
+        && millis_of(row, "leaseExpireDate").is_some_and(|exp| exp > now)
+        && text_of(row, "durableJobRunId").is_none()
+        && !is_terminal(&text_of(row, "statusId").unwrap_or_default())
 }
 
 /// Release a lease held by `owner` at `generation`. Keeps `leaseGeneration` monotonic (never resets it).

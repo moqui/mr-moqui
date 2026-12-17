@@ -30,7 +30,7 @@ fn facade() -> EntityFacade {
     conv.set("conversationId", Value::string("c1"));
     conv.create(&f).unwrap();
     let mut run = f.make_value(RUN).unwrap();
-    run.set("runId", Value::string("r1"));
+    run.set("agentRunId", Value::string("r1"));
     run.set("conversationId", Value::string("c1"));
     run.set("harnessThreadId", Value::string("ht1"));
     run.set("statusId", Value::string(WORKING));
@@ -69,6 +69,7 @@ fn lease_claim_renew_takeover_fences_stale_batch() {
         harness_session_id: "s1".into(),
         harness_thread_id: "ht1".into(),
         attempt_seq: 1,
+        lease: None,
     };
     let frames = [HarnessEvent::Protocol {
         message: "late-frame".into(),
@@ -110,7 +111,7 @@ fn recover_expired_takes_over_another_nodes_lapsed_run_and_fences_it() {
     let row = f
         .find(RUN)
         .unwrap()
-        .eq("runId", Value::string("r1"))
+        .eq("agentRunId", Value::string("r1"))
         .disable_authz()
         .one()
         .unwrap()
@@ -148,7 +149,7 @@ fn start_run_refuses_when_restore_closed_or_kill_switch_active() {
     conv.update(&f).unwrap();
 
     let mut r2 = f.make_value(RUN).unwrap();
-    r2.set("runId", Value::string("r2"));
+    r2.set("agentRunId", Value::string("r2"));
     r2.set("conversationId", Value::string("c1"));
     r2.set("statusId", Value::string(SUBMITTED));
     r2.create(&f).unwrap();
@@ -170,7 +171,7 @@ fn start_run_refuses_when_restore_closed_or_kill_switch_active() {
     let r2_row = f
         .find(RUN)
         .unwrap()
-        .eq("runId", Value::string("r2"))
+        .eq("agentRunId", Value::string("r2"))
         .disable_authz()
         .one()
         .unwrap()
@@ -186,7 +187,7 @@ fn start_run_refuses_when_restore_closed_or_kill_switch_active() {
     ops::on_secret_match(&f, "p1", "deadbeef", "egress", T0 + 2).unwrap();
 
     let mut r3 = f.make_value(RUN).unwrap();
-    r3.set("runId", Value::string("r3"));
+    r3.set("agentRunId", Value::string("r3"));
     r3.set("conversationId", Value::string("c1"));
     r3.set("statusId", Value::string(SUBMITTED));
     r3.create(&f).unwrap();
@@ -196,7 +197,7 @@ fn start_run_refuses_when_restore_closed_or_kill_switch_active() {
     let r3_row = f
         .find(RUN)
         .unwrap()
-        .eq("runId", Value::string("r3"))
+        .eq("agentRunId", Value::string("r3"))
         .disable_authz()
         .one()
         .unwrap()

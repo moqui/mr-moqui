@@ -19,23 +19,55 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="jobName" required="true"/>
             <parameter name="requestId" required="true"/>
             <parameter name="input" type="Map" required="true"/>
+            <parameter name="notBefore" type="Timestamp"/>
+            <parameter name="deadlineDate" type="Timestamp"/>
         </in-parameters>
         <out-parameters>
             <parameter name="jobRunId"/>
             <parameter name="acceptedDate" type="Timestamp"/>
             <parameter name="repeated" type="Boolean"/>
         </out-parameters>
-        <actions><script>Object.assign(context, ec.resource.script("component://framework/service/org/moqui/workflow/Workflow.js").start(jobName, requestId, input))</script></actions>
+        <actions><script>Object.assign(context, ec.resource.script("component://framework/service/org/moqui/workflow/Workflow.js").start(jobName, requestId, input, context.notBefore, context.deadlineDate))</script></actions>
+    </service>
+    <service verb="retry" noun="Workflow" allow-remote="false">
+        <description>Retry a resolved local failure under its original definition and deadline. Supply a reason code.</description>
+        <in-parameters>
+            <parameter name="jobRunId" required="true"/>
+            <parameter name="requestId" required="true"/>
+            <parameter name="reason" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="jobRunId"/>
+            <parameter name="acceptedDate" type="Timestamp"/>
+            <parameter name="repeated" type="Boolean"/>
+        </out-parameters>
+        <actions><script>Object.assign(context, ec.resource.script("component://framework/service/org/moqui/workflow/Workflow.js").retry(jobRunId, requestId, reason))</script></actions>
     </service>
     <service verb="get" noun="Workflow" allow-remote="false" authz-action="view">
         <in-parameters><parameter name="jobRunId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="statusId"/>
+            <parameter name="stepId"/>
+            <parameter name="attemptCount" type="Integer"/>
+            <parameter name="nextAttemptDate" type="Timestamp"/>
             <parameter name="startTime" type="Timestamp"/>
             <parameter name="endTime" type="Timestamp"/>
             <parameter name="result" type="Map"/>
         </out-parameters>
         <actions><script>Object.assign(context, ec.resource.script("component://framework/service/org/moqui/workflow/Workflow.js").read(jobRunId))</script></actions>
+    </service>
+    <service verb="find" noun="Workflow" allow-remote="false" authz-action="view">
+        <description>List the current user's runs of one workflow in jobRunId order.</description>
+        <in-parameters>
+            <parameter name="jobName" required="true"/>
+            <parameter name="afterId"/>
+            <parameter name="limit" type="Integer"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="runs" type="List"/>
+            <parameter name="nextCursor"/>
+        </out-parameters>
+        <actions><script>Object.assign(context, ec.resource.script("component://framework/service/org/moqui/workflow/Workflow.js").find(jobName, context.afterId, context.limit))</script></actions>
     </service>
     <service verb="cancel" noun="Workflow" allow-remote="false">
         <description>Cancel a queued action. A completed action retains its result.</description>

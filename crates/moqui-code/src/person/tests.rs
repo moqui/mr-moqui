@@ -217,7 +217,7 @@ fn p8s_secret_requests_are_user_only_one_use_and_hold_no_value() {
 
 fn add_message(facade: &EntityFacade, id: &str, seq: i64, role: &str, parts: &[(&str, &str, Option<&str>)]) {
     let mut msg = facade.make_value(MESSAGE).unwrap();
-    msg.set("messageId", Value::string(id));
+    msg.set("agentMessageId", Value::string(id));
     msg.set("conversationId", Value::string("C1"));
     msg.set("messageSeq", Value::I64(seq));
     msg.set("role", Value::string(role));
@@ -225,7 +225,7 @@ fn add_message(facade: &EntityFacade, id: &str, seq: i64, role: &str, parts: &[(
     msg.create(facade).unwrap();
     for (n, (kind, text, meta)) in parts.iter().enumerate() {
         let mut part = facade.make_value(PART).unwrap();
-        part.set("messageId", Value::string(id));
+        part.set("agentMessageId", Value::string(id));
         part.set("partSeq", Value::I64(i64::try_from(n).unwrap() + 1));
         part.set("partKindEnumId", Value::string(*kind));
         part.set("textValue", Value::string(*text));
@@ -466,7 +466,7 @@ fn p8s_usage_history_imports_retains_isolates_and_continues_once() {
     let mut row = facade
         .find(RUN)
         .unwrap()
-        .eq("runId", Value::string(&run))
+        .eq("agentRunId", Value::string(&run))
         .disable_authz()
         .one()
         .unwrap()
@@ -491,7 +491,7 @@ fn p8s_usage_history_imports_retains_isolates_and_continues_once() {
     let next_row = facade
         .find(RUN)
         .unwrap()
-        .eq("runId", Value::string(&next))
+        .eq("agentRunId", Value::string(&next))
         .disable_authz()
         .one()
         .unwrap()

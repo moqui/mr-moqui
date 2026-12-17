@@ -11,6 +11,15 @@ const deliver = jobRunId => call(prefix + "deliver#Workflow", {jobRunId})
 const rows = () => ec.entity.find(run).condition("jobName", jobName)
 const workflow = () => ec.resource.script("component://framework/service/org/moqui/workflow/Workflow.js")
 
+// Other workflow deliveries can finish while this fixture runs. Count only this admission's dispatch.
+function pendingDeliveries(jobRunId) {
+    const pending = ec.entity.find("moqui.service.job.ServiceOutbox").condition("serviceName", prefix + "start#Workflow").list()
+    return Array.from(pending).filter(entry => {
+        const result = JSON.parse(entry.queuedCall).results
+        return result?.jobRunId === jobRunId && result.repeated === false
+    }).length
+}
+
 // Roll back manual delivery fixtures so no asynchronous rule races cleanup.
 function isolated(action) {
     const suspended = ec.transaction.suspend()
@@ -49,7 +58,7 @@ feature("a lost reply recovers the same workflow and a second delivery preserves
             const first = start("spec-workflow-replay", "EX_100")
             const again = start("spec-workflow-replay", "EX_100")
             const pending = get(first.jobRunId)
-            const outbox = ec.entity.find("moqui.service.job.ServiceOutbox").condition("serviceName", prefix + "start#Workflow").count()
+            const outbox = pendingDeliveries(first.jobRunId)
             const done = deliver(again.jobRunId)
             const replay = deliver(first.jobRunId)
             const current = get(first.jobRunId)
@@ -63,7 +72,7 @@ feature("a lost reply recovers the same workflow and a second delivery preserves
         first.acceptedDate != null
         first.acceptedDate == again.acceptedDate
         added == 1
-        outbox > 0
+        outbox == 1
         pending.statusId == "SjdrQueued"
         done.statusId == "SjdrDone"
         replay.statusId == "SjdrDone"
@@ -104,18 +113,16 @@ feature("an ordinary service job and unexpected arguments cannot select an actio
 feature("rollback discards the request, job and dispatch together", {
     when() {
         const key = "spec-workflow-abort"
-        const dispatches = () => ec.entity.find("moqui.service.job.ServiceOutbox").condition("serviceName", prefix + "start#Workflow").count()
-        const before = dispatches()
         const admitted = isolated(() => {
             const {jobRunId} = start(key, "EX_100")
-            return {jobRunId, count: dispatches()}
+            return {jobRunId, count: pendingDeliveries(jobRunId)}
         })
-        return {before, admitted, after: dispatches(), runs: rows().condition("jobRunId", admitted.jobRunId).count(),
+        return {admitted, after: pendingDeliveries(admitted.jobRunId), runs: rows().condition("jobRunId", admitted.jobRunId).count(),
             receipts: ec.entity.find(receipt).condition({receiptKind: "workflow", callerKey: key}).count()}
     },
-    then({before, admitted, after, runs, receipts}) {
-        admitted.count == before + 1
-        after == before
+    then({admitted, after, runs, receipts}) {
+        admitted.count == 1
+        after == 0
         runs == 0
         receipts == 0
     }
@@ -138,8 +145,7 @@ feature("another user's run cannot be read, executed or cancelled", {
 feature("the commit rule delivers without a manual call and removes its outbox entry", {
     when() {
         const row = rows().one()
-        return {run: get(row.jobRunId), pending: ec.entity.find("moqui.service.job.ServiceOutbox")
-            .condition("serviceName", prefix + "start#Workflow").count()}
+        return {run: get(row.jobRunId), pending: pendingDeliveries(row.jobRunId)}
     },
     then(out) {
         out.run.statusId == "SjdrDone"
@@ -161,5 +167,118 @@ feature("a handler rejection is terminal and returns only its reason", {
         replay.statusId == "SjdrFailed"
         current.statusId == "SjdrFailed"
         current.result == {reasonCode: "missingRecord"}
+    }
+})
+
+feature("a delayed action cannot run early or reuse the request with a different window", {
+    expect() {
+        isolated(() => {
+            const input = {recordId: "EX_100"}
+            const notBefore = "4102444800000"
+            const {jobRunId} = call(prefix + "start#Workflow", {jobName, requestId: "future", input, notBefore})
+            const api = workflow()
+            assert.throws(() => api.deliver(jobRunId), /not due/)
+            assert.throws(() => api.start(jobName, "future", input, "4102444800001"), /another operation/)
+            assert.equal(get(jobRunId).statusId, "SjdrQueued")
+            return true
+        })
+    }
+})
+
+feature("an expired workflow ends before the handler runs", {
+    when() {
+        return isolated(() => {
+            const {jobRunId} = call(prefix + "start#Workflow", {jobName, requestId: "expired",
+                input: {recordId: "EX_100"}, deadlineDate: "1000"})
+            deliver(jobRunId)
+            return get(jobRunId)
+        })
+    },
+    then(current) {
+        current.statusId == "SjdrFailed"
+        current.result.reasonCode == "DEADLINE_EXCEEDED"
+        current.startTime == null
+        current.attemptCount == 0
+    }
+})
+
+feature("workflow pages are bounded and resume after the previous ID", {
+    when() {
+        return isolated(() => {
+            start("page1", "EX_100")
+            start("page2", "EX_101")
+            const first = call(prefix + "find#Workflow", {jobName, limit: 1})
+            const next = call(prefix + "find#Workflow", {jobName, limit: 1, afterId: first.nextCursor})
+            return {first, next}
+        })
+    },
+    then({first, next}) {
+        first.runs.length == 1
+        next.runs.length == 1
+        first.nextCursor == first.runs[0].jobRunId
+        first.runs[0].jobRunId != next.runs[0].jobRunId
+    }
+})
+
+feature("a paused registration still replays a prior receipt", {
+    when() {
+        return isolated(() => {
+            const first = start("paused-admission", "EX_100")
+            const definition = ec.entity.find(job).condition("jobName", jobName).one()
+            definition.set("paused", "Y").update()
+            const again = start("paused-admission", "EX_100")
+            assert.throws(() => workflow().start(jobName, "new-while-paused", {recordId: "EX_100"}), /paused/)
+            return {first, again}
+        })
+    },
+    then({first, again}) {
+        again.jobRunId == first.jobRunId
+        again.repeated == true
+    }
+})
+
+feature("a queued action with no pinned version needs reconciliation", {
+    when() {
+        return isolated(() => {
+            const {jobRunId} = start("legacy-definition", "EX_100")
+            const row = ec.entity.find(run).condition("jobRunId", jobRunId).one()
+            const parameters = JSON.parse(row.parameters)
+            delete parameters.version
+            row.set("parameters", JSON.stringify(parameters)).update()
+            deliver(jobRunId)
+            deliver(jobRunId)
+            return get(jobRunId)
+        })
+    },
+    then(current) {
+        current.statusId == "SjdrFailed"
+        current.result.reasonCode == "definitionChanged"
+        current.startTime == null
+    }
+})
+
+feature("a retry creates one distinct action and preserves the prior failure", {
+    when() {
+        return isolated(() => {
+            const {jobRunId} = start("failed-before-retry", "NO_SUCH_EXAMPLE")
+            const args = {jobRunId, requestId: "one-retry", reason: "recordUpdated"}
+            assert.throws(() => workflow().retry(jobRunId, args.requestId, args.reason), /resolved failure/)
+            deliver(jobRunId)
+            const first = call(prefix + "retry#Workflow", args)
+            const again = call(prefix + "retry#Workflow", args)
+            assert.throws(() => workflow().retry(jobRunId, args.requestId, "different"), /another operation/)
+            assert.throws(() => workflow().retry(jobRunId, "second-retry", args.reason), /already has a retry/)
+            return {jobRunId, first, again, original: get(jobRunId), next: get(first.jobRunId)}
+        })
+    },
+    then({jobRunId, first, again, original, next}) {
+        first.jobRunId != jobRunId
+        first.repeated == false
+        again.jobRunId == first.jobRunId
+        again.repeated == true
+        original.statusId == "SjdrFailed"
+        original.result.reasonCode == "missingRecord"
+        original.result.retryJobRunId == first.jobRunId
+        next.statusId == "SjdrQueued"
     }
 })

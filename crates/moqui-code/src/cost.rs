@@ -232,11 +232,11 @@ pub fn record_call(facade: &EntityFacade, call: &BrokerCall) -> Result<(String, 
     row.set_sequenced_id_primary(facade)?;
     let call_id = text_of(&row, "callId").unwrap_or_default();
     let text = |value: Option<&str>| value.map_or(Value::Null, Value::string);
-    row.set("runId", Value::string(&call.run_id));
+    row.set("agentRunId", Value::string(&call.run_id));
     row.set("stepSeq", call.step_seq.map_or(Value::Null, Value::I64));
     row.set("userId", text(call.user_id.as_deref()));
     row.set("modelId", Value::string(&call.model_id));
-    row.set("endpointId", Value::string(&call.endpoint_id));
+    row.set("llmEndpointId", Value::string(&call.endpoint_id));
     row.set("providerModel", Value::string(&call.provider_model));
     row.set("protocol", Value::string(&call.protocol));
     row.set("source", Value::string(BROKER_SOURCE));
@@ -277,7 +277,7 @@ pub struct RunCost {
 pub fn run_cost(facade: &EntityFacade, run_id: &str) -> Result<RunCost, Error> {
     let rows = facade
         .find(LLM_CALL)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .disable_authz()
         .list()?;
     let mut sum = RunCost::default();

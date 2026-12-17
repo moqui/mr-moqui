@@ -285,7 +285,7 @@ fn device_host_signed_cleanup_and_revoke_quarantine() {
 
 fn artifact(f: &EntityFacade, id: &str, receipt: Option<serde_json::Value>) {
     let mut a = f.make_value(ARTIFACT).unwrap();
-    a.set("artifactId", Value::string(id));
+    a.set("agentArtifactId", Value::string(id));
     a.set("artifactKind", Value::string("file"));
     if let Some(r) = receipt {
         a.set("buildReceiptJson", Value::string(r.to_string()));

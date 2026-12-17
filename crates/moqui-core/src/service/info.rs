@@ -509,6 +509,11 @@ fn service_xml(def: &define::ServiceDef) -> String {
         node.set_attribute("noun", def.noun.as_str());
     }
     node.set_attribute("type", def.service_type.as_str());
+    if let Some(workflow) = &def.workflow {
+        node.set_attribute("workflow", "local");
+        node.set_attribute("workflow-job", workflow.job.as_str());
+        node.set_attribute("workflow-version", workflow.version.as_str());
+    }
     if !def.location.is_empty() {
         node.set_attribute("location", def.location.as_str());
     }

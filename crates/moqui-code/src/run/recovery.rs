@@ -148,6 +148,11 @@ pub fn recover(facade: &EntityFacade, node_id: &str, continue_after: bool) -> Re
         .list()?;
     for run in runs.iter() {
         let conversation_id = text_of(run, "conversationId").unwrap_or_default();
+        if let Some(binding) = text_of(run, "durableJobRunId") {
+            tracing::error!(run = ?text_of(run, "agentRunId"), job = %binding,
+                "legacy durable binding requires reconciliation before resuming the harness");
+            continue;
+        }
         if live(&conversation_id) || other_member(facade, run, node_id)? || start_waits(facade, run)? {
             continue;
         }
@@ -177,7 +182,7 @@ pub fn recover_expired(facade: &EntityFacade, node_id: &str, continue_after: boo
     let mut report = Report::default();
     let owner = if node_id.is_empty() { "local" } else { node_id };
     for run in super::lease::expired_runs(facade, now)? {
-        let run_id = text_of(&run, "runId").unwrap_or_default();
+        let run_id = text_of(&run, "agentRunId").unwrap_or_default();
         let conversation_id = text_of(&run, "conversationId").unwrap_or_default();
         if live(&conversation_id) || start_waits(facade, &run)? {
             continue;
@@ -187,7 +192,7 @@ pub fn recover_expired(facade: &EntityFacade, node_id: &str, continue_after: boo
         };
         let fresh = facade
             .find(RUN)?
-            .eq("runId", Value::string(&run_id))
+            .eq("agentRunId", Value::string(&run_id))
             .disable_authz()
             .one()?;
         if let Some(fresh) = fresh {
@@ -238,7 +243,7 @@ fn start_waits(facade: &EntityFacade, run: &EntityValue) -> Result<bool, Error> 
     if text_of(run, "statusId").as_deref() != Some(SUBMITTED) {
         return Ok(false);
     }
-    let run_id = text_of(run, "runId").unwrap_or_default();
+    let run_id = text_of(run, "agentRunId").unwrap_or_default();
     let open = facade
         .find("moqui.agent.code.AgentCodeEffect")?
         .eq(
@@ -297,7 +302,7 @@ fn recover_run(
     now: i64,
     report: &mut Report,
 ) -> Result<(), Error> {
-    let run_id = text_of(run, "runId").unwrap_or_default();
+    let run_id = text_of(run, "agentRunId").unwrap_or_default();
     let conversation_id = text_of(run, "conversationId").unwrap_or_default();
     let attempts = facade
         .find(ATTEMPT)?
@@ -312,10 +317,27 @@ fn recover_run(
         .and_then(|a| text_of(a, "harnessTurnRef"))
         .is_some();
     let next = action(turn_ref, count, continue_after);
-    in_tx(facade, RUN, || {
+    let settled = in_tx(facade, RUN, || {
+        let Some(mut row) = facade
+            .find(RUN)?
+            .eq("agentRunId", Value::string(&run_id))
+            .for_update(true)
+            .disable_authz()
+            .one()?
+        else {
+            return Ok(false);
+        };
+        if text_of(&row, "durableJobRunId").is_some()
+            || text_of(&row, "statusId") != text_of(run, "statusId")
+            || crate::support::int_of(&row, "leaseGeneration") != crate::support::int_of(run, "leaseGeneration")
+            || text_of(&row, "leaseOwner") != text_of(run, "leaseOwner")
+            || text_of(&row, "cancelRequested").as_deref() == Some("Y")
+        {
+            return Ok(false);
+        }
         let open = facade
             .find(APPROVAL)?
-            .eq("runId", Value::string(&run_id))
+            .eq("agentRunId", Value::string(&run_id))
             .eq("statusId", Value::string("AgaPending"))
             .disable_authz()
             .list()?;
@@ -334,7 +356,6 @@ fn recover_run(
                 attempt.update(facade)?;
             }
         }
-        let mut row = run.clone();
         row.set("statusId", Value::string(next));
         row.set("leaseOwner", Value::Null);
         row.set("leaseExpireDate", Value::Null);
@@ -368,8 +389,11 @@ fn recover_run(
                 },
             )?;
         }
-        Ok(())
+        Ok(true)
     })?;
+    if !settled {
+        return Ok(());
+    }
     if next == SUBMITTED {
         report.restarted += 1;
     } else {

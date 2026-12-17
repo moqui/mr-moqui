@@ -182,7 +182,7 @@ fn race_harness_run_lease(facade: &EntityFacade) {
     conv.set("conversationId", Value::string("pg-c1"));
     conv.create(facade).unwrap();
     let mut run = facade.make_value("moqui.agent.AgentRun").unwrap();
-    run.set("runId", Value::string("pg-r1"));
+    run.set("agentRunId", Value::string("pg-r1"));
     run.set("conversationId", Value::string("pg-c1"));
     run.set("harnessThreadId", Value::string("pg-ht1"));
     run.set("statusId", Value::string(moqui_code::run::WORKING));
@@ -222,6 +222,11 @@ fn race_harness_run_lease(facade: &EntityFacade) {
         vec![2],
         "exactly one worker may take over an expired lease at gen 2"
     );
+    for i in 0..CALLERS {
+        let owner = format!("worker-{i}");
+        assert!(!lease::renew(facade, "pg-r1", &owner, 1, lease::DEFAULT_LEASE_MS, after).unwrap());
+        assert!(!lease::release(facade, "pg-r1", &owner, 1).unwrap());
+    }
 }
 
 fn race_audit_stream(facade: &EntityFacade) {

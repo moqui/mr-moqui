@@ -76,7 +76,7 @@ fn setup(facade: &EntityFacade, host: &str, turn_ref: bool, attempts: i64) {
         facade,
         RUN,
         &[
-            ("runId", "R1"),
+            ("agentRunId", "R1"),
             ("conversationId", "C1"),
             ("harnessThreadId", "T1"),
             ("statusId", WORKING),
@@ -99,8 +99,8 @@ fn setup(facade: &EntityFacade, host: &str, turn_ref: bool, attempts: i64) {
         facade,
         APPROVAL,
         &[
-            ("approvalId", "A1"),
-            ("runId", "R1"),
+            ("agentApprovalId", "A1"),
+            ("agentRunId", "R1"),
             ("statusId", "AgaPending"),
             ("harnessRequestRef", "q1"),
         ],
@@ -139,11 +139,11 @@ fn a_dead_session_is_stopped_and_its_run_starts_again() {
     assert_eq!(text_of(&thread, "statusId").as_deref(), Some("AghtIdle"));
     assert_eq!(text_of(&thread, "nativeRef").as_deref(), Some("native-1"));
     assert_eq!(
-        text_of(&one(&facade, RUN, "runId", "R1"), "statusId").as_deref(),
+        text_of(&one(&facade, RUN, "agentRunId", "R1"), "statusId").as_deref(),
         Some(SUBMITTED)
     );
     assert_eq!(
-        text_of(&one(&facade, APPROVAL, "approvalId", "A1"), "notResumable").as_deref(),
+        text_of(&one(&facade, APPROVAL, "agentApprovalId", "A1"), "notResumable").as_deref(),
         Some("Y")
     );
     let effects = facade
@@ -163,7 +163,7 @@ fn without_continuation_the_run_is_interrupted() {
     setup(&facade, "node-a", true, 1);
     let report = recover(&facade, "node-a", false).unwrap();
     assert_eq!(report.interrupted, 1);
-    let run = one(&facade, RUN, "runId", "R1");
+    let run = one(&facade, RUN, "agentRunId", "R1");
     assert_eq!(text_of(&run, "statusId").as_deref(), Some(INTERRUPTED));
     assert_eq!(text_of(&run, "statusReason").as_deref(), Some("restart"));
 }
@@ -173,7 +173,7 @@ fn a_run_out_of_tries_ends_with_restart_loop() {
     let facade = facade();
     setup(&facade, "node-a", true, 3);
     recover(&facade, "node-a", true).unwrap();
-    let run = one(&facade, RUN, "runId", "R1");
+    let run = one(&facade, RUN, "agentRunId", "R1");
     assert_eq!(text_of(&run, "statusId").as_deref(), Some(INTERRUPTED));
     assert_eq!(text_of(&run, "errorCode").as_deref(), Some("restart_loop"));
 }
@@ -201,14 +201,14 @@ fn queued_after_subagent() {
         &[("conversationId", "C2"), ("statusId", "AgcActive")],
     );
     let run = |id: &str, status: &str, parent: Option<&str>| {
-        let mut fields = vec![("runId", id), ("conversationId", "C2"), ("statusId", status)];
+        let mut fields = vec![("agentRunId", id), ("conversationId", "C2"), ("statusId", status)];
         if let Some(parent) = parent {
             fields.push(("parentRunId", parent));
         }
         create(&facade, RUN, &fields);
     };
     let set = |id: &str, status: &str| {
-        let mut row = one(&facade, RUN, "runId", id);
+        let mut row = one(&facade, RUN, "agentRunId", id);
         row.set("statusId", Value::string(status));
         row.update(&facade).unwrap();
     };
@@ -243,8 +243,39 @@ fn queued_after_subagent() {
     set("P2", "AgrCompleted");
     assert_eq!(stalled_queues(&facade).unwrap(), vec!["C2".to_string()]);
     // a held queue waits on purpose
-    let mut row = one(&facade, RUN, "runId", "Q2");
+    let mut row = one(&facade, RUN, "agentRunId", "Q2");
     row.set("queueHeld", Value::string("Y"));
     row.update(&facade).unwrap();
     assert_eq!(stalled_queues(&facade).unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn a_legacy_binding_never_starts_a_second_executor() {
+    let facade = facade();
+    setup(&facade, "", false, 1);
+    let mut row = one(&facade, RUN, "agentRunId", "R1");
+    row.set("durableJobRunId", Value::string("legacy"));
+    row.update(&facade).unwrap();
+    assert_eq!(recover(&facade, "node-a", true).unwrap().restarted, 0);
+    assert_eq!(
+        text_of(&one(&facade, RUN, "agentRunId", "R1"), "statusId").as_deref(),
+        Some(WORKING)
+    );
+}
+
+#[test]
+fn recovery_cannot_settle_after_another_worker_claims() {
+    let facade = facade();
+    setup(&facade, "", false, 1);
+    let stale = one(&facade, RUN, "agentRunId", "R1");
+    assert!(crate::run::lease::claim(&facade, "R1", "node-b", 60000, 100)
+        .unwrap()
+        .is_some());
+    let mut report = Report::default();
+    recover_run(&facade, &stale, true, 101, &mut report).unwrap();
+    assert_eq!(report, Report::default());
+    assert_eq!(
+        text_of(&one(&facade, RUN, "agentRunId", "R1"), "leaseOwner").as_deref(),
+        Some("node-b")
+    );
 }

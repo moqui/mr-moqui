@@ -172,7 +172,7 @@ pub fn runtime_mode(enum_id: Option<&str>, interaction: Option<&str>) -> Runtime
     }
     match enum_id {
         Some("AgrmFull") => RuntimeMode::FullAccess,
-        Some("AgrmAutoEdits" | "AgrmAuto") => RuntimeMode::AutoAcceptEdits,
+        Some("AgrmAutoEdits") => RuntimeMode::AutoAcceptEdits,
         Some("AgrmReadOnly") => RuntimeMode::Plan,
         _ => RuntimeMode::Supervised,
     }
@@ -207,24 +207,24 @@ fn one(facade: &EntityFacade, entity: &str, field: &str, id: &str) -> Result<Opt
 }
 
 fn run_row(facade: &EntityFacade, run_id: &str) -> Result<EntityValue, Error> {
-    one(facade, RUN, "runId", run_id)?.ok_or_else(|| Error::new(format!("there is no agent run {run_id}")))
+    one(facade, RUN, "agentRunId", run_id)?.ok_or_else(|| Error::new(format!("there is no agent run {run_id}")))
 }
 
 /// The text of the run's user message: its text parts in order.
 fn run_text(facade: &EntityFacade, run_id: &str) -> Result<String, Error> {
     let messages = facade
         .find(MESSAGE)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .eq("role", Value::string("user"))
         .order_by("messageSeq", false)
         .disable_authz()
         .list()?;
     let mut text = Vec::new();
     for message in messages.iter() {
-        let id = text_of(message, "messageId").unwrap_or_default();
+        let id = text_of(message, "agentMessageId").unwrap_or_default();
         let parts = facade
             .find(PART)?
-            .eq("messageId", Value::string(&id))
+            .eq("agentMessageId", Value::string(&id))
             .eq("partKindEnumId", Value::string("AgpkText"))
             .order_by("partSeq", false)
             .disable_authz()
@@ -303,7 +303,7 @@ fn take_next(facade: &EntityFacade, conversation_id: &str) -> Result<Option<Stri
         run.set("statusId", Value::string(SUBMITTED));
         run.set("submittedDate", stamp(now_millis()));
         run.update(facade)?;
-        Ok(text_of(&run, "runId"))
+        Ok(text_of(&run, "agentRunId"))
     })
 }
 
@@ -458,13 +458,21 @@ impl Supervisor {
             return Ok(Started::Failed(text));
         }
         let attempt_seq = attempts + 1;
-        let now = now_millis();
+        let now = moqui_core::cluster::db_now(facade);
         let owner = super::lease::local_owner();
         let Some(lease_gen) = super::lease::claim(facade, run_id, &owner, super::lease::DEFAULT_LEASE_MS, now)? else {
             drop(state);
             return Ok(Started::Skipped);
         };
         in_tx(facade, RUN, || {
+            let mut run =
+                super::lease::lock_run(facade, run_id)?.ok_or_else(|| Error::new("the claimed run is missing"))?;
+            if !super::lease::owns(&run, &owner, lease_gen, moqui_core::cluster::db_now(facade))
+                || text_of(&run, "statusId").as_deref() != Some(SUBMITTED)
+                || text_of(&run, "cancelRequested").as_deref() == Some("Y")
+            {
+                return Err(Error::new("the claimed run is no longer eligible"));
+            }
             let mut attempt = facade.make_value(ATTEMPT)?;
             attempt.set("runId", Value::string(run_id));
             attempt.set("attemptSeq", Value::I64(attempt_seq));
@@ -480,7 +488,6 @@ impl Supervisor {
             attempt.set("harnessThreadId", Value::string(&live.harness_thread_id));
             attempt.set("startedDate", stamp(now));
             attempt.create(facade)?;
-            let mut run = run_row(facade, run_id)?;
             run.set("harnessThreadId", Value::string(&live.harness_thread_id));
             run.set("attempt", Value::I64(attempt_seq));
             run.update(facade)
@@ -494,6 +501,7 @@ impl Supervisor {
             harness_session_id: live.harness_session_id.clone(),
             harness_thread_id: live.harness_thread_id.clone(),
             attempt_seq,
+            lease: Some((owner.clone(), lease_gen)),
         };
         state.target = Some(target.clone());
         state.lease_gen = Some(lease_gen);
@@ -665,14 +673,14 @@ impl Supervisor {
         in_tx(facade, RUN, || {
             let mut run = facade
                 .find(RUN)?
-                .eq("runId", Value::string(run_id))
+                .eq("agentRunId", Value::string(run_id))
                 .for_update(true)
                 .disable_authz()
                 .one()?
                 .ok_or_else(|| Error::new("the run is missing"))?;
             let open = facade
                 .find(super::APPROVAL)?
-                .eq("runId", Value::string(run_id))
+                .eq("agentRunId", Value::string(run_id))
                 .eq("statusId", Value::string("AgaPending"))
                 .disable_authz()
                 .count()?;
@@ -1127,7 +1135,7 @@ impl Supervisor {
             &owner,
             lease_gen,
             super::lease::DEFAULT_LEASE_MS,
-            now_millis(),
+            moqui_core::cluster::db_now(facade),
         ) {
             Ok(true) => {
                 lock(&live.state).lease_renewed = Some(Instant::now());
@@ -1273,7 +1281,7 @@ fn work_dir(facade: &EntityFacade, conversation: &EntityValue) -> Result<Option<
 
 /// End a run whose turn never reached a live session.
 fn end_without_turn(facade: &EntityFacade, run: &EntityValue, detail: &str) -> Result<(), Error> {
-    let run_id = text_of(run, "runId").unwrap_or_default();
+    let run_id = text_of(run, "agentRunId").unwrap_or_default();
     let target = RunTarget {
         run_id: run_id.clone(),
         conversation_id: text_of(run, "conversationId").unwrap_or_default(),

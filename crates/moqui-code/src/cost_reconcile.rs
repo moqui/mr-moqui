@@ -118,7 +118,7 @@ pub fn token_sums(
 ) -> Result<BTreeMap<String, Decimal>, Error> {
     let rows = facade
         .find(LLM_CALL)?
-        .eq("endpointId", Value::string(scope))
+        .eq("llmEndpointId", Value::string(scope))
         .condition(Condition::greater_equal("startDate", stamp(from_ms)))
         .condition(Condition::less("startDate", stamp(thru_ms)))
         .disable_authz()

@@ -83,7 +83,7 @@ pub(crate) fn late_steer(facade: &EntityFacade, effect: &Effect, run_id: &str, i
             .find(entity)
             .and_then(|find| find.eq(name, Value::string(id)).disable_authz().one())
     };
-    let Some(run) = one(RUN, "runId", run_id)? else {
+    let Some(run) = one(RUN, "agentRunId", run_id)? else {
         return Ok(false);
     };
     if !is_terminal(&text_of(&run, "statusId").unwrap_or_default()) {
@@ -113,13 +113,13 @@ pub(crate) fn late_steer(facade: &EntityFacade, effect: &Effect, run_id: &str, i
     if let Some(message_id) = effect.payload.get("messageId").and_then(serde_json::Value::as_str) {
         let parts = facade
             .find(PART)?
-            .eq("messageId", Value::string(message_id))
+            .eq("agentMessageId", Value::string(message_id))
             .disable_authz()
             .list()?;
         for part in parts.iter() {
             part.delete(facade)?;
         }
-        if let Some(message) = one(MESSAGE, "messageId", message_id)? {
+        if let Some(message) = one(MESSAGE, "agentMessageId", message_id)? {
             message.delete(facade)?;
         }
     }

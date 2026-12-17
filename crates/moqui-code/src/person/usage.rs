@@ -226,7 +226,7 @@ pub fn continuation(
 ) -> Result<Result<String, Refusal>, Error> {
     let Some(run) = facade
         .find(RUN)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .disable_authz()
         .one()?
     else {
@@ -256,7 +256,7 @@ pub fn continuation(
     in_tx(facade, RUN, || {
         if let Some(mut row) = facade
             .find(RUN)?
-            .eq("runId", Value::string(&next))
+            .eq("agentRunId", Value::string(&next))
             .for_update(true)
             .disable_authz()
             .one()?

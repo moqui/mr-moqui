@@ -195,9 +195,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="inputHash" type="text-short"/>
         <field name="originId" type="text-short"><description>The immutable origin cell, part of every step key</description></field>
         <field name="generation" type="number-integer"/>
-        <field name="attemptCount" type="number-integer"/>
         <field name="claimCount" type="number-integer"/>
-        <field name="nextDueMs" type="number-integer"/>
         <field name="leaseExpireMs" type="number-integer"/>
         <field name="memberId" type="text-short"/>
         <field name="deadlineMs" type="number-integer"/>

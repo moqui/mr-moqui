@@ -128,7 +128,7 @@ impl Target<'_> {
     const fn entity(self) -> (&'static str, &'static str) {
         match self {
             Self::Conversation(_) => (CONVERSATION, "conversationId"),
-            Self::Run(_) => (RUN, "runId"),
+            Self::Run(_) => (RUN, "agentRunId"),
             Self::WorkRoot(_) => (WORK_ROOT, "workRootId"),
         }
     }

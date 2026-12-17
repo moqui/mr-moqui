@@ -496,7 +496,7 @@ fn message_hash(row: &EntityValue) -> String {
     let envelope = serde_json::json!({
         "channel": text_of(row, "conversationId"),
         "seq": int_of(row, "messageSeq"),
-        "from": text_of(row, "runId"),
+        "from": text_of(row, "agentRunId"),
         "fromGen": int_of(row, "senderWorkloadGen"),
         "to": text_of(row, "toRunId"),
         "intent": text_of(row, "intent"),
@@ -518,7 +518,7 @@ fn message_hash(row: &EntityValue) -> String {
 ///
 /// A database error, or a message that fails the check.
 pub(crate) fn verified_message(facade: &EntityFacade, row: &EntityValue) -> Result<(), Error> {
-    let id = text_of(row, "messageId").unwrap_or_default();
+    let id = text_of(row, "agentMessageId").unwrap_or_default();
     let hash = message_hash(row);
     let ok = text_of(row, "envelopeHash").as_deref() == Some(hash.as_str())
         && crate::record_sign::check(
@@ -545,7 +545,7 @@ pub(crate) fn write_message(facade: &EntityFacade, m: &NewMessage<'_>) -> Result
     row.set_sequenced_id_primary(facade)?;
     row.set("conversationId", Value::string(&channel_id));
     row.set("messageSeq", Value::I64(seq));
-    row.set("runId", Value::string(m.from_run));
+    row.set("agentRunId", Value::string(m.from_run));
     row.set("role", Value::string("agent"));
     if let Some(to) = m.to_run {
         row.set("toRunId", Value::string(to));
@@ -560,7 +560,7 @@ pub(crate) fn write_message(facade: &EntityFacade, m: &NewMessage<'_>) -> Result
     row.set("bodyText", Value::string(m.body));
     row.set("fileRefsJson", Value::string(m.refs.to_string()));
     row.set("createdDate", stamp(m.now));
-    let id = text_of(&row, "messageId").unwrap_or_default();
+    let id = text_of(&row, "agentMessageId").unwrap_or_default();
     let hash = message_hash(&row);
     if let Some((key_id, signature)) = crate::record_sign::sign(
         facade,

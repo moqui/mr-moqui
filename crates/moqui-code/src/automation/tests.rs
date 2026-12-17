@@ -517,7 +517,7 @@ fn p5s_a_coalescing_window_joins_deliveries_to_one_queued_occurrence() {
 
 fn device(facade: &EntityFacade, id: &str, user: &str, prefs: serde_json::Value) {
     let mut row = facade.make_value("moqui.security.user.WebPushSubscription").unwrap();
-    row.set("subscriptionId", Value::string(id));
+    row.set("webPushSubscriptionId", Value::string(id));
     row.set("userId", Value::string(user));
     row.set("agentPrefs", Value::string(prefs.to_string()));
     row.create(facade).unwrap();

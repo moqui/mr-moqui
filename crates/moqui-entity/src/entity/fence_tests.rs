@@ -264,3 +264,24 @@ fn a_firm_fence_is_not_lifted() {
     assert!(check_effect(Effect::Notify, "a topic").is_err());
     assert_eq!(fence.violations().len(), 4, "kept on the fence itself");
 }
+
+#[test]
+fn local_actions_allow_entity_writes_but_cannot_lift_remote_or_async_restrictions() {
+    let _local = enter_local("test");
+    assert!(check_write("moqui.test.TestEntity", "create").is_ok());
+    for effect in [
+        Effect::AsyncCall,
+        Effect::Mail,
+        Effect::Process,
+        Effect::RemoteCall,
+        Effect::Sql,
+    ] {
+        assert!(check_effect(effect, "test").is_err());
+    }
+    let _read = enter("read");
+    assert!(check_write("moqui.test.TestEntity", "create").is_err());
+    let _remote = enter_remote("remote", "https://example.invalid");
+    assert!(check_remote("https://example.invalid", "request").is_err());
+    let _lift = lift();
+    assert!(check_effect(Effect::Mail, "test").is_err());
+}

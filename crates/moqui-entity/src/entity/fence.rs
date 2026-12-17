@@ -189,6 +189,8 @@ enum Kind {
     Lifted,
     /// A sim preview: writes go to the overlay, no side effect; never lifted.
     Sim,
+    /// Local workflow execution allows entity writes, but no external effects.
+    Local,
     /// A permit for a remote call to one origin, over the fence below it: it decides nothing else.
     Remote,
 }
@@ -307,6 +309,19 @@ pub fn enter_sim(label: impl Into<String>) -> FenceGuard {
     }
 }
 
+/// Restrict an action to local writes. Read and simulation restrictions still apply.
+pub fn enter_local(label: impl Into<String>) -> FenceGuard {
+    FenceGuard {
+        depth: push(Kind::Local, Some(label.into())),
+        _thread: PhantomData,
+    }
+}
+
+/// An inner read or lift cannot authorize an external effect inside a local action.
+pub fn local_active() -> bool {
+    FENCE.with(|stack| stack.borrow().iter().any(|frame| frame.kind == Kind::Local))
+}
+
 /// Lift the read fence until the guard drops: an approved write inside a fenced render. A sim preview stays fenced.
 pub fn lift() -> LiftGuard {
     LiftGuard {
@@ -332,14 +347,22 @@ fn in_force() -> Option<(usize, Kind)> {
         if let Some(firm) = stack.iter().position(|frame| frame.kind == Kind::Firm) {
             return Some((firm, Kind::Firm));
         }
-        let last = stack.iter().rposition(|frame| frame.kind != Kind::Remote)?;
-        if stack[last].kind == Kind::Read {
-            return Some((last, Kind::Read));
+        let last = stack
+            .iter()
+            .rposition(|frame| !matches!(frame.kind, Kind::Remote | Kind::Local));
+        if let Some(at) = last.filter(|at| stack[*at].kind == Kind::Read) {
+            return Some((at, Kind::Read));
         }
         stack
             .iter()
             .rposition(|frame| frame.kind == Kind::Sim)
             .map(|at| (at, Kind::Sim))
+            .or_else(|| {
+                stack
+                    .iter()
+                    .rposition(|frame| frame.kind == Kind::Local)
+                    .map(|at| (at, Kind::Local))
+            })
     })
 }
 
@@ -406,6 +429,7 @@ pub fn is_fence_error(error: &Error) -> bool {
 pub fn check_write(full_name: &str, operation: &str) -> Result<(), Error> {
     let allowed = match in_force() {
         None => true,
+        Some((_, Kind::Local)) => true,
         Some((_, Kind::Read)) => allows_entity(full_name),
         Some((_, Kind::Firm)) => {
             allows_entity(full_name) && !full_name.starts_with("moqui.agent.") && !full_name.starts_with("moqui.llm.")
@@ -436,7 +460,7 @@ pub fn check_effect(effect: Effect, target: &str) -> Result<(), Error> {
     match in_force() {
         None => return Ok(()),
         // sim mode skips an async call and the tx-commit rules itself
-        Some((_, Kind::Sim)) if effect == Effect::AsyncCall => return Ok(()),
+        Some((_, Kind::Sim)) if effect == Effect::AsyncCall && !local_active() => return Ok(()),
         Some(_) => {}
     }
     refuse(Violation::Effect {
@@ -460,7 +484,7 @@ pub fn check_remote(origin: &str, target: &str) -> Result<(), Error> {
     let permitted = kind == Kind::Read
         && FENCE.with(|stack| {
             let stack = stack.borrow();
-            !stack.iter().any(|frame| frame.kind == Kind::Sim)
+            !stack.iter().any(|frame| matches!(frame.kind, Kind::Sim | Kind::Local))
                 && stack
                     .iter()
                     .skip(at + 1)
@@ -551,6 +575,7 @@ fn refuse(violation: Violation) -> Result<(), Error> {
     });
     let label = label.unwrap_or_default();
     let message = match kind {
+        Kind::Local => format!("{FENCE_ERROR} {described} is not allowed in local workflow {label}"),
         Kind::Sim => format!("{FENCE_ERROR} {described} is not run in {label}, which writes only to the sim"),
         _ => format!("{FENCE_ERROR} {described} is not allowed in {label}, which may only read"),
     };

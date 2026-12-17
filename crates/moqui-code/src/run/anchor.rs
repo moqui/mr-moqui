@@ -109,13 +109,13 @@ fn sha256_hex(text: &str) -> String {
 
 /// The head of each run's chain at `cutoff_ms`: its last event dated at or before the cutoff.
 fn heads(facade: &EntityFacade, cutoff_ms: i64) -> Result<Vec<Leaf>, Error> {
-    let runs = facade.find(RUN)?.order_by("runId", false).disable_authz().list()?;
+    let runs = facade.find(RUN)?.order_by("agentRunId", false).disable_authz().list()?;
     let mut out = Vec::new();
     for run in runs.iter() {
-        let run_id = text_of(run, "runId").unwrap_or_default();
+        let run_id = text_of(run, "agentRunId").unwrap_or_default();
         let head = facade
             .find(RUN_EVENT)?
-            .eq("runId", Value::string(&run_id))
+            .eq("agentRunId", Value::string(&run_id))
             .condition(Condition::less_equal("eventDate", stamp(cutoff_ms)))
             .order_by("eventSeq", true)
             .limit(1)
@@ -180,7 +180,7 @@ fn stored_hash(facade: &EntityFacade, leaf: &Leaf) -> Result<Option<String>, Err
     } else {
         facade
             .find(RUN_EVENT)?
-            .eq("runId", Value::string(&leaf.run_id))
+            .eq("agentRunId", Value::string(&leaf.run_id))
             .eq("eventSeq", Value::I64(leaf.event_seq))
             .disable_authz()
             .one()?

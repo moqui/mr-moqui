@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
-    <service verb="execute" noun="Example" allow-remote="false">
+    <service verb="execute" noun="Example" workflow="local" workflow-job="WF_SpecExample" workflow-version="1" allow-remote="false">
         <description>Demonstrate an authorized record lookup in the workflow transaction.</description>
         <in-parameters>
             <parameter name="jobRunId" required="true"/>

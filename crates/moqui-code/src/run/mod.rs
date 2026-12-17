@@ -23,6 +23,8 @@
 pub mod anchor;
 pub mod batch;
 pub mod chain;
+// The prototype records dispatch without running a turn. Keep the native lease as the only production owner.
+#[cfg(test)]
 pub mod durable_bridge;
 pub mod effects;
 pub mod lease;

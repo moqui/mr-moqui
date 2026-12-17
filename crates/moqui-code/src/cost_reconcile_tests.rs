@@ -40,7 +40,7 @@ fn dec(text: &str) -> Decimal {
 fn add_call(facade: &EntityFacade, id: &str, endpoint: &str, start: i64, cost: Option<&str>) {
     let mut row = facade.make_value(LLM_CALL).unwrap();
     row.set("callId", Value::string(id));
-    row.set("endpointId", Value::string(endpoint));
+    row.set("llmEndpointId", Value::string(endpoint));
     row.set("startDate", stamp(start));
     row.set("cost", cost.map_or(Value::Null, |c| Value::Decimal(dec(c))));
     row.set("currencyUomId", Value::string("USD"));

@@ -35,8 +35,8 @@ fn facade() -> EntityFacade {
     for (entity, pk, id) in [
         (CONVERSATION, "conversationId", "c1"),
         (CONVERSATION, "conversationId", "c2"),
-        (RUN, "runId", "r1"),
-        (RUN, "runId", "r2"),
+        (RUN, "agentRunId", "r1"),
+        (RUN, "agentRunId", "r2"),
         (WORK_ROOT, "workRootId", "w1"),
     ] {
         let mut row = f.make_value(entity).unwrap();
@@ -287,7 +287,7 @@ fn broker_lease_refuses_when_restore_closed_or_kill_switch_active() {
     let mut run = f
         .find(RUN)
         .unwrap()
-        .eq("runId", Value::string("r1"))
+        .eq("agentRunId", Value::string("r1"))
         .disable_authz()
         .one()
         .unwrap()

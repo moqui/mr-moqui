@@ -58,6 +58,8 @@ pub struct RunTarget {
     pub harness_session_id: String,
     pub harness_thread_id: String,
     pub attempt_seq: i64,
+    /// The supervisor captures this pair at claim time. Runner batches use their own checked generation.
+    pub lease: Option<(String, i64)>,
 }
 
 /// What [`apply`] did.
@@ -80,6 +82,17 @@ pub struct Applied {
 /// When the run is missing or a write fails.
 pub fn apply(facade: &EntityFacade, target: &RunTarget, event: &HarnessEvent) -> Result<Applied, Error> {
     if let HarnessEvent::MessageDelta { item_ref, text } = event {
+        if let Some((owner, generation)) = &target.lease {
+            if !super::lease::held(
+                facade,
+                &target.run_id,
+                owner,
+                *generation,
+                moqui_core::cluster::db_now(facade),
+            )? {
+                return Err(Error::new("STALE_LEASE"));
+            }
+        }
         return Ok(Applied {
             live: Some(json!({
                 "type": "text.delta",
@@ -106,11 +119,16 @@ pub(super) fn apply_in_tx(facade: &EntityFacade, target: &RunTarget, event: &Har
         .one()?;
     let mut run = facade
         .find(RUN)?
-        .eq("runId", Value::string(&target.run_id))
+        .eq("agentRunId", Value::string(&target.run_id))
         .for_update(true)
         .disable_authz()
         .one()?
         .ok_or_else(|| Error::new(format!("there is no agent run {}", target.run_id)))?;
+    if let Some((owner, generation)) = &target.lease {
+        if !super::lease::owns(&run, owner, *generation, moqui_core::cluster::db_now(facade)) {
+            return Err(Error::new("STALE_LEASE"));
+        }
+    }
     let status = text_of(&run, "statusId").unwrap_or_default();
     let ended = is_terminal(&status);
     let mut applied = Applied::default();
@@ -364,13 +382,13 @@ fn part_of(facade: &EntityFacade, target: &RunTarget, item_ref: &str) -> Result<
         .disable_authz()
         .list()?;
     for part in parts.iter() {
-        let message_id = text_of(part, "messageId").unwrap_or_default();
+        let message_id = text_of(part, "agentMessageId").unwrap_or_default();
         let message = facade
             .find(MESSAGE)?
-            .eq("messageId", Value::string(&message_id))
+            .eq("agentMessageId", Value::string(&message_id))
             .disable_authz()
             .one()?;
-        if message.is_some_and(|message| text_of(&message, "runId").as_deref() == Some(target.run_id.as_str())) {
+        if message.is_some_and(|message| text_of(&message, "agentRunId").as_deref() == Some(target.run_id.as_str())) {
             return Ok(Some(part.clone()));
         }
     }
@@ -419,7 +437,7 @@ pub(crate) fn new_message(
     message.set("conversationId", Value::string(conversation_id));
     message.set("messageSeq", Value::I64(seq));
     if let Some(run_id) = run_id {
-        message.set("runId", Value::string(run_id));
+        message.set("agentRunId", Value::string(run_id));
     }
     message.set("role", Value::string(role));
     if let Some(user_id) = user_id {
@@ -427,7 +445,7 @@ pub(crate) fn new_message(
     }
     message.set("createdDate", stamp(now));
     message.create(facade)?;
-    Ok(text_of(&message, "messageId").unwrap_or_default())
+    Ok(text_of(&message, "agentMessageId").unwrap_or_default())
 }
 
 /// A text part of message `message_id`.
@@ -440,7 +458,7 @@ pub(crate) fn new_part(
     item_ref: Option<&str>,
 ) -> Result<(), Error> {
     let mut part = facade.make_value(PART)?;
-    part.set("messageId", Value::string(message_id));
+    part.set("agentMessageId", Value::string(message_id));
     part.set("partSeq", Value::I64(seq));
     part.set("partKindEnumId", Value::string(kind));
     part.set("textValue", Value::string(text));
@@ -460,7 +478,7 @@ fn part_done(
     now: i64,
 ) -> Result<String, Error> {
     if let Some(part) = part_of(facade, target, item_ref)? {
-        return Ok(text_of(&part, "messageId").unwrap_or_default());
+        return Ok(text_of(&part, "agentMessageId").unwrap_or_default());
     }
     let message_id = new_message(
         facade,
@@ -477,7 +495,7 @@ fn part_done(
 fn tool_row(facade: &EntityFacade, target: &RunTarget, item_ref: &str) -> Result<Option<EntityValue>, Error> {
     facade
         .find(TOOL_CALL)?
-        .eq("runId", Value::string(&target.run_id))
+        .eq("agentRunId", Value::string(&target.run_id))
         .eq("harnessItemRef", Value::string(item_ref))
         .disable_authz()
         .one()
@@ -498,7 +516,7 @@ fn tool_call(
     row.set_sequenced_id_primary(facade)?;
     row.set("providerCallId", Value::string(item_ref));
     row.set("harnessItemRef", Value::string(item_ref));
-    row.set("runId", Value::string(&target.run_id));
+    row.set("agentRunId", Value::string(&target.run_id));
     row.set("toolName", Value::string(name));
     row.set("argumentsJson", Value::string(json_text(input)));
     row.set("statusId", Value::string("AgtcRunning"));
@@ -559,7 +577,7 @@ pub(crate) fn approval_row(
 ) -> Result<Option<EntityValue>, Error> {
     facade
         .find(APPROVAL)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .eq("harnessRequestRef", Value::string(request_ref))
         .disable_authz()
         .one()
@@ -574,11 +592,11 @@ fn approval(
     now: i64,
 ) -> Result<String, Error> {
     if let Some(row) = approval_row(facade, &target.run_id, request_ref)? {
-        return Ok(text_of(&row, "approvalId").unwrap_or_default());
+        return Ok(text_of(&row, "agentApprovalId").unwrap_or_default());
     }
     let mut row = facade.make_value(APPROVAL)?;
     row.set_sequenced_id_primary(facade)?;
-    row.set("runId", Value::string(&target.run_id));
+    row.set("agentRunId", Value::string(&target.run_id));
     row.set("userId", Value::string(&target.user_id));
     row.set("targetKind", Value::string("harness-tool"));
     row.set("targetName", Value::string(tool));
@@ -597,7 +615,7 @@ fn approval(
         }
     }
     row.create(facade)?;
-    Ok(text_of(&row, "approvalId").unwrap_or_default())
+    Ok(text_of(&row, "agentApprovalId").unwrap_or_default())
 }
 
 /// The end of a turn: the attempt, the open approvals and running tool calls, the session and the thread.
@@ -619,7 +637,7 @@ fn finish(facade: &EntityFacade, target: &RunTarget, end: &str, detail: Option<&
     // an approval the turn did not get an answer to can no longer be answered
     let open = facade
         .find(APPROVAL)?
-        .eq("runId", Value::string(&target.run_id))
+        .eq("agentRunId", Value::string(&target.run_id))
         .eq("statusId", Value::string("AgaPending"))
         .disable_authz()
         .list()?;
@@ -630,7 +648,7 @@ fn finish(facade: &EntityFacade, target: &RunTarget, end: &str, detail: Option<&
     }
     let running = facade
         .find(TOOL_CALL)?
-        .eq("runId", Value::string(&target.run_id))
+        .eq("agentRunId", Value::string(&target.run_id))
         .eq("statusId", Value::string("AgtcRunning"))
         .disable_authz()
         .list()?;

@@ -217,8 +217,16 @@ pub struct ImplementRef {
     pub required: Option<bool>,
 }
 
+/// Trusted identity of a local action. A job cannot change the handler of an admitted version.
+#[derive(Clone, Debug)]
+pub struct LocalWorkflow {
+    pub job: String,
+    pub version: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct ServiceDef {
+    pub workflow: Option<LocalWorkflow>,
     pub name: String,
     pub verb: String,
     pub noun: String,
@@ -298,6 +306,7 @@ impl ServiceDef {
             validate_input: false,
             transaction: TransactionAttribute::UseOrBegin,
             transaction_declared: false,
+            workflow: None,
             no_tx_cache: false,
             read_only: false,
             outside_effect: None,
@@ -1685,7 +1694,38 @@ fn load_service(prefix: &str, node: &MNode, failures: &mut Vec<String>) -> Optio
     } else {
         kind_of(&type_name, &location)
     };
+    let workflow = if let Some(policy) = node.attribute("workflow") {
+        let job = node.attribute("workflow-job").unwrap_or_default();
+        let version = node.attribute("workflow-version").unwrap_or_default();
+        if policy != "local"
+            || !job.starts_with("WF_")
+            || job.len() <= 3
+            || job.len() > 63
+            || !job.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || version.trim().is_empty()
+            || version.len() > 64
+            || node.attribute("outside-effect").is_some()
+            || !matches!(
+                transaction_of(node),
+                TransactionAttribute::UseOrBegin | TransactionAttribute::Cache
+            )
+        {
+            failures.push(format!(
+                "service {name} needs a local workflow, registered job, version and shared transaction"
+            ));
+            return None;
+        }
+        Some(LocalWorkflow { job, version })
+    } else if node.attribute("workflow-job").is_some() || node.attribute("workflow-version").is_some() {
+        failures.push(format!(
+            "service {name} has workflow metadata without a workflow policy"
+        ));
+        return None;
+    } else {
+        None
+    };
     let def = ServiceDef {
+        workflow,
         name: name.clone(),
         verb,
         noun,

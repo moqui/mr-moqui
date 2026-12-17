@@ -170,7 +170,7 @@ fn commit_one(
             if withheld {
                 let mut message = facade
                     .find(crate::run::MESSAGE)?
-                    .eq("messageId", Value::string(&id))
+                    .eq("agentMessageId", Value::string(&id))
                     .disable_authz()
                     .one()?
                     .ok_or_else(|| Error::new("the imported message is gone"))?;

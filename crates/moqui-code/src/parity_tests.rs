@@ -271,7 +271,7 @@ impl Case {
         let run = runs
             .iter()
             .find(|run| crate::run::ACTIVE.contains(&text_of(run, "statusId").unwrap_or_default().as_str()));
-        run.and_then(|run| text_of(run, "runId"))
+        run.and_then(|run| text_of(run, "agentRunId"))
             .unwrap_or_else(|| panic!("{}: no active run", self.name))
     }
 
@@ -281,17 +281,17 @@ impl Case {
         let rolled_back: Vec<String> = runs
             .iter()
             .filter(|run| text_of(run, "statusId").as_deref() == Some("AgrRolledBack"))
-            .filter_map(|run| text_of(run, "runId"))
+            .filter_map(|run| text_of(run, "agentRunId"))
             .collect();
         let mut user = Vec::new();
         let mut assistant = Vec::new();
         for message in self.rows(MESSAGE, "conversationId", &self.thread, "messageSeq") {
-            if text_of(&message, "runId").is_some_and(|run| rolled_back.contains(&run)) {
+            if text_of(&message, "agentRunId").is_some_and(|run| rolled_back.contains(&run)) {
                 continue;
             }
             let role = text_of(&message, "role").unwrap_or_default();
-            let id = text_of(&message, "messageId").unwrap_or_default();
-            for part in self.rows(PART, "messageId", &id, "partSeq") {
+            let id = text_of(&message, "agentMessageId").unwrap_or_default();
+            for part in self.rows(PART, "agentMessageId", &id, "partSeq") {
                 if text_of(&part, "partKindEnumId").as_deref() != Some("AgpkText") {
                     continue;
                 }
@@ -306,21 +306,21 @@ impl Case {
         let mut tools = Vec::new();
         let mut approvals = Vec::new();
         for run in &runs {
-            let run_id = text_of(run, "runId").unwrap_or_default();
+            let run_id = text_of(run, "agentRunId").unwrap_or_default();
             // a steer is a user message too; its input row only says it was taken
-            let open = self.rows(INPUT, "runId", &run_id, "inputId");
+            let open = self.rows(INPUT, "agentRunId", &run_id, "inputId");
             assert!(
                 open.iter().all(|input| text_of(input, "consumedDate").is_some()),
                 "{}: an input was not taken",
                 self.name
             );
-            for tool in self.rows(TOOL_CALL, "runId", &run_id, "toolCallId") {
+            for tool in self.rows(TOOL_CALL, "agentRunId", &run_id, "toolCallId") {
                 tools.push(json!({
                     "name": text_of(&tool, "toolName"),
                     "status": tool_status(text_of(&tool, "statusId").as_deref()),
                 }));
             }
-            for approval in self.rows(APPROVAL, "runId", &run_id, "approvalId") {
+            for approval in self.rows(APPROVAL, "agentRunId", &run_id, "agentApprovalId") {
                 let status = text_of(&approval, "statusId").unwrap_or_default();
                 approvals.push(json!({
                     "status": if status == "AgaPending" { "pending" } else { "resolved" },
@@ -364,7 +364,7 @@ impl Case {
         let state = self.replay.state();
         assert!(state.diffs.is_empty(), "{}: {:#?}", self.name, state.diffs);
         for run in self.runs() {
-            let run_id = text_of(&run, "runId").unwrap_or_default();
+            let run_id = text_of(&run, "agentRunId").unwrap_or_default();
             assert_eq!(
                 crate::run::chain::verify(&self.facade, &run_id).unwrap(),
                 None,
@@ -373,7 +373,7 @@ impl Case {
                 self.facade
                     .find(crate::run::RUN_EVENT)
                     .unwrap()
-                    .eq("runId", Value::string(&run_id))
+                    .eq("agentRunId", Value::string(&run_id))
                     .order_by("eventSeq", false)
                     .disable_authz()
                     .list()
@@ -584,8 +584,8 @@ fn tool_call_read_only_on_request() {
             case.projection()["approvals"].as_array().is_some_and(|a| !a.is_empty())
         });
         let run_id = case.active_run();
-        let approval = case.rows(APPROVAL, "runId", &run_id, "approvalId");
-        let approval_id = text_of(&approval[0], "approvalId").unwrap();
+        let approval = case.rows(APPROVAL, "agentRunId", &run_id, "agentApprovalId");
+        let approval_id = text_of(&approval[0], "agentApprovalId").unwrap();
         case.send(json!({"type": "runtime-request.respond", "requestId": approval_id, "decision": "allow"}));
         case.until_runs(&["completed"]);
         case.finish(&["completed"], &["completed"], &["accept"]);

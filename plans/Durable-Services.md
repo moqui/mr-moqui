@@ -43,15 +43,20 @@ Cancel one queued item and one running item. Confirm that each surface reports t
 
 ## Current implementation
 
-Only the short database path below is implemented here. The commit hook can dispatch immediately.
-The job runner recovers missed delivery through ServiceOutbox. Shared capacity admission and the other source migrations remain open.
+A workflow runs one short database action. The commit hook can dispatch it immediately.
+ServiceOutbox recovers missed delivery. The job runner reserves capacity before dispatching a replay or a scheduled call.
+The runner rotates the first slot among schedules, outbox recovery and queued calls.
+It reads up to eight extra queued records to interleave callers. The window limits fairness when one caller fills the entire window.
+A full pool leaves the action due without charging a retry. A dispatch generation fences stale workers.
+A failed queued one-shot keeps its run and pauses its job. A successful one-shot removes both records.
 
 Use [WorkflowServices.xml](../runtime/components/base/framework/service/org/moqui/workflow/WorkflowServices.xml) for one short database action.
 The [Example spec](../runtime/components/dev/example/test/Workflow.spec.js) registers a job and calls the services.
 Run it with `./moq test example --spec Workflow`. Run the retention check with `./moq test framework --spec ServiceJobRetention`.
 
 1. Define a local handler such as [example.WorkflowServices.execute#Example](../runtime/components/dev/example/service/example/WorkflowServices.xml).
-2. Register a ServiceJob with a WF_ name and that serviceName. Leave cronExpression and queuedCall empty.
+2. Set `workflow="local" workflow-job="WF_SpecExample" workflow-version="1"` on the handler. Change the version when its behavior changes.
+   Register a ServiceJob with that workflow-job name and serviceName. Leave cronExpression and queuedCall empty.
 3. Check the business operation and user rights in the application service. Use the default entity group.
 4. Call the start service in the transaction that stores the business request. Return the run ID after commit.
 
@@ -69,14 +74,36 @@ The rule skips repeat submissions. Delivery locks the run and calls the register
 Check record access and version again in the handler. Return resultId on success or reasonCode for rejection before any write.
 Throw on partial failure. Use the caller's transaction for every write. Never send network requests from this handler.
 
-The original user calls get#Workflow with jobRunId for statusId, startTime, endTime and result.
+Use optional Timestamp parameters notBefore and deadlineDate to limit when the handler can start.
+A repeated request must use the same time window. A lost reply remains recoverable after the operator pauses the job.
+Delivery rejects a missing or changed version with definitionChanged. Reconcile old requests before submitting replacements.
+
+The original user calls get#Workflow with jobRunId for statusId, stepId, attemptCount, nextAttemptDate, startTime, endTime and result.
+Call find#Workflow with jobName and an optional limit from 1 to 100. Pass nextCursor as afterId for the next page.
 Call cancel#Workflow with jobRunId and requestId to cancel queued work. A terminal result wins over a late cancellation.
+Use retry#Workflow with jobRunId, a new requestId and a reason code for a resolved local failure.
+A failure can have one successor. The retry preserves the original reason and deadline. Repeat that requestId to recover the new run ID.
 Only the framework calls deliver#Workflow. The run moves from SjdrQueued to SjdrDone, SjdrCanceled or SjdrFailed.
-A thrown error rolls back delivery. After retry exhaustion, inspect ServiceOutbox for the error. The run still shows SjdrQueued.
+A thrown error rolls back delivery. Retry exhaustion sets SjdrFailed and RETRY_EXHAUSTED. Inspect the retained ServiceOutbox entry for diagnostics.
 Cleanup counts retention from endTime. A retained receipt prevents restarting a purged run with its old key.
 The current implementation does not expire these receipts. Plan storage limits before production use.
 
-The following sections describe the target. Listing, durable waits, retry commands, leases and remote effects remain future work.
+### External delivery
+
+Use SystemMessage outside a local handler. Set SystemMessageRemote.holdOnSendError to Y when a lost response can hide a committed effect.
+The REST sender supplies a stable Idempotency-Key. The destination must enforce it for duplicate suppression.
+An uncertain send retains SmsgSending. An observed error returns OUTCOME_UNKNOWN. A process crash can leave only the sending claim.
+Check the destination before settling the claim in the existing recovery screen. Never infer success from the claim.
+
+### Upgrade checks
+
+Apply the framework fields before starting workers. Keep the same database group for local actions and their outbox.
+The table check stops before adding columns when client_pairing_code has the old pairing_code_id key or both keys.
+Duplicate non-null code hashes also stop the check. The check leaves existing data unchanged.
+Stop pairing writes before migrating that column to client_pairing_code_id. Check for duplicate code hashes before creating the unique index.
+Do not run mixed pairing writers. A database with both columns requires manual reconciliation before upgrading.
+
+The following sections describe the target. General waits, multi-step coordination and migration of all sources remain future work.
 
 ## Target behavior
 

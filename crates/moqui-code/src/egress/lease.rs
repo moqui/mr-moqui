@@ -267,7 +267,7 @@ fn run_project(facade: &EntityFacade, run_id: Option<&str>) -> Result<String, Er
     };
     let Some(run) = facade
         .find(crate::run::RUN)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .disable_authz()
         .one()?
     else {

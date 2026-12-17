@@ -190,7 +190,7 @@ fn messages(facade: &EntityFacade, conversation_id: &str) -> Result<Vec<EntityVa
 fn parts(facade: &EntityFacade, message_id: &str) -> Result<Vec<EntityValue>, Error> {
     Ok(facade
         .find(PART)?
-        .eq("messageId", Value::string(message_id))
+        .eq("agentMessageId", Value::string(message_id))
         .order_by("partSeq", false)
         .disable_authz()
         .list()?
@@ -215,7 +215,7 @@ pub fn projection(
     };
     let mut out = Vec::new();
     for message in messages(facade, &text_of(&row, "conversationId").unwrap_or_default())? {
-        let id = text_of(&message, "messageId").unwrap_or_default();
+        let id = text_of(&message, "agentMessageId").unwrap_or_default();
         let mut shown = Vec::new();
         for part in parts(facade, &id)? {
             if hidden(&message, &part) {
@@ -254,7 +254,7 @@ pub fn attachment(
     };
     let message = facade
         .find(MESSAGE)?
-        .eq("messageId", Value::string(message_id))
+        .eq("agentMessageId", Value::string(message_id))
         .disable_authz()
         .one()?;
     let Some(message) = message.filter(|m| text_of(m, "conversationId") == text_of(&row, "conversationId")) else {

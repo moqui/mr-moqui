@@ -194,8 +194,10 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="systemMessageType" from="systemMessage.findRelatedOne('moqui.service.message.SystemMessageType', null, null)"/>
             <set field="sendServiceName" from="systemMessageType.get('sendServiceName')"/>
 
+            <set field="holdOnError" from="false"/>
             <if condition="systemMessage.get('systemMessageRemoteId')">
                 <set field="systemMessageRemote" from="systemMessage.findRelatedOne('moqui.service.message.SystemMessageRemote', null, null)"/>
+                <set field="holdOnError" from="systemMessageRemote.get('holdOnSendError') === 'Y'"/>
                 <if condition="systemMessageRemote.get('sendServiceName')">
                     <set field="sendServiceName" from="systemMessageRemote.get('sendServiceName')"/></if>
                 <!-- MR Moqui only. A remote an administrator disabled, or whose address or sign-in changed and has not
@@ -225,7 +227,7 @@ along with this software (see the LICENSE.md file). If not, see
             <script><![CDATA[
                 try {
                     sendOut = ec.service.sync().name(sendServiceName).requireNewTransaction(true).useTransactionCache(false)
-                            .parameters({systemMessageId, _operationRetry: willRetry}).call();
+                            .parameters({systemMessageId, _operationRetry: !holdOnError && willRetry}).call();
                 } catch (t) { ec.message.addError(String(t)); }
             ]]></script>
 
@@ -235,6 +237,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <set field="errorText" from="ec.message.getErrorsString()"/>
                 <!-- clear errors before calling services so they'll go through, and so this service won't blow up -->
                 <script>ec.message.clearErrors()</script>
+                <!-- A lost response may follow a committed remote mutation. Keep the independent claim until
+                    an operator resolves the outcome. Never copy a remote response into the public error. -->
+                <if condition="holdOnError">
+                    <service-call name="create#moqui.service.message.SystemMessageError" transaction="force-new"
+                            in-map="{systemMessageId, errorDate:nowDate, attemptedStatusId:'SmsgSent',
+                                errorText:'OUTCOME_UNKNOWN: reconcile the destination before another send'}"/>
+                    <return error="true" message="OUTCOME_UNKNOWN: reconcile system message ${systemMessageId} before another send"/>
+                </if>
                 <service-call name="update#moqui.service.message.SystemMessage" transaction="force-new"
                         in-map="{systemMessageId, statusId:initialStatusId, lastAttemptDate:nowDate,
                             failCount:((systemMessage.get('failCount') || 0) + 1)}"/>

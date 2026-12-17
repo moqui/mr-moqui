@@ -15,6 +15,43 @@
 use super::*;
 
 #[test]
+fn tagged_dispatch_never_falls_back_to_steering() {
+    assert!(dispatch_options(&json!({"freshContext":true})).is_err());
+    assert!(dispatch_options(&json!({"outputSchema":{"type":"object"}})).is_err());
+    assert!(dispatch_options(&json!({"attachments":[{"id":"a"}]})).is_err());
+    assert!(
+        dispatch_options(&json!({"dispatchMode":{"type":"steer_active","targetRunId":"r"},"explicitQueue":true}))
+            .is_err()
+    );
+    assert_eq!(
+        dispatch_options(&json!({"dispatchMode":{"type":"start_immediately"},"explicitQueue":true,"attachments":[]}))
+            .unwrap(),
+        (Mode::Queue, None)
+    );
+    assert_eq!(
+        dispatch_options(&json!({"dispatchMode":{"type":"start_immediately"},"deliveryIntent":"auto"})).unwrap(),
+        (Mode::Queue, None)
+    );
+    let options = |mode| dispatch_options(&json!({"dispatchMode": mode}));
+    assert_eq!(
+        options(json!({"type":"queue_after_active"})).unwrap(),
+        (Mode::Queue, None)
+    );
+    assert_eq!(
+        options(json!({"type":"restart_active","targetRunId":"r"})).unwrap(),
+        (Mode::Restart, Some("r".into()))
+    );
+    for mode in [
+        json!(null),
+        json!({}),
+        json!({"type":"steer_active"}),
+        json!({"type":"queue_after_active","targetRunId":"r"}),
+    ] {
+        assert!(options(mode).is_err());
+    }
+}
+
+#[test]
 fn dispatch_modes_round_trip() {
     for mode in [Mode::Start, Mode::Queue, Mode::Steer, Mode::Restart, Mode::Defer] {
         assert_eq!(Mode::parse(mode.name()), Some(mode));
@@ -107,7 +144,7 @@ mod pipeline {
         facade
             .find(RUN)
             .unwrap()
-            .eq("runId", Value::string(run_id))
+            .eq("agentRunId", Value::string(run_id))
             .disable_authz()
             .one()
             .unwrap()
@@ -183,16 +220,24 @@ mod pipeline {
         let queued = send(
             &facade,
             "c-3",
-            json!({"type": "message.dispatch", "text": "later", "dispatchMode": "queue_after_active"}),
+            json!({"type": "message.dispatch", "text": "later", "dispatchMode": {"type":"queue_after_active"}}),
         )
         .unwrap();
         let second = id(&queued, "runId");
         assert_eq!(status(&facade, &second), QUEUED);
 
+        let stale = send(
+            &facade,
+            "c-stale",
+            json!({"type": "message.dispatch", "text": "stale",
+            "dispatchMode": {"type": "steer_active", "targetRunId": "missing"}}),
+        );
+        assert!(stale.is_err());
+
         let restart = send(
             &facade,
             "c-4",
-            json!({"type": "message.dispatch", "text": "now", "dispatchMode": "restart_active"}),
+            json!({"type": "message.dispatch", "text": "now", "dispatchMode": {"type":"restart_active", "targetRunId":first}}),
         )
         .unwrap();
         let third = id(&restart, "runId");
@@ -221,6 +266,34 @@ mod pipeline {
     }
 
     #[test]
+    fn a_child_cannot_receive_a_top_level_steer() {
+        let facade = facade();
+        thread(&facade);
+        let dispatch = |id| {
+            send(
+                &facade,
+                id,
+                json!({"type":"message.dispatch","text":"run","dispatchMode":{"type":"queue_after_active"}}),
+            )
+            .unwrap()
+        };
+        let parent = id(&dispatch("parent"), "runId");
+        set_status(&facade, &parent, WORKING);
+        let child = id(&dispatch("child"), "runId");
+        let mut row = run(&facade, &child);
+        row.set("parentRunId", Value::string(&parent));
+        row.set("statusId", Value::string(WORKING));
+        row.update(&facade).unwrap();
+        let outcome = send(
+            &facade,
+            "bad-target",
+            json!({"type":"message.dispatch","text":"no","dispatchMode":{"type":"steer_active","targetRunId":child}}),
+        );
+        assert!(outcome.is_err());
+        assert_eq!(facade.find(INPUT).unwrap().disable_authz().count().unwrap(), 0);
+    }
+
+    #[test]
     fn a_steer_after_the_turn_ended_becomes_one_follow_up_run() {
         let facade = facade();
         thread(&facade);
@@ -246,14 +319,14 @@ mod pipeline {
         let runs = facade
             .find(RUN)
             .unwrap()
-            .order_by("runId", false)
+            .order_by("agentRunId", false)
             .disable_authz()
             .list()
             .unwrap();
         assert_eq!(runs.len(), 2, "one follow-up run, also on a retry");
         let follow_up = runs
             .iter()
-            .filter_map(|row| text_of(row, "runId"))
+            .filter_map(|row| text_of(row, "agentRunId"))
             .find(|run_id| *run_id != first)
             .unwrap();
         assert_eq!(status(&facade, &follow_up), SUBMITTED);
@@ -261,7 +334,7 @@ mod pipeline {
             facade
                 .find(crate::run::MESSAGE)
                 .unwrap()
-                .eq("runId", Value::string(run_id))
+                .eq("agentRunId", Value::string(run_id))
                 .disable_authz()
                 .list()
                 .unwrap()
@@ -339,8 +412,8 @@ mod pipeline {
             "runId",
         );
         let mut approval = facade.make_value(APPROVAL).unwrap();
-        approval.set("approvalId", Value::string("A1"));
-        approval.set("runId", Value::string(&run_id));
+        approval.set("agentApprovalId", Value::string("A1"));
+        approval.set("agentRunId", Value::string(&run_id));
         approval.set("statusId", Value::string("AgaPending"));
         approval.set("harnessRequestRef", Value::string("q1"));
         approval.create(&facade).unwrap();
@@ -361,7 +434,7 @@ mod pipeline {
         let row = facade
             .find(APPROVAL)
             .unwrap()
-            .eq("approvalId", Value::string("A1"))
+            .eq("agentApprovalId", Value::string("A1"))
             .disable_authz()
             .one()
             .unwrap()

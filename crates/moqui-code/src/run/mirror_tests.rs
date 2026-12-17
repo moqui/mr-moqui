@@ -46,7 +46,7 @@ fn setup(facade: &EntityFacade, max_tokens: Option<i64>) -> RunTarget {
         ],
     );
     let mut run = vec![
-        ("runId", Value::string("R1")),
+        ("agentRunId", Value::string("R1")),
         ("conversationId", Value::string("C1")),
         ("statusId", Value::string(SUBMITTED)),
         ("cancelRequested", Value::string("N")),
@@ -63,6 +63,7 @@ fn setup(facade: &EntityFacade, max_tokens: Option<i64>) -> RunTarget {
         harness_session_id: "S1".into(),
         harness_thread_id: "T1".into(),
         attempt_seq: 1,
+        lease: None,
     }
 }
 
@@ -70,7 +71,7 @@ fn run(facade: &EntityFacade) -> moqui_core::entity::EntityValue {
     facade
         .find(RUN)
         .unwrap()
-        .eq("runId", Value::string("R1"))
+        .eq("agentRunId", Value::string("R1"))
         .disable_authz()
         .one()
         .unwrap()
@@ -135,7 +136,7 @@ fn a_turn_writes_messages_tools_and_its_end() {
     let tool = facade
         .find(TOOL_CALL)
         .unwrap()
-        .eq("runId", Value::string("R1"))
+        .eq("agentRunId", Value::string("R1"))
         .disable_authz()
         .one()
         .unwrap()
@@ -235,7 +236,7 @@ fn an_approval_waits_and_expires_at_the_end() {
     let approval = facade
         .find(APPROVAL)
         .unwrap()
-        .eq("runId", Value::string("R1"))
+        .eq("agentRunId", Value::string("R1"))
         .disable_authz()
         .one()
         .unwrap()
@@ -275,4 +276,36 @@ fn usage_over_the_budget_asks_for_an_interrupt() {
 fn cut_keeps_whole_characters() {
     assert_eq!(cut("abc", 5), "abc");
     assert_eq!(cut("aé", 2), "a");
+}
+
+#[test]
+fn takeover_fences_the_old_supervisors_deltas_and_terminal_writes() {
+    let facade = facade();
+    let mut target = setup(&facade, None);
+    let now = moqui_core::cluster::db_now(&facade);
+    let first = crate::run::lease::claim(&facade, "R1", "worker", 60000, now)
+        .unwrap()
+        .unwrap();
+    target.lease = Some(("worker".to_string(), first));
+    let delta = HarnessEvent::MessageDelta {
+        item_ref: "m".into(),
+        text: "late".into(),
+    };
+    assert!(apply(&facade, &target, &delta).unwrap().live.is_some());
+    let next = crate::run::lease::claim(&facade, "R1", "worker", 60000, now + 60000)
+        .unwrap()
+        .unwrap();
+    assert_ne!(next, first);
+    let done = HarnessEvent::TurnDone {
+        reason: TurnEnd::Completed,
+        detail: None,
+    };
+    for event in [delta, done] {
+        assert!(apply(&facade, &target, &event)
+            .unwrap_err()
+            .to_string()
+            .contains("STALE_LEASE"));
+    }
+    assert_eq!(count(&facade, RUN_EVENT), 0);
+    assert_eq!(text_of(&run(&facade), "statusId").as_deref(), Some(SUBMITTED));
 }

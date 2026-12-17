@@ -99,24 +99,6 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="nodes" type="List"/></out-parameters>
     </service>
 
-    <service verb="bind" noun="DurableRun" type="rust" location="moqui_code::services::bind_durable_run_service"
-            transaction="ignore" allow-remote="false">
-        <description>Bind an AgentRun to a durable ServiceJobRun (DE-CUTOVER, internal only).</description>
-        <in-parameters>
-            <parameter name="runId" required="true"/>
-            <parameter name="originCell"/>
-            <parameter name="serviceName"/>
-            <parameter name="coordinatorDigest"/>
-            <parameter name="scope"/>
-            <parameter name="requestKey"/>
-            <parameter name="params" type="Map" allow-html="any"/>
-        </in-parameters>
-        <out-parameters>
-            <parameter name="jobRunId"/>
-            <parameter name="epoch"/>
-        </out-parameters>
-    </service>
-
     <service verb="list" noun="RepoForges" type="rust" location="moqui_code::services::list_repo_forges" transaction="ignore">
         <description>List per-repo GitHub &lt;-&gt; Smithy chunked migration stages (plan 17 SC-1).</description>
         <out-parameters><parameter name="repos" type="List"/></out-parameters>

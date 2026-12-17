@@ -247,12 +247,12 @@ fn intake_sec08_nightly_scan_quarantines_a_late_match_and_recovers() {
     let f = facade();
     for (id, text) in [("m-1", "{\"text\":\"hello\"}"), ("m-2", "{\"text\":\"see below\"}")] {
         let mut row = f.make_value("moqui.agent.AgentMessage").unwrap();
-        row.set("messageId", Field::string(id));
+        row.set("agentMessageId", Field::string(id));
         row.set("replayJson", Field::string(text));
         row.create(&f).unwrap();
     }
     let mut late = f.make_value("moqui.agent.AgentRunEvent").unwrap();
-    late.set("runId", Field::string("run-1"));
+    late.set("agentRunId", Field::string("run-1"));
     late.set("eventSeq", Field::I64(7));
     let payload = json!({"tool": "bash", "out": b64(format!("k={SECRET}").as_bytes(), false)});
     late.set("payloadJson", Field::string(payload.to_string()));

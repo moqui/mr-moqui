@@ -399,7 +399,7 @@ fn op_abort_green_over_the_5xx_threshold_aborts_sets_weight_zero_and_opens_an_in
     let row = facade
         .find("moqui.monitor.MonitorIncident")
         .unwrap()
-        .eq("incidentId", Value::string(&incident))
+        .eq("monitorIncidentId", Value::string(&incident))
         .disable_authz()
         .one()
         .unwrap()

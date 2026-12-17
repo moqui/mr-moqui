@@ -30,7 +30,7 @@ use crate::support::{
     add_caught, add_error, add_fault, current_user, has_permission, now_millis, out, stamp, text, Parameters,
 };
 use crate::{
-    command, cost_focus, effect, environment, landing, ops, pr, rollout, run, settings, shell, ADMIN_PERMISSION,
+    command, cost_focus, effect, environment, landing, ops, pr, rollout, settings, shell, ADMIN_PERMISSION,
     USE_PERMISSION,
 };
 
@@ -55,7 +55,6 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, get_rollout_status)?;
     rust_service!(map, export_focus_cost)?;
     rust_service!(map, get_cluster_status)?;
-    rust_service!(map, bind_durable_run_service)?;
     rust_service!(map, list_repo_forges)?;
     rust_service!(map, migrate_repo_forge)
 }
@@ -532,45 +531,6 @@ fn get_cluster_status(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         })
         .collect();
     Ok(out([("nodes", from_json(&serde_json::Value::Array(items)))]))
-}
-
-/// `KernelServices.bind#DurableRun`: internal service binding an `AgentRun` to a durable `ServiceJobRun` (`DE-CUTOVER`).
-fn bind_durable_run_service(parameters: &Parameters, facade: &EntityFacade) -> Out {
-    let Some(run_id) = text(parameters, "runId") else {
-        add_error("runId is required");
-        return Ok(BTreeMap::new());
-    };
-    let origin = text(parameters, "originCell").unwrap_or_else(|| "cell-local".into());
-    let service = text(parameters, "serviceName")
-        .unwrap_or_else(|| "org.moqui.code.AgentRunServices.run#AgentTurn".into());
-    let digest = text(parameters, "coordinatorDigest").unwrap_or_else(|| "sha256:v1".into());
-    let scope = text(parameters, "scope").unwrap_or_else(|| "cell".into());
-    let now = now_millis();
-    let request_key = text(parameters, "requestKey")
-        .unwrap_or_else(|| format!("{}:{run_id}", crate::durable::utc_day(now)));
-    let params = json_param(parameters, "params");
-    match run::durable_bridge::bind_durable_run(
-        facade,
-        run::durable_bridge::DurableBindSpec {
-            origin_cell: &origin,
-            run_id: &run_id,
-            service_name: &service,
-            coordinator_digest: &digest,
-            scope: &scope,
-            request_key: &request_key,
-            params,
-            now_ms: now,
-        },
-    ) {
-        Ok(receipt) => Ok(out([
-            ("jobRunId", Value::string(receipt.job_run_id)),
-            ("epoch", Value::string(receipt.epoch)),
-        ])),
-        Err(err) => {
-            add_error(format!("bind durable run failed: {err:?}"));
-            Ok(BTreeMap::new())
-        }
-    }
 }
 
 /// `KernelServices.list#RepoForges`: list per-repo GitHub <-> Smithy migration stages (plan 17 SC-1).

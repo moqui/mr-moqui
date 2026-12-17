@@ -118,7 +118,7 @@ pub fn snapshot(facade: &EntityFacade, user_id: &str, thread_id: &str) -> Result
     let mut approvals = Vec::new();
     let mut rolled_back = Vec::new();
     for run in rows(facade, RUN, "conversationId", thread_id, "runOrdinal")? {
-        let run_id = text_of(&run, "runId").unwrap_or_default();
+        let run_id = text_of(&run, "agentRunId").unwrap_or_default();
         let status = text_of(&run, "statusId").unwrap_or_default();
         if status == "AgrRolledBack" {
             rolled_back.push(run_id.clone());
@@ -151,7 +151,7 @@ pub fn snapshot(facade: &EntityFacade, user_id: &str, thread_id: &str) -> Result
             "endedAt": date(&run, "endedDate"),
             "checkpoint": checkpoint,
         }));
-        for tool in rows(facade, TOOL_CALL, "runId", &run_id, "toolCallId")? {
+        for tool in rows(facade, TOOL_CALL, "agentRunId", &run_id, "toolCallId")? {
             tools.push(json!({
                 "toolCallId": text_of(&tool, "toolCallId"),
                 "runId": run_id,
@@ -162,9 +162,9 @@ pub fn snapshot(facade: &EntityFacade, user_id: &str, thread_id: &str) -> Result
                 "startedAt": date(&tool, "startedDate"),
             }));
         }
-        for approval in rows(facade, APPROVAL, "runId", &run_id, "approvalId")? {
+        for approval in rows(facade, APPROVAL, "agentRunId", &run_id, "agentApprovalId")? {
             approvals.push(json!({
-                "approvalId": text_of(&approval, "approvalId"),
+                "approvalId": text_of(&approval, "agentApprovalId"),
                 "runId": run_id,
                 "toolCallId": text_of(&approval, "toolCallId"),
                 "status": approval_status(&text_of(&approval, "statusId").unwrap_or_default()),
@@ -177,9 +177,9 @@ pub fn snapshot(facade: &EntityFacade, user_id: &str, thread_id: &str) -> Result
 
     let mut messages = Vec::new();
     for message in rows(facade, MESSAGE, "conversationId", thread_id, "messageSeq")? {
-        let message_id = text_of(&message, "messageId").unwrap_or_default();
-        let run_id = text_of(&message, "runId");
-        let parts: Vec<Json> = rows(facade, PART, "messageId", &message_id, "partSeq")?
+        let message_id = text_of(&message, "agentMessageId").unwrap_or_default();
+        let run_id = text_of(&message, "agentRunId");
+        let parts: Vec<Json> = rows(facade, PART, "agentMessageId", &message_id, "partSeq")?
             .iter()
             .map(|part| {
                 json!({

@@ -20,8 +20,9 @@ fn plan_interaction_wins_over_the_runtime_mode() {
     assert_eq!(runtime_mode(Some("AgrmFull"), None), RuntimeMode::FullAccess);
     assert_eq!(
         runtime_mode(Some("AgrmAuto"), Some("AgimDefault")),
-        RuntimeMode::AutoAcceptEdits
+        RuntimeMode::Supervised
     );
+    assert_eq!(runtime_mode(Some("AgrmAutoEdits"), None), RuntimeMode::AutoAcceptEdits);
     assert_eq!(runtime_mode(Some("AgrmReadOnly"), None), RuntimeMode::Plan);
     assert_eq!(runtime_mode(None, None), RuntimeMode::Supervised);
 }
@@ -113,7 +114,7 @@ mod live {
     fn add_run(facade: &EntityFacade, run_id: &str, status: &str, text: &str) {
         let mut row = facade.make_value(RUN).unwrap();
         for (name, value) in [
-            ("runId", run_id),
+            ("agentRunId", run_id),
             ("conversationId", "C1"),
             ("userId", "U1"),
             ("statusId", status),
@@ -133,7 +134,7 @@ mod live {
         facade
             .find(RUN)
             .unwrap()
-            .eq("runId", Value::string(run_id))
+            .eq("agentRunId", Value::string(run_id))
             .disable_authz()
             .one()
             .unwrap()
@@ -230,7 +231,7 @@ mod live {
             facade
                 .find(APPROVAL)
                 .unwrap()
-                .eq("runId", Value::string("R1"))
+                .eq("agentRunId", Value::string("R1"))
                 .eq("statusId", Value::string("AgaPending"))
                 .disable_authz()
                 .list()
@@ -260,7 +261,7 @@ mod live {
             INPUT,
             &[
                 ("inputId", "I1"),
-                ("runId", "R1"),
+                ("agentRunId", "R1"),
                 ("conversationId", "C1"),
                 ("inputKindEnumId", "AgikSteer"),
                 ("messageText", "more"),

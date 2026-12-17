@@ -522,11 +522,15 @@ impl Gate {
 pub const RETAINED: &[(&str, &[&str], &[&str])] = &[
     (
         "moqui.agent.AgentMessage",
-        &["messageId"],
+        &["agentMessageId"],
         &["replayJson", "metadataJson"],
     ),
     ("moqui.agent.AgentInput", &["inputId"], &["messageText", "dataJson"]),
-    ("moqui.agent.AgentRunEvent", &["runId", "eventSeq"], &["payloadJson"]),
+    (
+        "moqui.agent.AgentRunEvent",
+        &["agentRunId", "eventSeq"],
+        &["payloadJson"],
+    ),
 ];
 
 /// One nightly result.

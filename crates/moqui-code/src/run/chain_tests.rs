@@ -49,7 +49,7 @@ fn the_chain_links_and_a_changed_row_fails() {
         facade
             .find(RUN_EVENT)
             .unwrap()
-            .eq("runId", Value::string("R1"))
+            .eq("agentRunId", Value::string("R1"))
             .eq("eventSeq", Value::I64(seq))
             .disable_authz()
             .one()

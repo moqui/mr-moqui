@@ -174,7 +174,7 @@ fn run_of_thread(call: &Call<'_>, run_id: &str) -> Result<EntityValue, CommandEr
     call.facade
         .find(RUN)
         .and_then(|find| {
-            find.eq("runId", Value::string(run_id))
+            find.eq("agentRunId", Value::string(run_id))
                 .eq("conversationId", Value::string(call.thread_id()))
                 .for_update(true)
                 .disable_authz()
@@ -213,6 +213,82 @@ fn queue_key(call: &Call<'_>, first: bool) -> Result<String, CommandError> {
     order_key::key_between(before, after).map_err(|err| CommandError::invalid(err.to_string()))
 }
 
+/// Keep string modes for existing callers. A malformed tagged mode must never select the default.
+fn dispatch_options(command: &serde_json::Value) -> Result<(Mode, Option<String>), CommandError> {
+    if command.get("freshContext").is_some_and(|v| v != &json!(false))
+        || command.get("outputSchema").is_some_and(|v| !v.is_null())
+    {
+        return Err(CommandError::invalid(
+            "this harness cannot guarantee a fresh context or structured output",
+        ));
+    }
+    if command
+        .get("attachments")
+        .is_some_and(|items| items.as_array().is_none_or(|items| !items.is_empty()))
+    {
+        return Err(CommandError::invalid("this harness cannot deliver attachments"));
+    }
+    let requested = command.get("dispatchMode");
+    let tagged = requested.is_some_and(serde_json::Value::is_object);
+    let mode = if let Some(value) = requested {
+        let name = if tagged { value.get("type") } else { Some(value) };
+        name.and_then(serde_json::Value::as_str)
+            .and_then(Mode::parse)
+            .ok_or_else(|| CommandError::invalid("invalid dispatch mode"))?
+    } else {
+        let follow = crate::settings::client_settings().remove("followUpBehavior");
+        if follow.as_ref().and_then(serde_json::Value::as_str) == Some("queue") {
+            Mode::Queue
+        } else {
+            Mode::Steer
+        }
+    };
+    let source = requested.filter(|value| value.is_object()).unwrap_or(command);
+    if tagged && (command.get("targetRunId").is_some() || source.get("workspaceStrategy").is_some()) {
+        return Err(CommandError::invalid("unsupported or ambiguous dispatch options"));
+    }
+    let target = source
+        .get("targetRunId")
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| CommandError::invalid("invalid targetRunId"))
+        })
+        .transpose()?;
+    if tagged && matches!(mode, Mode::Restart | Mode::Steer) != target.is_some() {
+        return Err(CommandError::invalid(
+            "targetRunId is required only for steer and restart",
+        ));
+    }
+    if let Some(explicit) = command.get("explicitQueue") {
+        if explicit.as_bool() != Some(true)
+            || !matches!(mode, Mode::Queue | Mode::Start)
+            || target.is_some()
+            || command.get("deliveryIntent").is_some()
+        {
+            return Err(CommandError::invalid("conflicting explicit queue options"));
+        }
+        return Ok((Mode::Queue, None));
+    }
+    if let Some(intent) = command.get("deliveryIntent") {
+        match intent.as_str() {
+            // No live provider capabilities have been established for an automatic steer.
+            Some("auto") if mode != Mode::Defer => return Ok((Mode::Queue, target)),
+            Some("steer") if mode == Mode::Steer => {}
+            Some("restart") if mode == Mode::Restart => {}
+            _ => {
+                return Err(CommandError::invalid(
+                    "unsupported delivery intent for this dispatch mode",
+                ))
+            }
+        }
+    }
+    Ok((mode, target))
+}
+
 fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let thread = call.thread()?.clone();
     if text_of(&thread, "statusId").as_deref() != Some("AgcActive") {
@@ -233,28 +309,18 @@ fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     if text.len() > TEXT_MAX {
         return Err(CommandError::invalid("the message text is over 2 MiB"));
     }
-    let mode = match call.text("dispatchMode") {
-        Some(name) => {
-            Mode::parse(&name).ok_or_else(|| CommandError::invalid(format!("{name} is not a dispatch mode")))?
-        }
-        None => {
-            let follow = crate::settings::client_settings().remove("followUpBehavior");
-            if follow.as_ref().and_then(serde_json::Value::as_str) == Some("queue") {
-                Mode::Queue
-            } else {
-                Mode::Steer
-            }
-        }
-    };
+    let (mode, target) = dispatch_options(call.command)?;
     // only this thread's own top-level runs hold the queue; a child run (parentRunId) never does (plan NC-1)
     let active = runs(call, ACTIVE)?;
-    let active_id = active.first().and_then(|row| text_of(row, "runId"));
+    let active_id = active.first().and_then(|row| text_of(row, "agentRunId"));
     let queued = runs(call, &[QUEUED])?;
     let held = queued
         .iter()
         .any(|row| text_of(row, "queueHeld").as_deref() == Some("Y"));
-    let target = call.text("targetRunId");
     if let Some(target) = &target {
+        if active_id.as_ref() != Some(target) {
+            return Err(CommandError::conflict("the target is not the current top-level run"));
+        }
         let row = run_of_thread(call, target)?;
         if !is_active(&text_of(&row, "statusId").unwrap_or_default()) {
             return Err(CommandError::conflict(format!("run {target} is not active")));
@@ -270,7 +336,7 @@ fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         new_part(facade, &message_id, 1, "AgpkText", &text, None).map_err(|err| failed(&err))?;
         let mut input = facade.make_value(INPUT).map_err(|err| failed(&err))?;
         input.set_sequenced_id_primary(facade).map_err(|err| failed(&err))?;
-        input.set("runId", Value::string(run_id));
+        input.set("agentRunId", Value::string(run_id));
         input.set("inputKindEnumId", Value::string("AgikSteer"));
         input.set("userId", Value::string(call.user_id));
         input.set("messageText", Value::string(&text));
@@ -320,7 +386,7 @@ fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         + 1;
     let mut run = facade.make_value(RUN).map_err(|err| failed(&err))?;
     run.set_sequenced_id_primary(facade).map_err(|err| failed(&err))?;
-    let run_id = text_of(&run, "runId").unwrap_or_default();
+    let run_id = text_of(&run, "agentRunId").unwrap_or_default();
     run.set("conversationId", Value::string(&thread_id));
     run.set("userId", Value::string(call.user_id));
     run.set("runAsUserId", Value::string(call.user_id));
@@ -360,7 +426,11 @@ fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     if let Some(client_id) = call.text("messageId") {
         let mut message = facade
             .find(crate::run::MESSAGE)
-            .and_then(|find| find.eq("messageId", Value::string(&message_id)).disable_authz().one())
+            .and_then(|find| {
+                find.eq("agentMessageId", Value::string(&message_id))
+                    .disable_authz()
+                    .one()
+            })
             .map_err(|err| failed(&err))?
             .ok_or_else(|| CommandError::invalid("the message row is missing"))?;
         message.set("clientMessageId", Value::string(client_id));
@@ -447,14 +517,14 @@ fn respond(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         .facade
         .find(APPROVAL)
         .and_then(|find| {
-            find.eq("approvalId", Value::string(&request_id))
+            find.eq("agentApprovalId", Value::string(&request_id))
                 .for_update(true)
                 .disable_authz()
                 .one()
         })
         .map_err(|err| failed(&err))?
         .ok_or_else(|| CommandError::not_found(format!("there is no request {request_id}")))?;
-    let run_id = text_of(&approval, "runId").unwrap_or_default();
+    let run_id = text_of(&approval, "agentRunId").unwrap_or_default();
     run_of_thread(call, &run_id)?;
     if text_of(&approval, "notResumable").as_deref() == Some("Y") {
         return Err(CommandError {
@@ -556,7 +626,7 @@ fn queued_reorder(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let (run_id, mut run) = queued_run(call)?;
     let queued: Vec<(String, String)> = runs(call, &[QUEUED])?
         .iter()
-        .filter_map(|row| Some((text_of(row, "runId")?, text_of(row, "queueOrderKey")?)))
+        .filter_map(|row| Some((text_of(row, "agentRunId")?, text_of(row, "queueOrderKey")?)))
         .filter(|(id, _)| *id != run_id)
         .collect();
     let key = match call.text("beforeRunId") {
@@ -619,7 +689,7 @@ fn rollback(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let mut run_ids = Vec::new();
     let mut native_turns = 0usize;
     for mut run in rolled {
-        let run_id = text_of(&run, "runId").unwrap_or_default();
+        let run_id = text_of(&run, "agentRunId").unwrap_or_default();
         // a turn the harness had: one per attempt with a turn ref (a run interrupted in the queue had none)
         let attempts = call
             .facade
@@ -646,7 +716,7 @@ fn rollback(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let oldest = call
         .facade
         .find(RUN)
-        .and_then(|find| find.eq("runId", Value::string(&first)).disable_authz().one())
+        .and_then(|find| find.eq("agentRunId", Value::string(&first)).disable_authz().one())
         .map_err(|err| failed(&err))?
         .and_then(|run| crate::support::int_of(&run, "runOrdinal"))
         .unwrap_or(1);

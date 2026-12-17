@@ -204,6 +204,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.server.InstanceSetting settingKey="code.server.sidebarAutoSettleOnMerge" title="Sidebar auto settle on merge" settingGroup="Agent Code: server"
             description="The Agent Code server setting sidebarAutoSettleOnMerge (settings-schema.json, server: boolean); its value is JSON of that type, checked against the schema when Agent Code reads it"
             valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="true" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5067"/>
+    <moqui.server.InstanceSetting settingKey="code.server.signedRecordsRequired" title="Require signed records" settingGroup="Agent Code: server"
+            description="Require valid signatures for Agent Code records"
+            valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="false" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5099"/>
     <moqui.server.InstanceSetting settingKey="code.server.simlockDeviceHosts" title="Simlock device hosts" settingGroup="Agent Code: server"
             description="The Agent Code server setting simlockDeviceHosts (settings-schema.json, server: any); its value is JSON of that type, checked against the schema when Agent Code reads it"
             valueTypeEnumId="IsvJson" maxLength="100000" defaultValue="" editable="Y" managePermission="AgentCodeAdmin" sequenceNum="5068"/>

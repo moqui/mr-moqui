@@ -202,7 +202,7 @@ fn alert(facade: &EntityFacade, user: &str, event: &Event<'_>, now: i64) -> Resu
             let prefs = json_of(d, "agentPrefs");
             prefs["notificationsEnabled"].as_bool() != Some(false) && prefs[event.kind.pref()].as_bool() != Some(false)
         })
-        .filter_map(|d| text_of(d, "subscriptionId"))
+        .filter_map(|d| text_of(d, "webPushSubscriptionId"))
         .collect();
     if allowed.is_empty() {
         return Ok(());

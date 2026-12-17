@@ -97,7 +97,7 @@ fn ops_s0_freeze_withholds_the_value_and_freezes_within_one_transaction() {
     let incident = f
         .find(INCIDENT)
         .unwrap()
-        .eq("incidentId", Value::string(&freeze.incident_id))
+        .eq("monitorIncidentId", Value::string(&freeze.incident_id))
         .disable_authz()
         .one()
         .unwrap()
@@ -244,7 +244,7 @@ fn ops_switch_only_trusted_actors_change_switches_and_permits_expire_within_one_
 fn ops_quar_two_distinct_crashes_quarantine_the_run() {
     let f = facade();
     let mut run = f.make_value(RUN).unwrap();
-    run.set("runId", Value::string("run-q"));
+    run.set("agentRunId", Value::string("run-q"));
     run.create(&f).unwrap();
     let crash = |attempt: &str| record_crash(&f, "run-q", attempt, ErrorClass::RunnerCrash, 5).unwrap();
     assert_eq!(crash("att-1"), CrashVerdict::Restart);
@@ -255,7 +255,7 @@ fn ops_quar_two_distinct_crashes_quarantine_the_run() {
     let row = f
         .find(RUN)
         .unwrap()
-        .eq("runId", Value::string("run-q"))
+        .eq("agentRunId", Value::string("run-q"))
         .disable_authz()
         .one()
         .unwrap()
@@ -292,7 +292,7 @@ fn ops_postmortem_s0_and_s1_need_a_postmortem_link_to_close() {
 
     // An S2 incident closes without one.
     let mut minor = f.make_value(INCIDENT).unwrap();
-    minor.set("incidentId", Value::string("INC-S2"));
+    minor.set("monitorIncidentId", Value::string("INC-S2"));
     minor.set("opsSeverity", Value::string("S2"));
     minor.create(&f).unwrap();
     close_incident(&f, &op(), "INC-S2", 4).unwrap().unwrap();

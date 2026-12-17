@@ -27,7 +27,7 @@ fn facade() -> moqui_core::entity::EntityFacade {
 
 fn add_run(facade: &moqui_core::entity::EntityFacade, run_id: &str, status: &str, events: i64, start: i64) {
     let mut run = facade.make_value(RUN).unwrap();
-    run.set("runId", Value::string(run_id));
+    run.set("agentRunId", Value::string(run_id));
     run.set("statusId", Value::string(status));
     run.set("lastEventSeq", Value::I64(events));
     run.create(facade).unwrap();
@@ -115,7 +115,7 @@ fn a_changed_event_or_manifest_fails() {
     let mut event = facade
         .find(RUN_EVENT)
         .unwrap()
-        .eq("runId", Value::string("R1"))
+        .eq("agentRunId", Value::string("R1"))
         .eq("eventSeq", Value::I64(2))
         .disable_authz()
         .one()

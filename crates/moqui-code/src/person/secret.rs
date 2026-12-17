@@ -93,7 +93,7 @@ pub fn tool_result(answered: &Answered) -> serde_json::Value {
 fn run_row(facade: &EntityFacade, run_id: &str) -> Result<Option<EntityValue>, Error> {
     facade
         .find(RUN)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .disable_authz()
         .one()
 }

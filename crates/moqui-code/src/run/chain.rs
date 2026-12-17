@@ -57,7 +57,7 @@ pub fn fill(
     let text = crate::support::json_text(payload);
     // hash what a reader gets back from the stored text, so a float that does not round-trip still verifies
     let stored: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|_| payload.clone());
-    row.set("runId", Value::string(run_id));
+    row.set("agentRunId", Value::string(run_id));
     row.set("eventSeq", Value::I64(seq));
     row.set("eventType", Value::string(event_type));
     row.set("payloadJson", Value::string(text));
@@ -76,7 +76,7 @@ fn prev_hash(facade: &EntityFacade, run_id: &str, seq: i64) -> Result<String, Er
     }
     let before = facade
         .find(RUN_EVENT)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .eq("eventSeq", Value::I64(seq - 1))
         .disable_authz()
         .one()?;
@@ -94,7 +94,7 @@ fn prev_hash(facade: &EntityFacade, run_id: &str, seq: i64) -> Result<String, Er
 pub fn verify(facade: &EntityFacade, run_id: &str) -> Result<Option<i64>, Error> {
     let rows = facade
         .find(RUN_EVENT)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .order_by("eventSeq", false)
         .disable_authz()
         .list()?;
