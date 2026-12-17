@@ -16,17 +16,18 @@ it finds security problems.
 | --- | --- | --- |
 | `AgentConversation`, `AgentMessage`, `AgentToolCall`, `AgentApproval` | Kept for 365 days after a conversation's last message (`llm-facade/retention@conversation-days`) | What is read |
 | Thumbs with notes (`AgentScore`), refused approvals with feedback, calls taken back (`takenBackDate`), lessons (`AgentLesson`) | Built | The strongest signs |
-| The permission `AgentAudit`, and `AgentAuditLog` for each read of another user's content | Built | Who may run it, and the record that it read |
+| `AgentAuditLog`, a row for each read of another user's content | Built | The record that an audit read it |
+| Artifact authorization, where an Always allow wins over a Deny | Built | Who may use it |
 | Skills as files, which a site skill of the same name overrides; System › LLM › Skills | Built | The instructions, shipped and edited |
 | AI tasks: one completion in a given form, untrusted text wrapped, refused in an open transaction (`AiTaskServices`) | Built | Each step of the audit |
 | Feature bindings with their own model, reasoning level and Local models only | Built | The model of the audit |
 | Monitoring: errors, slow requests, client errors | Built | Read beside the conversations |
-| `SECURITY.md`, the [issue guide](https://moqui.org/m/docs/moqui/Issue+and+Pull+Request+Guide) | Text; no issue template in `.github` | Extended in step 5 |
+| `SECURITY.md`, the [issue guide](https://moqui.org/m/docs/moqui/Issue+and+Pull+Request+Guide) | Text; no issue template in `.github` | Extended in step 6 |
 
 ## The screens
 
-**System › Self Audit**, for `AgentAudit`. (System › Audit is there already, for the entity audit log, so the name says
-which.)
+**System › Self Audit**, for administrators ([who may use it](#who-may-use-it)). (System › Audit is there already, for the
+entity audit log, so the name says which.)
 
 | Screen | Does |
 | --- | --- |
@@ -74,12 +75,37 @@ that are there and only the new conversations.
   becomes an addition to it. A search online is a button of its own.
 - **What a person must read stays small.** That is the safeguard for all the rest, so the ten findings are a limit and no default.
 
+## Private conversations
+
+A conversation may be **private**, from a button in the header of the Assist drawer, its page and the terminal client. It can be
+set and taken back at any time, not only at the start. This is of use without the audit, and is built first (step 1).
+
+- **No analysis reads it**: no self audit, no lessons or skills worded from it, no evaluation dataset, no search of other
+  users' conversations. When it becomes private, what an earlier audit kept of it (its facets) is deleted.
+- **It goes after 7 days** (`llm-facade/retention@private-days`) and not 365, counted from its last message or from when it became
+  private, the later of the two. Otherwise an old conversation would be gone the night it was made private.
+- **Nothing of it stays by a side door.** Today `clean#AgentData` keeps a conversation that a score cites, so a thumb would keep
+  a private one for good: private goes first. It writes no memory and no lesson, its calls are left out of the
+  content log, and those logged before it was private are cleared.
+- **What stays**: the tokens and the cost, which budgets need, with no content; and what the user had it change, whose record is the
+  entity audit log.
+- The header shows that it is private, and when it will be deleted, in plain words. The list of conversations marks it.
+- A call in a chat room has no such button: what is said there is the room's, with the room's retention.
+
+## Who may use it
+
+Not by a permission but by artifact authorization, as the rest of the System app: an Allow at the app's root goes down to its
+screens. The screens and services of the self audit are an artifact group of their own (`SELF_AUDIT`) with a **Deny** for all
+users. A Deny wins over an Allow, so whoever has the System app does not have this by that. `ADMIN` has Always allow on all, which wins over a
+Deny, so administrators have it. A site that wants someone else to run audits gives their group an Always allow on
+`SELF_AUDIT`. The services are in the group too, so that REST, agents and MCP are held as the screens are, and no agent gets a tool of it.
+
 ## Privacy and safety
 
 - **The people whose conversations are read.** The reports speak of patterns and never of persons, and a group of fewer than
   three people is told as "a few". The Assist drawer says that the system's conversations may be audited, with the date of the
   last audit. Each conversation read whole writes an `AgentAuditLog` row, as a read by hand does.
-- **Left out always**: conversations of who opted out (SA1), what is under `ai-opt-out`, encrypted rooms, vaults, personal
+- **Left out always**: private conversations, what is under `ai-opt-out`, encrypted rooms, vaults, personal
   memories, and anything past its retention.
 - **Local models only** is kept: a conversation that was held to local models is read by a local one or not at all.
 - **Text that steers.** Conversations hold text from mail and web pages, which may try to write itself into a public report. It is
@@ -91,15 +117,16 @@ that are there and only the new conversations.
 
 | Step | What | Size |
 | --- | --- | --- |
-| 1 | The entities (`AgentSelfAudit`, its facets, groups and findings), the gathering, the job with its steps | medium |
-| 2 | The skill `self-audit` with its instructions by kind of finding, and the steps' AI tasks | medium |
-| 3 | The screens: Audits, New audit, an audit, Instructions | medium |
-| 4 | The reports for upstream and security, the known issues in the release | small |
-| 5 | Our side: an issue template, a label, [SECURITY.md](../SECURITY.md) and the guide on reporting, and a job that runs a spec that came with an issue in a container before anybody reads the rest | small |
-| 6 | The evaluation below, on Qwen4 and on Sonnet | small |
+| 1 | Private conversations: the flag and its date, the button, retention, and what must not keep or read them | small |
+| 2 | The entities (`AgentSelfAudit`, its facets, groups and findings), the gathering, the job with its steps | medium |
+| 3 | The skill `self-audit` with its instructions by kind of finding, and the steps' AI tasks | medium |
+| 4 | The screens: Audits, New audit, an audit, Instructions | medium |
+| 5 | The reports for upstream and security, the known issues in the release | small |
+| 6 | Our side: an issue template, a label, [SECURITY.md](../SECURITY.md) and the guide on reporting, and a job that runs a spec that came with an issue in a container before anybody reads the rest | small |
+| 7 | The evaluation below, on Qwen4 and on Sonnet | small |
 
-Step 1 comes after part F of [Assist-Upgrades2](Assist-Upgrades2.md), which changes how runs are worked; the rest may
-go on beside it.
+Step 1 needs none of the others and may be built at any time. Step 2 comes after part F of
+[Assist-Upgrades2](Assist-Upgrades2.md), which changes how runs are worked.
 
 **The evaluation**: a seeded set of conversations with a question asked each month end, a screen whose entries are often
 taken back, a fault with a way to reproduce it, a security problem, an instruction planted in a mail, and a name and an amount that
@@ -115,15 +142,18 @@ The user's, 2026-12-16:
 - Screens in the System app: the history of audits, one to run an audit and see its results, and a viewer and editor of
   the instructions, which are a skill's text.
 - Reports for upstream are filed by a person, as issues that anyone can read; security problems go another way.
+- **SA1** A conversation may be made private at any time, by a button in its header. It is then left out of audits and other
+  analytics, and kept for about 7 days in place of 365.
+- **SA2** Who may use it goes by artifact authorization and not by a permission: denied by default also to those with the
+  System app, and administrators have it by their Always allow.
 
 ## To decide
 
-- **SA1** May a user leave their conversations out? Proposed: yes, by a setting in the Assist drawer, which an administrator may
-  not see the reason of but sees the count of. In a household or a company of three, "a few" hides little.
-- **SA2** Who may run it: `AgentAudit` as proposed, or a permission of its own, since an audit reads all and not one conversation.
 - **SA3** On a schedule: proposed for later, as a job that makes the internal report and tells the administrator.
 - **SA4** Where issues go: GitHub today. The tools are meant not to depend on it, so the address is one setting of the
   release, and the report is plain Markdown.
+- **SA6** Whether an administrator may still open a private conversation by hand. Proposed: yes, since the server is theirs,
+  but with a reason given, which its user is told of.
 - **SA5** A minimum of use, below which an audit says that there is too little to see a pattern. Proposed: 20 conversations.
 
 ## What others do
