@@ -653,7 +653,8 @@ A to D, F and G before H.
 | F4 | merged 2026-12-16 |
 | J3 | merged 2026-12-16 |
 | J2 | merged 2026-12-16 |
-| J4 | second review |
+| J4 | merged 2026-12-16 |
+| J5, J7 | building |
 
 ## Settled before building
 
