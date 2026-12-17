@@ -91,8 +91,9 @@ agentSpec({
             verify() {
                 const board = asUser(() => onBoard(ADD)), live = tidy(board)
                 for (const pattern of [/who inspects/i, /postage/i, /^Customer asks$/, /^Refund$/]) has(live, board, pattern)
-                assert(live.some((e) => e.type == "arrow" && [e.startBinding, e.endBinding].some((b) => b.elementId == "inspect") &&
-                    /inspects/i.test([e.startBinding, e.endBinding].map((b) => board.textOf(board.get(b.elementId))).join())), "no line from the question to the step")
+                // by their words: a shape drawn again has another id
+                const joins = (e, pattern) => [e.startBinding, e.endBinding].some((b) => pattern.test(board.textOf(board.get(b.elementId))))
+                assert(live.some((e) => e.type == "arrow" && joins(e, /^Inspect the goods$/) && joins(e, /who inspects/i)), "no line from the question to the step")
             },
         },
     ],
