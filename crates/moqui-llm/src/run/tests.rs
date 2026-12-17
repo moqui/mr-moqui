@@ -1402,7 +1402,7 @@ fn a_step_of_an_older_holding_writes_nothing_once_the_run_is_claimed_again() {
         &bed.facade,
         RUN,
         &[
-            ("runId", "run-bound"),
+            ("agentRunId", "run-bound"),
             ("userId", USER),
             ("statusId", "AgrWorking"),
             ("durableJobRunId", "job-1"),

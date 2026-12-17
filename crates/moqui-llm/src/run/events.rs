@@ -432,7 +432,7 @@ fn prev_hash(facade: &EntityFacade, run_id: &str, seq: i64) -> Result<String, Er
     }
     let row = facade
         .find(RUN_EVENT)?
-        .eq("runId", Value::string(run_id))
+        .eq("agentRunId", Value::string(run_id))
         .eq("eventSeq", Value::I64(seq))
         .disable_authz()
         .one()?;
