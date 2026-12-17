@@ -78,6 +78,7 @@ const OUT: &str = "runtime/tmp/run-specs";
 const KEPT: Duration = Duration::from_secs(30 * 24 * 3600);
 const SPEC_RUN: &str = "moqui.dev.DevAideSpecRun";
 /// How long a child that was told to stop may take: it stops its database and its browser.
+#[cfg(unix)]
 const STOP_WAIT: Duration = Duration::from_secs(10);
 /// How long the output of a child that has ended is waited for.
 const PIPE_WAIT: Duration = Duration::from_secs(3);
