@@ -590,6 +590,36 @@ fn a_search_of_min_length_zero_asks_as_it_opens_and_one_without_waits_for_a_lett
     assert_eq!(options(&link).len(), 1);
 }
 
+/// Big-Reviews1 4.4 (Q14): opening a search drop-down that may not be empty chooses nothing, whether its answer has
+/// several rows or one, and neither does typing and leaving; the browser's chooses so once the form defaults change.
+#[test]
+fn opening_a_search_drop_down_chooses_nothing() {
+    let empty = DYN_JSON
+        .replace(
+            r#""value": "P1", "options": [{ "value": "P1", "label": "Acme" }]"#,
+            r#""value": "", "options": []"#,
+        )
+        .replace(r#""minLength": 2, "allowEmpty": true"#, r#""minLength": 0"#);
+    for rows in [2, 1] {
+        let (mut session, link) = started("/dyn", &[&empty, PART_JSON, VIEW_JSON]);
+        let choices = [("P2", "Beta"), ("P3", "Gamma")][..rows]
+            .iter()
+            .map(|(value, label)| Choice {
+                value: (*value).to_string(),
+                label: (*label).to_string(),
+            })
+            .collect();
+        link.answer_options("/dyn/parties", map(&[("term", ""), ("pageIndex", "0")]), choices);
+        focus(&mut session, &link, "F.party");
+        press(&mut session, &link, Key::Enter);
+        session.run_now(&link);
+        assert!(session.dropdown_choices().iter().any(|choice| choice.label == "Beta"));
+        assert_eq!(session.buffer("F.party"), "", "{rows} row(s): opening chooses nothing");
+        press(&mut session, &link, Key::Escape);
+        assert_eq!(session.buffer("F.party"), "", "{rows} row(s): leaving chooses nothing");
+    }
+}
+
 const ENTRY_JSON: &str = r#"{
   "v": 1,
   "screen": { "path": "/lines", "title": "Lines" },

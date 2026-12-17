@@ -172,3 +172,32 @@ feature("remote choices retain a selection through form renders and search pages
         assert.equal(chipLabel(), "", "clearing removes the visible selection")
     },
 })
+
+// Big-Reviews1 4.4 (Q14): a server search that may not be empty took the first row of any answer as its value, so opening
+// a picker, or typing and leaving, chose a record nobody picked. With the new form defaults (qvt.formDefaultsV2, off until
+// the 4.3 sweep) only the one row an empty term answers is taken; the old answers still take the first.
+feature("opening a server-search picker chooses nothing with the new form defaults, and the first row with the old", {
+    expect() {
+        const picker = (v2) => mount(`<div><m-drop-down id="pick" name="pick" v-model="fields.pick" server-search :server-min-length="0"
+            options-url="/choices" :options="[]"></m-drop-down><m-drop-down id="only" name="only" v-model="fields.only" server-search
+            :server-min-length="0" options-url="/one" :options="[]"></m-drop-down></div>`, { fields: { pick: null, only: null } },
+            `moqui.qvt.formDefaultsV2 = ${v2};
+            moqui.request = (url, init) => Promise.resolve({json: url === '/one' ? [{value:'O',label:'Only'}]
+                : String(init.params.term || '').includes('Z') ? [{value:'Z',label:'Zebra'}] : [{value:'A',label:'Alpha'},{value:'B',label:'Beta'}]});`)
+        const old = picker(false)
+        old.locator("#pick").click()
+        old.getByRole("option", {name:"Alpha",exact:true}).waitFor()
+        assert.equal(old.evaluate(() => window.vm.fields.pick), "A", "the old answers take the first row on opening")
+
+        const page = picker(true)
+        page.locator("#pick").click()
+        page.getByRole("option", {name:"Beta",exact:true}).waitFor()
+        assert.equal(page.evaluate(() => window.vm.fields.pick), null, "opening chooses nothing")
+        page.locator("#pick").fill("Zebra")
+        page.getByRole("option", {name:"Zebra",exact:true}).waitFor()
+        assert.equal(page.evaluate(() => window.vm.fields.pick), null, "one row for a typed term is not taken either")
+        page.keyboard.press("Escape")
+        page.locator("#only").click()
+        page.waitFor(() => window.vm.fields.only === "O")
+    },
+})

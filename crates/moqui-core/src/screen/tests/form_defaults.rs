@@ -145,3 +145,15 @@ fn each_form_default_renders_its_old_and_new_answer_in_static_tui_and_text() {
     );
     differs(&old, &new, &[("|1,234.50", true), ("    1,234.50", false)]);
 }
+
+/// The browser keeps a copy of the switch (WebrootVue.qvt.js), for what opening a server-search picker chooses (4.4).
+#[test]
+fn the_browser_client_has_the_form_defaults_in_force() {
+    let client = std::fs::read_to_string(format!(
+        "{}/../../runtime/components/base/webroot/screen/webroot/js/WebrootVue.qvt.js",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let copy = format!("qvt.formDefaultsV2 = {};", moqui_lib::form_defaults::FORM_DEFAULTS_V2);
+    assert!(client.contains(&copy), "WebrootVue.qvt.js has no {copy}");
+}
