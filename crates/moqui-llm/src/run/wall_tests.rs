@@ -173,7 +173,7 @@ fn the_answer_reaches_the_manager_only_as_its_user_sends_it() {
         );
         let shown = card["answer"]["shown"].as_str().unwrap();
         // where it would go, by the endpoint itself, and until when they may say
-        let to = json!({"modelId": "wall-a", "name": "Sonnet", "at": "Far (api.far.example)", "local": false, "agentName": "assist"});
+        let to = json!({"modelId": "wall-a", "name": "Sonnet", "at": "Far (api.far.example)", "local": false});
         assert_eq!(card["answer"]["to"], to, "{card}");
         assert_eq!(
             card["answer"]["until"].as_i64(),

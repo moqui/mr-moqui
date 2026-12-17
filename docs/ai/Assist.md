@@ -878,7 +878,7 @@ messages before that sequence, for an earlier page).
   model, `delivery` (`pending`, `with-user`, `delivered`, `withheld`, `disposed`), `sentAs`, `timedOut` (the time for the user's
   decision ran out), the dates, and while the result waits for the
   user `answer` (`{text, images, shown, to, until}`: `to` is the model and the endpoint the manager's next call goes to, read as the
-  call would choose it, with the manager's `agentName`, and null when that cannot be read; `until` is when the time to decide is over;
+  call would choose it, and null when that cannot be read; `until` is when the time to decide is over;
   an image is read as one of the worker's conversation).
 - `conversation.openedFrom`, of a worker's thread: `{conversationId, title, taskId, taskTitle}`, the manager's conversation.
 - `follow` is the follow owner (`clientId`), the page version the server has (`contextVersion`), and whether the
@@ -1745,7 +1745,8 @@ which the client registers and `WebrootVue.qvt.render.js` precompiles (a `webapp
 that loads later registers through `qvt.registerLate(name, def)`. The page's settings carry `assist` (the `llm` feature built
 and enabled and the user's `AgentUse`, from `qapps.xml`); without it the drawer makes no request at all. With it the root
 calls `moqui.assist.start(root)` once mounted, which reads `bootstrap` (the button shows when an agent answers), the tasks
-count, and reopens the tab's conversation of before a reload (`sessionStorage`), or the one `?assist=<conversationId>` names.
+count, and reopens the tab's conversation of before a reload (`sessionStorage`), or the one `?assist=<conversationId>` names,
+at the card of `&assistTask=<taskId>`. Such a link followed within the page opens it too.
 
 **The components.** `m-assist-button` (rightmost in the header, the waiting count as its badge) and `m-shell-assist`, one
 right `q-drawer` of the shell's layout, mounted on first open and kept; what is in it is `m-assist-body`, held in a
@@ -2044,6 +2045,23 @@ said in the polite region.
   replays changes none of them.
 - A write Plan refused (`plan_mode`) is a step that says "Not done: Plan is on, so nothing was changed", not a failure. A
   plan file written with no card (`decisionChannel` `mode`) is a step with a link that opens the file in Dev AIDE.
+
+**The card of the workers** (`js/WebrootAssistWorkers.js`, `moqui.assist.workers`, `m-assist-workers`; [Workers](#workers)). A run has
+one card for all the tasks it gave, above its last line, from `tasks` of `GET conversation`; so it is the same after a reload,
+on another tab and in an old conversation.
+
+- A worker at work has its title, its state in plain words, the agent, the time, the tokens and cost, the model ("fallback" when it
+  stands in for another) and what it does now, with **Stop** and **Open**. A finished one is a line. The tool line moves with
+  `worker.step`; any other `worker.` event has the conversation read again.
+- What a worker waits with, an approval or a question, is under its title with the card it has anywhere, and each is decided by itself.
+- An answer that waits for the user's decision is there whole, as plain text (a long one scrolls until **Show all of it**), with where it would go
+  (`answer.to`), the pictures it names and what becomes of them, until when the user may decide, and **Send it**, **Edit and send** (begun from the
+  answer; Escape leaves it) and **Say only that it is done**. Decided, by the user here or elsewhere or by the time, the
+  card says how.
+- **Open** shows the worker's thread in the drawer to read: a bar with **Back to** the manager's conversation is where the composer was,
+  and goes back to the worker's place on the card.
+- A worker that begins to wait is said to a screen reader and brought into view, and "A worker waits for you" of the status
+  line goes to it.
 
 **Auto-approve** (`js/WebrootAssistAuto.js`, `moqui.assist.auto`; [Auto-approve](#auto-approve)), where the server lists it:
 

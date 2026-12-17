@@ -190,13 +190,7 @@ fn card(caller: &Caller, task: &Task, admin: bool) -> Result<Json, DrawerError> 
             let Some(manager) = run::load_run(facade, &task.run_id)? else {
                 return Ok(Json::Null);
             };
-            let agent = AgentDef::load(facade, &manager.agent_id)?;
-            let mut to = spoken(facade, &registry, &wall::calls_now(&caller.factory, facade, &manager)?)?;
-            to["agentName"] = json!(agent
-                .map(|agent| agent.name)
-                .filter(|name| !name.is_empty())
-                .unwrap_or(manager.agent_id));
-            Ok(to)
+            spoken(facade, &registry, &wall::calls_now(&caller.factory, facade, &manager)?)
         });
         // what it would go to is shown as not known then, and the user decides knowing that
         let to = to.unwrap_or_else(|error: Error| {

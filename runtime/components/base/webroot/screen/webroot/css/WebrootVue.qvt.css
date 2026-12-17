@@ -1363,6 +1363,18 @@ body.m-radius-round :is(.q-btn:not(.q-btn--round), .q-field--outlined .q-field__
 .m-assist-landing summary { display:list-item; cursor:pointer; padding:4px 0; }
 .m-assist-landing-file { border-top:1px solid var(--m-border); }
 .m-assist-landing-why { display:block; padding-inline-start:1em; font-size:.85em; color:var(--m-text-muted); }
+/* the card of an agent's workers: the title gives way last, what is finished is one line, and a long answer scrolls in it */
+.m-assist-worker + .m-assist-worker { border-top:1px solid color-mix(in srgb, currentColor 14%, transparent); }
+.m-assist-worker:focus { outline:2px solid var(--q-primary); outline-offset:-2px; }
+.m-assist-worker-title { min-width:0; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.m-assist-worker-state { flex:none; white-space:nowrap; }
+.m-assist-worker-title--open { white-space:normal; overflow-wrap:anywhere; }
+/* on the line of a finished one its title goes last */
+.m-assist-worker-meta { min-width:0; flex:0 1000 auto; }
+.m-assist-worker-text { max-height:40vh; overflow:auto; overscroll-behavior:contain; }
+.m-assist-worker-text--all { max-height:none; }
+.m-assist-worker-answer .m-assist-pre { padding:6px 8px; border-radius:6px; background:rgba(127,127,127,0.1); }
+.m-assist-worker-back { max-width:100%; }
 .m-assist-landing-diff { max-height:50vh; overflow:auto; overscroll-behavior:contain; white-space:pre-wrap; font-family:var(--m-font-mono); font-size:.8em; line-height:1.5; }
 .m-assist-landing-diff [data-line=added] { background:color-mix(in srgb, var(--q-positive) 16%, transparent); }
 .m-assist-landing-diff [data-line=removed] { background:color-mix(in srgb, var(--q-negative) 16%, transparent); }

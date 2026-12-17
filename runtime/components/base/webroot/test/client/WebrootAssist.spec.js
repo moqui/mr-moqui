@@ -24,6 +24,14 @@ browser.runInPage({
     test: "/files/component/webroot/test/client/pages/WebrootAssistModes.page.js",
 })
 
+// The card of an agent's workers (js/WebrootAssistWorkers.js), in the drawer mounted with Vue and Quasar.
+browser.runInPage({
+    styles: ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css"],
+    scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/WebrootAssist.js", "/js/WebrootAssistWorkers.js",
+        "/js/WebrootAssistImages.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
+    test: "/files/component/webroot/test/client/pages/WebrootAssistWorkers.page.js",
+})
+
 // From WebrootAssistCanvas.spec.js, merged here to share a spec run.
 // The Assist canvas, in the page. Was js/WebrootAssistCanvas.test.js.
 
