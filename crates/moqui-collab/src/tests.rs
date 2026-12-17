@@ -1293,7 +1293,9 @@ fn a_tool_s_edit_of_a_board_reaches_its_editors_and_never_writes_over_theirs() {
     *super::lock(&super::ACCESS_FOR_TEST) = Some(Ok((true, false)));
     let shape = json!({"id":"e","type":"ellipse"});
     assert_eq!(
-        super::edit_board(&key, "eve", &[shape.clone()], None).unwrap_err().code,
+        super::edit_board(&key, "eve", std::slice::from_ref(&shape), None)
+            .unwrap_err()
+            .code,
         403
     );
     *super::lock(&super::ACCESS_FOR_TEST) = Some(Ok((false, false)));

@@ -302,14 +302,19 @@ fn index_after(last: &str) -> String {
     }
 }
 
+/// What [`edit`] came to.
+pub(crate) enum Edit {
+    /// The update for the board and its clients, and the elements as written.
+    Made { update: Vec<u8>, written: Vec<Value> },
+    /// Nothing: someone changed the elements of these ids since they were read.
+    ChangedSince(Vec<String>),
+}
+
 /// The update that puts whole `elements` on a board, and the elements as written. Each is checked against the revision it
 /// was made from: one the board has must come with its `version` and `versionNonce`, and a new one with none. The ids of
 /// those that someone changed since, when there are any, in place of the update. A new element goes above all others, in
 /// the order given; a deleted one stays as a tombstone. `doc` is left as it is.
-pub(crate) fn edit(
-    doc: &Doc,
-    elements: &[Value],
-) -> Result<Result<(Vec<u8>, Vec<Value>), Vec<String>>, super::Refusal> {
+pub(crate) fn edit(doc: &Doc, elements: &[Value]) -> Result<Edit, super::Refusal> {
     let refuse = |why: String| super::Refusal::new(422, why);
     let current = winners(&doc.transact());
     let mut changed_since = Vec::new();
@@ -361,7 +366,7 @@ pub(crate) fn edit(
         written.push(element);
     }
     if !changed_since.is_empty() {
-        return Ok(Err(changed_since));
+        return Ok(Edit::ChangedSince(changed_since));
     }
     let scratch = Doc::new();
     let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
@@ -392,7 +397,7 @@ pub(crate) fn edit(
         }
     }
     let update = scratch.transact().encode_state_as_update_v1(&before);
-    Ok(Ok((update, written)))
+    Ok(Edit::Made { update, written })
 }
 
 /// A `versionNonce`: of two revisions with one version the lowest wins, so another at each edit.

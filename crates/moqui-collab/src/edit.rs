@@ -120,8 +120,8 @@ pub fn edit_board(
         return Err(Refusal::new(404, "board not found"));
     }
     let (update, written) = match board::edit(&room.doc, elements)? {
-        Ok(edit) => edit,
-        Err(since) => return Ok(BoardEdit::ChangedSince(since)),
+        board::Edit::Made { update, written } => (update, written),
+        board::Edit::ChangedSince(since) => return Ok(BoardEdit::ChangedSince(since)),
     };
     if written.is_empty() {
         return Ok(BoardEdit::Written(written));

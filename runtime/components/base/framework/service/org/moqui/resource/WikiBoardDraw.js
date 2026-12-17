@@ -324,12 +324,13 @@ function layer(nodes, links, down) {
             from = to
         }
     }
+    const between = layers.map((_, i) => hops.filter(h => h.level === i))
     const crossings = () => {
         layers.forEach(cells => cells.forEach((cell, i) => { cell.order = i }))
         let count = 0
-        for (let i = 0; i < hops.length; i++) for (let j = i + 1; j < hops.length; j++) {
-            const a = hops[i], b = hops[j]
-            if (a.level === b.level && (a.from.order - b.from.order) * (a.to.order - b.to.order) < 0) count++
+        for (const some of between) for (let i = 0; i < some.length; i++) for (let j = i + 1; j < some.length; j++) {
+            const a = some[i], b = some[j]
+            if ((a.from.order - b.from.order) * (a.to.order - b.to.order) < 0) count++
         }
         return count
     }
