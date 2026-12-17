@@ -615,3 +615,28 @@ test("an approval's rows stay in the card, however long a name is: a file's path
     app.unmount();
     host.remove();
 });
+
+test("what a component shows is told by itself while the agent works, by the tab it follows, and as no navigation", async () => {
+    await open(ASSIST);
+    const shown = Vue.reactive({ unsaved: "" });
+    const at = document.createElement("div");
+    document.body.appendChild(at);
+    const app = Vue.createApp({ data: () => ({ shown }), template: '<m-screen-context :state="{unsaved: shown.unsaved}"></m-screen-context>' });
+    app.component("m-screen-context", qvt.components["m-screen-context"]);
+    app.mount(at);
+    const told = async (unsaved) => {
+        calls = [];
+        shown.unsaved = unsaved;
+        await Vue.nextTick();
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        return made("context").map((one) => [one.stateOnly, one.contextVersion]);
+    };
+    Object.assign(s.convo, { conversationId: "C1", activeRunId: null, contextVersion: 4, follow: { clientId: "tab-a", contextVersion: 4, following: true } });
+    assert.deepEqual(await told("1"), [], "no agent works: the next message says it");
+    s.convo.activeRunId = "R1";
+    assert.deepEqual(await told("2"), [[true, 4]]);
+    s.convo.follow.clientId = "tab-b";
+    assert.deepEqual(await told("3"), []);
+    app.unmount();
+    at.remove();
+});

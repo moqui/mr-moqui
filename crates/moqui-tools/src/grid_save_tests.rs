@@ -21,7 +21,7 @@ use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 use moqui_lib::object::Value;
 
-use super::{check_change, definition, save, Change, Changes};
+use super::{check, check_change, columns, definition, rows, save, Change, Changes, Filter, Source};
 use crate::audit::Actor;
 
 const ACCOUNT: &str = "moqui.security.UserAccount";
@@ -108,7 +108,113 @@ fn the_grid_refuses_an_existing_accounts_identity_fields() {
             ("emailAddress", "new@grid.invalid"),
         ],
     );
-    assert!(check_change(&facade, &entity, &pk_names, "create", 0, &created)
+    assert!(check_change(&facade, &entity, &pk_names, "create", 0, &created, true)
         .unwrap()
         .is_none());
+}
+
+/// What a save would do is told and not done: each row before and after, what it refuses, the rules that run with it and the
+/// rows that refer to one to be deleted.
+#[test]
+fn a_save_is_told_before_it_is_made() {
+    let (ctx, facade) = setup();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let insert = |entity: &str, fields: &[(&str, &str)]| {
+        let mut row = facade.make_value(entity).unwrap();
+        for (name, value) in fields {
+            row.set(*name, Value::string(*value));
+        }
+        row.create(&facade).unwrap();
+    };
+    let (kind, item) = ("moqui.basic.EnumerationType", "moqui.basic.Enumeration");
+    insert(kind, &[("enumTypeId", "GridKind"), ("description", "Kind")]);
+    insert(kind, &[("enumTypeId", "GridFree"), ("description", "Free")]);
+    insert(item, &[("enumId", "GkOne"), ("enumTypeId", "GridKind")]);
+    let stamp = |id: &str| {
+        let row = facade.find(kind).unwrap().eq("enumTypeId", Value::string(id)).one();
+        row.unwrap()
+            .unwrap()
+            .get("lastUpdatedStamp")
+            .map(moqui_lib::object::to_plain_string)
+    };
+    let stamped = |change: Change, id: &str| Change {
+        stamp: stamp(id),
+        ..change
+    };
+    let changes = Changes {
+        updates: vec![
+            stamped(
+                change(&[("enumTypeId", "GridKind")], &[("description", "Kinds")]),
+                "GridKind",
+            ),
+            change(&[("enumTypeId", "GridNone")], &[("nope", "x")]),
+        ],
+        deletes: vec![
+            stamped(change(&[("enumTypeId", "GridKind")], &[]), "GridKind"),
+            stamped(change(&[("enumTypeId", "GridFree")], &[]), "GridFree"),
+        ],
+        ..Changes::default()
+    };
+    let told = check(&facade, kind, &changes).unwrap();
+    assert_eq!(told.refused.len(), 1);
+    assert!(told.refused[0].field_errors.contains_key("nope"));
+    let shown = moqui_lib::json::to_json(&Value::List(told.rows));
+    assert_eq!(
+        shown[0]["fields"],
+        serde_json::json!([{"name": "description", "before": "Kind", "after": "Kinds"}])
+    );
+    assert_eq!(
+        (&shown[2]["pk"]["enumTypeId"], &shown[2]["fields"][0]["before"]),
+        (&"GridFree".into(), &"Free".into())
+    );
+    assert_eq!(told.references, [(item.to_string(), 1)]);
+    let kept = facade
+        .find(kind)
+        .unwrap()
+        .eq("enumTypeId", Value::string("GridKind"))
+        .one();
+    assert_eq!(kept.unwrap().unwrap().get("description"), Some(&Value::string("Kind")));
+    assert!(check(&facade, "moqui.security.UserGroupMember", &changes).is_err());
+}
+
+/// A field kept from AI is in no row an agent reads, takes no filter from it, and no change.
+#[test]
+fn an_agent_reads_and_changes_no_field_kept_from_ai() {
+    let (ctx, facade) = setup();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let entity_name = "moqui.test.TestEntity".to_string();
+    let source = Source::Entity {
+        entity_name: entity_name.clone(),
+        conditions: BTreeMap::new(),
+    };
+    let names = || -> Vec<String> {
+        columns(&facade, &source, &[], &Actor::default())
+            .unwrap()
+            .columns
+            .into_iter()
+            .map(|column| column.name)
+            .collect()
+    };
+    let filtered = || {
+        let filter = Filter {
+            field: "testLong".to_string(),
+            kind: "!empty".to_string(),
+            value: Value::Null,
+        };
+        rows(&facade, &source, &[], 1, 10, &[], &[filter], &Actor::default())
+    };
+    assert!(names().contains(&"testLong".to_string()));
+    assert!(filtered().is_ok());
+    moqui_core::screen::agent_tools::as_agent(|| {
+        assert!(!names().contains(&"testLong".to_string()));
+        assert!(filtered().is_err());
+        let entity = definition(&facade, &entity_name).unwrap();
+        let moved = change(&[], &[("testLong", "1")]);
+        let refused = check_change(&facade, &entity, &[], "create", 0, &moved, false)
+            .unwrap()
+            .unwrap();
+        assert!(refused.field_errors["testLong"].contains("kept from AI"));
+    });
 }

@@ -197,8 +197,29 @@ pub(super) fn sync(caller: &Caller, conversation_id: &str, state: &DrawerState) 
     let Some(browser) = state.browser_state() else {
         return;
     };
+    keep_shown(caller, conversation_id, state);
     if let Err(error) = crate::screen::sync_in(&caller.facade, &caller.user_id, conversation_id, &browser) {
         tracing::warn!("the page of agent conversation {conversation_id} did not sync in: {error}");
+    }
+}
+
+/// Keep what the page's components show now with the conversation, for the tools of its screen
+/// ([`crate::tools::screen_tool::page_state`]). A failure is logged: a tool then knows the page less.
+fn keep_shown(caller: &Caller, conversation_id: &str, state: &DrawerState) {
+    let facade = &caller.facade;
+    let text = json!({"path": state.path, "shown": state.shown}).to_string();
+    let kept = quietly(|| {
+        in_tx(facade, || {
+            facade
+                .find(run::CONVERSATION)?
+                .eq("conversationId", Value::string(conversation_id))
+                .eq("userId", Value::string(&caller.user_id))
+                .disable_authz()
+                .update_all([("pageStateJson".to_string(), Value::String(text))])
+        })
+    });
+    if let Err(error) = kept {
+        tracing::warn!("what the page shows was not kept with agent conversation {conversation_id}: {error}");
     }
 }
 
@@ -479,8 +500,11 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
     let started = start(caller, &request)?;
     if !started.existing && started.state != RunState::Rejected {
         let claimed = claim_follow(caller, &started.conversation_id, &client_id, version, false);
-        if let (Some(id), Some(state)) = (&conversation_id, &state) {
-            sync(caller, id, state);
+        match (&conversation_id, &state) {
+            (Some(id), Some(state)) => sync(caller, id, state),
+            // a new conversation's screen starts on the page
+            (None, Some(state)) => keep_shown(caller, &started.conversation_id, state),
+            _ => {}
         }
         if let Err(error) = run::submit_started(&caller.factory, &started) {
             tracing::error!("agent run {} was not handed to the pool: {error}", started.run_id);
@@ -830,7 +854,8 @@ fn set_status(caller: &Caller, conversation_id: &str, status: &str) -> Result<()
 
 /// `POST context`: the user navigated (or changed the page) in a tab. From the follow owner (or any tab when none
 /// follows, which then does), the page version is raised and the page syncs into the conversation's screen, so the
-/// agent goes on from where the user went; from another tab it changes nothing (`applied` false).
+/// agent goes on from where the user went; from another tab it changes nothing (`applied` false). With `stateOnly` the
+/// user stayed and what the page shows changed: only that is kept, and the conversation's screen stays where it is.
 pub(super) fn context(caller: &Caller, params: &Params) -> Answer {
     let conversation_id = params.required("conversationId")?;
     let client_id = params.client_id("clientId")?;
@@ -848,7 +873,11 @@ pub(super) fn context(caller: &Caller, params: &Params) -> Answer {
         }));
     }
     if let Some(state) = state_of(caller, params) {
-        sync(caller, &conversation_id, &state);
+        if params.flag("stateOnly") == Some(true) {
+            keep_shown(caller, &conversation_id, &state);
+        } else {
+            sync(caller, &conversation_id, &state);
+        }
     }
     Ok(json!({
         "conversationId": conversation_id,

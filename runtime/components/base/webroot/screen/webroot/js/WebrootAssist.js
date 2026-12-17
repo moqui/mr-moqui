@@ -2759,11 +2759,19 @@
                 assist.contextTimer = setTimeout(() => assist.postContext(), 200);
             });
         },
-        postContext() {
+        // What the page's components show changed (the state of an m-screen-context): told while the agent works, so a tool asks of the
+        // page as it is (which rows are not saved), and never as a navigation, which would take the agent's own screen along.
+        pageStateChanged() {
+            const convo = S().convo;
+            if (!convo.conversationId || !convo.activeRunId || convo.follow.clientId !== assist.clientId) return;
+            clearTimeout(assist.stateTimer);
+            assist.stateTimer = setTimeout(() => assist.postContext(true), 500);
+        },
+        postContext(stateOnly) {
             const convo = S().convo;
             if (!convo.conversationId) return Promise.resolve(null);
             return assist.call("context", { conversationId: convo.conversationId, clientId: assist.clientId, contextVersion: convo.contextVersion,
-                state: assist.currentPageState() }, "POST").then((json) => {
+                ...(stateOnly === true ? { stateOnly: true } : {}), state: assist.currentPageState() }, "POST").then((json) => {
                 if (json.follow) assist.takeFollow(convo, json.follow);
                 return json;
             }, () => null);

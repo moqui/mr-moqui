@@ -647,6 +647,26 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="createdKeys" type="List"/>
         </out-parameters>
     </service>
+    <service verb="check" noun="DataGridChanges" type="rust" location="moqui_tools::grid_service::check_data_grid_changes"
+            transaction="ignore">
+        <description>What save#DataGridChanges would do with the same changes, read and not written: refused, the rows it
+            refuses before it writes any; rows, each other change (kind, index, pk) with its fields (name, before, after; of
+            a deleted row every value it has), encrypted values masked; rules, the ids of the entity rules that run with the
+            writes; and references, the entities (entityName, count) whose rows refer by a foreign key to a row to be deleted,
+            which refuses the delete. What a service or a rule refuses as it runs is not told.</description>
+        <in-parameters>
+            <parameter name="entityName" required="true"/>
+            <parameter name="updates" type="List"/>
+            <parameter name="creates" type="List"/>
+            <parameter name="deletes" type="List"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="refused" type="List"/>
+            <parameter name="rows" type="List"/>
+            <parameter name="rules" type="List"/>
+            <parameter name="references" type="List"/>
+        </out-parameters>
+    </service>
     <service verb="find" noun="GridViews" type="rust" location="moqui_tools::grid_service::find_grid_views" transaction="ignore">
         <description>The user's own grid views and the shared ones, by description: viewId, description, ownerUserId,
             isShared, sourceJson, layoutJson, and sqlSource (true for a SQL source, which the screen shows before it

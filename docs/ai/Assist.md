@@ -648,6 +648,22 @@ Tools › Data › Grid) Assist has three tools, defined in `Dashboards/CalcGrid
 - **What a sheet may not tell.** A sheet with a data sheet whose entity has an [opted-out](#ai-opt-out) field, or one over
   SQL, is refused whole to an agent, its panels on a dashboard too: a formula beside it may hold the value.
 
+On the rows of Tools › Data › Grid, for administrators (`Tools/Data/Grid.xml`, `tools/template/GridTools.js`):
+
+| Tool | Does | Asks |
+| --- | --- | --- |
+| `grid_read` | Rows of an entity, a view or a data document, filtered, sorted, by page, with the `_stamp` of each | no |
+| `grid_count` | How many there are | no |
+| `grid_save` | Rows changed, added and deleted, in one transaction | each time |
+
+- **The rights are the grid's**: the Tools app, the entities kept from generic tools, masked values. An opted-out field is in
+  no row, takes no filter or sort, and no change. There is no SQL.
+- **The card** has each row before and after. It names the entity rules that run with the save and the rows that refer to one
+  to be deleted (`check#DataGridChanges`). A row changed since it was read is refused, and so is the approval when another
+  look at the rows says something else. What a service or a rule refuses as it runs shows only then; nothing is saved then.
+- **The user's unsaved cells** stay theirs. The grid's state names the rows that hold some, and a save of one of those is
+  refused. Where no page of theirs follows, the stamp of the row still keeps the later save from writing over the earlier.
+
 ## Choosing a model
 
 The agent evaluation ([Build-Test, Agent evaluation](../Build-Test.md#agent-evaluation)) runs the same tasks on each
@@ -965,6 +981,10 @@ The user navigated (or changed the page) while a conversation is open: `conversa
 does) the server keeps the version and syncs the page into the session, so the agent goes on from where the user went;
 from another tab nothing changes (the owner is checked and claimed under one lock). `{"conversationId", "applied",
 "follow": {"clientId", "contextVersion"}}`; the tab's own version is at least the answer's.
+
+With `stateOnly` true the user stayed and only what the page shows changed (its `state`): the server keeps that for the tools of
+the screen (`get#PageState`), and the session stays where the agent has it. The tab sends it half a second after such a change,
+while a run works.
 
 ### `POST page`
 

@@ -60,6 +60,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, get_agent_approval)?;
     rust_service!(map, abandon_agent_handoff)?;
     rust_service!(map, store_tool_exposure)?;
+    rust_service!(map, get_page_state)?;
     super::agent_admin::register(map)?;
     super::chat::register(map)?;
     super::chat_command::register(map)?;
@@ -118,6 +119,11 @@ fn number(value: Option<u32>) -> Value {
 
 fn count(value: u64) -> Value {
     Value::I64(i64::try_from(value).unwrap_or(i64::MAX))
+}
+
+/// `get#PageState`: what the page shows of the user whose agent calls this tool ([`super::tools::screen_tool::page_state`]).
+fn get_page_state(_parameters: &Parameters, facade: &EntityFacade) -> Out {
+    super::tools::screen_tool::page_state(facade)
 }
 
 /// The AgentAdmin permission, else an error message and false.

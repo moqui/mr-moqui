@@ -1208,6 +1208,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::services::get_call_content",
         "moqui_llm::services::get_dashboard_totals",
         "moqui_llm::services::get_effective_config",
+        "moqui_llm::services::get_page_state",
         "moqui_llm::services::get_prompt_preview",
         "moqui_llm::services::preview_agent_approval",
         "moqui_llm::services::probe_model",

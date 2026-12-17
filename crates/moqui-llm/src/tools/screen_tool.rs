@@ -750,6 +750,47 @@ fn preview_of(
     }))
 }
 
+/// `get#PageState`: what the page of the user shows (`path`, `shown`), as their tab last told the conversation whose agent
+/// runs this tool; neither when no agent's run calls it, or no page follows it. A tool asks it for what only the browser
+/// holds, such as the rows with changes not saved.
+pub(crate) fn page_state(facade: &EntityFacade) -> Result<BTreeMap<String, Value>, Error> {
+    match moqui_core::screen::gate::current_origin() {
+        Some(RenderOrigin::Agent {
+            run_id: Some(run_id), ..
+        }) => page_state_of(facade, &run_id),
+        _ => Ok(BTreeMap::new()),
+    }
+}
+
+/// What the page shows that follows the conversation of `run_id`.
+pub(crate) fn page_state_of(facade: &EntityFacade, run_id: &str) -> Result<BTreeMap<String, Value>, Error> {
+    let mut out = BTreeMap::new();
+    let kept = quietly(|| {
+        let Some(run) = facade
+            .find(run::RUN)?
+            .eq("agentRunId", Value::string(run_id))
+            .disable_authz()
+            .one()?
+        else {
+            return Ok(None);
+        };
+        facade
+            .find(run::CONVERSATION)?
+            .eq(
+                "conversationId",
+                run.get("conversationId").cloned().unwrap_or(Value::Null),
+            )
+            .eq("userId", run.get("userId").cloned().unwrap_or(Value::Null))
+            .disable_authz()
+            .one()
+    })?;
+    let text = kept.as_ref().and_then(|row| crate::text_of(row, "pageStateJson"));
+    if let Some(Json::Object(state)) = text.and_then(|text| serde_json::from_str(&text).ok()) {
+        out.extend(state.iter().map(|(name, value)| (name.clone(), from_json(value))));
+    }
+    Ok(out)
+}
+
 /// What a preview is compared by: a cut text does not say all that changed.
 fn preview_hash(text: &str) -> String {
     moqui_lib::json::canonical_sha256(&json!(text))

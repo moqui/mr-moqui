@@ -102,6 +102,10 @@ links; a view's or a data document's has Related, which opens its main entity in
 - **Not saved in the grid:** views, data document definitions, encrypted fields (shown masked), key fields of an
   update and `lastUpdatedStamp`.
 
+**Before a save.** `check#DataGridChanges` takes the same changes and writes nothing: the rows that would be refused, each
+other row before and after, the entity rules that run with it, and the rows that refer to one to be deleted. Assist's
+`grid_save` shows its user that ([Assist](../ai/Assist.md#sheets-and-data-grids)).
+
 **Conflicts.**
 
 - Each row carries `_stamp`, its `lastUpdatedStamp`.
@@ -229,13 +233,13 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   took `=SUM(Orders!B2:B101)`, and a cell of a row the refresh took away as `#REF!`, as the workbook's own formula would
   be. A conditional format's formulas stay as taken, as the live rules do: the engine moves only the rules of the sheet
   whose rows move, and a data sheet holds none.
+- **Assist's edits** ([Assist](../ai/Assist.md#sheets-and-data-grids)) are in the log as "Assist for" their person, apart from
+  the person's own undo. One of them is taken back on its own (`takeBack#CalcEdit`, `room_takeback.rs`), after a save too,
+  with the cells found where rows, columns and sheets moved them and what was changed since left as it is.
 - **Unsaved edits are kept** in the log until the document is saved: they outlast a restart and everyone leaving, and
   the status line says how many there are. Save document makes a version of everything up to then; Discard takes
   every unsaved edit back, everyone's. A version saved outside CalcGrid (a definition restored, a git pull) begins the
   log again from it.
-- **Assist's edits** ([Assist](../ai/Assist.md#sheets-and-data-grids)) are in the log as "Assist for" their person, apart from
-  the person's own undo. One of them is taken back on its own (`takeBack#CalcEdit`, `room_takeback.rs`), after a save too,
-  with the cells found where rows, columns and sheets moved them and what was changed since left as it is.
 - **Refresh** reads the data sheets again and calculates. When a data sheet has as many rows as before, its rows are
   replaced in the open workbook and only what reads them is calculated again; with another number, the workbook is made
   again from its stored form and every formula over the data moves with the rows. **XLSX** downloads the workbook as it
