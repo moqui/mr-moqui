@@ -232,7 +232,8 @@ fn a_prompt_dropped_inside_an_image_goes_no_further() {
 
 /// `ml/qwen4.js`, whose call with a `stop_after` ends at that step, as a caller that goes away does. With `beside` another
 /// conversation runs with the call, whose later piece has an object that only looks like an image; with `wrote`, tokens
-/// the model is made to write before `next` is asked in the same conversation, and alone.
+/// the model is made to write before `next` is asked in the same conversation, and alone; with `thought_end`, the token
+/// that ends the thought its reply begins in.
 const SCRIPT: &str = r#"
 return Object.assign({}, M, {
     start: undefined,
@@ -262,6 +263,8 @@ return Object.assign({}, M, {
             const alone = M.generate(model, opts.next, Object.assign({}, next, {cache: null}), () => true)
             return say({went_on: went_on.text, cached: went_on.usage.cached, alone: alone.text})
         }
+        // a thought that the prompt opens and this token ends, as the tiny vocabulary has no think tokens
+        if (opts.thought_end) Object.assign(model, {think_open: 256, think_close: opts.thought_end})
         let steps = 0
         const stop = opts.stop_after
         const job = M.start(model, messages, opts, t => (stop && steps >= stop ? false : onToken(t)))
@@ -623,6 +626,39 @@ fn a_written_image_token_is_no_image() {
         assert_eq!(got["went_on"], got["alone"], "{grid:?}");
         assert!(got["cached"].as_u64().unwrap() > 0, "{got}");
     }
+}
+
+/// A reply that begins in a thought is held to its schema from the token after the thought's end on. (That the thought is
+/// taken without drafts, which could go past its end, is not shown: the tiny model's are hardly ever kept.)
+#[test]
+fn a_schema_holds_from_the_thoughts_end() {
+    let dir = scratch("thought");
+    let (_engine, session) = session(&dir);
+    let messages = json!([{"role": "user", "content": "classify"}]);
+    // the tiny model writes the token by chance
+    let mut ended = 0;
+    for seed in 0..60 {
+        let request = Request::Generate {
+            messages: messages.clone(),
+            options: json!({"thought_end": u32::from(b'A'), "seed": seed, "temperature": 1.5, "max_tokens": 600,
+                "schema": {"enum": ["spam", "ham"]}}),
+            images: Vec::new(),
+        };
+        let Some(Event::Done(Ok(Response::Generated { result, .. }))) = session.send(request).last() else {
+            panic!("no reply")
+        };
+        let text = result["text"].as_str().unwrap();
+        let Some((_, after)) = text.split_once('A') else {
+            continue;
+        };
+        assert!(["\"spam\"", "\"ham\""].contains(&after.trim_start()), "{text:?}");
+        assert_eq!(result["finish"], "stop", "{result}");
+        ended += 1;
+        if ended == 3 {
+            return;
+        }
+    }
+    panic!("{ended} thoughts ended");
 }
 
 /// The text of an assistant's parts has no media token, as its text alone has none.
