@@ -467,11 +467,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <container-box id="SystemAttention"><box-header title="Needs attention"/><box-body-nopad>
                         <section name="AttentionItems" condition="attentionItems?.length"><widgets>
                             <form-list name="AttentionList" list="attentionItems" skip-form="true" skip-header="true" paginate="false">
-                                <field name="severityText"><default-field title="Level"><render-mode>
-                                    <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${severityColor}">${severityText}</q-chip>]]></text>
-                                    <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: severityText})}]]></text>
-                                    <text type="html"><![CDATA[<span data-level>${severityText}</span>]]></text>
-                                </render-mode></default-field></field>
+                                <field name="severityText"><default-field title="Level"><status-chip text="${severityText}" color="${severityColor}"/></default-field></field>
                                 <field name="itemText"><default-field title="What">
                                     <link url="${itemLink}" text="${itemText}" link-type="anchor" parameter-map="itemParameters" condition="itemLink"/>
                                     <label text="${itemText}" condition="!itemLink"/>
@@ -497,11 +493,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <text type="tui"><![CDATA[${JSON.stringify(meterShown ? {t: "text", text: meterBar} : [])}]]></text>
                             <text type="html"><![CDATA[${meterShown ? '<progress max="100" value="' + meterPercent + '"></progress>' : ''}]]></text>
                         </render-mode></default-field></field>
-                        <field name="levelText"><default-field title="Level"><render-mode>
-                            <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${levelColor}">${levelText}</q-chip>]]></text>
-                            <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: levelText})}]]></text>
-                            <text type="html"><![CDATA[<span data-level>${levelText}</span>]]></text>
-                        </render-mode></default-field></field>
+                        <field name="levelText"><default-field title="Level"><status-chip text="${levelText}" color="${levelColor}"/></default-field></field>
                         <columns type="mobile">
                             <column><field-ref name="name"/><field-ref name="text"/></column>
                             <column><field-ref name="levelText"/><field-ref name="meterValue"/></column>
@@ -560,11 +552,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <link url="${screenLink}" text="${name}" link-type="anchor"/>
                             </default-field></field>
                             <field name="detail"><default-field title="Detail"><display/></default-field></field>
-                            <field name="stateText"><default-field title="State"><render-mode>
-                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateText}</q-chip>]]></text>
-                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateText})}]]></text>
-                                <text type="html"><![CDATA[<span data-level>${stateText}</span>]]></text>
-                            </render-mode></default-field></field>
+                            <field name="stateText"><default-field title="State"><status-chip text="${stateText}" color="${stateColor}"/></default-field></field>
                             <columns type="mobile">
                                 <column><field-ref name="name"/><field-ref name="detail"/></column>
                                 <column><field-ref name="stateText"/></column>
@@ -580,11 +568,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <link url="${screenLink}" text="${name}" link-type="anchor"/>
                             </default-field></field>
                             <field name="detail"><default-field title="Detail"><display/></default-field></field>
-                            <field name="stateText"><default-field title="State"><render-mode>
-                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateText}</q-chip>]]></text>
-                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateText})}]]></text>
-                                <text type="html"><![CDATA[<span data-level>${stateText}</span>]]></text>
-                            </render-mode></default-field></field>
+                            <field name="stateText"><default-field title="State"><status-chip text="${stateText}" color="${stateColor}"/></default-field></field>
                             <columns type="mobile">
                                 <column><field-ref name="name"/><field-ref name="detail"/></column>
                                 <column><field-ref name="stateText"/></column>

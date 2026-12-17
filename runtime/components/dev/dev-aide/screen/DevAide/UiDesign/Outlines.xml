@@ -320,12 +320,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="countsText"><default-field title="Contents"><display/></default-field></field>
                 <field name="activitiesText"><default-field title="Activities" tooltip="The activities its elements are based on"><display/></default-field></field>
                 <field name="screenStateText"><default-field title="Screen">
-                    <render-mode>
-                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${
-                            stateColor}">${WebUtilities.encodeHtml(screenStateText)}</q-chip>]]></text>
-                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", style: "strong", text: screenStateText})}]]></text>
-                        <text type="html">${WebUtilities.encodeHtml(screenStateText)}</text>
-                    </render-mode>
+                    <status-chip text="${screenStateText}" color="${stateColor}"/>
                 </default-field></field>
                 <field name="imagesText"><default-field title="Images" tooltip="Attached wireframes"><display/></default-field></field>
                 <columns type="mobile">
@@ -352,12 +347,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" text="${found.description}" condition="found.description" id="OutlineDescription"/>
                 <container style="row items-center q-gutter-sm" id="OutlineScreen">
                     <label text="Screen:" style="text-weight-medium"/>
-                    <render-mode>
-                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${screenColor}">${
-                            WebUtilities.encodeHtml(screenInfo.stateText || '')}</q-chip>]]></text>
-                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", style: "strong", text: screenInfo.stateText || ''})}]]></text>
-                        <text type="html">${WebUtilities.encodeHtml(screenInfo.stateText || '')}</text>
-                    </render-mode>
+                    <status-chip text="${screenInfo.stateText || ''}" color="${screenColor}"/>
                     <label text="${screenInfo.artifact}" style="m-dev-mono text-caption" condition="screenInfo.artifact"/>
                     <link url="${screenInfo.builderUrl}" url-type="plain" text="Open in screen builder" link-type="anchor" icon="sym_o_design_services"
                             condition="screenInfo.builderUrl" id="OutlineBuilderLink"/>

@@ -75,7 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="instanceId"><default-field title="Member"><display style="text-weight-medium"/></default-field></field>
                 <field name="pairedNodeId"><default-field title="Local node"><display/></default-field></field>
                 <field name="work"><default-field title="New work">
-                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${workColor}">${workLabel}</q-chip>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: workLabel})}]]></text></render-mode>
+                    <status-chip text="${workLabel}" color="${workColor}"/>
                 </default-field></field>
                 <field name="inFlightText" align="right"><default-field title="In flight" tooltip="Requests, calls and tunnel opens sent and not answered yet"><display/></default-field></field>
                 <field name="requestsText" align="right"><default-field title="Sent"><display/></default-field></field>

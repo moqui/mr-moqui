@@ -169,12 +169,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="hostName"><default-field title="Name"><display style="text-weight-medium"/></default-field></field>
                 <field name="reasonsText"><default-field title="Answered as"><display/></default-field></field>
                 <field name="certificate"><default-field title="Certificate">
-                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${certColor}">${certLabel}</q-chip>]]></text><text type="html"><![CDATA[<span class="text-${certColor}">${certLabel}</span>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: certLabel})}]]></text></render-mode>
+                    <status-chip text="${certLabel}" color="${certColor}"/>
                 </default-field></field>
                 <field name="certText"><default-field title=""><display/></default-field></field>
                 <field name="fileText"><default-field title="From"><display/></default-field></field>
                 <field name="acme"><default-field title="ACME">
-                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateLabel}</q-chip>]]></text><text type="html"><![CDATA[<span class="text-${stateColor}">${stateLabel}</span>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateLabel})}]]></text></render-mode>
+                    <status-chip text="${stateLabel}" color="${stateColor}"/>
                 </default-field></field>
                 <field name="acmeText"><default-field title="Renewal"><display/></default-field></field>
                 <field name="tools" align="right"><default-field title="">

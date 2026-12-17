@@ -110,12 +110,7 @@
                     </field>
                     <field name="statusName">
                         <default-field title="State">
-                            <render-mode>
-                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${statusColor}">${
-                                    WebUtilities.encodeHtml(statusName)}</q-chip>]]></text>
-                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: statusName})}]]></text>
-                                <text type="html">${statusName}</text>
-                            </render-mode>
+                            <status-chip text="${statusName}" color="${statusColor}"/>
                         </default-field>
                     </field>
                     <field name="documentName"><default-field title="Source"><display text="${documentName || dataDocumentId}"/></default-field></field>

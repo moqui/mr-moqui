@@ -101,11 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label text="${run.title}" type="p" style="text-caption m-muted q-mb-none"/>
                     </container>
                     <container style="col-auto">
-                        <render-mode>
-                            <text type="qvt"><![CDATA[<q-chip square class="q-ma-none m-tonal text-${stateColor}">${run.stateText}</q-chip>]]></text>
-                            <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: run.stateText})}]]></text>
-                            <text type="html">${run.stateText}</text>
-                        </render-mode>
+                        <status-chip text="${run.stateText}" color="${stateColor}" size="md"/>
                     </container>
                     <container style="col-auto">
                         <link url="//apps/system/Monitor/TraceDetail" text="Trace in Monitor" icon="sym_o_account_tree" condition="traceOpen"
@@ -158,11 +154,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </field>
                             <field name="stateText">
                                 <default-field title="State">
-                                    <render-mode>
-                                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateText}</q-chip>]]></text>
-                                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateText})}]]></text>
-                                        <text type="html">${stateText}</text>
-                                    </render-mode>
+                                    <status-chip text="${stateText}" color="${stateColor}"/>
                                 </default-field>
                             </field>
                             <field name="detailText"><default-field title="Reason and next step"><display/></default-field></field>

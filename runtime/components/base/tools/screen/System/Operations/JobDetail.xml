@@ -174,11 +174,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label text="${job.jobName}" type="p" style="text-caption m-muted q-mb-none"/>
                     </container>
                     <container style="col-auto">
-                        <render-mode>
-                            <text type="qvt"><![CDATA[<q-chip square class="q-ma-none m-tonal text-${stateColor}">${job.stateText}</q-chip>]]></text>
-                            <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: job.stateText})}]]></text>
-                            <text type="html">${job.stateText}</text>
-                        </render-mode>
+                        <status-chip text="${job.stateText}" color="${stateColor}" size="md"/>
                     </container>
                     <container style="col-auto">
                         <link url="../JobRuns" text="Runs" icon="sym_o_history" parameter-map="{jobName:jobName}"/>

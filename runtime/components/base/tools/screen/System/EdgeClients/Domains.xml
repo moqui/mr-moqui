@@ -156,7 +156,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="hostName"><default-field title="Host name"><display style="text-weight-medium"/></default-field></field>
                 <field name="nodeId"><default-field title="Local node"><display/></default-field></field>
                 <field name="mode"><default-field title="Mode">
-                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${modeColor}">${modeLabel}</q-chip>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: modeLabel})}]]></text></render-mode>
+                    <status-chip text="${modeLabel}" color="${modeColor}"/>
                 </default-field></field>
                 <field name="cookieText"><default-field title="Sticky by" tooltip="A terminate name's requests go to its local node's members sticky by this cookie; a passthrough name's connections by the client's address"><display/></default-field></field>
                 <field name="tools" align="right"><default-field title="">

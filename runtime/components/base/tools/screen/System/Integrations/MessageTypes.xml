@@ -109,11 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="recoveryText"><default-field title="Recovery registered"><display/></default-field></field>
                     <field name="changeText">
                         <default-field title="Administration">
-                            <render-mode>
-                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${changeColor}">${changeText}</q-chip>]]></text>
-                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: changeText})}]]></text>
-                                <text type="html">${changeText}</text>
-                            </render-mode>
+                            <status-chip text="${changeText}" color="${changeColor}"/>
                         </default-field>
                     </field>
                     <columns type="mobile">

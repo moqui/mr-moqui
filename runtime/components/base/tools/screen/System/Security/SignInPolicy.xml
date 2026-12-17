@@ -210,11 +210,8 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="appName"><default-field title="App"><display/></default-field></field>
                             <field name="factorText">
                                 <default-field title="Second factor">
-                                    <render-mode>
-                                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal ${requireAuthcFactor === 'Y' ? 'text-primary' : 'text-grey-7'}">${factorText}</q-chip>]]></text>
-                                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: factorText})}]]></text>
-                                        <text type="html">${factorText}</text>
-                                    </render-mode>
+                                    <status-chip text="${factorText}"
+                                        color="${requireAuthcFactor === 'Y' ? 'primary' : 'grey-7'}"/>
                                 </default-field>
                             </field>
                             <field name="ipText"><default-field title="Allowed addresses"><display/></default-field></field>

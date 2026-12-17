@@ -81,12 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="label"><default-field title="Label"><display/></default-field></field>
                             <field name="stateText">
                                 <default-field title="State">
-                                    <render-mode>
-                                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${html(stateColor)}">${html(stateText)}</q-chip>]]></text>
-                                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateText})}]]></text>
-                                        <text type="html">${html(stateText)}</text>
-                                        <text type="text,csv">${stateText}</text>
-                                    </render-mode>
+                                    <status-chip text="${stateText}" color="${stateColor}"/>
                                 </default-field>
                             </field>
                             <field name="serverNote"><default-field title="On the server"><display/></default-field></field>

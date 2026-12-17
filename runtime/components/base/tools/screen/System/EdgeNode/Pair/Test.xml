@@ -133,10 +133,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </widgets></section>
                     <form-list name="TestLines" list="testRows" skip-form="true" paginate="false">
                         <field name="label"><default-field title="Check"><display style="text-weight-medium"/></default-field></field>
-                        <field name="state"><default-field title="Result"><render-mode>
-                            <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateLabel}</q-chip>]]></text>
-                            <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateLabel})}]]></text>
-                        </render-mode></default-field></field>
+                        <field name="state"><default-field title="Result"><status-chip text="${stateLabel}" color="${stateColor}"/></default-field></field>
                         <field name="message"><default-field title="What it found"><display/></default-field></field>
                         <columns type="mobile">
                             <column><field-ref name="label"/><field-ref name="message"/></column>
