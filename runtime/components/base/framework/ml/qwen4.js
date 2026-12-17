@@ -561,7 +561,8 @@ function lay_out(model, job) {
     job.base = taken.base
     // the prompt queued a segment at a time, each `marks` entry where one ends (an opening kept for others there, or the
     // messages' end, a snapshot taken for the next turn)
-    job.ids = ids
+    // typed, whose parts are cut at any length (`Array.slice` loses what is past 65,536)
+    job.ids = Uint32Array.from(ids)
     job.images = images
     try {
         in_time(model, job)

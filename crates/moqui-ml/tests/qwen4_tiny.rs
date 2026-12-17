@@ -526,6 +526,31 @@ fn a_call_that_fails_in_its_prompt_fails_alone() {
     assert_eq!(ask(&session, &messages, json!({})).0, alone);
 }
 
+/// A prompt of more tokens than a JavaScript array's first 65,536 slots is queued whole (and stopped, as it would run for
+/// long).
+#[test]
+fn a_prompt_past_65536_tokens_is_queued() {
+    let dir = scratch("long");
+    let engine = shared_engine();
+    let mut spec = shared_spec(&dir, 1);
+    spec.settings["max_tokens"] = json!(80_000);
+    let session = engine.open(&spec, "test", json!({})).unwrap();
+    let pending = session.send(Request::Generate {
+        messages: json!([{"role": "user", "content": "a".repeat(70_000)}]),
+        options: json!({"max_tokens": 1}),
+        images: Vec::new(),
+    });
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    pending.stop();
+    match pending.wait() {
+        Ok(Response::Generated { result, .. }) => {
+            assert_eq!(result["finish"], "stop", "{result}");
+            assert!(result["usage"]["input"].as_u64().unwrap() > 70_000, "{result}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// An image token the model wrote as its reply's last is not the next prompt's image, which is read whole.
 #[test]
 fn a_written_image_token_is_no_image() {
