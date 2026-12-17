@@ -97,6 +97,13 @@ fn after(scratch: &Scratch, session: &Session, roots: &[Root], keep: &[&str], ru
         tree: &tree,
         git: &git(),
         roots,
+        // as a change set's file is found
+        resolve: &|named| {
+            let (id, rest) = named.trim().split_once(':').unwrap();
+            let root = roots.iter().find(|root| root.id == id).unwrap();
+            let found = crate::confine::resolve(&root.path, Path::new("/none"), &[], rest);
+            found.map(|found| found.path).map_err(|err| err.to_string())
+        },
         max_bytes: 10_000,
     };
     sort(&source, &changes, &Keep::of(&globs(keep), "").unwrap())
@@ -200,6 +207,10 @@ fn what_never_comes_back_is_named_with_why() {
         std::fs::write(at("picture.png"), b"\x89PNG\0\0").unwrap();
         std::fs::write(at("long.txt"), "x".repeat(10_001)).unwrap();
         std::fs::write(at("b.txt"), "the run's").unwrap();
+        for name in ["d.sh ", "x\\d.sh", "target/built.txt"] {
+            std::fs::create_dir_all(at("target")).unwrap();
+            std::fs::write(at(name), "another").unwrap();
+        }
         std::fs::write(at("meanwhile.txt"), "the run's").unwrap();
         // the user goes on working here
         std::fs::write(stock.join("b.txt"), "the user's").unwrap();
@@ -219,6 +230,9 @@ fn what_never_comes_back_is_named_with_why() {
         ("long.txt", "more than 10000 bytes"),
         ("b.txt", "not what the run was given"),
         ("meanwhile.txt", "not what the run was given"),
+        ("d.sh ", "taken for another file's"),
+        ("x\\d.sh", "taken for another file's"),
+        ("target/built.txt", "build output"),
     ] {
         assert!(
             why(&sorted, &path(name)).contains(reason),
@@ -226,7 +240,7 @@ fn what_never_comes_back_is_named_with_why() {
             sorted.refused
         );
     }
-    assert_eq!(sorted.refused.len(), 9, "each once: {:?}", sorted.refused);
+    assert_eq!(sorted.refused.len(), 12, "each once: {:?}", sorted.refused);
     assert!(sorted.others.is_empty());
 }
 

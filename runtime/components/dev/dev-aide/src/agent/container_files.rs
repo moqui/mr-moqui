@@ -131,6 +131,8 @@ pub(super) struct Source<'a> {
     pub tree: &'a TreeCopy,
     pub git: &'a Git,
     pub roots: &'a [Root],
+    /// Where `propose_edit` takes a file named `root:path` to be.
+    pub resolve: &'a dyn Fn(&str) -> Result<PathBuf, String>,
     /// The most bytes of a file that the editor writes.
     pub max_bytes: u64,
 }
@@ -303,6 +305,11 @@ fn bring(source: &Source<'_>, change: &Change, origin: Option<&Origin>) -> Resul
         file: format!("{}:{}", root.id, origin.relative),
         ..FileChange::default()
     };
+    // a name with a backslash or a space at its end is another file's to a change set
+    let resolved = (source.resolve)(&file.file)?;
+    if resolved != here {
+        return Err("its name cannot be used here: it would be taken for another file's".into());
+    }
     if change.what == What::Deleted {
         return Ok(FileChange { delete: true, ..file });
     }

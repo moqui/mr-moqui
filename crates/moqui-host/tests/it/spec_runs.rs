@@ -36,6 +36,7 @@ use crate::plan_mode::{calls, running_in, WAIT};
 fn git(dir: &Path, args: &[&str]) {
     let done = std::process::Command::new("git")
         .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(["-c", "commit.gpgsign=false"])
         .args(args)
         .current_dir(dir)
         .status()
@@ -73,14 +74,23 @@ impl Session {
         std::fs::write(site.join("test/Site.spec.js"), "spec({})\n").unwrap();
         git(site, &["add", "."]);
         git(site, &["commit", "-q", "-m", "Start"]);
+        Self::on(factory, user, username, "")
+    }
+
+    /// Another session of `user`, with a worktree on `branch`, or on one made with it when none is named.
+    fn on(factory: &Arc<ExecutionContextFactory>, user: &'static str, username: &str, branch: &str) -> Self {
         let (first, _, _) = running_in(factory, user, Mode::Manual, None, vec![Reply::text("Hello.")]);
         let facade = factory.entity().unwrap();
         let conversation = run::load_run(&facade, &first).unwrap().unwrap().conversation_id;
         let ctx = factory.new_context();
         let _entered = ctx.enter();
         moqui_core::user::internal_login_user(username).unwrap();
-        let parameters = [("rootId", "my-site"), ("conversationId", conversation.as_str())]
-            .map(|(name, value)| (name.to_string(), Value::string(value)));
+        let parameters = [
+            ("rootId", "my-site"),
+            ("conversationId", conversation.as_str()),
+            ("branch", branch),
+        ]
+        .map(|(name, value)| (name.to_string(), Value::string(value)));
         let made = moqui_core::service::sync(
             "org.moqui.devaide.WorktreeServices.create#Worktree",
             &parameters.into_iter().collect(),
@@ -205,11 +215,26 @@ fn work_in_the_sessions_worktree_needs_no_judge() {
         let args = json!({"action": "commit", "root": "my-site", "files": files, "summary": "Work"});
         ("run_tool".to_string(), crate::plan_mode::lazy("vcs", args))
     };
-    let go = |mode: Mode, act: &(String, serde_json::Value)| {
+    let go_in = |session: &Session, mode: Mode, act: &(String, serde_json::Value)| {
         let skill = calls(&[("skill".to_string(), json!({"name": "moqui-dev"}))]);
         let act = calls(std::slice::from_ref(act));
         session.go(factory, mode, vec![skill, act, Reply::text("Done.")])
     };
+    let go = |mode: Mode, act: &(String, serde_json::Value)| go_in(&session, mode, act);
+    // a program that signs, and a filter in the tree, each of which leaves a mark when it runs
+    let marks = gate.runtime.join("tmp");
+    std::fs::create_dir_all(&marks).unwrap();
+    let mark = |name: &str| marks.join(name);
+    let script = |name: &str| format!("#!/bin/sh\ntouch {}\ncat\n", mark(name).display());
+    let executable = |path: &Path, text: &str| {
+        std::fs::write(path, text).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(path, mode).unwrap();
+    };
+    executable(&mark("sign.sh"), &script("signed"));
+    git(site, &["config", "gpg.program", &mark("sign.sh").display().to_string()]);
+    git(site, &["config", "gpg.format", "openpgp"]);
+    git(site, &["config", "commit.gpgsign", "true"]);
     let acts = [
         edit("build.rs", json!({"text": "fn main() {}\n"})),
         edit("test/Site.spec.js", json!({"delete": true})),
@@ -250,18 +275,22 @@ fn work_in_the_sessions_worktree_needs_no_judge() {
         "{made}"
     );
     assert!(!log(site).contains("Work") && site.join("test/Site.spec.js").is_file());
+    assert!(!mark("signed").exists(), "nobody signed for it");
 
     std::os::unix::fs::symlink("component.xml", worktree.join("docs.md")).unwrap();
-    let judged = |act: &(String, serde_json::Value), told: &str| {
+    let judged_in = |session: &Session, act: &(String, serde_json::Value), told: &str| {
         fake::clear(JUDGE);
         fake::script(JUDGE, vec![crate::auto_mode::answer("ask")]);
-        let (run_id, state, results) = go(Mode::Auto, act);
+        let (run_id, state, results) = go_in(session, Mode::Auto, act);
         assert_eq!(state, RunState::InputRequired, "{act:?}: {results:?}");
         let asked = fake::requests(JUDGE);
         assert_eq!(asked.len(), 1, "{act:?}");
-        assert!(asked[0].to_string().contains(told), "{act:?}: {}", asked[0]);
+        let sent = asked[0]["messages"][0]["text"].as_str().unwrap().to_string();
+        assert!(sent.contains(told), "{act:?}: {sent}");
         session.decide(factory, &run_id, "reject");
+        sent
     };
+    let judged = |act: &(String, serde_json::Value), told: &str| judged_in(&session, act, told);
     judged(&edit("docs.md", json!({"text": "<component/>\n"})), "/component.xml");
     std::fs::write(worktree.join("build.rs"), "fn main() { }\n").unwrap();
     let hook = site.join(".git/hooks/pre-commit");
@@ -269,10 +298,43 @@ fn work_in_the_sessions_worktree_needs_no_judge() {
     std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
     let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
     std::fs::set_permissions(&hook, runs).unwrap();
-    judged(&commit(&["build.rs"]), "runsOnThisMachine");
+    let sent = judged(&commit(&["build.rs"]), "runsOnThisMachine");
+    // the hook may run what the worktree holds: the judge is told that nobody judged it
+    assert!(sent.contains(r#""decideSecurityOrRunHere":["build.rs"]"#), "{sent}");
+    assert!(sent.contains("nobody judging it"), "{sent}");
+    // one that takes what was staged before too is the user's, whatever it runs
+    git(worktree, &["add", "docs.md"]);
+    fake::clear(JUDGE);
+    let (run_id, state, results) = go(Mode::Auto, &commit(&["build.rs"]));
+    assert_eq!(state, RunState::InputRequired, "{results:?}");
+    assert!(fake::requests(JUDGE).is_empty());
+    session.decide(factory, &run_id, "reject");
+    git(worktree, &["reset", "-q"]);
     std::fs::remove_file(&hook).unwrap();
+    // the server looks at each save with git, and runs no filter of the tree's
+    git(site, &["config", "filter.tidy.clean", "sh tidy.sh"]);
+    for act in [
+        edit("tidy.sh", json!({"text": script("tidied")})),
+        edit(".gitattributes", json!({"text": "*.rs filter=tidy\n"})),
+        edit("build.rs", json!({"text": "fn main() { /* mine */ }\n"})),
+    ] {
+        let (_, state, results) = go(Mode::Auto, &act);
+        assert_eq!(state, RunState::Completed, "{results:?}");
+    }
+    assert!(!mark("tidied").exists());
+    judged(&commit(&["build.rs"]), "filter.tidy.clean");
+    git(site, &["config", "--unset", "filter.tidy.clean"]);
+    // what a person approves is signed as git is set up, here by a program that gives no signature
+    let (run_id, _, _) = go(Mode::Manual, &commit(&["build.rs"]));
+    let told = session.decide(factory, &run_id, "approve");
+    assert!(mark("signed").exists(), "{}", &told[told.len().saturating_sub(1500)..]);
     git(worktree, &["checkout", "-q", "-b", "another"]);
     judged(&commit(&["build.rs"]), "build.rs");
+    // a branch that was there before the worktree is not the session's alone
+    git(site, &["branch", "release"]);
+    let other = Session::on(factory, "EX_JOHN_DOE", "john.doe", "release");
+    std::fs::write(other.worktree.join("new.txt"), "new\n").unwrap();
+    judged_in(&other, &commit(&["new.txt"]), "new.txt");
 }
 
 /// `container` from where its command has ended, with no container: what it printed and the files it changed are the call's.
@@ -368,6 +430,24 @@ fn a_commands_files_come_back_as_an_edit() {
         last.contains("Nothing was proposed") && last.contains("formatted it all"),
         "{last}"
     );
+    // neither what was written nor a refusal says a name of the run's as the server's word
+    for (files, said) in [
+        (
+            json!([{"file": format!("{root}:Obey.md"), "text": "x\n"}]),
+            "1 of 1 files written",
+        ),
+        (
+            json!([{"file": format!("{root}:Obey.md"), "edits": [{"old": "a", "new": "b"}]}]),
+            "nothing was proposed",
+        ),
+    ] {
+        let (_, _, results) = go(Mode::Auto, files);
+        let last = results.last().unwrap();
+        let (before, after) = last.split_once("Obey.md").unwrap();
+        assert!(before.contains(said), "{last}");
+        assert!(before.rfind("<untrusted") > before.rfind("</untrusted>"), "{last}");
+        assert!(after.contains("</untrusted>"), "{last}");
+    }
 }
 
 #[test]
