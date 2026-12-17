@@ -746,11 +746,12 @@ along with this software (see the LICENSE.md file). If not, see
                             executionContextFactory, and maxIdleTimeout (set to value of @timeout).</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="timeout" type="xs:integer"><xs:annotation><xs:documentation>
                             Milliseconds with nothing from the client before the socket closes.</xs:documentation></xs:annotation></xs:attribute>
-                        <xs:attribute name="enabled" type="endpoint-enabled" default="true"><xs:annotation><xs:documentation>
+                        <xs:attribute name="enabled" type="switch" default="true"><xs:annotation><xs:documentation>
                             true, false, or dev: on only on a dev instance (the default of /agentws, plans/agent-code/14-Security.md
-                            section 1). Any other value is logged as an error and the endpoint is off. Read on each request, so
-                            it switches while the server runs: off, the path answers as one the server does not know (404) and
-                            its open sockets end at once (plans/archive/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
+                            section 1); empty is the endpoint's own default. Any other value is logged as an error and
+                            the endpoint is off. Read on each request, so it switches while the server runs: off, the path
+                            answers as one the server does not know (404) and its open sockets end at once
+                            (plans/archive/Runtime-Config.md 3.8).</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
                 <xs:element minOccurs="0" maxOccurs="unbounded" name="response-header"><xs:complexType>
@@ -2351,8 +2352,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="run-as-exec" type="xs:string" default=""><xs:annotation><xs:documentation>The moqui binary sudo runs as root to start a program as another account (term-exec --run-as), named in the sudoers line; empty is this binary. It and each directory above it must be root's and writable by no one else, or term-exec refuses: whoever could replace it would have root. When this binary's directory is the server user's (/opt/moqui), install a copy only root can change, again at each upgrade (moqui term-exec --print-setup prints how; /usr/local/libexec/moqui/moqui).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="token-key" type="xs:string"><xs:annotation><xs:documentation>The key a command or host session's MOQUI_TERMINAL_TOKEN is signed with, so moqui term inside it reads and drives its user's sessions (generated into runtime/.env as moqui_conf__terminal__token_key).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="screen-scrollback" type="non-neg-int-expandable" default="1000"><xs:annotation><xs:documentation>The lines above the screen that a command or host session's screen as text keeps, for a program or an agent that reads it (get#TerminalScreen).</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="command-line" type="xs:string" default="dev"><xs:annotation><xs:documentation>The moqui> command line in the browser: dev (on a dev instance), true (on for any purpose) or false (off); any other value, empty included, is off and logged as an error.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="host-sessions" type="xs:string" default="dev"><xs:annotation><xs:documentation>Programs on the server's operating system: dev (on a dev instance), true (on for any purpose) or false (off); any other value, empty included, is off and logged as an error.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="command-line" type="switch" default="dev"><xs:annotation><xs:documentation>The moqui> command line in the browser: dev (on a dev instance), true (on for any purpose) or false (off); any other value, empty included, is off and logged as an error.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="host-sessions" type="switch" default="dev"><xs:annotation><xs:documentation>Programs on the server's operating system: dev (on a dev instance), true (on for any purpose) or false (off); any other value, empty included, is off and logged as an error.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="remote" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Command and host sessions from anywhere but the server's own machine, over a secure request with a recent sign-in.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="remote-reauth-minutes" type="non-neg-int-expandable" default="60"><xs:annotation><xs:documentation>How recent the sign-in of a remote command or host session must be.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host-max-sessions" type="non-neg-int-expandable" default="32"><xs:annotation><xs:documentation>The most host sessions at once.</xs:documentation></xs:annotation></xs:attribute>
@@ -2680,7 +2681,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="enabled" type="xs:string" default="true"><xs:annotation><xs:documentation>The LAN
                 path: true (the link key's certificate for moqui-lan/1, the pin and addresses in the client config) or
                 false (none: an app stays on the public name).</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="discovery" type="xs:string" default="dev"><xs:annotation><xs:documentation>The DNS-SD
+            <xs:attribute name="discovery" type="switch" default="dev"><xs:annotation><xs:documentation>The DNS-SD
                 responder for _moqui._tcp on the LAN, with this server's name and its link key's fingerprint in TXT: dev
                 (on a dev instance), true (on for any purpose) or false (off); any other value, empty included, is off and
                 logged as an error. The apps also try the addresses they remember and those announced or entered, which

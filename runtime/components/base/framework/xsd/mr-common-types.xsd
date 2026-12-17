@@ -43,9 +43,11 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="true"/><xs:enumeration value="false"/></xs:restriction></xs:simpleType>
         <xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="\$\{.*"/></xs:restriction></xs:simpleType>
     </xs:union></xs:simpleType>
-    <!-- The switch of a webapp's WebSocket endpoint: true, false, or dev (on only on a dev instance); any other value
-        is logged as an error and counts as off (moqui_core::web::endpoint) -->
-    <xs:simpleType name="endpoint-enabled"><xs:union>
+    <!-- A switch of something meant for development: true (on for any purpose), false (off), or dev (on only on a dev
+        instance). Any other value is logged as an error and counts as off, so a typo never turns one on; what empty
+        does is said on each attribute. Used by a webapp's WebSocket endpoint (moqui_core::web::endpoint), the
+        terminal's command line and host sessions, and the LAN's DNS-SD responder. -->
+    <xs:simpleType name="switch"><xs:union>
         <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="true"/><xs:enumeration value="false"/><xs:enumeration value="dev"/></xs:restriction></xs:simpleType>
         <xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="\$\{.*"/></xs:restriction></xs:simpleType>
     </xs:union></xs:simpleType>
