@@ -12060,7 +12060,7 @@
     });
 
     // The text of the suite shell when the page's labels (qapps.xml, localized there) do not have it.
-    qvt.shellLabels = { terminal: "Terminal UI", menu: "Menu", applications: "Applications", allApplications: "All applications", search: "Search", quickCreate: "Create",
+    qvt.shellLabels = { terminal: "Terminal UI", menu: "Menu", applications: "Applications", allApplications: "All applications", search: "Search", quickCreate: "Create", paletteCreate: "Create: {label}",
         quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", notifications: "Notifications", dialer: "Dialer", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", openInWindow: "Open in a window",
         closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", keysScreen: "This screen", recent: "Recent",
         keysList: "A list row", listMove: "Move to the row before or after", listEnds: "Go to the first or last row", listOpen: "Open the row", listEdit: "Edit the row",
@@ -13208,6 +13208,17 @@
                     seen[action.url] = true;
                     out.push({ title: action.label, subtitle: app.title, icon: action.icon || "sym_o_bolt", url: action.url });
                 }));
+                // the + menu's kinds too, as Create: <label> (Big-Reviews1 6.3, A1-2): those the + menu offers (a kind that needs a
+                // record only with one, a condition-service's kind only where the shell data kept it), each opening its quick-create
+                // dialog; a kind whose screen a palette-action already names is left to that action
+                const titles = {};
+                this.shellApps.forEach((app) => { titles[app.name] = app.title; });
+                this.quickCreateItems.forEach((item) => {
+                    if (seen[item.url]) return;
+                    seen[item.url] = true;
+                    out.push({ title: this.labels.paletteCreate.replace("{label}", item.label || ""), subtitle: titles[item.app] || item.app,
+                        icon: item.icon || "sym_o_add", run: () => this.openQuickCreate(item) });
+                });
                 if (this.canFloatScreen)
                     out.push({ title: this.labels.openInWindow, subtitle: this.headerTitle || "", icon: "sym_o_open_in_new", run: () => this.openScreenWindow() });
                 return out.concat(palette.clientActions());

@@ -568,7 +568,8 @@ is kept with the float places and comes back at a load; the tray's open state st
 
 **Palette** (`m-shell-palette`, id `m-palette`): a `q-dialog` at the top, Ctrl+K or Cmd+K anywhere but in a rich-text editor (which keeps
 Ctrl+K). Groups (`moqui.shellPalette.groups`): Recent before any text; then Screens (the
-apps' menus by title), Saved finds (the current menu data's), Actions (the apps' `paletteActions`), and the `shellSearch` groups, asked
+apps' menus by title), Saved finds (the current menu data's), Actions (the apps' `paletteActions`, then the + menu's kinds as "Create: <label>", which open the quick-create dialog, but
+a kind whose screen a `palette-action` already names), and the `shellSearch` groups, asked
 250 ms after the text stops changing, each up to five rows with a "more" row to its `moreUrl`. `>` shows the actions alone, `:` the screens
 alone, and a source's prefix (`@`, `#`, `~`) only its sources' groups (`groups` of the request). The current app's switchers, its
 sources with a prefix (`paletteLead`, `moqui.shellPalette.leadGroups`: Comms' Chat rooms, the gallery's `~`), come first with no

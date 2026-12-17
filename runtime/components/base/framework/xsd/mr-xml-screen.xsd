@@ -926,7 +926,9 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="label" type="xs:string"/>
     </xs:complexType></xs:element>
     <xs:element name="palette-action"><xs:annotation><xs:documentation>
-        An entry of the palette's Actions group ("Create sales order", "Receive shipment") that opens a screen.
+        An entry of the palette's Actions group ("Receive shipment", "Team planner") that opens a screen as a page. The browser
+        shell's Actions also list each quick-create kind the + menu offers, as "Create: label" opening its dialog, so a
+        palette-action is for what is not a quick create; one that names a quick create's screen takes its place.
     </xs:documentation></xs:annotation><xs:complexType>
         <xs:sequence><xs:element ref="parameter" minOccurs="0" maxOccurs="unbounded"/></xs:sequence>
         <xs:attributeGroup ref="shell-link-attributes"/>
