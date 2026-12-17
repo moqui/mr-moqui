@@ -544,6 +544,20 @@ Left by [Assist-Upgrades](archive/Assist-Upgrades.md), archived 2026-12-16. Its 
 - **Screenshots for an account with `ipAllowed`**: the server signs in from loopback for a picture, so an account that does
   not allow it gets none, and is told so.
 
+## Data for local models only
+
+The user, 2026-12-16. Local models only is a rule about an agent or a feature today, not about data: nothing keeps an agent on a
+remote model from reading a private record itself, and `ai-opt-out` keeps a field from every model, local ones too.
+[Assist-Upgrades2](Assist-Upgrades2.md) F5 has the other half: a local worker's answer waits for its user before a
+remote manager reads it.
+- **A mark one step below `ai-opt-out`**: on a field, a section, a screen, a drive or a folder, a mail account, a chat room, a
+  wiki space. An agent on a remote model is told by its tools that a local worker can read this, so it delegates. One on a
+  local model reads it, and its conversation is held to local models from then on.
+- **What is made from it** carries the mark, or is not made: a record or a file that a held run writes, the index's embeddings, a
+  summary, a picture. This is the hard part, and it decides how far the mark can be promised.
+- **Where it shows**: on the page, in the drawer, and in the local server's log of what was kept back.
+- To decide: whether an administrator alone sets it, or an owner on their own things too.
+
 ## Assist: images in Files and Knowledge
 
 Left out of [Assist-Upgrades](archive/Assist-Upgrades.md) (H, item 5) by the user, 2026-12-16, since it adds to the file entities

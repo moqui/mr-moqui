@@ -97,6 +97,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0232" userGroupId="ADMIN" userPermissionId="VoiceAdmin" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0168" userGroupId="ADMIN" userPermissionId="PushHealthAdmin" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0063" userGroupId="ADMIN" userPermissionId="GIT_CI_ADMIN" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_GIT_REPOSITORY_ADMIN" userGroupId="ADMIN" userPermissionId="GIT_REPOSITORY_ADMIN" fromDate="0" thruDate="1265184000000"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_WIKI_ANY_HTML" userGroupId="ADMIN" userPermissionId="WIKI_ANY_HTML" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0114" userGroupId="ADMIN" userPermissionId="MONITOR_EVAL_RUN" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0120" userGroupId="ADMIN" userPermissionId="MONITOR_REPLAY" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0057" userGroupId="ADMIN" userPermissionId="EMAIL_ACCOUNT_HOSTED" fromDate="0" thruDate="1265184000000"/>

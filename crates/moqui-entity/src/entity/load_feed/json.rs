@@ -134,7 +134,7 @@ fn load_json_document(facade: &EntityFacade, location: &str, value: Json, option
     }
 }
 
-fn json_documents(root: Json) -> Result<(Option<String>, Vec<Json>), Error> {
+pub(super) fn json_documents(root: Json) -> Result<(Option<String>, Vec<Json>), Error> {
     match root {
         Json::Object(pairs) => {
             let file_type = json_object_string(&pairs, "_dataType");
@@ -263,7 +263,7 @@ fn json_service_parameters(pairs: &[(String, Json)]) -> Result<BTreeMap<String, 
     Ok(parameters)
 }
 
-fn json_object_string(pairs: &[(String, Json)], key: &str) -> Option<String> {
+pub(super) fn json_object_string(pairs: &[(String, Json)], key: &str) -> Option<String> {
     pairs.iter().find_map(|(name, value)| {
         if name == key {
             json_scalar_string(value).filter(|text| !text.is_empty())

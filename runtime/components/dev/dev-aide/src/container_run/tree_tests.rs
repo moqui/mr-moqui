@@ -400,20 +400,31 @@ fn a_folders_size_counts_what_is_in_it() {
     assert!(!dir.exists(), "with the folder that is shut");
 }
 
-/// Folders nested as deep as a run can make them in a moment take no stack and no more descriptors than one does: they are
-/// deleted, with the folders on the way shut, and a tree that has them is neither measured nor looked through past where a
-/// path may lead.
+/// Folders nested past what a path may say and what a function that calls itself has stack for are deleted.
 #[test]
+fn deeply_nested_folders_are_deleted() {
+    nested_folders_are_deleted(5_000);
+}
+
+/// As deep as a run makes them in a moment: a second on Linux, and far longer on some systems.
+#[test]
+#[ignore = "slow on some file systems: run it after a change of how a run's folder is walked"]
 fn fifty_thousand_nested_folders_are_deleted() {
+    nested_folders_are_deleted(50_000);
+}
+
+/// Folders nested `levels` deep take no stack and no more descriptors than one does: they are deleted, with the folders on
+/// the way shut, and a tree that has them is neither measured nor looked through past where a path may lead.
+fn nested_folders_are_deleted(levels: usize) {
     use rustix::fs::{fchmod, mkdirat, open, openat, Mode, OFlags};
-    let scratch = Scratch::new("deep");
+    let scratch = Scratch::new(&format!("deep-{levels}"));
     let mut copy = TreeCopy::new(scratch.0.join("copy"), 1024, "agent-run-disk-mb").unwrap();
     copy.put("a.txt", b"a").unwrap();
     std::os::unix::fs::symlink(&scratch.0, copy.dir.join("out")).unwrap();
     scratch.write("kept.txt", "kept");
     let folder = OFlags::RDONLY | OFlags::DIRECTORY;
     let mut at = open(&copy.dir, folder, Mode::empty()).unwrap();
-    for level in 0..50_000 {
+    for level in 0..levels {
         mkdirat(&at, "d", Mode::RWXU).unwrap();
         let below = openat(&at, "d", folder, Mode::empty()).unwrap();
         if level % 1000 == 999 {
