@@ -1095,7 +1095,9 @@ fn scan_page_keys(root: &MNode, file: &mut FileReport) {
         file.page_keys.push((
             line,
             format!(
-                "form-list {form} pages list {list}, but the screen sets the page keys of {other} ({other}PageMaxIndex),                  not {list}Count or {list}PageMaxIndex: the page bar reads the list's own, so it is not drawn and the                  rows past the first page cannot be reached; name the keys for the list shown"
+                "form-list {form} pages list {list}, but the screen sets the page keys of {other} ({other}PageMaxIndex), \
+                 not {list}Count or {list}PageMaxIndex: the page bar reads the list's own, so it is not drawn and the \
+                 rows past the first page cannot be reached; name the keys for the list shown"
             ),
         ));
     }
