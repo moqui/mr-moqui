@@ -599,6 +599,9 @@ From [Assist-Upgrades](archive/Assist-Upgrades.md), checked against the code on 
 - **Claude Code or Codex in a container**: PR #287's adapters. They need exec, credentials and egress rules.
 - **More screen tools**: the second wave is in [Future-Plans](Future-Plans.md#assist-after-the-upgrades).
 - Workers for plain Assist: the engine of F serves any agent with `allowedWorkers`; which would help is not known.
+- **The screen index, built in the background once the server is ready.** The first `discover` on a fresh server builds it
+  (14 s measured in a debug build with all components; the user has seen 6 to 10 s). It must never delay the server's
+  start. Good enough as it is for now (the user, 2026-12-16).
 
 ## Build order
 
@@ -643,10 +646,10 @@ A to D, F and G before H.
 | --- | --- |
 | Fence and J1 | merged 2026-12-16 |
 | Small fixes and A | merged 2026-12-16 |
-| B | building |
+| B | fixing its review |
 | F4 | merged 2026-12-16 |
-| J3 | building |
-| J2 | building |
+| J3 | fixing its review |
+| J2 | second review |
 
 ## Settled before building
 
