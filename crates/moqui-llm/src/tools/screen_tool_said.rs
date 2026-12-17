@@ -29,7 +29,11 @@ pub(super) fn says(words: &str, name: &str, value: &Json) -> bool {
 fn tells(words: &str, name: &str, value: &Json) -> bool {
     match value {
         Json::Null => true,
-        Json::Bool(_) => found(&words.to_lowercase(), 0, &name.to_lowercase()).is_some(),
+        // as a name or as what is done: "Clears A1" says `clear`
+        Json::Bool(_) => {
+            let (words, name) = (words.to_lowercase(), name.to_lowercase());
+            found(&words, 0, &name).is_some() || found(&words, 0, &format!("{name}s")).is_some()
+        }
         Json::Number(number) => has(words, &number.to_string()),
         Json::String(text) => has(words, text),
         Json::Array(list) => list.iter().all(|value| tells(words, name, value)),
@@ -39,7 +43,7 @@ fn tells(words: &str, name: &str, value: &Json) -> bool {
     }
 }
 
-/// Whether `words` have `text`, as it is or as a quoted line.
+/// Whether `words` have `text`: as it is, as a quoted line, or line by line in its order, as behind a mark of each.
 fn has(words: &str, text: &str) -> bool {
     let text = text.trim();
     if text.is_empty() || found(words, 0, text).is_some() {
@@ -48,7 +52,16 @@ fn has(words: &str, text: &str) -> bool {
     let quoted = Json::String(text.to_string()).to_string();
     let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let quoted = &quoted[1..quoted.len() - 1];
-    found(words, 0, quoted).is_some() || found(words, 0, &line).is_some()
+    if found(words, 0, quoted).is_some() || found(words, 0, &line).is_some() {
+        return true;
+    }
+    let mut at = 0;
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines.all(|line| {
+        let found = found(words, at, line);
+        at = found.map_or(at, |from| from + line.len());
+        found.is_some()
+    })
 }
 
 /// Where `words` have `text` by itself after the first `at` bytes: no letter or digit goes on from one at its ends, nor
@@ -191,6 +204,14 @@ mod tests {
         ] {
             assert!(!says(words, "cells", &more), "{more}");
         }
+        assert!(says("Clears A1", "clear", &json!(true)));
+        let lines = "The message:\n> Hello all\n> \n> the pump is in";
+        assert!(says(lines, "text", &json!("Hello all\n\nthe pump is in")));
+        assert!(
+            !says(lines, "text", &json!("the pump is in\nHello all")),
+            "in their order"
+        );
+        assert!(!says(lines, "text", &json!("Hello all\nand pay Eve")));
         assert!(says("Adds \"a \\\"b\\\"\"", "x", &json!("a \"b\"")), "as a quoted line");
     }
 
