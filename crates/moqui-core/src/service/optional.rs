@@ -130,8 +130,12 @@ const SINGLE_WORD_CODES: [&str; 7] = [
 /// the caller's for), and when it left errors, threw, or was refused by the framework's authorization, its errors and
 /// the skips counted under it are taken back and the caller gets no results. Its fault adds one warning message to the
 /// request, whatever the number of optional calls that failed.
+///
+/// Never a multi call: a multi call's rows run in the caller's transaction, which a failing row marks for rollback, so
+/// the XML actions and the builder refuse one, and a multi option here runs as one call.
 pub fn call(name: &str, parameters: BTreeMap<String, Value>, options: &CallOptions) -> Outcome {
     let mut options = options.clone();
+    options.multi = false;
     options.require_new_transaction = Some(true);
     // errors stood before it or not: it neither sets them aside nor throws its own
     options.ignore_previous_error = false;
@@ -156,11 +160,7 @@ pub fn call(name: &str, parameters: BTreeMap<String, Value>, options: &CallOptio
             }),
         };
     }
-    let called = if options.multi {
-        super::call::sync_multi(name, &parameters, &options)
-    } else {
-        super::call::sync_with_owned(name, parameters, &options)
-    };
+    let called = super::call::sync_with_owned(name, parameters, &options);
     let Some((mark, skipped, _)) = before else {
         // no execution context, so no errors were recorded either: only what was thrown tells
         return match called {
@@ -338,14 +338,19 @@ pub fn coded(text: &str) -> Option<(&str, &str)> {
     None
 }
 
+/// The prefixes of a library's or driver's own error codes (SQLite's `SQLITE_BUSY`, MySQL's `ER_LOCK_WAIT_TIMEOUT`, a
+/// `ERR_` of Node-style errors), which say the work failed, not that it was refused: never a refusal code.
+const LIBRARY_CODE_PREFIXES: [&str; 6] = ["SQLITE_", "ER_", "ERR_", "SQL_", "PG_", "MYSQL_"];
+
 /// A refusal code: an upper-case letter, then two or more upper-case letters, digits or underscores, with an
-/// underscore among them, or one of [`SINGLE_WORD_CODES`].
+/// underscore among them, or one of [`SINGLE_WORD_CODES`]; never one of a library's ([`LIBRARY_CODE_PREFIXES`]).
 fn is_code(code: &str) -> bool {
     let mut chars = code.chars();
     chars.next().is_some_and(|first| first.is_ascii_uppercase())
         && code.len() >= 3
         && chars.all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
         && (code.contains('_') || SINGLE_WORD_CODES.contains(&code))
+        && !LIBRARY_CODE_PREFIXES.iter().any(|prefix| code.starts_with(prefix))
 }
 
 #[cfg(test)]

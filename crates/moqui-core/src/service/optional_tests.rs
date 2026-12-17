@@ -93,6 +93,23 @@ const SERVICES: &str = r#"<services>
             found = ec.service.sync().name('opt#Read').parameters({id: 'y'}).optional().call().out.found
         </script></actions>
     </service>
+    <service verb="opt" noun="GuardedCaller" authenticate="false">
+        <out-parameters><parameter name="after"/></out-parameters>
+        <actions>
+            <script>ec.message.addError('a guard refused this record')</script>
+            <service-call name="opt#Read" optional="true" failure-field="failure" out-map="read">
+                <field-map field-name="id" value="x"/>
+            </service-call>
+            <set field="after" value="ran"/>
+        </actions>
+    </service>
+    <service verb="opt" noun="MultiCaller" authenticate="false">
+        <out-parameters><parameter name="refused"/></out-parameters>
+        <actions><script>
+            try { ec.service.sync().name('opt#Read').parameters({id_0: 'a'}).multi(true).optional().call(); refused = 'ran' }
+            catch (err) { refused = String(err?.message ?? err) }
+        </script></actions>
+    </service>
 </services>"#;
 
 fn optional_context() -> (EntityFacade, ExecutionContext) {
@@ -331,4 +348,52 @@ fn a_code_has_an_underscore_or_is_a_known_word() {
     );
     assert_eq!(coded("JSON: bad | URL: worse"), None);
     assert_eq!(coded("xORDER_CLOSED: no"), None, "a code starts a word");
+}
+
+/// A guard's error stands before an optional call: it does not run, and the actions return there as after a plain
+/// call, so nothing after it runs (an async call, an email) despite the guard.
+#[test]
+fn actions_return_at_an_optional_call_after_a_guards_error() {
+    let (_facade, ctx) = optional_context();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let out = super::super::call::sync("opt#GuardedCaller", &BTreeMap::new()).unwrap();
+    assert!(
+        !out.contains_key("after"),
+        "the actions went on past the guard: {out:?}"
+    );
+    assert!(
+        errors(&ctx).iter().any(|error| error.contains("a guard refused")),
+        "{:?}",
+        errors(&ctx)
+    );
+    ctx.message().clear_errors();
+}
+
+/// A multi call's rows run in the caller's transaction, which a failing row would mark for rollback: an optional call is
+/// never one, refused by the builder (and by the XML actions when they load, script::actions).
+#[test]
+fn a_multi_call_cannot_be_optional() {
+    let (_facade, ctx) = optional_context();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let out = super::super::call::sync("opt#MultiCaller", &BTreeMap::new()).unwrap();
+    let refused = out
+        .get("refused")
+        .map(moqui_lib::object::to_plain_string)
+        .unwrap_or_default();
+    assert!(refused.contains("cannot be optional"), "{refused}");
+}
+
+/// A library's own error code says the work failed: `SQLITE_BUSY: ...` is not a refusal code.
+#[test]
+fn a_library_error_code_is_not_a_refusal() {
+    for text in [
+        "SQLITE_BUSY: database is locked",
+        "Error: ER_LOCK_WAIT_TIMEOUT: lock wait",
+        "ERR_SOCKET_CLOSED: gone",
+    ] {
+        assert_eq!(coded_start(text), None, "{text}");
+        assert_eq!(coded(text), None, "{text}");
+    }
 }

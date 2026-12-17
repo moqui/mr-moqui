@@ -483,7 +483,8 @@ fn reject(node: &MNode) -> Result<(), Error> {
 }
 
 /// An optional call (`optional="true"`, Big-Reviews1 4.6) runs in a transaction of its own and takes back its errors, so
-/// it goes with no `ignore-error`, no async run and no transaction but a new one; `failure-field` is its alone.
+/// it goes with no `ignore-error`, no async run, no multi call and no transaction but a new one; `failure-field` is its
+/// alone.
 fn reject_optional(node: &MNode) -> Result<(), Error> {
     let name = node.attribute("name").unwrap_or_default();
     let refused = |why: &str| Err(Error::new(format!("service-call {name}: {why}")));
@@ -498,6 +499,13 @@ fn reject_optional(node: &MNode) -> Result<(), Error> {
     }
     if node.has_attribute("async") && !node.attribute_is("async", "false") {
         return refused("an optional call gives its results or its failure, so it is not async");
+    }
+    // a multi call's rows run in the caller's transaction, which a failing row marks for rollback
+    if node
+        .attribute("multi")
+        .is_some_and(|multi| !multi.is_empty() && multi != "false")
+    {
+        return refused("an optional call runs in a transaction of its own, so it is not a multi call");
     }
     if let Some(tx) = node.attribute("transaction").filter(|text| !text.is_empty()) {
         if tx != "force-new" && tx != "force-cache" {

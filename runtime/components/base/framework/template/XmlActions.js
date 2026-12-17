@@ -437,10 +437,10 @@
             // run (`Found error(s) before service`), and that earlier error (a guard's refusal) stays (Big-Reviews1 NEW-1).
             const ignoreError = attr(node, "ignore-error") === "true";
             const before = ignoreError ? "const mq_error_before = ec.message.hasError();" : optionalLines;
-            // an optional call leaves no error of its own, and errors that stood before it kept it from running: the
-            // actions go on either way
+            // an optional call leaves no error of its own, so an error now stood before it (a guard's refusal, which
+            // kept it from running): the actions return there, as after a plain call, so nothing after it runs
             const errorLines = optional
-                ? ""
+                ? "if (ec.message.hasError()) return;"
                 : ignoreError
                 ? js`
                     if (!mq_error_before && ec.message.hasError()) {

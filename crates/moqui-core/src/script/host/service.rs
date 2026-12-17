@@ -460,6 +460,12 @@ fn call(call: &mut Call<'_>) -> Result<Ret, HostError> {
                 "an async call cannot be optional: it gives no results",
             ));
         }
+        // a multi call's rows run in the caller's transaction, which a failing row marks for rollback
+        if state.options.multi {
+            return Err(HostError::message(
+                "a multi call cannot be optional: its rows run in the caller's transaction",
+            ));
+        }
         let parameters = owned.unwrap_or_else(|| state.parameters.clone());
         return Ok(Ret::Value(
             crate::service::optional::call(&state.name, parameters, &state.options).to_value(),
@@ -564,6 +570,11 @@ fn call_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
         parameters.extend(fields);
     }
     if on(XML_OPTIONAL) {
+        if options.multi {
+            return Err(HostError::message(
+                "a multi call cannot be optional: its rows run in the caller's transaction",
+            ));
+        }
         return Ok(Ret::Value(
             crate::service::optional::call(&name, parameters, &options).to_value(),
         ));
