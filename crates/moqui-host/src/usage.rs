@@ -303,7 +303,7 @@ Forms:
       The sites of the screen and form XML under the runtime components where a form default that
       Big-Reviews1 4.3 changes answers otherwise with the new defaults than with the old (file:line,
       element@attribute, old, new), a form-list read with what it extends, and the written values
-      equal to the default in force. Writes the report to the file or to stdout. Does not fail.
+      equal to the default under both. Writes the report to the file or to stdout. Does not fail.
 
   moqui lint --entities [--write-baseline FILE | --baseline FILE | --snapshot FILE [--base FILE] | --compare FILE]
       Check merged definitions for the loaded component set without opening a database.

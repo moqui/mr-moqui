@@ -311,10 +311,13 @@ pub struct FileReport {
     /// `//Name...` or an expression reading `sharedLinks`, `appLinks` or `linkBase` ([`scan_plain_screen_links`]). A
     /// plain url is written as it is, so the browser reads `//People/...` as a host. A warning.
     pub plain_screen_links: Vec<(u32, String)>,
-    /// Written form attributes equal to the default in force, as (line, `element@attribute="value"`)
-    /// ([`crate::form_defaults::written_defaults`], Big-Reviews1 4.3). A warning, counted by attribute: `moqui lint
-    /// --report-defaults` lists the sites.
+    /// Written form attributes equal to the default under the old answers and the new, as (line,
+    /// `element@attribute="value"`) ([`crate::form_defaults::written_defaults`], Big-Reviews1 4.3). A warning, counted by
+    /// attribute: `moqui lint --report-defaults` lists the sites.
     pub written_defaults: Vec<(u32, String)>,
+    /// Form-list attributes that contradict each other ([`crate::form_defaults::contradictions`]): `skip-form="true"`
+    /// with a transition, or with `multi="true"`. A warning.
+    pub form_contradictions: Vec<(u32, String)>,
     /// Screen action keys (`shortcut`) that never act: not one character, a key the clients keep, in a form-list row,
     /// or the second of a key in its scope ([`crate::shortcut_lint`]). A warning.
     pub shortcut_findings: Vec<(u32, String)>,
@@ -631,11 +634,18 @@ impl ScreenLintReport {
             let total: usize = written.values().sum();
             let _ = writeln!(
                 out,
-                "\nForm attributes written with their default: {total}, which say nothing (warning; moqui lint \
-                 --report-defaults lists them)"
+                "\nForm attributes written with their default, before the 4.3 flip and after: {total}, which say nothing \
+                 (warning; moqui lint --report-defaults lists them)"
             );
             for (detail, count) in &written {
                 let _ = writeln!(out, "  {detail}: {count}");
+            }
+            let contradictions: usize = self.files.iter().map(|file| file.form_contradictions.len()).sum();
+            let _ = writeln!(out, "\nForm-list attributes that contradict each other: {contradictions} (warning)");
+            for file in &self.files {
+                for (line, detail) in &file.form_contradictions {
+                    let _ = writeln!(out, "  {}:{line} {detail}", file.path.display());
+                }
             }
             let keys: usize = self.files.iter().map(|file| file.shortcut_findings.len()).sum();
             let _ = writeln!(out, "\nScreen action keys (shortcut) that never act: {keys} (warning)");
@@ -815,6 +825,7 @@ fn scan_screen_text(
     scan_page_keys(&root, &mut file);
     scan_form_field_names(&root, &mut file);
     file.written_defaults = crate::form_defaults::written_defaults(&root);
+    file.form_contradictions = crate::form_defaults::contradictions(&root);
     scan_list_priorities(&root, &mut file);
     crate::shortcut_lint::scan(&root, &mut file.shortcut_findings);
     if root.has_name("screen") {

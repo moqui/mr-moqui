@@ -94,28 +94,34 @@ fn the_report_lists_each_site_whose_answer_differs_with_what_a_list_extends() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Only a value equal to the default under both answers is listed: Posted's `header-dialog="false"` and the
+/// `min-length="1"` are the old defaults, which keep the old answers once the new ones are on.
 #[test]
-fn a_written_value_equal_to_the_default_in_force_is_listed() {
+fn a_written_value_equal_to_the_default_under_both_answers_is_listed() {
     let root = MNode::parse_text("Lists.xml", LISTS).unwrap();
     let written: Vec<String> = written_defaults(&root)
         .into_iter()
         .map(|(line, detail)| format!("{line} {detail}"))
         .collect();
-    if fd::FORM_DEFAULTS_V2 {
-        assert!(
-            written.contains(&"9 form-list@skip-form=\"true\"".to_string()),
-            "{written:?}"
-        );
-    } else {
-        assert_eq!(
-            written,
-            [
-                "4 form-list@header-dialog=\"false\"",
-                "15 drop-down@allow-empty=\"false\"",
-                "17 dynamic-options@min-length=\"1\"",
-            ]
-        );
-    }
+    assert_eq!(written, ["15 drop-down@allow-empty=\"false\""]);
+}
+
+#[test]
+fn skip_form_with_a_transition_or_multi_is_a_contradiction_and_a_conditional_number_a_site_to_read() {
+    let root = MNode::parse_text(
+        "Odd.xml",
+        r##"<screen><widgets>
+        <form-list name="Posted" list="rows" transition="save" skip-form="true" multi="true"/>
+        <form-list name="Shown" list="rows" skip-form="true">
+            <field name="hours"><conditional-field condition="a"><display format="#,##0.00"/></conditional-field>
+                <default-field><display/></default-field></field>
+        </form-list>
+    </widgets></screen>"##,
+    )
+    .unwrap();
+    let found: Vec<u32> = contradictions(&root).into_iter().map(|(line, _)| line).collect();
+    assert_eq!(found, [2, 2]);
+    assert_eq!(conditional_numbers(&root), [4]);
 }
 
 #[test]

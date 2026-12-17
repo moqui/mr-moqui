@@ -15,7 +15,8 @@
 //! The form defaults of Big-Reviews1 4.3 across the screen files ([`moqui_lib::form_defaults`], "How a default is
 //! changed safely", plans/Big-Reviews1.md): `moqui lint --report-defaults` lists each site where the old answer and the
 //! new differ, for the sweep that writes the old value where it must stay, and the screen lint counts the written values
-//! equal to the default in force ([`written_defaults`]). A file walk: nothing is rendered.
+//! equal to the default under both answers ([`written_defaults`]) and the form-list attributes that contradict each other
+//! ([`contradictions`]). A file walk: nothing is rendered.
 //!
 //! A form-list that `extends` another takes that one's attributes and find fields first, as `moqui_core::screen::form`
 //! assembles it, so an inherited `transition` or header field counts.
@@ -48,8 +49,10 @@ pub struct DefaultSite {
 pub struct DefaultsReport {
     /// The sites whose answer differs, by path and line.
     pub sites: Vec<DefaultSite>,
-    /// The written values equal to the default in force, as (path, line, `element@attribute="value"`).
+    /// The written values equal to the default under both answers, as (path, line, `element@attribute="value"`).
     pub written: Vec<(PathBuf, u32, String)>,
+    /// Form-list fields whose number display is only in a `conditional-field`, which the new column rule leaves left.
+    pub conditional_numbers: Vec<(PathBuf, u32)>,
     /// Files that do not parse, with the error; the walk goes on without them.
     pub unparsed: Vec<(PathBuf, String)>,
 }
@@ -87,7 +90,15 @@ impl DefaultsReport {
         }
         let _ = writeln!(
             out,
-            "\n# Written values equal to the default in force: {}",
+            "\n# Number displays only in a conditional-field, a column the new rule leaves left (field@align): {}",
+            self.conditional_numbers.len()
+        );
+        for (path, line) in &self.conditional_numbers {
+            let _ = writeln!(out, "{}:{line}", shown(path));
+        }
+        let _ = writeln!(
+            out,
+            "\n# Written values equal to the default under the old answers and the new: {}",
             self.written.len()
         );
         for (path, line, detail) in &self.written {
@@ -127,6 +138,9 @@ pub fn report_defaults(roots: &[PathBuf]) -> Result<DefaultsReport, Error> {
         sites_of(path, root, &forms, &mut report.sites);
         for (line, detail) in written_defaults(root) {
             report.written.push((path.clone(), line, detail));
+        }
+        for line in conditional_numbers(root) {
+            report.conditional_numbers.push((path.clone(), line));
         }
     }
     let mut qvue = Vec::new();
@@ -397,19 +411,19 @@ fn sites_of(path: &Path, root: &MNode, forms: &FormIndex, out: &mut Vec<DefaultS
     }
 }
 
-/// The written values in `root` equal to the default in force ([`fd::FORM_DEFAULTS_V2`]), as (line,
-/// `element@attribute="value"`): a value that says nothing, and the sweep stops writing. Expressions are left out, and a
-/// form-list's `skip-form` when it extends another, whose `transition` this file may not hold.
+/// The written values in `root` equal to the default under the old answers and the new alike, as (line,
+/// `element@attribute="value"`): a value that says nothing before the flip or after, which can go. A value equal only to
+/// the old default is left out: it is what keeps the old answer when the sweep turns the new ones on. Expressions are left
+/// out, and a form-list's `skip-form` when it extends another, whose `transition` this file may not hold.
 #[must_use]
 pub fn written_defaults(root: &MNode) -> Vec<(u32, String)> {
-    let v2 = fd::FORM_DEFAULTS_V2;
     let mut out = Vec::new();
-    let mut check = |node: &MNode, element: &str, attribute: &str, default: String| {
+    let mut check = |node: &MNode, element: &str, attribute: &str, default: &dyn Fn(bool) -> String| {
         if let Some(written) = node
             .attribute(attribute)
             .filter(|text| !text.is_empty() && !text.contains("${"))
         {
-            if written == default {
+            if written == default(false) && written == default(true) {
                 out.push((node.line(), format!("{element}@{attribute}=\"{written}\"")));
             }
         }
@@ -419,51 +433,87 @@ pub fn written_defaults(root: &MNode) -> Vec<(u32, String)> {
             "form-list" => {
                 if node.attribute("extends").is_none_or(|text| text.is_empty()) {
                     let transition = node.attribute("transition").is_some_and(|text| !text.is_empty());
-                    check(
-                        &node,
-                        "form-list",
-                        "skip-form",
-                        yes(fd::skip_form(None, transition, v2)),
-                    );
+                    check(&node, "form-list", "skip-form", &|v2| {
+                        yes(fd::skip_form(None, transition, v2))
+                    });
                 }
-                check(&node, "form-list", "header-dialog", yes(fd::header_dialog(None, v2)));
+                check(&node, "form-list", "header-dialog", &|v2| {
+                    yes(fd::header_dialog(None, v2))
+                });
                 for field in node.children_named("field") {
-                    let default = fd::align(None, fd::number_field(&field), v2);
-                    check(
-                        &field,
-                        "field",
-                        "align",
-                        if default.is_empty() {
-                            "left".to_string()
-                        } else {
-                            default
-                        },
-                    );
+                    let number = fd::number_field(&field);
+                    check(&field, "field", "align", &|v2| match fd::align(None, number, v2) {
+                        align if align.is_empty() => "left".to_string(),
+                        align => align,
+                    });
                 }
             }
             "drop-down" => {
                 let find = node.parent().is_some_and(|sub| sub.has_name("header-field"));
-                check(&node, "drop-down", "allow-empty", yes(fd::allow_empty(None, find, v2)));
+                check(&node, "drop-down", "allow-empty", &|v2| {
+                    yes(fd::allow_empty(None, find, v2))
+                });
             }
             "dynamic-options" => {
-                check(
-                    &node,
-                    "dynamic-options",
-                    "server-search",
-                    yes(fd::server_search(None, v2)),
-                );
-                check(
-                    &node,
-                    "dynamic-options",
-                    "min-length",
-                    fd::min_length(None, v2).to_string(),
-                );
+                check(&node, "dynamic-options", "server-search", &|v2| {
+                    yes(fd::server_search(None, v2))
+                });
+                check(&node, "dynamic-options", "min-length", &|v2| {
+                    fd::min_length(None, v2).to_string()
+                });
             }
             _ => {}
         }
     }
     out.sort();
     out
+}
+
+/// Form-list attributes that contradict each other (plans/big-reviews1/Framework.md, "How to prove a default flip",
+/// step 3(b)), as (line, detail): `skip-form="true"` on a list with a `transition`, whose rows then post nowhere, and
+/// `multi="true"` with `skip-form="true"`, which draws no form to post the rows in. A warning: an explicit `true` still
+/// wins, and a list may mean it.
+#[must_use]
+pub fn contradictions(root: &MNode) -> Vec<(u32, String)> {
+    let mut out = Vec::new();
+    for node in descendants(root).into_iter().filter(|node| node.has_name("form-list")) {
+        if !node.attribute_is("skip-form", "true") {
+            continue;
+        }
+        let name = node.attribute("name").unwrap_or_default();
+        if node.attribute("transition").is_some_and(|text| !text.is_empty()) {
+            out.push((
+                node.line(),
+                format!("form-list {name}: skip-form=\"true\" with a transition, so its rows post nowhere"),
+            ));
+        }
+        if node.attribute_is("multi", "true") {
+            out.push((
+                node.line(),
+                format!("form-list {name}: multi=\"true\" with skip-form=\"true\", so no form posts its rows"),
+            ));
+        }
+    }
+    out
+}
+
+/// The form-list fields with no number display in their `default-field` and one in a `conditional-field`: the new
+/// column rule ([`fd::number_field`]) leaves them left, for the sweep to read (an `align="right"` where meant).
+fn conditional_numbers(root: &MNode) -> Vec<u32> {
+    descendants(root)
+        .into_iter()
+        .filter(|node| node.has_name("form-list"))
+        .flat_map(|list| list.children_named("field"))
+        .filter(|field| {
+            field.attribute("align").is_none_or(|text| text.is_empty())
+                && !fd::number_field(field)
+                && field
+                    .children_named("conditional-field")
+                    .iter()
+                    .any(|sub| sub.child_iter().any(|widget| fd::number_display(&widget)))
+        })
+        .map(|field| field.line())
+        .collect()
 }
 
 #[cfg(test)]
