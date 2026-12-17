@@ -463,6 +463,12 @@ sentence of about 6 s. The machine's load was 6 to 14.
   models take 0.2 to 0.4 GiB of it, not the 1 and 1.5 their catalog entries said for a CPU too, so a GPU counts 0.5 and 0.75.
 - With both, speech stays live and Qwen4 is usable, so 3 to 5 are built. After the speech models' unload the layers
   were back in 70 to 91 s, and the same prompt gave the same reply at the first speed.
+- **A long prompt ran out of memory by itself**: some 30,000 to 120,000 tokens, with the model alone on the GPUs and 0.9 GiB free,
+  3 times of 5. The sparse attention's scores came in tensors of 64 MiB that grew with each piece, and CUDA's pool, which takes
+  memory 32 MiB at a time, took new parts for each though only 0.2 GiB was in use. In tensors of 8 MiB a prompt of 120,000
+  tokens takes 0.2 GiB.
+- **After a cycle the pool holds 0.4 GiB more** with every layer back, in parts other tensors still hold a piece of; trimming it
+  gives none of that back. So layers return as soon as they fit with what a step needs, with no margin more.
 - **On two GPUs the better answer is the second one**, so a model set to no device goes to a GPU that has room before
   anything moves.
 - **Opened within a moment of each other**, the speech models and Qwen4 all load and work: it waits for their loads, and

@@ -656,7 +656,9 @@ When a load lacks GPU memory on each of them, the engine makes room, where the l
 - **By stepping aside**: for a speech, embedding or reranking model, a large one set to it first moves the experts of as many
   layers to RAM as the load needs, with what its own steps and the loaded models' calls take there (a model's
   `gpu_working_mb` setting, else its working memory), where the RAM and `ml@max-memory-mb` have room for them. It does so
-  between two steps, so a reply it is writing goes on, more slowly. When that is not enough, the idle are unloaded.
+  between two steps, so a reply it is writing goes on, more slowly. Where the model's file has left the page cache, its
+  next step waits for those layers to be read from disk (7 s once for 20 layers). When that is not enough, the idle are
+  unloaded.
 - **In turn.** A small model that needs room made waits, its thread held, for loads under way on its GPUs to end, and a model
   that places itself waits for those on any; its plan leaves the loaded models what their calls take. So a call's speech and
   the model that answers it may open at once.

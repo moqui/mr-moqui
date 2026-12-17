@@ -907,7 +907,8 @@ fn a_models_device_is_any_name_ml_device_takes() {
 #[cfg(feature = "ml")]
 #[test]
 fn the_page_says_what_a_model_holds_and_moved() {
-    use super::engine_side::{aside_text, held_text};
+    use super::engine_side::{aside_text, held_text, sessions_on};
+    use moqui_ml_meta::device::DeviceKind;
     use moqui_ml_proto::types::{Aside, GpuHeld, LoadedModel};
     let gib = 1u64 << 30;
     let on = |device: &str, bytes: u64| GpuHeld {
@@ -925,6 +926,16 @@ fn the_page_says_what_a_model_holds_and_moved() {
         aside: None,
     };
     assert_eq!(held_text(&model), "17.0 GiB: 14.0 GiB on cuda:0, 2.0 GiB on cuda:1");
+    model.gpus.remove(0);
+    let (auto, cuda) = (DeviceKind::Auto, DeviceKind::Cuda(0));
+    assert_eq!(
+        sessions_on(cuda, auto, Some(&model)),
+        "cuda:1",
+        "the one it took, not the one it was tried on"
+    );
+    assert_eq!(sessions_on(cuda, auto, None), "a GPU");
+    assert_eq!(sessions_on(cuda, cuda, None), "cuda:0");
+    assert_eq!(sessions_on(DeviceKind::Cpu, auto, Some(&model)), "cpu");
     model.gpus.clear();
     assert_eq!(held_text(&model), "17.0 GiB");
     let mut aside = Aside {

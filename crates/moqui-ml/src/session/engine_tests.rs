@@ -933,7 +933,7 @@ fn what_is_aside_goes_back_after_a_while() {
     let start = Instant::now();
     let after = |seconds: u64| start + Duration::from_secs(seconds);
     let room = |_: &str| Some(2 * GIB);
-    let none = |_: &str| Some(GIB);
+    let none = |_: &str| Some(GIB - 1);
     assert!(st.going_back(after(0), &room).is_empty(), "it has the room first now");
     assert!(st.going_back(after(30), &none).is_empty());
     assert!(st.going_back(after(70), &room).is_empty(), "the room went between");

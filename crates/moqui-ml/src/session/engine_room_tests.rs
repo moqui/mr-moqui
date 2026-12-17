@@ -115,8 +115,8 @@ fn open_within(engine: &Engine, spec: &ModelSpec, wait: u64) -> Result<Session, 
 }
 
 /// Small models opened while a large one that steps aside loads on their GPU wait for that load, each with its thread
-/// held, so no more are in than there are threads; a chat model is refused at once, a small one past its wait, and one
-/// that waits as the engine shuts down is told so.
+/// held, so no more are in than there are threads; a chat model is refused at once, a small one past its wait is told the
+/// GPU is busy, and one that waits as the engine shuts down is told so.
 #[test]
 fn a_small_model_waits_for_a_large_ones_load() {
     let scratch = Scratch::new("waits-for-load");
@@ -134,7 +134,8 @@ fn a_small_model_waits_for_a_large_ones_load() {
     let started = Instant::now();
     let chat = scripted(&scratch, "chat", Mode::Chat, "({load() { return {} }})");
     assert!(refused(open_within(&engine, &chat, 5000)) && started.elapsed() < Duration::from_secs(2));
-    assert!(refused(open_within(&engine, &small[0], 50)) && started.elapsed() >= Duration::from_millis(50));
+    let busy = open_within(&engine, &small[0], 50).expect_err("past its wait");
+    assert!(matches!(busy.kind, ErrorKind::Busy(_)) && started.elapsed() >= Duration::from_millis(50));
     std::thread::scope(|scope| {
         let engine = &engine;
         let waiting: Vec<_> = small
@@ -203,7 +204,7 @@ fn a_model_that_places_itself_leaves_others_their_room() {
     st.slots.push(slot(1, "asr", Some("cuda:0"), need(2 * GIB, GIB), false));
     st.slots.push(slot(2, "tts", Some("cuda:1"), need(3 * GIB, GIB), true));
     let choice = engine.inner.choose(&st, &large, &places, true);
-    assert!(matches!(choice, Choice::Wait(Ok(_))), "a load is under way");
+    assert!(matches!(choice, Choice::Wait), "a load is under way");
     let named = |list: &[(&str, i64)]| -> Vec<(String, i64)> {
         let gib = GIB as i64;
         list.iter().map(|(gpu, n)| (gpu.to_string(), n * gib)).collect()
@@ -260,7 +261,7 @@ fn a_part_that_goes_back_takes_its_place_first() {
     assert_eq!(asks("cuda:0"), None, "a load is under way");
     engine.inner.lock().slots[1].loading = false;
     assert_eq!(asks("cuda:1"), None, "nothing is to go there");
-    assert_eq!(asks("cuda:0"), Some(BACK_MARGIN));
+    assert_eq!(asks("cuda:0"), Some(0));
     let mut st = engine.inner.lock();
     assert_eq!(st.gpu_loading("cuda:0"), 2 * GIB, "its place is taken");
     assert!(st.loads_on(Some(&["cuda:0"])));
@@ -284,7 +285,7 @@ fn a_model_set_to_no_device_goes_where_there_is_room() {
         Choice::Load(index, _) => ("load", index),
         Choice::Make(index, made) if made.aside.is_empty() => ("unload", index),
         Choice::Make(index, _) => ("aside", index),
-        Choice::Wait(_) => ("wait", 9),
+        Choice::Wait => ("wait", 9),
         Choice::Refuse(_) => ("refuse", 9),
     };
     assert_eq!(choose(&st), ("load", 0), "the first, with room on both");
@@ -354,7 +355,44 @@ fn a_model_opens_on_the_gpu_with_room() {
     let second = open(&engine, &small);
     let gpus: Vec<Option<String>> = engine.inner.lock().slots.iter().map(|s| s.gpu.clone()).collect();
     assert_eq!(gpus, [Some("cuda:1".to_string()), Some("cuda:1".to_string())]);
+    let report = engine.fit_spec(&small);
+    assert_eq!(report.device.as_deref(), Some("cuda:1"), "where its weights are");
     drop((first, second));
+}
+
+/// A caller that goes while it waits for loads under way, or whose wait is spent, loads nothing and is told it is busy
+/// (not that the model does not fit, which would have a family try its next variant): the small model and the large one.
+#[test]
+fn a_caller_that_stops_waiting_loads_nothing() {
+    let scratch = Scratch::new("stops-waiting");
+    let (engine, _) = pretending(&[("cuda:0", 14 * GIB)], EngineConfig::default());
+    engine.inner.lock().slots.push(loading(1000));
+    let small = scripted(&scratch, "small", Mode::Embed, SMALL);
+    let mut large = scripted(&scratch, "large", Mode::Chat, "({load() { return {} }})");
+    large.settings = serde_json::json!({"places_itself": true});
+    for spec in [&small, &large] {
+        let started = Instant::now();
+        let give_up = || started.elapsed() > Duration::from_millis(60);
+        let bounds = OpenBounds {
+            give_up: Some(&give_up),
+            ..OpenBounds::default()
+        };
+        let gone = engine.open_bounded(spec, "a", serde_json::json!({}), bounds);
+        assert!(
+            matches!(gone.expect_err("it went").kind, ErrorKind::Busy(_)),
+            "{}",
+            spec.id
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let spent = open_within(&engine, spec, 50).expect_err("its wait is spent");
+        assert!(matches!(spent.kind, ErrorKind::Busy(_)), "{}: {spent}", spec.id);
+    }
+    let st = engine.inner.lock();
+    assert_eq!(
+        (st.slots.len(), st.reserved, st.held.len()),
+        (1, 0, 0),
+        "nothing loaded or held"
+    );
 }
 
 /// What a model that placed itself holds is what it says, not what it may park; and what it would move to RAM counts

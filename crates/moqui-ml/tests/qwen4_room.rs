@@ -29,6 +29,7 @@ use moqui_ml::ops::qwen4::{PlacementConfig, Qwen4};
 use moqui_ml::session::{Chunk, Engine, EngineConfig, EngineHooks, Event, ModelSpec, Pcm, Request, Response, Session};
 use moqui_ml::store::need::HeldOn;
 use moqui_ml::store::Store;
+use moqui_ml::tensor::{DType, Tensor};
 use serde_json::{json, Value};
 
 const GIB: f64 = (1u64 << 30) as f64;
@@ -862,4 +863,78 @@ fn what_speech_takes_on_gpu() {
         drop(session);
         engine.shutdown();
     }
+}
+
+/// Cycles of the 1.7B speech models on the large model's GPU, with 300 MiB of it another's: each time its layers step aside
+/// and all come back, and then a prompt of some 120,000 tokens runs in what is left.
+#[test]
+#[ignore = "needs the models of a store and a GPU"]
+fn cycles_of_speech_leave_no_layer_in_ram_on_gpu() {
+    let engine = engine();
+    let model = spec(&large(), &json!({"max_tokens": 131072, "contexts": 1}));
+    let qwen4 = engine.open(&model, "qwen4", json!({})).expect("opens");
+    let answer = || drop(reply(&qwen4, long(3000), json!({"temperature": 0, "max_tokens": 40})));
+    let layers = || {
+        let loaded = engine.loaded();
+        let of = loaded.iter().find(|m| m.id == large()).expect("loaded");
+        (of.aside.as_ref().map_or(0, |aside| aside.layers), of.gpus[0].clone())
+    };
+    let said = |label: &str| {
+        let (aside, held) = layers();
+        println!(
+            "   {label}: {aside} in RAM, {} MiB for the next, free {:.2?} GiB",
+            held.back >> 20,
+            free()
+        );
+    };
+    let gpu = device(DeviceKind::Cuda(0)).expect("the GPU");
+    let others = Tensor::ones(75 << 20, DType::F32, &gpu).expect("300 MiB");
+    answer();
+    said("as loaded");
+    let planned = layers().0;
+    let cycles: [&[&str]; 3] = [
+        &["qwen3-asr-1.7b"],
+        &["qwen3-asr-1.7b", "qwen3-tts-1.7b-customvoice"],
+        &["qwen3-tts-1.7b-customvoice"],
+    ];
+    for ids in cycles {
+        let small: Vec<(ModelSpec, Session)> = ids
+            .iter()
+            .map(|id| {
+                let mut small = spec(id, &json!({}));
+                small.device = Some(DeviceKind::Cuda(0));
+                let session = engine.open(&small, id, json!({"seed": 7})).expect("opens");
+                (small, session)
+            })
+            .collect();
+        said("stepped aside");
+        for (small, session) in &small {
+            if small.id.contains("asr") {
+                hear(session);
+            } else {
+                speak(session);
+            }
+        }
+        answer();
+        for (small, session) in small {
+            drop(session);
+            unload(&engine, &small.id);
+        }
+        said("unloaded");
+        let deadline = Instant::now() + Duration::from_secs(125);
+        while layers().0 > planned && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        said(&format!("after {ids:?}"));
+        answer();
+        said("and a reply");
+    }
+    assert_eq!(layers().0, planned, "every layer is back");
+    let (_, long) = reply(&qwen4, long(95_000), json!({"temperature": 0, "max_tokens": 8}));
+    println!(
+        "   {} tokens in {} ms",
+        long["usage"]["input"], long["timings"]["first_token_ms"]
+    );
+    drop((qwen4, others));
+    engine.shutdown();
 }

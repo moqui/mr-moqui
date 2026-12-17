@@ -130,8 +130,9 @@ impl Here {
         format!("{} (the store)", self.store.location().join(id).display())
     }
 
-    /// What a catalog model's family says on the page: the family, and where its sessions last opened.
-    fn family_text(&self, entry: &CatalogEntry) -> String {
+    /// What a catalog model's family says on the page: the family, and where its sessions last opened: the GPUs that
+    /// hold it while it is `loaded`.
+    fn family_text(&self, entry: &CatalogEntry, loaded: Option<&LoadedModel>) -> String {
         let Some(family) = &entry.family else {
             return String::new();
         };
@@ -142,7 +143,8 @@ impl Here {
                     .fallback
                     .map(|why| format!("; fell back: {why}"))
                     .unwrap_or_default();
-                format!("family {family}, its sessions on {}{fell_back}", resolved.device.name())
+                let on = sessions_on(resolved.device, self.settings.device, loaded);
+                format!("family {family}, its sessions on {on}{fell_back}")
             }
             Some(resolved) => format!("family {family}, its sessions on {}", resolved.model),
             None => format!("family {family}"),
@@ -234,6 +236,22 @@ impl Shared {
                 Value::string(self.speeds.get(id).map(|s| s.join("; ")).unwrap_or_default()),
             ),
         ]
+    }
+}
+
+/// Where a family's sessions are, opened last on `device`: the GPUs that hold the model while it is `loaded`, as under
+/// `ml@device` `auto` the engine may have taken another with room; not loaded, no one GPU is named for it then.
+pub(super) fn sessions_on(device: DeviceKind, ml_device: DeviceKind, loaded: Option<&LoadedModel>) -> String {
+    let gpus: Vec<&str> = loaded
+        .iter()
+        .flat_map(|model| &model.gpus)
+        .map(|gpu| gpu.device.as_str())
+        .collect();
+    match device {
+        DeviceKind::Cpu => device.name(),
+        _ if !gpus.is_empty() => gpus.join(" and "),
+        _ if ml_device == DeviceKind::Auto => "a GPU".to_string(),
+        _ => device.name(),
     }
 }
 
@@ -574,7 +592,8 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
             fields.extend(shared.of(&entry.id));
             fields.extend(settings_fields(row, &device));
             fields.extend(fit_fields(fit.as_ref()));
-            fields.push(("familyText", Value::string(here.family_text(entry))));
+            let loaded = shared.loaded.get(&entry.id);
+            fields.push(("familyText", Value::string(here.family_text(entry, loaded))));
             installed.push(map(fields));
         }
         let fetch = here
@@ -640,7 +659,10 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
                 ),
             ),
             ("retry", Value::Bool(state == "failed")),
-            ("familyText", Value::string(here.family_text(entry))),
+            (
+                "familyText",
+                Value::string(here.family_text(entry, shared.loaded.get(&entry.id))),
+            ),
             ("filesLocation", opt(row.and_then(|row| row.files_location.as_ref()))),
             ("filesText", Value::string(here.files_text(&entry.id))),
         ];

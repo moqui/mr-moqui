@@ -269,9 +269,8 @@ const ROOM_WAIT: Duration = Duration::from_secs(30);
 /// each time.
 const BACK_AFTER: Duration = Duration::from_secs(60);
 
-/// GPU memory left free beside what goes back; and with other models loaded there as much as stepping aside left beside
+/// GPU memory left free beside what goes back while other models are loaded there: as much as stepping aside left beside
 /// their calls (Qwen4's reserve and the run's own), so that nothing goes back to the room just made for them.
-const BACK_MARGIN: u64 = 128 * MIB;
 const BACK_MARGIN_SHARED: u64 = 768 * MIB;
 
 /// What a loaded model does when another needs its GPU's memory: its `make_room` setting.
@@ -719,7 +718,7 @@ impl State {
                 return None;
             }
             let others = self.gpu_calls(&held.device, &[index]);
-            let margin = if others > 0 { BACK_MARGIN_SHARED } else { BACK_MARGIN };
+            let margin = if others > 0 { BACK_MARGIN_SHARED } else { 0 };
             let keep = others.saturating_add(margin);
             (free(&held.device)? >= held.back.saturating_add(keep)).then_some((held, keep))
         })
@@ -761,6 +760,12 @@ impl State {
             signed(taken).saturating_sub(signed(freed))
         };
         names.into_iter().map(|gpu| (gpu.to_string(), of(gpu))).collect()
+    }
+
+    /// Whether `spec`'s model is loaded on another GPU than `first`.
+    fn loaded_elsewhere(&self, spec: &ModelSpec, first: &Candidate) -> bool {
+        let there = |s: &Slot| s.model == spec.id && s.gpu.is_some() && s.gpu != first.place.gpu;
+        self.slots.iter().any(there)
     }
 
     /// Whether a load (or a part that goes back) is under way on one of `gpus`, or with none given on any.
@@ -1127,7 +1132,7 @@ impl Engine {
             // A thread is ours from here: take a slot before the lock goes, hold the thread while it does, or give it back.
             st.take(caller);
             let until = Instant::now() + wait;
-            let mut steps_aside = true;
+            let (mut steps_aside, mut waited) = (true, false);
             loop {
                 if st.shutdown {
                     st.give_back(caller);
@@ -1151,12 +1156,16 @@ impl Engine {
                     inner.dispatch(&mut st);
                     continue 'place;
                 }
-                let may_wait = Instant::now() < until && !bounds.give_up.is_some_and(|give_up| give_up());
+                // a caller that went while it waited loads nothing
+                if waited && bounds.give_up.is_some_and(|give_up| give_up()) {
+                    st.give_back(caller);
+                    inner.dispatch(&mut st);
+                    return Err(fail(ErrorKind::Busy(
+                        "the caller stopped waiting for the loads under way".to_string(),
+                    )));
+                }
                 // its weights on another GPU are found there
-                let elsewhere = st
-                    .slots
-                    .iter()
-                    .any(|s| s.model == spec.id && s.gpu.is_some() && s.gpu != places[0].place.gpu);
+                let elsewhere = st.loaded_elsewhere(spec, &places[0]);
                 let choice = inner.choose(&st, spec, &places, steps_aside);
                 let (index, admission) = match choice {
                     Choice::Load(index, admission) if looked || !elsewhere => (index, admission),
@@ -1172,12 +1181,21 @@ impl Engine {
                         continue;
                     }
                     Choice::Load(index, admission) => (index, admission),
-                    Choice::Wait(_) if may_wait => {
+                    Choice::Wait if Instant::now() < until => {
+                        waited = true;
                         st = inner.hold_turn(st, until);
                         continue;
                     }
-                    Choice::Make(index, admission) | Choice::Wait(Ok((index, admission))) => (index, admission),
-                    Choice::Wait(Err(refusal)) | Choice::Refuse(refusal) => {
+                    Choice::Wait => {
+                        st.give_back(caller);
+                        inner.dispatch(&mut st);
+                        return Err(fail(ErrorKind::Busy(format!(
+                            "waited {:.1} s for the loads under way on the GPU",
+                            wait.as_secs_f64()
+                        ))));
+                    }
+                    Choice::Make(index, admission) => (index, admission),
+                    Choice::Refuse(refusal) => {
                         st.give_back(caller);
                         inner.dispatch(&mut st);
                         return Err(fail(ErrorKind::Admission(*refusal)));
@@ -1390,11 +1408,12 @@ impl Engine {
         // where an open would load it now
         let choose = |places: &[Candidate]| match inner.choose(&inner.lock(), spec, places, true) {
             Choice::Load(index, _) => (index, true),
-            Choice::Make(index, _) | Choice::Wait(Ok((index, _))) => (index, false),
-            Choice::Wait(Err(_)) | Choice::Refuse(_) => (0, false),
+            Choice::Make(index, _) => (index, false),
+            Choice::Wait | Choice::Refuse(_) => (0, false),
         };
         let (mut index, easy) = choose(&places);
-        if !easy && inner.may_go_elsewhere(spec, &places[0]) {
+        let elsewhere = inner.lock().loaded_elsewhere(spec, &places[0]);
+        if (!easy || elsewhere) && inner.may_go_elsewhere(spec, &places[0]) {
             places.extend(inner.other_places(spec, &device));
             index = choose(&places).0;
         }
@@ -1671,9 +1690,8 @@ enum Choice {
     Load(usize, Admission),
     /// Here, where the least has to move or go for it.
     Make(usize, Admission),
-    /// Once the loads under way have ended, which changes what there is; what it would come to now, for a caller that
-    /// cannot wait.
-    Wait(Result<(usize, Admission), Box<Refusal>>),
+    /// Once the loads under way have ended, which changes what there is.
+    Wait,
     Refuse(Box<Refusal>),
 }
 
@@ -2233,7 +2251,7 @@ impl Inner {
         if places_itself(spec) || places[0].place.gpu.is_none() {
             let waits = places_itself(spec) && st.loads_on(None);
             return match admissions.swap_remove(0) {
-                Ok(admission) if waits => Choice::Wait(Ok((0, admission))),
+                Ok(_) if waits => Choice::Wait,
                 Ok(admission) => Choice::Load(0, admission),
                 Err(no) => Choice::Refuse(Box::new(no.refusal)),
             };
@@ -2261,14 +2279,13 @@ impl Inner {
             .enumerate()
             .filter_map(|(at, a)| Some((at, a.as_ref().ok()?.moves)));
         let least = least.min_by_key(|(_, moves)| *moves).map(|(at, _)| at);
-        let now = match admissions.swap_remove(least.unwrap_or(0)) {
-            Ok(admission) => Ok((least.unwrap_or(0), admission)),
-            Err(no) => Err(Box::new(no.refusal)),
-        };
-        match now {
-            now if waits => Choice::Wait(now),
-            Ok((index, admission)) => Choice::Make(index, admission),
-            Err(refusal) => Choice::Refuse(refusal),
+        if waits {
+            return Choice::Wait;
+        }
+        let index = least.unwrap_or(0);
+        match admissions.swap_remove(index) {
+            Ok(admission) => Choice::Make(index, admission),
+            Err(no) => Choice::Refuse(Box::new(no.refusal)),
         }
     }
 
