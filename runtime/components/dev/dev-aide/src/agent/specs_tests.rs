@@ -200,7 +200,7 @@ fn a_worktrees_run_on_this_machine_is_asked_for_by_its_files() {
     let shown = &request.changes[1].proposed;
     assert!(shown.starts_with("new\n") && shown.ends_with("+a line"), "{shown}");
     assert_eq!(
-        request.facts["worktrees"][0]["changedFiles"],
+        request.facts["worktrees"]["trees"][0]["changedFiles"],
         json!(["service/0.xml", "service/1.xml"])
     );
     assert_eq!(request.facts["noContainer"], "no engine");
@@ -209,7 +209,7 @@ fn a_worktrees_run_on_this_machine_is_asked_for_by_its_files() {
     assert_eq!(many.changes.len(), MAX_NAMED + 2);
     assert_eq!(many.changes[MAX_SHOWN + 1].proposed, "changed in the worktree of shop");
     assert_eq!(many.changes[MAX_NAMED + 1].label, "7 more files");
-    assert_eq!(many.facts["worktrees"][0]["moreFiles"], 7);
+    assert_eq!(many.facts["worktrees"]["trees"][0]["moreFiles"], 7);
 }
 
 /// What the run printed is untrusted text to the model, which no text of a spec ends; what the server knows is outside it,

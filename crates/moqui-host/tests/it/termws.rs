@@ -2165,8 +2165,8 @@ fn a_line_is_judged_with_the_worktrees_files(
     root("JUDGED_WT", &own);
     let line = json!({"action": "send", "sessionId": session, "text": "cargo check", "keys": "Enter"});
     say(
-        Some(conversation),
-        vec![terminal_call("w1", line), Reply::text("no answer, so it asks")],
+        Some(conversation.clone()),
+        vec![terminal_call("w1", line.clone()), Reply::text("no answer, so it asks")],
     );
     let asked = fake::requests(TOOL_ENDPOINT).pop().unwrap();
     assert!(asked["system"]
@@ -2180,6 +2180,15 @@ fn a_line_is_judged_with_the_worktrees_files(
     ] {
         assert!(act.contains(told), "{told}: {act}");
     }
+    // what cannot be read is said, and is no worktree with nothing changed
+    std::fs::remove_dir_all(&worktree).unwrap();
+    say(
+        Some(conversation),
+        vec![terminal_call("w2", line), Reply::text("no answer, so it asks")],
+    );
+    let asked = fake::requests(TOOL_ENDPOINT).pop().unwrap();
+    let act = asked["messages"][0]["text"].as_str().unwrap();
+    assert!(act.contains("nobody judged could not be read"), "{act}");
 }
 
 /// The dev tools' `terminal` tool (plans/archive/Terminal-Fancy2.md §4.3, D4): a run's first read of a session asks once, with

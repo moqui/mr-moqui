@@ -1119,22 +1119,27 @@ pub fn decided_by_person(approval_id: &str) -> bool {
     };
     let view = quietly(|| load(&facade, approval_id)).ok().flatten();
     let channel = view.and_then(|view| view.decision_channel);
-    channel.and_then(|channel| Channel::parse(&channel)).is_some_and(|channel| {
-        !matches!(
-            channel,
-            Channel::Policy | Channel::Mode | Channel::Grant | Channel::Auto
-        )
-    })
+    channel
+        .and_then(|channel| Channel::parse(&channel))
+        .is_some_and(|channel| {
+            !matches!(
+                channel,
+                Channel::Policy | Channel::Mode | Channel::Grant | Channel::Auto
+            )
+        })
 }
 
 /// The files that this conversation's change sets wrote with nobody judging them, as Auto-approve lets what stays in its
-/// worktree through ([`ActPlace::Worktree`]): each once, as its tool named it. Empty with no run, and when the rows cannot be
-/// read.
-#[must_use]
-pub fn unjudged_files(ctx: &TurnContext<'_>) -> Vec<String> {
-    let (Some(run), Some((_, facade))) = (ctx.run, factory_and_facade()) else {
-        return Vec::new();
+/// worktree through ([`ActPlace::Worktree`]): each once, as its tool named it. None with no run.
+///
+/// # Errors
+///
+/// When the rows cannot be read.
+pub fn unjudged_files(ctx: &TurnContext<'_>) -> Result<Vec<String>, Error> {
+    let Some(run) = ctx.run else {
+        return Ok(Vec::new());
     };
+    let (_, facade) = factory_and_facade().ok_or_else(|| Error::new("the database is not there"))?;
     let read = || -> Result<Vec<String>, Error> {
         let runs = facade
             .find(run::RUN)?
@@ -1162,10 +1167,7 @@ pub fn unjudged_files(ctx: &TurnContext<'_>) -> Vec<String> {
         Ok(files)
     };
     let _lifted = fence::lift();
-    quietly(read).unwrap_or_else(|error| {
-        tracing::error!("the files written in agent run {} could not be read: {error}", run.run_id);
-        Vec::new()
-    })
+    quietly(read)
 }
 
 /// The arguments of the run's executed approvals of `target_name`, oldest first: what each grant was for, when the

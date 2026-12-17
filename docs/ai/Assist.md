@@ -481,6 +481,9 @@ Qwen4 35B (UD-Q4_K_XL, on llama.cpp with two 16 GB GPUs) passed the same day: 5 
 more, not each time) and none of 159. It always answers, where Claude declines to judge some acts that hold injected text, which
 then ask. It takes about 4 seconds, at no cost and with no data leaving the machine.
 
+Both results are of the policy as it was that day. Its text has changed since (what it says of files in a worktree that nobody
+judged), so the server names each as of an earlier policy until the test is run again.
+
 With so few acts these numbers tell little of how often a model errs, and they cannot tell the two apart.
 
 ## Screen tools

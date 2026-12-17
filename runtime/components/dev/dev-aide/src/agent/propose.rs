@@ -239,6 +239,8 @@ pub(super) enum Came {
     Pause(Pause),
     /// Nothing of it was asked for or written, in the server's words or those of who decided.
     Refused(String),
+    /// Auto-approve denied it, with the judge's reason, which may say a name it read in the files.
+    Denied(String),
     /// Nothing was proposed, for these problems of its files.
     Problems(Json),
     /// What was written: `said` names no file, and `named` is the rest, which does.
@@ -252,7 +254,7 @@ impl Came {
     fn outcome(self) -> ToolOutcome {
         match self {
             Came::Pause(pause) => ToolOutcome::Pause(pause),
-            Came::Refused(why) => ToolOutcome::Failed(why),
+            Came::Refused(why) | Came::Denied(why) => ToolOutcome::Failed(why),
             Came::Problems(problems) => super::json(&json!({
                 "proposed": false,
                 "instruction": "Nothing was proposed: fix these problems and propose again. Each names its rule and the \
@@ -525,7 +527,8 @@ pub(super) fn offer(
             };
             write(ctx, &grant.approval_id, &request.args, by)
         }
-        Requested::Refused(why) | Requested::Denied(why) => Came::Refused(why),
+        Requested::Refused(why) => Came::Refused(why),
+        Requested::Denied(why) => Came::Denied(why),
     })
 }
 
@@ -534,14 +537,12 @@ pub(super) fn offer(
 fn fact_of(context: &Context, file: &Prepared<'_>) -> Json {
     let status = context
         .git()
-        .read(
-            &file.named.root.path,
-            &["status", "--porcelain", "--", &file.named.relative],
-        )
+        .status(&file.named.root.path, &["--", &file.named.relative])
         .ok()
-        .map(|out| match out.split_whitespace().next() {
+        .map(|status| match status.entries.first() {
             None => "as committed",
-            Some("??") => "not in git",
+            Some(entry) if entry.index == '?' => "not in git",
+            Some(entry) if entry.filtered => "touched; whether it is changed is not known, as git runs a filter on it",
             Some(_) => "changes not committed",
         });
     let mut fact = json!({

@@ -52,7 +52,7 @@ use moqui_llm::tools::schema::{object, Property};
 use moqui_llm::tools::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolSpec, Waited};
 use serde_json::{json, Value as Json};
 
-use super::arg;
+use super::{arg, unjudged};
 use crate::tier::Tier;
 
 #[path = "terminal_title.rs"]
@@ -178,9 +178,13 @@ impl AgentTool for TerminalTool {
                     let line = line_before(ctx, &session_id);
                     let mut request = typed(request, &args, &session_id, &line);
                     // what it runs may be the worktree's, which nobody judged
-                    if let Ok(context) = super::session_context(ctx, Tier::View) {
-                        if !context.redirect.is_empty() && !auto::moves_only(&args) {
-                            request.facts["worktrees"] = super::unjudged::facts(ctx, &context);
+                    if !auto::moves_only(&args) {
+                        let facts = match super::session_context(ctx, Tier::View) {
+                            Ok(context) => unjudged::facts(ctx, &context),
+                            Err(error) => unjudged::unknown(&error.instruction),
+                        };
+                        if !facts.is_null() {
+                            request.facts["worktrees"] = facts;
                         }
                     }
                     ask(ctx, &request)

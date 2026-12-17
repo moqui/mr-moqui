@@ -37,9 +37,21 @@ pub(super) fn facts(ctx: &TurnContext<'_>, context: &Context) -> Json {
     let most = Limits::of(&context.settings).disk_mb.saturating_mul(1024 * 1024);
     let changed = Session::of(context).and_then(|session| session.worktree_changes(&context.git(), most));
     match changed {
-        Ok(changed) => told(&changed, &approval::unjudged_files(ctx)),
-        Err(why) => json!(format!("what this conversation's worktrees change is not known: {why}")),
+        Ok(changed) => match approval::unjudged_files(ctx) {
+            Ok(written) => told(&changed, &written),
+            Err(why) => {
+                let mut facts = told(&changed, &[]);
+                facts["notRead"] = unknown(&why.to_string())["notRead"].clone();
+                facts
+            }
+        },
+        Err(why) => unknown(&why),
     }
+}
+
+/// That the facts are not whole: the judge is told, and takes none of it for a worktree with nothing changed.
+pub(super) fn unknown(why: &str) -> Json {
+    json!({"notRead": format!("which files of this conversation's worktrees nobody judged could not be read: {why}")})
 }
 
 /// `changed` as facts: each worktree by its folder, its files, and those of them that decide security or steer what runs.
@@ -78,7 +90,7 @@ pub(super) fn told(changed: &[Changed], written: &[String]) -> Json {
             "moreFiles": files.len() - named.len(),
         })
     };
-    json!(changed.iter().map(one).collect::<Vec<_>>())
+    json!({"trees": changed.iter().map(one).collect::<Vec<_>>()})
 }
 
 #[cfg(all(test, unix))]
@@ -105,10 +117,13 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
-            facts[0]["changedFiles"],
+            facts["trees"][0]["changedFiles"],
             serde_json::json!(["a.rs", "build.rs", "data/Users.xml", "ignored.sh"])
         );
-        assert_eq!(facts[0]["decideSecurityOrRunHere"], serde_json::json!(["build.rs"]));
-        assert_eq!(facts[0]["moreFiles"], 0);
+        assert_eq!(
+            facts["trees"][0]["decideSecurityOrRunHere"],
+            serde_json::json!(["build.rs"])
+        );
+        assert_eq!(facts["trees"][0]["moreFiles"], 0);
     }
 }

@@ -379,6 +379,12 @@ impl Ran {
         match came {
             Came::Pause(pause) => ToolOutcome::Pause(pause),
             Came::Refused(why) => ToolOutcome::Failed(self.text(ctx, Some((&why, "")))),
+            Came::Denied(why) => {
+                let said =
+                    "Auto-approve denied them (auto_denied), so nothing was written. Do not work around it: find a \
+                    safer way to do what the user asked, or ask them. Only they can allow it.";
+                ToolOutcome::Failed(self.text(ctx, Some((said, &why))))
+            }
             Came::Told { said, named } => self.outcome(ctx, Some((&said, &named))),
             Came::Problems(problems) => {
                 let said = "Nothing was proposed, as they have problems: mend what makes them and run it again.";

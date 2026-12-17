@@ -335,6 +335,34 @@ fn work_in_the_sessions_worktree_needs_no_judge() {
     let other = Session::on(factory, "EX_JOHN_DOE", "john.doe", "release");
     std::fs::write(other.worktree.join("new.txt"), "new\n").unwrap();
     judged_in(&other, &commit(&["new.txt"]), "new.txt");
+
+    // a worktree goes when nobody wrote in it, though a filter writes its files otherwise than they are committed
+    git(site, &["config", "filter.up.smudge", "tr a-z A-Z"]);
+    git(site, &["config", "filter.up.clean", "tr A-Z a-z"]);
+    std::fs::write(site.join(".git/info/attributes"), "*.xml filter=up\n").unwrap();
+    let removed = |session: &Session| {
+        let ctx = factory.new_context();
+        let _entered = ctx.enter();
+        moqui_core::user::internal_login_user("john.doe").unwrap();
+        let root = session.worktree.file_name().unwrap().to_str().unwrap();
+        let parameters = [("rootId".to_string(), Value::string(root))].into();
+        let name = "org.moqui.devaide.WorktreeServices.remove#Worktree";
+        let out = moqui_core::service::sync(name, &parameters).map_err(|err| err.to_string());
+        let errors = ctx.message().errors().join("; ");
+        out.and_then(|out| if errors.is_empty() { Ok(out) } else { Err(errors) })
+    };
+    let [fresh, touched] = ["fresh", "touched"].map(|branch| Session::on(factory, "EX_JOHN_DOE", "john.doe", branch));
+    let xml = touched.worktree.join("component.xml");
+    let text = std::fs::read_to_string(&xml).unwrap();
+    assert!(text.contains("COMPONENT"), "{text}");
+    std::fs::write(&xml, text).unwrap();
+    removed(&fresh).unwrap();
+    assert!(!fresh.worktree.exists());
+    let why = removed(&touched).unwrap_err();
+    assert!(
+        why.contains("of 1 it is not known") && touched.worktree.exists(),
+        "{why}"
+    );
 }
 
 /// `container` from where its command has ended, with no container: what it printed and the files it changed are the call's.
@@ -448,6 +476,20 @@ fn a_commands_files_come_back_as_an_edit() {
         assert!(before.rfind("<untrusted") > before.rfind("</untrusted>"), "{last}");
         assert!(after.contains("</untrusted>"), "{last}");
     }
+    // with no worktree it is the main tree, which is judged: the judge's reason may say a name it read there
+    fake::script(JUDGE, vec![crate::auto_mode::answer("deny")]);
+    let call = json!({"files": [{"file": "my-site:Main.md", "text": "x\n"}]});
+    let call = ("run_tool".to_string(), crate::plan_mode::lazy("test_keeps", call));
+    let replies = vec![calls(&[call]), Reply::text("Done.")];
+    let (_, _, results) = running_in(factory, "EX_JOHN_DOE", Mode::Auto, None, replies);
+    let last = results.last().unwrap();
+    let (before, after) = last.split_once("So I judge.").unwrap();
+    assert!(before.contains("Auto-approve denied them"), "{last}");
+    assert!(
+        before.rfind("<untrusted") > before.rfind("</untrusted>") && after.contains("</untrusted>"),
+        "{last}"
+    );
+    assert!(!site.join("Main.md").exists());
 }
 
 #[test]
