@@ -274,7 +274,7 @@ A physical or incremental archive is restored with the cluster stopped. See plan
 ";
 
 const LINT: &str = "\
-moqui lint [file | --screens [report-file] | --entities [options] | --scripts [options] | --groovy [--all] <dir> ...]
+moqui lint [file | --screens [report-file] | --report-defaults [report-file] | --entities [options] | --scripts [options] | --groovy [--all] <dir> ...]
     Lint services, screens, entities, scripts or leftover Groovy.
 
   moqui lint
@@ -282,6 +282,7 @@ moqui lint [file | --screens [report-file] | --entities [options] | --scripts [o
   moqui lint --screens
   moqui lint --screens /tmp/screen-lint.txt
   moqui lint --screens --qvt-static
+  moqui lint --report-defaults plans/big-reviews1/defaults-sites.txt
   moqui lint --groovy runtime/components/addon/mr-mantle
   moqui lint --groovy --all runtime/components/addon/mr-mantle
 
@@ -297,6 +298,12 @@ Forms:
   moqui lint --screens --qvt-static [report-file]
       Compatibility report for server-static qvt. Writes the report to the file or to stdout.
       Does not fail the process.
+
+  moqui lint --report-defaults [report-file]
+      The sites of the screen and form XML under the runtime components where a form default that
+      Big-Reviews1 4.3 changes answers otherwise with the new defaults than with the old (file:line,
+      element@attribute, old, new), a form-list read with what it extends, and the written values
+      equal to the default under both. Writes the report to the file or to stdout. Does not fail.
 
   moqui lint --entities [--write-baseline FILE | --baseline FILE | --snapshot FILE [--base FILE] | --compare FILE]
       Check merged definitions for the loaded component set without opening a database.
@@ -1424,7 +1431,7 @@ pub fn command_usage(command: &str) -> Error {
         "import-snapshot" => IMPORT_SNAPSHOT.split("\n\n").next().unwrap_or_default(),
         "save-db" => "moqui save-db <cluster-dir> <dump-file>",
         "load-save" => "moqui load-save <cluster-dir> <dump-file>",
-        "lint" => "moqui lint [file | --screens | --entities | --groovy <dir> ...]",
+        "lint" => "moqui lint [file | --screens | --report-defaults | --entities | --groovy <dir> ...]",
         "convert" => "moqui convert --groovy [--write] <dir> ...",
         "types" => "moqui types [--out dir]",
         "autodoc" => "moqui autodoc [--out DIR] [--kinds k,...] [--components c,...] [--packages p,...] [--include-source] [--templates DIR] [--clean]",

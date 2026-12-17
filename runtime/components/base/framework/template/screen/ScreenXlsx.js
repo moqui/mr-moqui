@@ -82,7 +82,7 @@
 
     // The code for one cell from a field sub-node (default-field or conditional-field).
     const subCellCode = (sub) => {
-        const right = attr(sub.parent, "align") === "right";
+        const right = S.columnAlign(sub.parent) === "right";
         if (S.widgetless(sub)) return `sri.xlsxCell([], [], false, ${right});\n`;
         const widgets = sub.children.filter((kid) => kid.name !== "set");
         // A number shows as currency when its one widget names a currency field or a format with cents.

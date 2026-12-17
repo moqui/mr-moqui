@@ -4299,6 +4299,11 @@
         }, true);
     };
 
+    // The form defaults Big-Reviews1 4.3 and 4.4 change are in force: a copy of moqui_lib::form_defaults::FORM_DEFAULTS_V2,
+    // which a moqui-core test holds this to. With them a server search starts at no letters (serverMinLength) and its
+    // answer chooses nothing on its own (checkCurrentValue).
+    qvt.formDefaultsV2 = false;
+
     component("m-drop-down", {
         name: "mDropDown",
         mixins: [fieldMixin],
@@ -4308,7 +4313,7 @@
             requiredManualSelect: Boolean, submitOnSelect: Boolean, optionsUrl: String, optionsParameters: Object, optionsLoadInit: Boolean, serverSearch: Boolean,
             // "get" for a transition declared method="get", which answers no POST: the parameters go in the query
             optionsMethod: String,
-            serverDelay: { type: Number, default: 300 }, serverMinLength: { type: Number, default: 1 }, labelField: { type: String, default: "label" },
+            serverDelay: { type: Number, default: 300 }, serverMinLength: { type: Number, default: () => (qvt.formDefaultsV2 ? 0 : 1) }, labelField: { type: String, default: "label" },
             valueField: { type: String, default: "value" }, dependsOn: Object, dependsOptional: Boolean, form: String, fields: Object, tooltip: String,
             label: String, name: String, id: String, disable: Boolean, onSelectGoTo: String,
             // a server search's extra options of the page's own: a function of the term, answering options (or a promise of them),
@@ -4432,7 +4437,9 @@
                     this.checkCurrentValue(this.allOptions);
                 }
             },
-            // a value that is not in the new options is cleared, or becomes the first option when an empty value is not allowed
+            // a value that is not in the new options is cleared, or becomes the first option when an empty value is not allowed;
+            // with the new form defaults (qvt.formDefaultsV2, Big-Reviews1 4.4) a server search's answer gives its first row
+            // only when it is the one row for no term, so opening a picker, or typing and leaving, chooses nothing
             checkCurrentValue(options) {
                 const value = this.modelValue;
                 const isArray = Array.isArray(value);
@@ -4441,7 +4448,9 @@
                     found = options.some((option) => (isArray ? value.includes(option.value) : option.value === value));
                 }
                 if (found) return;
-                if (!this.allowEmpty && !this.multiple && options && options.length && options[0].value && (!this.requiredManualSelect || (!this.submitOnSelect && options.length === 1))) {
+                const searched = this.serverSearch && qvt.formDefaultsV2 && (!options || options.length !== 1 || !!this.lastSearch);
+                if (!this.allowEmpty && !this.multiple && options && options.length && options[0].value && !searched &&
+                        (!this.requiredManualSelect || (!this.submitOnSelect && options.length === 1))) {
                     this.$emit("update:modelValue", options[0].value);
                 } else this.$emit("update:modelValue", null);
             },

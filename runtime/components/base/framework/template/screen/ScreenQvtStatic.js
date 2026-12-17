@@ -74,8 +74,9 @@
         return `{${parts.join(",")}}`;
     };
 
-    // The runtime. Its source is run once for each script engine, and every unit reads it as $s.
-    const runtimeFunction = function (renderModes, statusChipFn) {
+    // The runtime. Its source is run once for each script engine, and every unit reads it as $s. $F is the form defaults in
+    // force (S.formDefaults), given as source.
+    const runtimeFunction = function (renderModes, statusChipFn, $F) {
         "use strict";
 
         const ENT = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
@@ -433,7 +434,7 @@
             const subIndex = field.children.indexOf(sub);
             return "mqOpt_" + at(field.parent, "name") + "_" + at(field, "name") + "_" + subIndex + "_" + sub.children.indexOf(n);
         };
-        const hasLookup = (n) => kids(n, "entity-options").length > 0 || kids(n, "list-options").length > 0 || (first(n, "dynamic-options") && at(first(n, "dynamic-options"), "server-search") !== "true");
+        const hasLookup = (n) => kids(n, "entity-options").length > 0 || kids(n, "list-options").length > 0 || (first(n, "dynamic-options") && !$F.serverSearch(at(first(n, "dynamic-options"), "server-search")));
         const optionsExpr = (n) => {
             const fixed = kids(n, "option").map((o) => {
                 const key = at(o, "key");
@@ -842,7 +843,7 @@
             const field = fieldOf(n);
             const name = nameOf(n);
             const [multiple, multipleExpr] = flagOf(n, "allow-multiple", false);
-            const [allowEmpty, allowEmptyExpr] = flagOf(n, "allow-empty", false);
+            const [allowEmpty, allowEmptyExpr] = flagOf(n, "allow-empty", $F.allowEmpty("", !!n.parent && n.parent.name === "header-field"));
             const dyn = first(n, "dynamic-options");
             const check = validate(n.parent);
             const [style, boundStyle] = styleOf(n);
@@ -866,10 +867,13 @@
             }
             if (dyn) {
                 const info = remote(dyn, at(dyn, "transition"));
+                const serverSearch = $F.serverSearch(at(dyn, "server-search"));
                 Object.assign(out, {
                     "options-url": info.url, "options-method": info.method, "value-field": at(dyn, "value-field") || "value", "label-field": at(dyn, "label-field") || "label",
                     "depends-optional": at(dyn, "depends-optional") === "true" ? true : null, ":depends-on": info.dependsOn, ":options-parameters": info.params,
-                    "server-search": at(dyn, "server-search") === "true" ? true : null, ":server-delay": at(dyn, "delay") || null, ":server-min-length": at(dyn, "min-length") || null,
+                    "server-search": serverSearch || null, ":server-delay": at(dyn, "delay") || null,
+                    // with the new answers the resolved length, always: the browser's own default is 1
+                    ":server-min-length": $F.v2 && serverSearch ? String($F.minLength(at(dyn, "min-length"))) : at(dyn, "min-length") || null,
                     "options-load-init": dyn.children.length > 1 || undefined
                 });
                 if (!out["options-load-init"]) delete out["options-load-init"];
@@ -919,7 +923,7 @@
         const displayWidget = (n) => {
             const field = fieldOf(n);
             const name = nameOf(n);
-            const align = at(field, "align");
+            const align = columnAlign(field);
             const labelWrapper = field.parent && field.parent.name === "form-single";
             const dyn = !!at(n, "dynamic-transition");
             const [style, boundStyle] = styleOf(n);
@@ -1440,7 +1444,7 @@
         const formListOpen = (n, cols, cfg) => {
             push();
             const name = at(n, "name");
-            const skipForm = at(n, "skip-form") === "true";
+            const skipForm = $F.skipForm(at(n, "skip-form"), !!at(n, "transition"));
             const found = sri.staticUrl(at(n, "transition"), "transition");
             st.formName = name;
             st.fieldForm = name;
@@ -1470,7 +1474,7 @@
                 if (cfg.subFields && cfg.subFields.length) attrs[":sub-fields"] = js_(cfg.subFields);
                 attrs["form-location"] = name;
                 const headerFields = kids(n, "field").filter((f) => { const sub = first(f, "header-field"); return sub && sub.children.filter((x) => x.name !== "set").length; });
-                if (headerFields.length && at(n, "header-dialog") !== "true") attrs[":header-initial"] = "(_ctx, hs) => (" + layeredInitial([hidden, initialOf(headerFields, "header-field", [["orderByField", "hs.orderByField"]])]) + ")";
+                if (headerFields.length && !$F.headerDialog(at(n, "header-dialog"))) attrs[":header-initial"] = "(_ctx, hs) => (" + layeredInitial([hidden, initialOf(headerFields, "header-field", [["orderByField", "hs.orderByField"]])]) + ")";
             }
             // the priorities the fields declare for the columns chosen by width (moqui.listColumns): by field for a list whose columns the
             // component lays out (the user's or the template's), else for each column, the smallest of its fields'
@@ -1514,7 +1518,7 @@
 
         const rowFormOpen = (n, cfg, fields, opened) => {
             const name = at(n, "name");
-            const skipForm = at(n, "skip-form") === "true";
+            const skipForm = $F.skipForm(at(n, "skip-form"), !!at(n, "transition"));
             if (skipForm) { st.inForm = false; st.owner = ""; return false; }
             st.inForm = true;
             st.owner = "";
@@ -1526,10 +1530,16 @@
             return true;
         };
 
+        // a form-list field's column alignment, its head and its cells (ScreenSupport's columnAlign)
+        const columnAlign = (field) => $F.align(at(field, "align"), !!field.parent && field.parent.name === "form-list" && $F.numberField(field));
+        // a field with anything in its header-field, as the server-merged renderer's headerForm counts one
+        const hasHeaderForm = (f) => { const sub = first(f, "header-field"); return !!sub && sub.children.length > 0; };
+        // a field with find widgets in its header-field
+        const hasHeaderWidgets = (f) => { const sub = first(f, "header-field"); return !!sub && sub.children.filter((x) => x.name !== "set").length > 0; };
         const cellStyle = (style, align) => cls("form-group", style || null, align === "right" ? "text-right" : align === "center" ? "text-center" : null);
         // a list cell's attributes: its classes, and data-ai-opt-out="field" for an ai-opt-out field (ScreenQvt.js rowCellOpen)
         // and data-row-open for the list's row-open-field, whose link Enter on the row follows (moqui.listKeys)
-        const cellAttrs = (sub, field) => Object.assign({ class: cellStyle(at(sub, "container-style"), at(field, "align")) },
+        const cellAttrs = (sub, field) => Object.assign({ class: cellStyle(at(sub, "container-style"), columnAlign(field)) },
             at(field, "ai-opt-out") === "true" ? { "data-ai-opt-out": "field", "data-ai-field": at(field, "name") || "field" } : {},
             field.parent && field.parent.name === "form-list" && at(field.parent, "row-open-field") && at(field.parent, "row-open-field") === at(field, "name") ? { "data-row-open": true } : {});
 
@@ -1801,7 +1811,7 @@
             // one the user fills in to find, as ScreenSupport's headerFindField
             const findField = !!finds && !kids(headerField, "submit").length && headerField.children.some((x) => !NOT_FIND_WIDGETS.has(x.name));
             return {
-                name: at(field, "name"), align: at(field, "align"), headerStyle: headerField ? at(headerField, "container-style") : "", orderBy,
+                name: at(field, "name"), align: columnAlign(field), headerStyle: headerField ? at(headerField, "container-style") : "", orderBy,
                 submit: !!(header && kids(header, "submit").length), findField, title: titleExpr(header), field,
                 aiOff: at(field, "ai-opt-out") === "true",
                 find: finds ? () => { fieldBoxHeader(headerField); } : null
@@ -1927,7 +1937,7 @@
         // the row's scope, whose formProps is the row form the component makes.
         const columnSlots = (n, cols, headerFields, flags, cfg) => {
             const name = at(n, "name");
-            const skipForm = at(n, "skip-form") === "true";
+            const skipForm = $F.skipForm(at(n, "skip-form"), !!at(n, "transition"));
             const headerForm = headerFields.length && !flags.headerDialog;
             if (at(n, "skip-header") !== "true") {
                 cols.flat().forEach((f) => {
@@ -2160,7 +2170,7 @@
             const treeCfg = tree ? {
                 parentField: at(tree, "parent-field"), keyFields: keyFields(tree), childCountField: of(tree, "child-count-field") || null,
                 rollups: rollupNames.map((name) => ({ name, label: titleOf(name) })),
-                columns: treeLists.map((fields) => ({ fields: fields.map((field) => at(field, "name")), label: titleOf(at(fields[0], "name")), align: at(fields[0], "align") })),
+                columns: treeLists.map((fields) => ({ fields: fields.map((field) => at(field, "name")), label: titleOf(at(fields[0], "name")), align: columnAlign(fields[0]) })),
                 childrenUrl: path(of(tree, "children-transition")) || formRequest, childrenParameters: {}, ancestorUrl: path(of(tree, "ancestor-transition")),
                 listName: at(n, "list") || null, transition: movePath(tree), parameters: {}
             } : null;
@@ -2260,7 +2270,9 @@
             cfg.selection = selection ? { idField: at(selection, "id-field"), parameter: at(selection, "parameter"), listMode: at(selection, "list-mode") === "true", node: selection,
                 condition: at(selection, "condition") } : null;
             const flags = {
-                headerDialog: at(n, "header-dialog") === "true", savedFinds: at(n, "saved-finds") === "true",
+                // with the new answers (header-dialog unset is true) only for a list with find widgets in its header fields, as in
+                // the server-merged renderer (needHeaderForm), or a list with none would get an empty dialog
+                headerDialog: $F.headerDialog(at(n, "header-dialog")) && (!$F.v2 || allFields.some(hasHeaderForm)), savedFinds: at(n, "saved-finds") === "true",
                 csv: at(n, "show-csv-button") === "true", xlsx: at(n, "show-xlsx-button") === "true" && ec.screen.isRenderModeValid("xlsx"),
                 text: at(n, "show-text-button") === "true", pdf: at(n, "show-pdf-button") === "true", columns: at(n, "select-columns") === "true"
             };
@@ -2273,7 +2285,7 @@
             const opened = formListOpen(n, columnFieldLists, cfg);
             const cols = columnFieldLists.map((fields) => columnOf(n, fields));
             const skipHeader = at(n, "skip-header") === "true";
-            const headerFields = allFields.filter((f) => { const sub = first(f, "header-field"); return sub && sub.children.filter((x) => x.name !== "set").length; });
+            const headerFields = allFields.filter(hasHeaderWidgets);
             if (!skipHeader) navSlot(n, cols, headerFields, flags);
             if (flags.columns) {
                 columnSlots(n, cols, headerFields, flags, cfg);
@@ -2685,7 +2697,7 @@
         Object.defineProperty(globalThis, "$mqQvtS", { value: h, configurable: true });
     };
 
-    const runtime = "(" + runtimeFunction.toString() + ")((" + S.renderModeHelpers.toString() + ")(), " + S.statusChipFn + ");";
+    const runtime = "(" + runtimeFunction.toString() + ")((" + S.renderModeHelpers.toString() + ")(), " + S.statusChipFn + ", " + S.formDefaultsSource() + ");";
     // a unit keeps the render state of the unit around it and gives it back when it ends, as ScreenQvt.js
     const prelude = "const $s = globalThis.$mqQvtS;\n$s.enter($depth);\ntry {\n";
     const epilogue = "} finally {\n$s.leave($depth);\n}\n";

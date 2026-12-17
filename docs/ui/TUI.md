@@ -406,7 +406,9 @@ picker the arrows move a day or a week, PgUp and PgDn a month, Home is today and
 
 A drop-down with no value takes its first choice as the browser's does: one that may not be empty (no `allow-empty`), is
 not multiple and whose first choice has a value, from its own options as the screen comes, and a dynamic one from the
-options it loads (a `required-manual-select` takes it only when it has one choice, and does not submit on select). The
+options it loads (a `required-manual-select` takes it only when it has one choice, and does not submit on select). A
+search drop-down (`server-search`) takes none: opening it, or typing and leaving, chooses nothing, which the browser's
+does too once the form defaults change (Big-Reviews1 4.4). The
 value is where the screen starts, not an edit. A dynamic drop-down that depends on another field loads its options as the
 screen comes, as the browser's `options-load-init` does: one with no value, so it takes its first, and one whose value the
 render could not label (a search asking for the value as its term), so the label shows before anything is searched.

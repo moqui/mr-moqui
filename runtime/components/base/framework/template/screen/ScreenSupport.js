@@ -278,6 +278,46 @@
         return `(String(${expandNoL10nExpr(text)} ?? "") ${dflt ? '!== "false"' : '=== "true"'})`;
     };
 
+    // The form attributes whose default Big-Reviews1 4.3 changes, one rule each, as moqui_lib::form_defaults has them:
+    // a function of whether the new answers are in force (its FORM_DEFAULTS_V2, which the generator passes as
+    // options.formDefaultsV2), so a mode's runtime is given it as source (formDefaultsSource) and the macros call it here
+    // (formDefaults). A rule takes the written text, expanded first where it may hold ${}, and the node literals of the
+    // macros and the runtimes alike.
+    const formDefaultsFn = function (v2) {
+        const flag = (written, dflt) => (written == null || written === "" ? dflt : dflt ? String(written) !== "false" : String(written) === "true");
+        const text = (node, name) => (node && node.attrs && node.attrs[name] != null ? String(node.attrs[name]) : "");
+        // a number pattern (#,##0.00, 0.0%), not a date's: a # or 0 and no letter but an exponent's E
+        const numberFormat = (format) => /[#0]/.test(format) && !/[A-DF-Za-z]/.test(format);
+        // a display of a currency amount or with a number format; a number text-line in a list is left by practice
+        const numberDisplay = (widget) => !!widget && widget.name === "display" && (text(widget, "currency-unit-field") !== "" || numberFormat(text(widget, "format")));
+        return {
+            v2,
+            // form-list: no row form; unset is true for a list with no transition, and an explicit false still asks for one
+            skipForm: (written, transition) => flag(written, v2 && !transition),
+            // form-list: the find fields in a dialog, for a list with find widgets in its header fields
+            headerDialog: (written) => flag(written, v2),
+            // dynamic-options: the term goes to the server, and the length it starts at, always a number
+            serverSearch: (written) => flag(written, v2),
+            minLength: (written) => (/^\s*\d+\s*$/.test(String(written ?? "")) ? Number(written) : v2 ? 0 : 1),
+            // drop-down: empty allowed, unset true in a find field (a header-field)
+            allowEmpty: (written, find) => flag(written, v2 && !!find),
+            // a form-list column's head and cells: unset is right for a number column
+            align: (written, numbers) => (written ? String(written) : v2 && numbers ? "right" : ""),
+            numberDisplay,
+            numberField: (field) => ((field && field.children) || []).some((sub) => sub.name === "default-field" && (sub.children || []).some(numberDisplay))
+        };
+    };
+    const formDefaultsV2 = () => !!(T.options && T.options.formDefaultsV2);
+    const formDefaults = () => formDefaultsFn(formDefaultsV2());
+    const formDefaultsSource = () => "(" + formDefaultsFn.toString() + ")(" + formDefaultsV2() + ")";
+    // The alignment of a field's column, its head and its cells, by formDefaults().align: a form-list field's written
+    // align, else right for a number column (with the new answers); a form-single's field as written.
+    const columnAlign = (field) => {
+        const list = !!field.parent && field.parent.name === "form-list";
+        const defaults = formDefaults();
+        return defaults.align(attr(field, "align"), list && defaults.numberField(field));
+    };
+
     // Report attributes holding data are expressions, just like a form's list. The server computes and authorizes
     // frames before a widget renders; no renderer queries a dataset or executes transformations itself.
     // A report-embed: the saved dashboard or library panel definition-id, rendered for the viewer as report-dashboard props, or
@@ -961,7 +1001,7 @@ return $out;
     };
 
     return {
-        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, statusChipFn, statusChipExpr, statusChipValue, statusChipCode, statusChipInField, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
+        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, statusChipFn, statusChipExpr, statusChipValue, statusChipCode, statusChipInField, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource, formDefaults, formDefaultsSource, columnAlign,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderTextValueExpr, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
         displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };

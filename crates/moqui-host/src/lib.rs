@@ -1327,6 +1327,10 @@ where
             dispatch_lint_screens(rest.first().map(String::as_str))?;
             Ok(None)
         }
+        [command, flag, rest @ ..] if command == "lint" && flag == "--report-defaults" && rest.len() <= 1 => {
+            dispatch_report_defaults(rest.first().map(String::as_str))?;
+            Ok(None)
+        }
         [command, flag] if command == "lint" && flag == "--groovy" => Err(usage::command_usage("lint")),
         [command] if command == "lint" => {
             dispatch_lint(None)?;
@@ -1509,6 +1513,24 @@ fn dispatch_lint_screens(report: Option<&str>) -> Result<(), moqui_lib::error::E
         "{} screen expression(s) failed lint",
         failures.len()
     )))
+}
+
+/// `moqui lint --report-defaults [report-file]`: the sites where the form defaults of Big-Reviews1 4.3 answer otherwise
+/// with the new defaults than with the old ([`moqui_devkit::form_defaults`]), paths relative to the working directory.
+fn dispatch_report_defaults(report: Option<&str>) -> Result<(), moqui_lib::error::Error> {
+    let (runtime, framework) = runtime_framework_dirs();
+    let roots = qvt_report::component_roots(&runtime, &framework);
+    let found = moqui_devkit::form_defaults::report_defaults(&roots)
+        .map_err(|err| moqui_lib::error::Error::new(err.to_string()))?;
+    let base = std::env::current_dir().unwrap_or_default();
+    let text = found.render(&base);
+    match report {
+        Some(path) => std::fs::write(path, &text).map_err(|err| moqui_lib::error::Error::new(format!("{path}: {err}"))),
+        None => {
+            print!("{text}");
+            Ok(())
+        }
+    }
 }
 
 /// `name=value` arguments for [`load_data`], matching `Moqui.loadData`.
