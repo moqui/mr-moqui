@@ -2004,6 +2004,15 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    before them ADMIN holds neither until that seed load, so until then no one makes or repoints a drive's or a wiki
    space's mirror or allows any HTML in a space.
 
+   Since Big-Reviews1 2.6 an internal note on an invoice, payment or order two of the organizations share is its writer's
+   organization's. The filters that hold it are seed-initial rows, the `NoteWriter` filters of Mantle's
+   `data/15-seed-initial/OrganizationFilters.xml` and of Marble's `data/ZmeMarbleErpSetupGroupsData.xml`. Load the file
+   alone with `load location=...`, which also restores that file's other filters as shipped, or add the rows by hand.
+   Notes written before keep the record's visibility. Also since then, a REST client or user that is not a system
+   administrator can no longer post a Delivered or Confirmed outgoing payment (`create#Payment`, `create#InvoicePayment`,
+   `create#RefundPayment`, `add#OrderPartPayment`): it posts it Proposed or Promised and moves it with
+   `change#PaymentState`. An incoming payment received may still be recorded Delivered.
+
    For the record registry update, rename `user_recent_record.record_entity` to `record_entity_name`,
    keeping its primary key position. The home screen protocol still calls the parameter `recordEntity`.
    For a BOSS database, rename `resource_trash.attachment_record_entity` and
