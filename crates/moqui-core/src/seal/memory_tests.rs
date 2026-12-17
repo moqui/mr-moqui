@@ -105,7 +105,7 @@ fn the_root_key_buffer_and_the_crypt_pass_are_cleared() {
 }
 
 /// A server shuts its memory and its open files to its user's other processes, but for one in an agent's run, whose files are
-/// measured. Asked of processes of their own, since it is the process that changes.
+/// measured, and which is no production server. Asked of processes of their own, since it is the process that changes.
 #[cfg(target_os = "linux")]
 #[test]
 fn only_a_server_in_an_agents_run_stays_readable() {
@@ -113,6 +113,10 @@ fn only_a_server_in_an_agents_run_stays_readable() {
     if std::env::var_os(CHILD).is_some() {
         super::harden_process();
         println!("is {:?}", rustix::process::dumpable_behavior().unwrap());
+        for purpose in ["dev", "production"] {
+            super::close_production(crate::seal::SealConf::with_purpose(purpose).production());
+            println!("{purpose} {:?}", rustix::process::dumpable_behavior().unwrap());
+        }
         return;
     }
     let hardened = |agents: bool| {
@@ -127,5 +131,9 @@ fn only_a_server_in_an_agents_run_stays_readable() {
     };
     let (server, agents) = (hardened(false), hardened(true));
     assert!(server.contains("is NotDumpable"), "{server}");
-    assert!(agents.contains("is Dumpable"), "{agents}");
+    assert!(
+        agents.contains("is Dumpable") && agents.contains("dev Dumpable"),
+        "{agents}"
+    );
+    assert!(agents.contains("production NotDumpable"), "{agents}");
 }

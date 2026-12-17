@@ -18,6 +18,7 @@
 //! decrypted values that work still holds go with it and the unit's `Restart=on-failure` starts the server again,
 //! sealed.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Weak;
 use std::time::{Duration, Instant};
 
@@ -39,7 +40,7 @@ pub const AGENT_RUN: &str = "MOQUI_AGENT_RUN";
 
 /// No core dump (every Unix), and on Linux not dumpable, so neither a crash nor another process of the server's user
 /// (`ptrace`, `/proc/<pid>/mem`) reads its keys. A failure is logged and the server goes on. In an agent's run ([`AGENT_RUN`])
-/// no core dump alone, with a warning, so a server that has the variable by mistake says so.
+/// no core dump alone, with a warning, until the conf says that it is a production server ([`close_production`]).
 pub fn harden_process() {
     #[cfg(unix)]
     {
@@ -56,9 +57,28 @@ pub fn harden_process() {
         }
     }
     if std::env::var_os(AGENT_RUN).is_some() {
+        LEFT_OPEN.store(true, Ordering::SeqCst);
         tracing::warn!("{AGENT_RUN} is set: other processes of this server's user can read its memory");
         return;
     }
+    close();
+}
+
+/// [`harden_process`] left the process open for [`AGENT_RUN`].
+static LEFT_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// Before a seal is read, so before any key is here: a process that [`AGENT_RUN`] left open is closed when it is a
+/// `production` server's, by its conf files as the seal takes them, and the variable is an error.
+pub(crate) fn close_production(production: bool) {
+    if production && LEFT_OPEN.swap(false, Ordering::SeqCst) {
+        tracing::error!(
+            "{AGENT_RUN} is set on a production server: it is ignored, and the process is closed to others"
+        );
+        close();
+    }
+}
+
+fn close() {
     #[cfg(target_os = "linux")]
     {
         if let Err(err) = rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable) {
