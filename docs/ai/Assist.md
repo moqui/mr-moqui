@@ -2698,8 +2698,8 @@ surface but MCP; a worker's run has none of them.
   nothing still spends it.
 - **The most at once** is `llm-facade/limits@run-workers` (3) for a run; one more is refused until one ended. Workers do not
   count in `user-open-runs`, so a manager beside its workers does not keep its user from another chat. `max-concurrent-runs`
-  is the node's, theirs too: a worker past it waits in line. Where the agent pool has fewer
-  (the log says at the start how many the connection pool leaves room for), fewer work at the same time.
+  is the node's, theirs too: a worker past it waits in line. All 8 work at the same time on the shipped connection pools; a much
+  smaller pool serves fewer, which the log says at the start ([Run-Deploy](../Run-Deploy.md#content-database)).
 - **Plan** gives tasks only to a worker whose tool policy does nothing but read: each rule allows no more than a read, up
   to one that fits every tool (`*`). In Manual and Auto-approve giving a task asks nothing, since each write of the worker's
   asks or is judged by itself.

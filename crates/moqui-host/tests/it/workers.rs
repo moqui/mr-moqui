@@ -65,9 +65,8 @@ fn workers_that_end_together_are_each_read_once_on_postgres() {
     if !crate::common::own_process() {
         return;
     }
-    // few request and service workers leave the connections that a manager and its two workers need
-    let conf = r#"<tools request-pool-max="4" worker-pool-core="2" worker-pool-max="4"/>"#;
-    let gate = crate::common::start_with_conf_properties("workers", Some(DATA), conf, &[]);
+    // on the shipped pools, as the numbers of them that work together are
+    let gate = crate::common::start_with_conf_properties("workers", Some(DATA), "", &[]);
     let factory = Arc::clone(gate.server.factory());
     let context = factory.new_context();
     let _entered = context.enter();
@@ -102,6 +101,40 @@ fn workers_that_end_together_are_each_read_once_on_postgres() {
         arguments: format!(r#"{{"agent": "{agent}", "title": "Look", "task": "Look"}}"#),
         pieces: 1,
     };
+    // a manager and the three workers it may have work together, and none holds a connection while its model answers
+    let gives = vec![
+        give(1, "RW_ONE"),
+        give(2, "RW_TWO"),
+        give(3, "RW_ONE"),
+        Step::Finish("tool_calls".to_string()),
+    ];
+    fake::script(
+        "rw-a",
+        vec![Reply::steps(gives), behind("rw-full", "So far."), Reply::text("Read.")],
+    );
+    fake::script("rw-b", vec![behind("rw-full", "Found B"), behind("rw-full", "Found B")]);
+    fake::script("rw-c", vec![behind("rw-full", "Found C")]);
+    let look = || StartRequest {
+        user_id: "EX_JOHN_DOE".to_string(),
+        agent_id: "RW_MANAGER".to_string(),
+        text: "Look into it".to_string(),
+        ..StartRequest::default()
+    };
+    let run_id = run::start_run(&factory, &look()).unwrap().run_id;
+    until("four work at once", || {
+        ["rw-a", "rw-b", "rw-c"].map(|endpoint| fake::requests(endpoint).len()) == [2, 2, 1]
+    });
+    until("no transaction is open while the models answer", || {
+        number(
+            &facade,
+            "select count(*) from pg_stat_activity where datname = current_database() and state like 'idle in%'",
+        ) == 0
+    });
+    (0..4).for_each(|_| fake::open_gate("rw-full"));
+    until("all four end", || {
+        run::load_run(&facade, &run_id).unwrap().unwrap().state.is_terminal()
+    });
+
     let renewing = AtomicBool::new(true);
     let conflicts_before = conflicts(&facade);
     std::thread::scope(|scope| {
@@ -127,13 +160,7 @@ fn workers_that_end_together_are_each_read_once_on_postgres() {
             fake::script("rw-a", vec![Reply::text("Read."); 4]);
             fake::script("rw-b", vec![behind(&gate("b"), "Found B")]);
             fake::script("rw-c", vec![behind(&gate("c"), "Found C")]);
-            let request = StartRequest {
-                user_id: "EX_JOHN_DOE".to_string(),
-                agent_id: "RW_MANAGER".to_string(),
-                text: "Look into it".to_string(),
-                ..StartRequest::default()
-            };
-            let run_id = run::start_run(&factory, &request).unwrap().run_id;
+            let run_id = run::start_run(&factory, &look()).unwrap().run_id;
             until("all three are at work at once", || {
                 ["rw-a", "rw-b", "rw-c"].map(|endpoint| fake::requests(endpoint).len()) == [2, 1, 1]
             });
@@ -193,13 +220,7 @@ fn workers_that_end_together_are_each_read_once_on_postgres() {
     fake::script("rw-a", vec![Reply::steps(gives)]);
     fake::script("rw-a", vec![Reply::text("So far."); 3]);
     fake::script("rw-b", vec![behind("rw-crossed", "Found B")]);
-    let request = StartRequest {
-        user_id: "EX_JOHN_DOE".to_string(),
-        agent_id: "RW_MANAGER".to_string(),
-        text: "Look into it".to_string(),
-        ..StartRequest::default()
-    };
-    let run_id = run::start_run(&factory, &request).unwrap().run_id;
+    let run_id = run::start_run(&factory, &look()).unwrap().run_id;
     let state = || run::load_run(&facade, &run_id).unwrap().unwrap().state;
     until("the manager waits for its worker", || {
         state() == RunState::InputRequired && fake::requests("rw-b").len() == 1

@@ -271,8 +271,8 @@ pub fn engine(factory: &ExecutionContextFactory) -> Arc<Engine> {
             let host = std::env::var("HOSTNAME").unwrap_or_else(|_| "localhost".to_string());
             format!("{host}:{}", std::process::id())
         });
+        let pool = pool::AgentPool::start(&limits, moqui_core::service::agent_room(factory));
         let spare = moqui_core::service::spare_connections(factory);
-        let pool = pool::AgentPool::start(&limits, spare);
         // a parallel read holds a connection of its own: each worker gets an even share of what the workers leave
         let parallel_reads = spare.map_or(step::PARALLEL_READS, |spare| {
             let workers = pool.workers().max(1);
