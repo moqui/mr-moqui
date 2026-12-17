@@ -428,7 +428,7 @@ along with this software (see the LICENSE.md file). If not, see
 </q-layout></template>
 
 <script>
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 const host = () => window.moquiDesktop;
 const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) => (values[key] == null ? '' : String(values[key])));
 // a count of shellCounts: a number, or a map's total or count, as m-qapps-root reads it

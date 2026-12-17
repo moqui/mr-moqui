@@ -18,7 +18,7 @@
 (function (root) {
     "use strict";
     const moqui = (root.moqui = root.moqui || {});
-    const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const t = (text) => moqui.t(text);
     const BASE = "/ReAuth/";
     const TRIES = 5;
 

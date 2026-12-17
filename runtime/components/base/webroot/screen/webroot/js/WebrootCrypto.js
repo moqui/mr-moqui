@@ -73,7 +73,7 @@
 (function (root) {
     "use strict";
     const moqui = (root.moqui = root.moqui || {});
-    const L = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const L = (text) => moqui.t(text);
     const reactive = (obj) => (root.Vue && root.Vue.reactive ? root.Vue.reactive(obj) : obj);
     const LIB = "/libs/matrix-sdk-crypto/index.mjs";
     const BASE = "/ChatKeys/";

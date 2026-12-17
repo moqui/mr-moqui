@@ -565,7 +565,7 @@ along with this software (see the LICENSE.md file). If not, see
 </div></template>
 
 <script>
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 const OVERLAY_ACCEPT = '.geojson,.json,.topojson,.esrijson,.gpx,.kml,.gml,.wkt,.wkb,.csv,.tsv,.zip';
 // the shares of the user's own that this tab sends while their page is open (a per-tab convenience: the share itself is
 // the server's), in session storage under a key of the account (moqui.scopedKey: the desktop client's account too)
