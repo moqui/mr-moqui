@@ -1341,6 +1341,40 @@ fn unread_and_mention_counts_follow_the_read_marker_and_the_notification_level()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A push asked for where nothing may be sent is refused then, not at a commit the fence may not reach; a sim, whose
+/// commit is none, pushes nothing and goes on.
+#[test]
+fn a_push_is_refused_by_the_fence_and_left_out_of_a_sim() {
+    use crate::entity::{cache, fence};
+    let (ctx, facade, _dir) = setup("fenced-push", crate::service::ServicePools::idle());
+    let _entered = ctx.enter();
+    let tape = Tape::start(&["fpa"]);
+    let push = || {
+        let parameters = BTreeMap::from([
+            ("topic".to_string(), text("chatRoom:FENCED")),
+            ("userIdList".to_string(), Value::List(vec![text("fpa")])),
+        ]);
+        super::chat::push_signal(&parameters, &facade)
+    };
+    let tx = facade.default_transactions().unwrap();
+    let in_tx = |refused: bool| {
+        let _ = tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
+            assert_eq!(push().is_err(), refused);
+            Ok(())
+        });
+        tape.take("chatRoom:").len()
+    };
+    {
+        let _fence = fence::enter("a read");
+        in_tx(true);
+    }
+    facade.set_sim_transactions(Some(crate::testing::open().default_transactions().unwrap()));
+    cache::enter_sim(&facade).unwrap();
+    assert_eq!(in_tx(false), 0);
+    cache::exit_sim(&facade).unwrap();
+    assert_eq!(in_tx(false), 1);
+}
+
 /// The pushes: each event goes on chatRoom:<id> to the room's members only, not persisted; typing and read markers go to
 /// the other members; room list changes on chatUser:<id> to that user; presence to the user's room members; a push in
 /// a transaction that rolls back is never sent.

@@ -225,6 +225,7 @@ A failed `assert` is an assertion failure, as a false condition is, not an error
 | `checkData(xml)` | `ec.entity.makeDataLoader().xmlText(xml).check()`: the list of messages of what did not match, each logged at info. An empty list means the data matches |
 | `login(username, password = "moqui")`, `logout()` | `ec.user.loginUser` and `logoutUser`. `login` throws `login of <username> failed: ...` when the login fails or needs a second factor |
 | `screenTest(baseScreenPath)` | `ec.screen.makeTest()`, with the base screen path when given ([`screenTest`](#screentest)) |
+| `agentTools(path)`, `agentTool(path, name, parameters, options)` | The tools a screen defines for agents, and one of them run ([`agentTool`](#agenttool)) |
 | `parallel(n, fn, args, opts)` | Run `fn(threadNum, args)` on `n` threads, each with its own `ec` ([`parallel`](#parallel)) |
 | `uploadedFile(fileName, text, contentType = "text/plain", binary = false)` | The `FileItem` that services taking an upload expect, holding the text; with `binary`, each character is a byte (0 to 255), for a picture or another binary file |
 | `setProperty(name, value)` | A process property (`System.getProperty` and `get_prop_or_env` read it); `null` clears it. It holds for the rest of the spec. For a conf setting use `setConf` |
@@ -286,6 +287,30 @@ is not counted against tarpits. The builder methods return the test:
 
 The rules for renders in the regression suite are in
 [Build-Test](../Build-Test.md#rendering-screens-in-tests).
+
+### `agentTool`
+
+`agentTool(path, name, parameters)` runs a [tool a screen defines for agents](JS-Screen-Scripts.md#tools-for-agents) and
+returns its answer: what its script returned, or its service's results. It runs as the current user, as an agent's call
+does once it may run: after the always-actions of the path, authorized as a transition is, and held to what it may change.
+Nobody is asked to approve it. A refusal or an error throws. It has a transaction of its own and is refused inside another,
+so call it in `parallel` with `transaction: false`. The path is from the webroot, and its query is the page's
+parameters.
+
+```js
+login("john.doe")
+const page = `/apps/comms/Board?wikiPageId=${boardId}`
+const drawn = agentTool(page, "board_draw", { items: [{ shape: "note", text: "Pick" }] })
+assert.equal(agentTool(page, "board_draw", { items: [] }, { preview: true }), "Adds nothing")
+assert.throws(() => agentTool(page, "board_draw", { wikiPageId: "ANOTHER", items: [] }), /is the page's/)
+```
+
+`{ preview: true }` runs the tool's `preview` instead: what it says the call would change, or null for a tool without one.
+`{ inverse: true }` answers `value`, `messages` and `inverse`, what the tool kept to undo the call, and
+`{ takeBack: inverse }` undoes the call of the same parameters with it, by the tool's `take-back`.
+`agentTools(path)` is what the page offers the current user: `location`, `title`, `skill` (`text`, `skill`), `size` (the characters
+its block takes of a prompt) and `tools`, each with `name`, `title`, `description`, `authzAction`, `readOnly`,
+`document`, `hasPreview`, `hasTakeBack` and `inputSchema`.
 
 ### `parallel`
 
@@ -510,7 +535,7 @@ when the file loads.
 | `approvals` | Scripted answers to the run's approvals, in order: `"approve"`, `{ edit: { field: value } }`, `{ reject: "feedback" }` (or `"reject"`) |
 | `answers` | The answers to the agent's questions, in order |
 | `expect` | The checks over the whole task (below) |
-| `verify(run)` | A function over what the run did (`answer`, `calls`, `held`, `questions`, `screen`, `turns`); `assert` fails it |
+| `verify(run)` | A function over what the run did (`answer`, `calls`, `held`, `questions`, `screen`, `turns`, each turn with the `calls`, `tokens` and `cost` of each model in `models`, its workers' included; `runs`, the agent's and its workers': `agentId`, `state`, `started` and `ended` in milliseconds, and `steps`, each with its `modelId` and the model it stood in for, `fellBackFrom`); `assert` fails it |
 | `setup()`, `cleanup()` | Around the task: the rows it needs, with `ec` and the spec helpers |
 | `timeout`, `ignore` | Seconds for the task, and a reason not to run it |
 

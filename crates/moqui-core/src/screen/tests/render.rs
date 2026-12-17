@@ -1145,10 +1145,12 @@ fn failed_redirect_submits_keep_form_inputs_for_the_following_page() {
     assert!(!errors.contains_key("password"));
 }
 
-/// An error already on the list, or a validation error, skips the service-call and still runs `<actions>`.
-/// An error the service itself adds does not skip the actions. With neither, the service runs and then the actions.
+/// An error the path's always-actions left, or a validation error, is the transition's refusal: it runs neither the
+/// service-call nor `<actions>`, and the error response is chosen (Big-Reviews1 NEW-1: the actions could take a guard's
+/// refusal back). An error the service itself adds does not skip the actions. With neither, the service runs and then
+/// the actions.
 #[test]
-fn a_transition_runs_its_actions_when_there_is_already_an_error() {
+fn a_transition_runs_its_actions_after_its_service_fails_but_none_after_a_path_error() {
     let world = World::open("");
     let dir = std::env::temp_dir().join(format!("moqui-screen-transition-split-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -1228,10 +1230,10 @@ fn a_transition_runs_its_actions_when_there_is_already_an_error() {
             .render()
             .unwrap()
     };
-    // An error already on the list: the service does not run, the actions do, and the error response is chosen.
-    assert_eq!(location_of(&run("/go", true, false)), Some("/Err?order=actions"));
+    // An error already on the list: neither the service nor the actions run, and the error response is chosen.
+    assert_eq!(location_of(&run("/go", true, false)), Some("/Err"));
     // A validation error already on the facade does the same.
-    assert_eq!(location_of(&run("/go", false, true)), Some("/Err?order=actions"));
+    assert_eq!(location_of(&run("/go", false, true)), Some("/Err"));
     // The service itself adds an error: its result is visible, and the actions still run.
     assert_eq!(
         location_of(&run("/failGo", false, false)),
@@ -1242,6 +1244,57 @@ fn a_transition_runs_its_actions_when_there_is_already_an_error() {
         location_of(&run("/go", false, false)),
         Some("/Ok?order=service-then-actions")
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A transition's success message is not shown beside the failure of its call (Big-Reviews1 A2-3: "Access token
+/// revoked" beside the error, the token still working): the JSON answer of a failed call carries the error and no
+/// success, and one that ran carries the success.
+#[test]
+fn a_transition_says_success_only_when_its_call_did_not_fail() {
+    let world = World::open("");
+    let dir = std::env::temp_dir().join(format!("moqui-screen-success-message-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let services = dir.join("RevokeServices.xml");
+    std::fs::write(
+        &services,
+        r#"<services><service verb="revoke" noun="Token" authenticate="false">
+            <in-parameters><parameter name="fail"/></in-parameters>
+            <actions><if condition="fail == 'Y'"><message error="true">REVOKE-FAILED</message></if></actions>
+        </service></services>"#,
+    )
+    .unwrap();
+    {
+        let ctx = world.factory.new_context();
+        let _entered = ctx.enter();
+        let failures = crate::service::lint(std::slice::from_ref(&services)).unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+    std::fs::write(
+        dir.join("Revoke.xml"),
+        r#"<screen require-authentication="false">
+            <transition name="revoke"><service-call name="revoke#Token"/>
+                <actions><message type="success">Token revoked</message></actions><default-response url="."/></transition>
+            <widgets/></screen>"#,
+    )
+    .unwrap();
+    let post = |fail: &str| {
+        make_render(&world.factory)
+            .root_screen(dir.join("Revoke.xml").to_string_lossy().into_owned())
+            .screen_path("/revoke")
+            .method("POST")
+            .header("Accept", "application/json")
+            .parameters(parameters(&[("fail", fail)]))
+            .render()
+            .unwrap()
+            .body_text()
+    };
+    let ran = post("N");
+    assert!(ran.contains("Token revoked"), "{ran}");
+    let failed = post("Y");
+    assert!(failed.contains("REVOKE-FAILED"), "{failed}");
+    assert!(!failed.contains("Token revoked"), "{failed}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

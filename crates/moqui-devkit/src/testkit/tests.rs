@@ -27,8 +27,11 @@ fn run(source: &str) -> SpecResult {
 }
 
 fn run_with(source: &str, options: &RunOptions) -> SpecResult {
+    run_in(&ExecutionContextFactory::test_context(), source, options)
+}
+
+fn run_in(context: &ExecutionContext, source: &str, options: &RunOptions) -> SpecResult {
     moqui_core::script::clear_context_stack();
-    let context = ExecutionContextFactory::test_context();
     context.factory().set_entity(moqui_core::testing::open());
     let _entered = context.enter();
     let spec = SpecFile {
@@ -864,6 +867,7 @@ feature("masked", {
         assert.throws(() => ec.entity.find("moqui.test.TestEntity"), /database: false/)
         assert.throws(() => call("no.such.service"), /database: false/)
         assert.throws(() => screenTest("/"), /database: false/)
+        assert.throws(() => agentTool("/", "a_tool"), /database: false/)
         let resourceError = ""
         try { ec.resource.getLocationText("component://no-such/nope.txt") }
         catch (e) { resourceError = String(e && e.message ? e.message : e) }
@@ -1106,4 +1110,70 @@ feature("sleep pauses for its milliseconds", {
         vec![("sleep pauses for its milliseconds".to_string(), "passed")],
         "{result:?}"
     );
+}
+
+/// `agentTools` and `agentTool`: the tools of a screen under the webroot, their answer, preview and refusal.
+#[test]
+fn a_spec_runs_a_screens_tools_for_agents() {
+    let dir = std::env::temp_dir().join(format!("moqui-testkit-agent-tools-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("screen/webroot")).unwrap();
+    std::fs::write(
+        dir.join("screen/webroot.xml"),
+        r#"<screen require-authentication="false"><widgets><subscreens-active/></widgets></screen>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("screen/webroot/Board.xml"),
+        r#"<screen require-authentication="false"><parameter name="boardId"/><agent-skill>Draw.</agent-skill>
+            <agent-tool name="board_draw" title="Draw" document="boardId"><description>Adds shapes.</description>
+                <in-parameters><parameter name="boardId"/><parameter name="items" type="List"/></in-parameters>
+                <preview><script>return `adds ${items.length}`</script></preview>
+                <take-back><script>return { gone: inverse }</script></take-back>
+                <actions><script>return { on: boardId, shapes: items.map((item) => item.shape), inverse: items.length }</script></actions></agent-tool>
+            <widgets><label text="board"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let context = ExecutionContextFactory::test_context_with_components(
+        "",
+        moqui_core::service::ServicePools::idle(),
+        moqui_core::context::framework_dir(),
+        vec![moqui_core::context::ComponentInfo {
+            name: "webroot".to_string(),
+            version: String::new(),
+            location: dir.clone(),
+            depends_on: Vec::new(),
+            purposes: Vec::new(),
+        }],
+    );
+    let result = run_in(
+        &context,
+        r#"
+feature("a tool", {
+    expect() {
+        const page = "/Board?boardId=B1"
+        const offered = agentTools(page)
+        assert.equal(offered.skill.text, "Draw.")
+        assert.equal(offered.tools.length, 1)
+        const tool = offered.tools[0]
+        assert.equal(`${tool.name} ${tool.document} ${tool.readOnly} ${tool.hasPreview}`, "board_draw boardId false true")
+        assert.equal(Object.keys(tool.inputSchema.properties).join(), "items")
+        const drawn = agentTool(page, "board_draw", { items: [{ shape: "note" }] })
+        assert.equal(drawn.on, "B1")
+        assert.equal(drawn.shapes.join(), "note")
+        assert.equal(drawn.inverse, undefined)
+        const undo = agentTool(page, "board_draw", { items: [1, 2] }, { inverse: true })
+        assert.equal(`${undo.inverse} ${undo.value.on} ${undo.messages.length}`, "2 B1 0")
+        assert.equal(agentTool(page, "board_draw", { items: [1, 2] }, { takeBack: undo.inverse }).gone, 2)
+        assert.equal(agentTool(page, "board_draw", { items: [1, 2] }, { preview: true }), "adds 2")
+        assert.throws(() => agentTool(page, "board_draw", { boardId: "B2" }), /is the page's/)
+        assert.throws(() => agentTool(page, "no_tool"), /has no tool no_tool/)
+    },
+})
+"#,
+        &RunOptions::default(),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(result.setup_failure.is_none(), "{:?}", result.setup_failure);
+    assert_eq!(outcomes(&result), vec![("a tool".to_string(), "passed")], "{result:?}");
 }

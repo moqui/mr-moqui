@@ -1053,6 +1053,8 @@ interface MoquiUserFacade {
     internalLoginUser(username: string, secondFactorVerified?: boolean): boolean;
     /** Bounded delegation (SEC-ADM-05): why the current user may not act as or on the account `userId` (a privileged group they are not in, a sealed permission they lack, held by a current group of the account), or null when they may. */
     heldBeyond(userId: string): string | null;
+    /** Whether the session's user turned the permission off for agents (Assist settings) and this session is narrowed so: hasPermission is false for it then. False outside a narrowing and for a permission that restricts. */
+    isPermissionWithheld(userPermissionId: string): boolean;
     /** Logs out and marks the account hasLoggedOut, which ends its sessions in every browser. */
     logoutUser(): boolean;
     /** Ends this context's login only, writing nothing to the account: the end of a job's internalLoginUser. */
@@ -1317,6 +1319,27 @@ interface MoquiScreenFacade {
     /** The host call under `makeTest().render()`. */
     testRender(options: MoquiScreenRenderOptions & { method?: string; baseScreenPath?: string }): { output: string | null; errorMessages: string[]; renderTime: number; status: number | null };
 }
+
+/** A tool a screen defines for agents, as `agentTools` of a spec lists it. */
+interface MoquiAgentTool {
+    name: string; title: string; description: string;
+    authzAction: string;
+    /** It only reads: it runs at once, in the read fence. */
+    readOnly: boolean;
+    /** The parameter with the id of the one document it changes. */
+    document: string | null;
+    hasPreview: boolean;
+    /** A call of it can be undone (`take-back`). */
+    hasTakeBack: boolean;
+    /** The JSON schema of what a call gives, without the parameters the page has. */
+    inputSchema: Record<string, unknown>;
+}
+/** In a spec (`moqui test`): what the screen at a path from the webroot, its query the page's parameters, offers agents. */
+declare function agentTools(path: string): {
+    location: string; title: string; skill: { text: string; skill: string | null } | null; tools: MoquiAgentTool[]; size: number };
+/** In a spec: the answer of a screen's tool for agents run as the current user, or with `preview` what it would change;
+ * with `inverse` {value, inverse, messages}, and with `takeBack` the call undone by that inverse. */
+declare function agentTool(path: string, name: string, parameters?: MoquiMap | null, options?: { preview?: boolean; inverse?: boolean; takeBack?: unknown }): unknown;
 
 /** `ec.transaction`: the transaction of the default entity group, as Java's `TransactionFacade`. */
 interface MoquiTransactionFacade {
@@ -1636,7 +1659,11 @@ interface MoquiServerEc {
      */
     readonly artifactExecution: {
         isPermitted(name: string, artifactType?: string, action?: string): boolean;
-        /** The same question of the user's own authorization records: nothing is inherited from the frames on the stack. */
+        /**
+         * The same question of the user's own authorization records: nothing is inherited from the frames on the stack. It is
+         * asked with authorization required even where a caller disabled it, so a deny or no record is false there too; a call
+         * with no user is allowed only by the records of every user (`ALL_USERS`).
+         */
         isPermittedOwn(name: string, artifactType?: string, action?: string): boolean;
         /** Entity ECA rules do not run for this execution context's writes. Returns whether they were already disabled. */
         disableEntityEca(): boolean;
@@ -1699,6 +1726,22 @@ interface MoquiServerEc {
     readonly llm: MoquiLlmFacade;
     /** A vault value, only from the lease the code runs under (plans/archive/Vault-Instances.md §3.7). */
     readonly vault: MoquiVaultFacade;
+    /** The verdict of a message's Authentication-Results on its From. */
+    readonly mail: MoquiMailFacade;
+}
+
+/**
+ * `ec.mail`: the one reader of a received message's Authentication-Results (RFC 8601), quoted strings and comments
+ * read as the RFC has them.
+ */
+interface MoquiMailFacade {
+    /**
+     * `"pass"`, `"fail"` or null for the From address `from`. `headers` is the raw header block, or the
+     * Authentication-Results values topmost first; `trusted` an authserv-id or a list. `"fail"` when any field's first
+     * DMARC result is fail; `"pass"` only from the topmost field, of a trusted authserv-id, whose first DMARC result
+     * passed for the From domain or whose first DKIM result passed for that very domain (strict alignment).
+     */
+    authVerdict(headers: string | string[] | null, from: string | null, trusted?: string | string[] | null): "pass" | "fail" | null;
 }
 
 /**

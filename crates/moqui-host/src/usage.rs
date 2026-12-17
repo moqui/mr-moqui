@@ -274,8 +274,8 @@ A physical or incremental archive is restored with the cluster stopped. See plan
 ";
 
 const LINT: &str = "\
-moqui lint [file | --screens [report-file] | --entities [options] | --groovy [--all] <dir> ...]
-    Lint services, screens, entities or leftover Groovy.
+moqui lint [file | --screens [report-file] | --entities [options] | --scripts [options] | --groovy [--all] <dir> ...]
+    Lint services, screens, entities, scripts or leftover Groovy.
 
   moqui lint
   moqui lint service/org/moqui/impl/BasicServices.xml
@@ -308,6 +308,14 @@ Forms:
       whose entities it leaves out where they are the same (an application set over the framework's).
       Use --compare with the previous release's snapshot to fail on storage incompatibilities. Check
       live catalogs and older writers separately. Both write modes require a new path.
+
+  moqui lint --scripts [--baseline FILE | --write-baseline FILE]
+      Check the JavaScript of every component (.js files, XML scripts and expressions) against the
+      merged entity definitions, without opening a database: a literal find map with a key that is not
+      a field, or with fields beside the whole primary key in a find ending one(), is an error; a
+      PERMISSION_DENIED error thrown without its refusal mark is an error in the framework's
+      components and a warning in the others. --baseline leaves out the errors the file holds;
+      --write-baseline records them in a new file.
 
   moqui lint --groovy <dir> ...
       Report Groovy idioms and run-time hazards left under those directories. At least one directory.
@@ -606,7 +614,14 @@ Agent evaluation (docs/Build-Test.md, Agent evaluation):
   --agents                        Run the tasks of test/agent/*.agent.js instead of the specs.
                                   --spec picks agent spec files, --feature tasks by name.
   --llm-profile model             The model (an llm-facade or LlmModel id) the agent runs on. The
-                                  run is skipped, not failed, when its endpoint does not answer.
+                                  run is skipped, not failed, when its endpoint does not answer or
+                                  has no key.
+  --llm-profile f=model[:level],f2=model2
+                                  A model for each feature named (an agent's and its workers'), at
+                                  a reasoning level when one is given, all put back after. Needs
+                                  --mix-name.
+  --mix-name name                 The name of those models together: mix-<name> in reports and the
+                                  baseline.
   --replay dir                    Play the recorded model replies of <dir>/<spec>/<task>-<n>.jsonl
                                   and run the tools live, with no model.
   --runs N                        Runs of each task (pass@1 and pass^N). The default is 1.

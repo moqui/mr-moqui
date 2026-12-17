@@ -18,6 +18,7 @@
 //! `url` resolves a path against the tree, and `render` runs actions and sends the response.
 //! `dispatch` holds the Rust bodies for the `rest.xml` transitions. Widgets are slice 2.
 
+pub mod agent_tools;
 pub(crate) mod aggregate;
 mod cache;
 pub(crate) mod db_form;
@@ -36,7 +37,7 @@ pub mod index;
 pub mod info;
 pub(crate) mod menu;
 pub mod overlay;
-mod pdf;
+pub(crate) mod pdf;
 mod public_site;
 mod qvue_bundle;
 pub mod reads;
@@ -81,6 +82,7 @@ use crate::context::{Error, ExecutionContextFactory};
 use crate::user::{self, login_user};
 use crate::web::{self, WebRequest, WebResponse};
 
+pub use agent_tools::{AgentSkill, AgentTool};
 pub use cache::{canonical_render_mode, ConfScreen, ScreenConf, ScreenFacade, TextOutput};
 pub use definition::{
     client_context_names, Actions, Authentication, Condition, FormDef, Implicit, ParameterDef, ResponseDef,
@@ -107,7 +109,7 @@ pub use render::{
 };
 pub use screen_test::{ScreenTest, ScreenTestRender, ScreenTestStats, TestRender};
 pub use sri::encode_html;
-pub use url::{parse_last_standalone, resolve_screen_path, ScreenUrlInfo};
+pub use url::{encode_path_name, parse_last_standalone, resolve_screen_path, ScreenUrlInfo};
 pub use urls::{PathDecision, PathRefusal};
 
 /// The default root screen, `webroot.xml`.

@@ -230,3 +230,14 @@ fn the_first_object_is_the_byte_range_of_its_balanced_braces() {
     assert_eq!(only_tool_call_blocks("<tool_call>{\"a\": 1}"), None);
     assert_eq!(only_tool_call_blocks("<tool_call>{\"a\": 1} x</tool_call>"), None);
 }
+
+/// What a result ends with that is the server's own (a screen's tools) is sent whole, and a block in the text before it not.
+#[test]
+fn a_result_keeps_the_servers_words_at_its_end_and_elides_the_rest() {
+    let told = "<screen-tools screen=\"/apps/Board\">board_draw</screen-tools>";
+    let mut message = Message::tool_result("c1", "screen", format!("Board {told}\n{told}"));
+    message.told = told.len();
+    let block = crate::json_mode::result_block(&message);
+    assert!(block.ends_with(&format!("\n{told}\n</result>")), "{block}");
+    assert_eq!(block.matches("<screen-tools").count(), 1, "{block}");
+}

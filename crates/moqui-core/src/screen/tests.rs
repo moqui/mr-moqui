@@ -412,6 +412,26 @@ fn explicit_keys_revalidate_with_a_cookie_without_using_ambient_authority() {
         .is_some());
 }
 
+/// A failed login of the request (an api_key that is no key, an unknown Basic user, a wrong authUsername) is recorded as
+/// an error before the path's screens run, and the request goes on anonymous: entity REST still answers it 401 from the
+/// login error. That error is no refusal of the path's own always-actions, which alone stop a transition before its
+/// call (Big-Reviews1 NEW-1; the review of batch 2a found the early stop answering 400).
+#[test]
+fn a_failed_login_before_the_path_is_still_401_on_rest() {
+    let world = World::open(authz_conf());
+    world.load_service_rest();
+    world.enumeration_type();
+    let root = webroot().to_string_lossy().into_owned();
+    let mut garbage = request("GET", "/rest/e1/moqui.basic.EnumerationType");
+    garbage.set_header("api_key", "not-a-real-key");
+    let response = serve_at(&world.factory, garbage, &root);
+    assert_eq!(response.status, 401, "{}", response.body_text());
+    let mut unknown = request("GET", "/rest/e1/moqui.basic.EnumerationType");
+    unknown.set_header("authorization", basic("sec.no.such.user"));
+    let response = serve_at(&world.factory, unknown, &root);
+    assert_eq!(response.status, 401, "{}", response.body_text());
+}
+
 #[test]
 fn anonymous_entity_rest_is_401_and_a_user_without_an_allow_is_403() {
     let world = World::open(authz_conf());
@@ -1447,6 +1467,7 @@ fn a_screen_and_an_any_transition_refuse_other_methods_and_sign_in_takes_post_on
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+mod agent_tools;
 mod always_errors;
 mod anonymous;
 mod authc;

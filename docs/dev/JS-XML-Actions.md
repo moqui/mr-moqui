@@ -116,10 +116,10 @@ Each row shows the JavaScript an element generates, shortened, with attribute na
 | `<iterate list entry>` | A `for` loop over the list that sets `entry`, `entry_index` and `entry_has_next` in the context on each pass. A null list runs nothing |
 | `<iterate list entry key>` | The same over the entries of a map (or of a `Map`), setting `key` and `entry` |
 | `<break/>`, `<continue/>` | `break;`, `continue;` |
-| `<return/>` | `return;`. With `message`, the message is added first, as an error with `error="true"` |
+| `<return/>` | `return;`. With `message`, the message is added first, as an error with `error="true"`. With `error="true"` and no message, "This is not available to you" is added when no error stands, so the return still refuses (a guard in always-actions stops the screen) and a refusal already said is not said twice |
 | `<check-errors/>` | `if (ec.message.hasError()) return;` |
 | `<script>` | The text as written, between two comments. With `location`, `ec.resource.script("location");` runs that file first |
-| `<message>` | `ec.message.addMessage(text, type)`; with `public="true"` `addPublic(text, type)`; with `error="true"` `addError(text)`. `type` is `info` when not given |
+| `<message>` | `ec.message.addMessage(text, type)`; with `public="true"` `addPublic(text, type)`; with `error="true"` `addError(text)`. `type` is `info` when not given, and with `${}` it is expanded. A `success` message (as a `return`'s) is added only when no error stands, so a failed call is not followed by its success line; a script's `addMessage(text, 'success')` is as written |
 | `<log level message/>` | `ec.logger.log("level", text, null);` with `info` when no level is given |
 | `<assert title>` | For each condition child: `if (!(condition)) ec.message.addError("[title] Assert failed: condition");` |
 
@@ -162,7 +162,7 @@ if (true) {
 | `transaction` | `ignore`, `force-new`, `cache`, `force-cache`; `transaction-timeout` in seconds |
 | `disable-authz="true"` | The call runs with authorization off |
 | `multi="true"` | A multi call: once for each row of `name_0`, `name_1` parameters, each row's value first and the plain one for a name the row lacks. In a multi call a screen transition makes itself (not one of the services it calls), a posted `name_N` is taken only for a row field of the screen's multi forms that post to the transition (all in-parameters when none does, or a form's fields are assembled), and never for a name the path's screens or the transition pin: an always-actions `set` field, a `parameter` with `from` or `value`; a name a `script` assigns is not seen (SEC-RTE-81). `multi="parameter"` does that when the request's `_isMulti` is `true` |
-| `ignore-error="true"` | An error the call leaves is logged and cleared. Otherwise the actions return |
+| `ignore-error="true"` | An error the call leaves is logged and cleared. An error that stood before it (which keeps the call from running) stays. Otherwise the actions return |
 | `async="true"` | `ec.service.async().name(...).parameters(...).call()`. `async="distribute"` is refused when the actions load |
 | `web-send-json-response` | `true` sends the results as the JSON response, a name sends that out-parameter; sent before the error check |
 

@@ -1290,6 +1290,10 @@ where
             devtools_cmd::dispatch_entity_lint(rest)?;
             Ok(None)
         }
+        [command, flag, rest @ ..] if command == "lint" && flag == "--scripts" => {
+            devtools_cmd::dispatch_script_lint(rest)?;
+            Ok(None)
+        }
         [command, flag, dirs @ ..] if command == "lint" && flag == "--groovy" && !dirs.is_empty() => {
             let show_all = dirs.iter().any(|arg| arg == "--all");
             let roots: Vec<std::path::PathBuf> = dirs.iter().filter(|arg| *arg != "--all").map(Into::into).collect();

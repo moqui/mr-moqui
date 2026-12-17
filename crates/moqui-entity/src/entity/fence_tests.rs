@@ -285,3 +285,130 @@ fn local_actions_allow_entity_writes_but_cannot_lift_remote_or_async_restriction
     let _lift = lift();
     assert!(check_effect(Effect::Mail, "test").is_err());
 }
+
+/// A tool of one document: its live changes and its save go on, nothing else does.
+#[test]
+fn a_document_fence_lets_through_its_own_document_alone() {
+    let page = [("wikiPageId", "P1")];
+    let other = [("wikiPageId", "P2")];
+    assert!(check_live(&page).is_ok(), "not fenced");
+    assert!(own_save(&page).is_none(), "a save outside a fence needs nothing");
+    let fence = enter_document("board_draw", Document::new("wikiPageId", "P1"));
+    assert!(check_live(&page).is_ok());
+    assert!(
+        check_live(&[("roomId", "R1"), ("wikiPageId", "P1")]).is_ok(),
+        "by any of its names"
+    );
+    let refused = check_live(&other).unwrap_err();
+    assert!(refused.message().contains("wikiPageId P2"), "{refused}");
+    assert!(
+        refused.message().contains("may change only its own document"),
+        "{refused}"
+    );
+    assert!(
+        check_live(&[("definitionId", "P1")]).is_err(),
+        "the same id of another kind"
+    );
+    assert!(
+        check_effect(Effect::Live, "wikiPageId P1").is_err(),
+        "a document not named"
+    );
+    assert!(check_write("moqui.resource.wiki.WikiPage", "update").is_err());
+    assert!(check_write("moqui.agent.AgentRunEvent", "create").is_ok());
+    assert!(check_effect(Effect::Mail, "x").is_err());
+    assert!(own_save(&other).is_none());
+    let before = fence.violations().len();
+    {
+        let _save = own_save(&page).expect("its own save");
+        let _nested = own_save(&page).expect("a save in the save");
+        assert!(check_write("moqui.resource.wiki.WikiPage", "update").is_ok());
+        assert!(check_write("moqui.agent.AgentMemory", "create").is_err());
+        for effect in [Effect::Live, Effect::Resource, Effect::Notify, Effect::AsyncCall] {
+            assert!(check_effect(effect, "x").is_ok(), "{effect:?}");
+        }
+        for effect in [
+            Effect::Mail,
+            Effect::RemoteCall,
+            Effect::Print,
+            Effect::Sql,
+            Effect::Process,
+        ] {
+            assert!(check_effect(effect, "x").is_err(), "{effect:?}");
+        }
+        assert!(check_remote("https://a.example:443", "x").is_err());
+        let _render = enter("a render in it");
+        assert!(check_write("moqui.resource.wiki.WikiPage", "update").is_err());
+        assert!(check_live(&page).is_err());
+    }
+    assert_eq!(fence.violations().len(), before + 7, "{:?}", fence.violations());
+    assert!(
+        check_write("moqui.resource.wiki.WikiPage", "update").is_err(),
+        "the save is over"
+    );
+    drop(fence);
+    assert!(!active());
+}
+
+#[test]
+fn a_document_fence_widens_no_fence_around_it() {
+    let page = [("wikiPageId", "P1")];
+    for (name, around) in [
+        ("read", enter as fn(&'static str) -> FenceGuard),
+        ("firm", enter_firm),
+        ("sim", enter_sim),
+    ] {
+        let _around = around("around");
+        assert!(check_live(&page).is_err(), "{name}: a live change is refused");
+        let _tool = enter_document("board_draw", Document::new("wikiPageId", "P1"));
+        assert!(check_live(&page).is_err(), "{name}");
+        assert!(own_save(&page).is_none(), "{name}");
+        assert_eq!(
+            check_write("moqui.resource.wiki.WikiPage", "update").is_ok(),
+            name == "sim",
+            "{name}: only a sim's overlay takes the write"
+        );
+    }
+    assert_eq!(Effect::parse("live"), Some(Effect::Live));
+}
+
+#[test]
+fn local_actions_and_document_fences_never_allow_external_effects_together() {
+    let page = [("wikiPageId", "P1")];
+    let document = || enter_document("board_draw", Document::new("wikiPageId", "P1"));
+    let refused = || {
+        assert!(own_save(&page).is_none());
+        assert!(check_live(&page).is_err());
+        let _remote = enter_remote("remote", "https://example.invalid");
+        assert!(check_remote("https://example.invalid", "request").is_err());
+        for effect in [
+            Effect::Live,
+            Effect::Resource,
+            Effect::Notify,
+            Effect::AsyncCall,
+            Effect::Mail,
+            Effect::Process,
+        ] {
+            assert!(check_effect(effect, "test").is_err(), "{effect:?}");
+        }
+    };
+    {
+        let _local = enter_local("workflow");
+        let _document = document();
+        assert!(check_write("moqui.resource.wiki.WikiPage", "update").is_err());
+        refused();
+    }
+    let _document = document();
+    {
+        let _local = enter_local("workflow");
+        assert!(check_write("moqui.resource.wiki.WikiPage", "update").is_err());
+        refused();
+    }
+    assert!(check_live(&page).is_ok());
+    let _save = own_save(&page).expect("document save restored");
+    {
+        let _local = enter_local("workflow");
+        assert!(check_write("moqui.agent.AgentMemory", "create").is_err());
+        refused();
+    }
+    assert!(check_effect(Effect::Notify, "test").is_ok());
+}

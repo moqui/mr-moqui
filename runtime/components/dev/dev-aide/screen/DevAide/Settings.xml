@@ -17,7 +17,8 @@ along with this software (see the LICENSE.md file). If not, see
     flags, which are developed here (the app or framework this instance works on, changed in place) and publish
     branches (question 15), the editor's settings and keys (5.1, DEV_AIDE_EDITOR), roots of other
     directories, git init of a plain root, network git on a shared dev server (an admin's), the task apps added here
-    (14: a title and a project's and a task's path on this server; removed by who added one or the full tier), and the group servers
+    (14: a title and a project's and a task's path on this server; removed by who added one or the full tier), for an agent
+    administrator the links to the agents' models, and the group servers
     (21.2): Connect signs in at the server as an installed app
     (its page comes back to serverSignedIn here), through the identity provider the user picks of those the server
     offers or its own login, or takes a pasted token, then sets what the user confirms. The services
@@ -92,6 +93,10 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/></transition>
     <transition name="deleteRoot"><service-call name="org.moqui.devaide.WorkspaceServices.delete#Root"/>
         <default-response url="."/></transition>
+    <!-- whether agents' specs and commands run in a container here: the image asked now -->
+    <transition name="checkAgentContainer"><service-call name="org.moqui.devaide.LocalRunServices.get#AgentContainer"
+            in-map="{check: true}"/>
+        <default-response url="."/></transition>
     <transition name="initRepository"><service-call name="org.moqui.devaide.VcsServices.init#Repository"/>
         <actions><message type="success">Initialized a git repository</message></actions>
         <default-response url="."/></transition>
@@ -103,6 +108,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="siteComponents" from="(info.siteComponents || []).join(', ')"/>
         <set field="upstreamEdits" from="info.upstreamEdits ? 'true' : 'false'"/>
         <set field="admin" from="ec.user.isInGroup('ADMIN')" type="Boolean"/>
+        <set field="agentAdmin" from="ec.user.hasPermission('AgentAdmin')" type="Boolean"/>
         <service-call name="org.moqui.devaide.WorkspaceServices.get#EditorSettings" out-map="editor"/>
         <set field="editorSettings" from="Object.assign({}, editor.settings || {}, {wrap: editor.settings &amp;&amp; editor.settings.wrap ? 'true' : 'false',
             whitespace: editor.settings &amp;&amp; editor.settings.whitespace ? 'true' : 'false',
@@ -119,6 +125,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="signInProviders" from="planServer &amp;&amp; (chooseSignIn == 'true' || planServer.statusText != 'connected') &amp;&amp; planServer.offer &amp;&amp; planServer.offer.signIn &amp;&amp; planServer.offer.signIn.providers
             ? planServer.offer.signIn.providers.map((provider) => Object.assign({baseUrl: planServer.baseUrl, label: planServer.label}, provider)) : []"/>
         <set field="plan" from="planServer ? planServer.plan : null"/>
+        <service-call name="org.moqui.devaide.LocalRunServices.get#AgentContainer" out-map="agentContainer"/>
         <service-call name="org.moqui.devaide.TaskServices.get#TaskApps" out-map="taskApps"/>
         <set field="taskAppList" from="taskApps.apps || []"/>
         <set field="mayAddTaskApp" from="!!taskApps.mayAdd" type="Boolean"/>
@@ -193,6 +200,22 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </box-body></container-box>
         </widgets></section>
+
+        <section name="AgentModelsSection" condition="agentAdmin"><widgets>
+            <container-box id="DevAideAgentModelsBox"><box-header title="Dev Assist's models"/><box-body>
+                <label type="p" text="Each agent's model is the one bound to its feature. A worker agent whose feature is bound to none has the model of its own tier when it names one, else that of the agent that calls it."/>
+                <link url="/qapps/system/Llm/Models/ModelList" url-type="plain" text="Models and bindings" icon="sym_o_tune"/>
+                <link url="/qapps/system/Llm/Agents/AgentDetail?agentId=dev" url-type="plain" text="Dev Assist" icon="sym_o_smart_toy"/>
+            </box-body></container-box>
+        </widgets></section>
+
+        <container-box id="DevAideAgentContainerBox"><box-header title="Container for agents"/><box-body>
+            <label type="p" text="An agent's specs and commands run in a container on this machine, on a copy of the checkout with its session's worktree in it and with no network."/>
+            <label type="p" text="${agentContainer.available
+                ? 'On, with ' + agentContainer.engine + ': ' + agentContainer.image + (agentContainer.browser ? ', browser specs too' : ', without a Chromium for browser specs')
+                : 'Not now. ' + (agentContainer.reason || '')}"/>
+            <link url="checkAgentContainer" text="Check the image" link-type="hidden-form"/>
+        </box-body></container-box>
 
         <container-box id="DevAideTaskAppsBox"><box-header title="Task apps"/><box-body>
             <label type="p" text="The apps a task opens in (Tasks › Open in), beside IronStone Projects and MarbleERP and those a group server offers. Each path is a page on this server, from one /, with {projectId} or {taskId} where the task's goes."/>

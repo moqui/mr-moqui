@@ -111,7 +111,7 @@ impl Mode {
 
 /// Whether the row's stored surface is exactly the drawer's or the terminal client's. Read from the row: an unknown one
 /// is read as the drawer's elsewhere ([`RunRow::of`]).
-fn attended(row: &EntityValue) -> bool {
+pub(super) fn attended(row: &EntityValue) -> bool {
     let surface = text_of(row, "surfaceEnumId");
     [Surface::Drawer, Surface::Tui]
         .iter()

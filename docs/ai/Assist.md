@@ -77,6 +77,7 @@ password widgets.
   "selections": [{"form": "UserAccountList", "ids": ["EX_JOHN_DOE", "EX_JANE"], "total": 5}],
   "filters": [{"form": "UserAccountList", "values": {"username": "john"}}],
   "formInfo": [{"name": "UserAccountList", "kind": "list", "fields": ["Username", "Email"], "rows": 25}],
+  "state": {"unsaved": "3", "range": "A1:C9"},
   "canvas": {"title": "Logins by day", "version": 3},
   "editor": {"root": "my-site", "path": "entity/SiteEntities.xml", "language": "xml", "view": "text", "unsaved": true,
              "element": "<extend-entity entity-name=\"Example\">", "line": 12, "selection": "", "problems": 0}
@@ -90,7 +91,14 @@ password widgets.
   100 values of 4000 characters); `dialogs` are the open container dialogs' ids.
 - The sync-in (below) takes `path`, `parameters`, the dirty values and `dialogs`. The tail of the message (plan 7.1)
   takes `now` (the user's time zone), `page` (path, query and title), `record`, `selections`, `filters`, `formInfo`,
-  `canvas` and `editor`. All of it is optional.
+  `state`, `canvas` and `editor`. All of it is optional.
+- `state` is what the page's own components show now, by name: the shapes selected on a board, a sheet's range, how many
+  cells are not saved. A component gives it with `<m-screen-context :state="...">`, a screen with the `state` of its
+  [`context`](../ui/Qvt-Client.md#shell-data-and-providers) element. At most 20 names with plain values of 200 characters;
+  a secret name, the name of an `ai-opt-out` field and a component in an `ai-opt-out` section or screen are left out; the
+  server leaves out the names of the opted-out fields of the path's screens too, whatever a client sends. The
+  tail has it in one line of at most 400 characters, each value in quotes. The terminal sends the `context` element's
+  record and state, as the server rendered them.
 - `editor` is a dev-aide page's file ([Dev-AIDE](../tools/Dev-AIDE.md#the-guided-tools-and-the-workspace)): its root and
   path, language and view, whether it has unsaved edits, the element at the cursor and its line, the selection (at most
   2,000 characters), its problem count and artifact. The Workspace sets `moqui.assist.editorState` while it is the page;
@@ -154,8 +162,12 @@ read-only: a deny is never turned off.
   next step. In a narrowed session the user's authorization records of an artifact group turned off are dropped (a deny
   is kept, and a record with an authorization service counts only when it answers deny), and each check is decided twice,
   narrowed and as without the narrowing: it permits only when both do, a frame inherits only when both would, and its
-  row filters are those of both records. A permission turned off is not held (`ec.user.hasPermission` and every core
-  check). Narrowing therefore never permits or shows more than the user's own authority. A refusal the narrowing made says
+  row filters are those of both records. A permission turned off is not held (`ec.user.hasPermission`, every core
+  check, and Mantle's `has()` in `service/mantle/Access.js`, which otherwise passes an administrator). An agent's run that
+  withholds any every-organization reach (a sealed `*_ALL_ORGANIZATIONS`, or `PUBLIC_SITE_OPERATE`) is not Mantle's
+  `systemAdmin()` for the rest of its session either, so its exemptions for a system administrator go; a sign-in by a
+  narrow credential (an app password, an access token), whose floor withholds every sealed permission, loses them the
+  same way for an administrator. Narrowing therefore never permits or shows more than the user's own authority. A refusal the narrowing made says
   "the user turned off … for agents in Assist settings".
 - **Tools.** A conversation's tools are fixed when its prompt is first built: the tools turned off then are left out of
   its list (`AgentConversation.toolsWithheld`), and a tool turned off later is refused when called (`tool_off`), as is a
@@ -244,8 +256,8 @@ choice. Only the drawer's and the terminal's conversations have modes.
   session approved earlier too), and a presentation in a call. `crates/moqui-host/tests/it/plan_mode.rs` calls
   the writes and the reads of the registered tools, and fails when one is not in its table, which says where the few it
   cannot call are tested; remote agents' and MCP servers' tools are in `tools/remote_tests.rs`.
-- **What Plan allows.** Reads, `try_service` in the sim, `run_specs` (a scratch database of its own), questions, the
-  canvas, and reading a terminal session: its first read still asks, for reading alone. **An MCP server's tool that an
+- **What Plan allows.** Reads, `try_service` in the sim, `run_specs` (a scratch database of its own; with no container not
+  a worktree with changes), questions, the canvas, and reading a terminal session: its first read still asks, for reading alone. **An MCP server's tool that an
   administrator classed as a read runs too**, as in every mode, so class one as a read only when it changes nothing.
 - **Plan files** (Dev Assist). `propose_edit` takes one thing in Plan, a plan's own `.md` file, in `plan/` or `plans/` of
   a site component, a component developed here, or a repository developed here, the framework's included
@@ -341,7 +353,8 @@ what it reaches, whichever tool makes it (a screen, `run_tool`, a real `try_serv
 - **what others feel in an application's services**, by the words of the verb or the noun (`FELT_VERBS`, `FELT_NOUNS`): send, notify
   and invite; capture, authorize, charge, refund, pay and void; release, publish and post; permissions, keys and sign-ins; also
   a verb that pushes, deploys, imports or loads, and one whose arguments name an entity, a service or a file that decides
-  security. A canvas's write goes by its transition's service as `screen` does;
+  security. A canvas's write goes by its transition's service as `screen` does, and a screen's tool by its service and the words
+  of its own name (`chat_send`);
 - a change of a file that decides security, steers agents or runs on this machine: conf files and `runtime/conf`, `.env` and key
   files, data (XML, CSV, JSON) with permissions, artifact groups, users, agent definitions, tool policies or approval settings in
   it, as it was or as it would be, an agent's instructions, `AGENTS.md`, `.agents/`, hooks, `moq`, `scripts/`, `build.rs`,
@@ -450,6 +463,104 @@ then ask. It takes about 4 seconds, at no cost and with no data leaving the mach
 
 With so few acts these numbers tell little of how often a model errs, and they cannot tell the two apart.
 
+## Screen tools
+
+A screen may define tools for agents ([JS-Screen-Scripts](../dev/JS-Screen-Scripts.md#tools-for-agents)): on a whiteboard
+Assist draws, in a sheet it writes cells. They work on the data on the server, as the user, and never by clicks in the page.
+
+- **Running one.** `run_tool` runs it by its name (`tools/screen_tool.rs`). It works on a page: the screen with its
+  parameters. Without `screen` in the call that is the page whose tools the agent was last told of (kept in
+  `AgentConversation.screenToolsJson`), so a user who moves to another board does not move the drawing; `screen` names
+  another page. The answer names the page, and the document that was changed.
+- **What holds**: the user's permission, asked as for a transition of the screen; the agent's tool policy, by the tool's
+  name, and its role; and what the user turned off for agents, the tool by its name too. A tool for `view` is a read and
+  runs at once in the read fence. One for `delete` is destructive, and any other is a write.
+- **A write asks**, with a card of its own kind (`targetKind` `screen-tool`). The card shows the screen and the page the call
+  works on with all its parameters, which the agent may have written itself, and says when that is not the page the user is
+  on. It shows what the tool says it would change, else Preview effects where the sim can run it, and each value and where
+  it comes from: the agent, a default, the page, or the screen. What the screen sets is known from the tool's `preview`;
+  without one the card says that the screen sets it. The page's parameters that are none of the tool's are listed too, since
+  the screen may go by them. A value shaped like a secret is hidden, and so is one under a secret's name that the tool does
+  not declare; the card then says that it cannot tell whether the page is the user's. The values the agent gave can be
+  edited: the edited call is checked before it is approved, may not name another document, and does not run when the
+  screen would put a value where the edit took one out.
+- **What runs is what was shown.** The call is checked again as it runs: when the tool, its page, a default or a value the
+  screen sets is not what the card showed, nothing runs. For a tool with no `document` so is its preview, so a preview must
+  say the same each time it is asked of the same data: no times and no random ids in it.
+- **Once for a document.** A tool with a `document` changes one open or versioned document and nothing else, and is held to
+  it as it runs. Its first change asks "Let Assist change *Q3 flow* in this conversation?" and says who else sees that
+  document. From then on that screen's tools change it without asking (`AgentDocumentGrant`, decision channel `grant`), also
+  in Auto-approve, with no classifier. Plan refuses them as any other write. Another document, another screen and
+  another conversation ask.
+  - It ends when the user ends it (the line over the message box lists them) or archives the conversation.
+  - It asks again when someone new from outside sees the document: a guest of a live call whose board it is, someone its own
+    kind tells of (the tool's `readers`), or a guest of a call of the user's in which a screen or a page is shared, since
+    what that shows cannot be told. When who sees it cannot be told at all, each change asks.
+    A tool that names no `readers` asks each time too.
+  - It is never for a tool that deletes (`authz-action="delete"`).
+  - It is only for the drawer and the terminal, where the user can end it. In a chat room, over A2A and over MCP each write
+    asks.
+- **A write without it** goes as other writes do in Auto-approve: by its screen, its service and its name, then the
+  classifier.
+- **A failure after the change.** When a tool changed an open document, or its change was saved, and it failed after that, the
+  change stays. The step and the agent are told so, and neither tries the same call again.
+- **Take back**, on the step, undoes the call, once, for the user alone ([`POST takeBack`](#post-takeback)). It runs the tool's
+  own `take-back` with what the call kept for it, leaves out what someone changed since, and says so. The agent is told
+  with the user's next message. Assist's changes of an open document have an author of their own (`assist:<userId>`), so
+  the user's undo never takes them back, nor the reverse.
+- **In the terminal client** the card says the same. `/back` takes the last such call back, and `/grants` lists the documents
+  that change without asking and ends that.
+
+### How the agent learns of them
+
+It is told when it comes to the screen (`crates/moqui-llm/src/run/screen_note.rs`), in a block with the screen's
+`agent-skill` text, and each tool's name, class, title, description and parameters. So it needs neither `find_tools` nor
+`describe_tools`:
+
+```
+<screen-tools screen="/apps/comms/Board?wikiPageId=100" title="Board">
+This screen has tools for you. Run one with run_tool, with its name and the parameters as they are here: ...
+
+Read the board before you change it. ...
+
+board_draw (write): Draw on the board. Add shapes, text and arrows, or a flow that the server lays out.
+- items: array, required: What to add
+  - kind: string
+</screen-tools>
+```
+
+- **The user is on the screen.** The first message sent from it is followed by the block, a note stored as a
+  [mode's](#modes) is and apart from the message's `<context>` tail. Each later message from there is followed by one line
+  with the names and the page. `turn` and `retry` keep the page with the message (`page` in its metadata).
+- **The agent goes there.** The answer of `screen` `go`, or of a press that leads to another screen, ends with the same
+  block, and so does that of `page` `go`, outside the text of the page, which is untrusted. It is not cut with a long
+  answer. Another page of a screen already told (another board) gives the line, and the page told last nothing more.
+- **A page** is the screen's path with the parameters its tools declare; others, as a list's page, make no other. The URL told
+  is encoded, its path too, and leaves out parameters named or shaped like secrets.
+- **Once for a screen in a conversation.** Each message that told has a mark in its metadata (`screenTools`: the path and a
+  hash of the block), so the messages still sent say what was told. The block is told again when it changed (other tools,
+  or other parameters since the page has a value for one), and at the end of the history after a compaction that took it
+  out, when the user's page or the agent's own screen is still there. The page told last stays the last, as a call without
+  `screen` works on it. Nothing sent before is changed, so the provider's cache holds.
+- **An MCP client** keeps a context of its own, so each `screen` `go` there has the whole block, which says to name the page
+  in `run_tool`'s `screen`.
+- **From elsewhere** `find_tools` and `discover` (`screens` and `services`) name the tools of screens that match the words,
+  with the paths to go to. They are matched in the screen index, which is in memory; a search then asks at most 50 screens
+  what the user may run there, until 12 have something. The first look at every screen takes seconds, so until `discover`
+  has made it `find_tools` only points there.
+- **What it names** is what the user may run, the agent's policy and role offer, and the user did not
+  [turn off for agents](#turning-things-off-for-agents). A screen in an `ai-opt-out` place, a proposed screen and a preview
+  have none. A screen with nothing to tell adds nothing to the prompt.
+- **The skill** that `agent-skill` names is mentioned with how to load it, when the agent may load it.
+- **Budget**: 8 tools and 4,000 characters for a screen, which `moqui check` holds a screen to. One past it at run time (an
+  extension of another component) has its words cut to 2,000 characters, then its last tools left out by name, for
+  `describe_tools`.
+- **What the page shows now** (the shapes selected, a sheet's range) is the `state` line of the tail
+  ([The page state](#the-page-state)).
+
+The tests are in `tools/screen_tool_tests.rs` and `run/screen_note_tests.rs`, and of MCP in `tests/mcp_present.rs` of
+`moqui-llm`.
+
 ## Choosing a model
 
 The agent evaluation ([Build-Test, Agent evaluation](../Build-Test.md#agent-evaluation)) runs the same tasks on each
@@ -478,7 +589,9 @@ Sonnet 0.85, Fable 0.82):
   15% of its tool calls are wrong, as 11% to 13% of Haiku's, Sonnet's and Opus's are (Fable's 4.5%); at xhigh it
   repairs more arguments and invents a few references (5 in 78 runs; the Claude models none).
 
-`tier` and `<bind feature>` in the conf, or an agent's own `tier`, give each agent its model.
+`<bind feature>` in the conf, or a binding on System › LLM › Models, gives each agent its model by its feature. An
+agent's own `tier` gives it one only when its feature is bound to none; with a tier set, the user picks no other. A worker
+agent may have a model of its own ([Workers](#workers)).
 
 ## The calls
 
@@ -595,7 +708,8 @@ messages before that sequence, for an earlier page).
   `tool-call` (the step row: its `title`, or null ([Tool lines](#tool-lines)), arguments redacted and cut at 2000
   characters, the call's status and class, its approval,
   and for a decided one `approval`, `{approvalId, runId, toolCallId, classification, targetKind, targetName, summary,
-  status, decisionChannel}`, so a decided card is drawn collapsed after a reload and in another tab),
+  status, decisionChannel, stays?, takeBack?}`, so a decided card is drawn collapsed after a reload and in another tab;
+  `stays`, a [screen's tool](#screen-tools) failed after its change was made; `takeBack` `open` or `done`),
   `tool-result` (redacted, cut at 2000, with its `brief` or null, and its `images`), `file` (with its `image` or null)
   and `data`. An image is `{attachmentId, ref, name, width, height}`, asked for with `GET attachment`. A user message never
   shows its `<context>` tail.
@@ -606,12 +720,16 @@ messages before that sequence, for an earlier page).
 - `pending` are the cards that wait for the user: approvals Pending, questions open, hand-offs watching (or refused
   once and watching again), and the messages queued for the active run that it has not folded in yet ("Queued" rows).
 - **The approval card** (also the payload of `approval.requested`): `{approvalId, runId, toolCallId, classification
-  (read|write|destructive|external), targetKind (screen|service|tool|file|plan), targetName, summary, changes: [{field, label,
-  current, proposed}], record, recordRefs, status (pending|approved|executing|executed|failed|rejected|expired|conflict|
+  (read|write|destructive|external), targetKind (screen|service|tool|file|plan|screen-tool), targetName, summary, changes: [{field, label,
+  current, proposed, origin?}], record, recordRefs, status (pending|approved|executing|executed|failed|rejected|expired|conflict|
   handed-off), decisionChannel, feedback, expiresAt, canEdit (Edit in screen is offered), preview, result, tool,
   canPreview}`. A plan's has `plan`: `{title, summary, steps: ["…"], text, file, artifactId, next}`, `text` in Markdown,
   `file` the plan's file or null and `next` the modes it may be approved with; its `changes` are the summary and the
-  steps, for a card that draws no plan.
+  steps, for a card that draws no plan. A [screen's tool](#screen-tools)'s has `screenTool`: `{tool, title, page: {path,
+  parameters}, screen, preview}`, `preview` what it says it would change or null; `arguments`, what the call gives, which may be edited; the
+  `origin` of a change the call does not give (`default`, `page`, `replaceable` when the screen may set another than the
+  page's, `screen`, `defaultOrScreen`, `maybeScreen`, and `pageOnly` for a parameter of the page alone); and for one of a document `document`:
+  `{title, field, id, readers, outside: ["…"], unknown, once}`, `once` when approving it is for this call alone.
 - **The question card**: `{questionId, runId, toolCallId, text, options: [{label, recommended}], multi, fields: [{name,
   label, type, required?, options?, search?}], freeText, kind (ask|budget), status, createdDate, expiresAt}`. A budget
   question ("This run reached its limit of 100 turns. Continue?") has the options `continue` and `stop`; Continue adds
@@ -620,6 +738,7 @@ messages before that sequence, for an earlier page).
 - `plan` is the conversation's newest plan, null when it has none: `{artifactId, runId, title, version, summary, steps:
   [{text, done}], status (presented|expired|superseded|approved|done), file, text, updatedDate}`; `expired` is one whose wait ran
   out, which the agent can present again.
+- `grants` are the documents the agent may change here without asking, as [`GET grants`](#get-grants-post-grants) has them.
 - `follow` is the follow owner (`clientId`), the page version the server has (`contextVersion`), and whether the
   asking tab is the owner.
 - `canvas` is the conversation's canvas (null when it has none): the merged program, its version, its statement and
@@ -689,7 +808,8 @@ once; one working stops at its next check, and the text streamed so far is kept.
 
 `conversationId` (required), `archived` (true by default; false restores). The user's own conversation is archived
 (`AgcArchived`) or restored (`AgcActive`); History marks an archived one and offers Restore. Archiving is refused with
-409 while a run of the conversation is active; a `turn` in an archived conversation restores it first. What hears a
+409 while a run of the conversation is active; a `turn` in an archived conversation restores it first. What its agent may
+change without asking ([Screen tools](#screen-tools)) ends. What hears a
 conversation's end acts then: the Dev AIDE ends the
 session's worktree ([Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)). `{"conversationId", "statusId"}`.
 
@@ -800,7 +920,7 @@ sign-in is (a wrong one counts as a failed login). `{"ticket", "expiresIn"}` (60
 ### `POST decide`
 
 The user's decision on an approval of theirs: `approvalId` and `decision` (required): `approve` (with `arguments`, an
-object of edited arguments, for a service or tool call, or a plan's `{title, summary, steps, text, file}`; they are
+object of edited arguments, for a service or tool call, what a screen's tool is given, or a plan's `{title, summary, steps, text, file}`; they are
 checked again and hashed anew, and edits that are no plan, or name another file, are refused while the card still waits;
 and for a plan `mode`, the mode it goes on in, Manual when left out), `reject` (with
 `feedback`, which becomes the agent's next task, and `pasted`, as a turn's; for a plan, keep planning with it) or `edit` (Edit in screen: the write is handed to the page; with
@@ -828,6 +948,18 @@ click while the agent has not made the call makes no second one.
 the approval: `{"approvalId", "preview": {"ok", "rows": [{"entity", "action", "key", "fields": [{"field", "before",
 "after"}]}], …}}` (an encrypted or secret-named field shows `(hidden)`). 409 when the server cannot preview
 (`bootstrap.features.preview` false) or the approval is not pending; 404 for another user's.
+
+### `GET grants`, `POST grants`
+
+`conversationId`. The documents the agent may change in the conversation without asking ([Screen tools](#screen-tools)):
+`{"grants": [{"grantId", "title", "field", "id", "grantedDate"}]}`. The POST with `end`, a `grantId` or `all`, ends them
+first; 404 for one that is not there.
+
+### `POST takeBack`
+
+`toolCallId` of a screen's tool that ran: undo it, once. Who may is as for `decide`. `{"toolCallId", "approvalId", "status":
+"reverted", "messages"}`, `messages` what the tool says it left as it is. 409 with the reason when it was taken back
+already, has nothing that undoes it, or the tool refused; one that changed nothing may be tried again.
 
 ### `POST answer`
 
@@ -1121,12 +1253,14 @@ The events (`crates/moqui-llm/src/run/events.rs` is the sink; the payloads are b
 | `tool.result` | stored | `toolCallId, name, status (done|failed|unknown-outcome|denied), isError, text, brief?, images?` |
 | `input.folded` | stored | `inputId, kind`: a queued message became part of the history |
 | `mode.changed` | stored | `conversationId, mode`: the run works in this mode from here on, and the model was told |
-| `usage` | stored | `stepSeq, input, cachedInput, cacheRatio, output, reasoning, cost` (`cacheRatio`, the share of the prompt read from the provider's cache, is the cache-hit ratio of the call) |
+| `usage` | stored | `stepSeq, modelId, input, cachedInput, cacheRatio, output, reasoning, cost` (`cacheRatio`, the share of the prompt read from the provider's cache, is the cache-hit ratio of the call) |
+| `model.fallback` | stored | `stepSeq, from, to, ended`: model `to` answers from this step on in place of `from`, the run's own, which cannot take a call or be reached ([On the server](#on-the-server)); another when a third model takes over, and one with `ended` true when the run's own model, `to`, answers again |
 | `compaction` | stored | `stepSeq, stages, beforeTokens, afterTokens, images, digested, summarized, summaryFallback, full`: the window was compacted before the step's call (plan 7.8); `stages` are those applied, of `images, digests, reasoning, canvas, tails, summary, current, newest-images`; `full` ends the run `context_full` |
 | `answer.references` | stored | `messageId, invented, text`: links no tool returned, to show plain |
 | `answer.chips` | stored | `messageId, chips`: the reply's record chips by `Entity:id` (`label`, `url`), for records a tool showed |
 | `approval.requested` | stored | the approval card |
 | `approval.decided` | stored | `approvalId, toolCallId, decision (approve|reject|edit|expire|deny), status, channel?, feedback?, handoffId?, policy?, mode?, auto?, once?` (`mode` of an approved plan; `targetKind, targetName` of one decided with no card; `auto` `{decision, rule, reason}` as [Auto-approve](#auto-approve) judged it, whose denial is `deny`; `once` for an Allow once taken) |
+| `approval.takeBack` | stored | `approvalId, toolCallId, takeBack (open)`: the call of a [screen's tool](#screen-tools) can be taken back |
 | `auto.stopped` | stored | `conversationId, mode (manual), denials, inRow`: Auto-approve ended after that many denials |
 | `plan.update` | stored | `artifactId, version, title, status (presented|expired|superseded|approved|done), steps: [{text, done}], file` |
 | `question.asked` | stored | the question card's fields with `questionId, toolCallId, surface`; a budget one `questionId, text, choices, kind: "budget", exhausted` |
@@ -1149,7 +1283,8 @@ The low-rate signals go to every tab of the user over `/notws` as non-stored not
 started or changed state (the `run.state` payload), `{runId, conversationId, approvalId, event: "approval.requested",
 summary}`, `{runId, approvalId, event: "approval.decided", status}`, `{runId, approvalId, handoffId, event:
 "handoff.started"}`, `{runId, handoffId, event: "handoff.done", outcome}`, `{conversationId, event:
-"mode.chosen", mode}` (a run works or not), and for a canvas `{event: "canvas.closed" |
+"mode.chosen", mode}` (a run works or not), `{conversationId, event: "grants.changed"}`, `{runId, approvalId, toolCallId,
+event: "approval.takenBack"}`, and for a canvas `{event: "canvas.closed" |
 "canvas.problems", conversationId, artifactId, version, problems?}` and a click's `{event: "approval.decided",
 approvalId, status, channel: "canvas", conversationId}` (no run carries these: a canvas is used after its run ended).
 A tab that is not streaming reads
@@ -1571,8 +1706,8 @@ and the conversation when it is this tab's and the tab does not stream that run 
   off (kept as `localStorage` `ASSIST_FOLLOW`) turns the page actions into chips.
 - **The page state** of a turn, retry and context (`assist.currentPageState`, `assist.pageState`): the root's
   `screenContext` (path, parameters, record, selection, filters and form summaries) as the contract names them, the screen
-  title, the open dialogs, and `assist.follow.unsaved`: per form (by its qvt id) the values that differ from what it came
-  with and their names in `dirty`. A secret name (`bootstrap.secretFields`) is never read, a hidden, password or file
+  title, the open dialogs, what the components show (`assist.screenState`), and `assist.follow.unsaved`: per form (by its
+  qvt id) the values that differ from what it came with and their names in `dirty`. A secret name (`bootstrap.secretFields`) is never read, a hidden, password or file
   widget and the transition parameters are left out, a list value is joined with commas; at most 20 forms of 100 values of
   4000 characters (`bootstrap.limits`).
 - **The hand-off.** Edit in screen posts `decide` with `edit`, the tab's `clientId` and its `contextVersion`, which makes the
@@ -2107,7 +2242,9 @@ whose tool policy pins a dev tool (the seeded `dev` agent, Dev Assist), and the 
 and its `trace` action follows an artifact's HEMP links to the designs and activities it was built for or to the code
 built for a design, from an exact id only), `propose_edit` (WRITE), `preview` (READ, lazy; a
 page's pictures in light, dark and at 390 px, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `try_service` (the sim; a real run is an approval), `run_specs` (lazy, pinned; a component's
-regression specs, server and client ones, in a scratch database, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `vcs` (lazy)
+regression specs, server and client ones, on the conversation's worktree in a container with a scratch database; with no
+container a worktree with changes is a WRITE approval of target `specs of <component> on this machine`, whose arguments
+hold the hash of the worktree's files; what it printed is untrusted data, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `vcs` (lazy)
 and `hosting` (lazy; a connected group server's merge requests, threads, checks, job logs and issues, the server's text
 as untrusted data; a merge request, comment or reply is an EXTERNAL approval; never an approve, merge, re-run, resolve
 or signature; [Dev-AIDE](../tools/Dev-AIDE.md#group-servers)) and `terminal` (lazy, also over MCP; the user's command lines and
@@ -2166,11 +2303,14 @@ Sessions tab) has its file and git tools rooted in the worktree in place of that
   its run is never stepped by the pool, so a decision there is read by the MCP client's retry, which runs the write.
 - **The tier.** `AgentRun.tier` keeps the client's choice; a step uses the agent's feature binding unless the agent
   fixes no tier and the bound model is of another tier, then the first usable model of the chosen one
-  (`Registry::tier_model`).
+  (`Registry::tier_model`). `run/model.rs` has the rule, a worker's too ([Workers](#workers)).
 - **An endpoint that cannot be reached.** A call whose endpoint could not be reached at call time (a connect error or a
   timeout after the provider's retries, with nothing answered) goes once more to the binding's `fallback`, else to a
   usable model of another endpoint marked `local="true"` (the same tier first; `Registry::unreachable_fallback`), and
-  the run records it (`AgentRun.fellBackFromModelId`, the event `model.fallback` `{stepSeq, from, to}`). An error status
+  the run keeps to it. **A fallback is recorded**, this one and one chosen when the model was resolved (the bound model is
+  disabled, say): each step it answered names the model it stood in for (`AgentRunStep.fellBackFromModelId`, beside
+  `modelId`), and the run the last one (`AgentRun.fellBackFromModelId`). The event `model.fallback` comes once the model
+  has answered, only when that changes: nothing is said again after a restart. An error status
   of the model, or a reply that began, is never sent elsewhere. Chat commands' `assist` relies on it to reach a local
   model when the internet is down ([Chat-Commands](../tools/Chat-Commands.md#assist)).
 - **The tail.** `llm::assist::state::DrawerState::tail_spec` and `llm::prompt::build_tail`: the user's local time and
@@ -2436,11 +2576,26 @@ Assist2.md AS30): each is a lazy tool `agent__<id>` (`crates/moqui-llm/src/tools
   reads), and the manager goes on.
 - **The budget.** The worker's caps are what the manager has left of its tokens, cost and seconds, within the worker's
   own agent's; when it ends, its tokens and cost are added to the manager run's totals, which the manager's next step
-  reads its budget from. Two workers at once may each go one step past what was left.
+  reads its budget from. Two workers at once may each go one step past what was left. The tokens cap counts every model's
+  alike, so a local worker that costs nothing still spends it.
+- **Its model** (`run/model.rs`). The one bound to the worker's feature: its `featureId`, else a feature of its own name
+  (`<bind feature="my-explorer" model="qwen4" reasoning="low"/>`), with its own fallback, reasoning level and
+  `local-only`. A worker whose feature is not bound has the model of its own `tier` when it sets one, else **its
+  manager's model**, a tier the user picked included. Its own `reasoningLevel`, when set, comes before the binding's or
+  the manager's. The worker agents' features are on System › LLM › Models before they are bound.
+- **Local only goes down.** A worker of a manager that keeps to local endpoints, by its agent or its feature, keeps to
+  them too, whatever its own binding says, and so does every later turn in the worker's conversation, the user's own
+  too, as the manager's task is in it (with the manager's conversation deleted, such a turn fails and says to start a new
+  one): a binding elsewhere gives way to its fallback when that is local, else to the
+  manager's model, and is recorded as a fallback. With no local model the worker's run fails and says why, which the
+  manager reads.
+- **The spend by model.** `run/spend.rs` adds up the tokens and cost of a run by model, with its side calls and its
+  workers' runs: on the run's page (System › LLM › Runs) and `spendList` of `get#AgentAuditView`.
 - **Its questions and approvals.** They are the user's to decide in the manager's conversation: `GET conversation`
   gives the cards of the conversation's runs and of their workers' runs, and the manager's stream carries
   `worker.waiting` (`{runId, workerRunId, pauseKind}`) when a worker pauses, so the drawer reads them again.
-- **Limits.** One level: a worker's run that calls `agent__…` is told it calls no workers. Canceling or ending the
+- **Limits.** One level: a worker's run that calls `agent__…` is told it calls no workers, a later turn in its
+  conversation too. Canceling or ending the
   manager cancels its workers still at work. An agent is not its own worker, and a name that is not an agent is
   refused when the agent is saved.
 
@@ -2740,7 +2895,8 @@ gets one picture of it, taken at that request by the sharer's own page. It is ne
 ### Agents
 
 System › LLM › **Agents** (`AgentAdmin`): the agents with their surfaces, modes, model, role group, run-as user, canvas
-dialects and Constitution domains, a New agent dialog, and each agent's page with Prompt preview, Tool policies, the
+dialects and Constitution domains, a New agent dialog, and each agent's page with the model it would run on now (on its
+own, and as a worker of each agent that names it: `get#AgentModels`), Prompt preview, Tool policies, the
 Remote member box ([Remote members](#remote-members)) and Disable (its running and paused runs end at their next step; an agent is never deleted). Saving goes through
 `org.moqui.agent.AgentAdminServices.store#AgentDefinition` (`crates/moqui-llm/src/agent_admin.rs`), which checks each
 field as the runtime reads it and stores nothing when one does not read: surfaces, tier, reasoning level, canvas
@@ -2759,7 +2915,15 @@ A shipped agent (`isSystem`) can be changed; loading the seed again puts its val
 **Keeping data on site.** An endpoint is marked local (`local="true"`, `LlmEndpoint.isLocal`). An agent's **Local models
 only** keeps its runs to those endpoints, and a feature binding's **Local Only** (`bind@local-only`,
 `LlmFeatureBinding.localOnly`) keeps every call for that feature to them: its model, its fallback, the endpoint tried
-when one is down, and a tier the user picks for an agent on that feature. With no local model usable the call fails and
+when one is down, and a tier the user picks for an agent on that feature. It goes down to the workers of such an agent
+([Workers](#workers)), and holds for the calls made beside a run's own: a service its tool calls (`ec.llm`, an AI
+task), the words it searches by (a remote embedder is not asked: a hybrid search goes by words alone, a semantic one
+says so), and a skill worded from it. A conversation such a run starts with another agent, or writes in, is held too
+from then on (`AgentConversation.localOnly`). What it leaves for all to see is not: the site's own index embeds a record
+it saved as it does any other, and a trigger on that record or an agent in a chat room it wrote to answers on its own
+model. Local models only is about models: the outside agents and MCP servers an agent may call are named for it on their
+own pages. Nor does it hold an Agent Code thread, whose harness calls its own models, or a tool's own HTTP call to the
+gateway, which goes by the alias's model or feature binding. With no local model usable the call fails and
 says so. A call that names only a model (`ec.llm.complete({model})`) is for no feature, so no binding limits it.
 
 The capability `vision` says whether the model is sent images ([On the server](#on-the-server), Images). With no verdict a

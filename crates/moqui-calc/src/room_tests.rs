@@ -208,7 +208,7 @@ fn edits_are_applied_in_order_evaluated_once_and_undone_and_a_data_sheet_is_not_
         json!({"op": "style", "sheet": 1, "row": 1, "column": 1, "width": 1, "height": 1, "path": "num_fmt", "value": "#,##0.00"}),
         json!({"op": "width", "sheet": 1, "column": 1, "width": 180}),
         json!({"op": "freeze", "sheet": 1, "rows": 1, "columns": 0}),
-    ])
+    ], false)
     .unwrap();
     let cell = |room: &Room, sheet, row, column| room.model().get_formatted_cell_value(sheet, row, column).unwrap();
     assert_eq!(cell(&room, 1, 1, 1), "150.00");
@@ -239,7 +239,7 @@ fn edits_are_applied_in_order_evaluated_once_and_undone_and_a_data_sheet_is_not_
         json!({"op": "deleteSheet", "sheet": 0}),
     ] {
         let err = room
-            .edit("alice", std::slice::from_ref(&op))
+            .edit("alice", std::slice::from_ref(&op), false)
             .expect_err("a data sheet edit");
         assert!(err.message().contains("is a data sheet"), "{op}: {}", err.message());
     }
@@ -247,6 +247,7 @@ fn edits_are_applied_in_order_evaluated_once_and_undone_and_a_data_sheet_is_not_
     room.edit(
         "alice",
         &[json!({"op": "width", "sheet": 0, "column": 1, "width": 200})],
+        false,
     )
     .unwrap();
 
@@ -258,20 +259,22 @@ fn edits_are_applied_in_order_evaluated_once_and_undone_and_a_data_sheet_is_not_
                 json!({"op": "input", "sheet": 1, "row": 9, "column": 1, "value": "kept"}),
                 json!({"op": "nonsense"}),
             ],
+            false,
         )
         .expect_err("an unknown edit");
     assert!(err.message().contains("is not an edit"), "{}", err.message());
     assert_eq!(cell(&room, 1, 9, 1), "kept");
 
     // undo and redo, and a clear; another person has nothing to undo
-    room.edit("alice", &[json!({"op": "undo"})]).unwrap();
+    room.edit("alice", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(cell(&room, 1, 9, 1), "");
-    room.edit("alice", &[json!({"op": "redo"})]).unwrap();
+    room.edit("alice", &[json!({"op": "redo"})], false).unwrap();
     assert_eq!(cell(&room, 1, 9, 1), "kept");
-    assert!(room.edit("bob", &[json!({"op": "undo"})]).is_err());
+    assert!(room.edit("bob", &[json!({"op": "undo"})], false).is_err());
     room.edit(
         "alice",
         &[json!({"op": "clear", "sheet": 1, "row": 9, "column": 1, "width": 1, "height": 1})],
+        false,
     )
     .unwrap();
     assert_eq!(cell(&room, 1, 9, 1), "");
@@ -283,12 +286,13 @@ fn edits_are_applied_in_order_evaluated_once_and_undone_and_a_data_sheet_is_not_
             json!({"op": "input", "sheet": 1, "row": 1, "column": 4, "value": "=Orders!B2*2"}),
             json!({"op": "fill", "sheet": 1, "row": 1, "column": 4, "width": 1, "height": 1, "toRow": 3}),
         ],
+        false,
     )
     .unwrap();
     assert_eq!(cell(&room, 1, 3, 4), "60");
 
     // the charts are the document's, replaced as a whole
-    room.edit("alice", &[json!({"op": "charts", "charts": [{"title": "Amounts", "type": "bar", "categories": "Orders!A2:A3", "series": [{"name": "Amount", "values": "Orders!B2:B3"}]}]})])
+    room.edit("alice", &[json!({"op": "charts", "charts": [{"title": "Amounts", "type": "bar", "categories": "Orders!A2:A3", "series": [{"name": "Amount", "values": "Orders!B2:B3"}]}]})], false)
         .unwrap();
     assert_eq!(room.charts()[0]["series"][0]["data"], json!([10.0, 20.0]));
 
@@ -321,7 +325,7 @@ fn every_edit_is_taken_back_by_what_the_room_took_before_it() {
         json!({"op": "renameSheet", "sheet": 1, "name": "Summary"}),
         json!({"op": "paste", "sheet": 1, "row": 1, "column": 1, "rows": [["a", "1"], ["b", "2"], ["=SUM(Orders[amount])", "=B1+B2"]]}),
         json!({"op": "style", "sheet": 1, "row": 1, "column": 1, "width": 1, "height": 1, "path": "font.b", "value": "true"}),
-    ])
+    ], false)
     .unwrap();
     let state = |room: &Room| {
         let mut cells = Vec::new();
@@ -373,10 +377,10 @@ fn every_edit_is_taken_back_by_what_the_room_took_before_it() {
         json!({"op": "deleteSheet", "sheet": 1}),
         json!({"op": "charts", "charts": []}),
     ] {
-        room.edit("alice", std::slice::from_ref(&op))
+        room.edit("alice", std::slice::from_ref(&op), false)
             .unwrap_or_else(|err| panic!("{op}: {}", err.message()));
         assert_ne!(state(&room), before, "{op} changed nothing");
-        room.edit("alice", &[json!({"op": "undo"})])
+        room.edit("alice", &[json!({"op": "undo"})], false)
             .unwrap_or_else(|err| panic!("undo of {op}: {}", err.message()));
         assert_eq!(state(&room), before, "{op} was not taken back");
     }
@@ -406,6 +410,7 @@ fn an_edit_of_values_says_what_it_changed_and_any_other_edit_says_everything() {
             json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders!B2:B6)"}),
             json!({"op": "input", "sheet": 1, "row": 1, "column": 2, "value": "=A1*2"}),
         ],
+        false,
     )
     .unwrap();
     assert!(room.changed().is_none(), "a sheet was added");
@@ -414,6 +419,7 @@ fn an_edit_of_values_says_what_it_changed_and_any_other_edit_says_everything() {
     room.edit(
         "alice",
         &[json!({"op": "input", "sheet": 1, "row": 3, "column": 1, "value": "5"})],
+        false,
     )
     .unwrap();
     assert_eq!(room.changed().unwrap(), [cell_area(1, 3, 1)]);
@@ -421,18 +427,20 @@ fn an_edit_of_values_says_what_it_changed_and_any_other_edit_says_everything() {
     room.edit(
         "alice",
         &[json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders!B2:B5)"})],
+        false,
     )
     .unwrap();
     assert_eq!(room.changed().unwrap(), [cell_area(1, 1, 1), cell_area(1, 1, 2)]);
     assert_eq!(room.model().get_formatted_cell_value(1, 1, 2).unwrap(), "200");
     // a style may change how the cells around it are drawn
-    room.edit("alice", &[json!({"op": "style", "sheet": 1, "row": 3, "column": 1, "width": 1, "height": 1, "path": "font.b", "value": "true"})])
+    room.edit("alice", &[json!({"op": "style", "sheet": 1, "row": 3, "column": 1, "width": 1, "height": 1, "path": "font.b", "value": "true"})], false)
         .unwrap();
     assert!(room.changed().is_none());
     // a fill writes cells the engine's changes leave out, and styles: the views read everything again
     room.edit(
         "alice",
         &[json!({"op": "fill", "sheet": 1, "row": 3, "column": 1, "width": 1, "height": 1, "toRow": 6})],
+        false,
     )
     .unwrap();
     assert!(room.changed().is_none(), "{:?}", room.changed());
@@ -462,6 +470,7 @@ fn a_refresh_with_rows_of_the_same_shape_replaces_them_in_place() {
             json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM(Orders[amount])"}),
             json!({"op": "input", "sheet": 1, "row": 2, "column": 1, "value": "=COUNTIF(Orders[region],\"Area 1\")"}),
         ],
+        false,
     )
     .unwrap();
     assert_eq!(room.model().get_formatted_cell_value(1, 1, 1).unwrap(), "150");
@@ -510,24 +519,25 @@ fn an_area_edit_is_held_to_the_cell_bound_and_a_busy_room_holds_up_no_other() {
     let other = lock(&rooms.open(opening("bob", 1)).unwrap()).id.clone();
     {
         let mut room = lock(&busy);
-        room.edit("alice", &[json!({"op": "addSheet"})]).unwrap();
+        room.edit("alice", &[json!({"op": "addSheet"})], false).unwrap();
         let started = Instant::now();
         for op in ["clear", "clearFormatting", "style"] {
             let huge = json!({"op": op, "sheet": 1, "row": 1, "column": 1, "width": 400, "height": 400,
                 "path": "font.b", "value": "true"});
-            let err = room.edit("alice", &[huge]).expect_err(op);
+            let err = room.edit("alice", &[huge], false).expect_err(op);
             assert!(err.message().contains("at most"), "{op}: {}", err.message());
         }
         let outside = json!({"op": "clear", "sheet": 1, "row": 1_048_576, "column": 1, "width": 1, "height": 2});
-        let err = room.edit("alice", &[outside]).expect_err("outside the sheet");
+        let err = room.edit("alice", &[outside], false).expect_err("outside the sheet");
         assert!(err.message().contains("outside the sheet"), "{}", err.message());
         let fill =
             json!({"op": "fill", "sheet": 1, "row": 1, "column": 1, "width": 1, "height": 1, "toRow": 2_000_000});
-        assert!(room.edit("alice", &[fill]).is_err());
+        assert!(room.edit("alice", &[fill], false).is_err());
         assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
         room.edit(
             "alice",
             &[json!({"op": "clear", "sheet": 1, "row": 1, "column": 1, "width": 300, "height": 300})],
+            false,
         )
         .unwrap();
     }
@@ -562,17 +572,17 @@ fn one_calls_edits_are_held_to_the_call_cell_bound() {
     let rooms = Rooms::default();
     let room = rooms.open(opening("alice", 1)).unwrap();
     let mut room = lock(&room);
-    room.edit("alice", &[json!({"op": "addSheet"})]).unwrap();
+    room.edit("alice", &[json!({"op": "addSheet"})], false).unwrap();
     let clear = json!({"op": "clear", "sheet": 1, "row": 1, "column": 1, "width": 300, "height": 300});
     let err = room
-        .edit("alice", &vec![clear.clone(); 3])
+        .edit("alice", &vec![clear.clone(); 3], false)
         .expect_err("three areas of 90,000 cells");
     assert!(
         err.message().contains("of one call change at most"),
         "{}",
         err.message()
     );
-    room.edit("alice", &[clear.clone(), clear]).unwrap();
+    room.edit("alice", &[clear.clone(), clear], false).unwrap();
 }
 
 /// plans/archive/IronCalc-DB2.md CG5.2: a refresh with another number of rows moves the workbook's formulas over the
@@ -599,6 +609,7 @@ fn an_undo_after_a_refresh_with_other_row_counts_restores_formulas_over_the_data
             json!({"op": "input", "sheet": 1, "row": 6, "column": 1, "value": "=A1*2"}),
             json!({"op": "input", "sheet": 1, "row": 7, "column": 1, "value": "=Orders!B4"}),
         ],
+        false,
     )
     .unwrap();
     assert_eq!(content(&room, 1), "=SUM(Orders!$B$2:$B$6)");
@@ -610,6 +621,7 @@ fn an_undo_after_a_refresh_with_other_row_counts_restores_formulas_over_the_data
             json!({"op": "input", "sheet": 1, "row": 3, "column": 1, "value": "5"}),
             json!({"op": "input", "sheet": 1, "row": 5, "column": 1, "value": "5"}),
         ],
+        false,
     )
     .unwrap();
     room.refresh(vec![rows(8)]).unwrap();
@@ -620,7 +632,7 @@ fn an_undo_after_a_refresh_with_other_row_counts_restores_formulas_over_the_data
     );
     assert_eq!(content(&room, 4), "=Orders!B9");
     assert_eq!(content(&room, 6), "=A1*2", "a formula over no data is as it was");
-    room.edit("alice", &[json!({"op": "undo"})]).unwrap();
+    room.edit("alice", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(
         content(&room, 1),
         content(&room, 2),
@@ -635,9 +647,9 @@ fn an_undo_after_a_refresh_with_other_row_counts_restores_formulas_over_the_data
     assert_eq!(content(&room, 7), "=#REF!");
     assert_eq!(room.model().get_formatted_cell_value(1, 1, 1).unwrap(), "360");
     // and fewer rows: shrunk with them, through both refreshes
-    room.edit("alice", &[json!({"op": "redo"})]).unwrap();
+    room.edit("alice", &[json!({"op": "redo"})], false).unwrap();
     room.refresh(vec![rows(3)]).unwrap();
-    room.edit("alice", &[json!({"op": "undo"})]).unwrap();
+    room.edit("alice", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(content(&room, 2), "=SUM(Orders!$B$2:$B$4)");
     assert_eq!(content(&room, 1), "=SUM(Orders!$B$2:$B$4)");
     assert_eq!(content(&room, 3), "=Orders!B4");
@@ -659,15 +671,17 @@ fn a_deletions_undo_after_a_refresh_types_its_formulas_back_over_the_data_of_now
             json!({"op": "input", "sheet": 1, "row": 2, "column": 1, "value": "=MAX(Orders!B2:B6)"}),
             json!({"op": "input", "sheet": 1, "row": 3, "column": 1, "value": "=A1+A2"}),
         ],
+        false,
     )
     .unwrap();
     room.edit(
         "alice",
         &[json!({"op": "deleteRows", "sheet": 1, "row": 1, "count": 2})],
+        false,
     )
     .unwrap();
     room.refresh(vec![rows(10)]).unwrap();
-    room.edit("alice", &[json!({"op": "undo"})]).unwrap();
+    room.edit("alice", &[json!({"op": "undo"})], false).unwrap();
     // both over the rows of now: the table's column, and the relative range typed, which stays cells
     assert_eq!(room.cell_content(1, 1, 1).unwrap(), "=SUM(Orders[amount])");
     assert_eq!(room.cell_content(1, 2, 1).unwrap(), "=MAX(Orders!B2:B11)");
@@ -691,13 +705,15 @@ fn a_deleted_sheets_undo_after_a_refresh_types_its_formulas_over_the_data_of_now
             json!({"op": "moveSheet", "sheet": 1, "to": 0}),
             json!({"op": "input", "sheet": 0, "row": 1, "column": 1, "value": "=SUM(Orders[amount])"}),
         ],
+        false,
     )
     .unwrap();
     assert_eq!(room.model().workbook.get_worksheet_names(), ["Report", "Orders"]);
-    room.edit("alice", &[json!({"op": "deleteSheet", "sheet": 0})]).unwrap();
+    room.edit("alice", &[json!({"op": "deleteSheet", "sheet": 0})], false)
+        .unwrap();
     assert_eq!(room.model().workbook.get_worksheet_names(), ["Orders"]);
     room.refresh(vec![rows(8)]).unwrap();
-    room.edit("alice", &[json!({"op": "undo"})]).unwrap();
+    room.edit("alice", &[json!({"op": "undo"})], false).unwrap();
     assert_eq!(room.model().workbook.get_worksheet_names(), ["Report", "Orders"]);
     assert_eq!(room.cell_content(0, 1, 1).unwrap(), "=SUM(Orders[amount])");
     assert_eq!(
@@ -729,6 +745,7 @@ fn a_frame_keeps_the_numbers_with_the_texts_of_their_formats() {
             style(3, 2, "#,##0.00"),
             style(5, 1, "0%"),
         ],
+        false,
     )
     .unwrap();
     let frame = room.frame("Summary!A1:E3", 100).unwrap();
@@ -771,6 +788,7 @@ fn ops_after_a_sheet_moves_in_one_edit_are_not_named_against_the_sheets_before_i
             json!({"op": "renameSheet", "sheet": 1, "name": "Summary"}),
             json!({"op": "moveSheet", "sheet": 1, "to": 0}),
         ],
+        false,
     )
     .unwrap();
     assert_eq!(room.model().workbook.get_worksheet_names(), ["Summary", "Orders"]);
@@ -781,6 +799,7 @@ fn ops_after_a_sheet_moves_in_one_edit_are_not_named_against_the_sheets_before_i
             json!({"op": "moveSheet", "sheet": 0, "to": 1}),
             json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=SUM($B$2:$B$6)"}),
         ],
+        false,
     )
     .unwrap();
     assert_eq!(room.model().workbook.get_worksheet_names(), ["Orders", "Summary"]);

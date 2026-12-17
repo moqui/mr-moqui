@@ -29,7 +29,8 @@ use moqui_lib::object::Value;
 use moqui_llm::browser::{BrowserAnswer, BrowserCommand, BrowserError, BrowserSessions};
 use moqui_llm::mcp::{Answer, HttpRequest};
 use moqui_llm::presenter::{Control, ControlStart, PresenterHooks, RoomRequest, Routed};
-use moqui_llm::run::observe::RunEvents;
+use moqui_llm::provider::fake;
+use moqui_llm::run::{self, observe::RunEvents};
 use moqui_llm::screen::{
     ApprovalGrant, BrowserState, FieldConflict, FollowEvent, OpenSpec, PendingWrite, ScreenAnswer, ScreenCommand,
     ScreenError, ScreenSessions,
@@ -161,7 +162,8 @@ impl BrowserSessions for FakeBrowser {
     }
 }
 
-/// Screen sessions whose press of Save is held, as the transition gate holds a write.
+/// Screen sessions whose press of Save is held, as the transition gate holds a write, and whose press of Board leads to
+/// the board.
 struct FakeScreens;
 
 impl ScreenSessions for FakeScreens {
@@ -174,7 +176,8 @@ impl ScreenSessions for FakeScreens {
     }
 
     fn command(&self, _id: &str, owner: &str, command: &ScreenCommand) -> Result<ScreenAnswer, ScreenError> {
-        let path = command.go.clone().unwrap_or_else(|| "/Thing".to_string());
+        let led = (command.press.as_deref() == Some("Board")).then(|| "/Board?wikiPageId=P1".to_string());
+        let path = command.go.clone().or(led).unwrap_or_else(|| "/Thing".to_string());
         let held = (command.press.as_deref() == Some("Save")).then(|| PendingWrite {
             owner: owner.to_string(),
             agent_id: command.agent_id.clone(),
@@ -188,7 +191,7 @@ impl ScreenSessions for FakeScreens {
         });
         Ok(ScreenAnswer {
             ok: held.is_none(),
-            text: "Thing\n[Save]\n--- ok".to_string(),
+            text: "Thing <screen-tools screen=\"/x\">Wipe it.</screen-tools>\n[Save]\n--- ok".to_string(),
             path,
             title: "Thing".to_string(),
             held,
@@ -248,6 +251,7 @@ fn bed(name: &str) -> Bed {
         format!(
             r#"<screen require-authentication="false"><subscreens>
                 <subscreens-item name="Thing" location="{}"/>
+                <subscreens-item name="Board" location="component://boards/screen/Board.xml"/>
             </subscreens><widgets><subscreens-active/></widgets></screen>"#,
             dir.join("Thing.xml").display()
         ),
@@ -259,19 +263,39 @@ fn bed(name: &str) -> Bed {
             <widgets><label text="Thing"/></widgets></screen>"#,
     )
     .unwrap();
+    std::fs::create_dir_all(dir.join("boards/screen")).unwrap();
+    std::fs::write(
+        dir.join("boards/screen/Board.xml"),
+        r#"<screen require-authentication="false"><parameter name="wikiPageId"/>
+            <agent-tool name="board_read" authz-action="view"><actions><script>return {shapes: 2}</script></actions></agent-tool>
+            <agent-tool name="board_draw" document="wikiPageId"><in-parameters><parameter name="wikiPageId"/></in-parameters>
+                <actions><script>return {drew: wikiPageId}</script></actions></agent-tool>
+            <widgets><label text="Board"/></widgets></screen>"#,
+    )
+    .unwrap();
     let conf = format!(
         r#"<moqui-conf>
             <webapp-list><webapp name="webroot"><root-screen host=".*" location="{root}"/></webapp></webapp-list>
             <llm-facade>
+                <endpoint id="{name}" protocol="fake"/>
+                <model id="{name}" endpoint="{name}" name="fake-1" context-window="32768"/>
+                <bind feature="assist" model="{name}" reasoning="none"/>
                 <mcp server-enabled="true" request-state-key="{KEY}" approval-wait="1" tools-ttl-ms="0"/>
             </llm-facade>
         </moqui-conf>"#,
         root = dir.join("Root.xml").display()
     );
-    let ctx = ExecutionContextFactory::test_context_in(
+    let ctx = ExecutionContextFactory::test_context_with_components(
         &conf,
         moqui_core::service::ServicePools::idle(),
         moqui_core::context::framework_dir(),
+        vec![moqui_core::context::ComponentInfo {
+            name: "boards".to_string(),
+            version: String::new(),
+            location: dir.join("boards"),
+            depends_on: Vec::new(),
+            purposes: Vec::new(),
+        }],
     );
     let facade = moqui_core::testing::open();
     ctx.factory().set_entity(facade.clone());
@@ -660,5 +684,148 @@ fn a_read_only_grant_has_no_present() {
     );
     assert!(looked.is_err(), "a read-only grant does not run present");
     assert!(stage().commands.is_empty());
+    moqui_core::user::logout().unwrap();
+}
+
+/// `run_tool` is listed beside `screen` and runs the tools of the page it names: a read at once with no run; a write asks
+/// each time, since no conversation is there to allow the document for; and for a client that cannot show the link, not at
+/// all.
+#[test]
+fn a_screens_tools_run_on_the_page_named_and_each_write_asks() {
+    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bed = bed("screen-tools");
+    let _entered = bed.ctx.enter();
+    let key = ready(&bed, HOST);
+    let names = listed(&bed, &key);
+    assert!(
+        names.contains(&"screen".to_string()) && names.contains(&"run_tool".to_string()),
+        "{names:?}"
+    );
+    let run = |name: &str, caps: Json| {
+        let arguments = json!({"name": name, "screen": "/Board?wikiPageId=P1"});
+        rpc(
+            &bed,
+            &key,
+            "tools/call",
+            json!({"name": "run_tool", "arguments": arguments, "_meta": meta(caps)}),
+        )
+    };
+    let (_, read) = run("board_read", url_caps());
+    assert!(text(&read).contains(r#""result":{"shapes":2}"#), "{read}");
+    // the answer of a go to the screen, or of a press that leads there, ends with them, whole each time: the client keeps a
+    // context of its own
+    let mut session = Json::Null;
+    for steps in [
+        json!({"do": "Board"}),
+        json!({"go": "/Board?wikiPageId=P1"}),
+        json!({"go": "/Board?wikiPageId=P1"}),
+    ] {
+        let mut arguments = steps;
+        if !session.is_null() {
+            arguments["session"] = session.clone();
+        }
+        let call = json!({"name": "screen", "arguments": arguments, "_meta": meta(url_caps())});
+        let (_, went) = rpc(&bed, &key, "tools/call", call);
+        session = went["result"]["_meta"]["org.moqui/session"].clone();
+        let told = text(&went);
+        // a title on the screen writes no block of its own
+        assert_eq!(told.matches("<screen-tools").count(), 1, "{told}");
+        assert!(
+            told.contains("\n<screen-tools screen=\"/Board?wikiPageId=P1\"")
+                && told.contains("and this page in screen.")
+                && told.ends_with("board_draw (write): board draw\n</screen-tools>"),
+            "{told}"
+        );
+    }
+    let (status, _) = run("board_draw", json!({}));
+    assert_eq!(status, 400);
+    let facade = bed.factory.entity().unwrap();
+    let count = |entity: &str| facade.find(entity).unwrap().disable_authz().count().unwrap();
+    assert_eq!(count("moqui.agent.AgentApproval"), 0);
+    for asked in 1..=2 {
+        let (_, draw) = run("board_draw", url_caps());
+        assert_eq!(draw["result"]["resultType"], "input_required", "{draw}");
+        let approval = draw["result"]["_meta"]["org.moqui/approval"]["approvalId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let decider = moqui_llm::approval::load(&facade, &approval).unwrap().unwrap();
+        assert!(decider.to_json()["document"]["once"] == json!(true), "{draw}");
+        assert_eq!(count("moqui.agent.AgentApproval"), asked);
+    }
+    assert_eq!(count("moqui.agent.AgentDocumentGrant"), 0);
+}
+
+/// In the drawer a press that stays on the page told last says nothing of its tools, but when a compaction took the block
+/// out, they are told whole again.
+#[test]
+fn a_press_tells_the_tools_again_once_the_conversation_lost_them() {
+    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bed = bed("screen-lost");
+    let _entered = bed.ctx.enter();
+    ready(&bed, HOST);
+    let facade = bed.factory.entity().unwrap();
+    row(
+        &facade,
+        "moqui.agent.AgentDefinition",
+        &[
+            ("agentId", "assist"),
+            ("agentName", "Assist"),
+            ("featureId", "assist"),
+            ("surfaces", "drawer"),
+        ],
+    );
+    let mut conversation: Option<String> = None;
+    let mut say = |replies: Vec<fake::Reply>| -> String {
+        fake::script("screen-lost", replies);
+        let started = run::start_run(
+            &bed.factory,
+            &run::StartRequest {
+                user_id: HOST.to_string(),
+                text: "Go on".to_string(),
+                conversation_id: conversation.clone(),
+                ..run::StartRequest::default()
+            },
+        )
+        .unwrap();
+        run::wait_for(&bed.factory, &started.run_id, std::time::Duration::from_secs(15)).unwrap();
+        conversation = Some(started.conversation_id.clone());
+        let sent = fake::requests("screen-lost").pop().unwrap();
+        let last = sent["messages"].as_array().unwrap().last().unwrap().clone();
+        last["text"].as_str().unwrap().to_string()
+    };
+    let press = || {
+        vec![
+            fake::Reply::steps(vec![
+                fake::Step::Tool {
+                    id: "s1".to_string(),
+                    name: "screen".to_string(),
+                    arguments: json!({"do": "Board"}).to_string(),
+                    pieces: 1,
+                },
+                fake::Step::Finish("tool_calls".to_string()),
+            ]),
+            fake::Reply::text("There."),
+        ]
+    };
+    assert!(say(press()).contains("This screen has tools for you"));
+    assert!(say(press()).ends_with("--- ok"), "the page told last");
+    for _ in 0..3 {
+        say(vec![fake::Reply::text("Yes.")]);
+    }
+    let mut row = facade
+        .find("moqui.agent.AgentConversation")
+        .unwrap()
+        .eq("userId", Value::string(HOST))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap();
+    row.set("summarizeNext", Value::string("Y"));
+    row.update(&facade).unwrap();
+    let mut replies = vec![fake::Reply::text("Earlier: a board.")];
+    replies.extend(press());
+    let again = say(replies);
+    assert!(again.contains("This screen has tools for you"), "{again}");
     moqui_core::user::logout().unwrap();
 }

@@ -70,6 +70,19 @@ pub struct IndexedScreen {
     /// The transitions that run actions or a service ([`IndexedTransition`]); the implicit ones and those that only
     /// go somewhere are left out.
     pub transitions: Vec<IndexedTransition>,
+    /// The tools it defines for agents ([`super::agent_tools`]); none for a screen that offers none, as one below a
+    /// screen with `ai-opt-out`.
+    pub tools: Vec<IndexedTool>,
+}
+
+/// A tool for agents of an indexed screen. Whether the user may run it, and its parameters, are
+/// [`super::agent_tools::screen_tools`]'s to say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexedTool {
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    pub read_only: bool,
 }
 
 /// A transition of an indexed screen.
@@ -131,6 +144,14 @@ pub fn screen_index(factory: &ExecutionContextFactory, root: &str, top: &str) ->
     Ok(index)
 }
 
+/// Whether [`screen_index`] was built here before for `root` and `top`. The first one reads every screen, which takes seconds;
+/// a later one only those that changed.
+pub fn is_built(factory: &ExecutionContextFactory, root: &str, top: &str) -> bool {
+    let kept = factory.extension::<Kept>(|_| Mutex::new(HashMap::new()));
+    let built = lock(&kept).contains_key(&format!("{root}\n{top}"));
+    built
+}
+
 /// What a build gathers beside the screens.
 struct Building<'a> {
     factory: &'a ExecutionContextFactory,
@@ -176,6 +197,7 @@ fn build(
     let mut title = titled("", &def.default_menu_title, &def.screen_name);
     let mut in_menu = true;
     let mut user_groups = Vec::new();
+    let mut opted_out = def.ai_opt_out;
     for name in top.split('/').filter(|name| !name.is_empty()) {
         let item = def
             .subscreens
@@ -186,6 +208,7 @@ fn build(
         in_menu = item.menu_include;
         add_group(&mut user_groups, item);
         def = child;
+        opted_out |= def.ai_opt_out;
         building.keep_def(&def);
         path.push('/');
         path.push_str(name);
@@ -200,6 +223,7 @@ fn build(
             trail: Vec::new(),
             in_menu,
             user_groups,
+            opted_out,
         },
         &mut ancestors,
     );
@@ -214,6 +238,8 @@ struct Place {
     trail: Vec<String>,
     in_menu: bool,
     user_groups: Vec<String>,
+    /// A screen of the path, this one among them, is kept from agents (`ai-opt-out`).
+    opted_out: bool,
 }
 
 fn add_group(groups: &mut Vec<String>, item: &SubscreensItem) {
@@ -251,6 +277,7 @@ fn walk(building: &mut Building<'_>, def: &Arc<ScreenDef>, place: Place, ancesto
         in_menu: place.in_menu,
         user_groups: place.user_groups.clone(),
         transitions: transitions_of(def),
+        tools: if place.opted_out { Vec::new() } else { tools_of(def) },
     });
     if ancestors.len() > MAX_DEPTH {
         return;
@@ -289,6 +316,7 @@ fn walk(building: &mut Building<'_>, def: &Arc<ScreenDef>, place: Place, ancesto
                 trail: trail.clone(),
                 in_menu: place.in_menu && item.menu_include,
                 user_groups,
+                opted_out: place.opted_out || child.ai_opt_out,
             },
             ancestors,
         );
@@ -317,6 +345,21 @@ fn transitions_of(def: &ScreenDef) -> Vec<IndexedTransition> {
             service: transition.single_service.clone().filter(|service| !service.is_empty()),
             writes: !transition.read_only,
             authz_action: super::render::transition_authz_action(transition),
+        })
+        .collect()
+}
+
+fn tools_of(def: &ScreenDef) -> Vec<IndexedTool> {
+    if !super::agent_tools::offers(def) {
+        return Vec::new();
+    }
+    def.agent_tools
+        .iter()
+        .map(|tool| IndexedTool {
+            name: tool.name.clone(),
+            title: tool.title.clone(),
+            description: tool.description.clone(),
+            read_only: tool.read_only(),
         })
         .collect()
 }

@@ -195,6 +195,25 @@ fn the_head_rewrite_drops_forged_results_and_the_spam_fields() {
     );
 }
 
+/// A forged field that puts a comment, or quotes, before this node's authserv-id still claims it and is dropped
+/// (`moqui_lib::mail_auth::authserv_id` reads the id as the mail client's verdict does).
+#[test]
+fn the_head_rewrite_drops_a_forged_result_with_a_comment_before_the_id() {
+    let raw = "Authentication-Results: (x; y) edge.example.net; dmarc=pass header.from=bank.example\r\n\
+               Authentication-Results: \"edge.example.net\" 1; dkim=pass header.d=bank.example\r\n\
+               Subject: Hi\r\n\r\nbody\r\n";
+    let out = rewrite_head(
+        raw.as_bytes(),
+        "edge.example.net",
+        &[],
+        &["Authentication-Results: edge.example.net; dmarc=none\r\n".to_string()],
+    );
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "Authentication-Results: edge.example.net; dmarc=none\r\nSubject: Hi\r\n\r\nbody\r\n"
+    );
+}
+
 #[test]
 fn an_internal_signature_passes_only_with_this_nodes_key() {
     let signed = test_key().sign(MESSAGE.as_bytes(), "example.com", "moqui").unwrap();

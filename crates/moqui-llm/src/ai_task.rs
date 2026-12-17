@@ -414,6 +414,8 @@ pub fn run_task_with(
     } else {
         task.feature.clone()
     };
+    // what the task's feature keeps to holds for the assistant's model in its place
+    let local_only = model.is_none() && llm.registry(facade).local_only(Some(&task.feature), false);
     let (mut input, mut images) = (std::borrow::Cow::Borrowed(input), Vec::new());
     if task.name == "extract" && task.service.is_none() {
         // what is said of a file is this server's to say, never the caller's
@@ -427,6 +429,7 @@ pub fn run_task_with(
             let want = crate::registry::Want {
                 model,
                 feature: model.is_none().then_some(feature.as_str()),
+                local_only,
                 ..crate::registry::Want::default()
             };
             let (target, _) = llm.admitted(facade, &want)?;
@@ -482,6 +485,7 @@ pub fn run_task_with(
         &CompleteRequest {
             model: model.map(str::to_string),
             feature: model.is_none().then_some(feature),
+            local_only,
             system: Some(prepared.system),
             prompt: Some(prepared.prompt),
             images,
@@ -1310,6 +1314,7 @@ fn propose_ai_field_value(parameters: &Parameters, facade: &EntityFacade) -> Out
         facade,
         &CompleteRequest {
             feature: Some(feature.to_string()),
+            local_only: llm.registry(facade).local_only(Some("ai-field"), false),
             system: Some(format!(
                 "You propose one field value for a record; the user decides whether to save it. {SAFETY}"
             )),
@@ -1686,6 +1691,7 @@ impl AgentTool for SetField {
                 label: field.clone(),
                 current,
                 proposed: value,
+                ..ChangeRow::default()
             }],
             record_refs: json!({"entity": entity, "pk": record.key}),
             snapshot: record.snapshot(),

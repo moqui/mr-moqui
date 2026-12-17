@@ -788,3 +788,33 @@ fn a_screen_is_never_read_from_another_server() {
     let refused = facade.screen_def(factory, "https://evil.example/Root.xml").unwrap_err();
     assert!(refused.to_string().contains("not from another server"), "{refused}");
 }
+
+/// A `method="get"` transition is read-only, actions or not: it is answered on a GET with its parameters on the URL and
+/// is authorized as a view. A transition with actions and no method still writes; `read-only="true"` says otherwise
+/// (Big-Reviews1 A2-4: a GET link to `viewOnceFile` was answered 400 after the view was spent).
+#[test]
+fn a_get_transition_is_read_only() {
+    let dir = std::env::temp_dir().join(format!("moqui-screen-get-read-only-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("Gets.xml"),
+        r#"<screen require-authentication="false">
+            <transition name="fetch" method="get"><actions><set field="x" value="y"/></actions><default-response type="none"/></transition>
+            <transition name="write"><actions><set field="x" value="y"/></actions><default-response type="none"/></transition>
+            <transition name="peek" read-only="true"><actions><set field="x" value="y"/></actions><default-response type="none"/></transition>
+            <widgets/></screen>"#,
+    )
+    .unwrap();
+    let context = ExecutionContextFactory::test_context();
+    let facade = super::super::ScreenFacade::of(context.factory());
+    let def = facade
+        .screen_def(context.factory(), &dir.join("Gets.xml").to_string_lossy())
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let fetch = def.transition("fetch", Some("get")).unwrap();
+    assert!(fetch.read_only && fetch.authz_action == "view", "{fetch:?}");
+    let write = def.transition("write", None).unwrap();
+    assert!(!write.read_only && write.authz_action == "update");
+    assert!(def.transition("peek", None).unwrap().read_only);
+}

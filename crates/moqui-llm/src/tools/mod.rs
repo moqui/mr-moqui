@@ -54,6 +54,8 @@ pub mod repair;
 pub mod rule;
 pub mod schema;
 pub mod screen;
+mod screen_find;
+pub mod screen_tool;
 pub mod search;
 pub mod skill;
 pub mod spill;
@@ -375,6 +377,8 @@ pub struct ToolResult {
     pub data: Option<Json>,
     pub brief: Option<String>,
     pub images: Vec<super::images::ToolImage>,
+    /// The tools of the screen it came to, told after the text, which the result cap does not cut.
+    pub told: Option<Box<super::run::screen_note::Told>>,
 }
 
 /// What a run pauses for (the `AgentPauseKind` enumeration).

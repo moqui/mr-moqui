@@ -157,6 +157,26 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                     ConfirmKind::Approval(card) if card.plan.is_some() => ("Review the plan", card.lines.clone()),
                     ConfirmKind::Approval(card) => ("Assist asks to", card.lines.clone()),
                 };
+                if let ConfirmKind::Approval(_) = &confirm.kind {
+                    // cut to the box here, so no line goes on past its edge
+                    let width = usize::from(canvas.width).saturating_sub(4).clamp(1, 76);
+                    let all: Vec<String> = lines.iter().flat_map(|line| crate::layout::wrap(line, width)).collect();
+                    // the frame, a blank line, the line that says there is more, and the buttons, one to a line at worst
+                    let around = 4 + confirm.choices().len();
+                    let height = usize::from(canvas.height);
+                    let room = if all.len() + around <= height {
+                        all.len()
+                    } else {
+                        height.saturating_sub(around).max(1)
+                    };
+                    session.confirm_room.set(room, all.len());
+                    let from = confirm.from.min(all.len() - room);
+                    let more = all.len() - from - room;
+                    lines = all.into_iter().skip(from).take(room).collect();
+                    if from + more > 0 {
+                        lines.push(format!("({from} lines above, {more} below: PgUp, PgDn)"));
+                    }
+                }
                 // The choices as buttons, the chosen one reversed as a focused button is everywhere else.
                 let choices: Vec<String> = confirm.choices().iter().map(|choice| format!("[ {choice} ]")).collect();
                 lines.push(String::new());

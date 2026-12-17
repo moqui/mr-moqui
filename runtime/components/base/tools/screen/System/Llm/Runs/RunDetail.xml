@@ -33,6 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="terminal" from="!agentRun || ['AgrCompleted', 'AgrFailed', 'AgrCanceled', 'AgrRejected'].includes(agentRun.statusId)"/>
         <service-call name="org.moqui.agent.AgentAdminServices.get#AgentAuditView" in-map="{runId:runId}" out-map="audit"/>
         <set field="stepList" from="audit?.stepList ?? []"/>
+        <set field="spendList" from="audit?.spendList ?? []"/>
         <set field="toolCallList" from="audit?.toolCallList ?? []"/>
         <set field="eventList" from="audit?.eventList ?? []"/>
         <set field="approvalList" from="audit?.approvalList ?? []"/>
@@ -84,10 +85,22 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="errorCode"><default-field title="Error"><display/></default-field></field>
             </form-single>
         </box-body></container-box>
+        <container-box><box-header title="By model"/><box-body>
+            <label text="What its model calls spent, its side calls and its workers' runs included." type="p"/>
+            <form-list name="SpendList" list="spendList" skip-form="true">
+                <field name="modelId"><default-field title="Model"><display/></default-field></field>
+                <field name="calls"><default-field title="Calls"><display/></default-field></field>
+                <field name="inputTokens"><default-field title="Input"><display/></default-field></field>
+                <field name="cachedInputTokens"><default-field title="Cached"><display/></default-field></field>
+                <field name="outputTokens"><default-field title="Output"><display/></default-field></field>
+                <field name="cost"><default-field><display/></default-field></field>
+            </form-list>
+        </box-body></container-box>
         <container-box><box-header title="Steps"/><box-body>
             <form-list name="StepList" list="stepList" skip-form="true">
                 <field name="stepSeq"><default-field title="Step"><display/></default-field></field>
                 <field name="modelId"><default-field title="Model"><display/></default-field></field>
+                <field name="fellBackFromModelId"><default-field title="In place of" tooltip="The model that could not take the call"><display/></default-field></field>
                 <field name="finishReason"><default-field title="Finish"><display/></default-field></field>
                 <field name="inputTokens"><default-field title="Input"><display/></default-field></field>
                 <field name="cachedInputTokens"><default-field title="Cached"><display/></default-field></field>

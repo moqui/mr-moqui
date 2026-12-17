@@ -1236,6 +1236,33 @@ fn a_capture_appended_to_an_open_page_reaches_its_editors_and_the_next_save() {
     super::save(&key, Some("With a capture")).unwrap();
     assert!(page_text("NOTES_alice", "Reading").contains("Its **point**."));
 
+    // an agent's read and a preview change no open page, and neither saves it
+    use moqui_core::entity::fence;
+    for guard in [fence::enter as fn(&'static str) -> fence::FenceGuard, fence::enter_sim] {
+        let guard = guard("a test");
+        for refused in [
+            super::append(&key, "alice", "Fenced.").unwrap_err(),
+            super::apply(&key, "alice", &type_paragraph(&alice_doc, "Fenced.")).unwrap_err(),
+            super::save(&key, None).unwrap_err(),
+        ] {
+            assert!(refused.message.contains("a change of an open document"), "{refused:?}");
+        }
+        assert_eq!(guard.violations().len(), 3);
+    }
+    // a tool of another page neither; the page's own tool writes and saves it
+    {
+        let _tool = fence::enter_document("a tool", fence::Document::new("wikiPageId", "ANOTHER"));
+        assert!(super::append(&key, "alice", "Fenced.").is_err());
+    }
+    assert!(!super::snapshot(&key).unwrap().contains("Fenced."));
+    {
+        let tool = fence::enter_document("a tool", fence::Document::new("wikiPageId", &page_id));
+        assert!(super::append(&key, "alice", "By the tool.").unwrap());
+        assert!(super::save(&key, Some("By the tool")).unwrap().is_some());
+        assert_eq!(tool.violations(), vec![]);
+    }
+    assert!(page_text("NOTES_alice", "Reading").contains("By the tool."));
+
     // bob may not change alice's page
     let refused = super::append(&key, "bob", "Bob's capture.").unwrap_err();
     assert_eq!(refused.code, 403);

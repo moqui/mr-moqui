@@ -225,6 +225,8 @@ pub fn run_data_file_service(facade: &EntityFacade, service: &DataFileService) -
         )));
     }
     let _guard = ExecutionContext::with_current(|ctx| ctx.disable_authz());
+    // what it prints on a machine with no browser is no reason to lose a demo file
+    let _loading = crate::screen::pdf::loading(&service.location);
     let started = std::time::Instant::now();
     tracing::info!(
         "Calling service {} in data load from {} with {} parameters",

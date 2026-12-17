@@ -12,6 +12,7 @@
     <widgets>
         <context record-entity="moqui.test.Order" record-id="${orderId}" title="${orderName}" selection-form="ItemList"/>
         <context record-entity="moqui.test.Order" record-id="${missingId}"/>
+        <context state="{unsaved: 2, order: orderId, none: null}"/>
         <label text="the context renders nothing visible"/>
     </widgets>
 </screen>

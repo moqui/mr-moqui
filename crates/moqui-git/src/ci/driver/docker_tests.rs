@@ -889,14 +889,19 @@ fn a_local_run_mounts_the_working_tree_and_is_kept_in_as_a_job() {
         image: "busybox".into(),
         command: vec!["sh".into(), "-c".into(), "true".into()],
         labels: vec![("moqui.devaide.user".into(), "EX_ANN".into())],
-        tree: std::path::PathBuf::from("/home/ann/my-site"),
+        mounts: vec![super::LocalMount {
+            source: "/home/ann/my-site".into(),
+            target: "/workspace".into(),
+            read_only: false,
+        }],
         user: Some("1000:1000".into()),
         memory_mb: 4096,
         pids_limit: 1024,
         network_mode: "bridge".into(),
+        ..super::LocalRun::default()
     };
     let hardening = Hardening::default();
-    let body = super::local_body(&run, &hardening, super::Engine::Docker);
+    let body = super::local_body(&run, &hardening, super::Engine::Docker).unwrap();
     let host = &body["HostConfig"];
     assert_eq!(body["User"], "1000:1000");
     assert_eq!(body["WorkingDir"], "/workspace");
@@ -919,8 +924,9 @@ fn a_local_run_mounts_the_working_tree_and_is_kept_in_as_a_job() {
     assert_eq!(host["ReadonlyRootfs"], true);
     assert_eq!(host["NetworkMode"], "bridge");
     assert_eq!(host["Memory"], 4096_i64 * 1024 * 1024);
-    assert!(host.get("UsernsMode").is_none());
-    let podman = super::local_body(&run, &hardening, super::Engine::Podman);
+    assert!(host.get("UsernsMode").is_none() && host.get("CapAdd").is_none() && host.get("LogConfig").is_none());
+    assert_eq!(host["SecurityOpt"], serde_json::json!(["no-new-privileges"]));
+    let podman = super::local_body(&run, &hardening, super::Engine::Podman).unwrap();
     assert_eq!(podman["HostConfig"]["UsernsMode"], "keep-id");
     // a tree root owns runs as the conf's user, never root; an image's user is held to the default
     let as_root = super::LocalRun {
@@ -928,7 +934,7 @@ fn a_local_run_mounts_the_working_tree_and_is_kept_in_as_a_job() {
         ..run.clone()
     };
     assert_eq!(
-        super::local_body(&as_root, &hardening, super::Engine::Docker)["User"],
+        super::local_body(&as_root, &hardening, super::Engine::Docker).unwrap()["User"],
         "1000:1000"
     );
     let image_user = Hardening {
@@ -937,7 +943,124 @@ fn a_local_run_mounts_the_working_tree_and_is_kept_in_as_a_job() {
     };
     let unowned = super::LocalRun { user: None, ..run };
     assert_eq!(
-        super::local_body(&unowned, &image_user, super::Engine::Docker)["User"],
+        super::local_body(&unowned, &image_user, super::Engine::Docker).unwrap()["User"],
         "1000:1000"
     );
+}
+
+/// What an agent's run adds: more mounts, each as it says, its limits and environment, and for a Chromium alone its seccomp
+/// profile (the text on Docker, the file on Podman) with the one capability its sandbox needs.
+#[test]
+fn a_local_run_has_its_mounts_and_limits_and_a_chromium_alone_its_profile() {
+    let profile = std::env::temp_dir().join(format!("local-run-seccomp-{}.json", std::process::id()));
+    std::fs::write(&profile, "{\"defaultAction\":\"SCMP_ACT_ERRNO\"}").unwrap();
+    let mount = |source: &str, target: &str, read_only| super::LocalMount {
+        source: source.into(),
+        target: target.into(),
+        read_only,
+    };
+    let run = super::LocalRun {
+        name: "moqui-agent-x-1".into(),
+        image: "moqui-agent".into(),
+        env: vec![("CI".into(), "true".into())],
+        mounts: vec![
+            mount("/runs/1", "/workspace", false),
+            mount("/runs/moqui", "/usr/local/bin/moqui", true),
+        ],
+        memory_mb: 2048,
+        cpus: 1.5,
+        pids_limit: 512,
+        log_mb: 8,
+        file_mb: 2,
+        network_mode: "none".into(),
+        chromium_seccomp: Some(profile.clone()),
+        ..super::LocalRun::default()
+    };
+    let hardening = Hardening::default();
+    let body = super::local_body(&run, &hardening, super::Engine::Docker).unwrap();
+    let host = &body["HostConfig"];
+    assert_eq!(host["Mounts"][0]["ReadOnly"], false);
+    assert_eq!(host["Mounts"][1]["Target"], "/usr/local/bin/moqui");
+    assert_eq!(host["Mounts"][1]["ReadOnly"], true);
+    let env: Vec<&str> = body["Env"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|one| one.as_str())
+        .collect();
+    assert!(env.contains(&"HOME=/tmp") && env.contains(&"CI=true"), "{body}");
+    assert_eq!(host["NanoCpus"], 1_500_000_000_i64);
+    assert_eq!(host["NetworkMode"], "none");
+    assert_eq!(host["LogConfig"]["Config"]["max-size"], "8m");
+    assert_eq!(
+        host["Ulimits"],
+        serde_json::json!([
+            {"Name": "core", "Soft": 1, "Hard": 1},
+            {"Name": "fsize", "Soft": 2 * 1024 * 1024, "Hard": 2 * 1024 * 1024}
+        ])
+    );
+    assert_eq!(host["CapDrop"], serde_json::json!(["ALL"]));
+    assert_eq!(host["CapAdd"], serde_json::json!(["SYS_CHROOT"]));
+    assert_eq!(
+        host["SecurityOpt"],
+        serde_json::json!(["no-new-privileges", "seccomp={\"defaultAction\":\"SCMP_ACT_ERRNO\"}"])
+    );
+    let podman = super::local_body(&run, &hardening, super::Engine::Podman).unwrap();
+    assert_eq!(
+        podman["HostConfig"]["SecurityOpt"][1],
+        format!("seccomp={}", profile.display())
+    );
+    let plain = super::LocalRun {
+        chromium_seccomp: None,
+        mounts: Vec::new(),
+        ..run.clone()
+    };
+    let body = super::local_body(&plain, &hardening, super::Engine::Docker).unwrap();
+    assert!(body["HostConfig"].get("CapAdd").is_none(), "{body}");
+    assert!(body["HostConfig"]["Tmpfs"].get("/workspace").is_some(), "{body}");
+    std::fs::remove_file(&profile).unwrap();
+    assert!(
+        super::local_body(&run, &hardening, super::Engine::Docker).is_err(),
+        "no profile, no run"
+    );
+}
+
+/// A Podman start that met another one is tried once more, with nothing left of the first; any other failure is not, nor
+/// Docker's; and one that its user's limits refuse goes on without them.
+#[test]
+fn a_podman_start_is_tried_again_only_for_what_passes() {
+    let podman = moqui_lib::docker::fake::FakeEngine::podman();
+    let start = |engine: &moqui_lib::docker::fake::FakeEngine, name: &str| {
+        let run = super::LocalRun {
+            name: name.into(),
+            image: "moqui-agent".into(),
+            network_mode: "none".into(),
+            ..super::LocalRun::default()
+        };
+        super::start_local(&engine.host(), &run, &Hardening::default(), &|| false)
+    };
+    let made = |engine: &moqui_lib::docker::fake::FakeEngine| engine.containers_ever().len();
+    let at_once = "crun: can't get final child's PID from pipe: EOF";
+    podman.starts_fail(1, at_once);
+    let id = start(&podman, "at-once").unwrap();
+    assert_eq!(podman.containers().into_keys().collect::<Vec<_>>(), [id]);
+    podman.starts_fail(2, at_once);
+    assert!(start(&podman, "twice").is_err());
+    assert_eq!(made(&podman), 4);
+    podman.starts_fail(1, "no such file");
+    assert!(start(&podman, "other").is_err());
+    assert_eq!(made(&podman), 5, "not tried again");
+    podman.starts_fail(
+        1,
+        "crun: setting rlimit type 4: operation not permitted: OCI permission denied",
+    );
+    let id = start(&podman, "limits").unwrap();
+    assert_eq!(
+        podman.containers()[&id].body["HostConfig"]["Ulimits"],
+        serde_json::json!([])
+    );
+    let docker = moqui_lib::docker::fake::FakeEngine::docker();
+    docker.starts_fail(1, at_once);
+    assert!(start(&docker, "docker").is_err());
+    assert_eq!((made(&docker), docker.containers().len()), (1, 0));
 }

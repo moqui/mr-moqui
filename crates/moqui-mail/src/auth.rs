@@ -1365,17 +1365,6 @@ fn verify_with_key(raw: &[u8], authserv_id: &str, key: &DkimKey, selector: &str,
     })
 }
 
-/// The authserv-id of an `Authentication-Results` value: its first word before the first `;`, in lower case.
-#[must_use]
-pub fn authserv_of(value: &str) -> String {
-    value
-        .split(';')
-        .next()
-        .and_then(|first| first.split_whitespace().next())
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-}
-
 /// `raw` without the `Authentication-Results` fields that claim `authserv_id` (from outside, so forged: RFC 8601
 /// section 5) and without the fields named in `drop` (the spam verdict fields, which only this node writes), with
 /// `fields` (each with its CRLF) on top.
@@ -1389,7 +1378,7 @@ pub fn rewrite_head(raw: &[u8], authserv_id: &str, drop: &[String], fields: &[St
     }
     for field in super::delivery::header_fields(head) {
         let (name, value) = super::delivery::field_name_value(field);
-        if name.eq_ignore_ascii_case("Authentication-Results") && authserv_of(&value) == id {
+        if name.eq_ignore_ascii_case("Authentication-Results") && moqui_lib::mail_auth::authserv_id(&value) == id {
             continue;
         }
         if drop.iter().any(|dropped| dropped.eq_ignore_ascii_case(&name)) {

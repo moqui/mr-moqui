@@ -629,6 +629,8 @@ fn handle_chat_message(parameters: &Parameters, facade: &EntityFacade) -> Out {
         attachments: given.parts.clone(),
         client_request_id: Some(format!("chat:{room_id}:{seq}:{agent_user_id}")),
         client_message_id: Some(format!("chat:{room_id}:{seq}:{agent_user_id}")),
+        // the text is the room's stored message
+        answers_all: true,
         #[cfg(test)]
         extra_caps: [look.caps, test_caps(&prepared.agent_id)].concat(),
         #[cfg(not(test))]

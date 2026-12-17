@@ -233,3 +233,22 @@ fn a_snapshot_never_replays_its_page_events_and_keeps_an_unanswered_message() {
     assert_eq!(rows[2].1, "> Also this  (sending)");
     assert!(rows[3].1.starts_with("This answer has a canvas \"Hits\""));
 }
+
+/// A change is one line of a card, whatever it holds.
+#[test]
+fn a_change_of_several_lines_is_one_line_of_the_card() {
+    let line = |current: &str, proposed: &str| {
+        Change {
+            label: "a.xml".into(),
+            current: current.into(),
+            proposed: proposed.into(),
+            ..Change::default()
+        }
+        .line()
+    };
+    assert_eq!(line("", "Closed"), "a.xml: (empty) → Closed");
+    assert_eq!(
+        line("the main tree's", "changed\n@@ -1 +1 @@\n+a"),
+        "a.xml: the main tree's → changed (… 2 more lines, in the web app)"
+    );
+}

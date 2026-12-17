@@ -179,7 +179,8 @@ A service fails in one of three ways, and in each the caller gets a results map 
   empty map at once, with a warning in the log. `.ignorePreviousError(true)` sets the earlier errors aside for the
   call and puts them back after it.
 - **An XML `service-call` returns from the actions** when the call leaves an error (`if (ec.message.hasError())
-  return;`), unless it has `ignore-error="true"`, which logs and clears the errors.
+  return;`), unless it has `ignore-error="true"`, which logs and clears the errors of its own call (an error that stood before
+  it, and kept it from running, stays).
 - **`throwOnError(true)`** makes a failed body throw in the caller instead of only recording the error.
 - **An authorization failure** is always thrown on to the caller.
 - **`softValidate(true)`** turns the validation errors of that call into messages of type `danger`.
@@ -208,9 +209,10 @@ definition for that call.
 
 `outside-effect` says what a service written in Rust does outside the database: `resource` (writes or removes files),
 `process` (runs a program, or changes what the server runs: its conf, a listener, a component), `remote-call`, `sql` (a
-database other than through the entity facade), `mail` or `print`. Such a service is refused before it runs wherever nothing
-may be changed ([the read fence](../security/Attack-Surface-AI.md#the-read-fence)) and in a try in the sim. A service whose
-script writes through `ec.resource`, mail or HTTP needs none, since those refuse themselves.
+database other than through the entity facade), `live` (changes a document people have open, before it is written),
+`mail` or `print`. Such a service is refused before it runs wherever nothing may be changed
+([the read fence](../security/Attack-Surface-AI.md#the-read-fence)) and in a try in the sim. A service whose script writes
+through `ec.resource`, mail or HTTP needs none, since those refuse themselves.
 
 A service that refuses with an error and is called from a `pre-service` SECA rule needs `transaction="force-new"`.
 Otherwise it joins the guarded service's transaction and marks it rollback-only, and the user sees "Transaction marked

@@ -577,6 +577,18 @@ test("the event stream: SSE frames with their ids, comments and retry left out, 
     assert.deepEqual(assist.parseSse("data: one\ndata: two\n\n").events[0].data, "one\ntwo");
 });
 
+test("what the components of the page show goes in the page state: plain values by name, at most 20, none of a place or a name kept from AI", () => {
+    const shows = (state, place) => ({ state, $el: { isConnected: place !== "gone", place: place || "" } });
+    const why = (el) => el.place;
+    const kept = { aiOff: ["note"] };
+    const state = assist.screenState([
+        shows({ selected: 3, sheet: "Q3", open: true, ids: ["A", "B"], cells: { A1: 1 }, none: null, note: "x", accessToken: "t-1", long: "y".repeat(900) }),
+        shows({ selected: 4 }), shows({ hidden: 1 }, "this screen, kept from AI"), shows({ old: 1 }, "gone"), { $el: {} }], why, kept);
+    assert.deepEqual(Object.assign({}, state, { long: state.long.length }), { selected: "4", sheet: "Q3", open: "true", ids: "A,B", long: 200 });
+    const many = Object.fromEntries(Array.from({ length: 30 }, (_, index) => ["n" + index, index]));
+    assert.equal(Object.keys(assist.screenState([shows(many)], why, kept)).length, 20);
+});
+
 test("the page state of a turn: the screen context mapped to the contract, and the parameters a call posts", () => {
     const context = { path: "/qapps/system/Security/UserAccount", parameters: { username: "john", n: 2, bad: { x: 1 } },
         record: { entity: "moqui.security.UserAccount", id: "EX_JOHN", title: "john.doe" }, selection: { form: "UserList", ids: ["A", "B"] },
@@ -587,6 +599,7 @@ test("the page state of a turn: the screen context mapped to the contract, and t
         selections: [{ form: "UserList", ids: ["A", "B"], total: 2 }], filters: [{ form: "UserList", values: { username: "john" } }],
         formInfo: [{ name: "UserList", kind: "list", fields: ["username"], rows: 25 }] });
     assert.deepEqual(assist.pageState({}, {}), { path: "", parameters: {}, forms: [], dialogs: [] });
+    assert.deepEqual(assist.pageState({}, { state: { selected: "3" } }).state, { selected: "3" });
     // moqui.request posts a plain object as a form: an object or list goes as JSON text
     assert.deepEqual(assist.callParams({ text: "hi", state: { path: "/x" }, choices: ["A"], release: true, none: null, missing: undefined, n: 3 }),
         { text: "hi", state: "{\"path\":\"/x\"}", choices: "[\"A\"]", release: "true", n: "3" });

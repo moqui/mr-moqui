@@ -49,10 +49,12 @@ pub(crate) fn start(parent_run_id: &str, worker_id: &str, message: &str, limits:
     })
     .map_err(|error| format!("The run could not be read: {error}"))?
     .ok_or_else(|| "There is no such run.".to_string())?;
-    if text_of(&manager, "parentRunId").is_some() {
+    let run = super::RunRow::of(&manager);
+    // by its conversation too: a later turn there is a worker's run, whose own manager's rule its workers would lose
+    let standing = quietly(|| super::model::Standing::of(&facade, &run)).map_err(|error| error.to_string())?;
+    if standing.manager.is_some() {
         return Err("A worker's run calls no workers: answer with what you have, or say what is missing.".to_string());
     }
-    let run = super::RunRow::of(&manager);
     let _lifted = moqui_core::entity::fence::lift();
     // an Auto-approve manager's worker works in it too where its own agent has the mode, and is never wider
     // ([`mode::of_run`]); in Plan it is narrowed there

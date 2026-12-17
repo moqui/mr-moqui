@@ -93,8 +93,10 @@ pub(crate) fn chat_topic(topic: &str) -> bool {
 }
 
 /// `push#Signal`: send `message` to the users of `userIdList` on `topic`, not persisted and with no alert. In a
-/// transaction the send waits for the commit, so a rolled back event is never pushed; it returns at once.
-fn push_signal(
+/// transaction the send waits for the commit, so a rolled back event is never pushed; it returns at once. It is refused
+/// where nothing may be sent (the read fence, a tool of one document), here and not at the commit; a sim, whose commit
+/// is none, pushes nothing, as it queues no async call.
+pub(super) fn push_signal(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
@@ -103,9 +105,10 @@ fn push_signal(
         return Ok(BTreeMap::new());
     };
     let users = super::shell::user_ids(parameters.get("userIdList"));
-    if users.is_empty() {
+    if users.is_empty() || facade.sim_active() {
         return Ok(BTreeMap::new());
     }
+    crate::entity::fence::check_effect(crate::entity::fence::Effect::Notify, &topic)?;
     let message = match parameters.get("message") {
         Some(Value::Map(map)) => map.clone(),
         _ => IndexMap::default(),

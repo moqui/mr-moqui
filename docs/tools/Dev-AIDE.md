@@ -670,7 +670,8 @@ field, a Screen Outline for a list and detail) writes the design's link with its
 Development work takes more turns and context than app use: the agent's row sets 200 turns, an hour a run and a
 window of 128k tokens (`maxSteps`, `maxRunSeconds`, `minContextWindow`), and a model with a smaller window is flagged
 in the context meter ([Assist, Turns and the window](../ai/Assist.md#turns-and-the-window)). A large change may need
-far more than 128k.
+far more than 128k. An agent administrator finds the models under Settings › Dev Assist's models: the bindings of the
+features, and Dev Assist's page with the model it would run on now.
 
 **The role skills** (`skill/hemp-*.md`, [plans/Dev-HEMP.md §10](../../plans/Dev-HEMP.md#10-agents)) do or draft the
 HEMP steps, each citing the sections of the [book](../../runtime/components/dev/dev-aide/book/README.md) it works from,
@@ -716,13 +717,33 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
 - **`try_service`** runs a service in the sim, as it is saved, as a change set of yours defines it, or as files it
   names.
 - **`run_specs`** runs a component's regression specs (`test/`, not acceptance, load or agent specs; at most
-  five a call) as `moqui test <component> --spec ...` does, in a scratch database of the run's own, on the files as
-  saved, and answers each feature's result and each failure's text. A spec of `test/client/` runs as
+  five a call) as `moqui test <component> --spec ...` does, in a scratch database of the run's own, and answers each
+  feature's result and each failure's text. A spec of `test/client/` runs as
   `moqui test-client <component> --serve --spec ...` does, in a browser against a server of its own; the picture of a page
   that a feature failed on goes with the answer (four at most) and shows in the step, with what the page said beside the
-  failure. A dev instance only; one run on the server at a
-  time, stopped at five minutes or when the agent's run is, with its server, database and browser, as it is when this server
-  ends; the server's `moqui_conf__` settings are left out of the child's environment.
+  failure. A dev instance only.
+  - **What it tests** is the conversation's own tree, as its files are saved: its worktree where it has one, the main tree
+    else. The answer names it (`worktree of mr-mantle, 3 files changed`; committed on its branch or not, what differs from
+    where it left the main tree, compared by content and not by git's index), so a result is never read as another tree's. An add-on the conversation has no worktree of
+    runs as its main tree has it, and the answer says so. The specs run on the server's own `moqui`: when the tree changes
+    Rust code (`crates/`, a component's `src/`, a Cargo file) or a file built into `moqui` (the framework's `template/`,
+    `MoquiDefaultConf.xml`) the answer warns that they say nothing of it.
+  - **Where**: in [a container](#the-container-for-agents), several at once; one past the count waits, which its line
+    says. Where there is none (no engine, no image, turned off; for browser specs an image with no Chromium) the same tree is
+    put together in a folder under `runtime/tmp` and runs on this machine, one run at a time, for five minutes at most; a
+    conversation with no worktree runs the server's own tree there. The answer says where and why.
+  - **With no container a worktree's changes are asked for**, since nobody judged them and they run as the server's user:
+    the card says why there is no container, names each changed file and shows what the first twenty change (not
+    the text of one named as a secret's), and what runs is
+    those very files or nothing. Auto-approve judges it, and Plan refuses it. In a container, and with no change, it runs
+    without asking in every mode.
+  - A run in which no feature ran (none matched `feature`, or each was skipped) is no pass: the answer says that nothing was
+    tested.
+  - Over [MCP](../ai/MCP.md) a key or grant that only reads cannot call it, since a call may ask for an approval.
+  - What a run prints is the model's as untrusted text. Stop ends it with its server, database and browser, as it ends when
+    this server does; the server's `moqui_conf__` settings never reach it.
+  - Each run in which a feature ran to its end is kept for 30 days with the hash of the tree it tested (`moqui.dev.DevAideSpecRun`), but not one on
+    the server's own tree.
 - `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
   activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are) and **`hosting`**: a
   connected group server's merge requests, review threads, checks, a job's log and failed tests, and an issue, as
@@ -731,10 +752,11 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
 
 **Sessions** (a Workspace tab) makes a git **worktree** of a root for an Assist conversation, on a branch of its own
 under `runtime/worktrees`, so two sessions do not share uncommitted changes; that conversation's file and git tools work
-in it. A worktree is not loaded: its files are checked and committed there, not run live, which its banner says. When
+in it, and `run_specs` tests it. A worktree is not loaded: its files are checked and committed there, not run live, which its banner says. When
 the conversation is archived (Assist's History › Archive) or deleted, a clean worktree is removed (its branch stays) and
 one with changes is kept, with a notice; a conversation whose run is still at work keeps its worktree until a sweep job
-ends it.
+ends it. One whose directory is gone stops the conversation's dev tools, which never work in the main tree in its place:
+go on in a new conversation.
 
 **Plan** (a mode of Dev Assist, [Assist, Modes](../ai/Assist.md#modes)): it looks, tries services in the sim and runs
 specs, changes nothing, and ends with a plan you approve or send back with what to change. Approved, it does the steps,
@@ -771,6 +793,36 @@ agent's fence or in a sim: `try_service` refuses them, and the writes refuse the
 Agents outside the app edit files on disk, the watcher makes that live, and they read the index and the checks through
 `moqui check`, `moqui refs`, `moqui lsp` and the MCP tools `artifact`, `source` and `check` ([MCP](../ai/MCP.md)); the
 coding-agent skill (`runtime/components/base/framework/skill/moqui-coding-agent.md`) says how.
+
+### The container for agents
+
+What an agent's specs run in (`run_specs`), where Podman or Docker answers on this machine.
+
+- **The tree.** Each run has a whole checkout of its own at `/workspace`: the files git lists (tracked, and untracked but
+  not ignored) of mr-moqui and of the components it needs, with the session's worktrees in place of their main trees, and
+  the built browser libraries. So `runtime/.env`, the database, the certificates and every `.git` are never in it, nor an
+  untracked file with a secret's name (the run's notes name each); the files of `runtime/conf` are as they were committed. The components are those
+  the one asked for declares with `depends-on`, or all that are loaded when it declares none.
+- **What it is kept to.** No network, ever; a read-only root; no capability; a user that is not root; the `agent-run-*`
+  limits of the [settings](#settings). Runs past `agent-run-limit` wait in line. What a run leaves is compared with the tree
+  the server made, and its container and tree are deleted at its end; a job every five minutes removes what a stopped
+  server left. A container shares this machine's kernel: it is a good wall against mistakes and against a text that steers
+  the agent, not against a kernel exploit.
+- **The engine.** The one `DOCKER_HOST` names, then a rootless Podman, then Docker: the first that holds the image. Docker's
+  daemon is root, and the container's user is a real one of this machine, so the wall is thinner there.
+- **The image**, `localhost/moqui-agent`, is made on this machine and never pulled:
+
+  ```sh
+  podman/build.sh --agent-image --chromium                    # without --chromium: no browser specs
+  podman/build.sh --agent-image --chromium --engine docker    # for Docker, where Podman is installed too
+  ```
+
+  It is on this system's own release (on an older one than Debian 13 or Ubuntu 24.04, on those), since the server's own
+  `moqui` is mounted in it, read only, and needs a glibc as new as the one it was built with: make it again after an upgrade
+  of the system. On macOS and Windows the server's `moqui` does not run there, so the image is `moqui-build`, when its
+  `moqui` is of the server's version. A server that runs as root has none of this: a container never does.
+- **Settings** shows whether it is on, or what to do; **Check the image** starts the server's `moqui` in it, as the first run
+  does.
 
 ## Tasks
 
@@ -810,8 +862,8 @@ fork, merge request settings, agreement), and the Workspace has:
 - **Checks**: chips on Commits and Branches; a commit's checks (statuses, runs, jobs), a job's log followed while it
   runs, its failed tests as links to the file and line, Re-run and Retry.
 - **Run locally** runs one job of the working tree's `ci.xml` here: in a host session of the Terminal (its steps and
-  variables, not its image or secrets; the dialog shows them first), or, where Docker or Podman answers on this
-  machine, **in the job's image** on a copy of the working tree's files (no `.git`, links not followed out of the tree),
+  variables, not its image or secrets; the dialog shows them first), or, where Podman or Docker answers on this
+  machine (the one that holds the job's image, a rootless Podman before Docker), **in the job's image** on a copy of the working tree's files (no `.git`, links not followed out of the tree),
   deleted when the run ends; nothing comes back to the tree, and the run's output is its log in the dialog. A run in
   the image needs `TERMINAL_HOST` and a root you may write that does not hold the runtime, has the conf's memory,
   process and time limits, and has no network on a shared dev server.
@@ -903,11 +955,11 @@ These need a build with `devtools`. Each reads the files into a memory index on 
 takes `--server URL` to ask a running dev instance instead (its MCP tools, with the login key `moqui tui --server`
 keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moqui project.
 
-- **`moqui check [paths]`** checks Moqui XML files (with no paths, those git shows as changed): schema, references and
-  expressions, each problem as `path:line:col: severity: message [rule, skill#section]`; `--json` prints one object a
-  line; `--extensions` checks every site extension against what it extends. It exits 1 on an error, so it runs as a
-  git or agent hook. `moqui check --agreement` asks the group server (`MOQUI_GROUP_SERVER`, `MOQUI_GROUP_TOKEN`)
-  whether the commit's author has signed.
+- **`moqui check [paths]`** checks Moqui XML files (with no paths, those git shows as changed): schema, references,
+  expressions and a screen's tools for agents, each problem as `path:line:col: severity: message [rule, skill#section]`;
+  `--json` prints one object a line; `--extensions` checks every site extension against what it extends, and the budget
+  of an extended screen's agent tools. It exits 1 on an error, so it runs as a git or agent hook. `moqui check
+  --agreement` asks the group server (`MOQUI_GROUP_SERVER`, `MOQUI_GROUP_TOKEN`) whether the commit's author has signed.
 - **`moqui check --hemp [paths]`** checks the HEMP sets ([Dev-HEMP §3.5](../../plans/Dev-HEMP.md#35-finding-one-from-the-other-h31-h32))
   of the components the paths are in or hold; with no paths, every component with a `hemp/` set and those of the files
   git shows as changed; a path that does not exist or is in no loaded component is an error. It reads every loaded
@@ -994,6 +1046,12 @@ The `dev-aide` conf element (the component's `MoquiConf.xml`; Settings stores so
 | `local-run-timeout-minutes` | 60 | After which a run in the image is stopped |
 | `local-run-limit` | 2 | Runs in the image a user may have going |
 | `local-run-copy-mb` | 1024 | The most the copy of a working tree may hold |
+| `agent-container` | | Whether agents' specs and commands run [in a container](#the-container-for-agents): true, false, or empty: on, but off on a shared dev server |
+| `agent-image` | localhost/moqui-agent:latest | Its image |
+| `agent-run-memory-mb`, `agent-run-cpus`, `agent-run-pids` | 4096, 4, 1024 | Each agent's run; `/tmp` is in the memory and may take half of it |
+| `agent-run-timeout-minutes` | 10 | After which it is stopped |
+| `agent-run-disk-mb` | 4096 | The most its tree may take on the disk with what it writes there, and the least that must stay free there: past either it is stopped |
+| `agent-run-limit` | 4 | Agents' runs at once on the server; the others wait in line |
 | `hosted-max-deleted` | 2000 | The most files a delete of a hosted root's folder removes in its one commit; a folder with more is refused |
 
 The framework's `dev-reload` element (`MoquiDefaultConf.xml`) has the dev tools' own: `index-writers` (3), the

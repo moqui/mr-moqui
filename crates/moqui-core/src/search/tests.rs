@@ -78,7 +78,17 @@ impl SearchBackend for EmbedStore {
         "embed-test"
     }
     fn capabilities(&self) -> Vec<Capability> {
-        vec![Capability::Semantic]
+        vec![Capability::Semantic, Capability::Hybrid]
+    }
+    fn semantic_search(
+        &self,
+        _mappings: &[Arc<DocumentMapping>],
+        _vector: &[f32],
+        _model: &str,
+        _filter: Option<&Query>,
+        _limit: usize,
+    ) -> Result<Vec<SearchHit>, Error> {
+        Ok(Vec::new())
     }
     fn ensure_index(&self, _mapping: &DocumentMapping) -> Result<(), Error> {
         Ok(())
@@ -370,5 +380,75 @@ fn query_suffixes_round_trip_and_preserve_group_weights_and_capabilities() {
                 assert!(json.contains("boost"));
             }
         }
+    }
+}
+
+/// Counts what it is asked for the caller and for the index, and refuses the caller's when `held`, as the LLM embedder
+/// does for a run that keeps to local models.
+#[derive(Default)]
+struct CountingModel {
+    held: bool,
+    callers: std::sync::atomic::AtomicUsize,
+    index: std::sync::atomic::AtomicUsize,
+}
+
+impl semantic::Embedder for CountingModel {
+    fn model(&self) -> &str {
+        "counting"
+    }
+    fn dimensions(&self) -> usize {
+        2
+    }
+    fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+        self.callers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.held {
+            return Err(Error::new("the model is not local"));
+        }
+        Ok(texts.iter().map(|_| vec![1.0, 0.0]).collect())
+    }
+    fn embed_for_site_index(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+        self.index.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(texts.iter().map(|_| vec![1.0, 0.0]).collect())
+    }
+}
+
+/// Every text of a caller's goes by the embedder's checked call, and only pending documents by the index's. Where the
+/// embedder may not have the text, a hybrid search goes by its words and the others say so.
+#[test]
+fn only_the_sites_index_is_embedded_without_the_callers_rule() {
+    for held in [false, true] {
+        let model = Arc::new(CountingModel {
+            held,
+            ..CountingModel::default()
+        });
+        let asked = || {
+            let count = |of: &std::sync::atomic::AtomicUsize| of.swap(0, std::sync::atomic::Ordering::SeqCst);
+            (count(&model.callers), count(&model.index))
+        };
+        let store = Arc::new(EmbedStore {
+            pending: vec!["a saved record"],
+            stored: Mutex::new(Vec::new()),
+            failed: Mutex::new(Vec::new()),
+        });
+        let facade = SearchFacade::new(store as Arc<dyn SearchBackend>, crate::testing::open());
+        facade.set_embedder(Some(Arc::clone(&model) as semantic::SharedEmbedder));
+        let target = Target::Documents(vec![telemetry::LOGS.to_string()]);
+        let by = |retrieval: fn(hybrid::HybridOptions) -> Retrieval| {
+            let mut request = SearchRequest::new(Query::MatchAll);
+            request.retrieval = retrieval(hybrid::HybridOptions {
+                text: "payroll".to_string(),
+                ..hybrid::HybridOptions::default()
+            });
+            facade.search(&target, &request)
+        };
+        assert!(by(Retrieval::Hybrid).is_ok(), "by words at least");
+        assert_eq!(asked(), (1, 0));
+        assert_eq!(by(Retrieval::Semantic).is_err(), held);
+        assert_eq!(asked(), (1, 0));
+        let ranked = facade.rank_texts("payroll", &["SECRET payroll row".to_string()], 5);
+        assert_eq!(ranked.is_err(), held);
+        assert_eq!(asked(), (if held { 1 } else { 2 }, 0));
+        assert_eq!(facade.embed_pending(&target, 10, 100).unwrap(), 1);
+        assert_eq!(asked(), (0, 1));
     }
 }

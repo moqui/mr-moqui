@@ -37,8 +37,13 @@ use moqui_lib::object::Value;
 use serde::Serialize;
 use serde_json::json;
 
-use moqui_git::ci::driver::docker::{ContainerInfo, DockerHost, Engine, Hardening, LocalRun};
+use moqui_git::ci::driver::docker::{ContainerInfo, DockerHost, Hardening, LocalMount, LocalRun};
+use moqui_lib::sync::lock;
 
+use crate::container_run::tree::TreeCopy;
+use crate::container_run::{
+    self, followed, set_phase, with_time_limit, Bounds, End, Followed, LocalEngine, Phase, LABEL_USER,
+};
 use crate::tier::Tier;
 use crate::vcs::git_root;
 use crate::workspace::{json_value, text, Context};
@@ -56,9 +61,8 @@ pub const IN_THE_IMAGE: &str = "In the job's image runs its steps in a container
     copy of the working tree that is deleted when the run ends (nothing comes back to the tree; the log is its output): \
     with none of the job's secrets, caches, services or artifacts.";
 
-/// The labels of a local run's container: whose it is (with the CI driver's server label, which says this server made
-/// it) and its working tree.
-pub const LABEL_USER: &str = "moqui.devaide.user";
+/// The label of a local run's container that names its working tree, beside those every run has
+/// ([`container_run::labels`]).
 pub const LABEL_ROOT: &str = "moqui.devaide.root";
 /// A local run's container name starts so, then this server's name part and a random tag.
 pub const NAME_PREFIX: &str = "moqui-devaide-";
@@ -291,7 +295,8 @@ fn get_local_jobs(
     let root = git_root(&context, parameters)?;
     let mut out = Parameters::new();
     out.insert("note".into(), Value::string(NOT_THE_IMAGE));
-    let engine = local_engine();
+    // the engine that a run is most likely on: one with the job's image comes first when it starts
+    let engine = container_run::engines(context.factory.runtime_dir()).into_iter().next();
     out.insert(
         "container".into(),
         json_value(&match &engine {
@@ -501,117 +506,6 @@ fn start_local_run(
 
 // ---- in the job's image ----
 
-/// A container engine on this machine, as Run locally reaches it.
-pub(crate) struct LocalEngine {
-    pub host: DockerHost,
-    pub socket: PathBuf,
-    pub engine: Engine,
-}
-
-impl LocalEngine {
-    fn name(&self) -> &'static str {
-        match self.engine {
-            Engine::Docker => "docker",
-            Engine::Podman => "podman",
-        }
-    }
-}
-
-/// The sockets of a container engine on this machine, in the order they are tried: `DOCKER_HOST` when it names a Unix
-/// socket, Docker's, then a rootless Podman's (in `XDG_RUNTIME_DIR`, else `/run/user/<uid>` of the tree's owner `uid`)
-/// and a rootful Podman's.
-#[must_use]
-pub fn engine_sockets(docker_host: Option<&str>, runtime_dir: Option<&str>, uid: Option<u32>) -> Vec<PathBuf> {
-    let mut sockets = Vec::new();
-    if let Some(socket) = docker_host.and_then(|host| host.trim().strip_prefix("unix://")) {
-        sockets.push(PathBuf::from(socket));
-    }
-    sockets.push(PathBuf::from("/var/run/docker.sock"));
-    if let Some(dir) = runtime_dir.map(str::trim).filter(|dir| dir.starts_with('/')) {
-        sockets.push(Path::new(dir).join("podman/podman.sock"));
-    }
-    if let Some(uid) = uid {
-        sockets.push(PathBuf::from(format!("/run/user/{uid}/podman/podman.sock")));
-    }
-    sockets.push(PathBuf::from("/run/podman/podman.sock"));
-    sockets.dedup();
-    sockets
-}
-
-/// The owner of a path, `uid:gid`, unless it is root: the user a run in the image writes the working tree as.
-fn owner_of(path: &Path) -> Option<(u32, u32)> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::metadata(path).ok()?;
-        (meta.uid() != 0).then(|| (meta.uid(), meta.gid()))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        None
-    }
-}
-
-/// The container engine that answers on this machine, if any: the first of [`engine_sockets`] that is there and
-/// answers its version.
-pub(crate) fn local_engine_for(tree: Option<&Path>) -> Option<LocalEngine> {
-    let docker_host = std::env::var("DOCKER_HOST").ok();
-    let runtime_dir = std::env::var("XDG_RUNTIME_DIR").ok();
-    let uid = tree.and_then(owner_of).map(|(uid, _)| uid);
-    for socket in engine_sockets(docker_host.as_deref(), runtime_dir.as_deref(), uid) {
-        if !socket.exists() {
-            continue;
-        }
-        let host = DockerHost::unix(&socket);
-        match host.engine() {
-            Ok(engine) => return Some(LocalEngine { host, socket, engine }),
-            Err(err) => tracing::debug!("Dev AIDE: no container engine at {}: {err}", socket.display()),
-        }
-    }
-    None
-}
-
-fn local_engine() -> Option<LocalEngine> {
-    local_engine_for(None)
-}
-
-/// What becomes of a run in the image, by its container's name, while this server follows it: being made (its image
-/// pulled), running, ended, or failed before it started, with whose it is and whether Remove asked for it to stop.
-/// Kept from `start#LocalRun` until `stop#LocalRun`; the engine says the rest.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Phase {
-    Starting,
-    Running,
-    Ended,
-    TimedOut,
-    Failed(String),
-}
-
-struct Start {
-    user: String,
-    phase: Phase,
-    cancelled: bool,
-}
-
-fn starts() -> &'static std::sync::Mutex<std::collections::BTreeMap<String, Start>> {
-    static STARTS: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeMap<String, Start>>> =
-        std::sync::OnceLock::new();
-    STARTS.get_or_init(Default::default)
-}
-
-/// Set the phase of run `name`, and answer whether Remove asked for it to stop.
-fn set_phase(name: &str, phase: Phase) -> bool {
-    let mut starts = moqui_lib::sync::lock(starts());
-    match starts.get_mut(name) {
-        Some(start) => {
-            start.phase = phase;
-            start.cancelled
-        }
-        None => true,
-    }
-}
-
 /// A local run's container name: [`NAME_PREFIX`], then letters, digits and `-` alone (what [`start_in_image`] makes).
 #[must_use]
 pub fn valid_run_name(name: &str) -> bool {
@@ -655,6 +549,7 @@ impl ImageLimits {
 pub fn image_run(
     job: &LocalJob,
     tree: &Path,
+    runtime: &Path,
     user: &str,
     root_id: &str,
     name: &str,
@@ -662,23 +557,24 @@ pub fn image_run(
     limits: &ImageLimits,
     shared: bool,
 ) -> LocalRun {
+    let mut labels = container_run::labels(runtime, name, user);
+    labels.push((LABEL_ROOT.to_string(), root_id.to_string()));
     LocalRun {
         name: name.to_string(),
         image: job.image.clone(),
+        pull: true,
         command: vec!["sh".into(), "-c".into(), script_in(job, workdir, Place::Image)],
-        labels: vec![
-            (
-                moqui_git::ci::driver::LABEL_SERVER.to_string(),
-                moqui_git::ci::driver::server_id(),
-            ),
-            (LABEL_USER.to_string(), user.to_string()),
-            (LABEL_ROOT.to_string(), root_id.to_string()),
-        ],
-        tree: tree.to_path_buf(),
-        user: owner_of(tree).map(|(uid, gid)| format!("{uid}:{gid}")),
+        labels,
+        mounts: vec![LocalMount {
+            source: tree.to_path_buf(),
+            target: workdir.display().to_string(),
+            read_only: false,
+        }],
+        user: container_run::owner_of(tree).map(|(uid, gid)| format!("{uid}:{gid}")),
         memory_mb: limits.memory_mb,
         pids_limit: limits.pids,
         network_mode: if shared { "none".into() } else { "bridge".into() },
+        ..LocalRun::default()
     }
 }
 
@@ -709,180 +605,34 @@ pub fn image_refusal(
     })
 }
 
-/// `script` with a time limit of its own: a watchdog that ends every process of the container's user after `secs`, so
-/// a run in the image stops by itself whatever becomes of the server that started it.
-#[must_use]
-pub fn with_time_limit(script: &str, secs: u64) -> String {
-    let (first, rest) = script.split_once('\n').unwrap_or((script, ""));
-    format!(
-        "{first}\n( sleep {secs}; printf '\\n%s\\n' '== Stopped: the run went past its time ({secs} seconds)'; \
-         kill -TERM -1 ) &\n{rest}"
-    )
-}
-
-/// Where the copies of working trees that runs in an image work on are: under the runtime's `tmp`, which no root
-/// reaches.
-fn copies_dir(runtime: &Path) -> PathBuf {
-    runtime.join("tmp").join("dev-aide-image")
-}
-
-/// A working tree's copy that is deleted when it is dropped: a run's, from its start to its end.
-pub struct TreeCopy(pub PathBuf);
-
-impl Drop for TreeCopy {
-    fn drop(&mut self) {
-        if let Err(err) = std::fs::remove_dir_all(&self.0) {
-            if err.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!("Dev AIDE: a run's copy {} was not deleted: {err}", self.0.display());
-            }
-        }
-    }
-}
-
-/// Make `parent` (relative) under `dest`, a directory at a time, never through a link: what the copy's files go in.
-fn make_dirs(dest: &Path, parent: &Path) -> Result<(), String> {
-    let mut at = dest.to_path_buf();
-    for part in parent.components() {
-        at.push(part);
-        match std::fs::symlink_metadata(&at) {
-            Ok(meta) if meta.is_dir() => {}
-            Ok(_) => return Err(format!("{} is not a directory in the copy", at.display())),
-            Err(_) => std::fs::create_dir(&at).map_err(|err| format!("{}: {err}", at.display()))?,
-        }
-    }
-    Ok(())
-}
-
-/// Copy the files of `tree` that `listed` names (what git sees: `git ls-files --cached --others --exclude-standard`) to
-/// `dest`, a new directory: never a path with a `.git` part, nor one whose directory leads out of the tree by a link;
-/// a link is copied as a link, never followed; a directory (a submodule) is left out. Refused when the files come to
-/// more than `max_bytes`. The bytes copied.
-///
-/// # Errors
-///
-/// The refusal, or a file that could not be copied.
-pub fn copy_tree(tree: &Path, listed: &[String], dest: &Path, max_bytes: u64) -> Result<u64, String> {
-    let tree = std::fs::canonicalize(tree).map_err(|err| format!("{}: {err}", tree.display()))?;
-    std::fs::create_dir(dest).map_err(|err| format!("{}: {err}", dest.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o700))
-            .map_err(|err| format!("{}: {err}", dest.display()))?;
-    }
-    let mut total = 0u64;
-    for relative in listed {
-        let path = Path::new(relative);
-        let plain = !relative.is_empty()
-            && path.components().all(|part| match part {
-                std::path::Component::Normal(name) => name != ".git",
-                _ => false,
-            });
-        if !plain {
-            continue;
-        }
-        let source = tree.join(path);
-        let Ok(meta) = std::fs::symlink_metadata(&source) else {
-            continue;
-        };
-        // the file's directory is the tree's own, not a link out of it
-        let inside = source
-            .parent()
-            .and_then(|parent| std::fs::canonicalize(parent).ok())
-            .is_some_and(|parent| parent.starts_with(&tree));
-        if !inside || meta.is_dir() {
-            continue;
-        }
-        if let Some(parent) = path.parent() {
-            make_dirs(dest, parent)?;
-        }
-        let target = dest.join(path);
-        if meta.file_type().is_symlink() {
-            #[cfg(unix)]
-            {
-                let link = std::fs::read_link(&source).map_err(|err| format!("{relative}: {err}"))?;
-                std::os::unix::fs::symlink(link, &target).map_err(|err| format!("{relative}: {err}"))?;
-            }
-        } else if meta.is_file() {
-            total = total.saturating_add(meta.len());
-            if total > max_bytes {
-                return Err(format!(
-                    "the working tree's files come to more than {} MB, the most a run in an image copies \
-                     (dev-aide local-run-copy-mb): run it in a terminal",
-                    max_bytes / (1024 * 1024)
-                ));
-            }
-            std::fs::copy(&source, &target).map_err(|err| format!("{relative}: {err}"))?;
-        }
-    }
-    Ok(total)
-}
-
-/// The copy of `root`'s working tree a run (`name`) works on, under the runtime's `tmp`: the files git sees
-/// ([`copy_tree`]), deleted when it is dropped.
+/// The copy of `root`'s working tree a run (`name`) works on, under the runtime's `tmp`: the files git sees, deleted when
+/// it is dropped; and a line for each file left out.
 fn make_copy(
     context: &Context,
     root: &crate::roots::Root,
     runtime: &Path,
     name: &str,
     max_bytes: u64,
-) -> Result<TreeCopy, LibError> {
-    let copies = copies_dir(runtime);
-    std::fs::create_dir_all(&copies).map_err(|err| LibError::new(format!("{}: {err}", copies.display())))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&copies, std::fs::Permissions::from_mode(0o700))
-            .map_err(|err| LibError::new(format!("{}: {err}", copies.display())))?;
-    }
-    let listed: Vec<String> = context
-        .git()
-        .read(
-            &root.path,
-            &["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        )?
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .map(str::to_string)
-        .collect();
-    let copy = TreeCopy(copies.join(name));
-    copy_tree(&root.path, &listed, &copy.0, max_bytes).map_err(LibError::new)?;
-    Ok(copy)
-}
-
-/// Delete the copies a server that stopped while it ran left: every copy no run of this server follows.
-fn sweep_copies(runtime: &Path) {
-    let dir = copies_dir(runtime);
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return;
-    };
-    let followed: Vec<String> = moqui_lib::sync::lock(starts()).keys().cloned().collect();
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !followed.contains(&name) {
-            drop(TreeCopy(entry.path()));
-        }
-    }
+) -> Result<(TreeCopy, Vec<String>), LibError> {
+    let copies = container_run::copies_dir(runtime);
+    container_run::private_dir(&copies).map_err(LibError::new)?;
+    let listed = container_run::tree::listed(&context.git(), &root.path).map_err(LibError::new)?;
+    let mut copy = TreeCopy::new(copies.join(name), max_bytes, "local-run-copy-mb").map_err(LibError::new)?;
+    copy.add(&root.path, listed.files.iter().map(String::as_str), "")
+        .map_err(LibError::new)?;
+    Ok((copy, listed.notes("")))
 }
 
 /// The permission a program on this machine needs, a run in the image as the Terminal's host session.
 pub const HOST_PERMISSION: &str = "TERMINAL_HOST";
 
-/// How many runs in the image `user` has running on the engine.
-fn running_runs(host: &DockerHost, user: &str) -> usize {
-    let labels = [
-        format!(
-            "{}={}",
-            moqui_git::ci::driver::LABEL_SERVER,
-            moqui_git::ci::driver::server_id()
-        ),
-        format!("{LABEL_USER}={user}"),
-    ];
-    let running = host
-        .list(&labels)
+/// How many runs in the image `user` has running on the engine: an agent's runs of theirs are not among them.
+fn running_runs(host: &DockerHost, runtime: &Path, user: &str) -> usize {
+    host.list(&container_run::own_filters(runtime, Some(user)))
         .map(|listed| {
             listed
                 .iter()
+                .filter(|container| container.labels.contains_key(LABEL_ROOT))
                 .filter(|container| {
                     host.inspect(&container.id)
                         .ok()
@@ -891,8 +641,7 @@ fn running_runs(host: &DockerHost, user: &str) -> usize {
                 })
                 .count()
         })
-        .unwrap_or(0);
-    running
+        .unwrap_or(0)
 }
 
 /// Start `job` in its image: refused unless the script is the one the page showed, the user may run a program here,
@@ -926,22 +675,32 @@ fn start_in_image(
     ) {
         return Err(LibError::new(why));
     }
+    if let Some(why) = container_run::root_refusal() {
+        return Err(LibError::new(why));
+    }
     if job.image.trim().is_empty() {
         return Err(LibError::new(format!("{}/{} names no image", job.pipeline, job.job)));
     }
-    let engine = local_engine_for(Some(&root.path))
-        .ok_or_else(|| LibError::new("Neither Docker nor Podman answers on this machine: run it in a terminal"))?;
+    let runtime = context.factory.runtime_dir();
     let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
-    clear_ended(&engine.host, &user);
-    let running = running_runs(&engine.host, &user);
-    let tag = moqui_core::user::random_string(12)?.to_ascii_lowercase();
-    let name = format!("{NAME_PREFIX}{}-{tag}", moqui_git::ci::driver::server_name_part());
+    let engines = container_run::engines(runtime);
+    let running: usize = engines
+        .iter()
+        .map(|engine| {
+            clear_ended(&engine.host, runtime, &user);
+            running_runs(&engine.host, runtime, &user)
+        })
+        .sum();
+    container_run::sweep_folders(&container_run::copies_dir(runtime), &engines);
+    let engine = container_run::engine_for(engines, &job.image)
+        .ok_or_else(|| LibError::new("Neither Docker nor Podman answers on this machine: run it in a terminal"))?;
+    let name = container_run::run_name(NAME_PREFIX)?;
     {
         // counted and kept under one lock: two starts at once do not both pass the limit
-        let mut starts = moqui_lib::sync::lock(starts());
-        let starting = starts
+        let mut runs = lock(followed());
+        let starting = runs
             .values()
-            .filter(|start| start.user == user && start.phase == Phase::Starting)
+            .filter(|run| run.user == user && run.conversation.is_none() && run.phase == Phase::Starting)
             .count();
         if starting + running >= limits.per_user {
             return Err(LibError::new(format!(
@@ -949,10 +708,11 @@ fn start_in_image(
                 limits.per_user
             )));
         }
-        starts.insert(
+        runs.insert(
             name.clone(),
-            Start {
+            Followed {
                 user: user.clone(),
+                conversation: None,
                 phase: Phase::Starting,
                 cancelled: false,
             },
@@ -960,12 +720,10 @@ fn start_in_image(
     }
     // the run works on a copy of the files git sees, never the working tree: nothing of it comes back, and git never
     // runs in it. Made once the run is kept, so another start's sweep leaves it; one not made ends the run
-    let runtime = context.factory.runtime_dir();
-    sweep_copies(runtime);
     let unkept = || {
-        moqui_lib::sync::lock(starts()).remove(&name);
+        lock(followed()).remove(&name);
     };
-    let copy = match make_copy(context, root, runtime, &name, limits.copy_bytes) {
+    let (copy, left_out) = match make_copy(context, root, runtime, &name, limits.copy_bytes) {
         Ok(copy) => copy,
         Err(err) => {
             unkept();
@@ -974,7 +732,8 @@ fn start_in_image(
     };
     let mut run = image_run(
         job,
-        &copy.0,
+        &copy.dir,
+        runtime,
         &user,
         &root.id,
         &name,
@@ -983,11 +742,16 @@ fn start_in_image(
         context.settings.shared,
     );
     run.command[2] = body;
-    let socket = engine.socket.clone();
+    // it may be written from now on, until its container is seen to end
+    if let Err(err) = container_run::mark(&copy.dir, &engine.socket, &name) {
+        unkept();
+        return Err(LibError::new(err));
+    }
+    let host = std::sync::Arc::clone(&engine.host);
     let thread_name = name.clone();
     if let Err(err) = std::thread::Builder::new()
         .name("dev-aide-local-run".into())
-        .spawn(move || follow(&socket, &thread_name, &run, &hardening, limits.timeout, copy))
+        .spawn(move || follow(&host, &thread_name, &run, &hardening, limits.timeout, copy))
     {
         unkept();
         return Err(LibError::new(format!("the local run could not start: {err}")));
@@ -1002,7 +766,8 @@ fn start_in_image(
     let mut out = Parameters::new();
     out.insert("runId".into(), Value::string(&name));
     out.insert("engine".into(), Value::string(engine.name()));
-    out.insert("note".into(), Value::string(IN_THE_IMAGE));
+    let note = std::iter::once(IN_THE_IMAGE.to_string()).chain(left_out);
+    out.insert("note".into(), Value::string(note.collect::<Vec<_>>().join("\n")));
     Ok(out)
 }
 
@@ -1011,7 +776,7 @@ fn start_in_image(
 /// ran on is deleted. The container's own watchdog ([`with_time_limit`]) stops it at the same time if this server is
 /// gone, and a later start deletes the copy then.
 fn follow(
-    socket: &Path,
+    host: &std::sync::Arc<DockerHost>,
     name: &str,
     run: &LocalRun,
     hardening: &Hardening,
@@ -1019,72 +784,61 @@ fn follow(
     copy: TreeCopy,
 ) {
     // the copy goes however the run ends: its log is its output
-    let _copy = copy;
-    let host = DockerHost::unix(socket);
-    let id = match moqui_git::ci::driver::docker::start_local(&host, run, hardening) {
+    copy.hold(true);
+    let stopped = || container_run::cancelled(name);
+    let end = || copy.hold(!container_run::seen_to_end(host, name));
+    let id = match moqui_git::ci::driver::docker::start_local(host, run, hardening, &stopped) {
         Ok(id) => id,
+        Err(_) if stopped() => {
+            end();
+            lock(followed()).remove(name);
+            return;
+        }
         Err(err) => {
+            end();
             tracing::warn!("Dev AIDE: the local run {name} did not start: {err}");
             set_phase(name, Phase::Failed(err.message().to_string()));
             return;
         }
     };
-    let started = std::time::Instant::now();
-    let mut cancelled = set_phase(name, Phase::Running);
-    loop {
-        if cancelled {
+    set_phase(name, Phase::Running);
+    let bounds = Bounds { timeout, writes: None };
+    match container_run::follow(host, &id, name, &bounds, &stopped) {
+        End::Cancelled => {
             // Remove may have taken it already: only one still there is worth a word
             if let Err(err) = host.remove(&id) {
                 if host.inspect(&id).ok().flatten().is_some() {
                     tracing::warn!("Dev AIDE: the local run {name}, removed while it started, was not removed: {err}");
                 }
             }
-            moqui_lib::sync::lock(starts()).remove(name);
-            return;
+            lock(followed()).remove(name);
         }
-        match host.inspect(&id) {
-            Ok(Some(info)) if info.running || info.status == "created" => {}
-            Ok(_) => {
-                set_phase(name, Phase::Ended);
-                return;
-            }
-            Err(err) => tracing::debug!("Dev AIDE: the local run {name} was not inspected: {err}"),
-        }
-        if started.elapsed() > timeout {
-            if let Err(err) = host.stop(&id, std::time::Duration::from_secs(10)) {
-                tracing::warn!("Dev AIDE: the local run {name} past its time was not stopped: {err}");
-            }
+        End::TimedOut => {
             set_phase(name, Phase::TimedOut);
-            return;
         }
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        cancelled = moqui_lib::sync::lock(starts())
-            .get(name)
-            .is_none_or(|start| start.cancelled);
+        End::Exited(_) | End::OutOfMemory(_) | End::NoRoom(_) => {
+            set_phase(name, Phase::Ended);
+        }
     }
+    end();
 }
 
 /// Remove `user`'s local runs that have ended (this server's, by its label): what Remove did not take. One that does
 /// not go is logged.
-fn clear_ended(host: &DockerHost, user: &str) {
-    let labels = [
-        format!(
-            "{}={}",
-            moqui_git::ci::driver::LABEL_SERVER,
-            moqui_git::ci::driver::server_id()
-        ),
-        format!("{LABEL_USER}={user}"),
-    ];
-    let Ok(listed) = host.list(&labels) else {
+fn clear_ended(host: &DockerHost, runtime: &Path, user: &str) {
+    let Ok(listed) = host.list(&container_run::own_filters(runtime, Some(user))) else {
         return;
     };
-    for container in listed {
+    for container in listed
+        .into_iter()
+        .filter(|container| container.labels.contains_key(LABEL_ROOT))
+    {
         match host.inspect(&container.id) {
             Ok(Some(info)) if !info.running && info.status != "created" => {
                 if let Err(err) = host.remove(&container.id) {
                     tracing::warn!("Dev AIDE: an ended local run was not removed: {err}");
                 } else {
-                    moqui_lib::sync::lock(starts()).remove(&info.name);
+                    lock(followed()).remove(&info.name);
                 }
             }
             Ok(_) => {}
@@ -1093,12 +847,12 @@ fn clear_ended(host: &DockerHost, user: &str) {
     }
 }
 
-/// The current user's run `runId`: its name, its entry here (taken off when `take`), the engine and the container as
-/// the engine has it. Refused when it is not a local run's name, or the run (its entry, or its container's labels) is
+/// The current user's run `runId`: its name, its phase here (asked to stop when `take`), and its container as the engine
+/// that has it says. Refused when it is not a local run's name, or the run (its entry, or its container's labels) is
 /// another user's or another server's.
-type OwnRun = (String, Option<Phase>, Option<LocalEngine>, Option<ContainerInfo>);
+type OwnRun = (String, Option<Phase>, Option<(LocalEngine, ContainerInfo)>);
 
-fn own_run(parameters: &Parameters, take: bool) -> Result<OwnRun, LibError> {
+fn own_run(runtime: &Path, parameters: &Parameters, take: bool) -> Result<OwnRun, LibError> {
     let name = text(parameters, "runId");
     if !valid_run_name(&name) {
         return Err(LibError::new(format!("{name} is not a local run")));
@@ -1109,8 +863,8 @@ fn own_run(parameters: &Parameters, take: bool) -> Result<OwnRun, LibError> {
         return Err(not_yours());
     }
     let phase = {
-        let mut starts = moqui_lib::sync::lock(starts());
-        match starts.get_mut(&name) {
+        let mut runs = lock(followed());
+        match runs.get_mut(&name) {
             Some(start) if start.user != user => return Err(not_yours()),
             Some(start) => {
                 if take {
@@ -1121,21 +875,24 @@ fn own_run(parameters: &Parameters, take: bool) -> Result<OwnRun, LibError> {
             None => None,
         }
     };
-    let engine = local_engine();
-    let info = match &engine {
-        Some(engine) if phase.as_ref() != Some(&Phase::Starting) => engine.host.inspect(&name)?,
-        _ => None,
+    // one being made has no container yet, or one that is not started
+    let found = if phase.as_ref() == Some(&Phase::Starting) {
+        None
+    } else {
+        let engines = container_run::engines(runtime);
+        if phase.is_none() && engines.is_empty() {
+            return Err(LibError::new("Neither Docker nor Podman answers on this machine"));
+        }
+        container_run::find_container(engines, &name)?
     };
-    if let Some(info) = &info {
+    if let Some((_, info)) = &found {
         let ours = info.labels.get(moqui_git::ci::driver::LABEL_SERVER) == Some(&moqui_git::ci::driver::server_id())
             && info.labels.get(LABEL_USER) == Some(&user);
         if !ours {
             return Err(not_yours());
         }
-    } else if phase.is_none() && engine.is_none() {
-        return Err(LibError::new("Neither Docker nor Podman answers on this machine"));
     }
-    Ok((name, phase, engine, info))
+    Ok((name, phase, found))
 }
 
 /// `get#LocalRun`: a run in the image of the current user's as it stands: `state` (starting, running, exited, failed
@@ -1145,10 +902,10 @@ fn get_local_run(
     _service: &ServiceInfo<'_>,
     parameters: &Parameters,
 ) -> Result<Parameters, LibError> {
-    let _context = Context::of(ec, Tier::Extend)?;
-    let (name, phase, engine, info) = own_run(parameters, false)?;
+    let context = Context::of(ec, Tier::Extend)?;
+    let (name, phase, found) = own_run(context.factory.runtime_dir(), parameters, false)?;
     let mut out = Parameters::new();
-    match (&phase, &info) {
+    let (engine, info) = match (&phase, found) {
         (Some(Phase::Starting), _) => {
             out.insert("state".into(), Value::string("starting"));
             return Ok(out);
@@ -1162,11 +919,7 @@ fn get_local_run(
             out.insert("state".into(), Value::string("missing"));
             return Ok(out);
         }
-        _ => {}
-    }
-    let (Some(info), Some(engine)) = (info, engine) else {
-        out.insert("state".into(), Value::string("missing"));
-        return Ok(out);
+        (_, Some(found)) => found,
     };
     out.insert(
         "state".into(),
@@ -1191,20 +944,25 @@ fn stop_local_run(
     _service: &ServiceInfo<'_>,
     parameters: &Parameters,
 ) -> Result<Parameters, LibError> {
-    let _context = Context::of(ec, Tier::Extend)?;
+    let context = Context::of(ec, Tier::Extend)?;
     crate::workspace::unfenced(moqui_core::entity::fence::Effect::Process, "stop#LocalRun")?;
-    let (name, phase, engine, info) = own_run(parameters, true)?;
+    let (name, phase, found) = own_run(context.factory.runtime_dir(), parameters, true)?;
     // one being made is the following thread's to remove once it is: it reads the cancel
     if phase != Some(Phase::Starting) {
-        moqui_lib::sync::lock(starts()).remove(&name);
-        if let (Some(engine), Some(_)) = (&engine, &info) {
-            engine.host.remove(&name)?;
+        lock(followed()).remove(&name);
+        if let Some((engine, _)) = &found {
+            match engine.host.remove(&name) {
+                // the thread that follows it removes it too, and an engine refuses the second at once
+                Err(err) if phase == Some(Phase::Running) => tracing::debug!("Dev AIDE: {name}: {err}"),
+                removed => removed?,
+            }
         }
     }
     let mut out = Parameters::new();
     out.insert(
         "removed".into(),
-        Value::Bool(info.is_some() || phase == Some(Phase::Starting)),
+        // its thread may have removed the container first
+        Value::Bool(found.is_some() || phase.is_some_and(|phase| !matches!(phase, Phase::Failed(_)))),
     );
     Ok(out)
 }

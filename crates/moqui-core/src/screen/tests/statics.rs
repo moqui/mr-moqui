@@ -735,6 +735,10 @@ fn the_screen_context_is_bound_over_the_scope_in_a_static_template() {
         html.contains(r#"<m-screen-context record-entity="moqui.test.Order" :record-id="ec.resource.expandNoL10n('${orderId}',{'orderId':()=&gt;(orderId)})" :title="ec.resource.expand('${orderName}',{'orderName':()=&gt;(orderName)})" selection-form="ItemList"></m-screen-context>"#),
         "{html}"
     );
+    assert!(
+        html.contains(r#"<m-screen-context :state="({unsaved: 2, order: orderId, none: null})"></m-screen-context>"#),
+        "{html}"
+    );
     assert!(!html.contains("SO10023") && !html.contains("quick-create"), "{html}");
 }
 
@@ -1435,12 +1439,18 @@ fn the_report_names_what_a_browser_cannot_do_and_what_the_form_request_repeats()
     // always-actions and pre-actions with side effects, which the form request repeats
     assert!(has("side-effect", "always-actions/message"), "{text}");
     assert!(has("side-effect", "pre-actions/entity-make-value"), "{text}");
-    // a service call that writes is one; a get, find or setup service (or one declared read-only) only reads
+    // a service call that writes is one, and a setup service may write (Big-Reviews1 B1-8); a get, find or search
+    // service (or one declared read-only) only reads, as Assist's reads take it (`service::define::reads_only`)
     assert!(
         has("side-effect", "service-call moqui.test.WriteServices.update#Counts"),
         "{text}"
     );
+    assert!(
+        has("side-effect", "service-call moqui.test.WriteServices.setup#Counts"),
+        "{text}"
+    );
     assert!(!has("side-effect", "get#Counts"), "{text}");
+    assert!(!has("side-effect", "search#Counts"), "{text}");
     // the list of a form-list in a section-iterate and a label that reads its page keys
     assert!(has("form-list-key", "iterates enumList"), "{text}");
     assert!(has("form-list-key", "enumListCount"), "{text}");

@@ -36,25 +36,67 @@ pub fn public_addresses(
     Ok(addresses)
 }
 
-/// The addresses of `host`, or an error when any is link-local or a cloud metadata address
-/// ([`link_local_address`]): the guard of a request that may go to the private network but never to the metadata
-/// service. A caller connects to an address this returned, as with [`public_addresses`].
+/// The addresses of `host` that are not link-local or a cloud metadata address ([`link_local_address`]), or an error
+/// when none is left: the guard of a request that may go to the private network but never to the metadata service. A
+/// caller connects only to an address this returned, as with [`public_addresses`], so the link-local ones are left out
+/// rather than refusing the name: a `.local` name on macOS has `fe80::` addresses beside its IPv4 and ULA ones.
 ///
 /// # Errors
 ///
-/// Returns an error when the name does not resolve or any of its addresses is link-local.
+/// Returns an error when the name does not resolve or all of its addresses are link-local.
 pub fn non_link_local_addresses(
     host: &str,
     port: u16,
 ) -> Result<Vec<std::net::SocketAddr>, Box<dyn std::error::Error + Send + Sync>> {
+    kept_addresses(
+        host,
+        resolve(host, port)?,
+        link_local_address,
+        "a link-local address and is never allowed",
+    )
+}
+
+/// The addresses of `host` that are not a cloud metadata address ([`metadata_address`]), or an error when none is
+/// left: the guard of a device on the LAN (a printer), which may have a self-assigned link-local address. A caller
+/// connects only to an address this returned.
+///
+/// # Errors
+///
+/// Returns an error when the name does not resolve or all of its addresses are metadata addresses.
+pub fn non_metadata_addresses(
+    host: &str,
+    port: u16,
+) -> Result<Vec<std::net::SocketAddr>, Box<dyn std::error::Error + Send + Sync>> {
+    kept_addresses(
+        host,
+        resolve(host, port)?,
+        metadata_address,
+        "a cloud metadata address and is never allowed",
+    )
+}
+
+fn resolve(host: &str, port: u16) -> std::io::Result<Vec<std::net::SocketAddr>> {
     use std::net::ToSocketAddrs;
 
     let name = host.trim_start_matches('[').trim_end_matches(']');
-    let addresses: Vec<std::net::SocketAddr> = (name, port).to_socket_addrs()?.collect();
-    if addresses.iter().any(|address| link_local_address(address.ip())) {
-        return Err(format!("{host} is a link-local address and is never allowed").into());
+    Ok((name, port).to_socket_addrs()?.collect())
+}
+
+/// `found` without the addresses `refused` takes; an error naming `host` as `what` when none is left.
+fn kept_addresses(
+    host: &str,
+    found: Vec<std::net::SocketAddr>,
+    refused: fn(std::net::IpAddr) -> bool,
+    what: &str,
+) -> Result<Vec<std::net::SocketAddr>, Box<dyn std::error::Error + Send + Sync>> {
+    if found.is_empty() {
+        return Err(format!("{host} has no address").into());
     }
-    Ok(addresses)
+    let kept: Vec<std::net::SocketAddr> = found.into_iter().filter(|address| !refused(address.ip())).collect();
+    if kept.is_empty() {
+        return Err(format!("{host} is {what}").into());
+    }
+    Ok(kept)
 }
 
 /// Whether `address` is not a public unicast address: what `RestClient::deny_internal_addresses` and
@@ -100,15 +142,27 @@ pub fn internal_address(address: std::net::IpAddr) -> bool {
     }
 }
 
-/// The cloud metadata addresses outside `169.254.0.0/16`: Alibaba's `100.100.100.200`, Azure's WireServer
-/// `168.63.129.16` (a public-range address answered only inside the virtual machine) and Oracle Cloud's `192.0.0.192`.
-const METADATA_V4: [[u8; 4]; 3] = [[100, 100, 100, 200], [168, 63, 129, 16], [192, 0, 0, 192]];
+/// The cloud metadata and credential addresses besides `169.254.169.254`: Alibaba's `100.100.100.200`, Azure's
+/// WireServer `168.63.129.16` (a public-range address answered only inside the virtual machine), Oracle Cloud's
+/// `192.0.0.192`, AWS ECS's task credentials `169.254.170.2`, EKS Pod Identity's `169.254.170.23` and Tencent Cloud's
+/// `169.254.0.23`. Those in `169.254.0.0/16` are listed for [`metadata_address`], which allows the rest of it.
+const METADATA_V4: [[u8; 4]; 6] = [
+    [100, 100, 100, 200],
+    [168, 63, 129, 16],
+    [192, 0, 0, 192],
+    [169, 254, 170, 2],
+    [169, 254, 170, 23],
+    [169, 254, 0, 23],
+];
 
-/// The cloud metadata addresses in IPv6 outside `fe80::/10`: AWS's `fd00:ec2::254` and Google Compute Engine's
-/// `fd20:ce::254` (its IPv6-only instances' metadata server).
-const METADATA_V6: [[u16; 8]; 2] = [
+/// The cloud metadata and credential addresses in IPv6 outside `fe80::/10`: AWS's `fd00:ec2::254`, EKS Pod Identity's
+/// `fd00:ec2::23`, Google Compute Engine's `fd20:ce::254` (its IPv6-only instances' metadata server) and Oracle Cloud's
+/// `fd00:c1::a9fe:a9fe` (on IPv6-only VNICs, Oracle's "Getting Instance Metadata").
+const METADATA_V6: [[u16; 8]; 4] = [
     [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254],
+    [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0023],
     [0xfd20, 0x00ce, 0, 0, 0, 0, 0, 0x0254],
+    [0xfd00, 0x00c1, 0, 0, 0, 0, 0xa9fe, 0xa9fe],
 ];
 
 /// Whether `address` is link-local or a cloud metadata address: `169.254.0.0/16` (`169.254.169.254` among it),
@@ -122,6 +176,21 @@ pub fn link_local_address(address: std::net::IpAddr) -> bool {
                 return link_local_address(std::net::IpAddr::V4(v4));
             }
             (v6.segments()[0] & 0xffc0) == 0xfe80 || METADATA_V6.contains(&v6.segments())
+        }
+    }
+}
+
+/// Whether `address` is a cloud metadata address: `169.254.169.254`, the [`METADATA_V4`] and [`METADATA_V6`] addresses,
+/// and those inside IPv6 as in [`internal_address`]. A subset of [`link_local_address`]: what even a device on the LAN
+/// with a self-assigned address (a printer) never is.
+pub fn metadata_address(address: std::net::IpAddr) -> bool {
+    match address {
+        std::net::IpAddr::V4(v4) => v4.octets() == [169, 254, 169, 254] || METADATA_V4.contains(&v4.octets()),
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = embedded_ipv4(v6) {
+                return metadata_address(std::net::IpAddr::V4(v4));
+            }
+            METADATA_V6.contains(&v6.segments())
         }
     }
 }
@@ -280,5 +349,52 @@ mod tests {
         // Azure's WireServer is in a public range, and the full guard refuses it too
         assert!(internal_address("168.63.129.16".parse().unwrap()));
         assert!(!internal_address("168.63.129.17".parse().unwrap()));
+    }
+
+    /// A name's link-local addresses are left out and the rest connected to (a `.local` name on macOS has `fe80::` ones
+    /// beside its IPv4 and ULA addresses); a name with only link-local or metadata addresses is refused.
+    #[test]
+    fn link_local_addresses_are_left_out_of_a_name_and_the_rest_kept() {
+        let addresses = |list: &[&str]| -> Vec<std::net::SocketAddr> {
+            list.iter()
+                .map(|ip| std::net::SocketAddr::new(ip.parse().unwrap(), 631))
+                .collect()
+        };
+        let what = "a link-local address and is never allowed";
+        let mixed = addresses(&["fe80::1", "10.0.0.5", "fe80::4c0:b2d0:7b7e:c1d4", "fd20:7246:a231::1"]);
+        assert_eq!(
+            kept_addresses("cups.local", mixed, link_local_address, what).unwrap(),
+            addresses(&["10.0.0.5", "fd20:7246:a231::1"])
+        );
+        let only = addresses(&["fe80::1", "169.254.169.254"]);
+        let refused = kept_addresses("cups.local", only, link_local_address, what).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "cups.local is a link-local address and is never allowed"
+        );
+        // a printer's self-assigned address is kept; a metadata address is not
+        let lan = addresses(&["169.254.10.5", "fe80::1", "169.254.169.254", "fd00:ec2::254"]);
+        assert_eq!(
+            kept_addresses("printer.local", lan, metadata_address, "metadata").unwrap(),
+            addresses(&["169.254.10.5", "fe80::1"])
+        );
+        assert!(non_link_local_addresses("169.254.169.254", 80).is_err());
+        assert!(non_metadata_addresses("169.254.10.5", 80).is_ok());
+        assert!(non_metadata_addresses("[::ffff:169.254.169.254]", 80).is_err());
+        assert!(!metadata_address("169.254.10.5".parse().unwrap()));
+        // the metadata and credential addresses of ECS, EKS Pod Identity, Tencent and Oracle's IPv6-only VNICs
+        for ip in [
+            "169.254.170.2",
+            "169.254.170.23",
+            "fd00:ec2::23",
+            "169.254.0.23",
+            "fd00:c1::a9fe:a9fe",
+        ] {
+            let ip: std::net::IpAddr = ip.parse().unwrap();
+            assert!(
+                metadata_address(ip) && link_local_address(ip) && internal_address(ip),
+                "{ip}"
+            );
+        }
     }
 }

@@ -226,7 +226,12 @@ fn check_clock_readiness(parameters: &BTreeMap<String, Value>, facade: &EntityFa
         )));
     }
     if !permitted("ChatBridgeAdmin") && !permitted("ADMIN_CONNECTION_VIEW") {
-        return Err(LibError::new("PERMISSION_DENIED: ADMIN_CONNECTION_VIEW is required"));
+        // a refusal of the caller (403), not a fault; Readiness.js reads its reason code
+        return Err(crate::context::Error::of_kind(
+            crate::context::ErrorKind::Unauthorized,
+            "PERMISSION_DENIED: ADMIN_CONNECTION_VIEW is required",
+        )
+        .into());
     }
     let state = state_now();
     let radios = live_radios(facade)?;

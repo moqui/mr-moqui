@@ -562,6 +562,9 @@ fn settle_claim(facade: &EntityFacade, token: &str, run_id: Option<&str>) -> Res
     })
 }
 
+/// The causes the runtime gives, which the text of a run names.
+const CAUSES: [&str; 4] = ["schedule", "batch", "change", "manual"];
+
 /// The run's message: the trigger's instructions, then the records that changed, each as untrusted text.
 fn message_of(trigger: &Trigger, events: &[Json], cause: &str) -> String {
     let mut text = if trigger.instructions.trim().is_empty() {
@@ -679,6 +682,8 @@ pub fn fire(factory: &Arc<ExecutionContextFactory>, trigger_id: &str, cause: &st
                 text: message_of(&trigger, &events, cause),
                 client_request_id: Some(format!("trigger:{}:{token}", trigger.trigger_id)),
                 extra_caps,
+                // its records and instructions are the site's; a cause of a caller's own words is not
+                answers_all: CAUSES.contains(&cause),
                 defer_submit: true,
                 ..run::StartRequest::default()
             };

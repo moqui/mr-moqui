@@ -34,7 +34,7 @@ function visit(n, user, agent, address, daysAgo = 0) {
     })
 }
 // the history row a sign-in leaves, as the server writes it (create#UserLoginHistory, which the notice's EECA follows)
-function signIn(n, user, successful = "Y", secondsAgo = 0) {
+function signIn(n, user, successful = "Y", secondsAgo = 0, madeForEnumId = null) {
     ec.service
         .sync()
         .name("create#" + HISTORY)
@@ -42,7 +42,8 @@ function signIn(n, user, successful = "Y", secondsAgo = 0) {
             userId: user,
             fromDate: new Date(now() - secondsAgo * 1000),
             visitId: visitId(n),
-            successfulLogin: successful
+            successfulLogin: successful,
+            madeForEnumId
         })
         .call()
     const error = ec.message.hasError() ? ec.message.getErrorsString() : ""
@@ -120,6 +121,14 @@ feature("a sign-in from a new client sends one notice to the account, and one fr
         // the same browser from another network is another client
         visit(5, userId, chromeWindows, "192.0.2.9")
         out.other = notify(userId, 5)
+        // a sign-in the server made for itself is no known client: the owner's first from that network is told
+        visit(9, userId, firefoxMac, "192.0.3.9")
+        out.errors.push(signIn(9, userId, "Y", 30, "LmfScreenshot"))
+        visit(10, userId, firefoxMac, "192.0.3.10")
+        out.afterMade = notify(userId, 10)
+        // nor is it an account's first sign-in
+        visit(11, freshId, firefoxMac, "192.0.3.9")
+        out.errors.push(signIn(11, freshId, "Y", 30, "LmfScreenshot"))
         // an account's first sign-in is its owner setting it up
         visit(6, freshId, chromeWindows, "198.51.100.7")
         out.errors.push(signIn(6, freshId))
@@ -162,6 +171,7 @@ feature("a sign-in from a new client sends one notice to the account, and one fr
         out.afterRepeat == 1
         out.other.notified == true
         out.other.network == "192.0.2.x"
+        out.afterMade.notified == true
         out.fresh.reasonCode == "FIRST_SIGN_IN"
         out.freshNotices == 0
         out.outside.notified == true

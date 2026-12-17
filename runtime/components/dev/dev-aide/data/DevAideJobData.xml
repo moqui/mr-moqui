@@ -13,9 +13,13 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- The Dev AIDE's jobs (plans/archive/design-dev-aide.md 21.8): every five minutes, the worktrees of sessions whose conversation
-    ended while a run of it was still at work, or while the server was down, are ended (WorktreeServices). -->
+    ended while a run of it was still at work, or while the server was down, are ended (WorktreeServices), and the
+    containers and folders that container runs left behind are removed (LocalRunServices). -->
 <entity-facade-xml type="seed-initial">
     <moqui.service.job.ServiceJob jobName="sweep_DevAideWorktrees_frequent" description="End the worktrees of ended Assist sessions"
             serviceName="org.moqui.devaide.WorktreeServices.sweep#ConversationWorktrees" cronExpression="0 0/5 * * * ?"
+            paused="N" errorHistoryOnly="Y"/>
+    <moqui.service.job.ServiceJob jobName="sweep_DevAideContainerRuns_frequent" description="Remove what container runs left behind"
+            serviceName="org.moqui.devaide.LocalRunServices.sweep#ContainerRuns" cronExpression="30 0/5 * * * ?"
             paused="N" errorHistoryOnly="Y"/>
 </entity-facade-xml>

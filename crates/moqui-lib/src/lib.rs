@@ -46,6 +46,7 @@ pub mod http;
 pub mod json;
 #[cfg(feature = "pin")]
 pub mod lan;
+pub mod mail_auth;
 pub mod markdown;
 pub mod net;
 pub mod node;

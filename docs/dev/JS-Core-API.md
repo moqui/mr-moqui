@@ -72,6 +72,7 @@ The top-level members.
 | `factory` | [`ec.factory`](#ecfactory) |
 | `llm` | [`ec.llm`](#ecllm); only in a build with the `llm` feature |
 | `vault` | [`ec.vault`](#ecvault): a value from the vault lease the code runs under |
+| `mail` | [`ec.mail`](#ecmail): the verdict of a message's `Authentication-Results` on its From |
 | `getTool(name, ...parameters)` | The object of a component's Rust tool factory; the same as `ec.factory.getTool` ([tools](#tools)) |
 | `makeNotificationMessage()` | A notification builder ([below](#ecmakenotificationmessage)) |
 | `getNotificationMessages(topic)` | The signed-in user's notification messages, of one topic or of all, as plain objects; empty with nobody signed in |
@@ -151,6 +152,7 @@ the user services call.
 | `context` | A map for the user of this execution context, read by the entity filters. `get`, `put`, `putAll`, `remove`, `containsKey`, and names as properties. A list read from it is a copy |
 | `hasPermission(permissionId)` | Whether the user has the permission |
 | `isInGroup(userGroupId)` | Whether the user is in the group |
+| `isPermissionWithheld(userPermissionId)` | Whether the session's user turned the permission off for agents in Assist settings and this session is narrowed so (an agent's run): `hasPermission` is false for it then, and a screen can say why it hides an action the user holds. False outside a narrowing and for a permission that restricts (never withheld) |
 | `heldBeyond(userId)` | Why the user may not act as or on that account (bounded delegation: the account is in a privileged group the user is not in, or holds through a current group a sealed permission the user lacks), or null when they may |
 | `getUserGroupIdSet(userId)` | The group ids of the current user, or of the user given, as a list (so it works as the value of an `in` condition) |
 | `visitId`, `visit` | The `moqui.server.Visit` of the session, its id and the record as a map; null outside one |
@@ -386,7 +388,7 @@ timestamp. Omitting it retains the use indefinitely. Retention on reads and rele
 | `barcodeSvg(symbology, text, options)` | The barcode of a named symbology; text it cannot hold is an error ([Barcodes](../data/Barcodes.md)) |
 | `parseGs1(text)` | The application identifiers of a GS1 barcode's text |
 | `isValidGs1CheckDigit(text)` | Whether the last digit is the GS1 check digit of the rest |
-| `xslFoTransform(document, xslt, out, contentType)` | The PDF bytes of an `html-print` document (old name `xsl-fo`), a `Uint8Array`. `xslt` must be null and `out` is ignored. Throws when this server has no PDF engine |
+| `xslFoTransform(document, xslt, out, contentType)` | The PDF bytes of an `html-print` document (old name `xsl-fo`), a `Uint8Array`. `xslt` must be null and `out` is ignored. Throws when this server has no PDF engine, but not in a service that a data file of type `demo` calls: there an error is logged and a page that says it was not printed comes back |
 | `markdownHtml(text, base)` | CommonMark as HTML, not sanitized; relative link and image destinations resolved against `base` when given. A markdown `javascript:`, `vbscript:` or link `data:` destination is written as `#` |
 | `makeThumbnail(source, target, maxSize)` | Writes a PNG thumbnail of an image, no side over `maxSize` (256): `{width, height, contentType}`; null when the bytes are not an image |
 | `makeStickerThumbnail(source, target, maxSide, thumbSize)` | A chat sticker's picture checked before it is decoded: its format from its bytes (PNG, GIF or WebP only), its sides from its header (none over `maxSide`, 512), then decoded within 16 MiB and its still PNG thumbnail (`thumbSize`, 128) written: `{format, contentType, width, height, thumbWidth, thumbHeight}`, or `{reasonCode: badType or tooLarge, format, width, height}` |
@@ -499,7 +501,7 @@ context.
 | `pop()` | Removes the top frame |
 | `getStackNameString()` | The artifact names on the stack, top first, joined with `, ` |
 | `isPermitted(name, artifactType, action)` | Whether the user may reach one artifact |
-| `isPermittedOwn(name, artifactType, action)` | The same question of the user's own authorization records: nothing is inherited from the frames on the stack, so a screen mounted under another app's inheritable always-allow can ask whether the user holds an artifact's grant themselves (the System screens' instance administrator sections, `tools/template/AdminMount.js`) |
+| `isPermittedOwn(name, artifactType, action)` | The same question of the user's own authorization records: nothing is inherited from the frames on the stack, so a screen mounted under another app's inheritable always-allow can ask whether the user holds an artifact's grant themselves (the System screens' instance administrator sections, `tools/template/AdminMount.js`). It is asked with authorization required even where a caller disabled it (a `disableAuthz()` call, a job), so a deny or no record is false there too; a job's run-as user is asked, and a call with no user is allowed only by the records of every user (`ALL_USERS`) |
 | `disableAuthz()` | Authorization is not checked in this execution context until `enableAuthz()`. Returns whether it was already disabled |
 | `enableAuthz()` | Checks authorization again |
 | `authzDisabled()` | Whether authorization is disabled, by a script or by the caller (a call with `disableAuthz()`, a job); changes nothing |
@@ -1380,6 +1382,17 @@ queued call or a call's tx rules whose parameters or results hold one of its sec
 goes into a log or an event. The lease is the thread's while the operation runs, so every script on that thread under
 it (a rule a call fires, another service it calls) reads it too ([Vaults](../security/Vaults.md#leases)). A build
 without the `vault` feature throws that the vault is not built in.
+
+## `ec.mail`
+
+The one reader of a received message's `Authentication-Results` (RFC 8601), for code that trusts "the receiving server
+authenticated this sender": the mail client's remote images, a post by mail, a held message's sender. It reads quoted
+strings and comments as the RFC has them, so a sender's text inside a quoted property (`smtp.mailfrom="x; dmarc=pass
+header.from=a.org"`) is never a result. In every build (`moqui_lib::mail_auth`, which the mail listener reads with too).
+
+| Member | |
+|---|---|
+| `authVerdict(headers, from, trusted)` | `"pass"`, `"fail"` or null for the From address `from` (`ann@a.org` or `Ann <ann@a.org>`). `headers` is the raw header block (`headersString`), or a list of the `Authentication-Results` values, topmost first; `trusted` is an authserv-id or a list of them. `"fail"` when any field's first DMARC result is `fail`. `"pass"` only from the topmost field, when its authserv-id is one of `trusted` and its first DMARC result passed with `header.from` the From domain, or its first DKIM result passed with `header.d` (or `header.i`) that very domain (strict alignment). A lower field of a trusted id, another server's, another domain's or a later result of a method counts for nothing. With `trusted` empty there is no pass |
 
 ## Differences from Moqui Java
 

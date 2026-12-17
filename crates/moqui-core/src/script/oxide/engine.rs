@@ -2002,6 +2002,14 @@ pub(crate) fn run_actions(source: &str, hash: u64, file_name: &str) -> Result<()
     run(source, key, true, file_name, false, |_, _, _| Ok(()))
 }
 
+/// [`run_actions`] with the value it ends with, as a host value.
+pub(crate) fn run_actions_value(source: &str, hash: u64, file_name: &str) -> Result<HostValue, Outcome> {
+    let key = crate::script::text::hash_of(hash, file_name);
+    run(source, key, true, file_name, false, |context, engine, value| {
+        to_host(context, engine, &value)
+    })
+}
+
 /// [`crate::script::run_script`] on quickjs-oxide, under `script_engine=oxide`: one script, not strict, named
 /// `eval_script` in stack traces as on QuickJS; what it wrote by name is written back at its end.
 pub(crate) fn run_script(source: &str, hash: u64) -> Result<(), Outcome> {

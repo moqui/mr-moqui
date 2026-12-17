@@ -41,6 +41,9 @@ const MAX_DIALOGS: usize = 10;
 /// Selections, filters and form summaries kept, and ids per selection.
 const MAX_LISTED: usize = 10;
 const MAX_IDS: usize = 20;
+/// Named values of what the page's components show, and their names' and values' length.
+const MAX_SHOWN: usize = 20;
+const MAX_SHOWN_CHARS: usize = 200;
 
 /// A record the page is on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -64,6 +67,8 @@ pub struct DrawerState {
     pub selections: Vec<TailSelection>,
     pub filters: Vec<TailFilter>,
     pub form_info: Vec<TailForm>,
+    /// What the page's components show now, by name (the `state` of `m-screen-context`).
+    pub shown: BTreeMap<String, String>,
     /// A canvas open in the drawer: its title and version.
     pub canvas: Option<(String, u32)>,
     /// A dev-aide page's editor: the file open and where the cursor is (plans/archive/design-dev-aide.md 13.4).
@@ -276,6 +281,10 @@ impl DrawerState {
             selections,
             filters,
             form_info,
+            shown: string_map(value.get("state"), MAX_SHOWN, MAX_SHOWN_CHARS, extra)
+                .into_iter()
+                .filter(|(name, value)| !name.trim().is_empty() && !value.trim().is_empty())
+                .collect(),
             canvas,
             editor,
         }
@@ -293,6 +302,11 @@ impl DrawerState {
             forms: self.forms.clone(),
             dialogs: self.dialogs.clone(),
         })
+    }
+
+    /// The page as the tools of its screen are bound to it; `None` without a path.
+    pub fn binding(&self) -> Option<crate::tools::screen_tool::ScreenBinding> {
+        crate::tools::screen_tool::ScreenBinding::new(&self.path, &self.parameters)
     }
 
     /// The state a new conversation keeps, so its first screen session opens on the user's page.
@@ -336,6 +350,7 @@ impl DrawerState {
             selections: self.selections.clone(),
             filters: self.filters.clone(),
             forms: self.form_info.clone(),
+            shown: self.shown.clone().into_iter().collect(),
             canvas: self.canvas.clone(),
             editor: self.editor.clone(),
             skills: Vec::new(),

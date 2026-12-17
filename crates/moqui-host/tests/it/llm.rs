@@ -218,8 +218,52 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
             ("gate-model", "fake-1")
         );
         assert_eq!(target.endpoint.protocol.as_str(), "fake");
+        // a worker agent, whose feature nothing binds, and the agent that calls it
+        create(
+            "moqui.agent.AgentDefinition",
+            &[
+                ("agentId", Value::string("GATE_WORKER")),
+                ("featureId", Value::string("gate-explore")),
+            ],
+        );
+        create(
+            "moqui.agent.AgentDefinition",
+            &[
+                ("agentId", Value::string("GATE_MANAGER")),
+                ("featureId", Value::string("classify")),
+                ("allowedWorkers", Value::string("GATE_WORKER")),
+            ],
+        );
         let (config, errors) = call("org.moqui.agent.AgentAdminServices.get#EffectiveConfig", &[]);
         assert!(errors.is_empty(), "{errors:?}");
+        let field = |row: &Value, name: &str| match row {
+            Value::Map(map) => map.get(name).map(to_plain_string).unwrap_or_default(),
+            _ => String::new(),
+        };
+        let Some(Value::List(bindings)) = config.get("bindingList") else {
+            panic!("{config:?}")
+        };
+        let unbound = bindings
+            .iter()
+            .find(|row| field(row, "featureId") == "gate-explore")
+            .expect("the worker's feature is listed before it is bound");
+        assert_eq!(
+            ["source", "workers", "managers", "unboundModel", "modelId"].map(|name| field(unbound, name)),
+            ["unbound", "GATE_WORKER", "GATE_MANAGER", "the manager's model", ""]
+        );
+        let (models, errors) = call(
+            "org.moqui.agent.AgentAdminServices.get#AgentModels",
+            &[("agentId", Value::string("GATE_WORKER"))],
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let Some(Value::List(models)) = models.get("modelList") else {
+            panic!("{models:?}")
+        };
+        let ways: Vec<(String, String)> = models
+            .iter()
+            .map(|row| (field(row, "managerId"), field(row, "modelId")))
+            .collect();
+        assert_eq!(ways, [("GATE_MANAGER".to_string(), "gate-model".to_string())]);
         let Some(Value::List(models)) = config.get("modelList") else {
             panic!("{config:?}")
         };
@@ -582,7 +626,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
     let call_detail = format!("/System/Llm/Calls/CallDetail?callId={call_id}");
     let screens: [(&str, &str); 13] = [
         ("/System/Llm/Dashboard", "Recent Failed Calls"),
-        ("/System/Llm/Models/ModelList", "gate-model"),
+        ("/System/Llm/Models/ModelList", "gate-explore"),
         ("/System/Llm/Models/ModelDetail?modelId=gate-model", "fake-1"),
         ("/System/Llm/Models/ModelDetail?modelId=default", "Capabilities"),
         ("/System/Llm/Models/EndpointDetail?endpointId=gate-fake", "Set Key"),

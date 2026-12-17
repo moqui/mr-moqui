@@ -12,6 +12,10 @@
 #   podman/build.sh --only-build-image   the moqui-build image and not the server's
 #   podman/build.sh --chromium --java    with --build-image: Chromium (PDF, the browser tests) and a Java runtime
 #                                        (OpenSearch, which ./moq opensearch-download gets) in moqui-build
+#   podman/build.sh --agent-image [--chromium] [--engine docker]   only localhost/moqui-agent:latest, the image the Dev
+#                                   AIDE runs an agent's specs and commands in (Containerfile.agent), on this host's own
+#                                   release, with Chromium for the browser specs; it holds no moqui, so nothing is built
+#   podman/build.sh ... --engine podman|docker   the engine that builds and keeps the image
 # With no podman on PATH, docker is used.
 set -euo pipefail
 
@@ -22,7 +26,11 @@ server_image=1
 build_image=0
 chromium=0
 java=0
-for arg in "$@"; do
+agent_image=0
+engine=
+while [ $# -gt 0 ]; do
+    arg=$1
+    shift
     case "$arg" in
         --nobuild) nobuild=1 ;;
         --in-build-image) in_build_image=1 ;;
@@ -30,24 +38,92 @@ for arg in "$@"; do
         --only-build-image) build_image=1; server_image=0 ;;
         --chromium) chromium=1 ;;
         --java) java=1 ;;
+        --agent-image) agent_image=1 ;;
+        --engine)
+            engine=${1:-}
+            case "$engine" in podman | docker) shift ;; *) echo "--engine is podman or docker" >&2; exit 1 ;; esac
+            ;;
         *)
             echo "Unknown argument: $arg" >&2
-            echo "Usage: podman/build.sh [--nobuild | --in-build-image] [--build-image | --only-build-image] [--chromium] [--java]" >&2
+            echo "Usage: podman/build.sh [--nobuild | --in-build-image] [--build-image | --only-build-image] [--chromium] [--java] [--engine podman|docker]" >&2
+            echo "       podman/build.sh --agent-image [--chromium] [--engine podman|docker]" >&2
             exit 1
             ;;
     esac
 done
 
-if command -v podman >/dev/null 2>&1; then
-    engine=podman
+if [ -z "$engine" ]; then
+    if command -v podman >/dev/null 2>&1; then
+        engine=podman
+    elif command -v docker >/dev/null 2>&1; then
+        engine=docker
+    fi
+fi
+if [ "$engine" = podman ] && command -v podman >/dev/null 2>&1; then
     # docker format keeps the image HEALTHCHECK. Podman's default OCI format drops it.
     format=(--format docker)
-elif command -v docker >/dev/null 2>&1; then
-    engine=docker
+elif [ "$engine" = docker ] && command -v docker >/dev/null 2>&1; then
     format=()
 else
-    echo "neither podman nor docker is on PATH" >&2
+    echo "${engine:-neither podman nor docker} is not on PATH" >&2
     exit 1
+fi
+
+if [ "$agent_image" -eq 1 ]; then
+    # a release of its own for the base: the host's moqui runs in the image, so its glibc may not be older
+    os_id=$(. /etc/os-release && printf %s "${ID:-}")
+    os_version=$(. /etc/os-release && printf %s "${VERSION_ID:-}")
+    # an older release has other package names and no tzdata-legacy: the first that has these is the base there, whose glibc
+    # is newer than the host's, which the host's moqui runs on
+    case "$os_id" in
+        ubuntu) least=24.04 ;;
+        debian) least=13 ;;
+        *) least=$os_version ;;
+    esac
+    if [ -n "$os_version" ] && [ "$(printf '%s\n' "$least" "$os_version" | sort -V | head -1)" != "$least" ]; then
+        echo "The image's packages are of $os_id $least or newer: that is the base here, on $os_version." >&2
+        os_version=$least
+    fi
+    case "$os_id:$os_version" in
+        ubuntu:?*) base=docker.io/library/ubuntu:$os_version ;;
+        debian:?*) base=docker.io/library/debian:$os_version-slim ;;
+        *)
+            # another distribution, or Debian testing, which has no version: its newest, when that runs the host's moqui
+            base=docker.io/library/debian:testing-slim
+            echo "No base for ${os_id:-this system} $os_version: $base is used. The Dev AIDE's Settings say whether the" \
+                "server's moqui runs in the image." >&2
+            ;;
+    esac
+    stage=$(mktemp -d)
+    trap 'rm -rf "$stage"' EXIT
+    mkdir "$stage/chromium"
+    with_chromium=0
+    chromium_at=
+    if [ "$chromium" -eq 1 ]; then
+        case "$base" in
+            */debian:*)
+                with_chromium=package
+                chromium_at=/opt/chromium/chromium
+                ;;
+            *)
+                # Ubuntu's chromium package is a snap, which no container installs: the snapshot ./moq chromium-download
+                # keeps in its cache
+                with_chromium=snapshot
+                chromium_at=/opt/chromium/chrome
+                cache=${MOQUI_EMBED_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/moqui/embed}
+                archive=$(ls "$cache"/chromium-*-linux-gnu.tar.gz 2>/dev/null | head -1 || true)
+                if [ -z "$archive" ]; then
+                    "$root/moq" chromium-download --cache-only
+                    archive=$(ls "$cache"/chromium-*-linux-gnu.tar.gz | head -1)
+                fi
+                tar -xzf "$archive" -C "$stage/chromium" --strip-components=1
+                ;;
+        esac
+    fi
+    "$engine" build "${format[@]}" -f "$root/podman/Containerfile.agent" --build-arg "BASE=$base" \
+        --build-arg "WITH_CHROMIUM=$with_chromium" --build-arg "CHROMIUM=$chromium_at" -t localhost/moqui-agent:latest "$stage"
+    echo "Built localhost/moqui-agent:latest on $base with $engine"
+    exit 0
 fi
 binary=$root/target/release/moqui
 # --no-gpl-helper: the images carry moqui alone, never the GPL helper (docs/Build-Test.md, The GPL helper)

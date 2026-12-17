@@ -73,12 +73,12 @@ pub(super) fn sight(
     const BLIND: &str = "The model of this conversation reads no images, so a picture would show you nothing. Read the \
                          page as text; when only a picture would answer, tell the user, who can pick a model that sees.";
     let run = ctx.run.ok_or("a picture is taken only in a conversation")?;
-    let tier = quietly(|| load_run(facade, &run.run_id))
+    let run = quietly(|| load_run(facade, &run.run_id))
         .map_err(|error| error.to_string())?
-        .and_then(|run| run.tier);
+        .ok_or("the conversation's run is gone")?;
     let registry = crate::facade(factory).registry(facade);
-    match crate::run::step::target_of_agent(&registry, ctx.agent, tier) {
-        Ok(target) if target.sees_images() => Ok(side_of(target.model.behavior.image_max_side)),
+    match crate::run::model::of_run(&registry, facade, ctx.agent, &run) {
+        Ok((target, _)) if target.sees_images() => Ok(side_of(target.model.behavior.image_max_side)),
         Ok(_) => Err(BLIND.to_string()),
         Err(error) => Err(error.to_string()),
     }

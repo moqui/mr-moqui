@@ -538,6 +538,7 @@ pub(crate) fn request_approval(
             label: name.clone(),
             current: String::new(),
             proposed: super::format::cut(&plain(value), 2000),
+            ..ChangeRow::default()
         })
         .collect();
     let asked = ApprovalRequest {
@@ -555,6 +556,7 @@ pub(crate) fn request_approval(
         plan_allows: None,
         asks: None,
         facts: Json::Null,
+        document: None,
     };
     match approval::request(ctx, &asked) {
         Requested::Pause(pause) => Err(ToolOutcome::Pause(pause)),

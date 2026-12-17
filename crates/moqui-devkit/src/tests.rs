@@ -460,3 +460,337 @@ fn a_ci_file_is_checked_by_its_schema() {
     assert!(rules.contains(&"schema.missing-attribute"), "{problems:?}");
     assert!(rules.contains(&"schema.unknown-element"), "{problems:?}");
 }
+
+/// The tools a screen defines for agents: each rule of `agent_tool_check`, on the text as it is being written, and the
+/// budget of a screen with its extensions.
+#[test]
+fn a_screens_agent_tools_are_checked() {
+    let bed = bed("agent-tools");
+    let _entered = bed.ctx.enter();
+    let _authz = bed.ctx.disable_authz();
+    bed.write(
+        "service/devtest/Acts.xml",
+        &services(
+            r#"<service verb="draw" noun="Board"><in-parameters><parameter name="wikiPageId"/></in-parameters><actions/></service>
+               <service verb="tidy" noun="Board"><actions><service-call name="devtest.Acts.do#Tidy"/></actions></service>
+               <service verb="do" noun="Tidy"><actions><script>ec.service.sync().name('devtest.Acts.send', 'Note').call()</script></actions></service>
+               <service verb="send" noun="Note"><actions/></service>"#,
+        ),
+    );
+    let tool = |name: &str, rest: &str, body: &str| format!(r#"<agent-tool name="{name}" {rest}>{body}</agent-tool>"#);
+    let actions = "<actions><script>return 1</script></actions>";
+    let parameters = r#"<in-parameters><parameter name="wikiPageId"/></in-parameters>"#;
+    let on_page = |body: &str| {
+        let document = r#"document="wikiPageId" readers="devtest.Acts.draw#Board""#;
+        tool("t", document, &format!("{parameters}{body}"))
+    };
+    bed.write(
+        "screen/Shared.xml",
+        &format!(
+            "<screen>{}{}<widgets/></screen>",
+            tool("shared_tool", "", actions),
+            tool(
+                "shared_document",
+                r#"document="wikiPageId" readers="devtest.Acts.draw#Board""#,
+                &format!("{parameters}{actions}")
+            )
+        ),
+    );
+    bed.write(
+        "service/Board.js",
+        "({ draw: (c) => c, tell: () => ec.service.sync().name('devtest.Acts.send#Note').call() })",
+    );
+    let path = bed.write("screen/Board.xml", "<screen><widgets/></screen>");
+    let rules = |tools: &str| {
+        let text = format!("<screen>{tools}<widgets/></screen>");
+        crate::check::check_text(bed.factory(), &path, &text)
+            .into_iter()
+            .filter(|problem| !problem.rule.starts_with("schema."))
+            .map(|problem| (problem.rule, problem.message))
+            .collect::<Vec<_>>()
+    };
+    let include = |name: &str, screen: &str| {
+        format!(r#"<agent-tool-include name="{name}" location="component://devtest/screen/{screen}.xml"/>"#)
+    };
+    for good in [
+        format!("<agent-skill>Read it.</agent-skill>{}", on_page(actions)),
+        // a key of a Map is no record
+        on_page("<actions><script>const m = new Map(); m.delete('a'); return m</script></actions>"),
+        tool(
+            "t",
+            r#"document="wikiPageId" readers="devtest.Acts.draw#Board""#,
+            r#"<service-call name="devtest.Acts.draw#Board"/>"#,
+        ),
+        tool(
+            "t",
+            r#"document="wikiPageId" readers="devtest.Acts.draw#Board""#,
+            &format!("{parameters}<take-back><script>return inverse.ids</script></take-back>{actions}"),
+        ),
+        include("shared_tool", "Shared"),
+        include("shared_document", "Shared"),
+        // what asks each time may delete and send
+        tool("t", "", r#"<service-call name="devtest.Acts.tidy#Board"/>"#),
+    ] {
+        assert_eq!(rules(&good), vec![], "{good}");
+    }
+    for (bad, rule, part) in [
+        (tool("a b", "", actions), "agent-tool.definition", "a name has letters"),
+        (
+            tool("t", "", ""),
+            "agent-tool.definition",
+            "neither actions nor a service-call",
+        ),
+        (
+            tool("t", "", actions) + &tool("t", "", actions),
+            "agent-tool.definition",
+            "another tool is named t",
+        ),
+        (
+            format!(
+                r#"<transition name="t"><default-response type="none"/></transition>{}"#,
+                tool("t", "", actions)
+            ),
+            "agent-tool.definition",
+            "a transition is named t too",
+        ),
+        (include("missing", "Shared"), "agent-tool.include", "no such tool"),
+        (include("shared_tool", "None"), "agent-tool.include", "shared_tool"),
+        (
+            tool("t", r#"document="roomId" readers="devtest.Acts.draw#Board""#, &format!("{parameters}{actions}")),
+            "agent-tool.document",
+            "roomId is not one of its parameters",
+        ),
+        (
+            tool(
+                "t",
+                r#"document="wikiPageId" authz-action="view""#,
+                &format!("{parameters}{actions}"),
+            ),
+            "agent-tool.document",
+            "only reads",
+        ),
+        (
+            tool("t", r#"readers="devtest.Acts.draw#Board""#, actions),
+            "agent-tool.definition",
+            "readers is for a document",
+        ),
+        (
+            tool("t", r#"authz-action="view""#, &format!("<take-back/>{actions}")),
+            "agent-tool.definition",
+            "has nothing to take back",
+        ),
+        (
+            on_page("<take-back><script>value.delete()</script></take-back><actions/>"),
+            "agent-tool.document",
+            "it deletes",
+        ),
+        (
+            tool("t", r#"document="wikiPageId""#, &format!("{parameters}{actions}")),
+            "agent-tool.document",
+            "has no readers",
+        ),
+        (
+            tool(
+                "t",
+                r#"document="wikiPageId" readers="devtest.Acts.draw#Board" authz-action="delete""#,
+                &format!("{parameters}{actions}"),
+            ),
+            "agent-tool.document",
+            "asks each time",
+        ),
+        (
+            on_page("<actions><script>value.delete()</script></actions>"),
+            "agent-tool.document",
+            "it deletes",
+        ),
+        (
+            on_page(r#"<actions><service-call name="delete#moqui.basic.Enumeration"/></actions>"#),
+            "agent-tool.document",
+            "delete#moqui.basic.Enumeration",
+        ),
+        (
+            on_page(r#"<service-call name="devtest.Acts.tidy#Board"/>"#),
+            "agent-tool.document",
+            "which calls devtest.Acts.send#Note",
+        ),
+        (
+            format!(r#"<always-actions><set field="wikiPageId" value="P1"/></always-actions>{}"#, on_page(actions)),
+            "agent-tool.document",
+            "set by the screen",
+        ),
+        (
+            format!(r#"<parameter name="wikiPageId" from="x"/>{}"#, on_page(actions)),
+            "agent-tool.document",
+            "set by the screen",
+        ),
+        (
+            on_page("<actions><script>return ec.resource.script('component://devtest/service/Board.js').draw(context)</script></actions>"),
+            "agent-tool.document",
+            "where it calls devtest.Acts.send#Note",
+        ),
+        (
+            format!(
+                r#"<always-actions><set field="wikiPageId" value="P1"/></always-actions>{}"#,
+                include("shared_document", "Shared")
+            ),
+            "agent-tool.document",
+            "agent-tool-include shared_document: its document wikiPageId is set by the screen",
+        ),
+        (tool("formSaveFind", "", actions), "agent-tool.definition", "a transition is named formSaveFind"),
+        (
+            on_page("<preview><script>return (</script></preview><actions/>"),
+            "expression",
+            "return (",
+        ),
+        (
+            (0..9).map(|at| tool(&format!("t{at}"), "", actions)).collect(),
+            "agent-tool.budget",
+            "9 agent tools",
+        ),
+        (
+            format!("<agent-skill>{}</agent-skill>", "word ".repeat(801)),
+            "agent-tool.budget",
+            "characters",
+        ),
+    ] {
+        let found = rules(&bad);
+        assert!(
+            found
+                .iter()
+                .any(|(name, message)| name == rule && message.contains(part)),
+            "{rule} {part}: {found:?}"
+        );
+    }
+
+    // the schema knows a tool's own parameters, which are a service's and not the screen's of that element name
+    let text = r#"<screen><parameter name="wikiPageId" from="x"/><agent-skill skill="s">Read it.</agent-skill>
+        <agent-tool name="t" title="T" authz-action="update" document="wikiPageId"><description>Draws.</description>
+        <in-parameters><parameter name="wikiPageId" required="true"/><parameter name="items" type="List"><description>Shapes.</description>
+        <parameter name="item" type="Map"/></parameter><parameter name="n" type="Integer" default-value="1"><number-range min="1"/></parameter></in-parameters>
+        <preview><script>return 1</script></preview><actions><script>return 1</script></actions></agent-tool>
+        <agent-tool-include name="a" location="component://a/screen/B.xml"/><widgets><label text="b"/></widgets></screen>"#;
+    let xsd = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework/xsd");
+    let schema = |text: &str| {
+        let root = moqui_lib::node::MNode::parse_text("Board.xml", text).unwrap();
+        crate::check::schema_problems(&xsd, &root, "Board.xml", text)
+            .into_iter()
+            .map(|problem| problem.message)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(schema(text), Vec::<String>::new());
+    assert_eq!(schema(&text.replace("title=", "titel=")).len(), 1);
+
+    // an extension's tool named as a transition of the screen it extends
+    bed.write(
+        "screen/Based.xml",
+        r#"<screen><transition name="save"><default-response type="none"/></transition><widgets/></screen>"#,
+    );
+    let clash = format!("<screen-extend>{}</screen-extend>", tool("save", "", actions));
+    let clash_path = bed.write("screen-extend/devtest/screen/Based.xml", &clash);
+    let found = crate::check::check_text(bed.factory(), &clash_path, &clash);
+    assert!(
+        found.len() == 1 && found[0].message.contains("a transition is named save"),
+        "{found:?}"
+    );
+
+    // five tools of the screen and five of an extension are each within it, and ten on the page are not
+    let tools = |prefix: &str| {
+        (0..5)
+            .map(|at| tool(&format!("{prefix}{at}"), "", actions))
+            .collect::<String>()
+    };
+    bed.write(
+        "screen/Board.xml",
+        &format!("<screen>{}<widgets/></screen>", tools("a")),
+    );
+    let extend = format!("<screen-extend>{}</screen-extend>", tools("b"));
+    let extend_path = bed.write("screen-extend/devtest/screen/Board.xml", &extend);
+    assert_eq!(crate::check::check_text(bed.factory(), &extend_path, &extend).len(), 0);
+    let merged = crate::check::check_extensions(bed.factory());
+    assert!(
+        merged
+            .iter()
+            .any(|problem| problem.rule == "agent-tool.budget" && problem.message.contains("10 agent tools")),
+        "{merged:?}"
+    );
+}
+
+/// The agent tools of the framework's own components read, keep to their documents and fit their budget, with the
+/// extensions of each other. An add-on's are checked with `moqui check` (`--extensions` for the merged screens).
+#[test]
+fn the_base_components_agent_tools_are_sound() {
+    let sets = moqui_core::context::framework_dir()
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+        .to_path_buf();
+    let mut components = Vec::new();
+    for set in ["base", "dev"] {
+        for entry in std::fs::read_dir(sets.join(set)).unwrap().flatten() {
+            let location = entry.path();
+            if location.join("component.xml").is_file() {
+                components.push(ComponentInfo {
+                    name: entry.file_name().to_string_lossy().into_owned(),
+                    version: String::new(),
+                    location,
+                    depends_on: Vec::new(),
+                    purposes: Vec::new(),
+                });
+            }
+        }
+    }
+    assert!(components.len() > 4, "{}", sets.display());
+    let mut files = Vec::new();
+    let mut dirs: Vec<PathBuf> = components
+        .iter()
+        .flat_map(|component| ["screen", "screen-extend"].map(|dir| component.location.join(dir)))
+        .collect();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "xml") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                if text.contains("<agent-") {
+                    files.push((path, text));
+                }
+            }
+        }
+    }
+    if files.is_empty() {
+        return;
+    }
+    let ctx = ExecutionContextFactory::test_context_with_components(
+        "",
+        moqui_core::service::ServicePools::idle(),
+        moqui_core::context::framework_dir(),
+        components.clone(),
+    );
+    let _entered = ctx.enter();
+    let facade = moqui_core::testing::open();
+    ctx.factory().set_entity(facade);
+    let mut wrong = Vec::new();
+    for (path, text) in &files {
+        wrong.extend(
+            crate::check::check_text(ctx.factory(), path, text)
+                .into_iter()
+                .filter(|problem| problem.rule.starts_with("agent-tool.") && problem.severity == crate::Severity::Error)
+                .map(|problem| format!("{}:{} {}", problem.path, problem.line, problem.message)),
+        );
+        // with every extension merged
+        let Some((component, screen)) = components.iter().find_map(|component| {
+            let rest = path.strip_prefix(component.location.join("screen")).ok()?;
+            Some((&component.name, rest.to_string_lossy().replace('\\', "/")))
+        }) else {
+            continue;
+        };
+        let location = format!("component://{component}/screen/{screen}");
+        let def = moqui_core::screen::ScreenFacade::of(ctx.factory())
+            .screen_def(ctx.factory(), &location)
+            .unwrap();
+        wrong.extend(def.agent_tool_errors.iter().map(|error| format!("{location}: {error}")));
+        wrong.extend(crate::agent_tool_check::screen_over_budget(&def).map(|why| format!("{location}: {why}")));
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}

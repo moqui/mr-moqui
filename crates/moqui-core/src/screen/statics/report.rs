@@ -384,18 +384,8 @@ const SIDE_EFFECT_CALLS: [&str; 7] = [
     "ec.service.",
 ];
 
-/// The verbs of a service that only reads: a call to one in `always-actions` or `pre-actions` is not a side effect.
-const READ_ONLY_VERBS: [&str; 3] = ["get", "find", "setup"];
-
-/// A service call that only reads: its verb is get, find or setup, or its definition says `read-only="true"`.
-fn read_only_call(name: &str) -> bool {
-    let tail = name.rsplit('.').next().unwrap_or(name);
-    let verb = tail.split('#').next().unwrap_or(tail);
-    READ_ONLY_VERBS.contains(&verb) || crate::service::define::find(name).is_some_and(|def| def.read_only)
-}
-
 /// `always-actions` and `pre-actions` that write, send or add a message. The form request runs them again. A service
-/// call of a read-only service ([`read_only_call`]) is not one.
+/// call of a service that only reads ([`crate::service::define::reads_only`]) is not one.
 fn scan_actions(def: &ScreenDef, which: &str, xml: &str) {
     let Ok(root) = MNode::parse_text(&def.location, xml) else {
         return;
@@ -407,7 +397,7 @@ fn scan_actions(def: &ScreenDef, which: &str, xml: &str) {
             .attribute("name")
             .or_else(|| element.attribute("entity-name"))
             .unwrap_or_default();
-        if element.has_name("service-call") && read_only_call(&name) {
+        if element.has_name("service-call") && crate::service::define::reads_only(&name) {
             continue;
         }
         push(

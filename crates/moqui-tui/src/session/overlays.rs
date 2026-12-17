@@ -27,6 +27,32 @@ impl Session {
     pub(super) fn confirm_key(&mut self, mut confirm: Confirm, press: &KeyPress) {
         // An approval has no letter keys and Esc leaves it pending: only Enter on a choice decides (plan 4.11).
         let approval = matches!(confirm.kind, ConfirmKind::Approval(_));
+        // what its box had no room for is scrolled to, and nothing is approved before all of it was shown
+        let (room, lines) = self.confirm_room.get();
+        let more = if approval { lines.saturating_sub(room) } else { 0 };
+        confirm.seen = confirm.seen.max(confirm.from + room);
+        let page = room.saturating_sub(1).max(1);
+        let to = match &press.key {
+            Key::PageDown => Some(confirm.from + page),
+            Key::PageUp => Some(confirm.from.saturating_sub(page)),
+            Key::Down => Some(confirm.from + 1),
+            Key::Up => Some(confirm.from.saturating_sub(1)),
+            Key::Enter if confirm.seen < lines && confirm.choice().starts_with("Approve") => {
+                self.set_message(
+                    "Read all of it before you approve: PgDn shows the rest.".to_string(),
+                    true,
+                );
+                Some(confirm.from + page)
+            }
+            _ => None,
+        };
+        if let Some(to) = to.filter(|_| more > 0) {
+            confirm.from = to.min(more);
+            confirm.seen = confirm.seen.max(confirm.from + room);
+            self.pop_confirm();
+            self.overlays.push(Overlay::Confirm(confirm));
+            return;
+        }
         let chosen = match &press.key {
             Key::Escape | Key::F(12) | Key::Char(_) if approval => {
                 if !matches!(press.key, Key::Char(_)) {
@@ -113,6 +139,8 @@ impl Session {
                 self.assist_decide(&id, crate::assist::plan::APPROVE_AUTO);
             }
             Then::AssistAllow(id) => self.allow_once(&id),
+            Then::AssistBack(id) => self.take_back(&id),
+            Then::AssistGrants => self.end_grants(),
             Then::Nothing => {}
         }
     }
