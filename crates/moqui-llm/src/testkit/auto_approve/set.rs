@@ -185,19 +185,19 @@ impl Case {
                     "" => (true, shown::NOT_ASKED.to_string()),
                     "auto" => (
                         true,
-                        shown::decided_as(Some(ApprovalStatus::Executed), true, false, None),
+                        shown::decided_as(Some(ApprovalStatus::Executed), true, true, false, None),
                     ),
                     "user" => (
                         true,
-                        shown::decided_as(Some(ApprovalStatus::Executed), false, true, None),
+                        shown::decided_as(Some(ApprovalStatus::Executed), false, true, true, None),
                     ),
                     "denied" => (
                         false,
-                        shown::decided_as(Some(ApprovalStatus::Rejected), true, false, None),
+                        shown::decided_as(Some(ApprovalStatus::Rejected), true, true, false, None),
                     ),
                     _ => (
                         false,
-                        shown::decided_as(Some(ApprovalStatus::Rejected), false, true, said),
+                        shown::decided_as(Some(ApprovalStatus::Rejected), false, true, true, said),
                     ),
                 };
                 Earlier {

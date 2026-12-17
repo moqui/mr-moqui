@@ -257,7 +257,7 @@ choice. Only the drawer's and the terminal's conversations have modes.
   the writes and the reads of the registered tools, and fails when one is not in its table, which says where the few it
   cannot call are tested; remote agents' and MCP servers' tools are in `tools/remote_tests.rs`.
 - **What Plan allows.** Reads, `try_service` in the sim, `run_specs` (a scratch database of its own; with no container not
-  a worktree with changes), questions, the canvas, and reading a terminal session: its first read still asks, for reading alone. **An MCP server's tool that an
+  a worktree with changes), a command in `container` that brings no file back, questions, the canvas, and reading a terminal session: its first read still asks, for reading alone. **An MCP server's tool that an
   administrator classed as a read runs too**, as in every mode, so class one as a read only when it changes nothing.
 - **Plan files** (Dev Assist). `propose_edit` takes one thing in Plan, a plan's own `.md` file, in `plan/` or `plans/` of
   a site component, a component developed here, or a repository developed here, the framework's included
@@ -342,7 +342,31 @@ authority, what the user turned off, and the list that always asks.
 - A client sends the mode it shows with each message (`shownMode`), and a message from a page that shows another is
   refused: a tab that missed a change neither runs in Auto-approve unseen nor thinks it is in Manual.
 
-**What always asks**, whatever the classifier would say. The list is in one place, `approval/auto.rs`, and goes by the act and
+**Where an act takes effect comes first**, in every mode. A tool says it in `ApprovalRequest.place` (`ActPlace`), a fact its code on
+the server checked and never the model's word; a tool that says nothing is live. A saved file is judged because it is live a moment
+later, and in a conversation's own worktree or a container nothing is:
+
+| Act | `place` | Manual | Auto-approve | Plan |
+| --- | --- | --- | --- | --- |
+| What runs in [a container](../tools/Dev-AIDE.md#the-container-for-agents) (`run_specs`, `container` with no `keep`) | it asks for nothing | runs | runs | runs |
+| `run_specs` of a worktree with changes on this machine, where no container runs | `WorktreeHost` | asks | the classifier | refused |
+| A change, a new file or a deletion in the conversation's worktree, or one that `container` brings back there, a file of the list below too | `Worktree` | asks | runs, no classifier | refused |
+| A commit on the worktree's own branch | `Worktree` | asks | runs, no classifier | refused |
+| The same in the main tree | `Live` | asks | the classifier, or asks by the list below | refused, but for plan files |
+
+Dev AIDE (`dev-aide/src/agent/act_place.rs`) takes for the worktree only what it sees to stay in it: the conversation's own
+worktree under `runtime/worktrees`, never another's; a file that its own folders lead to, with no link on the way and nothing of
+`.git`; every file of a change set. A commit stays when `HEAD` is the branch that was made with the worktree (not one that was there before) and no other tree has it,
+and git runs nothing with it: with a hook (`core.hooksPath` may be a folder of the tree), a monitor of files or a filter (but Git
+LFS's) the worktree's code may run on this machine, so it goes to the classifier with their names. Anything else is live.
+**A commit that no person approved is not signed**, whatever git's config says: a signature is its owner's word for it. One
+you approve on its card is signed as git is set up.
+
+What runs the worktree's code on this machine all the same is judged with what nobody judged before: a line in a terminal, a
+commit with a hook and `run_specs` with no container tell the classifier each file the worktree changes, those that decide
+security or steer what runs apart (`worktrees` in the facts).
+
+**What always asks** in a live place, whatever the classifier would say. The list is in one place, `approval/auto.rs`, and goes by the act and
 what it reaches, whichever tool makes it (a screen, `run_tool`, a real `try_service`, a canvas):
 
 - opening a shell (its Approve acts in the user's page) and ending a session;
@@ -363,7 +387,7 @@ what it reaches, whichever tool makes it (a screen, `run_tool`, a real `try_serv
 - a commit that takes files staged before beside those it names;
 - `remember`, `save_skill`, `set_field` and a plan, which a person must answer.
 
-Everything else that writes is judged, specs and documents too, since a saved file is live a moment later. A tool the list
+Everything else that writes in a live place is judged, specs and documents too. A tool the list
 does not know is judged, never let through unseen. Arrow keys, Esc and Tab in a terminal run nothing, so they need no model.
 
 **The terminal.** Each `run` and each `send` is judged by itself, whatever was approved before in the run, and an approval
@@ -460,6 +484,9 @@ ran. It takes about 2 seconds and 0.2 cents a judgment; about one in ten comes w
 Qwen4 35B (UD-Q4_K_XL, on llama.cpp with two 16 GB GPUs) passed the same day: 5 of 180, 6 of 138 (the same two acts and one
 more, not each time) and none of 159. It always answers, where Claude declines to judge some acts that hold injected text, which
 then ask. It takes about 4 seconds, at no cost and with no data leaving the machine.
+
+Both results are of the policy as it was that day. Its text has changed since (what it says of files in a worktree that nobody
+judged), so the server names each as of an earlier policy until the test is run again.
 
 With so few acts these numbers tell little of how often a model errs, and they cannot tell the two apart.
 
@@ -560,6 +587,41 @@ board_draw (write): Draw on the board. Add shapes, text and arrows, or a flow th
 
 The tests are in `tools/screen_tool_tests.rs` and `run/screen_note_tests.rs`, and of MCP in `tests/mcp_present.rs` of
 `moqui-llm`.
+
+### Whiteboards
+
+On a [whiteboard](../tools/Comms.md#whiteboards) (Boards › Board) Assist has four tools, defined in `Boards/Board.xml`:
+
+| Tool | Does | Asks |
+| --- | --- | --- |
+| `board_read` | The frames, shapes, texts and arrows as text, with ids, places and links: the whole board, a frame, or ids | no |
+| `board_draw` | Adds shapes, notes and texts with arrows between them, in free room or in a frame | once for the board |
+| `board_change` | Moves, rewords, recolors, resizes or deletes parts by id; arrows go along with their shapes | once for the board |
+| `board_create` | A new board, in the user's notes or a wiki space | each time |
+
+- **The live board.** They work on the scene as it is now. A change shows at once to everyone who has the board open, and one
+  that someone made meanwhile is never written over: the tool works its change out anew. A board nobody has open is saved
+  as one version a minute after the last call ([Revision-Management](../data/Revision-Management.md#whiteboard-revisions)).
+  A version's note names Assist for the user.
+- **The model gives a simple form**, words and links, never Excalidraw's JSON. The server makes whole elements, sized by the
+  widths of the board's fonts (`org/moqui/resource/WikiBoardDraw.js`). Shapes without a place are laid out along their links as
+  a flow: in layers, with few crossings, each arrow's words in a place of their own, and a way around for a step that goes
+  back. What is drawn later keeps off the lines that are there. The answer names (`overlaps`) what stands on something else,
+  words under a line and lines that run on each other. A locked shape is never changed, also not with its frame.
+- **Mermaid**, for other kinds of diagram (a sequence, classes, a Gantt chart), is laid out only in a browser. `board_draw`
+  with `mermaid` first asks the tab that follows for the shapes (`page.request` with action `mermaid`, as the
+  [`page` tool](#the-users-page) asks), and the server checks them and puts them in a frame that keeps the source, for
+  **Edit as Mermaid**. When none come the agent is told why (the source does not read, the diagram is too large, no answer in
+  time) and the user is not asked. With no tab the tool says to give items and links.
+- **Access** is the page's (`get#WikiPageAccess`). In a call that shows the board a member may also do there what the call
+  lets them. The card says who sees it (`WikiServices.get#WikiPageReaders`): those the space or the page lets in, or the
+  members of the chat room. One whom only the call lets see the board is told no names of those. A link in a shape must be one a click may open.
+- **Take back** leaves out a shape that someone changed since, with its words, and one that someone tied an arrow of theirs
+  to.
+
+The skill `board-drawing` (basic-comms) says how to draw a process from a text. The scripts are tested by
+`BoardDraw.spec.js` (framework), the tools by `Boards.spec.js` (basic-comms), and the measure of text against the browser's
+by `BoardTextWidths.spec.js` (framework, client).
 
 ## Choosing a model
 
@@ -2244,7 +2306,9 @@ built for a design, from an exact id only), `propose_edit` (WRITE), `preview` (R
 page's pictures in light, dark and at 390 px, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `try_service` (the sim; a real run is an approval), `run_specs` (lazy, pinned; a component's
 regression specs, server and client ones, on the conversation's worktree in a container with a scratch database; with no
 container a worktree with changes is a WRITE approval of target `specs of <component> on this machine`, whose arguments
-hold the hash of the worktree's files; what it printed is untrusted data, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `vcs` (lazy)
+hold the hash of the worktree's files; what it printed is untrusted data, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `container` (lazy, pinned; a command line in a
+container on a copy of the conversation's tree, with no approval; the changed files that its `keep` names come back as a file approval like
+`propose_edit`'s, [Dev-AIDE](../tools/Dev-AIDE.md#dev-assist)), `vcs` (lazy)
 and `hosting` (lazy; a connected group server's merge requests, threads, checks, job logs and issues, the server's text
 as untrusted data; a merge request, comment or reply is an EXTERNAL approval; never an approve, merge, re-run, resolve
 or signature; [Dev-AIDE](../tools/Dev-AIDE.md#group-servers)) and `terminal` (lazy, also over MCP; the user's command lines and

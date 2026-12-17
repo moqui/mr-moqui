@@ -31,6 +31,29 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="draw"/>
     <parameter name="frame"/>
 
+    <!-- what Dev Assist has on a board: it reads it here, and draws on it by propose_edit's board, which makes a change set of the
+        file (its shapes are made by the server, so no agent writes a board's JSON) -->
+    <agent-skill skill="board-drawing"><![CDATA[
+        This board is a file of the component: component://<component>/hemp/<path>. Read it, then draw on it with propose_edit,
+        its file's board: {items, links, frame} or {changes}, as the skill says for board_draw and board_change. A shape's link
+        may be hemp: or artifact:. Never write its JSON. A layout sketch (outline/) is made by the user with Draw sketch. The
+        editor shows an accepted change once the user opens the board again; what they have not saved there is not in the file.
+    ]]></agent-skill>
+    <agent-tool name="board_read" title="Read the board" authz-action="view">
+        <description>The frames, shapes, texts and arrows of the board's file as text, with ids and places: all, one frame, or ids.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="path" required="true"><description>board/Name.excalidraw or outline/Name.excalidraw</description></parameter>
+            <parameter name="frame"><description>Its id or title</description></parameter>
+            <parameter name="ids" type="List"><parameter name="id"/></parameter>
+        </in-parameters>
+        <actions><script><![CDATA[
+            const found = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').board(component, rootId, path)
+            if (found.error) { ec.message.addError(found.error); return null }
+            return ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').describe(found.scene, {frame, ids})
+        ]]></script></actions>
+    </agent-tool>
+
     <!-- the board as the editor opens it: its scene and the hash it was read at, read only and why, its links -->
     <transition name="board" method="get" read-only="true"><actions><script><![CDATA[
         const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')

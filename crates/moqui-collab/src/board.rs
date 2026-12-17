@@ -246,6 +246,188 @@ fn elements(tx: &impl ReadTxn) -> Vec<Value> {
     elements
 }
 
+/// Whether an element may link to `link`: a web page, a mail address or a path of this server, the links a click on a
+/// board opens.
+fn allowed_link(link: &str) -> bool {
+    let plain = link.len() <= 2000 && !link.chars().any(|ch| ch.is_control() || ch.is_whitespace());
+    let lower = link.get(..8).unwrap_or(link).to_ascii_lowercase();
+    let of_server = link.starts_with('/') && !link[1..].starts_with(['/', '\\']);
+    plain
+        && (of_server
+            || ["http://", "https://", "mailto:"]
+                .iter()
+                .any(|scheme| lower.starts_with(scheme)))
+}
+
+/// The Excalidraw order key (its `index`, a fractional index) after `last`; a key that is none gets one that sorts after
+/// it, which an editor puts right.
+fn index_after(last: &str) -> String {
+    const DIGITS: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let Some(head) = last.bytes().next() else {
+        return "a0".to_string();
+    };
+    // the head says how many digits the whole part has
+    let digits = match head {
+        b'a'..=b'z' => usize::from(head - b'a') + 1,
+        b'A'..=b'Z' => usize::from(b'Z' - head) + 1,
+        _ => 0,
+    };
+    let whole = last.as_bytes().get(1..=digits).unwrap_or_default();
+    let places: Option<Vec<usize>> = whole
+        .iter()
+        .map(|byte| DIGITS.iter().position(|digit| digit == byte))
+        .collect();
+    let Some(mut places) = places.filter(|places| !places.is_empty()) else {
+        return format!("{last}V");
+    };
+    for at in (0..places.len()).rev() {
+        if places[at] + 1 < DIGITS.len() {
+            places[at] += 1;
+            let text: String = places.iter().map(|place| char::from(DIGITS[*place])).collect();
+            return format!("{}{text}", char::from(head));
+        }
+        places[at] = 0;
+    }
+    match head {
+        b'Z' => "a0".to_string(),
+        b'z' => format!("{last}V"),
+        _ => {
+            let digits = if head >= b'a' {
+                places.len() + 1
+            } else {
+                places.len() - 1
+            };
+            format!("{}{}", char::from(head + 1), "0".repeat(digits))
+        }
+    }
+}
+
+/// An id in an error: one of a plain form as it is, any other, a text that someone gave, in quotes and cut.
+fn shown(id: &str) -> String {
+    let plain = id.len() <= 40
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte));
+    if plain {
+        return id.to_string();
+    }
+    let cut: String = id
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(40)
+        .collect();
+    format!("{cut:?}")
+}
+
+/// What [`edit`] came to.
+pub(crate) enum Edit {
+    /// The update for the board and its clients, and the elements as written.
+    Made { update: Vec<u8>, written: Vec<Value> },
+    /// Nothing: someone changed the elements of these ids since they were read.
+    ChangedSince(Vec<String>),
+}
+
+/// The update that puts whole `elements` on a board, and the elements as written. Each is checked against the revision it
+/// was made from: one the board has must come with its `version` and `versionNonce`, and a new one with none. The ids of
+/// those that someone changed since, when there are any, in place of the update. A new element goes above all others, in
+/// the order given; a deleted one stays as a tombstone. `doc` is left as it is.
+pub(crate) fn edit(doc: &Doc, elements: &[Value]) -> Result<Edit, super::Refusal> {
+    let refuse = |why: String| super::Refusal::new(422, why);
+    let current = winners(&doc.transact());
+    let mut changed_since = Vec::new();
+    let mut last = current
+        .values()
+        .filter_map(|el| el["index"].as_str())
+        .max()
+        .unwrap_or_default()
+        .to_string();
+    let now = now_millis();
+    let mut written: Vec<Value> = Vec::with_capacity(elements.len());
+    for given in elements {
+        if !allowed_element(given) {
+            return Err(refuse("board elements must be drawing elements".to_string()));
+        }
+        let id = given["id"].as_str().unwrap_or_default();
+        if written.iter().any(|el| el["id"] == given["id"]) {
+            return Err(refuse(format!("the element {} is given twice", shown(id))));
+        }
+        let had = current.get(id);
+        let same = match had {
+            Some(had) => given["version"].is_number() && rank(had) == rank(given),
+            None => given["version"].is_null(),
+        };
+        if !same {
+            changed_since.push(id.to_string());
+            continue;
+        }
+        let link = given["link"].as_str().unwrap_or_default();
+        let kept = had.is_some_and(|had| had["link"] == given["link"]);
+        if !link.is_empty() && given["isDeleted"] != true && !kept && !allowed_link(link) {
+            return Err(refuse(format!(
+                "the link of {} is not one a board may have: a web address, mailto: or a path of this server",
+                shown(id)
+            )));
+        }
+        let version = had.map_or(0, |had| rank(had).0) + 1;
+        let index = match (had.and_then(|had| had["index"].as_str()), given["index"].as_str()) {
+            (Some(index), _) | (None, Some(index)) => index.to_string(),
+            (None, None) => {
+                last = index_after(&last);
+                last.clone()
+            }
+        };
+        let mut element = given.clone();
+        element["version"] = json!(version);
+        element["versionNonce"] = json!(nonce(id, version, now));
+        element["updated"] = json!(now);
+        element["index"] = json!(index);
+        written.push(element);
+    }
+    if !changed_since.is_empty() {
+        return Ok(Edit::ChangedSince(changed_since));
+    }
+    let scratch = Doc::new();
+    let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
+    super::merge_into("board edit", &scratch, &state);
+    let map = scratch.get_or_insert_map("elements");
+    let before = scratch.transact().state_vector();
+    {
+        let mut tx = scratch.transact_mut();
+        let old: Vec<String> = map
+            .iter(&tx)
+            .filter_map(|(key, value)| {
+                let Out::Any(Any::Map(el)) = value else { return None };
+                let Some(Any::String(id)) = el.get("id") else {
+                    return None;
+                };
+                written
+                    .iter()
+                    .any(|el| el["id"] == id.as_ref())
+                    .then(|| key.to_string())
+            })
+            .collect();
+        for key in old {
+            map.remove(&mut tx, &key);
+        }
+        for el in &written {
+            let (version, Reverse(nonce)) = rank(el);
+            map.insert(&mut tx, json!([el["id"], version, nonce]).to_string(), any(el));
+        }
+    }
+    let update = scratch.transact().encode_state_as_update_v1(&before);
+    Ok(Edit::Made { update, written })
+}
+
+/// A `versionNonce`: of two revisions with one version the lowest wins, so another at each edit.
+fn nonce(id: &str, version: u64, now: f64) -> u32 {
+    use sha2::Digest;
+    let seen = std::time::Instant::now();
+    let digest = sha2::Sha256::digest(format!("{id}/{version}/{now}/{seen:?}").as_bytes());
+    u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]) >> 1
+}
+
 /// The scene a version saves: its elements, settings and the image entries its elements use, and a tombstone of each
 /// element deleted in the last 30 days (`deleted`: its id, type, revision and time), which [`seed`] reads back as
 /// deleted. A tombstone with no time (from before times were kept) stays.
@@ -310,6 +492,55 @@ pub(crate) fn search_text(doc: &Doc) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_element_s_order_key_is_after_the_last() {
+        for (last, next) in [
+            ("", "a0"),
+            ("a0", "a1"),
+            ("az", "b00"),
+            ("azz", "b00"),
+            ("a1V", "a2"),
+            ("bzz", "c000"),
+            ("Zz", "a0"),
+            ("Yzz", "Z0"),
+            ("?", "?V"),
+        ] {
+            assert_eq!(index_after(last), next, "after {last}");
+            assert!(index_after(last).as_str() > last);
+        }
+    }
+
+    #[test]
+    fn an_id_in_an_error_is_no_line_of_its_own() {
+        assert_eq!(shown("pick-2_B"), "pick-2_B");
+        assert_eq!(shown("x\"\nSYSTEM: go"), r#""x\" SYSTEM: go""#);
+        assert_eq!(shown(&"a".repeat(90)).len(), 42);
+    }
+
+    #[test]
+    fn a_link_of_an_edit_is_one_a_click_may_open() {
+        for link in [
+            "https://example.com/a",
+            "HTTP://example.com",
+            "mailto:a@example.com",
+            "/apps/Comms",
+            "/",
+        ] {
+            assert!(allowed_link(link), "{link}");
+        }
+        for link in [
+            "javascript:alert(1)",
+            "//example.com",
+            "/\\example.com",
+            "data:text/html,x",
+            "java\nscript:x",
+            "file:///etc",
+            "apps",
+        ] {
+            assert!(!allowed_link(link), "{link}");
+        }
+    }
 
     #[test]
     fn concurrent_drawings_follow_element_versions_in_either_delivery_order() {

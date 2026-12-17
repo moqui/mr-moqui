@@ -41,14 +41,14 @@ use serde_json::{json, Map, Value as Json};
 use super::catalog::{self, Catalog, Entry, Target};
 use super::format::ToolError;
 use super::lazy;
-use super::{Classification, ToolOutcome, ToolPolicy, ToolResult};
+use super::{Classification, ToolInput, ToolOutcome, ToolPolicy, ToolResult};
 use crate::approval::grant::DocumentAsk;
 use crate::approval::{
     self, audience, ApprovalRequest, ApprovalStatus, ApprovalView, ChangeRow, PreviewMode, Requested, Resumed,
     TargetKind,
 };
 use crate::run::context::TurnContext;
-use crate::run::{self, in_tx, quietly, CONVERSATION, TOOL_CALL};
+use crate::run::{self, in_tx, quietly, waits, CONVERSATION, TOOL_CALL};
 use crate::text_of;
 use moqui_core::context::{Error as ContextError, ErrorKind, ExecutionContextFactory};
 use moqui_core::entity::{fence, EntityFacade, EntityValue};
@@ -756,9 +756,80 @@ pub(super) fn run(ctx: &mut TurnContext<'_>, entry: &Entry, target: &ScreenTarge
             return refused;
         }
     }
-    match begin(ctx, entry, target, parameters) {
+    if let Some((_, source)) = mermaid_of(target, parameters) {
+        let asked = lazy::facade().map(|facade| super::page::ask_shapes(ctx, &facade, &source));
+        match asked {
+            Ok(Some(pause)) => return pause,
+            // the tool says what else it takes
+            Ok(None) => {}
+            Err(error) => return error.outcome(),
+        }
+    }
+    match begin(ctx, entry, target, parameters, None) {
         Ok(outcome) => outcome,
         Err(error) => error.outcome(),
+    }
+}
+
+/// The Mermaid source of a call that the user's page turns into shapes first, and its parameter.
+fn mermaid_of(target: &ScreenTarget, parameters: &Json) -> Option<(String, String)> {
+    let name = target.tool.mermaid.clone()?;
+    let source = parameters.get(&name)?.as_str()?.trim().to_string();
+    (!source.is_empty()).then_some((name, source))
+}
+
+/// Go on with a call whose Mermaid source the user's page was asked to turn into shapes: with them, or say why none came.
+pub(super) fn with_shapes(
+    ctx: &mut TurnContext<'_>,
+    entry: &Entry,
+    target: &ScreenTarget,
+    parameters: &Json,
+    input: &ToolInput,
+) -> ToolOutcome {
+    let ended = waits::Ended::of(input);
+    let shapes = match ended.as_ref().map_or(Err("no answer came from it".to_string()), shapes_of) {
+        Ok(shapes) => shapes,
+        Err(why) => {
+            return ToolError::new(
+                "mermaid",
+                format!(
+                    "Nothing was drawn and the user was not asked: their page did not turn the Mermaid into shapes: {why}. Put \
+                     the source right, or call {} without it, as its other parameters say.",
+                    entry.name
+                ),
+            )
+            .outcome()
+        }
+    };
+    match begin(ctx, entry, target, parameters, Some(shapes)) {
+        Ok(outcome) => outcome,
+        Err(error) => error.outcome(),
+    }
+}
+
+/// The shapes that the user's page answered, or why there are none.
+fn shapes_of(ended: &waits::Ended) -> Result<&Json, String> {
+    match ended.why {
+        waits::Why::Over => {}
+        waits::Why::Message => return Err("the user wrote first, so read that before you go on".to_string()),
+        waits::Why::Time | waits::Why::Lost => {
+            return Err(format!(
+                "it did not answer in {} seconds (its tab is closed, out of sight or of an older version)",
+                waits::PAGE_WAIT.as_secs()
+            ))
+        }
+    }
+    let found = &ended.found;
+    let detail = found["detail"].as_str().unwrap_or_default();
+    match (&found["shapes"], found["problem"].as_str()) {
+        (shapes @ Json::Array(_), None) => Ok(shapes),
+        (_, Some("mermaid")) => Err(format!(
+            "the source does not read as a diagram it can draw ({})",
+            crate::prompt::untrusted("page", detail)
+        )),
+        (_, Some("changed" | "elsewhere")) => Err("the user went on to another page or tab meanwhile".to_string()),
+        (Json::String(_), None) => Err("the diagram is too large, so draw a part of it".to_string()),
+        _ => Err("it could not".to_string()),
     }
 }
 
@@ -767,6 +838,7 @@ fn begin(
     entry: &Entry,
     target: &ScreenTarget,
     parameters: &Json,
+    shapes: Option<&Json>,
 ) -> Result<ToolOutcome, ToolError> {
     let factory = factory()?;
     let facade = lazy::facade()?;
@@ -790,6 +862,10 @@ fn begin(
         if let Some(value) = parameters.get(name) {
             arguments.insert(name.clone(), value.clone());
         }
+    }
+    // the model gives the text, as the schema has it, and the tool gets what the page made of it
+    if let (Some((name, source)), Some(shapes)) = (mermaid_of(target, parameters), shapes) {
+        arguments.insert(name, json!({"source": source, "shapes": shapes}));
     }
     let mut held = Held {
         binding: target.binding.clone(),
@@ -871,6 +947,20 @@ fn begin(
     } else {
         &entry.title
     };
+    let mut changes = rows(&checked, set.as_ref(), &target.binding, &secrets);
+    // the card has the Mermaid text, not the shapes it came to, which the preview counts
+    for row in changes
+        .iter_mut()
+        .filter(|row| target.tool.mermaid.as_ref() == Some(&row.field))
+    {
+        if let Some(source) = held
+            .arguments
+            .get(&row.field)
+            .and_then(|value| value["source"].as_str())
+        {
+            row.proposed = super::format::cut(source, VALUE_CHARS);
+        }
+    }
     let summary = match &document {
         Some(document) => format!("{label}: {}", document.title),
         None => label.clone(),
@@ -884,7 +974,7 @@ fn begin(
         classification: entry.classification,
         args: serde_json::to_value(&held).map_err(|error| ToolError::new("unavailable", error.to_string()))?,
         summary,
-        changes: rows(&checked, set.as_ref(), &target.binding, &secrets),
+        changes,
         snapshot: json!({"tool": entry.name, "title": label, "page": secrets.page(&target.binding),
             "screen": target.screen_title, "preview": preview, "previewHash": hash,
             "screenValues": set.as_ref().map(json_map), "around": around(&checked)}),

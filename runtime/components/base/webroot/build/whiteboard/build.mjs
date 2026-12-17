@@ -2,6 +2,7 @@
 // diagrams out with its own pele (no Mermaid), and the editor takes no Yjs.
 import { esbuildBinary, npmCommand } from '../tools.mjs';
 import { toLf } from '../js-kit.mjs';
+import { widthTable } from './widths.mjs';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, cpSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +88,7 @@ export function buildBoard(work, installed = false) {
     }
   }
   fonts(join(prod, 'fonts'));
+  outputs.set('excalidraw/widths.json', widthTable(outputs));
   outputs.set('excalidraw/editor.css', readFileSync(join(prod, 'index.css')));
   for (const file of ['flowchart.excalidrawlib', 'wireframe.excalidrawlib']) {
     outputs.set('excalidraw/library/' + file, toLf(readFileSync(join(source, 'library', file))));

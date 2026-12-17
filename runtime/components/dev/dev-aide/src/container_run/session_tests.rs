@@ -19,7 +19,7 @@ use crate::container_run::tree::tests::{checkout, git, git_in, Scratch, ADDON};
 use crate::container_run::tree::{Made, Swap, TreeCopy};
 
 /// The session of `scratch`'s checkout with a worktree of each of `mains`, named `wt-<name>` there.
-fn session(scratch: &Scratch, mains: &[&str]) -> Session {
+pub(crate) fn session(scratch: &Scratch, mains: &[&str]) -> Session {
     let checkout = checkout(scratch);
     let worktrees = mains
         .iter()
@@ -328,4 +328,38 @@ fn what_is_built_in_is_what_the_crates_include() {
     }
     assert!(seen > 30, "{seen}");
     assert!(missing.is_empty(), "BUILT_IN does not name {missing:#?}");
+}
+
+/// A command starts in the folder of a component, or of a repository by its main tree, as the run's tree has it; a path of the
+/// tree is from the repository its folder was copied from.
+#[test]
+fn a_folder_and_a_path_of_the_tree_are_found() {
+    let scratch = Scratch::new("session-origin");
+    let session = session(&scratch, &["stock"]);
+    let top = session.checkout.top.clone();
+    assert_eq!(session.folder_of("stock", None), Some(format!("{ADDON}/stock")));
+    assert_eq!(
+        session.folder_of("webroot", None).unwrap(),
+        "runtime/components/base/webroot"
+    );
+    assert_eq!(session.folder_of("the-checkout", Some(&top)).unwrap(), "");
+    let shop = top.join(ADDON).join("shop");
+    assert_eq!(session.folder_of("a-root", Some(&shop)), Some(format!("{ADDON}/shop")));
+    assert_eq!(session.folder_of("none", None), None);
+
+    let (_, made) = look(&session, None);
+    let origin = |path: &str| {
+        let origin = session.origin(&made, path).unwrap();
+        (origin.top, origin.relative, origin.in_worktree)
+    };
+    let worktree = std::fs::canonicalize(scratch.0.join("wt-stock")).unwrap();
+    let service = format!("{ADDON}/stock/service/stock.xml");
+    assert_eq!(origin(&service), (worktree, "service/stock.xml".to_string(), true));
+    assert_eq!(
+        origin(&format!("{ADDON}/shop/a.txt")),
+        (shop, "a.txt".to_string(), false)
+    );
+    let beside = format!("{ADDON}/stock-more/a.txt");
+    assert_eq!(origin(&beside), (top.clone(), beside.clone(), false));
+    assert_eq!(origin("moq"), (top, "moq".to_string(), false));
 }

@@ -697,12 +697,8 @@ fn clone_changes(location: &Path) -> Vec<String> {
     let git = |args: &[&str]| {
         let mut command = std::process::Command::new("git");
         // a read of the clone: nothing its config names runs (moqui_lib::git_read)
-        moqui_lib::git_read::isolate(&mut command);
-        command
-            .args(args)
-            .current_dir(location)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .output()
+        moqui_lib::git_read::isolate(&mut command, location, args)
+            .and_then(|()| command.env("GIT_TERMINAL_PROMPT", "0").output())
             .ok()
             .filter(|output| output.status.success())
             .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())

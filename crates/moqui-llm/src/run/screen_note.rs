@@ -464,6 +464,7 @@ mod tests {
                     document: None,
                     has_preview: false,
                     readers: None,
+                    mermaid: None,
                     has_take_back: false,
                     service: None,
                     input_schema: moqui_lib::json::from_json(&schema),

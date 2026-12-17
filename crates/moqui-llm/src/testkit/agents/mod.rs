@@ -59,6 +59,7 @@ use crate::provider::fake;
 use crate::run::{self, in_tx, quietly, RunState, StartRequest};
 use crate::screen::ScreenState;
 use crate::text_of;
+use crate::tools::screen_tool::ScreenBinding;
 use crate::tools::PauseKind;
 use moqui_core::context::framework_thread;
 use moqui_core::context::ExecutionContextFactory;
@@ -560,6 +561,11 @@ impl TaskJob<'_> {
                 surface: self.surface,
                 text: turn.say.clone(),
                 tail: Some(self.tail(state.as_ref())),
+                // as the drawer's: the agent is told of the tools of the page the user is on
+                page: state
+                    .as_ref()
+                    .filter(|_| matches!(self.surface, Surface::Drawer | Surface::Tui))
+                    .and_then(|state| ScreenBinding::new(&state.path, &state.parameters)),
                 attachments,
                 said: Some(json!(true)),
                 ..StartRequest::default()

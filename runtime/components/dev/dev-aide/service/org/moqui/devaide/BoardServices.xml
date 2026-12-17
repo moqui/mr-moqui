@@ -60,6 +60,26 @@ along with this software (see the LICENSE.md file). If not, see
             error = out.conflict ? out.error : null
         ]]></script></actions>
     </service>
+    <service verb="make" noun="HempBoardText" allow-remote="false" read-only="true">
+        <description>The text of a board file after shapes or changes that an agent proposes (propose_edit's board), made by the
+            whiteboard's own rules (WikiBoardTools.js of the framework), so that no agent writes a board's JSON. Nothing is
+            written. words says what it does; overlaps what then stands on something else.</description>
+        <in-parameters>
+            <parameter name="text" allow-html="any"><description>The file as it is; empty for a new board</description></parameter>
+            <parameter name="board" type="Map" required="true" allow-html="any"><description>items, links, frame and direction, or changes,
+                as the tools board_draw and board_change take them</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="text"/><parameter name="words"/><parameter name="overlaps" type="List"/></out-parameters>
+        <actions><script><![CDATA[
+            const boards = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+            try {
+                const out = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardTools.js').redraw(text || null, board, ['hemp', 'artifact'])
+                const problem = boards.sceneProblem(out.text)
+                if (problem) ec.message.addError(problem)
+                else ({text, words, overlaps} = out)
+            } catch (err) { ec.message.addError(String(err.message || err)) }
+        ]]></script></actions>
+    </service>
     <service verb="draw" noun="HempSketch" allow-remote="false" read-only="true">
         <description>Draw sketch (plans/Dev-HEMP.md 7.2, H25): the skeleton of a layout sketch from a Screen Outline, a
             frame per section in order and a wireframe shape per element labelled with its label and linked to it

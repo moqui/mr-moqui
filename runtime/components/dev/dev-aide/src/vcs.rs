@@ -465,10 +465,7 @@ fn get_status(
     let context = Context::of(ec, Tier::View)?;
     let root = git_root(&context, parameters)?;
     let git = context.git();
-    let status = git::parse_status(&git.read(
-        &root.path,
-        &["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"],
-    )?);
+    let status = git.status(&root.path, &["--branch", "--untracked-files=all"])?;
     let branches = git::parse_branches(
         &git.read(&root.path, &["for-each-ref", git::BRANCH_FORMAT, "refs/heads"])
             .unwrap_or_default(),
@@ -488,6 +485,8 @@ fn get_status(
                 "index": entry.index.to_string(), "worktree": entry.worktree.to_string(),
                 "staged": entry.staged(), "unstaged": entry.unstaged(), "conflicted": entry.conflicted,
                 "untracked": entry.index == '?',
+                // touched, and its filter is not run to look at it: whether it is changed is not known
+                "filtered": entry.filtered,
                 "site": root.is_site_path(&entry.path),
             })
         })
@@ -725,10 +724,9 @@ fn discard_files(
     for path in &paths {
         context.may_write(root, path)?;
     }
-    let status = git::parse_status(&context.git().read(
-        &root.path,
-        &["status", "--porcelain=v2", "-z", "--untracked-files=all", "--", "."],
-    )?);
+    let status = context
+        .git()
+        .status(&root.path, &["--untracked-files=all", "--", "."])?;
     let (untracked, tracked): (Vec<String>, Vec<String>) = paths.into_iter().partition(|path| {
         status
             .entries
@@ -820,6 +818,9 @@ fn commit(
     }
     if flag(parameters, "skipHooks") {
         args.push("--no-verify");
+    }
+    if flag(parameters, "unsigned") {
+        args.push("--no-gpg-sign");
     }
     let env = author_env(context);
     let output = context.git().run(&root.path, Mode::Write, &args, &env, Some(message))?;
@@ -1278,9 +1279,10 @@ fn publish_site(
     let root = git_root(&context, parameters)?;
     let site_dirs = site_dirs(root)?;
     let git = context.git();
-    let mut status_args = vec!["status", "--porcelain=v2", "-z", "--untracked-files=all", "--"];
+    let mut status_args = vec!["--untracked-files=all", "--"];
     status_args.extend(site_dirs.iter().map(String::as_str));
-    let changed: Vec<String> = git::parse_status(&git.read(&root.path, &status_args)?)
+    let changed: Vec<String> = git
+        .status(&root.path, &status_args)?
         .entries
         .into_iter()
         .filter(|entry| entry.index != '!')

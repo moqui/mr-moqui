@@ -553,6 +553,8 @@ pub(crate) fn request_approval(
         preview: PreviewMode::None,
         handoff: None,
         always_asks: false,
+        place: approval::ActPlace::Live,
+        kept: Json::Null,
         plan_allows: None,
         asks: None,
         facts: Json::Null,

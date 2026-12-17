@@ -534,6 +534,24 @@ impl AgentTool for RunTool {
         {
             return screen_tool::resume(ctx, &view);
         }
+        // a screen's tool whose Mermaid the user's page was asked for: not asked of the user yet
+        if input.kind == "wait" {
+            match prepare(ctx, &args) {
+                Ok((entry, parameters)) => {
+                    if let Target::ScreenTool(target) = &entry.target {
+                        ctx.approvals.inner_tool = Some(entry.name.clone());
+                        return screen_tool::with_shapes(ctx, &entry, target, &parameters, input);
+                    }
+                }
+                // turned off since, or gone; an add-on tool's is told below
+                Err(error) => {
+                    let of_screen = |entry: &Entry| matches!(entry.target, Target::ScreenTool(_));
+                    if catalog_of(ctx, &facade).is_ok_and(|all| all.get(&name).is_none_or(of_screen)) {
+                        return error.outcome();
+                    }
+                }
+            }
+        }
         let catalog = match catalog_of(ctx, &facade) {
             Ok(catalog) => catalog,
             Err(error) => return error.outcome(),
@@ -1202,6 +1220,8 @@ fn approval_request(
         preview: exposure.preview,
         handoff: None,
         always_asks: false,
+        place: approval::ActPlace::Live,
+        kept: Json::Null,
         plan_allows: None,
         asks: None,
         facts,

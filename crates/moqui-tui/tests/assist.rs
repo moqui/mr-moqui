@@ -1149,13 +1149,20 @@ fn auto_approve_is_explained_once_and_a_denied_call_is_allowed_once() {
             "text": "Judged by judge-1, not tested: how well it judges is not known"}});
     let (mut view, link, _) = asked_of(agent, "/mode auto");
     press(&mut view, Key::Enter);
+    // the box wraps it where the words before it end
     let shown = view.screen_text(100, 40);
+    let words: Vec<&str> = shown.split(|ch: char| ch.is_whitespace() || ch == '│').collect();
+    let words = words
+        .into_iter()
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     assert!(
-        shown.contains("judge-1, not tested: how well it judges"),
+        words.contains("judge-1, not tested: how well it judges"),
         "who judges: {shown}"
     );
     assert!(
-        shown.contains("Turn on Auto-approve?") && shown.contains("starts in Manual."),
+        words.contains("Turn on Auto-approve?") && words.contains("starts in Manual."),
         "all of it: {shown}"
     );
     press(&mut view, Key::Enter);

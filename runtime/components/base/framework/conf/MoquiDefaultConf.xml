@@ -1173,6 +1173,7 @@
         <service-file location="component://framework/service/org/moqui/resource/SpreadsheetServices.xml"/>
         <service-file location="component://framework/service/org/moqui/impl/SystemMessageServices.xml"/>
         <service-file location="component://framework/service/org/moqui/impl/UserServices.xml"/>
+        <service-file location="component://framework/service/org/moqui/agent/AgentServices.xml"/>
         <service-file location="component://framework/service/org/moqui/resource/WikiServices.xml"/>
         <service-file location="component://framework/service/org/moqui/search/SearchServices.xml"/>
         <service-file location="component://framework/service/org/moqui/sftp/SftpMessageServices.xml"/>

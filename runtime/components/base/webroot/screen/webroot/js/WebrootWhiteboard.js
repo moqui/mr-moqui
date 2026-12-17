@@ -82,6 +82,28 @@
         await moqui.loadScript(base + "converter.js", null, () => !!root.MoquiBoardMermaid);
         return root.MoquiBoardMermaid;
     };
+    /** What is selected, by id, and the title of the frame that takes the most of the window. */
+    board.shownNow = (elements, state) => {
+        const live = elements.filter(e => !e.isDeleted), picked = new Set();
+        for (const e of live) if (state.selectedElementIds && state.selectedElementIds[e.id]) picked.add(e.containerId || e.id);
+        // an id is a text of anyone's who drew: one of no plain form is told in quotes, cut, as the server tells it
+        const told = id => /^[A-Za-z0-9_-]{1,40}$/.test(id) ? id : JSON.stringify(id.replace(/\s+/g, " ").trim().slice(0, 40));
+        const ids = [...picked].map(told), zoom = (state.zoom && state.zoom.value) || 1;
+        const left = -state.scrollX, top = -state.scrollY, right = left + state.width / zoom, bottom = top + state.height / zoom;
+        let frame = null, most = 0;
+        for (const e of live) if (e.type === "frame") {
+            const area = Math.max(0, Math.min(right, e.x + e.width) - Math.max(left, e.x)) * Math.max(0, Math.min(bottom, e.y + e.height) - Math.max(top, e.y));
+            if (area > most) { most = area; frame = e; }
+        }
+        return {...(ids.length ? {selectedShapes: ids.slice(0, 8).join(", ") + (ids.length > 8 ? " and " + (ids.length - 8) + " more" : "")} : {}),
+            ...(frame ? {frameInView: told(frame.id) + (frame.name ? " " + JSON.stringify(String(frame.name).replace(/\s+/g, " ").slice(0, 60)) : "")} : {})};
+    };
+    /** The shapes a Mermaid source comes to, as the converter's element skeletons; one it can only draw as a picture is refused. */
+    board.shapesOf = async source => {
+        const made = await (await board.converter()).parseMermaidToExcalidraw(source);
+        if (!made.elements.length || made.elements.some(e => e.type === "image")) throw Error("The diagram has no shapes");
+        return clean(made.elements);
+    };
     const defaultLibraries = ["wireframe", "flowchart"].map(name => base + "library/" + name + ".excalidrawlib");
     function serialize(elements, state, files) {
         const shown = elements.filter(e => !e.isDeleted && board.allowed(e)).slice().sort(sortElements);
@@ -103,7 +125,7 @@
         emits: ["editors", "saved", "open-link", "unfollow", "error", "ready", "link-selected"],
         data() {
             return { ready: false, canEdit: false, error: "", failed: false, source: null, editingFrame: "",
-                selectedMermaid: null, selectedLink: "", previewText: "", converting: false };
+                selectedMermaid: null, selectedLink: "", previewText: "", converting: false, shown: null };
         },
         mounted() { this.open(); },
         beforeUnmount() {
@@ -113,6 +135,7 @@
             this.flushChanges();
             clearTimeout(this.previewTimer);
             clearTimeout(this.connectTimer);
+            clearTimeout(this.shownTimer);
             if (this.provider) this.provider.destroy();
             if (this.awareness) this.awareness.destroy();
             if (this.doc) this.doc.destroy();
@@ -123,7 +146,14 @@
             dark() { this.draw(); },
             follow() { this.presence(); }
         },
-        computed: { dark() { return this.$q && this.$q.dark.isActive; } },
+        computed: {
+            dark() { return this.$q && this.$q.dark.isActive; },
+            // what Assist is told of it with each message; of a board on a call's stage also where its tools are
+            stateNow() {
+                const root = ((moqui.config && moqui.config.calls && moqui.config.calls.appRoot) || "/apps/BasicComms").replace(/^\/qapps\//, "/apps/");
+                return {...(this.shown || {}), ...(this.stage && this.wikiPageId ? {boardInCall: root + "/Boards/Board?wikiPageId=" + encodeURIComponent(this.wikiPageId)} : {})};
+            }
+        },
         methods: {
             t(text) { return moqui.l10n ? moqui.l10n.localize(text) : text; },
             report(err) { this.error = String(err.message || err); this.$emit("error", this.error); },
@@ -268,6 +298,8 @@
             },
             changed(els, state, files) {
                 if (this.closed || this.failed) return;
+                clearTimeout(this.shownTimer);
+                this.shownTimer = setTimeout(() => { this.shown = board.shownNow(els, state); }, 200);
                 const picked = els.filter(e => !e.isDeleted && state.selectedElementIds[e.id]);
                 const frame = picked.find(e => e.type === "frame") || els.find(e => picked.some(p => p.frameId === e.id));
                 this.selectedMermaid = frame && frame.customData && frame.customData.mermaid ? frame.id : null;
@@ -507,6 +539,7 @@
                 this.error ? h("p",{role:"alert",class:"text-negative"},this.error) : null,
                 this.failed && this.previewUrl ? h("img",{src:this.previewUrl,alt:this.t("Board preview"),style:"max-width:100%"}) : null,
                 this.failed ? btn("Download board",()=>this.download("excalidraw").catch(this.report)) : null,
+                h(c("m-screen-context"), {state: this.stateNow}),
                 h("div",{ref:"canvas",style:{height:this.stage?"min(62dvh,44rem)":"min(72vh,56rem)",minHeight:"16rem",display:this.failed?"none":"block"},
                     onWheel:()=>{if(this.follow)this.$emit("unfollow");},onPointerdown:()=>{if(this.follow)this.$emit("unfollow");}}), dialog
             ]);

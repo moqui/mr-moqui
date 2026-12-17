@@ -265,12 +265,12 @@ fn statuses(git: &Git, root: &Root, dir: &str) -> Vec<(String, char)> {
     if root.kind != RootKind::Git {
         return Vec::new();
     }
-    let mut args = vec!["status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignored"];
+    let mut args = vec!["--untracked-files=all", "--ignored"];
     if !dir.is_empty() {
         args.extend(["--", dir]);
     }
-    match git.read(&root.path, &args) {
-        Ok(out) => git::parse_status(&out)
+    match git.status(&root.path, &args) {
+        Ok(status) => status
             .entries
             .into_iter()
             .map(|entry| (entry.path.trim_end_matches('/').to_string(), entry.letter()))
@@ -408,11 +408,7 @@ fn get_overview(
             "components": root.components.iter().map(|component| component.name.as_str()).collect::<Vec<_>>().join(", "),
         });
         if root.kind == RootKind::Git && git_available {
-            if let Ok(out) = git.read(
-                &root.path,
-                &["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"],
-            ) {
-                let status = git::parse_status(&out);
+            if let Ok(status) = git.status(&root.path, &["--branch", "--untracked-files=all"]) {
                 let site = status
                     .entries
                     .iter()

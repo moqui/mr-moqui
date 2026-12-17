@@ -29,8 +29,8 @@ and `book/User-Interface-Design.md#screen-flow-and-menu-structure` (`source` `co
    reviews. A response that opens another screen links its outline (`type="target"`). Functional only: no fonts,
    colours or sizes. An id is `s`, `e` or `f` and four random lowercase letters or digits, unique in the file.
 4. Answer with the outline and the activities it designs. Never make a layout sketch and never write a board's JSON
-   (`.excalidraw`): a board's shapes are made in the browser, so tell the user to use **Draw sketch** on the outline in
-   Boards when a layout is still open. The prototype is made by **Create screen** on the outline, which writes its link
+   (`.excalidraw`): tell the user to use **Draw sketch** on the outline in Boards when a layout is still open. (A diagram on
+   a board is `propose_edit`'s `board`, the skill `board-drawing`.) The prototype is made by **Create screen** on the outline, which writes its link
    and its tag; a change set of yours that builds the screen writes the outline's `prototype` link and the screen's tag
    (`set-tag`) together, never one without the other.
 5. The fields' data mapping (`maps` links) is the System Architect's: `hemp-data`.
