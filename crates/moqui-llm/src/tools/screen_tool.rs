@@ -31,7 +31,7 @@
 //! What undoes a call (the `inverse` of a tool with a `take-back`) is kept with it, for its user to run once
 //! ([`take_back`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use moqui_db::sql::Condition;
@@ -77,7 +77,9 @@ pub struct ScreenBinding {
 }
 
 impl ScreenBinding {
-    /// The page at `path`, its query's parameters under `parameters`; None for what is no plain path from the root.
+    /// The page at `path`, its query's parameters under `parameters`; None for what is no plain path from the root. The path
+    /// is kept as a URL has it, each name encoded once however it came, as a screen's path is read: what follows a
+    /// screen that takes any path below it is text of anyone's.
     pub fn new(path: &str, parameters: &BTreeMap<String, String>) -> Option<Self> {
         let (bare, query) = path.split_once('?').unwrap_or((path, ""));
         let decode = moqui_core::web::percent_decode;
@@ -88,12 +90,29 @@ impl ScreenBinding {
             .collect();
         all.extend(parameters.iter().map(|(name, value)| (name.clone(), value.clone())));
         all.retain(|name, value| !name.is_empty() && !value.is_empty());
-        Some(Self {
-            path: crate::assist::state::session_path(bare)?
-                .trim_end_matches('/')
-                .to_string(),
-            parameters: all,
-        })
+        let names: Vec<String> = crate::assist::state::session_path(bare)?
+            .split('/')
+            .filter(|name| !name.is_empty())
+            .map(moqui_core::web::percent_decode_path)
+            .collect();
+        if names.iter().any(|name| name == "..") {
+            return None;
+        }
+        let path = if names.is_empty() {
+            String::new()
+        } else {
+            moqui_core::screen::encode_path(&names)
+        };
+        Some(Self { path, parameters: all })
+    }
+
+    /// Whether `other` is the same page to tools that declare the parameters `takes`: another page of a list, or a
+    /// parameter that is the screen's own, makes no other document.
+    pub fn same(&self, other: &Self, takes: &BTreeSet<String>) -> bool {
+        self.path == other.path
+            && takes
+                .iter()
+                .all(|name| self.parameters.get(name) == other.parameters.get(name))
     }
 
     /// The path with its parameters as a query, as `run_tool` takes it in `screen`.
@@ -131,6 +150,9 @@ pub struct Offer {
     pub binding: ScreenBinding,
     /// The names of its tools then.
     pub tools: Vec<String>,
+    /// The names of the parameters they declare.
+    #[serde(default)]
+    pub takes: BTreeSet<String>,
 }
 
 /// The pages whose tools the conversation's agent was told of, the last told last. A value that does not read is logged
@@ -159,7 +181,9 @@ fn offers_of(row: Option<&EntityValue>, conversation_id: &str) -> Vec<Offer> {
 }
 
 /// Keep that the conversation's agent is told of the tools `tools` of the page `binding`, now: a call that names a tool and
-/// no page is of the last page told that has it. Call it wherever the agent is told, the first time and later.
+/// no page is of the last page told that has it. `takes` is the parameters they declare: a page with the same values of those
+/// ([`ScreenBinding::same`]) takes the place of the one told before. Call it wherever the agent is told, the first time
+/// and later.
 ///
 /// # Errors
 ///
@@ -169,6 +193,7 @@ pub fn offer(
     conversation_id: &str,
     binding: &ScreenBinding,
     tools: Vec<String>,
+    takes: BTreeSet<String>,
 ) -> Result<(), Error> {
     let _lifted = fence::lift();
     quietly(|| {
@@ -184,10 +209,11 @@ pub fn offer(
             };
             let mut offers = offers_of(Some(&row), conversation_id);
             let before = offers.clone();
-            offers.retain(|offer| offer.binding != *binding);
+            offers.retain(|offer| !offer.binding.same(binding, &takes));
             offers.push(Offer {
                 binding: binding.clone(),
                 tools,
+                takes,
             });
             let extra = offers.len().saturating_sub(OFFERS);
             offers.drain(..extra);

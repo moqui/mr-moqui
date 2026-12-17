@@ -403,7 +403,7 @@ impl AgentTool for PageTool {
         let told = (action == "go")
             .then(|| came_to(ctx, &args, field("path")))
             .flatten()
-            .and_then(|page| screen_note::on_go(ctx, &page));
+            .and_then(|page| screen_note::on_go(ctx, &page, true));
         ToolOutcome::Done(ToolResult {
             text: untrusted("page", &text),
             data: Some(json!({"action": action, "path": field("path"), "title": field("title")})),
@@ -429,7 +429,9 @@ fn came_to(ctx: &TurnContext<'_>, args: &Json, path: &str) -> Option<ScreenBindi
         .and_then(|state| ScreenBinding::new(&state.path, &state.parameters));
     let asked = || ScreenBinding::new(args["path"].as_str()?, &none);
     let same = |found: &ScreenBinding| found.path == page.path;
-    kept.filter(same).or_else(|| asked().filter(same)).or(Some(page.clone()))
+    kept.filter(same)
+        .or_else(|| asked().filter(same))
+        .or(Some(page.clone()))
 }
 
 pub(super) const USE_SCREEN: &str =

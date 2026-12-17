@@ -40,6 +40,7 @@ use crate::run::AgentDef;
 use crate::skills::{content_hash, Audience, SkillIndex};
 use crate::tools::catalog::{parameter_text, Catalog, Entry, Target};
 use crate::tools::screen_tool::{self, ScreenBinding};
+use crate::tools::title::without_secrets;
 use crate::tools::{lazy, ToolPolicy};
 use crate::window::{self, History};
 
@@ -58,11 +59,11 @@ const PAGE_CHARS: usize = 600;
 
 const INTRO: &str =
     "This screen has tools for you. Run one with run_tool, with its name and the parameters as they are \
-here; it works on this page. A write waits for the user's approval.";
+here: without its screen it works on the page you were told of last. A write may ask the user first.";
 /// The same for an MCP client, whose calls have no conversation that keeps the page.
 const INTRO_MCP: &str =
     "This screen has tools for you. Run one with run_tool, with its name, the parameters as they are \
-here and this page in screen. A write waits for the user's approval.";
+here and this page in screen. A write may ask the user first.";
 
 /// What is told of a page's tools, and the mark that its message keeps under [`TOOLS`].
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +88,10 @@ pub(crate) struct ScreenNotes<'a> {
 /// The tools of a page, as they are told.
 struct Offered {
     page: ScreenBinding,
+    /// The page as it is told: without the parameters whose values are secret.
+    url: String,
+    /// The names of the parameters the tools declare.
+    takes: BTreeSet<String>,
     title: String,
     names: Vec<String>,
     intro: &'static str,
@@ -105,8 +110,8 @@ impl Offered {
         if let Some(message_id) = message_id {
             mark["message"] = json!(message_id);
         }
-        // the parameters of a page come from a browser: the query is encoded, and one line
-        let page = one_line(&self.page.url(), PAGE_CHARS);
+        // a page comes from a browser: its path and its query are encoded, and on one line
+        let page = one_line(&self.url, PAGE_CHARS);
         let text = if known {
             format!(
                 "<screen-tools screen=\"{page}\">{}: as described before, with run_tool, on this page</screen-tools>",
@@ -120,6 +125,7 @@ impl Offered {
                 self.body
             )
         };
+        mark["length"] = json!(text.len());
         Told { text, mark }
     }
 
@@ -133,6 +139,12 @@ impl Offered {
     fn hash(&self) -> String {
         content_hash(&self.body).chars().take(16).collect()
     }
+}
+
+/// The length of what a tool result's metadata says it told, in bytes at the end of its text.
+pub(crate) fn told_length(metadata: &serde_json::Map<String, Json>) -> usize {
+    let length = metadata.get(TOOLS).and_then(|mark| mark["length"].as_u64());
+    length.and_then(|length| usize::try_from(length).ok()).unwrap_or(0)
 }
 
 /// What the messages still sent told of screens' tools: not those summarized, nor a result sent as its digest.
@@ -180,6 +192,8 @@ impl ScreenNotes<'_> {
             .filter(|name| self.usable.contains(SKILL_TOOL) && self.has_skill(name));
         Some(Offered {
             page: page.clone(),
+            url: self.shown_url(page),
+            takes: screen.parameters,
             title: screen.title,
             names: tools.iter().map(|entry| entry.name.clone()).collect(),
             intro: match self.surface {
@@ -188,6 +202,17 @@ impl ScreenNotes<'_> {
             },
             body: body(screen.skill.as_ref(), file, &tools),
         })
+    }
+
+    /// The page's URL without the parameters that a secret's name or value has, as the text of an answer has none.
+    fn shown_url(&self, page: &ScreenBinding) -> String {
+        let llm = crate::facade(self.factory);
+        let keys = &llm.conf().content_log.redact_keys;
+        let mut shown = page.clone();
+        shown.parameters.retain(|name, value| {
+            !crate::assist::state::secret_field(name, keys) && without_secrets(value, keys) == *value
+        });
+        shown.url()
     }
 
     /// Whether the agent may load the skill `name` here.
@@ -205,7 +230,13 @@ impl ScreenNotes<'_> {
     /// Keep that the conversation's agent is told of the page now, for a call that names none.
     fn offer(&self, offered: &Offered) -> Result<(), Error> {
         match self.conversation_id {
-            Some(id) => screen_tool::offer(self.facade, id, &offered.page, offered.names.clone()),
+            Some(id) => screen_tool::offer(
+                self.facade,
+                id,
+                &offered.page,
+                offered.names.clone(),
+                offered.takes.clone(),
+            ),
             None => Ok(()),
         }
     }
@@ -228,46 +259,56 @@ impl ScreenNotes<'_> {
             return Ok(false);
         };
         let told = offered.told(&marks(history), Some(&message_id));
-        self.append(history, run, holder, &offered, told)?;
+        self.offer(&offered)?;
+        self.append(history, run, holder, told)?;
         Ok(true)
     }
 
     /// A compaction took blocks out: those of the user's page and of the page the agent's own screen is on are told again
-    /// at the end of `history`, stored too.
+    /// at the end of `history`, stored too. The page a call without one works on stays the one told last, so it stays last
+    /// here: the pages are told in the order they were before, with a line for one whose block is still there.
     ///
     /// # Errors
     ///
     /// Returns an error when they cannot be stored.
     pub(crate) fn after_compaction(&self, history: &mut History, run: &RunRow, holder: &Holder) -> Result<(), Error> {
-        let own = match self.conversation_id {
-            Some(id) => quietly(|| crate::screen::load_state(self.facade, id))?
-                .and_then(|state| ScreenBinding::new(&state.path, &state.parameters)),
-            None => None,
+        let Some(id) = self.conversation_id else {
+            return Ok(());
         };
-        let pages = user_page(history).map(|(_, page)| page).into_iter().chain(own);
-        for page in pages {
-            if let Some(offered) = self.offered(&page) {
-                let marks = marks(history);
-                if !offered.known(&marks) {
-                    let told = offered.told(&marks, None);
-                    self.append(history, run, holder, &offered, told)?;
-                }
+        let offers = quietly(|| screen_tool::offered(self.facade, id))?;
+        if offers.is_empty() {
+            return Ok(());
+        }
+        let own = quietly(|| crate::screen::load_state(self.facade, id))?
+            .and_then(|state| ScreenBinding::new(&state.path, &state.parameters));
+        let pages: Vec<ScreenBinding> = user_page(history)
+            .map(|(_, page)| page)
+            .into_iter()
+            .chain(own)
+            .collect();
+        let last = offers.len() - 1;
+        let mut again = false;
+        for (index, offer) in offers.iter().enumerate() {
+            let here = pages.iter().any(|page| offer.binding.same(page, &offer.takes));
+            if !here && !(again && index == last) {
+                continue;
+            }
+            let Some(offered) = self.offered(&offer.binding) else {
+                continue;
+            };
+            let marks = marks(history);
+            if again || !offered.known(&marks) {
+                let told = offered.told(&marks, None);
+                self.append(history, run, holder, told)?;
+                again = true;
             }
         }
         Ok(())
     }
 
-    fn append(
-        &self,
-        history: &mut History,
-        run: &RunRow,
-        holder: &Holder,
-        offered: &Offered,
-        told: Told,
-    ) -> Result<(), Error> {
+    fn append(&self, history: &mut History, run: &RunRow, holder: &Holder, told: Told) -> Result<(), Error> {
         let metadata = serde_json::Map::from_iter([(TOOLS.to_string(), told.mark)]);
-        mode_note::append(self.facade, run, holder, history, told.text, metadata)?;
-        self.offer(offered)
+        mode_note::append(self.facade, run, holder, history, told.text, metadata)
     }
 }
 
@@ -279,9 +320,9 @@ fn user_page(history: &History) -> Option<(String, ScreenBinding)> {
     Some((entry.message_id.clone(), page))
 }
 
-/// What the answer of a `go` to `page` ends with: the tools of that screen, or their names when the conversation has the
-/// block. None for a screen with no tools for this user and agent.
-pub(crate) fn on_go(ctx: &TurnContext<'_>, page: &ScreenBinding) -> Option<Box<Told>> {
+/// What the answer that came to `page` ends with, by a go (`went`) or a press: the tools of that screen, or their names when
+/// the conversation has the block. None for a screen with no tools for this user and agent, and for the page told last.
+pub(crate) fn on_go(ctx: &TurnContext<'_>, page: &ScreenBinding, went: bool) -> Option<Box<Told>> {
     let factory = crate::tools::apps::factory().ok()?;
     // most screens have none: nothing else is read for them
     if page.tools(&factory).ok()?.tools.is_empty() {
@@ -289,7 +330,8 @@ pub(crate) fn on_go(ctx: &TurnContext<'_>, page: &ScreenBinding) -> Option<Box<T
     }
     let facade = factory.entity()?;
     let policy = lazy::policy_of(ctx, &facade).ok()?;
-    let judge = crate::tools::discover::Judge::of(ctx, &policy, &[]);
+    let role_groups = ctx.agent.role_groups();
+    let judge = crate::tools::discover::Judge::of(ctx, &policy, &role_groups);
     let notes = ScreenNotes {
         factory: &factory,
         facade: &facade,
@@ -301,17 +343,25 @@ pub(crate) fn on_go(ctx: &TurnContext<'_>, page: &ScreenBinding) -> Option<Box<T
         usable: judge.offered.difference(&judge.tools_off).cloned().collect(),
     };
     let offered = notes.offered(page)?;
-    let told = || -> Result<Told, Error> {
-        let history = match notes.conversation_id {
-            Some(id) => quietly(|| window::load(&facade, id))?,
-            None => History::default(),
+    let told = || -> Result<Option<Told>, Error> {
+        let Some(id) = notes.conversation_id else {
+            return Ok(Some(offered.told(&[], None)));
         };
+        let history = quietly(|| window::load(&facade, id))?;
+        let marks = marks(&history);
+        let before = quietly(|| screen_tool::offered(&facade, id))?;
+        let last = before
+            .last()
+            .is_some_and(|offer| offer.binding.same(page, &offered.takes));
+        // also for the page told last: its other parameters may be new
         notes.offer(&offered)?;
-        Ok(offered.told(&marks(&history), None))
+        // an MCP client's context is its own: no message of ours has the block, so a go there has it each time
+        Ok((!last || (went && !offered.known(&marks))).then(|| offered.told(&marks, None)))
     };
     told()
         .map_err(|error| tracing::error!("the tools of the page {} could not be told: {error}", page.url()))
         .ok()
+        .flatten()
         .map(Box::new)
 }
 

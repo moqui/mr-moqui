@@ -215,6 +215,8 @@ impl AgentTool for ScreenTool {
                 answer.follow = events;
             }
         }
+        // a record's text cannot write a block of the server's, such as the screen's tools told after it
+        answer.text = crate::prompt::elide_markers(&answer.text);
         if let Some(problem) = refused {
             answer.ok = false;
             answer.text = replace_outcome(&answer.text, &format!("--- error {problem}"));
@@ -227,10 +229,10 @@ impl AgentTool for ScreenTool {
         } else {
             Some(None)
         };
-        let told = (answer.held.is_none())
-            .then(|| told_of(ctx, &factory, &conversation_id, &answer, command.go.is_some()))
-            .flatten();
         keep_state(ctx, &factory, &conversation_id, &answer.state);
+        let told = (answer.held.is_none())
+            .then(|| told_of(ctx, &answer, command.go.is_some()))
+            .flatten();
         // the lessons of the screen it went to (plan 7.5): the approved ones and the user's own, wrapped as untrusted
         if command.go.is_some() && answer.held.is_none() {
             add_lessons(ctx, &mut answer.text, &answer.path);
@@ -278,24 +280,10 @@ impl AgentTool for ScreenTool {
     }
 }
 
-/// The tools of the page an answer came to, by a `go` or since the conversation's screen was on another page before (a press
-/// led there): asked before this answer's state is kept.
-fn told_of(
-    ctx: &TurnContext<'_>,
-    factory: &ExecutionContextFactory,
-    conversation_id: &str,
-    answer: &ScreenAnswer,
-    go: bool,
-) -> Option<Box<screen_note::Told>> {
+/// The tools of the page an answer came to, by a `go` or by a press that led there.
+fn told_of(ctx: &TurnContext<'_>, answer: &ScreenAnswer, went: bool) -> Option<Box<screen_note::Told>> {
     let page = ScreenBinding::new(&answer.path, &answer.parameters)?;
-    let before = || {
-        let facade = factory.entity()?;
-        let state = crate::run::quietly(|| screen::load_state(&facade, conversation_id)).ok()??;
-        ScreenBinding::new(&state.path, &state.parameters)
-    };
-    (go || before().as_ref() != Some(&page))
-        .then(|| screen_note::on_go(ctx, &page))
-        .flatten()
+    screen_note::on_go(ctx, &page, went)
 }
 
 /// Keep the session's state for the conversation: a step writes it only while its node holds the run's lease, a
@@ -641,6 +629,7 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
             // a save may answer with a secret it made, in a message ("token: …"): the user reads it in their own page
             let llm = crate::facade(factory);
             answer.text = super::title::without_secrets(&answer.text, &llm.conf().content_log.redact_keys);
+            answer.text = crate::prompt::elide_markers(&answer.text);
             approval::finish(
                 ctx,
                 &grant.approval_id,
@@ -649,8 +638,8 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
             );
             let mut told = None;
             if let Some(conversation_id) = ctx.screen.as_deref().map(|handle| handle.conversation_id.clone()) {
-                told = told_of(ctx, factory, &conversation_id, &answer, false);
                 keep_state(ctx, factory, &conversation_id, &answer.state);
+                told = told_of(ctx, &answer, false);
             }
             if ctx.caps.has(caps::SCREEN_FOLLOW) {
                 let stamp = follow_stamp_of(factory, ctx);

@@ -109,7 +109,7 @@ pub use render::{
 };
 pub use screen_test::{ScreenTest, ScreenTestRender, ScreenTestStats, TestRender};
 pub use sri::encode_html;
-pub use url::{parse_last_standalone, resolve_screen_path, ScreenUrlInfo};
+pub use url::{encode_path, parse_last_standalone, resolve_screen_path, ScreenUrlInfo};
 pub use urls::{PathDecision, PathRefusal};
 
 /// The default root screen, `webroot.xml`.
