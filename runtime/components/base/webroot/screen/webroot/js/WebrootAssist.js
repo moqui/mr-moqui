@@ -87,7 +87,7 @@
             approved: "Approved", rejected: "Rejected", executed: "Done", executing: "Running", unknownOutcome: "Outcome unknown", reverted: "Reverted", handedOff: "Handed to you", decided: "Decided",
             toolAsk: "Let {name} change {title} in this conversation?", toolAskOnce: "Let {name} change {title} this once?", toolAllow: "Allow",
             toolReaders: "Who sees it", toolOutside: "Outside", toolUnknown: "Who else sees it could not be told, so each change asks.",
-            toolPage: "On", toolOtherPage: "This is not the page you are on.", toolPreview: "What it would change, as the tool says",
+            toolPage: "On", toolOtherPage: "This is not the page you are on.", toolHiddenPage: "A value of its page is hidden, so it cannot be told whether it is the page you are on.", toolPreview: "What it would change, as the tool says",
             fromDefault: "default", fromPage: "from the page", fromReplaceable: "from the page, unless the screen sets another", fromScreen: "set by the screen",
             fromDefaultOrScreen: "default, unless the screen sets another", fromMaybeScreen: "not given; the screen may set it", fromPageOnly: "of the page, which the screen may go by",
             toolStays: "It failed after its change was made, and that stays. Look at it before you ask for it again.",
@@ -2656,6 +2656,11 @@
 
         // ---- the page ----
 
+        // the page shown now as it is, for the user's own eyes: nothing is left out as for the agent
+        pageNow() {
+            const context = (assist.vm && assist.vm.screenContext) || {};
+            return { path: context.path || "", parameters: context.parameters || {} };
+        },
         // the page state of now (docs/ai/Assist.md "The page state")
         currentPageState() {
             const vm = assist.vm;
@@ -4244,17 +4249,21 @@
             previewRows() { return (this.card.preview && this.card.preview.rows) || []; }
         },
         methods: {
-            // whether a screen's tool works on another page than the one shown now
-            otherPage() {
-                const page = this.card.screenTool && this.card.screenTool.page, now = page && assist.currentPageState();
-                if (!now) return false;
-                const path = (text) => String(text || "").replace(/^\/qapps(?=\/|$)/, "/apps").replace(/\/$/, ""), here = now.parameters || {}, given = page.parameters || {};
-                return path(now.path) !== path(page.path) || Object.keys(given).some((key) => given[key] !== "(hidden)" && String(here[key] === undefined ? "" : here[key]) !== given[key]);
+            // that a screen's tool works on another page than the one shown now, or that this cannot be told as a value is hidden
+            elsewhere() {
+                const page = this.card.screenTool && this.card.screenTool.page;
+                if (!page) return "";
+                const read = (name) => { try { return decodeURIComponent(name); } catch (err) { return name; } };
+                const names = (path) => String(path || "").split("?")[0].split("/").filter((name) => name).map(read).map((name, index) => (!index && name === "qapps" ? "apps" : name)).join("\n");
+                const now = assist.pageNow(), given = page.parameters || {}, keys = Object.keys(given);
+                const same = names(now.path) === names(page.path) && keys.every((key) => given[key] === "(hidden)" || String(now.parameters[key] === undefined ? "" : now.parameters[key]) === given[key]);
+                return !same ? this.labels.toolOtherPage : keys.some((key) => given[key] === "(hidden)") ? this.labels.toolHiddenPage : "";
             },
             pageText() {
                 const tool = this.card.screenTool, given = tool.page.parameters || {};
                 const query = Object.keys(given).map((key) => key + "=" + given[key]).join("&");
-                return tool.screen + " (" + tool.page.path + (query ? "?" + query : "") + ")";
+                const address = tool.page.path + (query ? "?" + query : "");
+                return tool.screen + " (" + (address.length > 300 ? address.slice(0, 300) + "…" : address) + ")";
             },
             // where a value comes from that the agent did not give
             originOf(change) { return change.origin ? " (" + (this.labels["from" + change.origin.charAt(0).toUpperCase() + change.origin.slice(1)] || change.origin) + ")" : ""; },
@@ -4331,7 +4340,7 @@
                             '<div v-if="(card.document.outside || []).length" class="text-caption text-warning" data-assist-outside>{{labels.toolOutside}}: {{card.document.outside.join(", ")}}</div>' +
                             '<div v-if="card.document.unknown" class="text-caption text-warning">{{labels.toolUnknown}}</div></div>' +
                         '<div v-if="card.screenTool && card.screenTool.page && pending" class="text-caption q-mt-xs" style="overflow-wrap:anywhere" data-assist-tool-page>{{labels.toolPage}} {{pageText()}}' +
-                            '<span v-if="otherPage()" class="text-warning" data-assist-other-page> {{labels.toolOtherPage}}</span></div>' +
+                            '<span v-if="elsewhere()" class="text-warning" data-assist-other-page> {{elsewhere()}}</span></div>' +
                         '<div v-if="card.screenTool && card.screenTool.preview && pending" class="text-caption q-mt-xs"><span class="m-muted">{{labels.toolPreview}}:</span>' +
                             '<div class="m-assist-pre" data-assist-tool-preview>{{card.screenTool.preview}}</div></div>' +
                         '<component v-if="renderer" :is="renderer" :card="card" :pending="pending" class="q-mt-xs" @arguments="customArgs = $event"></component>' +

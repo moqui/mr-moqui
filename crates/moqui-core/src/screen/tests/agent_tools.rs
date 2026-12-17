@@ -812,8 +812,11 @@ fn a_write_is_held_to_what_the_screen_was_shown_to_set() {
         };
         assert_eq!(held(page).unwrap()["orgId"], "VICTIM");
         for (page, part) in [
-            (json!({"org": "OTHER"}), "sets orgId to OTHER now"),
-            (json!({"org": "VICTIM", "mode": "loud"}), "sets modeId to loud now"),
+            (json!({"org": "OTHER"}), "sets orgId to another value than the user"),
+            (
+                json!({"org": "VICTIM", "mode": "loud"}),
+                "sets modeId to another value than the user",
+            ),
         ] {
             let refused = held(page).unwrap_err();
             assert!(refused.message().contains(part), "{refused:?}");
@@ -821,7 +824,10 @@ fn a_write_is_held_to_what_the_screen_was_shown_to_set() {
         let unsaid = fixture
             .run("/Sets", "note", &json!({"kind": "odd"}), &json!({}))
             .unwrap_err();
-        assert!(unsaid.message().contains("sets kindId to odd"), "{unsaid:?}");
+        assert!(
+            unsaid.message().contains("sets kindId, which") && !unsaid.message().contains("odd"),
+            "{unsaid:?}"
+        );
     });
 }
 

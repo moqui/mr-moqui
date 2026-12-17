@@ -557,13 +557,16 @@ test("a screen's tool asks for its document with what it would change and who se
     // the page it works on, with all it has, and that it is another than the one shown; nothing to say when it is the one
     assert.ok(said("[data-assist-tool-page]").indexOf("On Board (/apps/comms/Board?wikiPageId=P1&org=VICTIM)") >= 0, said("[data-assist-tool-page]"));
     assert.ok(said("[data-assist-other-page]").indexOf("not the page you are on") > 0);
-    const { otherPage } = assist.components["m-assist-card"].methods;
-    const pageNow = assist.currentPageState;
-    const other = (path, parameters) => { assist.currentPageState = () => ({ path, parameters }); return otherPage.call({ card: asked }); };
+    const { elsewhere } = assist.components["m-assist-card"].methods;
+    const pageNow = assist.pageNow;
+    const says = (path, parameters, page) => { assist.pageNow = () => ({ path, parameters }); return elsewhere.call({ labels: assist.labels, card: page ? { screenTool: { page } } : asked }); };
     try {
-        assert.equal(other("/qapps/comms/Board", { wikiPageId: "P1", org: "VICTIM", pageIndex: 1 }), false);
-        assert.equal(other("/qapps/comms/Board", { wikiPageId: "P1" }), true);
-    } finally { assist.currentPageState = pageNow; }
+        assert.equal(says("/qapps/comms/Board", { wikiPageId: "P1", org: "VICTIM", pageIndex: 1 }), "");
+        assert.equal(says("/qapps/comms/Board", { wikiPageId: "P1" }), assist.labels.toolOtherPage);
+        const team = { path: "/apps/my%20team/Board", parameters: { where: "(hidden)" } };
+        assert.equal(says("/qapps/my team/Board", {}, Object.assign({}, team, { parameters: {} })), "", "however the path is written");
+        assert.equal(says("/qapps/my%20team/Board", { where: "x" }, team), assist.labels.toolHiddenPage);
+    } finally { assist.pageNow = pageNow; }
     answers.decide = () => ({ approvalId: "P9", status: "approved" });
     answers.grants = (params) => ({ grants: params.end ? [] : [{ grantId: "G1", title: "Q3 flow" }] });
     assert.equal(button(ask, "approve").textContent.trim(), "Allow");

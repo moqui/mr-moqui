@@ -106,7 +106,8 @@ const WAIT: Duration = Duration::from_secs(15);
 const PAGE: &str = "/apps/board?wikiPageId=P1";
 
 const BOARD: &str = r#"<screen require-authentication="false" default-menu-title="Board"><parameter name="wikiPageId"/>
-    <always-actions><set field="orgId" from="orgId || 'ACTIVE'"/><set field="tenantId" from="org || 'ACTIVE'"/></always-actions>
+    <always-actions><set field="orgId" from="orgId || 'ACTIVE'"/><set field="tenantId" from="org || 'ACTIVE'"/>
+        <script>modeId = ec.context.get('modeId') || ec.context.get('mode')</script></always-actions>
     <agent-tool name="board_read" title="Read the board" authz-action="view"><description>What is on the board.</description>
         <in-parameters><parameter name="wikiPageId"/></in-parameters>
         <actions><script>return {on: wikiPageId}</script></actions></agent-tool>
@@ -125,6 +126,8 @@ const BOARD: &str = r#"<screen require-authentication="false" default-menu-title
     <agent-tool name="board_note" title="Note on the board"><in-parameters><parameter name="note"/><parameter name="tenantId"/></in-parameters>
         <preview><script>return 'Adds ' + note + ' beside ' + ec.service.sync().name('boards.Boards.get#Count').call().count</script></preview>
         <actions><service-call name="boards.Boards.change#Board" in-map="{wikiPageId: tenantId, shape: note}"/></actions></agent-tool>
+    <agent-tool name="board_mode"><in-parameters><parameter name="modeId"/><parameter name="issueKey"/></in-parameters>
+        <actions><service-call name="boards.Boards.change#Board" in-map="{wikiPageId: modeId, shape: 'mode'}"/></actions></agent-tool>
     <agent-tool name="board_tag"><in-parameters><parameter name="tag"/><parameter name="tenantId"/></in-parameters><actions/></agent-tool>
     <agent-tool name="board_mark" document="wikiPageId"><in-parameters><parameter name="wikiPageId"/></in-parameters><actions/></agent-tool>
     <agent-tool name="board_clear" document="wikiPageId" readers="boards.Boards.get#Readers" authz-action="delete">
@@ -866,7 +869,10 @@ fn an_edit_a_late_failure_and_a_failed_preview() {
         &edited(json!({"shape": "box", "wikiPageId": "P3"})),
     )
     .unwrap_err();
-    assert!(refused.to_string().contains("wikiPageId P2"), "{refused}");
+    assert!(
+        refused.to_string().contains("wikiPageId is the page's, P2"),
+        "{refused}"
+    );
     assert_eq!(bed.approval(&started.run_id).status, ApprovalStatus::Pending);
     let grants = bed.drawer("grants", json!({"conversationId": conversation})).unwrap();
     assert_eq!(grants["grants"].as_array().unwrap().len(), 1, "of P1 alone: {grants}");
@@ -1004,6 +1010,47 @@ fn a_card_shows_the_page_and_what_the_screen_makes_of_it() {
             of_page.as_slice()
         ]
         .concat()
+    );
+}
+
+/// An edit that takes out a value the card showed does not leave the screen to put another there; one on a page whose document
+/// is named in the path itself is no edit of it; and an id is shown though its name ends as a key's does, where a value
+/// shaped like a secret is not, on the card or to the agent.
+#[test]
+fn an_edit_lets_in_nothing_unseen_and_only_secrets_are_hidden() {
+    let bed = bed("unseen");
+    let _entered = bed.ctx.enter();
+    let token = format!("sk-ant-{}", "a1B2c3D4".repeat(5));
+    let page = format!("/apps/board?mode=VICTIM&issueKey=PRJ-7&where={token}");
+    let (started, _) = bed.start(None, None, call("board_mode", json!({"modeId": "quiet"}), Some(&page)));
+    let view = bed.approval(&started.run_id);
+    let card = view.to_json();
+    assert_eq!(
+        card["screenTool"]["page"]["parameters"],
+        json!({"mode": "VICTIM", "issueKey": "PRJ-7", "where": "(hidden)"})
+    );
+    assert!(!card.to_string().contains(&token), "{card}");
+    let arguments = Some(json!({}));
+    bed.decide(&view, &Decision::Approve { arguments });
+    assert_eq!(bed.approval(&started.run_id).status, ApprovalStatus::Failed);
+    assert!(bed.drawn().is_empty(), "{:?}", bed.drawn());
+    let told = bed.result();
+    assert!(
+        told.contains("sets modeId to another value") && !told.contains(&token),
+        "{told}"
+    );
+
+    let in_path = "/apps/board/~wikiPageId=P2";
+    let (started, _) = bed.start(None, None, call("board_draw", json!({"shape": "box"}), Some(in_path)));
+    let arguments = Some(json!({"shape": "oval"}));
+    let view = bed.approval(&started.run_id);
+    assert_eq!(view.to_json()["document"]["id"], "P2");
+    assert_eq!(bed.decide(&view, &Decision::Approve { arguments }), RunState::Completed);
+    assert_eq!(
+        bed.drawn(),
+        [format!("P2 black oval by assist:{USER}")],
+        "{}",
+        bed.result()
     );
 }
 

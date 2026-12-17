@@ -1196,7 +1196,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-assist-card": { hash: "65d7533d", make: function (Vue) {
+        "m-assist-card": { hash: "27ee13dd", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, normalizeClass: _normalizeClass, resolveDynamicComponent: _resolveDynamicComponent, renderList: _renderList, Fragment: _Fragment, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -1319,12 +1319,12 @@
                                   "data-assist-tool-page": ""
                                 }, [
                                   _createTextVNode(_toDisplayString(_ctx.labels.toolPage) + " " + _toDisplayString(_ctx.pageText()), 1),
-                                  (_ctx.otherPage())
+                                  (_ctx.elsewhere())
                                     ? (_openBlock(), _createElementBlock("span", {
                                         key: 0,
                                         class: "text-warning",
                                         "data-assist-other-page": ""
-                                      }, _toDisplayString(_ctx.labels.toolOtherPage), 1))
+                                      }, _toDisplayString(_ctx.elsewhere()), 1))
                                     : _createCommentVNode("", true)
                                 ]))
                               : _createCommentVNode("", true),

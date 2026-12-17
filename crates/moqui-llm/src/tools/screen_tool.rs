@@ -522,12 +522,75 @@ fn around(checked: &CheckedCall) -> Json {
         "authzAction": checked.tool.authz_action, "service": checked.tool.service})
 }
 
-/// The text of the value of `name` on a card.
-fn shown_value(name: &str, value: &Value) -> String {
-    if super::data::secret_name(name) {
-        HIDDEN.to_string()
-    } else {
-        super::format::cut(&lazy::plain(&to_json(value)), VALUE_CHARS)
+/// What tells a secret on a card and in an answer: a name that says it is one, of a parameter that the tool does not declare
+/// (an `issueKey` it declares is an id), and a value shaped like one, whatever its name.
+struct Secrets {
+    /// The names the tool declares.
+    declared: BTreeSet<String>,
+    redact_keys: Vec<String>,
+}
+
+impl Secrets {
+    fn of(factory: &ExecutionContextFactory, checked: Option<&CheckedCall>) -> Self {
+        let declared = checked.map_or_else(BTreeSet::new, |checked| {
+            let values = [&checked.arguments, &checked.page_values, &checked.replaceable];
+            let names = values.into_iter().flat_map(BTreeMap::keys);
+            names
+                .chain(&checked.by_screen)
+                .chain(&checked.may_set)
+                .cloned()
+                .collect()
+        });
+        Self {
+            declared,
+            redact_keys: crate::facade(factory).conf().content_log.redact_keys.clone(),
+        }
+    }
+
+    fn named(&self, name: &str) -> bool {
+        !self.declared.contains(name) && crate::assist::state::secret_field(name, &self.redact_keys)
+    }
+
+    /// `text` with what is shaped like a secret taken out.
+    fn out_of(&self, text: &str) -> String {
+        super::title::without_secrets(text, &self.redact_keys)
+    }
+
+    fn hides(&self, name: &str, value: &str) -> bool {
+        self.named(name) || self.out_of(value) != value
+    }
+
+    /// The value of `name` on a card: what is approved, less what is shaped like a secret in it.
+    fn shown(&self, name: &str, value: &Value) -> String {
+        if self.named(name) {
+            return HIDDEN.to_string();
+        }
+        super::format::cut(&self.out_of(&lazy::plain(&to_json(value))), VALUE_CHARS)
+    }
+
+    /// The page as its card has it: the path, and the parameters, a secret one marked.
+    fn page(&self, page: &ScreenBinding) -> Json {
+        let parameters: Map<String, Json> = page
+            .parameters
+            .iter()
+            .map(|(name, value)| {
+                let shown = if self.hides(name, value) { HIDDEN } else { value };
+                (name.clone(), json!(super::format::cut(shown, VALUE_CHARS)))
+            })
+            .collect();
+        json!({"path": page.path, "parameters": parameters})
+    }
+
+    /// The page's address as the agent is told it, without the secret ones.
+    fn address(&self, page: &ScreenBinding) -> String {
+        let mut page = page.clone();
+        page.parameters.retain(|name, value| !self.hides(name, value));
+        page.url()
+    }
+
+    /// The text of an error for the agent.
+    fn error(&self, text: &str) -> String {
+        super::format::cut(&self.out_of(text), 600)
     }
 }
 
@@ -547,9 +610,14 @@ fn screen_values(checked: &CheckedCall, ran: &BTreeMap<String, Value>) -> BTreeM
 /// The rows of the card, each saying where its value comes from (`origin`): what the call gives, the defaults, the page's
 /// values, what the path's screens set (`set`, when the preview told it), and what the page has that is no parameter of the
 /// tool, which the screens may still go by.
-fn rows(checked: &CheckedCall, set: Option<&BTreeMap<String, Value>>, page: &ScreenBinding) -> Vec<ChangeRow> {
+fn rows(
+    checked: &CheckedCall,
+    set: Option<&BTreeMap<String, Value>>,
+    page: &ScreenBinding,
+    secrets: &Secrets,
+) -> Vec<ChangeRow> {
     let row = |name: &String, value: &Value, origin: &str| {
-        let shown = shown_value(name, value);
+        let shown = secrets.shown(name, value);
         ChangeRow {
             field: name.clone(),
             label: crate::prompt::one_line(name, 100),
@@ -608,16 +676,6 @@ fn rows(checked: &CheckedCall, set: Option<&BTreeMap<String, Value>>, page: &Scr
     rows
 }
 
-/// The page as its card shows it: the path, and the parameters with no secret in them.
-fn page_json(page: &ScreenBinding) -> Json {
-    let parameters: Map<String, Json> = page
-        .parameters
-        .iter()
-        .map(|(name, value)| (name.clone(), json!(shown_value(name, &Value::string(value)))))
-        .collect();
-    json!({"path": page.path, "parameters": parameters})
-}
-
 /// What a card has of the `screenTool` of an approval's snapshot: not what the server alone checks the call against, whose
 /// values a row may hide.
 pub(crate) fn card(snapshot: &Json) -> Json {
@@ -630,23 +688,35 @@ pub(crate) fn card(snapshot: &Json) -> Json {
     card
 }
 
-/// Why the edited arguments `args` of the approval `view` may not be approved: they name another document than its card.
-pub(crate) fn check_edit(view: &ApprovalView, args: &Json) -> Result<(), String> {
-    let document = &view.snapshot["document"];
-    let (Some(field), Some(id)) = (document["field"].as_str(), document["id"].as_str()) else {
-        return Ok(());
-    };
-    let given = &args["arguments"][field];
-    let now = if given.is_null() {
-        &args["parameters"][field]
-    } else {
-        given
-    };
-    if lazy::plain(now) == id {
+/// Why the edited arguments `args` of the approval `view` may not be approved: the call they make is not valid, or changes
+/// another document than its card names.
+pub(crate) fn check_edit(
+    factory: &Arc<ExecutionContextFactory>,
+    view: &ApprovalView,
+    args: &Json,
+) -> Result<(), String> {
+    let held = Held::of(args).map_err(|error| error.to_string())?;
+    let checked = moqui_core::user::as_user(&view.user_id, || {
+        held.with(factory, &view.agent_id, Some(&view.run_id), |call| {
+            agent_tools::check(factory, call)
+        })
+    })
+    .ok_or("the edited call could not be checked")?
+    .map_err(|error| {
+        format!(
+            "the edited call is not valid: {}",
+            super::format::cut(error.message(), 600)
+        )
+    })?;
+    let (field, id) = (&view.snapshot["document"]["field"], &view.snapshot["document"]["id"]);
+    let now = checked.document.map_or(Json::Null, |document| json!(document.id));
+    if now == *id {
         return Ok(());
     }
     Err(format!(
-        "an edit may not change which document the agent writes ({field} {id}); reject it and say which one you mean"
+        "an edit may not change which document the agent writes ({} {}); reject it and say which one you mean",
+        lazy::plain(field),
+        lazy::plain(id)
     ))
 }
 
@@ -731,7 +801,8 @@ fn begin(
         .with(&factory, &agent_id, run_id.as_deref(), |call| {
             agent_tools::check(&factory, call)
         })
-        .map_err(|error| refused_by_check(entry, &error))?;
+        .map_err(|error| refused_by_check(entry, &error, &Secrets::of(&factory, None)))?;
+    let secrets = Secrets::of(&factory, Some(&checked));
     held.arguments = given(&checked);
     let ignored: Vec<String> = repaired
         .ignored
@@ -741,7 +812,7 @@ fn begin(
     lazy::claim(ctx, entry)?;
     let mut answer = Answer {
         tool: entry.name.clone(),
-        page: target.binding.url(),
+        page: secrets.address(&target.binding),
         ignored,
         resolved,
         ..Answer::default()
@@ -786,7 +857,7 @@ fn begin(
                 format!(
                     "{} could not say what it would change: {}. So nothing was asked; fix the call.",
                     entry.name,
-                    super::format::cut(error.message(), 600)
+                    secrets.error(error.message())
                 ),
             )
         })?
@@ -813,8 +884,8 @@ fn begin(
         classification: entry.classification,
         args: serde_json::to_value(&held).map_err(|error| ToolError::new("unavailable", error.to_string()))?,
         summary,
-        changes: rows(&checked, set.as_ref(), &target.binding),
-        snapshot: json!({"tool": entry.name, "title": label, "page": page_json(&target.binding),
+        changes: rows(&checked, set.as_ref(), &target.binding, &secrets),
+        snapshot: json!({"tool": entry.name, "title": label, "page": secrets.page(&target.binding),
             "screen": target.screen_title, "preview": preview, "previewHash": hash,
             "screenValues": set.as_ref().map(json_map), "around": around(&checked)}),
         preview: PreviewMode::OnDemand,
@@ -843,8 +914,8 @@ fn named(document: &DocumentAsk) -> String {
     format!("{} ({} {})", document.title, document.field, document.id)
 }
 
-fn refused_by_check(entry: &Entry, error: &ContextError) -> ToolError {
-    let message = super::format::cut(error.message(), 600);
+fn refused_by_check(entry: &Entry, error: &ContextError, secrets: &Secrets) -> ToolError {
+    let message = secrets.error(error.message());
     match error.kind() {
         ErrorKind::Unauthorized => ToolError::new(
             "not_allowed",
@@ -887,7 +958,8 @@ fn execute(
 ) -> Result<ToolOutcome, ToolError> {
     let held = Held::of(&view.args).map_err(|error| ToolError::new("unavailable", error.to_string()))?;
     answer.tool.clone_from(&held.tool);
-    answer.page = held.binding.url();
+    let secrets = Secrets::of(factory, None);
+    answer.page = secrets.address(&held.binding);
     let name = held.tool.clone();
     let policy = lazy::policy_of(ctx, facade)?;
     let found = entries(factory, &held.binding, &policy, &ctx.agent.role_groups())
@@ -921,10 +993,12 @@ fn execute(
     }) {
         Ok(checked) => checked,
         Err(error) => {
-            let why = format!("the call is not valid: {}", super::format::cut(error.message(), 600));
+            let why = format!("the call is not valid: {}", secrets.error(error.message()));
             return Ok(lazy::refuse_approved(ctx, view, &name, &why));
         }
     };
+    let secrets = Secrets::of(factory, Some(&checked));
+    answer.page = secrets.address(&held.binding);
     let edited = view.snapshot["edited"] == json!(true);
     let shown = &view.snapshot["screenTool"]["around"];
     let mut now = around(&checked);
@@ -961,9 +1035,9 @@ fn execute(
         if !same {
             approval::conflict(ctx, &view.approval_id, &json!({"preview": "changed"}));
             let now = match now {
-                Ok(Some(now)) => format!("it now says: {}", super::format::cut(&now.text, 600)),
+                Ok(Some(now)) => format!("it now says: {}", secrets.error(&now.text)),
                 Ok(None) => "it says nothing now".to_string(),
-                Err(error) => super::format::cut(error.message(), 600),
+                Err(error) => secrets.error(error.message()),
             };
             return Ok(ToolOutcome::text(format!(
                 "What {name} would change is not what the user approved any more, so nothing ran ({now}). Propose the \
@@ -971,13 +1045,23 @@ fn execute(
             )));
         }
     }
-    // an edit may give a value for a default
-    let set: Option<BTreeMap<String, Value>> = view.snapshot["screenTool"]["screenValues"].as_object().map(|set| {
-        set.iter()
-            .filter(|(name, _)| !held.arguments.contains_key(*name))
-            .map(|(name, value)| (name.clone(), from_json(value)))
-            .collect()
-    });
+    // the run is held to what the card showed the screen to set; an edit may give a value for one
+    let screen = &view.snapshot["screenTool"]["screenValues"];
+    let mut set: BTreeMap<String, Value> = screen
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, value)| (name.clone(), from_json(value)))
+        .collect();
+    if edited {
+        // a value the edit takes out leaves the parameter to a script of the screen, which the card had no row for
+        let had = shown["maySet"].as_array().cloned().unwrap_or_default();
+        for name in checked.may_set.iter().filter(|name| !had.contains(&json!(name))) {
+            let stands = checked.arguments.get(name).cloned().unwrap_or(Value::Null);
+            set.entry(name.clone()).or_insert(stands);
+        }
+        set.retain(|name, _| !held.arguments.contains_key(name));
+    }
     if let Some(document) = &document {
         let seen = audience::of(
             facade,
@@ -1014,7 +1098,7 @@ fn execute(
         let _lifted = fence::lift();
         held.with(factory, &agent_id, run_id.as_deref(), |call| {
             let call = ToolCall {
-                screen_values: set.as_ref(),
+                screen_values: Some(&set),
                 ..call.clone()
             };
             agent_tools::run(factory, &call)
@@ -1054,7 +1138,10 @@ fn execute(
         line.push_str(" The user edited its parameters.");
     }
     answer.line = Some((line, grant.approval_id));
-    Ok(answer.outcome(ran))
+    Ok(answer.outcome(ran.map_err(|failed| RunError {
+        error: ContextError::new(secrets.out_of(failed.message())),
+        ..failed
+    })))
 }
 
 /// Keep what undoes the call with it, when it is not too large. Answers whether it is kept: a call without is not undone

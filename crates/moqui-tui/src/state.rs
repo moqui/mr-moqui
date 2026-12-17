@@ -358,6 +358,9 @@ pub struct Confirm {
     pub kind: ConfirmKind,
     pub then: Then,
     pub at: usize,
+    /// The first line of an approval shown, when its box is too small for all, and how many were shown so far.
+    pub from: usize,
+    pub seen: usize,
 }
 
 impl Confirm {
@@ -366,6 +369,8 @@ impl Confirm {
             kind: ConfirmKind::Leave,
             then,
             at: 0,
+            from: 0,
+            seen: 0,
         }
     }
 
@@ -374,6 +379,8 @@ impl Confirm {
             kind: ConfirmKind::Ask(text),
             then,
             at: 0,
+            from: 0,
+            seen: 0,
         }
     }
 
