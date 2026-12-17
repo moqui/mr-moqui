@@ -240,6 +240,12 @@ fn lint_with<'e>(
                 } else {
                     format!("{}: {}", copy.library, copy.name)
                 };
+                let authz = if library_copies::AUTHZ_OFF.contains(&copy.library) {
+                    " (the library's runs with artifact authorization off: a read or call that must keep it is a \
+                     function of another name)"
+                } else {
+                    ""
+                };
                 findings.push(Finding {
                     level: Level::Error,
                     rule: library_copies::RULE,
@@ -247,7 +253,7 @@ fn lint_with<'e>(
                     line: line(copy.at),
                     detail: format!(
                         "{} copies ScriptLib's {}: take it from the library, \
-                         const {{{import}}} = ec.resource.script(\"component://framework/service/org/moqui/ScriptLib.js\")",
+                         const {{{import}}} = ec.resource.script(\"component://framework/service/org/moqui/ScriptLib.js\"){authz}",
                         copy.name, copy.library
                     ),
                     key: format!("{} {}", library_copies::RULE, library_copies::entry(path, &copy.name)),

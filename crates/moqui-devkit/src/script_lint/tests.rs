@@ -333,6 +333,7 @@ function work(p) {
     const json = value => JSON.parse(String(value))
     return json(p.body)
 }
+const call = (name, parameters) => ec.service.sync().name(name).parameters(parameters).call()
 "#;
     assert_eq!(
         copies("addon/app/service/app/Thing.js", text, Source::Js),
@@ -346,6 +347,12 @@ function work(p) {
             "json json 20"
         ]
     );
+    let (findings, _) = lint_text("addon/app/service/app/Thing.js", text, Source::Js, &model());
+    let find = findings
+        .iter()
+        .find(|finding| finding.detail.starts_with("find "))
+        .unwrap();
+    assert!(find.detail.contains("authorization off"), "{}", find.detail);
 }
 
 #[test]

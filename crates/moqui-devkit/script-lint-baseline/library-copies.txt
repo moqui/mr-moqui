@@ -2,7 +2,6 @@
 # Big-Reviews1 5.2): `<file under runtime/components> <name>` a line, sorted. Remove an entry when its copy goes; never
 # add one (a new copy imports the library's function instead).
 addon/mr-boss/screen/Commerce/Merchandising/StoreCategories.xml flag
-addon/mr-boss/screen/Commerce/Merchandising/StoreCategories.xml probe
 addon/mr-boss/screen/Insights/Reports.xml dayText
 addon/mr-boss/screen/Insights/Reports.xml millis
 addon/mr-boss/screen/People/Employees/EmploymentChange/Change.xml text
@@ -24,7 +23,6 @@ addon/mr-boss/service/ironstone/accounting/AccountingLib.js statusText
 addon/mr-boss/service/ironstone/accounting/ProductionCosts.js statusText
 addon/mr-boss/service/ironstone/admin/Admin.js likeText
 addon/mr-boss/service/ironstone/admin/Audit.js text
-addon/mr-boss/service/ironstone/admin/Capabilities.js call
 addon/mr-boss/service/ironstone/admin/Capabilities.js text
 addon/mr-boss/service/ironstone/admin/Lifecycle.js refused
 addon/mr-boss/service/ironstone/admin/Lifecycle.js text
@@ -43,25 +41,20 @@ addon/mr-boss/service/ironstone/commons/ContactServices.xml text
 addon/mr-boss/service/ironstone/commons/DemoServices.xml dayText
 addon/mr-boss/service/ironstone/commons/DemoServices.xml toMillis
 addon/mr-boss/service/ironstone/commons/EventServices.xml toMillis
-addon/mr-boss/service/ironstone/commons/FilesDemoServices.xml call
-addon/mr-boss/service/ironstone/commons/KnowledgeDemoServices.xml call
 addon/mr-boss/service/ironstone/commons/KnowledgeServices.xml flag
 addon/mr-boss/service/ironstone/commons/KnowledgeServices.xml toMillis
 addon/mr-boss/service/ironstone/commons/RequestServices.xml toMillis
 addon/mr-boss/service/ironstone/commons/TaskServices.xml dayText
 addon/mr-boss/service/ironstone/commons/TaskServices.xml toMillis
-addon/mr-boss/service/ironstone/commons/VaultPeopleServices.xml find
 addon/mr-boss/service/ironstone/comms/ChatDemoServices.xml toMillis
 addon/mr-boss/service/ironstone/comms/CommsHomeServices.xml toMillis
 addon/mr-boss/service/ironstone/comms/ComposeServices.xml statusText
-addon/mr-boss/service/ironstone/comms/ConsentDemoServices.xml call
 addon/mr-boss/service/ironstone/comms/ConsentServices.xml enumText
 addon/mr-boss/service/ironstone/comms/ConsentServices.xml flag
 addon/mr-boss/service/ironstone/comms/ConsentServices.xml statusText
 addon/mr-boss/service/ironstone/comms/InboxServices.xml millis
 addon/mr-boss/service/ironstone/comms/InboxServices.xml toMillis
 addon/mr-boss/service/ironstone/comms/MailDemoServices.xml toMillis
-addon/mr-boss/service/ironstone/comms/ModerationServices.xml call
 addon/mr-boss/service/ironstone/customerservice/Assignment.js dayText
 addon/mr-boss/service/ironstone/customerservice/Assignment.js nowMs
 addon/mr-boss/service/ironstone/customerservice/AvailabilityServices.xml quantityText
@@ -111,7 +104,6 @@ addon/mr-boss/service/ironstone/manufacturing/Manufacturing.js enumText
 addon/mr-boss/service/ironstone/manufacturing/Manufacturing.js likeText
 addon/mr-boss/service/ironstone/manufacturing/Manufacturing.js statusText
 addon/mr-boss/service/ironstone/manufacturing/Materials.js quantityText
-addon/mr-boss/service/ironstone/manufacturing/Methods.js call
 addon/mr-boss/service/ironstone/manufacturing/Quality.js blank
 addon/mr-boss/service/ironstone/manufacturing/Quality.js enumText
 addon/mr-boss/service/ironstone/manufacturing/ShopFloor.js blank
@@ -122,7 +114,6 @@ addon/mr-boss/service/ironstone/manufacturing/WorkCenters.js nowMs
 addon/mr-boss/service/ironstone/manufacturing/WorkCenters.js statusText
 addon/mr-boss/service/ironstone/marketing/Marketing.js likeText
 addon/mr-boss/service/ironstone/people/People.js likeText
-addon/mr-boss/service/ironstone/products/Checks.js call
 addon/mr-boss/service/ironstone/products/DemoServices.xml find
 addon/mr-boss/service/ironstone/products/PriceNotices.js call
 addon/mr-boss/service/ironstone/products/ProductsLib.js map
@@ -131,12 +122,10 @@ addon/mr-boss/service/ironstone/products/ProductsLib.js one
 addon/mr-boss/service/ironstone/products/ProductsLib.js page
 addon/mr-boss/service/ironstone/products/ProductsLib.js rows
 addon/mr-boss/service/ironstone/products/ProductsLib.js rowsIn
-addon/mr-boss/service/ironstone/products/SharedContext.js call
 addon/mr-boss/service/ironstone/products/Suppliers.js active
 addon/mr-boss/service/ironstone/products/Taxonomy.js pick
 addon/mr-boss/service/ironstone/projects/BillingServices.xml enumText
 addon/mr-boss/service/ironstone/projects/BillingServices.xml statusText
-addon/mr-boss/service/ironstone/projects/CodeDemoServices.xml call
 addon/mr-boss/service/ironstone/projects/CodeServices.xml yes
 addon/mr-boss/service/ironstone/projects/PlanningServices.xml statusText
 addon/mr-boss/service/ironstone/projects/PlanningServices.xml text
@@ -144,13 +133,8 @@ addon/mr-boss/service/ironstone/projects/PlanningServices.xml toMillis
 addon/mr-boss/service/ironstone/projects/ProjectRequestServices.xml toMillis
 addon/mr-boss/service/ironstone/projects/ProjectServices.xml enumText
 addon/mr-boss/service/ironstone/projects/ProjectServices.xml statusText
-addon/mr-boss/service/ironstone/projects/ResourceDemoServices.xml call
 addon/mr-boss/service/ironstone/projects/ResourceServices.xml millis
-addon/mr-boss/service/ironstone/projects/TimeDemoServices.xml call
-addon/mr-boss/service/ironstone/projects/TimeServices.xml call
-addon/mr-boss/service/ironstone/projects/WorkItemServices.xml call
 addon/mr-boss/service/ironstone/projects/WorkItemServices.xml dayText
-addon/mr-boss/service/ironstone/projects/WorkItemServices.xml find
 addon/mr-boss/service/ironstone/projects/WorkItemServices.xml toMillis
 addon/mr-boss/service/ironstone/purchasing/Agreements.js blank
 addon/mr-boss/service/ironstone/purchasing/Agreements.js dec
@@ -221,7 +205,6 @@ addon/mr-boss/service/ironstone/shared/ChatterServices.xml enumText
 addon/mr-boss/service/ironstone/shared/ChatterServices.xml find
 addon/mr-boss/service/ironstone/shared/ChatterServices.xml one
 addon/mr-boss/service/ironstone/shared/ChatterServices.xml toMillis
-addon/mr-boss/service/ironstone/shared/DataImport.js call
 addon/mr-boss/service/ironstone/shared/DataImport.js text
 addon/mr-boss/service/ironstone/shared/RecordFilesServices.xml toMillis
 addon/mr-boss/service/ironstone/warehouse/Adjustments.js blank
@@ -238,7 +221,6 @@ addon/mr-boss/service/ironstone/warehouse/Packing.js quantityText
 addon/mr-boss/service/ironstone/warehouse/Packing.js unique
 addon/mr-boss/service/ironstone/warehouse/Picking.js quantityText
 addon/mr-boss/service/ironstone/warehouse/Picking.js unique
-addon/mr-boss/service/ironstone/warehouse/Policies.js call
 addon/mr-boss/service/ironstone/warehouse/Policies.js enumText
 addon/mr-boss/service/ironstone/warehouse/Production.js quantityText
 addon/mr-boss/service/ironstone/warehouse/Putaway.js blank
@@ -290,15 +272,11 @@ addon/mr-mantle/service/mantle/facility/WarehousePolicy.js call
 addon/mr-mantle/service/mantle/facility/WarehousePolicy.js find
 addon/mr-mantle/service/mantle/facility/WarehousePolicy.js map
 addon/mr-mantle/service/mantle/facility/WarehousePolicy.js pick
-addon/mr-mantle/service/mantle/forum/Bootstrap.js find
 addon/mr-mantle/service/mantle/forum/Bootstrap.js one
-addon/mr-mantle/service/mantle/forum/DeliveryWorker.js find
 addon/mr-mantle/service/mantle/forum/DeliveryWorker.js one
-addon/mr-mantle/service/mantle/forum/ForumCore.js find
 addon/mr-mantle/service/mantle/forum/ForumCore.js json
 addon/mr-mantle/service/mantle/forum/ForumCore.js millis
 addon/mr-mantle/service/mantle/forum/ForumCore.js pick
-addon/mr-mantle/service/mantle/forum/Tracking.js find
 addon/mr-mantle/service/mantle/forum/Tracking.js one
 addon/mr-mantle/service/mantle/humanres/Approvals.js nowMs
 addon/mr-mantle/service/mantle/humanres/Approvals.js text
@@ -663,7 +641,6 @@ addon/mr-mantle/service/mantle/party/ConsentServices.xml enumText
 addon/mr-mantle/service/mantle/party/ConsentServices.xml statusText
 addon/mr-mantle/service/mantle/party/ConsentServices.xml toMillis
 addon/mr-mantle/service/mantle/party/ConsentServices.xml truthy
-addon/mr-mantle/service/mantle/party/ContactBookServices.xml call
 addon/mr-mantle/service/mantle/party/ContactBookServices.xml text
 addon/mr-mantle/service/mantle/party/ContactDavServices.xml millis
 addon/mr-mantle/service/mantle/party/ContactDavServices.xml text
@@ -783,8 +760,6 @@ addon/mr-mantle/service/mantle/product/PriceResolver.js find
 addon/mr-mantle/service/mantle/product/PriceResolver.js ms
 addon/mr-mantle/service/mantle/product/PriceResolver.js one
 addon/mr-mantle/service/mantle/product/PriceResolver.js rows
-addon/mr-mantle/service/mantle/product/ProductPolicy.js call
-addon/mr-mantle/service/mantle/product/ProductPolicy.js find
 addon/mr-mantle/service/mantle/product/ProductPolicy.js one
 addon/mr-mantle/service/mantle/product/ProductPolicy.js rows
 addon/mr-mantle/service/mantle/product/Quality.js blank
@@ -853,8 +828,6 @@ addon/mr-mantle/service/mantle/product/SupplyPlanningRoutes.js dec
 addon/mr-mantle/service/mantle/product/SupplyPlanningRoutes.js text
 addon/mr-mantle/service/mantle/product/Traceability.js rowsIn
 addon/mr-mantle/service/mantle/product/Traceability.js unique
-addon/mr-mantle/service/mantle/product/Variants.js call
-addon/mr-mantle/service/mantle/product/Variants.js find
 addon/mr-mantle/service/mantle/product/Variants.js map
 addon/mr-mantle/service/mantle/product/Variants.js one
 addon/mr-mantle/service/mantle/product/Variants.js rows
@@ -981,8 +954,6 @@ addon/mr-mantle/service/mantle/smithy/SmithyHosting.js one
 addon/mr-mantle/service/mantle/smithy/SmithyHosting.js text
 addon/mr-mantle/service/mantle/smithy/SmithyImport.js call
 addon/mr-mantle/service/mantle/smithy/SmithyImport.js probe
-addon/mr-mantle/service/mantle/smithy/SmithyIssues.js call
-addon/mr-mantle/service/mantle/smithy/SmithySite.js call
 addon/mr-mantle/service/mantle/work/BusinessTime.js blank
 addon/mr-mantle/service/mantle/work/CalendarDavServices.xml millis
 addon/mr-mantle/service/mantle/work/CalendarServices.xml millis
@@ -1007,7 +978,6 @@ addon/mr-mantle/service/mantle/work/EventRegistrations.js enumText
 addon/mr-mantle/service/mantle/work/EventRegistrations.js nowMs
 addon/mr-mantle/service/mantle/work/EventRegistrations.js text
 addon/mr-mantle/service/mantle/work/EventRegistrations.js yes
-addon/mr-mantle/service/mantle/work/EventServices.xml call
 addon/mr-mantle/service/mantle/work/EventServices.xml dayNumber
 addon/mr-mantle/service/mantle/work/EventServices.xml dayText
 addon/mr-mantle/service/mantle/work/EventServices.xml millis
@@ -1172,7 +1142,6 @@ addon/mr-mantle/service/mantle/work/ResourcePolicy.js yes
 addon/mr-mantle/service/mantle/work/ResourceServices.xml dayNum
 addon/mr-mantle/service/mantle/work/ResourceServices.xml dayText
 addon/mr-mantle/service/mantle/work/ResourceServices.xml enumText
-addon/mr-mantle/service/mantle/work/ResourceServices.xml find
 addon/mr-mantle/service/mantle/work/ResourceServices.xml statusText
 addon/mr-mantle/service/mantle/work/ResourceServices.xml toMillis
 addon/mr-mantle/service/mantle/work/ShipmentLoads.js blank
@@ -1181,7 +1150,6 @@ addon/mr-mantle/service/mantle/work/ShipmentLoads.js truthy
 addon/mr-mantle/service/mantle/work/SupportedAssembly.js blank
 addon/mr-mantle/service/mantle/work/SupportedAssembly.js dec
 addon/mr-mantle/service/mantle/work/SupportedAssembly.js text
-addon/mr-mantle/service/mantle/work/TaskServices.xml find
 addon/mr-mantle/service/mantle/work/TaskServices.xml one
 addon/mr-mantle/service/mantle/work/TaskServices.xml toMillis
 addon/mr-mantle/service/mantle/work/TimeServices.xml toMillis
@@ -1203,10 +1171,6 @@ addon/mr-marble/screen/SimpleScreens/Accounting/Reports/AccountLedger.xml dayTex
 addon/mr-marble/screen/SimpleScreens/Project.xml one
 addon/mr-marble/service/marble/RecordCodes.js statusText
 addon/mr-marble/template/account/Settlement.xml text
-addon/mr-pass/screen/Forum/Compose.xml call
-addon/mr-pass/screen/Forum/Messages/ConversationDetail.xml call
-addon/mr-pass/screen/Forum/Topics/TopicDetail.xml call
-addon/mr-pass/service/pass/Facade.js call
 base/basic-comms/screen/BasicComms/Calls.xml flag
 base/basic-comms/screen/BasicComms/Chat.xml flag
 base/basic-comms/screen/System/Voice/CallerIds.xml call
@@ -1233,9 +1197,7 @@ base/framework/service/org/moqui/admin/Access.js refused
 base/framework/service/org/moqui/admin/Access.js rows
 base/framework/service/org/moqui/admin/Access.js text
 base/framework/service/org/moqui/admin/AccessHistory.js ms
-base/framework/service/org/moqui/admin/AccessMatrix.js call
 base/framework/service/org/moqui/admin/Backups.js json
-base/framework/service/org/moqui/admin/ConfigurationConnections.js probe
 base/framework/service/org/moqui/admin/ConfigurationConnections.js yes
 base/framework/service/org/moqui/admin/ConfigurationLib.js find
 base/framework/service/org/moqui/admin/ConfigurationLib.js map
@@ -1261,7 +1223,6 @@ base/framework/service/org/moqui/admin/IdentityNewDevice.js find
 base/framework/service/org/moqui/admin/IdentityNewDevice.js ms
 base/framework/service/org/moqui/admin/IdentityNewDevice.js text
 base/framework/service/org/moqui/admin/OperationJobs.js yes
-base/framework/service/org/moqui/admin/OperationMessages.js call
 base/framework/service/org/moqui/admin/OperationMessages.js statusText
 base/framework/service/org/moqui/admin/Readiness.js nowMs
 base/framework/service/org/moqui/admin/Readiness.js reasonCode
@@ -1443,7 +1404,6 @@ base/framework/service/org/moqui/maps/LocationShares.js nowMillis
 base/framework/service/org/moqui/maps/LocationShares.js text
 base/framework/service/org/moqui/maps/LocationShares.js yes
 base/framework/service/org/moqui/maps/MapConfig.js one
-base/framework/service/org/moqui/maps/MapConfig.js probe
 base/framework/service/org/moqui/maps/MapConfig.js refused
 base/framework/service/org/moqui/maps/MapConfig.js rows
 base/framework/service/org/moqui/maps/MapConfig.js text
@@ -1473,7 +1433,6 @@ base/framework/service/org/moqui/maps/MapSources.js text
 base/framework/service/org/moqui/maps/OvertureData.js one
 base/framework/service/org/moqui/maps/OvertureData.js rows
 base/framework/service/org/moqui/maps/OvertureData.js text
-base/framework/service/org/moqui/public/Account.js find
 base/framework/service/org/moqui/report/ReportReads.js millis
 base/framework/service/org/moqui/report/ReportReads.js rows
 base/framework/service/org/moqui/report/ReportReads.js text
@@ -1483,7 +1442,6 @@ base/framework/service/org/moqui/resource/FileServices.xml toMillis
 base/framework/service/org/moqui/resource/Trash.js find
 base/framework/service/org/moqui/resource/Trash.js ms
 base/framework/service/org/moqui/resource/Trash.js nowMs
-base/framework/service/org/moqui/resource/WikiBoard.js call
 base/framework/service/org/moqui/resource/WikiBoardTools.js call
 base/framework/service/org/moqui/resource/WikiBoardTools.js find
 base/framework/service/org/moqui/resource/WikiBoardTools.js rows
@@ -1498,8 +1456,6 @@ base/tools/screen/Maps/Offline.xml flag
 base/tools/screen/System/Conf/ServicesPorts.xml flag
 base/tools/screen/System/Conf/ServicesPorts.xml text
 base/tools/screen/System/Conf/ServicesPorts.xml yes
-base/tools/screen/System/EdgeClients/Clients.xml probe
-base/tools/screen/System/EdgeClients/Domains.xml probe
 base/tools/screen/System/Llm/Evals/Compare.xml find
 base/tools/screen/System/Llm/Evals/Compare.xml one
 base/tools/screen/System/Llm/Evals/DatasetDetail.xml find
@@ -1507,14 +1463,5 @@ base/tools/screen/System/Llm/Evals/ExperimentDetail.xml find
 base/tools/screen/System/Llm/Evals/Runs.xml find
 base/tools/screen/System/Llm/Evals/Runs.xml json
 base/tools/screen/System/Monitor/ErrorDetail.xml millis
-base/tools/screen/System/Vaults/VaultDetail.xml call
-base/tools/screen/System/Vaults/VaultList.xml call
-base/tools/screen/Tools/Database/Activity.xml call
-base/tools/screen/Tools/Home.xml call
-base/tools/screen/Tools/SqlTui.xml call
-base/tools/service/moqui/tools/SystemHomeServices.xml call
 base/webroot/screen/webroot/emailOAuth.xml text
 base/webroot/screen/webroot/qapps.xml flag
-dev/dev-aide/service/org/moqui/devaide/GuidedEdit.js call
-dev/dev-aide/service/org/moqui/devaide/GuidedEdit.js probe
-dev/dev-aide/service/org/moqui/devaide/HempScreens.js call

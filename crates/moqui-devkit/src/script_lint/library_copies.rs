@@ -41,17 +41,36 @@ pub(super) const BASELINE_FILE: &str = "crates/moqui-devkit/script-lint-baseline
 /// The library itself, whose definitions are the ones the rule points to.
 const LIBRARY: &str = "base/framework/service/org/moqui/ScriptLib.js";
 
-/// A library function: the names a copy goes by (its own first), the parameters a copy takes, and the marks one of which
-/// its body has (none: any body).
+/// A library function: the names a copy goes by (its own first), the parameters a copy takes, the marks one of which
+/// its body has (none: any body), and whether it turns artifact authorization off (a copy is one only when its body
+/// does too: a find or a call that keeps authorization is another function under the name).
 struct Helper {
     names: &'static [&'static str],
     params: (usize, usize),
     marks: &'static [&'static str],
+    authz_off: bool,
 }
 
 const fn helper(names: &'static [&'static str], params: (usize, usize), marks: &'static [&'static str]) -> Helper {
-    Helper { names, params, marks }
+    Helper {
+        names,
+        params,
+        marks,
+        authz_off: false,
+    }
 }
+
+const fn authz_off(names: &'static [&'static str], params: (usize, usize), marks: &'static [&'static str]) -> Helper {
+    Helper {
+        names,
+        params,
+        marks,
+        authz_off: true,
+    }
+}
+
+/// The library functions that read or call with artifact authorization off.
+pub(super) const AUTHZ_OFF: &[&str] = &["find", "one", "oneWith", "rows", "rowsIn", "call", "probe"];
 
 const HELPERS: &[Helper] = &[
     helper(&["blank"], (1, 1), &["trim"]),
@@ -75,7 +94,7 @@ const HELPERS: &[Helper] = &[
     ),
     helper(&["likeText"], (1, 1), &[]),
     helper(&["unique"], (1, 1), &["Set"]),
-    helper(&["find"], (1, 2), &["ec.entity.find"]),
+    authz_off(&["find"], (1, 2), &["ec.entity.find"]),
     helper(&["one"], (1, 2), &[".one()"]),
     helper(&["oneWith"], (3, 3), &[]),
     helper(&["rows"], (1, 2), &[".list()"]),
@@ -86,7 +105,7 @@ const HELPERS: &[Helper] = &[
     helper(&["rowInEffect"], (1, 3), &[]),
     helper(&["enumText"], (1, 1), &[]),
     helper(&["statusText"], (1, 1), &[]),
-    helper(&["refused"], (2, 3), &["applied"]),
+    helper(&["refusal", "refused"], (2, 3), &["applied"]),
     helper(&["page"], (2, 5), &["pageSize"]),
     helper(&["pageList"], (2, 4), &["pageSize"]),
     helper(&["quantityText"], (1, 1), &[]),
@@ -94,8 +113,8 @@ const HELPERS: &[Helper] = &[
     helper(&["reasonCode"], (1, 1), &[]),
     helper(&["check"], (1, 1), &["catch"]),
     helper(&["errorsError"], (0, 0), &[]),
-    helper(&["call"], (1, 2), &["ec.service"]),
-    helper(&["probe"], (1, 3), &["ec.service"]),
+    authz_off(&["call"], (1, 2), &["ec.service"]),
+    authz_off(&["probe"], (1, 3), &["ec.service"]),
     helper(&["json"], (1, 2), &["JSON.parse"]),
 ];
 
@@ -146,7 +165,8 @@ pub(super) fn sites(text: &[u8], masked: &[u8]) -> Vec<Copy> {
         };
         let body = String::from_utf8_lossy(text.get(body.0..body.1).unwrap_or_default());
         let shaped = (helper.params.0..=helper.params.1).contains(&params)
-            && (helper.marks.is_empty() || helper.marks.iter().any(|mark| body.contains(mark)));
+            && (helper.marks.is_empty() || helper.marks.iter().any(|mark| body.contains(mark)))
+            && (!helper.authz_off || body.contains("disableAuthz"));
         if shaped {
             found.push(Copy {
                 at,
