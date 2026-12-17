@@ -323,6 +323,27 @@ shares `assist` with the plain one. So **each worker agent gets a feature of its
 - A model whose window is under the agent's `minContextWindow` is flagged as now. `qwen4` has 131072 in the dev conf,
   which is what Dev Assist asks for.
 
+### F5. What a local worker may send to a remote manager
+
+A worker that keeps to local models may work for a manager that does not: it reads what is private, and the manager only
+coordinates. Keeping to local goes down to workers since F4. Up it did not: the worker's answer went to the manager's
+model as it was (E20).
+
+- **The answer waits for its user.** It is shown whole on the worker's card, where its user reads it whether or not it goes on.
+  They choose: **Send it**; **Edit and send**; or **Say only that it is done**, after which the manager knows the state
+  and no more. This asks in every mode, also in Auto-approve with no judge, and no policy, lesson or earlier
+  answer decides it. While it waits, the manager is told that the result is with the user.
+- **All that comes back is held, not the answer alone**: its questions, its errors, its pictures and its files. What the manager
+  is told without asking is fixed words: started, works, asks its user, ended, failed. The title and the task are the
+  manager's own.
+- **Such a worker does not write**: no record, no file, no worktree, no message. What it wrote somewhere else could be read
+  there by the remote model. Its tools are the reads of its policy.
+- **Its thread and its tool results** are never in an answer of `task_status`, nor in what the manager reads of a conversation.
+- **The manager is told how to work so**: to ask for a small answer in a fixed form, a number, a yes or a list of three, which a
+  person can judge at a glance, and that a result can go to the user without passing by it.
+- When it applies: the worker keeps to local endpoints by its own agent, feature or conversation, and its manager's model is at one that is
+  not local at the time of sending. Both local, or neither, go as before.
+
 ## G. Read-only workers
 
 Seed data of `dev-aide`, with a prompt each:
@@ -803,3 +824,6 @@ The user's, 2026-12-15:
 - **E18** (2026-12-16) A suite over its regression budget at the end is raised to its measured time, with a dated note.
 - **E19** (2026-12-16) A commit of an agent that no person approved is not signed, so the owner's signature says that someone
   looked. One that a person approved, and the merge commit of a landing, are signed as git is configured.
+- **E20** (2026-12-16) The answer of a worker that keeps to local models goes to a manager on a remote model only when its user
+  sends it, in every mode, and such a worker writes nothing (F5). Marking data itself as for local models alone is a plan
+  of its own ([Future-Plans](Future-Plans.md#data-for-local-models-only)).
