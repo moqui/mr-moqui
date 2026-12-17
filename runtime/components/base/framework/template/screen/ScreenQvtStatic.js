@@ -75,7 +75,7 @@
     };
 
     // The runtime. Its source is run once for each script engine, and every unit reads it as $s.
-    const runtimeFunction = function (renderModes) {
+    const runtimeFunction = function (renderModes, statusChipFn) {
         "use strict";
 
         const ENT = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
@@ -1556,7 +1556,7 @@
             "text-line": textLine, "lookup": textLine, "scan-input": scanInput, "text-area": textArea, "password": password, "file": file, "hidden": hidden, "reset": reset_, "submit": submit,
             "date-time": dateTime, "date-find": dateFind, "date-period": datePeriod, "time-range": timeRange, "range-find": rangeFind, "text-find": textFind, "drop-down": dropDown,
             "check": (n) => checkOrRadio(n, "checkbox"), "radio": (n) => checkOrRadio(n, "radio"), "display": displayWidget, "display-entity": displayEntity,
-            "image": image, "label": labelWidget, "link": (n) => link(n, true), "editable": editable, "status-chip": (n) => statusChip(n, null)
+            "image": image, "label": labelWidget, "link": (n) => link(n, true), "editable": editable, "status-chip": (n) => statusChip(n)
         };
         // The page buttons of a section-iterate with paginate, over the page keys of its list in the package (ScreenSection paginates the
         // list the same way); a page goes to the screen with pageIndex. The list must be a name, which the keys are named after.
@@ -2527,31 +2527,45 @@
             w(withCondition(n, "<m-number-card" + A(out) + "></m-number-card>\n"));
         };
         // A status-chip as ScreenQvt.js writes it (Big-Reviews1 5.1), bound over the scope: the text as the q-chip's label, localized
-        // as a label's text, the color a bound class beside the chip's own (Vue sets it as a class name, so it cannot break out of the
-        // attribute), the status id as data-status; nothing when the text is empty. resolved is the chip of a literal status-id with no
-        // text or color, read when the template is made (StatusItem is configuration); a status-id expression with no text shows the
-        // id, and with no color grey-7, as the browser holds no StatusItem (noted).
-        const STATIC_COLOR = /^[a-z]+(?:-[a-z]+)*(?:-\d{1,2})?$/;
-        const statusChip = (n, resolved) => {
+        // as a label's text, the color a bound class beside the chip's own, checked against the color-name pattern in the browser
+        // as the server checks it (grey-7 for anything else), the status id as data-status, an icon only when it is an icon name;
+        // nothing when the text is empty. A literal status-id with no text or color is read as the template is made (StatusItem
+        // is configuration, statusChipFn); a status-id expression with no text shows the id, and with no color is grey-7, as the
+        // browser holds no StatusItem (noted).
+        const COLOR_NAME = /^[a-z]+(?:-[a-z]+)*(?:-\d{1,2})?$/;
+        const ICON_NAME = /^[a-z0-9_-]+$/;
+        const statusChip = (n) => {
             const [style, boundStyle] = styleOf(n);
             const color = at(n, "color");
+            const id = at(n, "status-id");
+            let resolved = null;
+            if (!blank(id) && !isDynamic(id) && (blank(at(n, "text")) || blank(color))) {
+                try {
+                    resolved = statusChipFn(ec, null, null, id);
+                } catch (err) {
+                    ec.logger.error("status-chip: status " + id + " was not read, its id is shown: " + err);
+                }
+            }
             let colorClass = null;
             let boundColor = null;
-            if (!blank(color) && isDynamic(color)) boundColor = "'text-'+(" + exp(color, n, "color", false) + "||'grey-7')";
-            else colorClass = "text-" + (!blank(color) ? (STATIC_COLOR.test(color) ? color : "grey-7") : resolved ? resolved.color : "grey-7");
+            if (!blank(color) && isDynamic(color)) {
+                boundColor = "((c)=>'text-'+(" + COLOR_NAME + ".test(c)?c:'grey-7'))(String(" + exp(color, n, "color", false) + "??'').trim())";
+            } else colorClass = "text-" + (!blank(color) ? (COLOR_NAME.test(color) ? color : "grey-7") : resolved ? resolved.color : "grey-7");
             const out = { dense: at(n, "size") !== "md" || null, square: true, class: cls("q-ma-none m-tonal", colorClass, style),
                 ":class": boundStyle && boundColor ? "[" + boundStyle + "," + boundColor + "]" : boundStyle || boundColor };
             plainAttr(out, "id", at(n, "id"), n);
-            plainAttr(out, "data-status", at(n, "status-id"), n);
-            plainAttr(out, "icon", at(n, "icon"), n);
+            plainAttr(out, "data-status", id, n);
+            const icon = at(n, "icon");
+            if (!blank(icon) && isDynamic(icon)) out[":icon"] = "((i)=>" + ICON_NAME + ".test(i)?i:undefined)(String(" + exp(icon, n, "icon", false) + "??''))";
+            else if (!blank(icon) && ICON_NAME.test(icon)) out.icon = icon;
             let text;
             if (!blank(at(n, "text"))) text = textOf(n);
             else if (resolved) text = sq(resolved.text);
-            else if (!blank(at(n, "status-id"))) {
+            else if (!blank(id)) {
                 note("status-chip-status", n, "status-chip with a status-id expression and no text shows the id");
-                text = exp(at(n, "status-id"), n, "status-id", false);
+                text = exp(id, n, "status-id", false);
             } else return;
-            if (!blank(at(n, "status-id")) && isDynamic(at(n, "status-id")) && blank(color)) {
+            if (!blank(id) && isDynamic(id) && blank(color)) {
                 note("status-chip-status", n, "status-chip with a status-id expression and no color is grey-7");
             }
             out[":label"] = text;
@@ -2671,7 +2685,7 @@
         Object.defineProperty(globalThis, "$mqQvtS", { value: h, configurable: true });
     };
 
-    const runtime = "(" + runtimeFunction.toString() + ")((" + S.renderModeHelpers.toString() + ")());";
+    const runtime = "(" + runtimeFunction.toString() + ")((" + S.renderModeHelpers.toString() + ")(), " + S.statusChipFn + ");";
     // a unit keeps the render state of the unit around it and gives it back when it ends, as ScreenQvt.js
     const prelude = "const $s = globalThis.$mqQvtS;\n$s.enter($depth);\ntry {\n";
     const epilogue = "} finally {\n$s.leave($depth);\n}\n";
@@ -2884,12 +2898,7 @@
         "number-card": widget("numberCard", false),
         "nav-card": navCardMacro,
         "status-bar": widget("statusBar", true),
-        // a literal status-id with no text or color is read as the template is made; an expression is bound over the scope
-        "status-chip": stmt((node) => {
-            const id = attr(node, "status-id");
-            const resolve = id && id.indexOf("${") < 0 && (!attr(node, "text") || !attr(node, "color"));
-            return `$s.statusChip(${wlit(node, false)}, ${resolve ? `(${S.statusChipFn})(ec, null, null, ${jsString(id)})` : "null"});\n`;
-        }),
+        "status-chip": widget("statusChip", false),
         "chatter": widget("chatter", false),
         "record-files": widget("recordFiles", false),
         "html-view": widget("htmlView", false),

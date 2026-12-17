@@ -871,7 +871,8 @@ along with this software (see the LICENSE.md file). If not, see
         the color in data-color; in tui a strong text with the color as its tone; in html-print, text, csv, xml and xlsx the text
         alone (csv, xml and xlsx write it only in a field). Nothing when there is no text, or the condition is false.
     </xs:documentation></xs:annotation><xs:complexType>
-        <xs:attribute name="id" type="xs:string"/>
+        <xs:attribute name="id" type="xs:string"><xs:annotation><xs:documentation>The chip's id in qvt and html, and the
+            terminal node's id.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="text" type="xs:string"><xs:annotation><xs:documentation>The words, expanded and localized as a
             label's (${statusText}, Overdue). With a status-id and no text, the StatusItem's description, localized.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="color" type="xs:string"><xs:annotation><xs:documentation>A Quasar color name: grey-7, primary, info,
@@ -883,7 +884,7 @@ along with this software (see the LICENSE.md file). If not, see
             as data-status), from which a missing text or color is read. In a server-static screen an expression with no text
             shows the id and with no color is grey-7, as the browser holds no StatusItem.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="icon" type="xs:string"><xs:annotation><xs:documentation>A Quasar icon name before the text (qvt
-            only).</xs:documentation></xs:annotation></xs:attribute>
+            only): letters, digits, _ and - (sym_o_link), never an img: or svguse: url, which is left out.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="tooltip" type="xs:string"/>
         <xs:attribute name="size" default="sm"><xs:annotation><xs:documentation>sm, a dense chip (the list's), or md, the
             chip of a record header.</xs:documentation></xs:annotation>
@@ -891,7 +892,8 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:attribute>
         <xs:attribute name="style" type="xs:string"><xs:annotation><xs:documentation>CSS classes for the chip.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="condition" type="xs:string"><xs:annotation><xs:documentation>
-            If specified and evaluates to false the chip is not rendered.</xs:documentation></xs:annotation></xs:attribute>
+            If specified and evaluates to false the chip is not rendered; one that fails to evaluate is logged and leaves
+            the chip out.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
 
     <xs:element name="editable" substitutionGroup="StandaloneFields"><xs:complexType>

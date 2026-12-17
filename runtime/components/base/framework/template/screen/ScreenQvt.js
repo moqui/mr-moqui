@@ -2561,14 +2561,14 @@
         };
 
         // A status-chip (Big-Reviews1 5.1): a q-chip, tonal in its color, dense unless its size is md, with the status id as
-        // data-status, the icon and the tooltip; c is what S.statusChipFn gave, its text encoded here and its color a checked name.
+        // data-status, the icon (an icon name, never an img: or svguse: url) and the tooltip; c is what S.statusChipFn gave, its text encoded here and its color a checked name.
         const statusChip = (n, c) => {
             const icon = xn(at(n, "icon"));
             const tooltip = at(n, "tooltip") ? x(at(n, "tooltip")) : "";
             w("<q-chip" + A({
                 id: nodeId(n) || null, dense: at(n, "size") !== "md" || null, square: true,
                 class: cls("q-ma-none m-tonal text-" + c.color, xn(at(n, "style")) || null), "data-status": c.statusId || null,
-                icon: icon && icon !== "null" ? icon : null
+                icon: /^[a-z0-9_-]+$/.test(icon || "") ? icon : null
             }) + ">" + t(c.text) + tooltipTag(tooltip && tooltip !== "null" ? tooltip : "") + "</q-chip>");
         };
 

@@ -250,12 +250,13 @@
     // and status id expanded without localization. statusChipCode adds the condition.
     const statusChipExpr = (node) => `(${statusChipFn})(ec, ${has(node, "text") ? expandExpr(attr(node, "text")) : "null"}, ` +
         `${has(node, "color") ? expandNoL10nExpr(attr(node, "color")) : "null"}, ${has(node, "status-id") ? expandNoL10nExpr(attr(node, "status-id")) : "null"})`;
-    // The code of a status-chip: body, statements that read $chip, run when the condition holds and the chip has a text.
-    const statusChipCode = (node, body) => {
-        const expr = statusChipExpr(node);
+    // A status-chip's chip under its condition, or null: a condition that fails to evaluate is logged and leaves the chip out.
+    const statusChipValue = (node) => {
         const condition = attr(node, "condition");
-        return `{\n    const $chip = ${condition ? `ec.resource.condition(${jsString(condition)}, "") ? ${expr} : null` : expr};\n    if ($chip) {\n${indent(body, 8)}\n    }\n}\n`;
+        return condition ? `(${heldCode(condition, `status-chip ${attr(node, "id") || ""}`.trim())} ? ${statusChipExpr(node)} : null)` : statusChipExpr(node);
     };
+    // The code of a status-chip: body, statements that read $chip, run when the condition holds and the chip has a text.
+    const statusChipCode = (node, body) => `{\n    const $chip = ${statusChipValue(node)};\n    if ($chip) {\n${indent(body, 8)}\n    }\n}\n`;
     // A status-chip in a field of a form-list, the field's cell (csv, text, xlsx); elsewhere the csv and xlsx modes write nothing.
     const statusChipInField = (node) => !!node.parent && ["default-field", "conditional-field", "header-field", "first-row-field",
         "second-row-field", "last-row-field"].includes(node.parent.name);
@@ -960,7 +961,7 @@ return $out;
     };
 
     return {
-        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, statusChipFn, statusChipExpr, statusChipCode, statusChipInField, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
+        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, statusChipFn, statusChipExpr, statusChipValue, statusChipCode, statusChipInField, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderTextValueExpr, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
         displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };

@@ -55,9 +55,7 @@
         if (IGNORED.includes(widget.name)) return "null";
         // a status-chip's text (Big-Reviews1 5.1), with its condition
         if (widget.name === "status-chip") {
-            const chip = S.statusChipExpr(widget);
-            const condition = attr(widget, "condition");
-            return `((c) => (c ? c.text : null))(${condition ? `ec.resource.condition(${jsString(condition)}, "") ? ${chip} : null` : chip})`;
+            return `((c) => (c ? c.text : null))(${S.statusChipValue(widget)})`;
         }
         const field = nodeLit(widget.parent.parent, false);
         let value;

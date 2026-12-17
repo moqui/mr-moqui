@@ -827,8 +827,7 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
     };
 
     // A status-chip's {text, color, statusId} as an expression, null when its condition fails or it has no text (Big-Reviews1 5.1).
-    const chipValue = (widget) => (attr(widget, "condition")
-        ? `(ec.resource.condition(${jsString(attr(widget, "condition"))}, "") ? ${S.statusChipExpr(widget)} : null)` : S.statusChipExpr(widget));
+    const chipValue = (widget) => S.statusChipValue(widget);
     // A status-chip as a text node: strong, its color the tone the terminal draws it in (an older terminal ignores the tone).
     const chipNode = (widget, idExpr) => `((c) => (c ? {t:"text"${idExpr ? `,id:${idExpr}` : ""},text:c.text,style:"strong",tone:c.color} : ""))(${chipValue(widget)})`;
 

@@ -88,7 +88,7 @@ module.exports = {
                 DbjsSkipped: 'Skipped' }[statusId] || statusId || '';
         },
         statusColor(statusId) {
-            return { DbjsRunning: 'primary', DbjsDone: 'positive', DbjsFailed: 'negative', DbjsCancelled: 'warning', DbjsSkipped: 'warning' }[statusId] || 'grey-7';
+            return { DbjsRunning: 'primary', DbjsDone: 'positive', DbjsFailed: 'negative', DbjsCancelled: 'grey-7', DbjsSkipped: 'warning' }[statusId] || 'grey-7';
         },
         // the server's progress of a statement's session: blocks or tuples done of total, or a percent (MariaDB)
         progressOf(statement) {
