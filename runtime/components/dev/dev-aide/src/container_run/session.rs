@@ -64,6 +64,29 @@ impl Changed {
     }
 }
 
+/// How many of the files that a `moqui` is built from are not what the server's was built from, as far as that is seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Unbuilt {
+    /// In the session's worktrees, what they change.
+    pub changed: usize,
+    /// In the main trees, what is later than the server's `moqui`.
+    pub later: usize,
+}
+
+impl Unbuilt {
+    /// What worktrees change, with nothing known of the main trees.
+    pub(crate) fn in_worktrees(changed: &[Changed]) -> Self {
+        Self {
+            changed: changed.iter().map(|one| one.built().len()).sum(),
+            later: 0,
+        }
+    }
+
+    pub(crate) fn any(self) -> bool {
+        self.changed + self.later > 0
+    }
+}
+
 impl Session {
     /// The checkout of `context`, with the worktrees its session has (`redirect`).
     ///
@@ -126,6 +149,24 @@ impl Session {
         let mut tree = TreeCopy::unwritten(max_bytes, "agent-run-disk-mb");
         self.fill(&mut tree, git, None)?;
         Ok(moqui_hash(&tree))
+    }
+
+    /// What the `moqui` of the server, built at `server`, does not have of the tree `made` as it was filled: before its files
+    /// are given other times.
+    pub(crate) fn unbuilt(&self, made: &Made, tree: &TreeCopy, server: Option<std::time::SystemTime>) -> Unbuilt {
+        let in_worktrees = self.changed(made).map(|changed| Unbuilt::in_worktrees(&changed));
+        let later = server.map(|server| tree.later(server, |path| is_built(path, &|other| tree.has(other))));
+        let in_main = |path: &&str| self.origin(made, path).is_none_or(|origin| !origin.in_worktree);
+        Unbuilt {
+            later: later.into_iter().flatten().filter(in_main).count(),
+            ..in_worktrees.unwrap_or_default()
+        }
+    }
+
+    /// The session's worktree of the main tree `main`, when it has one.
+    pub(crate) fn worktree_of(&self, main: &Path) -> Option<&Path> {
+        let found = self.worktrees.iter().find(|worktree| worktree.swap.main == main);
+        found.map(|worktree| worktree.swap.worktree.as_path())
     }
 
     /// The top of the main tree that the folder `folder` of a run's tree is of: the innermost component's repository it is in,

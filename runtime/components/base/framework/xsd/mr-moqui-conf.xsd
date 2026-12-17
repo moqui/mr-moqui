@@ -4123,8 +4123,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="agent-run-limit" type="xs:string" default="4"><xs:annotation><xs:documentation>The agents' runs that
                 go at once on the server; the others wait in line.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="agent-build-memory-mb" type="xs:string" default="16384"><xs:annotation><xs:documentation>The memory of
-                an agent's run that builds Rust, in MB; its /tmp is in it and may take half. It is the host's, so as much as all
-                the agent-build-slots may take must be free.</xs:documentation></xs:annotation></xs:attribute>
+                an agent's run that builds Rust, in MB; its /tmp is in it and may take half. It is the host's: a build does
+                not start while less is free.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="agent-build-cpus" type="xs:string" default="8"><xs:annotation><xs:documentation>The CPUs an agent's
                 build may use, as a number or a fraction, and the jobs cargo runs at once; 0 for no limit.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="agent-build-pids" type="xs:string" default="4096"><xs:annotation><xs:documentation>The processes and

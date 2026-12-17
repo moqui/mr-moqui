@@ -39,10 +39,11 @@ Stay in the main tree when the user wants to see a change live as you make it, o
    `-p <crate>` is quicker.
 2. `cargo test -p <crate> --lib <name>` for the tests of what you changed, not a whole crate's, and `cargo lint` before a commit.
 3. `cargo build -p moqui` when specs depend on the Rust you changed: `run_specs` then runs on that moqui until a file it is
-   built from changes. Build again after the last change, before the specs that the landing shows.
+   built from changes. A file you changed and put back within the same command counts as changed: build in the next one. What
+   passes on that moqui is your word to the user, not evidence, and the landing's card says so: tell them to build and test it.
 
-The answer has the errors first. `missingCrate` means that a new dependency must be fetched by the user: ask them, and do not
-work around it. `no_build` means that nothing builds here: tell the user what it says.
+The answer has the errors first. `missingCrate` means that a new dependency must be fetched by the user, with the line it gives and
+from the folder it gives: ask them, and do not work around it. `no_build` means that nothing builds here: tell the user what it says.
 
 ## Land
 1. Bring in what the main tree has committed since: `{action: "merge_main", root}`. Solve a conflict in the worktree.

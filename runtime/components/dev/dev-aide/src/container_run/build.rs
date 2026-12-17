@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use moqui_git::ci::driver::docker::{LocalMount, LocalRun, LocalVolume};
 
-use super::agent::{Image, MOQUI, WORKDIR};
+use super::agent::{Image, Limits, MOQUI, WORKDIR};
 use super::session::is_built;
 use super::slots::{Record, Slot, Stamps};
 use super::tree::{Change, TreeCopy};
@@ -47,12 +47,16 @@ const KEPT: &str = ".agent";
 /// The image's `PATH`.
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
-/// Runs the words after the first, the hash of the tree's `moqui`. cargo puts its `moqui` back where it is missing, also when
-/// nothing is to be built, so one that is there at the end was built, or found to be up to date, by this very command.
-const SCRIPT: &str = r#"moqui=$1; shift
+/// Runs the words after the first two: the hash of the tree's `moqui`, and those of the kept ones that stay. cargo puts its
+/// `moqui` back where it is missing, also when nothing is to be built, so one that is there at the end is the command's: cargo's,
+/// or whatever else the command put there.
+pub(super) const SCRIPT: &str = r#"moqui=$1 stay=" $2 "; shift 2
 target=/workspace/target
 [ ! -d /opt/theseus/postgresql ] || ln -s /opt/theseus /tmp/.theseus
 rm -rf "$target/debug/moqui"
+for old in "$target/.agent"/*; do
+    case $stay in *" ${old##*/} "*) ;; *) rm -rf "$old" ;; esac
+done
 "$@"
 code=$?
 rm -rf /workspace/.agent-built
@@ -63,7 +67,6 @@ if [ -f "$target/debug/moqui" ]; then
     [ "$target/debug/moqui" -ef "$kept/moqui" ] ||
         { ln -f "$target/debug/moqui" "$kept/new" && mv -f "$kept/new" "$kept/moqui"; }
     [ ! "$target/debug/moqui" -ef "$kept/moqui" ] || : >/workspace/.agent-built
-    for old in "$target/.agent"/*; do [ "$old" = "$kept" ] || rm -rf "$old"; done
 fi
 exit $code"#;
 
@@ -76,7 +79,7 @@ pub(super) fn crates(home: Option<&Path>) -> Result<Vec<LocalMount>, String> {
     let home = home.ok_or("This server has no home directory, where the crates a build needs would be")?;
     if !home.join(CRATES[0]).is_dir() {
         return Err(format!(
-            "{} has no crates, and a build has no network to get them: run cargo fetch in the checkout on this machine, as \
+            "{} has no crates, and a build has no network to get them: run cargo fetch in the main checkout on this machine, as \
              the server's user",
             home.display()
         ));
@@ -149,6 +152,24 @@ pub(super) fn other_rust(image: &Image, tree: &TreeCopy) -> Option<String> {
     })
 }
 
+/// What this machine has free of memory, in MB, with what it would give back; `None` where the system does not say.
+pub(super) fn free_memory() -> Option<i64> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = text.lines().find_map(|line| line.strip_prefix("MemAvailable:"))?;
+    let kilobytes: i64 = line.split_whitespace().next()?.parse().ok()?;
+    Some(kilobytes / 1024)
+}
+
+/// Why a build of `limits` does not start now with `free` MB free: it may take more, and the server runs on that machine too.
+pub(super) fn little_memory(limits: &Limits, free: Option<i64>) -> Option<String> {
+    let free = free.filter(|free| *free < limits.memory_mb)?;
+    Some(format!(
+        "This machine has {free} MB of memory free, and a build may take {} (dev-aide agent-build-memory-mb): try again when \
+         less runs on it, or an administrator sets a lower limit",
+        limits.memory_mb
+    ))
+}
+
 /// What a run has of a slot.
 pub(super) enum Uses {
     Build(Build),
@@ -165,9 +186,12 @@ pub(super) struct Build {
     pub stamps: Stamps,
     /// The hash of the files a `moqui` is built from ([`super::session::moqui_hash`]).
     pub moqui: String,
+    /// Those of the kept ones that it leaves ([`Slot::needed`]).
+    pub stay: Vec<String>,
 }
 
-/// The `moqui` that was built from the very tree of a run, in place of the server's.
+/// What an agent's build left as the `moqui` of the very tree of a run, in place of the server's. Its commands could put
+/// anything there, so what it says of the tree is the agent's word.
 pub(super) struct Own {
     pub slot: Arc<Slot>,
     pub moqui: String,
@@ -185,7 +209,7 @@ impl Uses {
     pub(super) fn argv(&self, argv: &[String]) -> Vec<String> {
         match self {
             Uses::Own(_) => argv.to_vec(),
-            Uses::Build(build) => ["sh", "-c", SCRIPT, "sh", &build.moqui]
+            Uses::Build(build) => ["sh", "-c", SCRIPT, "sh", &build.moqui, &build.stay.join(" ")]
                 .into_iter()
                 .map(str::to_string)
                 .chain(argv.iter().cloned())
@@ -221,17 +245,39 @@ impl Uses {
     }
 }
 
+/// What a build left, besides what it did to its tree.
+pub(super) struct Left {
+    /// Its command left a `moqui`.
+    pub marked: bool,
+    /// Its slot is to be emptied.
+    pub spent: bool,
+    /// How many files builds made in the slot so far.
+    pub files: u64,
+}
+
 impl Build {
-    /// Write down what the build left in its slot, from what it did to its tree (`None` when that is not known), and answer
-    /// whether the slot now has the `moqui` of the tree. `marked` says that its command left one; `spent`, that it took too much.
-    pub(super) fn end(&self, tree: &TreeCopy, changes: Option<&[Change]>, marked: bool, spent: bool) -> bool {
-        let Some(changes) = changes else {
-            self.slot.end(Stamps::new(), None, spent);
+    /// Write down what the build left in its slot, from what it did to its tree, and answer whether the slot now has a `moqui`
+    /// for the tree. `changes` are what the tree has now that it had not, or has not; a file that was changed and put back counts
+    /// too ([`TreeCopy::touched`]), as cargo may have built it between. `None` when that is not known.
+    pub(super) fn end(&self, tree: &TreeCopy, changes: Option<&[Change]>, left: &Left) -> bool {
+        let known = changes.and_then(|changes| Some((changes, tree.touched().ok()?)));
+        let record = Record {
+            spent: left.spent,
+            files: left.files,
+            ..Record::default()
+        };
+        let Some((changes, touched)) = known else {
+            self.slot.end(record);
             return false;
         };
-        let same = !changes
-            .iter()
-            .any(|change| is_built(&change.path, &|other| tree.has(other)));
+        let paths = || {
+            changes
+                .iter()
+                .map(|change| change.path.as_str())
+                .chain(touched.iter().map(String::as_str))
+        };
+        let same = !paths().any(|path| is_built(path, &|other| tree.has(other)));
+        let marked = left.marked;
         let moqui = match (marked, same) {
             (true, true) => Some(self.moqui.clone()),
             (true, false) => None,
@@ -239,15 +285,18 @@ impl Build {
         };
         // what the command changed was built as it left it, and the next tree has it as it was
         let mut stamps = self.stamps.clone();
-        for change in changes {
-            let mut path = change.path.as_str();
+        for mut path in paths() {
             stamps.remove(path);
             while let Some((folder, _)) = path.rsplit_once('/') {
                 stamps.remove(folder);
                 path = folder;
             }
         }
-        self.slot.end(stamps, moqui, spent);
-        marked && same && !spent
+        self.slot.end(Record {
+            stamps,
+            moqui,
+            ..record
+        });
+        marked && same && !left.spent
     }
 }

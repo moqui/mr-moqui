@@ -125,6 +125,63 @@ fn a_slot_in_use_is_never_emptied() {
     assert!(!engine.volumes().contains_key(&volume));
 }
 
+/// A container that a stopped server left has a slot's volume until it is removed, which the next build sees to; one that the
+/// engine keeps is passed over, and the build waits.
+#[test]
+fn a_container_left_behind_keeps_no_one_from_building() {
+    use moqui_git::ci::driver::docker::{start_local, Hardening, LocalRun, LocalVolume};
+    let scratch = Scratch::new("slots-left");
+    let engine = FakeEngine::docker();
+    let runtime = &scratch.0;
+    let ann = used(&engine, runtime, "EX_ANN", 10, None);
+    let left = |name: &str, labels| {
+        let run = LocalRun {
+            name: name.into(),
+            image: "app".into(),
+            labels,
+            volumes: vec![LocalVolume {
+                name: ann.clone(),
+                target: "/workspace/target".into(),
+                read_only: false,
+            }],
+            network_mode: "none".into(),
+            ..LocalRun::default()
+        };
+        start_local(&engine.host(), &run, &Hardening::default(), &|| false).unwrap()
+    };
+    // not a run of this server's, so it is not removed
+    let other = left("other", Vec::new());
+    assert!(taken(&engine, runtime, "EX_BOB", 1).is_none());
+    assert!(engine.volumes().contains_key(&ann));
+    engine.host().remove(&other).unwrap();
+    let mut labels = crate::container_run::labels(runtime, "left", "EX_ANN");
+    labels.push((crate::container_run::LABEL_CONVERSATION.to_string(), "1".to_string()));
+    left("left", labels);
+    assert!(taken(&engine, runtime, "EX_BOB", 1).is_some());
+    assert!(engine.containers().is_empty() && !engine.volumes().contains_key(&ann));
+}
+
+/// A build leaves the kept `moqui`s that runs have, and the one that a run which begins meanwhile is given.
+#[test]
+fn a_build_leaves_the_moquis_that_runs_have() {
+    let scratch = Scratch::new("slots-needed");
+    let engine = FakeEngine::docker();
+    let runtime = &scratch.0;
+    used(&engine, runtime, "EX_ANN", 10, Some("one"));
+    let here = local(&engine, Engine::Docker);
+    let reads = with_moqui(&here, runtime, "EX_ANN", "one").unwrap();
+    let slot = taken(&engine, runtime, "EX_ANN", 2).unwrap();
+    slot.begin().unwrap();
+    slot.end(Record {
+        moqui: Some("two".into()),
+        ..Record::default()
+    });
+    let before = slot.begin().unwrap();
+    assert_eq!(slot.needed(&before), ["one", "two"]);
+    drop(reads);
+    assert_eq!(slot.needed(&before), ["two"]);
+}
+
 /// The sweep empties what takes more than a slot may, what nobody used for two weeks, what it has no record of, and those past
 /// the count, the longest unused first; and it deletes the records of those that are gone.
 #[test]
@@ -193,13 +250,18 @@ fn a_slot_is_of_no_known_tree_while_it_is_built_in() {
         },
     )]
     .into();
-    slot.end(stamps.clone(), Some("abc".into()), false);
+    let record = Record {
+        stamps: stamps.clone(),
+        moqui: Some("abc".into()),
+        ..Record::default()
+    };
+    slot.end(record.clone());
     let before = slot.begin().unwrap();
     assert_eq!((&before.stamps, before.moqui.as_deref()), (&stamps, Some("abc")));
     let meanwhile = read(&record_file(runtime, &slot.volume)).unwrap();
     assert!(meanwhile.stamps.is_empty() && meanwhile.used + 5 > now());
     assert_eq!(meanwhile.moqui.as_deref(), Some("abc"), "a run may have it meanwhile");
-    slot.end(stamps, Some("abc".into()), true);
+    slot.end(Record { spent: true, ..record });
     let volume = slot.volume.clone();
     assert!(with_moqui(&local(&engine, Engine::Docker), runtime, "EX_ANN", "abc").is_none());
     drop(slot);

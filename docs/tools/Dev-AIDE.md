@@ -733,8 +733,8 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
     where it left the main tree, compared by content and not by git's index), so a result is never read as another tree's. An add-on the conversation has no worktree of
     runs as its main tree has it, and the answer says so. The specs run on the server's own `moqui`: when the tree changes
     Rust code (`crates/`, a component's `src/`, a Cargo file) or a file built into `moqui` (the framework's `template/`,
-    `MoquiDefaultConf.xml`) the answer warns that they say nothing of it, unless the agent [built that very
-    `moqui`](#builds-of-rust): then they run on that one, and the answer says so.
+    `MoquiDefaultConf.xml`) the answer warns that they say nothing of it, unless the agent [built a `moqui` for
+    that tree](#builds-of-rust): then they run on that one, and the answer says so. In the main tree it is the files later than the server's `moqui`.
   - **Where**: in [a container](#the-container-for-agents), several at once; one past the count waits, which its line
     says. Where there is none (no engine, no image, turned off; for browser specs an image with no Chromium) the same tree is
     put together in a folder under `runtime/tmp` and runs on this machine, one run at a time, for five minutes at most; a
@@ -913,7 +913,8 @@ With the image of `podman/build.sh --agent-image --chromium --rust` an agent bui
   the image again;
 - **your crates**: `registry` and `git` of cargo's home (`CARGO_HOME`, or `~/.cargo`), read only, and nothing else of it, with
   cargo offline. A crate that is not there fails, and the answer says what to do: `cargo fetch` on this machine, by you or as a `terminal`
-  line you approve, in the worktree when its `Cargo.lock` changed;
+  line you approve, with `--manifest-path <worktree>/Cargo.toml` for a worktree's. Start it in the main tree, as the answer says: cargo reads the
+  `.cargo/config.toml` of the folder it starts in, and an agent may have named a program in its worktree's;
 - **a build slot**: a volume of the container engine as `target`, so the next build makes only what changed. It is yours alone for that
   repository: your conversations, their worktrees and the main tree share it, one build at a time. A second one of yours has another while there
   is room for it. There are `agent-build-slots` of them; the one longest unused makes place for another person's.
@@ -921,15 +922,19 @@ With the image of `podman/build.sh --agent-image --chromium --rust` an agent bui
 A whole build of the framework takes minutes the first time (four on eight CPUs, two more for a check), and a check after a change
 in `moqui-core` some ten seconds. A slot takes about 17 GB after `cargo build -p moqui` and a check, 21 GB with `cargo lint`, on the
 disk where the engine keeps its volumes (`/var/lib/docker`, or `~/.local/share/containers` for a rootless Podman), and the Rust of the image 1 GB.
-A build past `agent-build-target-mb` is stopped and its slot emptied; the five-minute job empties those that are too large or were not built
+A build past `agent-build-target-mb`, or two million files, or that leaves the disk too little, is stopped and its slot emptied; the five-minute job empties those that are too large or were not built
 in for 14 days, and `./moq tidy-cargo` all of them.
 
-Once a build has made `moqui` (`cargo build -p moqui`), `run_specs` and `container` run that one in place of the server's, as long as no
-file it is built from changes: the server knows it by the hash of those files, which it takes itself before the build. It is the work of
-code the agent wrote, so it runs in a container and never on this machine, and the specs of a landing say which runs had it.
+Once a build has left a `moqui` (`cargo build -p moqui`), `run_specs` and `container` run that one in place of the server's, as long as no
+file it is built from changes: the server knows it by the hash of those files, which it takes itself before the build, and drops it when the
+command changed one of them, put back or not. It runs in a container and never on this machine. **It is no evidence for you**: the agent's
+commands could put anything there, so the card of a landing names a pass on it as not counted, beside the note that the Rust which lands was not
+tested by the server. Build and test that yourself, or with CI.
 
 Builds wait in a line of their own, so a long one does not hold up specs, and have the `agent-build-*` limits of the
-[settings](#settings). Their memory is this machine's: 32 GB with both slots in use, unless you lower it.
+[settings](#settings). Their memory is this machine's: 32 GB with both slots in use, unless you lower it. A build does not start while less than one may take is free, and
+says so. Agents' containers have a quarter of everyone's share of the processors when others want them, and are ended first when the
+machine runs out of memory.
 
 ## Tasks
 

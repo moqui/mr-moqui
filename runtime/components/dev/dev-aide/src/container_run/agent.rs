@@ -31,7 +31,7 @@ use moqui_lib::sync::lock;
 use serde::Serialize;
 
 use super::build::{self, Build, Own, Uses};
-use super::session::{moqui_hash, Session};
+use super::session::{moqui_hash, Session, Unbuilt};
 use super::slots::{self, Owner, Slot};
 use super::tree::{Change, Made, TreeCopy};
 use super::{Bounds, End, Followed, Line, LocalEngine, NoRoom, Phase, Target, Turn, Writes, LABEL_CONVERSATION};
@@ -56,6 +56,11 @@ const SECCOMP: &str = include_str!("../../../../../../podman/chromium-seccomp.js
 /// The most the engine keeps of a run's output, and the lines read of it.
 const LOG_MB: u32 = 16;
 const LOG_LINES: u32 = moqui_lib::docker::MAX_LOG_LINES;
+
+/// What an agent's run has of the processors when others want them, of everyone's 1024, and how much sooner than others it is
+/// ended when the machine has no memory left.
+const CPU_SHARES: i64 = 256;
+const OOM_SCORE: i64 = 500;
 
 /// How long a caller waits, once its command is over or was stopped, for the engine to say that its container is gone: one
 /// that does not answer is left to the command's own thread, which goes on.
@@ -451,6 +456,9 @@ fn container(
         user: tree.and_then(super::owner_of).map(|(uid, gid)| format!("{uid}:{gid}")),
         memory_mb: limits.memory_mb,
         cpus: limits.cpus,
+        // the server and its users come first
+        cpu_shares: CPU_SHARES,
+        oom_score_adj: OOM_SCORE,
         pids_limit: limits.pids,
         log_mb: LOG_MB,
         file_mb: limits.disk_mb,
@@ -727,6 +735,16 @@ pub(super) fn no_builds(settings: &Settings, image: &Image) -> Option<String> {
     build::crates(build::cargo_home().as_deref()).err()
 }
 
+/// When the server's `moqui` was built, by its file.
+fn server_built() -> Option<std::time::SystemTime> {
+    let running = if cfg!(target_os = "linux") {
+        PathBuf::from("/proc/self/exe")
+    } else {
+        std::env::current_exe().ok()?
+    };
+    std::fs::metadata(running).ok()?.modified().ok()
+}
+
 /// Whose run it is.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Whose<'a> {
@@ -766,6 +784,8 @@ pub(crate) struct AgentRun {
     commands: AtomicUsize,
     /// The build slot it has, for a build or for the `moqui` of one.
     uses: Option<Uses>,
+    /// What of its tree the server's `moqui` does not have.
+    pub unbuilt: Unbuilt,
     /// The most that slot may take.
     target_bytes: u64,
     /// Its last command left the tree's own `moqui` in its slot.
@@ -811,6 +831,11 @@ fn made_tree(
     Ok((Kept(Arc::new(tree), Arc::new(followed), Arc::new(turn)), made))
 }
 
+/// Whether a build that ended so left its slot too large to keep, or its disk too full.
+fn fills_its_slot(ended: Ended) -> bool {
+    matches!(ended, Ended::NoRoom(NoRoom::Target | NoRoom::DiskFull))
+}
+
 /// A build slot for `owner`, waited for while those there are in use; `waits` is called once when that is so.
 fn slot_for(
     engine: &LocalEngine,
@@ -852,6 +877,11 @@ pub(crate) struct HostTree {
 }
 
 impl HostTree {
+    /// What of it the server's `moqui`, which runs on it, does not have.
+    pub(crate) fn unbuilt(&self, session: &Session) -> Unbuilt {
+        session.unbuilt(&self.made, self.tree(), server_built())
+    }
+
     /// Wait for the turn and make the tree, as [`AgentRun::prepare`] does.
     ///
     /// # Errors
@@ -924,19 +954,15 @@ impl AgentRun {
             progress,
             &mut |tree| session.fill(tree, &context.git(), component),
         )?;
+        run.unbuilt = session.unbuilt(&run.made, run.tree(), server_built());
         run.uses = run.own_moqui(context, session, whose.user).map(Uses::Own);
         Ok(run)
     }
 
-    /// The `moqui` that `user` built from the very files of this run's session, when those are not what the server's was built
-    /// from.
+    /// The `moqui` that `user` built from the very files of this run's session, worktree or main tree, when those are not what
+    /// the server's was built from.
     fn own_moqui(&self, context: &Context, session: &Session, user: &str) -> Option<Own> {
-        let changes = |made: &Made| {
-            session
-                .changed(made)
-                .is_ok_and(|all| all.iter().any(|one| !one.built().is_empty()))
-        };
-        if !slots::any_moqui(&self.runtime) || !changes(&self.made) {
+        if !self.unbuilt.any() || !slots::any_moqui(&self.runtime) {
             return None;
         }
         let moqui = session.moqui_hash(&context.git(), self.limits.disk_bytes()).ok()?;
@@ -974,7 +1000,8 @@ impl AgentRun {
         if let Some(why) = no_builds(&context.settings, &image) {
             return Err(Refused::Unavailable(why));
         }
-        Self::build_on(
+        let mut unbuilt = Unbuilt::default();
+        let run = Self::build_on(
             image,
             &context.settings.agent_build,
             context.settings.agent_build_target_bytes(),
@@ -984,8 +1011,13 @@ impl AgentRun {
             &session.repository_of(folder),
             canceled,
             progress,
-            &mut |tree| session.fill(tree, &context.git(), None),
-        )
+            &mut |tree| {
+                let made = session.fill(tree, &context.git(), None)?;
+                unbuilt = session.unbuilt(&made, tree, server_built());
+                Ok(made)
+            },
+        )?;
+        Ok(Self { unbuilt, ..run })
     }
 
     /// [`Self::prepare_build`] of the main tree `root` with the image, the limits and the crates given, and the tree filled by
@@ -1021,6 +1053,10 @@ impl AgentRun {
             canceled,
             &mut |now| (progress.borrow_mut())(now),
             &mut |tree| {
+                other = build::little_memory(limits, build::free_memory());
+                if let Some(why) = &other {
+                    return Err(why.clone());
+                }
                 // before the tree, which is of now
                 let slot = slot_for(
                     &image.engine,
@@ -1043,6 +1079,7 @@ impl AgentRun {
                 uses = Some(Uses::Build(Build {
                     stamps: tree.stamp(&before.stamps)?,
                     moqui: moqui_hash(tree),
+                    stay: slot.needed(&before),
                     slot: Arc::new(slot),
                     crates: crates.clone(),
                     before,
@@ -1080,6 +1117,7 @@ impl AgentRun {
             runtime: runtime.to_path_buf(),
             commands: AtomicUsize::new(0),
             uses: None,
+            unbuilt: Unbuilt::default(),
             target_bytes: 0,
             built: AtomicBool::new(false),
         }
@@ -1216,13 +1254,15 @@ impl AgentRun {
             volume: build.slot.volume.clone(),
             most: self.target_bytes,
             disk: build.slot.disk.clone(),
+            files: build.before.files,
+            free_files: build.slot.disk.as_deref().and_then(super::free_files),
         });
         let outcome = to_its_end(
             &engine.host,
             run,
             timeout,
             Some((tree.dir.clone(), self.limits.disk_bytes())),
-            target,
+            target.clone(),
             &|| canceled() || super::cancelled(&self.name),
             live,
             move || {
@@ -1232,11 +1272,15 @@ impl AgentRun {
                 drop(slot);
             },
         )?;
-        if let Some(build) = build {
+        if let (Some(build), Some(target)) = (build, target) {
             let changes = self.changes();
-            let marked = changes.is_ok() && tree.read(build::MARK, 64).is_ok();
-            let spent = outcome.ended == Ended::NoRoom(NoRoom::Target);
-            let built = build.end(tree, changes.as_deref().ok(), marked, spent);
+            let left = build::Left {
+                marked: changes.is_ok() && tree.read(build::MARK, 64).is_ok(),
+                // it may have ended before it was looked at
+                spent: fills_its_slot(outcome.ended) || target.has_too_many(),
+                files: target.files_now(),
+            };
+            let built = build.end(tree, changes.as_deref().ok(), &left);
             self.built.store(built, Ordering::Relaxed);
         }
         Ok(outcome)

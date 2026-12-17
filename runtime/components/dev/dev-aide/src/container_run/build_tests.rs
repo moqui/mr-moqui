@@ -26,7 +26,7 @@ use crate::container_run::tree::{fill, TreeCopy};
 use crate::container_run::{slots, LocalEngine, NoRoom};
 
 const LIMITS: Limits = Limits {
-    memory_mb: 16384,
+    memory_mb: 512,
     cpus: 8.0,
     pids: 4096,
     timeout_minutes: 60,
@@ -130,7 +130,7 @@ fn a_build_has_the_crates_read_only_and_nothing_else_of_cargos_home() {
     assert_eq!(host["ReadonlyRootfs"], true);
     assert_eq!(host["CapDrop"], serde_json::json!(["ALL"]));
     assert!(host.get("CapAdd").is_none());
-    assert_eq!(host["Memory"], 16384_i64 * 1024 * 1024);
+    assert_eq!(host["Memory"], 512_i64 * 1024 * 1024);
     let volume = engine.volumes().into_keys().next().unwrap();
     let home = scratch.0.join("home");
     let mounts: Vec<(String, String, String, bool)> = host["Mounts"]
@@ -306,6 +306,144 @@ fn a_build_that_changes_its_tree_is_of_no_tree() {
     assert_eq!(third[2..], before[2..]);
 }
 
+/// Text that a build changed and put back counts as changed, with its old size and time too, and so does a folder that was
+/// away meanwhile: cargo may have built what was there between. A folder that only got a file does not, nor what is in it.
+#[test]
+fn what_a_build_put_back_is_not_taken_for_built() {
+    let scratch = Scratch::new("build-back");
+    let engine = FakeEngine::docker();
+    engine.every_run_ends(0, "");
+    let time = |run: &AgentRun, path: &str| {
+        std::fs::metadata(run.tree().dir.join(path))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    let built = |act: &dyn Fn(&Path)| {
+        let run = prepared(&engine, &scratch);
+        let before = time(&run, "crates/a/src/lib.rs");
+        act(&run.tree().dir);
+        std::fs::write(run.tree().dir.join(MARK), "").unwrap();
+        runs(&run, "cargo build -p moqui");
+        assert!(run
+            .changes()
+            .unwrap()
+            .iter()
+            .all(|change| change.path.starts_with("docs/")));
+        let kept = run.built_moqui();
+        drop(run);
+        let next = prepared(&engine, &scratch);
+        (kept, time(&next, "crates/a/src/lib.rs") == before)
+    };
+    let nothing: (bool, bool) = built(&|dir| std::fs::write(dir.join("docs/new.md"), "new").unwrap());
+    assert_eq!(nothing, (true, true));
+    let text_back = built(&|dir| {
+        let file = dir.join("crates/a/src/lib.rs");
+        let (text, time) = (
+            std::fs::read(&file).unwrap(),
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+        );
+        std::fs::write(&file, "fn b() {}").unwrap();
+        std::fs::write(&file, text).unwrap();
+        std::fs::File::open(&file).unwrap().set_modified(time).unwrap();
+    });
+    assert_eq!(text_back, (false, false));
+    let folder_back = built(&|dir| {
+        std::fs::rename(dir.join("crates/a/src"), dir.join("away")).unwrap();
+        std::fs::rename(dir.join("away"), dir.join("crates/a/src")).unwrap();
+    });
+    assert_eq!(folder_back, (false, false));
+}
+
+/// A slot is emptied after a build that filled it or its disk, and kept after one that ended in another way.
+#[test]
+fn a_build_that_fills_the_disk_gives_it_back() {
+    use super::fills_its_slot;
+    assert!(fills_its_slot(Ended::NoRoom(NoRoom::DiskFull)) && fills_its_slot(Ended::NoRoom(NoRoom::Target)));
+    assert!(!fills_its_slot(Ended::NoRoom(NoRoom::Past)) && !fills_its_slot(Ended::Exited(101)));
+}
+
+/// A build does not start when the machine has less memory free than it may take.
+#[test]
+fn a_build_waits_for_no_memory_that_is_not_there() {
+    use crate::container_run::build::little_memory;
+    assert_eq!(little_memory(&LIMITS, Some(512)), None);
+    assert_eq!(little_memory(&LIMITS, None), None);
+    let why = little_memory(&LIMITS, Some(500)).unwrap();
+    assert!(why.contains("500 MB") && why.contains("agent-build-memory-mb"), "{why}");
+    let scratch = Scratch::new("build-memory");
+    let limits = Limits {
+        memory_mb: i64::MAX,
+        ..LIMITS
+    };
+    let engine = FakeEngine::docker();
+    let made = AgentRun::build_on(
+        image(&engine),
+        &limits,
+        MB,
+        Ok(Vec::new()),
+        &scratch.0,
+        ANN,
+        Path::new("/work/mr-moqui"),
+        &|| false,
+        &mut |_| {},
+        &mut a_tree,
+    );
+    if cfg!(target_os = "linux") {
+        assert!(matches!(made, Err(Refused::Unavailable(why)) if why.contains("memory free")));
+        assert!(engine.volumes().is_empty());
+    }
+}
+
+/// What runs in the container: the `moqui` at the command's end is kept under its tree's hash and marked, those that stay are
+/// left, the others go, and one that the command did not leave is not kept.
+#[test]
+fn a_builds_script_keeps_the_moqui_it_left() {
+    use crate::container_run::build::SCRIPT;
+    let scratch = Scratch::new("build-script");
+    for kept in ["one", "two", "three"] {
+        scratch.write(&format!("target/.agent/{kept}/moqui"), kept);
+    }
+    scratch.write("target/debug/moqui", "old");
+    let script = SCRIPT.replace("/workspace", &scratch.0.display().to_string());
+    let runs = |moqui: &str, stay: &str, line: &str| {
+        let words = ["-c", &script, "sh", moqui, stay, "sh", "-c", line];
+        let ended = std::process::Command::new("sh")
+            .args(words)
+            .current_dir(&scratch.0)
+            .output()
+            .unwrap();
+        (ended.status.code(), scratch.0.join(MARK).exists())
+    };
+    let kept = || {
+        let mut names: Vec<String> = std::fs::read_dir(scratch.0.join("target/.agent"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        runs("four", "one three", "exit 3"),
+        (Some(3), false),
+        "the old one is not the command's"
+    );
+    assert_eq!(kept(), ["one", "three"]);
+    assert_eq!(
+        runs("four", "one three", "echo new > target/debug/moqui"),
+        (Some(0), true)
+    );
+    assert_eq!(kept(), ["four", "one", "three"]);
+    // cargo finds the same one up to date
+    let same = "ln target/.agent/four/moqui target/debug/moqui";
+    assert_eq!(runs("four", "four", same), (Some(0), true));
+    assert_eq!(kept(), ["four"]);
+    assert_eq!(
+        std::fs::read_to_string(scratch.0.join("target/.agent/four/moqui")).unwrap(),
+        "new\n"
+    );
+}
+
 /// A build whose volume takes more than it may is stopped, and the volume is not used again.
 #[test]
 fn a_build_that_fills_its_target_is_stopped() {
@@ -401,6 +539,7 @@ fn in_a_real_engine_this_checkout_is_built() {
     }
     let _emptied = Emptied(&engine, &scratch.0);
     let limits = Limits {
+        memory_mb: 16384,
         disk_mb: 4096,
         ..LIMITS
     };
@@ -463,6 +602,15 @@ fn in_a_real_engine_this_checkout_is_built() {
         "{}",
         again.output
     );
+    // an agent that looks whether a test fails without its change does this: cargo has built what is not there any more
+    let (back, moqui, _) = build(
+        "cp -p crates/moqui/src/main.rs /tmp/was && echo 'const _: u8 = 1;' >> crates/moqui/src/main.rs && cargo build -p moqui && \
+         cp -p /tmp/was crates/moqui/src/main.rs && cmp /tmp/was crates/moqui/src/main.rs",
+        false,
+    );
+    assert!(back.ended == Ended::Exited(0) && !moqui, "{}", back.output);
+    let (again, moqui, _) = build("cargo build -p moqui", false);
+    assert!(moqui && again.output.contains("Compiling moqui v"), "{}", again.output);
     let run = AgentRun::prepare_on(image(), &limits, &scratch.0, ANN, &|| false, &mut |_| {}, &mut |tree| {
         fill(tree, &git, &checkout, Some("example"), &[])
     })
@@ -489,4 +637,9 @@ fn in_a_real_engine_this_checkout_is_built() {
     let (other, moqui, _) = build("cargo check -p moqui-lib", true);
     assert!(other.output.contains("Checking moqui-lib"), "{}", other.output);
     assert!(!moqui && other.took < Duration::from_secs(300));
+    let many = "perl -e 'for (1..4000000) { open F, \">\", \"target/f$_\" or die $!; close F }'";
+    let (many, _, _) = build(many, false);
+    assert_eq!(many.ended, Ended::NoRoom(NoRoom::Target), "{}", many.output);
+    let (after, _, _) = build("ls target | wc -l", false);
+    assert_eq!(after.output.trim(), "0", "its slot was emptied");
 }

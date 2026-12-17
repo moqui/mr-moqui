@@ -12,6 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
+use std::path::Path;
+
 use super::{builds, errors_of, missing_crate, without_progress};
 
 /// A command line that runs cargo has a build's container, wherever cargo is in it; one that only names it has not.
@@ -27,6 +29,11 @@ fn a_command_that_runs_cargo_is_a_build() {
         "env A=b /usr/local/bin/cargo build -p moqui",
         "echo start\ncargo check",
         "rustc --version",
+        "timeout 600 cargo test -p moqui-core",
+        "timeout -k 5 10m cargo check",
+        "env -u RUSTFLAGS cargo check",
+        "nice -n 10 cargo lint",
+        "cd crates && /usr/bin/time -v cargo check",
     ] {
         assert!(builds(line), "{line}");
     }
@@ -128,8 +135,15 @@ fn a_crate_that_is_not_there_says_what_to_do() {
         "error: failed to download `zeroize v1.0.0`\n\nCaused by:\n  attempting to make an HTTP request, but --offline was specified",
         "Caused by:\n  can't checkout from 'https://github.com/x/y': you are in the offline mode (--offline)",
     ] {
-        let hint = missing_crate(printed).unwrap_or_default();
-        assert!(hint.contains("cargo fetch"), "{printed}");
+        let (main, worktree) = (Path::new("/work/mr moqui"), Path::new("/wt/agent-x"));
+        let hint = missing_crate(printed, main, Some(worktree)).unwrap_or_default();
+        // started in the worktree, cargo would run what its .cargo/config.toml names
+        assert!(
+            hint.contains("`cd '/work/mr moqui' && cargo fetch --manifest-path '/wt/agent-x/Cargo.toml'`"),
+            "{printed}: {hint}"
+        );
+        let hint = missing_crate(printed, main, None).unwrap_or_default();
+        assert!(hint.contains("`cd '/work/mr moqui' && cargo fetch`"), "{hint}");
     }
-    assert!(missing_crate(PRINTED).is_none());
+    assert!(missing_crate(PRINTED, Path::new("/"), None).is_none());
 }

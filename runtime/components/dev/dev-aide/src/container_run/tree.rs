@@ -28,7 +28,7 @@ use std::time::{Duration, Instant, SystemTime};
 use sha2::{Digest, Sha256};
 
 use super::base::{Base, InTree, Kind};
-use super::folder::{self, Met, Size};
+use super::folder::{self, Left, Met, Size};
 use super::slots::{Stamp, Stamps};
 use crate::git::{Git, Mode};
 use crate::roots::git_top;
@@ -89,6 +89,8 @@ pub struct TreeCopy {
     limit: &'static str,
     total: u64,
     entries: BTreeMap<String, Entry>,
+    /// What tells each of them and their folders as the server left them, for a build ([`Self::stamp`]).
+    left: BTreeMap<String, Left>,
     /// A container that may still write it was not seen to end ([`Self::hold`]).
     held: AtomicBool,
     /// Nothing is written: only what would be there is known ([`Self::unwritten`]).
@@ -185,6 +187,7 @@ impl TreeCopy {
             limit,
             total: 0,
             entries: BTreeMap::new(),
+            left: BTreeMap::new(),
             held: AtomicBool::new(false),
             unwritten: true,
         }
@@ -366,7 +369,8 @@ impl TreeCopy {
 
     /// Give each file and folder the time it has for a build that goes on from the one before: its time of then (`known`) when
     /// it is what it was, and now when it is not. cargo goes by these times, and those of the trees do not say it: a worktree's
-    /// files are all new, and one that was changed long ago is older than a build of the main tree's. The times given.
+    /// files are all new, and one that was changed long ago is older than a build of the main tree's. The times given. From now
+    /// on [`Self::touched`] says what was not left alone, so nothing more is put in the tree.
     ///
     /// # Errors
     ///
@@ -434,6 +438,7 @@ impl TreeCopy {
                 *modified = Some(time);
             }
         }
+        self.left = self.as_left()?;
         Ok(stamps)
     }
 
@@ -457,6 +462,71 @@ impl TreeCopy {
     fn part_hash(&self, listed: &[String], place: &str) -> String {
         let targets: BTreeSet<String> = listed.iter().map(|path| below(place, path)).collect();
         hash_of(targets.iter().filter_map(|target| self.entries.get_key_value(target)))
+    }
+
+    /// [`Left`] of each file, link and folder of the server's as it is now.
+    fn as_left(&self) -> Result<BTreeMap<String, Left>, String> {
+        let mut left = BTreeMap::new();
+        let mut whole = true;
+        let walked = folder::walk(&self.dir, Instant::now() + CHANGES, &mut |met| match met {
+            Met::Entry(entry) => {
+                if let Ok(path) = std::str::from_utf8(entry.path) {
+                    if entry.is_dir() || self.entries.contains_key(path) {
+                        left.insert(path.to_string(), entry.left());
+                    }
+                }
+                true
+            }
+            // what is in it is not found, as if it was gone
+            Met::Shut(_) => true,
+            Met::TooMany => {
+                whole = false;
+                false
+            }
+        });
+        walked.map_err(|err| format!("the run's folder: {err}"))?;
+        if whole {
+            Ok(left)
+        } else {
+            Err("the run's folder has more than the server looks through".to_string())
+        }
+    }
+
+    /// The files, links and folders that a build did not leave alone since [`Self::stamp`], also one that is now as it was: cargo
+    /// may have built what was there between, and [`Self::changes`] does not say it. A folder that only got or lost a name is
+    /// left alone; one that was moved or put back is not, with all in it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::changes`].
+    pub(super) fn touched(&self) -> Result<Vec<String>, String> {
+        let now = self.as_left()?;
+        let mut moved: Vec<String> = Vec::new();
+        let mut touched = Vec::new();
+        for (path, left) in &self.left {
+            let is_file = self.entries.contains_key(path);
+            let same = now.get(path).is_some_and(|now| {
+                // a name that comes or goes sets both times of its folder, and a move of the folder only the one
+                let named = !is_file && now.inode == left.inode && now.changed == now.modified;
+                (now.inode, now.changed) == (left.inode, left.changed) || named
+            });
+            if !same && !is_file {
+                moved.push(format!("{path}/"));
+            }
+            // a folder comes before what is in it
+            if !same || moved.iter().any(|folder| path.starts_with(folder)) {
+                touched.push(path.clone());
+            }
+        }
+        Ok(touched)
+    }
+
+    /// The files whose path `is_of` takes that were modified after `since`, by the time they came with.
+    pub(super) fn later(&self, since: SystemTime, is_of: impl Fn(&str) -> bool) -> Vec<&str> {
+        let later = self.entries.iter().filter(|(path, entry)| {
+            matches!(entry, Entry::File { modified: Some(modified), .. } if *modified > since) && is_of(path)
+        });
+        later.map(|(path, _)| path.as_str()).collect()
     }
 
     /// What became of the tree, path by path, as the server finds it: no link followed, and no list of the run's read. For

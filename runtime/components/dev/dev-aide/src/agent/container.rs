@@ -248,8 +248,11 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
         output: last_chars(&outcome.output, OUTPUT_CHARS),
         build,
     };
-    if let Some(what) = missing_crate(&outcome.output).filter(|_| build && outcome.ended != Ended::Exited(0)) {
-        ran.known["missingCrate"] = json!(what);
+    if build && outcome.ended != Ended::Exited(0) {
+        let main = session.repository_of(&folder);
+        if let Some(what) = missing_crate(&outcome.output, &main, session.worktree_of(&main)) {
+            ran.known["missingCrate"] = json!(what);
+        }
     }
     let by_itself = match outcome.ended {
         Ended::Exited(code) => {
@@ -262,21 +265,11 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
         }
     };
     match session.changed(&run.made) {
-        Ok(changed) => {
-            ran.known["tree"] = json!(told(&changed));
-            let old = old_binary(&changed, "the command");
-            if run.built_moqui() {
-                ran.known["moqui"] = json!(
-                    "this tree's own was built: run_specs and container run it in place of the server's while no file it is \
-                     built from changes"
-                );
-            } else if run.has_own_moqui() {
-                ran.known["moqui"] = json!(OWN_MOQUI);
-            } else if let Some(warning) = old.filter(|_| command.contains("moqui") && !build) {
-                ran.known["warning"] = json!(warning);
-            }
-        }
+        Ok(changed) => ran.known["tree"] = json!(told(&changed)),
         Err(why) => ran.known["tree"] = json!(format!("this session's worktrees; {why}")),
+    }
+    if let (key, Some(said)) = moqui_told(&run, build, command.contains("moqui")) {
+        ran.known[key] = json!(said);
     }
     let source = Source {
         session: &session,
@@ -361,6 +354,26 @@ pub fn brought_back(ctx: &mut TurnContext<'_>, command: &str, output: &str, file
         Ok(context) => bring_back(ctx, &context, command, &ran, files),
         Err(error) => error.outcome(),
     }
+}
+
+/// What the answer says of the `moqui` that the commands of `run` had, or left when it is a `build`, and under which key;
+/// `names_it` says that the command may have run one.
+fn moqui_told(run: &AgentRun, build: bool, names_it: bool) -> (&'static str, Option<String>) {
+    let said = |said: &str| ("moqui", Some(said.to_string()));
+    if run.built_moqui() {
+        return said(if run.unbuilt.any() {
+            "there is one for this tree now: run_specs and container run it in place of the server's while no file it is built \
+             from changes"
+        } else {
+            "there is one for this tree now, but nothing it is built from changed since the server's, so run_specs and \
+             container run the server's"
+        });
+    }
+    if run.has_own_moqui() {
+        return said(OWN_MOQUI);
+    }
+    let warns = names_it && !build;
+    ("warning", old_binary(run.unbuilt, "the command").filter(|_| warns))
 }
 
 /// The folder of the tree where the component or the root `name` is.

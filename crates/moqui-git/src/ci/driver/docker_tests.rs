@@ -969,6 +969,8 @@ fn a_local_run_has_its_mounts_and_limits_and_a_chromium_alone_its_profile() {
         ],
         memory_mb: 2048,
         cpus: 1.5,
+        cpu_shares: 256,
+        oom_score_adj: 500,
         pids_limit: 512,
         log_mb: 8,
         file_mb: 2,
@@ -990,6 +992,7 @@ fn a_local_run_has_its_mounts_and_limits_and_a_chromium_alone_its_profile() {
         .collect();
     assert!(env.contains(&"HOME=/tmp") && env.contains(&"CI=true"), "{body}");
     assert_eq!(host["NanoCpus"], 1_500_000_000_i64);
+    assert_eq!((&host["CpuShares"], &host["OomScoreAdj"]), (&256.into(), &500.into()));
     assert_eq!(host["NetworkMode"], "none");
     assert_eq!(host["LogConfig"]["Config"]["max-size"], "8m");
     assert_eq!(

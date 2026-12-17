@@ -15,28 +15,36 @@
 //! What `container` makes of a build: whether a command line is one, the errors in what it printed, and what to do when a crate
 //! is not there.
 
+use std::path::Path;
+
 /// The programs that build.
 const BUILDERS: [&str; 3] = ["cargo", "rustc", "cargo-clippy"];
 /// Words that may stand before a program, which is then the next one.
-const BEFORE: [&str; 14] = [
-    "!", "{", "if", "then", "else", "elif", "while", "until", "do", "time", "exec", "env", "nice", "command",
+const BEFORE: [&str; 9] = ["!", "{", "if", "then", "else", "elif", "while", "until", "do"];
+/// Programs that run the one named behind their options, whatever those are.
+const RUNNERS: [&str; 13] = [
+    "time", "timeout", "env", "nice", "ionice", "exec", "command", "nohup", "setsid", "stdbuf", "xargs", "chrt",
+    "taskset",
 ];
 /// The most lines of one error.
 const ERROR_LINES: usize = 60;
 /// The last lines, which say how many errors there are.
 const LAST_LINES: usize = 4;
 
-/// Whether `command`, a line of a shell, runs cargo or rustc itself: one of them is the program of one of its commands. One that
+/// Whether `command`, a line of a shell, runs cargo or rustc itself: one of them is the program of one of its commands, or a
+/// word behind one of [`RUNNERS`]. One that
 /// a script runs is not seen. A word too many only gives a command the limits of a build.
 pub(super) fn builds(command: &str) -> bool {
     command.split(['\n', ';', '&', '|', '(', ')', '`']).any(|part| {
-        let mut words = part.split_whitespace().skip_while(|word| {
-            BEFORE.contains(word)
-                || word.starts_with('-')
-                || word.split_once('=').is_some_and(|(name, _)| is_name(name))
-        });
-        let program = words.next().unwrap_or_default().trim_matches(['"', '\'']);
-        BUILDERS.contains(&program.rsplit('/').next().unwrap_or_default())
+        let assigns = |word: &str| word.split_once('=').is_some_and(|(name, _)| is_name(name));
+        let mut words = part
+            .split_whitespace()
+            .skip_while(|word| BEFORE.contains(word) || assigns(word))
+            .filter_map(|word| word.trim_matches(['"', '\'']).rsplit('/').next());
+        match words.next() {
+            Some(program) if RUNNERS.contains(&program) => words.any(|word| BUILDERS.contains(&word)),
+            program => program.is_some_and(|program| BUILDERS.contains(&program)),
+        }
     })
 }
 
@@ -112,8 +120,10 @@ pub(super) fn without_progress(output: &str) -> String {
     left.join("\n")
 }
 
-/// What to do when cargo did not find a crate, from what it printed; `None` when it did.
-pub(super) fn missing_crate(output: &str) -> Option<&'static str> {
+/// What to do when cargo did not find a crate, from what it printed; `None` when it did. `main` is the main tree that was built,
+/// and `worktree` the session's of it. cargo is started in the main tree: it reads the `.cargo/config.toml` of the folder it
+/// starts in, where an agent may have named a program for the user to run.
+pub(super) fn missing_crate(output: &str, main: &Path, worktree: Option<&Path>) -> Option<String> {
     const SAYS: [&str; 5] = [
         "offline mode (via `--offline`)",
         "--offline was specified",
@@ -121,11 +131,18 @@ pub(super) fn missing_crate(output: &str) -> Option<&'static str> {
         "failed to unpack package",
         "failed to download",
     ];
-    SAYS.iter().any(|said| output.contains(said)).then_some(
+    if !SAYS.iter().any(|said| output.contains(said)) {
+        return None;
+    }
+    let quoted = |path: &Path| crate::local_run::quoted(&path.display().to_string());
+    let manifest = worktree.map(|worktree| format!(" --manifest-path {}", quoted(&worktree.join("Cargo.toml"))));
+    Some(format!(
         "A crate that this build needs is not on this machine, and the container has no network. Nothing in the container gets \
-         it: ask the user to run cargo fetch in the checkout (in the worktree, when its Cargo.lock changed), or run it with \
-         terminal, which asks them. Then run this again.",
-    )
+         it: ask the user to run `cd {} && cargo fetch{}`, or run it with terminal, which asks them. Run it there and not in \
+         the worktree, whose .cargo/config.toml may name a program. Then run this again.",
+        quoted(main),
+        manifest.unwrap_or_default()
+    ))
 }
 
 #[cfg(test)]

@@ -62,7 +62,10 @@ pub(crate) struct Record {
     pub stamps: Stamps,
     /// The `moqui` it holds, by the hash of the files it was built from ([`super::session::moqui_hash`]).
     pub moqui: Option<String>,
-    /// It is to be emptied: it took more than it may.
+    /// How many files its builds made in it ([`super::Target::files_now`]).
+    #[serde(default)]
+    pub files: u64,
+    /// It is to be emptied: it took more than it may, or its disk was full.
     pub spent: bool,
 }
 
@@ -74,11 +77,17 @@ pub(crate) struct Owner<'a> {
     pub root: &'a Path,
 }
 
-/// Who has a slot now: at most one build, and any number that run the `moqui` in it.
-#[derive(Clone, Copy, Debug, Default)]
+/// Who has a slot now: at most one build, and any number that run a `moqui` in it, whose hashes are there.
+#[derive(Clone, Debug, Default)]
 struct Held {
     build: bool,
-    readers: usize,
+    readers: Vec<String>,
+}
+
+impl Held {
+    fn is_free(&self) -> bool {
+        !self.build && self.readers.is_empty()
+    }
 }
 
 static HELD: Mutex<BTreeMap<String, Held>> = Mutex::new(BTreeMap::new());
@@ -86,7 +95,7 @@ static HELD: Mutex<BTreeMap<String, Held>> = Mutex::new(BTreeMap::new());
 static GIVING: Mutex<()> = Mutex::new(());
 
 fn held(volume: &str) -> Held {
-    lock(&HELD).get(volume).copied().unwrap_or_default()
+    lock(&HELD).get(volume).cloned().unwrap_or_default()
 }
 
 /// A slot that a run has, until it is dropped.
@@ -96,19 +105,23 @@ pub(crate) struct Slot {
     /// A folder on the disk the volume is on, to ask what is free there.
     pub disk: Option<PathBuf>,
     record: PathBuf,
-    builds: bool,
+    /// The `moqui` that a run has of it; `None` for a build.
+    reads: Option<String>,
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
         let mut all = lock(&HELD);
         if let Some(held) = all.get_mut(&self.volume) {
-            if self.builds {
-                held.build = false;
-            } else {
-                held.readers = held.readers.saturating_sub(1);
+            match &self.reads {
+                None => held.build = false,
+                Some(moqui) => {
+                    if let Some(at) = held.readers.iter().position(|reads| reads == moqui) {
+                        held.readers.swap_remove(at);
+                    }
+                }
             }
-            if !held.build && held.readers == 0 {
+            if held.is_free() {
                 all.remove(&self.volume);
             }
         }
@@ -116,21 +129,20 @@ impl Drop for Slot {
 }
 
 impl Slot {
-    fn new(runtime: &Path, volume: &VolumeInfo, builds: bool) -> Self {
+    fn new(runtime: &Path, volume: &VolumeInfo, reads: Option<&str>) -> Self {
         {
             let mut all = lock(&HELD);
             let held = all.entry(volume.name.clone()).or_default();
-            if builds {
-                held.build = true;
-            } else {
-                held.readers += 1;
+            match reads {
+                None => held.build = true,
+                Some(moqui) => held.readers.push(moqui.to_string()),
             }
         }
         Self {
             disk: disk_of(Path::new(&volume.mountpoint)),
             record: record_file(runtime, &volume.name),
             volume: volume.name.clone(),
-            builds,
+            reads: reads.map(str::to_string),
         }
     }
 
@@ -151,14 +163,19 @@ impl Slot {
         Ok(before)
     }
 
+    /// The kept `moqui`s that a build which had `before` leaves where they are: that one, which a run that begins meanwhile is
+    /// given, and those that runs have now.
+    pub(crate) fn needed(&self, before: &Record) -> Vec<String> {
+        let mut needed = held(&self.volume).readers;
+        needed.extend(before.moqui.clone());
+        needed.sort();
+        needed.dedup();
+        needed
+    }
+
     /// Keep what a build left in it.
-    pub(crate) fn end(&self, stamps: Stamps, moqui: Option<String>, spent: bool) {
-        let record = Record {
-            used: now(),
-            stamps,
-            moqui,
-            spent,
-        };
+    pub(crate) fn end(&self, record: Record) {
+        let record = Record { used: now(), ..record };
         if let Err(err) = write(&self.record, &record) {
             tracing::warn!("Dev AIDE: the next build in {} builds it all again: {err}", self.volume);
         }
@@ -250,6 +267,8 @@ pub(crate) fn take(
 ) -> Result<Option<Slot>, String> {
     let _one = lock(&GIVING);
     let host = &engine.host;
+    // what a server that stopped left running still writes its slot, and the engine keeps that
+    super::sweep_containers(engine, runtime);
     let root = owner.root.display().to_string();
     let mut all: Vec<(VolumeInfo, Record)> = slots(host, runtime)?
         .into_iter()
@@ -258,15 +277,18 @@ pub(crate) fn take(
             (volume, record)
         })
         .collect();
-    let idle = |volume: &str| {
-        let held = held(volume);
-        !held.build && held.readers == 0
+    // one that the engine does not let go stays, and is asked again
+    let emptied = |volume: &str| {
+        held(volume).is_free()
+            && match remove(host, runtime, volume) {
+                Ok(()) => true,
+                Err(err) => {
+                    tracing::warn!("Dev AIDE: the build slot {volume} was not emptied: {err}");
+                    false
+                }
+            }
     };
-    for at in (0..all.len()).rev() {
-        if all[at].1.spent && idle(&all[at].0.name) {
-            remove(host, runtime, &all.remove(at).0.name)?;
-        }
-    }
+    all.retain(|(volume, record)| !record.spent || !emptied(&volume.name));
     let is_theirs = |volume: &VolumeInfo| {
         volume.labels.get(LABEL_USER).map(String::as_str) == Some(owner.user)
             && volume.labels.get(LABEL_BUILDS) == Some(&root)
@@ -277,16 +299,16 @@ pub(crate) fn take(
         .iter()
         .find(|(volume, record)| is_theirs(volume) && !held(&volume.name).build && !record.spent);
     if let Some((volume, _)) = free {
-        return Ok(Some(Slot::new(runtime, volume, true)));
+        return Ok(Some(Slot::new(runtime, volume, None)));
     }
     while all.len() >= most.max(1) {
         if all.iter().any(|(volume, _)| is_theirs(volume)) {
             return Ok(None);
         }
-        let Some(longest) = all.iter().rposition(|(volume, _)| idle(&volume.name)) else {
+        let Some(longest) = all.iter().rposition(|(volume, _)| emptied(&volume.name)) else {
             return Ok(None);
         };
-        remove(host, runtime, &all.remove(longest).0.name)?;
+        all.remove(longest);
     }
     let name = super::run_name(NAME_PREFIX).map_err(|err| err.to_string())?;
     let mut labels = super::labels(runtime, &name, owner.user);
@@ -298,7 +320,7 @@ pub(crate) fn take(
         .inspect_volume(&name)
         .map_err(|err| err.to_string())?
         .ok_or_else(|| format!("the volume {name} is not there after it was made"))?;
-    Ok(Some(Slot::new(runtime, &made, true)))
+    Ok(Some(Slot::new(runtime, &made, None)))
 }
 
 /// The slot of `user` that holds the `moqui` of the hash `moqui`, kept from being emptied while it is held.
@@ -316,7 +338,7 @@ pub(crate) fn with_moqui(engine: &LocalEngine, runtime: &Path, user: &str, moqui
             && read(&record_file(runtime, &volume.name))
                 .is_some_and(|record| record.moqui.as_deref() == Some(moqui) && !record.spent)
     })?;
-    Some(Slot::new(runtime, volume, false))
+    Some(Slot::new(runtime, volume, Some(moqui)))
 }
 
 /// Whether any slot of the server of `runtime` holds a `moqui`, by its own records: what the engine is not asked for.
@@ -371,8 +393,7 @@ pub(crate) fn sweep(engines: &[LocalEngine], runtime: &Path, most: usize, most_b
             let stays = record.is_some_and(|record| {
                 !record.spent && now().saturating_sub(record.used) < KEPT_UNUSED.as_secs() && size <= most_bytes
             });
-            let held = held(&volume);
-            if (stays && at < most) || held.build || held.readers > 0 {
+            if (stays && at < most) || !held(&volume).is_free() {
                 there.push(volume);
                 continue;
             }

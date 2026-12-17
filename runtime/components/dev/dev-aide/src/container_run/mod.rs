@@ -341,10 +341,12 @@ impl std::fmt::Display for NoRoom {
                  processes shuts its open files, or there is too much to look through in the time there is"
             }
             NoRoom::Target => {
-                "its target took more than a build slot may (dev-aide agent-build-target-mb), so it is emptied and the \
-                 next build starts anew"
+                "its target took more than a build slot may, in bytes (dev-aide agent-build-target-mb) or in files, so it is \
+                 emptied and the next build starts anew"
             }
-            NoRoom::DiskFull => "this machine's disk has less free than one run may take (dev-aide agent-run-disk-mb)",
+            NoRoom::DiskFull => {
+                "this machine's disk has less free than one run may take (dev-aide agent-run-disk-mb), or too few files left"
+            }
         })
     }
 }
@@ -358,9 +360,10 @@ pub(crate) struct Writes<'a> {
 }
 
 impl Writes<'_> {
-    /// Whether the disk has less free than a run may take.
+    /// Whether the disk has less free than a run may take, in bytes or in files.
     pub(crate) fn disk_full(&self) -> bool {
         folder::free_bytes(self.folder).is_some_and(|free| free < self.most)
+            || folder::free_files(self.folder).is_some_and(|(free, all)| few_files(free, all))
     }
 
     /// Whether what container `id` wrote is within the cap, as far as it is learned by `until`: `None` when it is not.
@@ -380,6 +383,12 @@ impl Writes<'_> {
     }
 }
 
+/// Whether a disk that may have `all` files has too few left (`free`) for a run to go on: half a million, or a tenth where it
+/// has few. A run makes some hundred thousand empty ones between two looks.
+fn few_files(free: u64, all: u64) -> bool {
+    free < (all / 10).min(500_000)
+}
+
 /// The volume a build writes, and how much it may take.
 #[derive(Clone, Debug)]
 pub(crate) struct Target {
@@ -387,6 +396,34 @@ pub(crate) struct Target {
     pub most: u64,
     /// A folder on its disk, which keeps as much free as that of the run's folder does.
     pub disk: Option<PathBuf>,
+    /// How many files builds made in it before.
+    pub files: u64,
+    /// How many its disk had left when this one began, where it has a limit.
+    pub free_files: Option<u64>,
+}
+
+/// The most files a build slot may have, by how many its disk lost while it was built in: the engine counts the bytes alone, and
+/// an empty file is none. A whole build of the framework makes some tens of thousands.
+const TARGET_FILES: u64 = 2_000_000;
+
+impl Target {
+    /// How many files builds made in it so far, with what anyone else made on its disk while they went.
+    pub(crate) fn files_now(&self) -> u64 {
+        let free = self.disk.as_deref().and_then(folder::free_files);
+        let (Some((free, _)), Some(before)) = (free, self.free_files) else {
+            return self.files;
+        };
+        self.files.saturating_add(before).saturating_sub(free)
+    }
+
+    pub(crate) fn has_too_many(&self) -> bool {
+        self.files_now() > TARGET_FILES
+    }
+}
+
+/// How many files may still be made where `folder` is, where that has a limit.
+pub(crate) fn free_files(folder: &Path) -> Option<u64> {
+    folder::free_files(folder).map(|(free, _)| free)
 }
 
 /// What a run is held to while it is followed, besides its container's own limits.
@@ -618,6 +655,9 @@ pub(crate) fn watch(
             if writes.disk_full() || target_full {
                 return End::NoRoom(NoRoom::DiskFull);
             }
+            if bounds.target.is_some_and(Target::has_too_many) {
+                return End::NoRoom(NoRoom::Target);
+            }
             if let Err(why) = learned.room() {
                 return End::NoRoom(why);
             }
@@ -757,47 +797,51 @@ impl Drop for Ticket {
 /// ended a day ago and whose user did not remove it. The count of containers removed. One that does not go is logged, and
 /// does not keep the others.
 pub(crate) fn sweep(engines: &[LocalEngine], runtime: &Path) -> usize {
-    let mut removed = 0;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX));
-    for engine in engines {
-        let listed = match engine.host.list(&own_filters(runtime, None)) {
-            Ok(listed) => listed,
-            Err(err) => {
-                tracing::warn!("Dev AIDE: the runs left on {} were not listed: {err}", engine.name());
-                engine.forget();
-                continue;
-            }
-        };
-        for container in listed {
-            let name = container.labels.get(LABEL_RUN).map(String::as_str).unwrap_or_default();
-            let left = if container.labels.contains_key(LABEL_CONVERSATION) {
-                !lock(followed()).contains_key(name)
-            } else {
-                // its own watchdog stops it, and its user may read its log
-                now - container.created > KEPT_ENDED
-                    && engine
-                        .host
-                        .inspect(&container.id)
-                        .is_ok_and(|info| info.is_some_and(|info| !info.running))
-            };
-            if !left {
-                continue;
-            }
-            match engine.host.remove(&container.id) {
-                Ok(()) => {
-                    removed += 1;
-                    lock(followed()).remove(name);
-                }
-                Err(err) => tracing::warn!("Dev AIDE: the run {name} left behind was not removed: {err}"),
-            }
-        }
-    }
+    let removed = engines.iter().map(|engine| sweep_containers(engine, runtime)).sum();
     for folder in [copies_dir(runtime), agent::runs_dir(runtime)] {
         sweep_folders(&folder, engines);
     }
     agent::sweep_executables(runtime);
+    removed
+}
+
+/// [`sweep`]'s containers on `engine`.
+fn sweep_containers(engine: &LocalEngine, runtime: &Path) -> usize {
+    let mut removed = 0;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX));
+    let listed = match engine.host.list(&own_filters(runtime, None)) {
+        Ok(listed) => listed,
+        Err(err) => {
+            tracing::warn!("Dev AIDE: the runs left on {} were not listed: {err}", engine.name());
+            engine.forget();
+            return 0;
+        }
+    };
+    for container in listed {
+        let name = container.labels.get(LABEL_RUN).map(String::as_str).unwrap_or_default();
+        let left = if container.labels.contains_key(LABEL_CONVERSATION) {
+            !lock(followed()).contains_key(name)
+        } else {
+            // its own watchdog stops it, and its user may read its log
+            now - container.created > KEPT_ENDED
+                && engine
+                    .host
+                    .inspect(&container.id)
+                    .is_ok_and(|info| info.is_some_and(|info| !info.running))
+        };
+        if !left {
+            continue;
+        }
+        match engine.host.remove(&container.id) {
+            Ok(()) => {
+                removed += 1;
+                lock(followed()).remove(name);
+            }
+            Err(err) => tracing::warn!("Dev AIDE: the run {name} left behind was not removed: {err}"),
+        }
+    }
     removed
 }
 

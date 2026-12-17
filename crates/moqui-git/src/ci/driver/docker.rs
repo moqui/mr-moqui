@@ -652,6 +652,10 @@ pub struct LocalRun {
     /// CPUs, as a fraction of them; none when 0.
     pub cpus: f64,
     pub pids_limit: i64,
+    /// Its share of the processors when others want them too, where 1024 is everyone's; none when 0.
+    pub cpu_shares: i64,
+    /// How much sooner than others the kernel ends a process of it when the host has no memory left, up to 1000.
+    pub oom_score_adj: i64,
     /// The most the engine keeps of the output on the host's disk, the oldest going first; its own rule when 0.
     pub log_mb: u32,
     /// The largest file a process of it may write, in MB; none when 0.
@@ -743,6 +747,12 @@ pub fn local_body(run: &LocalRun, hardening: &Hardening, engine: Engine) -> Resu
         ulimits.push(json!({ "Name": "fsize", "Soft": bytes, "Hard": bytes }));
     }
     host["Ulimits"] = json!(ulimits);
+    if run.cpu_shares > 0 {
+        host["CpuShares"] = json!(run.cpu_shares);
+    }
+    if run.oom_score_adj > 0 {
+        host["OomScoreAdj"] = json!(run.oom_score_adj);
+    }
     if run.log_mb > 0 {
         host["LogConfig"] = json!({
             "Type": match engine { Engine::Docker => "json-file", Engine::Podman => "k8s-file" },
