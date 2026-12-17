@@ -436,8 +436,13 @@ fn a_model_added_from_disk_is_held_to_the_roots_and_its_script_runs_only_while_c
         &[("localModelId", "tiny"), ("idleUnloadMinutes", "0")],
     );
     assert!(errors.is_empty(), "{errors}");
-    engine.unload_idle_models();
-    assert!(!engine.status(&model).loaded, "unloaded past its own idle time");
+    // (a model stays while the session of the call above is still being let go)
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while engine.status(&model).loaded {
+        assert!(std::time::Instant::now() < until, "unloaded past its own idle time");
+        engine.unload_idle_models();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 
     // the file changes: it does not run until confirmed again
     write(
