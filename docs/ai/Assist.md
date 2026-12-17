@@ -2549,6 +2549,10 @@ tasks, `ec.llm.summarize`/`classify`/`extract`/`startRun`, `propose#AiFieldValue
   (`send#AssistCard`), changed in place by `update#AssistCard` (pushed as `update`, `fields.assist`); when the run ends
   each approval card shows how its approval ended. The answer is a message of kind `reply` naming the run, so a client
   offers "View run" to the requester. Steps stay out of the room.
+- **An agent with workers** ([Workers](#workers)) posts each answer it gives as it pauses for them (a `reply` of state
+  `working`), and types "Waiting for its workers…" meanwhile. What a worker waits for the person who asked with, an approval, a question
+  or a result that is theirs to send, is a card of kind `waiting` in the thread: fixed words and the task's title, and for
+  that person **Open in Assist**, where its cards are. Nothing a worker asks or found is in the room, and nobody decides it there.
 - **Who decides** (answered question 12). A landing's card is only rejected in the room: the person who asked approves it in
   Assist, which the card opens. Any human user who may post in the room decides any other approval card, through
   the card's button: `POST /chatAssistCard` (webroot.xml) → `org.moqui.agent.AgentServices.decide#ChatCard`, taken only
@@ -2721,7 +2725,9 @@ surface but MCP; a worker's run has none of them.
   pictures), **Edit and send** (the text they write, and no picture) or **Say only that it is done**. `POST taskAnswer` (`taskId`, `as` `send`,
   `edit` with `text`, or `done`, and `shown`, the card's mark of what was read) takes the decision, as an approval is taken: from
   the user's own session and never from an agent, a program or a key. It holds in every mode, and no judge, policy, lesson or earlier answer
-  decides it. The manager waits for it as for a task's end. With nobody to ask (a job) the manager is told that it is done, and no more.
+  decides it. The manager waits for it as for a task's end. The user learns of it where the manager answers: on its card in the drawer and the
+  terminal, by a card in the chat room that opens Assist ([Chat agent members](#chat-agent-members)), and on the task over A2A, by its
+  link. With nobody to ask (a job, a chat run of no room) the manager is told that it is done, and no more.
   - *How it stands* is told in fixed words alone: working, waits for its user, completed, failed, canceled. `task_status` has no
     tool line, no count and no cost of it.
   - *It writes nothing*: it is offered only the reads of its policy, and a write or a request for one is refused (`local_worker`).

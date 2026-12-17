@@ -5289,7 +5289,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="send" noun="AssistCard" allow-remote="false">
         <description>Internal (an agent member's run, plans/archive/LLM-A2A-Assist.md 4.13): a message of an agent member with a card,
-            content.assist {kind (approval, question or reply), runId, conversationId, itemId (the approval or question),
+            content.assist {kind (approval, question, reply, or waiting: a worker of the agent waits for the requester, who
+            decides in Assist), runId, conversationId, itemId (the approval or question, what the worker waits with, or the
+            message of a reply given while the run goes on),
             requesterUserId, requesterName, title, summary, rows (an approval's changes: field, label, current, proposed)
             or options (a question's), state (pending, then the decision: approved, rejected, executed, expired, answered;
             done for a reply), pictures (a reply's: what the agent was given to see: {name, chatAttachmentId} of a room's
@@ -5313,7 +5315,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).condition('encrypted', 'Y').count()) {
                 ec.message.addError(ec.l10n.localize('An agent cannot post in an encrypted room')); return }
             const kind = String(assist.kind || '')
-            if (!['approval', 'question', 'reply'].includes(kind)) { ec.message.addError(`An agent card is an approval, a question or a reply, not ${kind}`); return }
+            if (!['approval', 'question', 'reply', 'waiting'].includes(kind)) { ec.message.addError(`An agent card is an approval, a question, a reply or a wait, not ${kind}`); return }
             const html = body ? String(body) : '<p>' + escape(bodyText || assist.summary || assist.title || kind) + '</p>'
             const sent = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({chatRoomId: chatRoomId,
                 senderUserId: senderUserId, body: html, threadRootEventSeq: threadRootEventSeq ?? null}).call()

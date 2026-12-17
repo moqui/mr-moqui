@@ -719,32 +719,38 @@ fn a_local_manager_is_told_and_held_to_local_models_from_there() {
     assert_eq!(text_of(&conversation[0], "localOnly").as_deref(), Some("Y"));
 }
 
-/// With nobody to ask, the manager is told that it is done and no more, and does not wait.
+/// With nobody to ask (a job, a chat run of no room), the manager is told that it is done and no more, and does not wait.
 #[test]
 fn with_nobody_to_ask_nothing_is_sent() {
     let bed = bed("alone", BINDS);
     let _entered = bed.ctx.enter();
-    set(&bed, AGENT, ("agentId", "assist"), "surfaces", "drawer,job");
-    fake::script(
-        "alone-a",
-        vec![
-            calls(&[give("explore")]),
-            calls(&[("task_wait", json!({}))]),
-            fake::Reply::text("Done"),
-        ],
-    );
-    fake::script("alone-near", vec![fake::Reply::text(&format!("It is {SECRET}."))]);
-    let request = StartRequest {
-        user_id: USER.to_string(),
-        surface: Surface::Job,
-        text: "Look into it".to_string(),
-        ..StartRequest::default()
-    };
-    let run_id = start_run(&bed.factory, &request).unwrap().run_id;
-    assert_eq!(ended(&bed, &run_id), RunState::Completed);
-    let all = sent_to("alone-a");
-    assert!(all.contains("stays with the user") && !all.contains(SECRET), "{all}");
-    assert_eq!(tasks_of(&bed, &run_id)[0].delivery, Some(Delivery::Withheld));
+    for agent in ["assist", "explore"] {
+        set(&bed, AGENT, ("agentId", agent), "surfaces", "drawer,job,chat");
+    }
+    for surface in [Surface::Job, Surface::Chat] {
+        fake::clear("alone-a");
+        fake::clear("alone-near");
+        fake::script(
+            "alone-a",
+            vec![
+                calls(&[give("explore")]),
+                calls(&[("task_wait", json!({}))]),
+                fake::Reply::text("Done"),
+            ],
+        );
+        fake::script("alone-near", vec![fake::Reply::text(&format!("It is {SECRET}."))]);
+        let request = StartRequest {
+            user_id: USER.to_string(),
+            surface,
+            text: "Look into it".to_string(),
+            ..StartRequest::default()
+        };
+        let run_id = start_run(&bed.factory, &request).unwrap().run_id;
+        assert_eq!(ended(&bed, &run_id), RunState::Completed, "{surface:?}");
+        let all = sent_to("alone-a");
+        assert!(all.contains("stays with the user") && !all.contains(SECRET), "{all}");
+        assert_eq!(tasks_of(&bed, &run_id)[0].delivery, Some(Delivery::Withheld));
+    }
 }
 
 /// Two decisions at the same moment, and the manager stopped as its user decides: one is taken, and a manager that ended

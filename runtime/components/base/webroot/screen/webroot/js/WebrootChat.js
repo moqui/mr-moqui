@@ -338,7 +338,9 @@
                 // the room's pictures the agent was given for this answer, for everyone in the room
                 pictures: Array.isArray(card.pictures) && card.pictures.length ? fill(text.assistPictures,
                     card.pictures.map((one) => (one.screen ? fill(text.assistSharedScreen, one.name) : String(one.name || ""))).join(", ")) : "",
-                waiting: card.kind === "question" && pending && !mine && requester ? fill(text.assistWaitingFor, requester) : "",
+                // what an agent's worker waits for the requester with: what it is, and the decision, are in Assist alone
+                openInAssist: card.kind === "waiting" && pending && mine && !!card.conversationId,
+                waiting: (card.kind === "question" || card.kind === "waiting") && pending && !mine && requester ? fill(text.assistWaitingFor, requester) : "",
                 decided: !pending && card.kind !== "reply" ? (decidedBy ? fill(text.assistDecidedBy, stateLabel, decidedBy) : stateLabel) : ""
             };
         },
@@ -3379,6 +3381,8 @@
                     '<q-btn v-else-if="card.canViewRun" unelevated no-caps dense color="primary" :label="labels.assistOpen" class="m-assist-open" @click="viewRun"></q-btn>' +
                     '<q-btn flat no-caps dense :label="labels.assistReject" :disable="busy" class="m-assist-reject" @click="reject"></q-btn>' +
                 '</div>' +
+                '<div v-if="card.openInAssist" class="m-assist-card-actions">' +
+                    '<q-btn unelevated no-caps dense color="primary" :label="labels.assistOpen" class="m-assist-open" @click="viewRun"></q-btn></div>' +
                 '<div v-if="card.canAnswer" class="m-assist-card-actions">' +
                     '<q-btn v-for="option in card.options" :key="option" outline no-caps dense :label="option" :disable="busy" class="m-assist-option" @click="answer(option)"></q-btn>' +
                 '</div>' +

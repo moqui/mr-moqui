@@ -47,6 +47,7 @@ use super::wall::{self, Wall};
 use super::{now_millis, stamp, RunLimits, RunRow, RunState, StartRequest, INPUT, MESSAGE, PART, RUN};
 use crate::approval::{DecideError, Decider};
 use crate::images::ImageRef;
+use crate::prompt::Surface;
 use crate::registry::Target;
 use crate::tools::caps;
 use crate::{int_of, text_of};
@@ -650,7 +651,7 @@ pub(super) fn ended(
     let shut = || factory.is_none_or(|factory| wall::of_run(factory, facade, &child) == Wall::Shut);
     let delivery = if !open {
         Delivery::Disposed
-    } else if can_ask(&manager) && shut() {
+    } else if can_ask(facade, &manager)? && shut() {
         Delivery::WithUser
     } else {
         Delivery::Pending
@@ -979,9 +980,19 @@ pub(super) struct Told {
     pub event: Option<(&'static str, Json)>,
 }
 
-/// Whether the user of `run` can be asked what of a result goes on: as they can for an approval.
-fn can_ask(run: &RunRow) -> bool {
-    run.caps.has(caps::APPROVAL_INLINE) || run.caps.has(caps::APPROVAL_LINK)
+/// Whether the user of `run` can be asked what of a result goes on: where the run's surface shows them that they are, its
+/// card in the drawer or the terminal, the link of its card in the room it answers in, or of its task over A2A.
+///
+/// # Errors
+///
+/// Returns an error when the room cannot be read.
+fn can_ask(facade: &EntityFacade, run: &RunRow) -> Result<bool, Error> {
+    let link = run.caps.has(caps::APPROVAL_LINK);
+    Ok(match run.surface {
+        Surface::Chat | Surface::Presenter => link && crate::chat::answers_in_room(facade, run)?,
+        Surface::A2a => link,
+        _ => run.caps.has(caps::APPROVAL_INLINE),
+    })
 }
 
 /// Read the news `data` of a run's input in the transaction that holds the run and takes the input: what the model at
@@ -1026,7 +1037,7 @@ pub(super) fn tell(
             let child = super::load_run(facade, &task.child_run_id)?;
             let wall = child.map_or(Wall::Shut, |child| wall::of_step(factory, facade, &child, target));
             match wall {
-                Wall::Shut if can_ask(run) => {
+                Wall::Shut if can_ask(facade, run)? => {
                     let with = ("deliveryStatusId", Value::string(Delivery::WithUser.status_id()));
                     task.set(facade, vec![with])?;
                     let mut told = told(&task, with_user(&task), Vec::new());
