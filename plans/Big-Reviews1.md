@@ -1,7 +1,8 @@
 # Big reviews, pass 1
 
-**Plan of 2026-12-16, with its [decisions](#9-decisions) made that day. The security items 1.1 to 1.5, 1.8, 1.9, 1.14, 1.16, 1.17, the
-security part of 1.15, and 2.1 to 2.6, 2.8, 2.9 and 2.7's first part are fixed; the security items are under way in the fix pass of December 16.** It is the large pass after [Data-Model-Review](Data-Model-Review.md): the most significant findings of three
+**Plan of 2026-12-16, with its [decisions](#9-decisions) made that day. The security items were fixed on December 16, and the
+rest of steps 1 to 6 on December 17, each batch reviewed before it merged ([decisions of December 17](#decided-on-december-17)); left
+are 6.11 and the joins that wait for Security-Review2, and the items marked left below.** It is the large pass after [Data-Model-Review](Data-Model-Review.md): the most significant findings of three
 read-only reviews of December 14 and 15, checked again and turned into work.
 
 | Source | Letter here |
@@ -64,16 +65,16 @@ Small, independent fixes of things that are wrong today. Each is a day or less. 
 | 1.3 | **Fixed December 16** (with a milestone approval read by its kind). **A scope field in a find's map is dropped** when the map also holds the whole key: 23 sites. Erasing a forum member on one site ends their memberships on every site, and their data export lists the others. A member who knows a draft's (random) id can read or delete it. | `ForumCore.js:29` `one` sets each field on its own, which repairs 20 sites. `oneWith` at three in `ProjectServices.xml`. Correct four specs whose conditions name no field. Then the lint of 2.8. | G:B1-2, [Access](big-reviews1/Access.md) | Yes |
 | 1.4 | **Fixed December 16**, with `produce#AvailableAssemblies` and the raw receipts (`receive#ShipmentProduct`, `receive#EntireShipment`); a period close also needs FISCAL_CLOSE in the books' organization. **Packing by scan skips the pack permission** and the facility check. `create#PeriodCloseAcctgTrans` posts closing entries with no posting check. | The check at the top of `pack#ShipmentProductScan` and of the period close service. | R:B1-7, Access | Yes |
 | 1.5 | **Fixed December 16:** `has()` asks what is withheld first, and `systemAdmin()` is not held under a narrowed session or a withheld reach. **A permission turned off for agents still counts as held** when the user is an administrator, in Mantle and BOSS, against what [Assist](../docs/ai/Assist.md) promises. | `ProductAccess.has()` asks first whether the permission is withheld, before it passes an administrator (Q7). | N, Access NEW-1 | Yes |
-| 1.6 | **Bulk "End existing row" ends nothing and reports success.** A product without the category gets it added. "Apply" drops the Through date. | `end#CatalogAssignment` in Mantle, and `thruDate` on `ensure#CatalogAssignment`. BOSS chooses by operation. | G:B2-1, [Answers](big-reviews1/Answers.md) | Yes |
-| 1.7 | **The Status column is empty in CSV exports** of 59 lists. In 10 lists XLSX writes the raw id. | `ScreenCsv.js` and `ScreenText.js` fall back to the field's value. This corrects about 45 of the 62 chips; the chip element (5.1) does the rest. | N, [Consolidation](big-reviews1/Consolidation.md) | Yes |
+| 1.6 | **Fixed December 17** (`end#CatalogAssignment`, `ensure#CatalogAssignment`'s Through date, BOSS's bulk by operation). **Bulk "End existing row" ends nothing and reports success.** A product without the category gets it added. "Apply" drops the Through date. | `end#CatalogAssignment` in Mantle, and `thruDate` on `ensure#CatalogAssignment`. BOSS chooses by operation. | G:B2-1, [Answers](big-reviews1/Answers.md) | Yes |
+| 1.7 | **Fixed December 17**, and a csv text of a render-mode goes through the cell's formula guard. **The Status column is empty in CSV exports** of 59 lists. In 10 lists XLSX writes the raw id. | `ScreenCsv.js` and `ScreenText.js` fall back to the field's value. This corrects about 45 of the 62 chips; the chip element (5.1) does the rest. | N, [Consolidation](big-reviews1/Consolidation.md) | Yes |
 | 1.8 | **Fixed December 16.** **"Access token revoked" after the revoke failed.** 39 transitions show a success message beside the error. | `messageCall` in `XmlActions.js` shows no success message while an error stands. Correct the dev-tool template. | G:A2-3, Framework | Yes |
 | 1.9 | **Fixed December 16:** `method="get"` is read-only; `viewOnceFile`, `exportZip` and `checkProfile` post, and a lint refuses a read-only write. **A view-once photo in Chat is lost when opened.** The view is recorded, then the file request is answered 400. Four more links fail the same way, the shipping label PDF among them. | `method="get"` implies read-only. `checkProfile` writes, so its link becomes a POST. | N, G:A2-4, Framework NEW-4 | Chat only |
-| 1.10 | **Ten People screens show one page of rows and no way to the next**: payslips, pay runs, adjustments, hours for pay and others. | Name the page keys for the list that is shown, and lint it. | N, Framework NEW-3 | Payslips |
-| 1.11 | **Pickers read the newest 30 and then apply the search**, so an older order is not found by its number. Six in Customer Service, three in Maintenance. | The term goes in the find. Share the helper with the organization drop-down copies (R:C1-6). | G:C-6, Answers | No |
-| 1.12 | **"Overdue" starts on the due day**, not after it, and ignores installments, in Receivables, Payables, Projects and Marble. A user east of the organization's time zone is refused BOSS's aging report. | Compare with the start of the organization's day. Leave `asOfDate` empty unless the user gives one. | N, R:C1-1 (1), Answers | Receivables |
-| 1.13 | **Aging leaves out an invoice** whose party is another user's private contact, and still says it is complete. | Show the row as "Private contact" and count it. | N, Answers NEW-2 | Yes |
+| 1.10 | **Fixed December 17**, with `moqui lint --screens` refusing a paged list whose page keys are another list's. **Ten People screens show one page of rows and no way to the next**: payslips, pay runs, adjustments, hours for pay and others. | Name the page keys for the list that is shown, and lint it. | N, Framework NEW-3 | Payslips |
+| 1.11 | **Fixed December 17.** **Pickers read the newest 30 and then apply the search**, so an older order is not found by its number. Six in Customer Service, three in Maintenance. | The term goes in the find. Share the helper with the organization drop-down copies (R:C1-6). | G:C-6, Answers | No |
+| 1.12 | **Fixed December 17:** one overdue rule in `Aging.js` (installments counted, the start of the invoice organization's day), read by every queue. **"Overdue" starts on the due day**, not after it, and ignores installments, in Receivables, Payables, Projects and Marble. A user east of the organization's time zone is refused BOSS's aging report. | Compare with the start of the organization's day. Leave `asOfDate` empty unless the user gives one. | N, R:C1-1 (1), Answers | Receivables |
+| 1.13 | **Fixed December 17:** the row is counted, and a private contact is named by its id (`EntityLib.partyName`), as decided that day. **Aging leaves out an invoice** whose party is another user's private contact, and still says it is complete. | Show the row as "Private contact" and count it. | N, Answers NEW-2 | Yes |
 | 1.14 | **Fixed December 16**, with whose time an entry records (a person's own, a week's approver, a project's manager of its people, or the rate alone for TIME_ENTRY_RATE) and a timesheet of the entry's own person. **Two timers can run for one person** through REST and four Marble forms. | The rule goes in `create#TimeEntryClockIn`, with the person's row locked; it refuses and names the running entry. | R:B2-19, Answers | Yes |
-| 1.15 | **Security part fixed December 16:** `create#Task` takes only one of the user's organizations, its facility's included. The rest is not started. **Smaller ones.** A conflicting document upload reports "Uploaded". Over-receiving one product hides another's shortage. A substitute's "available" counts other owners' stock. A resubmitted review comment posts twice. Forum search is case sensitive. `create#Task` accepts any organization. The party note search has no limit. `remove: true` removes nothing in four services. | As each report says. | G:B2-4, R:C1-13, R:B1-13, R:B2-10, R:B2-20, N, G:C-11, G:B2-6 | No |
+| 1.15 | **The rest fixed December 17.** **Security part fixed December 16:** `create#Task` takes only one of the user's organizations, its facility's included. The rest is not started. **Smaller ones.** A conflicting document upload reports "Uploaded". Over-receiving one product hides another's shortage. A substitute's "available" counts other owners' stock. A resubmitted review comment posts twice. Forum search is case sensitive. `create#Task` accepts any organization. The party note search has no limit. `remove: true` removes nothing in four services. | As each report says. | G:B2-4, R:C1-13, R:B1-13, R:B2-10, R:B2-20, N, G:C-11, G:B2-6 | No |
 | 1.16 | **Fixed December 16**, with BOSS's own escapes, the consent chips and saved print documents (`v-pre`). **Stored text can run script the same way.** `WebUtilities.encodeHtml` and the automatic escape of `.html.fancy` templates leave `{` alone, so in hand-written qvt markup a name holding `{{ }}` is an expression. About 600 places, most in BOSS; a commit's author name is one, and people outside the install choose those. BOSS's Search writes its snippets this way through `sri.encodeHtml`. No link is needed. | Proposed: both always write `{` as `&#123;`, which reads the same in HTML text and attributes, with a test for each. Text that bypasses both is looked for then. | N, found while fixing 1.1 | Yes |
 | 1.17 | **Fixed December 16**, and a qvt answer is followed as JSON only when it is `application/json`. **A screen's response that begins with `define(` is run as JavaScript** by the browser (`WebrootVue.qvt.js:1351`), and an error that begins with a request value could be the whole response. No screen was found that reaches it. | Do not look for `define(` when the server marks the response as a merged qvt fragment, which it does on every one. | N, found in the review of 1.1 | Yes |
 
@@ -110,15 +111,15 @@ moves a number or an address that nothing pins. Details are in [Answers](big-rev
 
 | | Question | What differs today | Work | Spec first |
 |---|---|---|---|---|
-| 3.1 | Who is overdue? (R:C1-2) | A customer with a late installment is dunned and fails the credit check, but is not on the collections work list. | `find#CollectionWork` over `Aging.pastDue`. | The installment case, on the list |
-| 3.2 | How old is this receivable? (R:C1-1) | Marble ages by invoice date, adds currencies together and ignores installments. | Add unapplied payments, paged invoice rows and an age basis (due date by default, or invoice date) to `run#Aging` (Q9). Port Marble's two reports as its trial balance was ported. | Two currencies, a credit memo, an installment |
-| 3.3 | What was the stock worth that day? (R:C1-12) | Marble uses today's cost and lists every organization's stock. | Show `run#InventoryValuation`. Port the reconciliation report the same way. | A revaluation after the date |
-| 3.4 | What were sales? (R:C1-9, B1-9) | Marble adds EUR and USD. BOSS falls back to `'USD'`. Two reports treat written-off invoices differently. | Answer with a row for each currency in the three Mantle services, and count written-off invoices as sales (Q11). One set each of open, issued and posted invoice statuses. | Two currencies |
-| 3.5 | Are we below minimum? (R:C1-7) | The same stock reads "below" in Purchasing and "at or above" in Warehouse. | `get#ReorderStates`, one grouped read for many rules. Available to promise decides, with on hand beside it (Q10). | Reserved, held and another owner's stock |
-| 3.6 | What does this order cost? (R:B1-5) | A price with three or more decimals can leave an order a cent unpaid. Currencies without two decimals round wrongly. | Round `get#OrderItemTotal` by currency, add `get#OrderTotals`, move checkout last. | A 3-decimal price, a KWD order |
-| 3.7 | Which email does this customer get? (R:B1-6) | Six or more local rules. | Add purposes and an order to `get#PrimaryEmailAddress`, then replace the copies. | Only a billing address; two primary ones |
-| 3.8 | Is this a working day? (R:B2-7) | Support and production clocks run on People's holidays. | `holidaysFor` in `Schedules.js`, read by every caller. A support or production calendar names the People holiday calendar it follows; one that names none runs as today (Q12). | One day, one calendar, every reader |
-| 3.9 | What is this in another unit? (R:B1-4) | Six copies; they differ only in ties and the last decimals. | `get#UomConversionFactor` in the framework. | Direct, inverse, tie, none |
+| 3.1 | **Fixed December 17** (`find#CollectionWork`). Who is overdue? (R:C1-2) | A customer with a late installment is dunned and fails the credit check, but is not on the collections work list. | `find#CollectionWork` over `Aging.pastDue`. | The installment case, on the list |
+| 3.2 | **Fixed December 17**; Marble's two reports are Mantle's. How old is this receivable? (R:C1-1) | Marble ages by invoice date, adds currencies together and ignores installments. | Add unapplied payments, paged invoice rows and an age basis (due date by default, or invoice date) to `run#Aging` (Q9). Port Marble's two reports as its trial balance was ported. | Two currencies, a credit memo, an installment |
+| 3.3 | **Fixed December 17**: only today's cost was left; Marble's valuation and reconciliation are Mantle's, without the columns Mantle does not give. What was the stock worth that day? (R:C1-12) | Marble uses today's cost and lists every organization's stock. | Show `run#InventoryValuation`. Port the reconciliation report the same way. | A revaluation after the date |
+| 3.4 | **Fixed December 17**, with one set each of the open, issued and posted statuses (`InvoiceBalances.js`). What were sales? (R:C1-9, B1-9) | Marble adds EUR and USD. BOSS falls back to `'USD'`. Two reports treat written-off invoices differently. | Answer with a row for each currency in the three Mantle services, and count written-off invoices as sales (Q11). One set each of open, issued and posted invoice statuses. | Two currencies |
+| 3.5 | **Fixed December 17** (`get#ReorderStates`). Are we below minimum? (R:C1-7) | The same stock reads "below" in Purchasing and "at or above" in Warehouse. | `get#ReorderStates`, one grouped read for many rules. Available to promise decides, with on hand beside it (Q10). | Reserved, held and another owner's stock |
+| 3.6 | **Fixed December 17**: by the currency's digits on orders, invoices, returns and their prints; an invoice posted at two digits keeps them (`InvoiceRounding.js`, `find#PrecisionReviewRecords`). What does this order cost? (R:B1-5) | A price with three or more decimals can leave an order a cent unpaid. Currencies without two decimals round wrongly. | Round `get#OrderItemTotal` by currency, add `get#OrderTotals`, move checkout last. | A 3-decimal price, a KWD order |
+| 3.7 | **Fixed December 17.** Which email does this customer get? (R:B1-6) | Six or more local rules. | Add purposes and an order to `get#PrimaryEmailAddress`, then replace the copies. | Only a billing address; two primary ones |
+| 3.8 | **Fixed December 17** (`Calendar.holidayCategoryId`, `holidaysFor`). Is this a working day? (R:B2-7) | Support and production clocks run on People's holidays. | `holidaysFor` in `Schedules.js`, read by every caller. A support or production calendar names the People holiday calendar it follows; one that names none runs as today (Q12). | One day, one calendar, every reader |
+| 3.9 | **Fixed December 17** (`get#UomConversionFactor`). What is this in another unit? (R:B1-4) | Six copies; they differ only in ties and the last decimals. | `get#UomConversionFactor` in the framework. | Direct, inverse, tie, none |
 
 3.1 comes before 3.2, and 3.3 follows 3.2's pattern. 3.6 is payment code and is reviewed as such.
 
@@ -129,14 +130,14 @@ five rows cannot be left for later. Details are in [Framework](big-reviews1/Fram
 
 | | Change | Sites | From |
 |---|---|---|---|
-| 4.1 | **Conf names say their unit.** About 15 times give none. Rename the ones MR Moqui added, with no alias (Q13), and use one vocabulary for switches. Moqui Java's names stay. | 15 | G:B1-6, B1-7 |
-| 4.2 | **`like` is always SQL LIKE**, and `contains` and `begins` are find operators that escape and write `ESCAPE` for the database. The Assist drawer searches by word. The unused full-text column goes. The documented full-text styles are the ones that work. | 2 fields; 109 escaped copies, about 220 unescaped lines | G:C-1 to C-3, C-7 to C-9 |
-| 4.3 | **Form defaults follow what nearly every screen writes**: `skip-form` inferred from no transition; `header-dialog`, `server-search` and `min-length` flipped; `allow-empty` true in find fields; formatted numbers aligned right. | 2,592 / 222 / 1,943 attributes | G:A1-1, A1-5 to A1-8, A1-11 |
-| 4.4 | **Opening a picker chooses nothing.** Today opening a server-search drop-down sets its first row as the value (Q14). | 503 | G:A1-6 |
-| 4.5 | **Errors where there were none**: an unknown join operator (today it becomes AND) and an `out-map` on an async call. `${}` is read in the same attributes by every renderer. | Few | G:B1-1, B1-3, B1-5 |
-| 4.6 | **An optional call**: `optional="true"` and `failure-field` on `service-call`. It has its own transaction, takes back only its own errors, and tells a refusal from a fault. | 982 calls can move to it over time | G:A2-1 |
-| 4.7 | **An error does not replace the screen.** Show a message box, and keep the widgets when only validation errors stand. | One place | G:A2-2 |
-| 4.8 | **A list that is cut says so.** Page BOSS invoices, features, feature groups and timesheets in their services. Show the limit on allocations, rates and the moderation queue. Warn in the log when a list draws many rows without page keys. No cap in the form-list itself. | 7 lists | G:A1-2 to A1-4 |
+| 4.1 | **Fixed December 17**: nine names, not fifteen, refused at boot under the old one; the switches share the `switch` type. **Conf names say their unit.** About 15 times give none. Rename the ones MR Moqui added, with no alias (Q13), and use one vocabulary for switches. Moqui Java's names stay. | 15 | G:B1-6, B1-7 |
+| 4.2 | **Fixed December 17**, with `makeContains`; the apps' 134 escaped LIKE searches are `contains` (5.2's sweep). **`like` is always SQL LIKE**, and `contains` and `begins` are find operators that escape and write `ESCAPE` for the database. The Assist drawer searches by word. The unused full-text column goes. The documented full-text styles are the ones that work. | 2 fields; 109 escaped copies, about 220 unescaped lines | G:C-1 to C-3, C-7 to C-9 |
+| 4.3 | **Fixed December 17**: one resolver for every renderer, the old value written at the 188 sites that relied on it; numbers align right and a find drop-down may be empty. **Form defaults follow what nearly every screen writes**: `skip-form` inferred from no transition; `header-dialog`, `server-search` and `min-length` flipped; `allow-empty` true in find fields; formatted numbers aligned right. | 2,592 / 222 / 1,943 attributes | G:A1-1, A1-5 to A1-8, A1-11 |
+| 4.4 | **Fixed December 17**, with 4.3. **Opening a picker chooses nothing.** Today opening a server-search drop-down sets its first row as the value (Q14). | 503 | G:A1-6 |
+| 4.5 | **Fixed December 17.** **Errors where there were none**: an unknown join operator (today it becomes AND) and an `out-map` on an async call. `${}` is read in the same attributes by every renderer. | Few | G:B1-1, B1-3, B1-5 |
+| 4.6 | **Fixed December 17** (`core/service/optional.rs`); an optional call is never a multi call. **An optional call**: `optional="true"` and `failure-field` on `service-call`. It has its own transaction, takes back only its own errors, and tells a refusal from a fault. | 982 calls can move to it over time | G:A2-1 |
+| 4.7 | **Fixed December 17**: the box in every mode; the widgets stay only for report errors (`ec.message.addReportError`, FindDates), since a skipped guard could show what it hides. **An error does not replace the screen.** Show a message box, and keep the widgets when only validation errors stand. | One place | G:A2-2 |
+| 4.8 | **Fixed December 17**, without A1-4's bar rule (decided that day). **A list that is cut says so.** Page BOSS invoices, features, feature groups and timesheets in their services. Show the limit on allocations, rates and the moderation queue. Warn in the log when a list draws many rows without page keys. No cap in the form-list itself. | 7 lists | G:A1-2 to A1-4 |
 
 - **How a default is changed safely.** One shared helper resolves each default for all the renderers. A script lists every
   site where the old and new answers differ, and the sweep writes the old value where it must stay. One fixture test
@@ -150,7 +151,7 @@ five rows cannot be left for later. Details are in [Framework](big-reviews1/Fram
 
 Only the ones that repay their risk. Details are in [Consolidation](big-reviews1/Consolidation.md).
 
-**5.1 Status chips and status colors (R:C2-1, C2-2; M, then a scripted sweep).** 670 chips in 458 files are written by
+**Done December 17:** the `status-chip` element, the seeded colors, and 534 chips replaced; 21 hand chips stay, each for a reason. **5.1 Status chips and status colors (R:C2-1, C2-2; M, then a scripted sweep).** 670 chips in 458 files are written by
 hand in 53 shapes. A `status-chip` element takes a text and a color, or a status id, and gives every render mode its
 output. 464 chips have exactly one shape and are replaced by script, with about 100 close relatives.
 
@@ -174,7 +175,7 @@ The rule for cancelled holds for every cancelled status, so six more that have o
 `BudgetCancelled`, `CeCancelled`, `DbjsCancelled`, `PmntCancelled`, `PrunCancelled` and `WealCancelled`. An app where a
 status means something else keeps a color of its own at the call.
 
-**5.2 One script library (R:A1, B1-2, B1-3, B2-16, C1-10; S, then a scripted sweep).**
+**Done December 17:** `ScriptLib.js`, 819 copies proved equal replaced, and a lint whose baseline only shrinks (678 entries left). **5.2 One script library (R:A1, B1-2, B1-3, B2-16, C1-10; S, then a scripted sweep).**
 `component://framework/service/org/moqui/ScriptLib.js`, loaded with `ec.resource.script`. The report has the function
 list with one meaning for each name. Three rules came out of the check:
 
@@ -185,12 +186,12 @@ list with one meaning for each name. Three rules came out of the check:
 
 Then a lint with a shrinking baseline keeps new copies out.
 
-**5.3 Small ones, when their files are open.** The copied `jitter()` and the two HTTP clients (R:A3, A4), the Cargo comments
+**Done December 17.** **5.3 Small ones, when their files are open.** The copied `jitter()` and the two HTTP clients (R:A3, A4), the Cargo comments
 (R:A14), `moqui.t` for the browser (R:A12), the lists loose in the terminal on Commons Home and Today (R:C2-3), the
 copied parameter lists with the catalog content rules (R:B1-10, G:B2-3), a locking revision helper (R:B2-17), random
 record ids in product and work (R:B1-15), and a cross-check of the two redirect tables (R:B2-11).
 
-**5.4 Sequenced ids inside forum and Smithy (R:B2-10, Q18; M).** Only records the public sees by id keep random ids: posts and
+**Done December 17.** **5.4 Sequenced ids inside forum and Smithy (R:B2-10, Q18; M).** Only records the public sees by id keep random ids: posts and
 whatever else is in a public URL. Internal ones (outbox, job runs, deliveries, preferences, revisions and the like) get
 sequenced ids, as the house rule says. About 60 places make these ids. Two cautions:
 
@@ -225,16 +226,16 @@ Built capabilities that no app uses. All of them still hold after the data model
 
 | | Batch | Items |
 |---|---|---|
-| 6.1 | **Search opens the record**, not the raw entity editor. This takes surface away, so it goes first. | E:C2-1 |
-| 6.2 | **Notifications.** 23 private topics sent by services are declared by no app, so approvers cannot set them at all. Then email templates for 30 topics and snooze. In the digest by default (Q17): the approvals, and work overdue or due soon (`MaintenanceDue`, `PurchaseLateReceipt`, `WarehouseCountsDue`, `TimesheetMissing`, `QualificationExpiring`, `ProductPriceExpiring`). Support's SLA warnings join only if the digest adds to the immediate notice and does not replace it. | E:D-9, A2-04, A2-03, C2-4 |
-| 6.3 | **App roots.** Quick creates in the palette, by one change in the shell and not 42 lines. Assist prompts in seven apps. Timer chip, quick creates and call context. | E:A1-2, B-2, B-6, A1-7, A1-9, D-10 |
-| 6.4 | **Record pages.** Conversation and files on purchase orders, payments and Customer360 (bills wait for 2.6). Previews and one zip of a record's files. | E:A1-1, A1-4, A2-01, A2-06 |
-| 6.5 | **Accounting.** Apply a payment to the oldest invoices, installment schedules, closing a year. | E:C1-2, C1-5, C1-4 |
-| 6.6 | **Excel and OpenDocument files in the import wizard.** | E:A2-02 |
-| 6.7 | **Calendars** for shifts, absences, interviews and maintenance in Commons Calendar. | E:C2-2, C2-3 |
-| 6.8 | **Skills** for Accounting, Purchasing, Warehouse, Manufacturing, Projects and Products, checked against the approval changes of December 15. | E:B-1 |
-| 6.9 | **Dashboards and homes.** The four shipped dashboards go on Reports pages; on the homes most users would read "Not available". Recent records. | E:D-2, A1-3 |
-| 6.10 | **External links listed with a revoke.** These links last 60 days and have no list today. | E:C2-6 |
+| 6.1 | **Fixed December 17.** **Search opens the record**, not the raw entity editor. This takes surface away, so it goes first. | E:C2-1 |
+| 6.2 | **Fixed December 17.** **Notifications.** 23 private topics sent by services are declared by no app, so approvers cannot set them at all. Then email templates for 30 topics and snooze. In the digest by default (Q17): the approvals, and work overdue or due soon (`MaintenanceDue`, `PurchaseLateReceipt`, `WarehouseCountsDue`, `TimesheetMissing`, `QualificationExpiring`, `ProductPriceExpiring`). Support's SLA warnings join only if the digest adds to the immediate notice and does not replace it. | E:D-9, A2-04, A2-03, C2-4 |
+| 6.3 | **Fixed December 17**, but A1-9, most of D-10 and B-6's Use as reply. **App roots.** Quick creates in the palette, by one change in the shell and not 42 lines. Assist prompts in seven apps. Timer chip, quick creates and call context. | E:A1-2, B-2, B-6, A1-7, A1-9, D-10 |
+| 6.4 | **Fixed December 17.** **Record pages.** Conversation and files on purchase orders, payments and Customer360 (bills wait for 2.6). Previews and one zip of a record's files. | E:A1-1, A1-4, A2-01, A2-06 |
+| 6.5 | **Fixed December 17.** **Accounting.** Apply a payment to the oldest invoices, installment schedules, closing a year. | E:C1-2, C1-5, C1-4 |
+| 6.6 | **Fixed December 17**, with every spreadsheet read bounded before calamine or IronCalc opens it; an xls is refused. **Excel and OpenDocument files in the import wizard.** | E:A2-02 |
+| 6.7 | **Fixed December 17.** **Calendars** for shifts, absences, interviews and maintenance in Commons Calendar. | E:C2-2, C2-3 |
+| 6.8 | **Fixed December 17.** **Skills** for Accounting, Purchasing, Warehouse, Manufacturing, Projects and Products, checked against the approval changes of December 15. | E:B-1 |
+| 6.9 | **Fixed December 17.** **Dashboards and homes.** The four shipped dashboards go on Reports pages; on the homes most users would read "Not available". Recent records. | E:D-2, A1-3 |
+| 6.10 | **Fixed December 17.** **External links listed with a revoke.** These links last 60 days and have no list today. | E:C2-6 |
 | 6.11 | **The rest of the batch table**, by app, when that app is next open. | [Joins](big-reviews1/Joins.md) |
 
 **Built after the security review, and before 0.1.0:** reading a supplier bill (E:B-3), bank fees from a bank line (E:C1-3), an ad hoc stock
@@ -317,6 +318,13 @@ Chosen by the coordinator in the same pass, each with its reason in the batch's 
   recorded Delivered. A system administrator keeps the legacy `create#` and `update#Payment`.
 - A person who accepts an invitation stops being anyone's personal contact.
 - `PostingGuard` refuses a call with no user and no Mantle service beneath it, as before.
+
+### Decided on December 17
+
+Asked of the owner: budgets stay until the owner sees the final times; 4.1 renames only the unit-less MR names; 1.13 names a
+private contact by its id; 4.8 leaves out A1-4's bar rule. Chosen by the coordinator, each in its commit: 4.7's widgets only
+for report errors; an xls refused; for the 4.3 sweep, the old value kept wherever a screen relied on it, but number alignment,
+an empty find choice and 4.4's picker.
 
 ## 10. Left out, and why
 
