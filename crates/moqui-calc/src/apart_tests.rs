@@ -338,6 +338,7 @@ fn asks_and_is_gone() {
         .args(["apart::tests::held", "--exact", "--ignored", "--nocapture"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .unwrap();
     println!("PID {}", child.id());
