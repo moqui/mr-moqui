@@ -215,15 +215,11 @@ impl Session {
                         plan.next.iter().any(|mode| mode == plan::AUTO),
                     )
                 });
-                for line in card
-                    .tool
-                    .iter()
-                    .flat_map(|card| tool::card_lines(card, &self.assist.agent_name(), self.path(), self.parameters()))
-                {
-                    lines.extend(crate::layout::wrap(&line, 72));
-                }
                 let changes = if plan.is_some() { &[][..] } else { &card.changes[..] };
-                lines.extend(changes.iter().map(tool::change_line));
+                let shown = (self.path(), self.parameters());
+                let agent = self.assist.agent_name();
+                // the box wraps them
+                lines.extend(tool::card_lines(card.tool.as_ref(), changes, &agent, shown));
                 self.overlays.push(Overlay::Confirm(Confirm {
                     kind: ConfirmKind::Approval(AssistApproval {
                         approval_id: card.approval_id,
@@ -233,6 +229,8 @@ impl Session {
                     }),
                     then: Then::Nothing,
                     at: 0,
+                    from: 0,
+                    seen: 0,
                 }));
             }
             Some(Card::Question(at)) => {

@@ -1356,7 +1356,8 @@ fn tool_parameters(shape: &Shape, checked: &CheckedCall) -> Result<BTreeMap<Stri
 }
 
 /// Refuse a write whose parameters are not what its user could be shown: a value that the path's screens set under a name
-/// nothing said they set, and in a `run` one that is not the value they set when the user was asked.
+/// nothing said they set, and in a `run` one that is not the value they set when the user was asked. No value is in the
+/// refusal, which the agent reads: one may be a secret that its card hides.
 fn held_to_shown(
     checked: &CheckedCall,
     call: &ToolCall<'_>,
@@ -1375,8 +1376,7 @@ fn held_to_shown(
             || checked.may_set.contains(name);
         if !known {
             return refused(format!(
-                "the screen sets {name} to {}, which its always-actions do not name, so nobody could be asked about it",
-                to_plain_string(value)
+                "the screen sets {name}, which its always-actions do not name, so nobody could be asked about it"
             ));
         }
     }
@@ -1384,9 +1384,7 @@ fn held_to_shown(
         let now = parameters.get(name).unwrap_or(&Value::Null);
         if !same(shown, now) && !(is_empty(shown) && is_empty(now)) {
             return refused(format!(
-                "the screen sets {name} to {} now, and the user was asked about {}",
-                to_plain_string(now),
-                to_plain_string(shown)
+                "the screen sets {name} to another value than the user was asked about"
             ));
         }
     }

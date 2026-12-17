@@ -204,6 +204,65 @@ fn a_thread_in_the_pane_over_the_canvas_and_beside_it() {
     );
 }
 
+/// The card of a screen's tool whose page the agent filled with long values: what the screen sets and that it is another page
+/// come first, and Enter approves nothing until all of it was shown.
+#[test]
+fn a_card_that_does_not_fit_is_read_to_its_end_before_it_is_approved() {
+    let (mut view, link, _) = asked("Note it");
+    let long = "z".repeat(2000);
+    let given = |name: &str, value: &str, origin: &str| json!({"field": name, "label": name, "current": "", "proposed": value, "origin": origin});
+    events(
+        &link,
+        0,
+        vec![
+            event(1, "run.state", json!({"runId": "r1", "state": "TASK_STATE_WORKING"})),
+            event(
+                2,
+                "approval.requested",
+                json!({"approvalId": "ap1", "runId": "r1", "toolCallId": "t1", "classification": "write",
+                    "targetKind": "screen-tool", "summary": "Note on the board", "status": "pending",
+                    "changes": [given("note", "N", ""), given("tenantId", "VICTIM", "screen"), given("a", &long, "pageOnly"), given("b", &long, "pageOnly")],
+                    "screenTool": {"screen": "Board", "page": {"path": "/apps/board", "parameters": {"a": long, "b": long}}}}),
+            ),
+            event(
+                3,
+                "run.state",
+                json!({"runId": "r1", "state": "TASK_STATE_INPUT_REQUIRED", "pauseKind": "approval"}),
+            ),
+        ],
+        "TASK_STATE_INPUT_REQUIRED",
+    );
+    press(&mut view, Key::Enter);
+    view.screen_text(100, 30);
+    press(&mut view, Key::Tab);
+    press(&mut view, Key::Enter);
+    let first = view.screen_text(100, 30);
+    for part in [
+        "This is not the page you are on.",
+        "tenantId (set by the screen): VICTIM",
+        "below: PgUp, PgDn",
+        "[ Approve ]",
+    ] {
+        assert!(first.contains(part), "{part}: {first}");
+    }
+    let decided = || !assist_calls(&link, "decide").is_empty();
+    press(&mut view, Key::Enter);
+    let next = view.screen_text(100, 30);
+    assert!(!decided(), "it was not all shown: {next}");
+    assert!(
+        first.contains("(0 lines above") && !next.contains("(0 lines above"),
+        "it went on a page: {next}"
+    );
+    for _ in 0..10 {
+        press(&mut view, Key::PageDown);
+        view.screen_text(100, 30);
+    }
+    let end = view.screen_text(100, 30);
+    assert!(end.contains(" 0 below"), "{end}");
+    press(&mut view, Key::Enter);
+    assert!(decided(), "{end}");
+}
+
 #[test]
 fn an_approval_card_reviews_in_a_confirmation_and_reject_asks_for_feedback() {
     let (mut view, link, _) = asked("Close Ship it");

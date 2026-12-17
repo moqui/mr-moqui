@@ -1862,7 +1862,7 @@ fn decide_in(
             let mut args = view.args.clone();
             args["arguments"] = arguments.clone();
             // refused while it waits: approving it lets the agent go on with the document the card names
-            crate::tools::screen_tool::check_edit(&view, &args).map_err(DecideError::Refused)?;
+            crate::tools::screen_tool::check_edit(factory, &view, &args).map_err(DecideError::Refused)?;
             edited = Decision::Approve { arguments: Some(args) };
             &edited
         }

@@ -301,15 +301,9 @@ fn card_lines(session: &Session, room: usize) -> Vec<CardLine> {
                     Look::role(Role::Warning).bold().focused(focused),
                 );
                 push(&card.summary, Look::role(Role::Text));
-                for line in card
-                    .tool
-                    .iter()
-                    .flat_map(|card| tool::card_lines(card, &assist.agent_name(), session.path(), session.parameters()))
-                {
-                    push(&line, Look::role(Role::Text));
-                }
-                for change in &card.changes {
-                    push(&tool::change_line(change), Look::role(Role::Changed));
+                let shown = (session.path(), session.parameters());
+                for line in tool::card_lines(card.tool.as_ref(), &card.changes, &assist.agent_name(), shown) {
+                    push(&line, Look::role(Role::Changed));
                 }
                 let buttons = if card.can_edit {
                     "[ Approve ]  [ Edit in screen ]  [ Reject ]"

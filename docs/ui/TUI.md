@@ -862,7 +862,9 @@ denied one why; `/allow` shows the call denied last and, on a Yes, lets exactly 
 confirmation holds. A paste goes into the composer (and the F4 prompt) and is told as pasted with the message; one into an answer or a rejection is told with that.
 
 **A screen's tools** (docs/ai/Assist.md "Screen tools"; `assist/tool.rs`). The card says which document the agent asks to change
-in the conversation, who sees it, what the tool says it would change, and where each value comes from. Under a step that can be
+in the conversation, who sees it, whether the page is another than the one shown, each value and where it comes from, the page, and what the tool
+says it would change. Enter opens it in a box; when it has no room for all, PgUp, PgDn and the arrows scroll it (Tab goes to
+the next button), and nothing is approved before all of it was shown. Under a step that can be
 undone is `/back takes it back`: on a Yes it undoes the last such call, as a decision. `/grants` lists the documents that
 change without asking and, on a Yes, ends that for all of them.
 

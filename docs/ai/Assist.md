@@ -494,7 +494,10 @@ Assist draws, in a sheet it writes cells. They work on the data on the server, a
   on. It shows what the tool says it would change, else Preview effects where the sim can run it, and each value and where
   it comes from: the agent, a default, the page, or the screen. What the screen sets is known from the tool's `preview`;
   without one the card says that the screen sets it. The page's parameters that are none of the tool's are listed too, since
-  the screen may go by them. The values the agent gave can be edited, but not to name another document.
+  the screen may go by them. A value shaped like a secret is hidden, and so is one under a secret's name that the tool does
+  not declare; the card then says that it cannot tell whether the page is the user's. The values the agent gave can be
+  edited: the edited call is checked before it is approved, may not name another document, and does not run when the
+  screen would put a value where the edit took one out.
 - **What runs is what was shown.** The call is checked again as it runs: when the tool, its page, a default or a value the
   screen sets is not what the card showed, nothing runs. For a tool with no `document` so is its preview, so a preview must
   say the same each time it is asked of the same data: no times and no random ids in it.
