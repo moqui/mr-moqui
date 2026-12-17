@@ -2760,7 +2760,7 @@ along with this software (see the LICENSE.md file). If not, see
                     previewLocation = cached; contentType = 'image/png'
                     width = info.width; height = info.height; pages = info.pages
                 }
-            } else if (['xlsx', 'xlsm', 'xlsb', 'xls', 'ods'].includes(ext)) {
+            } else if (['xlsx', 'xlsm', 'xlsb', 'ods'].includes(ext)) {
                 kind = 'spreadsheet'
                 contentType = fileType || null
                 const ref = ec.resource.getLocationReference(`runtime://tmp/preview/${keyOf(`sheet\n${askedSheet}`)}.json`)

@@ -42,7 +42,7 @@ const REMOTE: &str = "remote-server-fake";
 const WAIT: Duration = Duration::from_secs(60);
 
 const LOCAL_CONF: &str =
-    r#"<llm-facade><a2a client-timeout="60"/><mcp tools-ttl-ms="60000" call-timeout="30"/></llm-facade>"#;
+    r#"<llm-facade><a2a client-timeout="60"/><mcp tools-ttl-ms="60000" call-timeout-seconds="30"/></llm-facade>"#;
 
 const LOCAL_DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.llm.LlmEndpoint llmEndpointId="remote-client-fake" protocol="fake" description="Client fake" isLocal="Y"/>
@@ -56,8 +56,8 @@ const LOCAL_DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserGroupPermission userGroupId="RC_USERS" userPermissionId="AgentUse" fromDate="1265184000000"/>
 </entity-facade-xml>"#;
 
-const REMOTE_CONF: &str = r#"<llm-facade><a2a enabled="true" blocking-wait="30"/>
-    <mcp server-enabled="true" approval-wait="2" tools-ttl-ms="60000"/></llm-facade>"#;
+const REMOTE_CONF: &str = r#"<llm-facade><a2a enabled="true" blocking-wait-seconds="30"/>
+    <mcp server-enabled="true" approval-wait-seconds="2" tools-ttl-ms="60000"/></llm-facade>"#;
 
 const REMOTE_DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.llm.LlmEndpoint llmEndpointId="remote-server-fake" protocol="fake" description="Server fake" isLocal="Y"/>

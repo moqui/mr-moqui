@@ -572,7 +572,9 @@ function ics(p) {
   const out = { fileText: null, fileName: null, contentType: 'text/calendar', reasonCode: null }
   const access = ec.service.sync().name(CHAT + 'get#RoomAccess').parameters({ chatRoomId: p.chatRoomId }).call()
   if (ec.message.hasError()) return out
-  const cal = access && access.canRead ? find(CAL).condition('chatRoomId', p.chatRoomId).condition('eventSeq', p.eventSeq).one() : null
+  const withheld = ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('agentWithheld',
+    { messageList: [{ chatRoomId: p.chatRoomId, eventSeq: p.eventSeq }] }).keyList.length
+  const cal = access && access.canRead && !withheld ? find(CAL).condition('chatRoomId', p.chatRoomId).condition('eventSeq', p.eventSeq).one() : null
   if (!cal) return Object.assign(out, refuse('notFound', expand('Event ${seq} not found in the room', { seq: p.eventSeq })))
   if (ec.factory.getToolFactory('ICalendar') == null) return Object.assign(out, refuse('noIcs', localize('This server makes no calendar files')))
   const cancelled = !!cal.cancelledDate

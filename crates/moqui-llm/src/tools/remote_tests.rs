@@ -435,7 +435,7 @@ fn bed(name: &str, rows: &[(&str, Vec<(&str, String)>)]) -> Bed {
             <model id="{endpoint}" endpoint="{endpoint}" name="fake-1" context-window="32768"/>
             <bind feature="assist" model="{endpoint}" reasoning="none"/>
             <a2a client-timeout="20"/>
-            <mcp max-result-bytes="100000" call-timeout="10"/>
+            <mcp max-result-bytes="100000" call-timeout-seconds="10"/>
         </llm-facade></moqui-conf>"#
     );
     let ctx = ExecutionContextFactory::test_context_in(

@@ -14,7 +14,7 @@
 
 //! An in-memory SQL database for unit tests. It understands the statements the entity layer writes
 //! for the framework entities: single-table inserts, updates, deletes, and selects (`DISTINCT` too) with `AND`,
-//! `OR`, `IN`, `IS NULL`, `UPPER(...) LIKE UPPER(?)`, ordering, and paging, view selects that join member tables on
+//! `OR`, `IN`, `IS NULL`, `UPPER(...) LIKE UPPER(?)` (with `ESCAPE 'c'` too), ordering, and paging, view selects that join member tables on
 //! equal columns, and the sequence refill.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1335,26 +1335,36 @@ fn compare(left: &Value, op: Op, right: &Value) -> bool {
         Op::Gt => ordering == std::cmp::Ordering::Greater,
         Op::Le => ordering != std::cmp::Ordering::Greater,
         Op::Ge => ordering != std::cmp::Ordering::Less,
-        Op::Like => like_matches(left, right),
-        Op::NotLike => !left.is_null() && !like_matches(left, right),
+        Op::Like(escape) => like_matches(left, right, escape),
+        Op::NotLike(escape) => !left.is_null() && !like_matches(left, right, escape),
     }
 }
 
-/// SQL `LIKE` with `%` and `_`, on text.
-fn like_matches(left: &Value, pattern: &Value) -> bool {
+/// SQL `LIKE` with `%` and `_`, on text; the escape character, when there is one, makes the character after it literal.
+fn like_matches(left: &Value, pattern: &Value, escape: Option<char>) -> bool {
     let (Some(text), Some(pattern)) = (left.as_str(), pattern.as_str()) else {
         return false;
     };
-    fn walk(text: &[char], pattern: &[char]) -> bool {
+    fn walk(text: &[char], pattern: &[char], escape: Option<char>) -> bool {
         match pattern.split_first() {
             None => text.is_empty(),
-            Some(('%', rest)) => (0..=text.len()).any(|skip| walk(&text[skip..], rest)),
+            Some((symbol, rest)) if Some(*symbol) == escape => match rest.split_first() {
+                Some((literal, after)) => text
+                    .split_first()
+                    .is_some_and(|(first, tail)| first == literal && walk(tail, after, escape)),
+                None => false,
+            },
+            Some(('%', rest)) => (0..=text.len()).any(|skip| walk(&text[skip..], rest, escape)),
             Some((symbol, rest)) => text
                 .split_first()
-                .is_some_and(|(first, tail)| (*symbol == '_' || symbol == first) && walk(tail, rest)),
+                .is_some_and(|(first, tail)| (*symbol == '_' || symbol == first) && walk(tail, rest, escape)),
         }
     }
-    walk(&text.chars().collect::<Vec<_>>(), &pattern.chars().collect::<Vec<_>>())
+    walk(
+        &text.chars().collect::<Vec<_>>(),
+        &pattern.chars().collect::<Vec<_>>(),
+        escape,
+    )
 }
 
 fn cmp_values(left: &Value, right: &Value) -> std::cmp::Ordering {
@@ -1574,8 +1584,9 @@ enum Op {
     Gt,
     Le,
     Ge,
-    Like,
-    NotLike,
+    /// `LIKE`, with the `ESCAPE` character when the statement gives one.
+    Like(Option<char>),
+    NotLike(Option<char>),
 }
 
 /// A member table joined on equal columns, `ON "A"."x" = "B"."x" AND ...`.
@@ -2066,9 +2077,14 @@ fn parse_primary(cur: &mut Cur) -> Result<Pred, Error> {
     }
     if cur.eat_keyword("LIKE") {
         expect_slot(cur, upper)?;
+        let escape = if cur.eat_keyword("ESCAPE") {
+            Some(cur.char_literal()?)
+        } else {
+            None
+        };
         return Ok(Pred::Cmp {
             field,
-            op: if negated { Op::NotLike } else { Op::Like },
+            op: if negated { Op::NotLike(escape) } else { Op::Like(escape) },
             upper,
         });
     }
@@ -2211,6 +2227,19 @@ impl Cur<'_> {
         let name = self.sql[start..self.i].to_string();
         self.i += 1;
         Ok(name)
+    }
+
+    /// A one-character string literal, `'!'`.
+    fn char_literal(&mut self) -> Result<char, Error> {
+        self.expect_symbol(b'\'')?;
+        let mut chars = self.sql[self.i..].chars();
+        match (chars.next(), chars.next()) {
+            (Some(ch), Some('\'')) => {
+                self.i += ch.len_utf8() + 1;
+                Ok(ch)
+            }
+            _ => Err(self.fail("expected one character in quotes")),
+        }
     }
 
     fn expect_keyword(&mut self, word: &str) -> Result<(), Error> {

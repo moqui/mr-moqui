@@ -23,7 +23,7 @@
     "use strict";
 
     const moqui = root.moqui;
-    const L = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const L = (text) => moqui.t(text);
     const reactive = (obj) => (root.Vue && root.Vue.reactive ? root.Vue.reactive(obj) : obj);
 
     // A presence as the dot draws it: online, away, dnd or offline; invisible is offline (to others and on one's own dot).
@@ -893,7 +893,7 @@
             const shown = chat.notification(done.event, done.chatRoomId, { me: chat.me, levels: chat.state.levels, quiet: chat.quiet(), seen,
                 defaultLevel: chat.levelOf(prefs.CHAT_NOTIFY_DEFAULT, false), roomNames: chat.state.roomNames,
                 preview: prefs.CHAT_NOTIFY_PREVIEW !== "N" && done.event.expireDate == null, appRoot: moqui.call && moqui.call.appRoot ? moqui.call.appRoot() : null,
-                localize: (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text) });
+                localize: (text) => moqui.t(text) });
             if (!shown) return;
             chat.notifiedRooms[done.chatRoomId] = true;
             // the catch-up after a restart counts this one as shown
@@ -911,7 +911,7 @@
             const host = chat.notifyHost();
             if (!host || host.pushDelivers || chat.quiet()) return;
             const shown = chat.readShown(host);
-            const tr = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+            const tr = (text) => moqui.t(text);
             const appRoot = moqui.call && moqui.call.appRoot ? moqui.call.appRoot() : "/qapps/BasicComms";
             const missed = chat.missed(roomCounts, shown);
             const names = chat.state.roomNames || {};
@@ -1494,7 +1494,7 @@
     // Dates are in the user's zone and language (moqui.l10n, read when called: a test runs this file without it), and
     // compare calendar days, so the boundaries hold through daylight saving changes (COM-UI-007; Comms-Messaging §2.2).
     const l10n = () => moqui.l10n;
-    const tr = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const tr = (text) => moqui.t(text);
     const fillIn = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) => (values[key] == null ? "" : String(values[key])));
     Object.assign(chat, {
         // a room's type icon (people for a private room: a lock means end-to-end encrypted only, COM-UI-001); a record room

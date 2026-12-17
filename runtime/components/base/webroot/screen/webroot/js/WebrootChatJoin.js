@@ -20,7 +20,7 @@
     "use strict";
 
     const moqui = root.moqui;
-    const tr = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const tr = (text) => moqui.t(text);
     const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) => (values[key] == null ? "" : String(values[key])));
     const HOUR = 3600000;
     const DAY = 24 * HOUR;

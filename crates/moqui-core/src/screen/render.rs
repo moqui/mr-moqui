@@ -397,6 +397,13 @@ pub struct RenderState {
     pub page_path: std::cell::OnceCell<Vec<String>>,
     /// Set by actions that sent their own response, so the screen is not rendered.
     pub dont_do_render: Cell<bool>,
+    /// The add count (`MessageFacade::errors_added`) of the last error a section's box showed (`sri::sections`
+    /// render_single): the errors are the request's, so a section, include or subscreen below writes a box only for errors
+    /// added after it.
+    pub errors_shown: Cell<u64>,
+    /// `MessageFacade::skipped_calls` when the render started, before any actions: a section keeps its widgets under
+    /// validation errors only while no service call was skipped since.
+    pub skipped_calls_at_start: u64,
     /// Locations of screens that are skipped because a required parameter is missing.
     pub stopped: RefCell<Vec<String>>,
     /// A screen rendered by `include-screen`, which is the active screen while it renders.
@@ -490,6 +497,8 @@ impl RenderState {
             screen_path_index: Cell::new(0),
             page_path: std::cell::OnceCell::new(),
             dont_do_render: Cell::new(false),
+            errors_shown: Cell::new(0),
+            skipped_calls_at_start: ExecutionContext::with_current(|ec| ec.message().skipped_calls()).unwrap_or(0),
             stopped: RefCell::new(Vec::new()),
             override_def: RefCell::new(None),
             after_text: RefCell::new(String::new()),

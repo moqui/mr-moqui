@@ -686,6 +686,21 @@ From [Assist-Upgrades](archive/Assist-Upgrades.md), checked against the code on 
 - **The screen index, built in the background once the server is ready.** The first `discover` on a fresh server builds it
   (14 s measured in a debug build with all components; the user has seen 6 to 10 s). It must never delay the server's
   start. Good enough as it is for now (the user, 2026-12-16).
+- **Calendars**, found by J6's reviews and older than it: a changed instance of an all-day series is keyed by the midnight of
+  whoever changed it, so a viewer in another zone also sees the original day (about ten places read or write the key); a
+  monthly rule moved over a week's or a month's edge shifts wrongly. Of J6 itself: Assist cannot make an event with a
+  page of description and many people from outside, as the card would pass its size; the refusal says so.
+- **The search index logs an error** for a note or board that was deleted before it was indexed ("not a file"). It is no
+  error then.
+
+## Measured
+
+| Date | What | Model | Result |
+| --- | --- | --- | --- |
+| 2026-12-17 | `boards.agent.js`, two tasks, three runs each | Sonnet 5.5 | 6 of 6, 5 to 7 s and about 0.012 USD a run |
+| 2026-12-17 | the same | `qwen4-iq3`, no reasoning | 6 of 6, 3 to 5 s a run once loaded |
+
+Paid in all so far: about 0.22 USD of the 100 agreed.
 
 ## Build order
 
@@ -733,14 +748,14 @@ A to D, F and G before H.
 | B | merged 2026-12-16 |
 | D's rules and C | merged 2026-12-16 |
 | D, landing | merged 2026-12-16 |
-| F1, F2, F5 | building |
+| F1, F2, F5 | second review |
 | I | merged 2026-12-17 |
-| J6, J8 | building |
+| J6, J8 | merged 2026-12-17 |
 | F4 | merged 2026-12-16 |
 | J3 | merged 2026-12-16 |
 | J2 | merged 2026-12-16 |
 | J4 | merged 2026-12-16 |
-| J5, J7 | fixing their review |
+| J5, J7 | fixing their second review |
 
 ## Settled before building
 

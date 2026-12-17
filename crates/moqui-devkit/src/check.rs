@@ -62,6 +62,11 @@ pub const RULES: &[(&str, &str, &str)] = &[
     ("schema.missing-attribute", "Checks", "A required attribute is missing."),
     ("schema.value", "Checks", "The value is not one the attribute allows."),
     (
+        "schema.static-expression",
+        "Checks",
+        "The attribute takes one of its listed values as written, so a ${} in it is not expanded.",
+    ),
+    (
         "reference.entity",
         "References",
         "No entity or view entity has this name.",
@@ -329,6 +334,21 @@ fn check_schema(
                 "schema.unknown-attribute",
                 &format!("<{name}> has no attribute {attribute}"),
             )),
+            // An expression where the schema lists the values (a plain enumeration or boolean, not an `-expandable`
+            // type): the renderers read it as written (Big-Reviews1 4.5, Framework B1-1).
+            Some(declared) if !declared.values.is_empty() && !declared.open_values && value.contains("${") => {
+                problems.push(problem(
+                    path,
+                    line,
+                    column,
+                    Severity::Warning,
+                    "schema.static-expression",
+                    &format!(
+                        "{attribute}=\"{value}\" on <{name}> is not expanded; allowed: {}",
+                        declared.values.join(", ")
+                    ),
+                ));
+            }
             Some(declared)
                 if !declared.values.is_empty()
                     && !declared.open_values
@@ -1151,6 +1171,36 @@ mod tests {
                 .any(|problem| problem.severity == Severity::Error && problem.message.contains("nested")),
             "{problems:?}"
         );
+    }
+
+    /// A `${}` in an attribute whose type only lists values is read as written by the renderers: a warning. One whose type
+    /// is `-expandable` (a link's `btn-type`, a box's `type`, a section-iterate's `paginate`) is expanded, and is not; a
+    /// link's `link-type` chooses the markup when the template is made, so it takes no expression
+    /// (Big-Reviews1 4.5, Framework B1-1).
+    #[test]
+    fn an_expression_where_the_schema_lists_the_values_is_a_warning() {
+        let ctx = ExecutionContextFactory::test_context_with_components(
+            "",
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+            Vec::new(),
+        );
+        ctx.factory().set_entity(moqui_core::testing::open());
+        let _entered = ctx.enter();
+        let text = r#"<screen require-authentication="false">
+    <widgets>
+        <link url="." text="Go" btn-type="${tone}"/>
+        <link url="." text="Go" link-type="${kind}"/>
+        <container-box type="${tone}"><box-body><label text="x"/></box-body></container-box>
+        <section-iterate name="Rows" list="rows" entry="row" paginate="${pages}"><widgets><label text="y"/></widgets></section-iterate>
+    </widgets>
+</screen>"#;
+        let found: Vec<(String, u32)> = check_text(ctx.factory(), Path::new("/tmp/screen/Expressions.xml"), text)
+            .into_iter()
+            .filter(|problem| problem.rule.starts_with("schema."))
+            .map(|problem| (problem.rule, problem.line))
+            .collect();
+        assert_eq!(found, vec![("schema.static-expression".to_string(), 4)], "{found:?}");
     }
 
     #[test]

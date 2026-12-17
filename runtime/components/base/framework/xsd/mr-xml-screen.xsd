@@ -926,7 +926,9 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="label" type="xs:string"/>
     </xs:complexType></xs:element>
     <xs:element name="palette-action"><xs:annotation><xs:documentation>
-        An entry of the palette's Actions group ("Create sales order", "Receive shipment") that opens a screen.
+        An entry of the palette's Actions group ("Receive shipment", "Team planner") that opens a screen as a page. The browser
+        shell's Actions also list each quick-create kind the + menu offers, as "Create: label" opening its dialog, so a
+        palette-action is for what is not a quick create; one that names a quick create's screen takes its place.
     </xs:documentation></xs:annotation><xs:complexType>
         <xs:sequence><xs:element ref="parameter" minOccurs="0" maxOccurs="unbounded"/></xs:sequence>
         <xs:attributeGroup ref="shell-link-attributes"/>
@@ -1245,7 +1247,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:annotation><xs:documentation>A condition expression, just like the section-iterate.condition.expression
                 element but more concise.</xs:documentation></xs:annotation>
         </xs:attribute>
-        <xs:attribute name="paginate" type="boolean" default="false">
+        <xs:attribute name="paginate" type="boolean-expandable" default="false">
             <xs:annotation><xs:documentation>Indicate if this section is paginated or not, false by default.</xs:documentation></xs:annotation>
         </xs:attribute>
     </xs:complexType></xs:element>
@@ -1303,7 +1305,7 @@ along with this software (see the LICENSE.md file). If not, see
             header's box is remembered on each of the record's subscreens); the browser keeps it in localStorage, the
             terminal for the session (a box with an initial, the ones it opens and closes). See docs/ui/Qvt-Client.md, A box
             remembers.</xs:documentation></xs:annotation></xs:attribute>
-        <xs:attribute name="type" type="color-context" default="default"/>
+        <xs:attribute name="type" type="color-context-expandable" default="default"/>
         <xs:attribute name="initial" default="open"><xs:simpleType><xs:restriction base="xs:token">
             <xs:enumeration value="open"/><xs:enumeration value="closed"/>
             <!-- for future, save state in UserPreference: <xs:enumeration value="user"/> -->
@@ -1453,7 +1455,7 @@ along with this software (see the LICENSE.md file). If not, see
             Why the action is disabled (disable-condition), in the user's words, such as "Exchange rates are maintained by a
             finance administrator of every organization": the tooltip and accessible description in qvt and html, and the
             hint and message in the terminal. Localized and expanded as the text is.</xs:documentation></xs:annotation></xs:attribute>
-        <xs:attribute name="type" type="color-context" default="primary"/>
+        <xs:attribute name="type" type="color-context-expandable" default="primary"/>
         <xs:attribute name="icon" type="xs:string"><xs:annotation><xs:documentation>
             The icon of the button, in place of the default open_in_new: a Material Icons name (add, edit) or, with a space or an
             fa prefix (fa fa-plus), CSS classes.</xs:documentation></xs:annotation></xs:attribute>
@@ -1494,7 +1496,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="parameter-map" type="xs:string"><xs:annotation><xs:documentation>A Map to get parameter
             names and values from in addition to the parameter sub-elements.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="condition" type="xs:string"/>
-        <xs:attribute name="type" type="color-context" default="primary"/>
+        <xs:attribute name="type" type="color-context-expandable" default="primary"/>
         <xs:attribute name="icon" type="xs:string"><xs:annotation><xs:documentation>
             The icon of the button, in place of the default open_in_new: a Material Icons name (visibility, edit) or, with a space
             or an fa prefix (fa fa-eye), CSS classes.</xs:documentation></xs:annotation></xs:attribute>
@@ -1557,7 +1559,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="tooltip" type="xs:string"/>
         <xs:attribute name="style" type="xs:string"><xs:annotation><xs:documentation>A style (CSS classes) for the
             menu button.</xs:documentation></xs:annotation></xs:attribute>
-        <xs:attribute name="btn-type" type="color-context" default="primary"><xs:annotation><xs:documentation>
+        <xs:attribute name="btn-type" type="color-context-expandable" default="primary"><xs:annotation><xs:documentation>
             The color of the menu button, as on link: tonal without it or in the given color, the filled primary button
             with primary written explicitly.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="condition" type="xs:string"><xs:annotation><xs:documentation>

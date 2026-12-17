@@ -4170,7 +4170,7 @@
             }
         },
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             changed(index, value) {
                 this.values[index] = value;
                 // the edited titles written into the change set's arguments: the first title="old" of the file's changes

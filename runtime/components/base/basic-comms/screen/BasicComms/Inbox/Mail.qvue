@@ -836,7 +836,7 @@ along with this software (see the LICENSE.md file). If not, see
 
 <script>
 const DAY = 86400000;
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) => (values[key] == null ? '' : String(values[key])));
 // the thread changes the desktop client's outbox keeps while the server is out of reach (src/client/outbox.rs MAIL_ACTIONS)
 const QUEUED_ACTIONS = ['read', 'unread', 'flag', 'unflag', 'archive', 'unarchive', 'move', 'trash'];

@@ -11,7 +11,7 @@
         const define = moqui.define;
         // the file's script as it is (not indented: a template string in it keeps its text)
         const returned = (function (exports) {
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) => (values[key] == null ? '' : String(values[key])));
 // the list's time in the user's zone, by calendar day, as in Chat (moqui.chat, WebrootChat.js; COM-UI-007)
 const shortWhen = (millis) => moqui.chat.shortWhen(millis);
@@ -1190,7 +1190,7 @@ module.exports = {
         const define = moqui.define;
         // the file's script as it is (not indented: a template string in it keeps its text)
         const returned = (function (exports) {
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 const host = () => window.moquiDesktop;
 const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) => (values[key] == null ? '' : String(values[key])));
 // a count of shellCounts: a number, or a map's total or count, as m-qapps-root reads it
@@ -4803,7 +4803,7 @@ module.exports = {
         const define = moqui.define;
         // the file's script as it is (not indented: a template string in it keeps its text)
         const returned = (function (exports) {
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 const host = () => window.moquiDesktop;
 const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) => (values[key] == null ? '' : String(values[key])));
 // The password once it is sent: out of the field (and so out of the page's accessibility tree, which screen readers and
@@ -5259,7 +5259,7 @@ module.exports = {
         const define = moqui.define;
         // the file's script as it is (not indented: a template string in it keeps its text)
         const returned = (function (exports) {
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 const host = () => window.moquiDesktop;
 const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) => (values[key] == null ? '' : String(values[key])));
 const message = (err) => String((err && (err.message || err.error)) || err || t('That did not work'));
@@ -6299,7 +6299,7 @@ const roomImageOf = (room) => {
     const photo = room && room.phonePhoto ? String(room.phonePhoto) : '';
     return /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(photo) ? photo : '';
 };
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 const DAY = 86400000;
 const GROUP_MILLIS = 5 * 60000;
 // in bubbles, a time line between two messages an hour or more apart
@@ -12463,6 +12463,13 @@ module.exports = {
     },
     computed: {
         params() { return this.$root.currentParameters || {}; },
+        // what an agent is told of this page with each message: where in the room it is and that a text waits there. The room is
+        // not named, as the page cannot tell one that is kept from agents; of an encrypted one nothing is told
+        contextState() {
+            const room = this.simOpen ? null : this.rooms.find((one) => one.chatRoomId === this.roomId);
+            if (!room || room.encrypted) return {};
+            return { thread: this.thread || '', unsentText: this.drafts[this.roomId] ? 'yes' : '' };
+        },
         // the room open is a SIM thread on the phone
         simOpen() { return !!(moqui.chat && moqui.chat.sim && moqui.chat.sim.isRoomId(this.roomId)); },
         // the SIM thread open: its row, or the new thread of a compose
@@ -13336,6 +13343,7 @@ module.exports = {
                 const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, normalizeClass: _normalizeClass, withCtx: _withCtx, createTextVNode: _createTextVNode, resolveDirective: _resolveDirective, createBlock: _createBlock, withDirectives: _withDirectives, createCommentVNode: _createCommentVNode, withKeys: _withKeys, withModifiers: _withModifiers, vShow: _vShow, normalizeStyle: _normalizeStyle } = Vue
 
                 return function render(_ctx, _cache) {
+                  const _component_m_screen_context = _resolveComponent("m-screen-context")
                   const _component_m_avatar = _resolveComponent("m-avatar")
                   const _component_q_icon = _resolveComponent("q-icon")
                   const _component_q_item_section = _resolveComponent("q-item-section")
@@ -13371,6 +13379,7 @@ module.exports = {
                       class: "m-chat row no-wrap",
                       style: _normalizeStyle({height: _ctx.height + 'px'})
                     }, [
+                      _createVNode(_component_m_screen_context, { state: _ctx.contextState }, null, 8, ["state"]),
                       _withDirectives(_createElementVNode("div", {
                         class: "column no-wrap",
                         style: _normalizeStyle(_ctx.stacked ? 'width:100%' : 'width:300px;min-width:300px')
@@ -24766,7 +24775,7 @@ module.exports = {
         // the file's script as it is (not indented: a template string in it keeps its text)
         const returned = (function (exports) {
 const DAY = 86400000;
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) => (values[key] == null ? '' : String(values[key])));
 // the thread changes the desktop client's outbox keeps while the server is out of reach (src/client/outbox.rs MAIL_ACTIONS)
 const QUEUED_ACTIONS = ['read', 'unread', 'flag', 'unflag', 'archive', 'unarchive', 'move', 'trash'];
@@ -32220,7 +32229,7 @@ module.exports = {
         const define = moqui.define;
         // the file's script as it is (not indented: a template string in it keeps its text)
         const returned = (function (exports) {
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 let composeCount = 0;
 // whether the user has a drive for Attach from Files, asked once per transition URL (pickerData checkOnly)
 const driveChecks = {};
@@ -34596,7 +34605,7 @@ module.exports = {
         const define = moqui.define;
         // the file's script as it is (not indented: a template string in it keeps its text)
         const returned = (function (exports) {
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 module.exports = {
     name: 'Call',
     computed: {
@@ -34636,7 +34645,7 @@ module.exports = {
         const define = moqui.define;
         // the file's script as it is (not indented: a template string in it keeps its text)
         const returned = (function (exports) {
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 // a line's key for the line select: sim:<subId>, number:<number>, moqui
 const lineKeyOf = (line) => (line.kind === 'sim' ? 'sim:' + line.subId : line.kind === 'number' ? 'number:' + (line.number || '') : 'moqui');
 const KEYS = [['1', ''], ['2', 'ABC'], ['3', 'DEF'], ['4', 'GHI'], ['5', 'JKL'], ['6', 'MNO'], ['7', 'PQRS'], ['8', 'TUV'], ['9', 'WXYZ'],
@@ -35314,7 +35323,7 @@ module.exports = {
         const define = moqui.define;
         // the file's script as it is (not indented: a template string in it keeps its text)
         const returned = (function (exports) {
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 module.exports = {
     name: 'ChatDevices',
     data() {

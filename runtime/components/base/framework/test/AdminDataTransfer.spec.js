@@ -572,3 +572,170 @@ feature("a translation with markup is refused by the import's row services", {
         translation("Spec transfer markup", "es") == null
     }
 })
+
+// A workbook made of its parts, as a spreadsheet program saves one, for the wizard's upload (Big-Reviews1 6.6, E:A2-02).
+const xml = '<?xml version="1.0" encoding="UTF-8"?>'
+const inline = (ref, value) => '<c r="' + ref + '" t="inlineStr"><is><t>' + value + "</t></is></c>"
+function workbook(name, parts, stored = []) {
+    const dir = "runtime://tmp/spec-dt-sheet/" + name + "/"
+    const entries = Object.entries(parts).map(([path, text]) => {
+        ec.resource.getLocationReference(dir + "parts/" + path).putText(text)
+        return {path, location: dir + "parts/" + path, stored: stored.includes(path)}
+    })
+    const target = dir + name
+    ec.resource.writeZip(target, entries)
+    const stream = ec.resource.getLocationReference(target).openStream()
+    let bytes
+    try {
+        bytes = stream.readAllBytes()
+    } finally {
+        stream.close()
+    }
+    let binary = ""
+    for (let index = 0; index < bytes.length; index++) binary += String.fromCharCode(bytes[index] & 255)
+    return uploadedFile(name, binary, "application/octet-stream", true)
+}
+const xlsx = rows =>
+    workbook("book.xlsx", {
+        "[Content_Types].xml":
+            xml +
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+            '<Default Extension="xml" ContentType="application/xml"/>' +
+            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+            '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+            '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+        "_rels/.rels":
+            xml +
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml":
+            xml +
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+            '<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels":
+            xml +
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+            '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+        "xl/styles.xml":
+            xml +
+            '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="2">' +
+            '<xf numFmtId="0"/><xf numFmtId="14" applyNumberFormat="1"/></cellXfs></styleSheet>',
+        "xl/worksheets/sheet1.xml":
+            xml +
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
+            rows +
+            "</sheetData></worksheet>"
+    })
+const odsCell = value =>
+    typeof value === "string"
+        ? '<table:table-cell office:value-type="string"><text:p>' + value + "</text:p></table:table-cell>"
+        : "<table:table-cell " + value.attributes + "/>"
+const odsTable = (name, rows) =>
+    '<table:table table:name="' +
+    name +
+    '">' +
+    rows.map(row => "<table:table-row>" + row.map(odsCell).join("") + "</table:table-row>").join("") +
+    "</table:table>"
+const ods = tables =>
+    workbook(
+        "book.ods",
+        {
+            mimetype: "application/vnd.oasis.opendocument.spreadsheet",
+            "META-INF/manifest.xml":
+                xml +
+                '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">' +
+                '<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>' +
+                '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>',
+            "content.xml":
+                xml +
+                '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ' +
+                'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" ' +
+                'office:version="1.2"><office:body><office:spreadsheet>' +
+                tables.join("") +
+                "</office:spreadsheet></office:body></office:document-content>"
+        },
+        ["mimetype"]
+    )
+
+feature("an xlsx or ods file is staged as a CSV of its sheet, rows named as in it; past a limit, or an xls, refused", {
+    when() {
+        const header = ["original", "locale", "localized", "count", "day"]
+        const first = header.map((name, index) => inline("ABCDE"[index] + "1", name)).join("")
+        // a formula whose saved value is not what it would calculate to: the saved value is read
+        const second = [inline("A3", "Spec sheet hello"), inline("B3", "es"), inline("C3", "Hola libro")].join("")
+        const formulaAndDate = '<c r="D3"><f>1+1</f><v>7</v></c><c r="E3" s="1"><v>45352</v></c>'
+        // a blank row 2: the row is named by its row in the sheet, 3, not its line in the text made of it
+        const book = xlsx(`<row r="1">${first}</row><row r="3">${second}${formulaAndDate}</row>`)
+        const date = {attributes: 'office:value-type="date" office:date-value="2024-03-01"'}
+        const sum = {attributes: 'table:formula="of:=1+1" office:value-type="float" office:value="7"'}
+        const sheets = ods([
+            odsTable("Notes", [["Read me first"]]),
+            odsTable("Rows", [header, ["Spec sheet bye", "es", "Adios libro", sum, date]])
+        ])
+        const wide = ods([odsTable("Wide", [Array.from({length: 51}, (_, index) => "c" + index), Array(51).fill("x")])])
+        // the other runner: an earlier feature took the first out of the runners
+        return as(users.other, () => {
+            const staged = step("stage#Import", {importFile: book})
+            const read = step("get#Transfer", {operationKey: staged.operationKey})
+            const {operationKey, mappingRevision} = staged
+            const validated = step("validate#Import", {operationKey, mappingRevision})
+            const applied = step("apply#Import", {operationKey, inputFingerprint: validated.inputFingerprint})
+            const second = step("stage#Import", {importFile: sheets, sheetName: "Rows"})
+            return {
+                staged,
+                read,
+                applied,
+                second,
+                secondRead: step("get#Transfer", {operationKey: second.operationKey}),
+                firstSheet: step("stage#Import", {importFile: sheets}),
+                missing: step("stage#Import", {importFile: sheets, sheetName: "Other"}),
+                wide: step("stage#Import", {importFile: wide}),
+                // an xls (an OLE compound file) is refused before it is parsed, whatever it holds
+                xls: step("stage#Import", {
+                    importFile: uploadedFile(
+                        "old.xls",
+                        "\u00d0\u00cf\u0011\u00e0\u00a1\u00b1\u001a\u00e1" + "\u0000".repeat(504),
+                        "application/vnd.ms-excel",
+                        true
+                    )
+                }),
+                binary: step("stage#Import", {
+                    importFile: uploadedFile("data.bin", "ÿþ\u0001\u0002 not a workbook", "application/octet-stream", true)
+                })
+            }
+        })
+    },
+    then({staged, read, applied, second, secondRead, firstSheet, missing, wide, xls, binary}) {
+        !staged.error
+        staged.state == "staged"
+        staged.rowCount == 1
+        staged.mapping.localized == "localized"
+        staged.sheetName == "Data"
+        has(staged.sourceNote, /leading zeros/)
+        rowOf(read, 1).rowNumber == 3
+        rowOf(read, 1).sourceValues.count == "7"
+        rowOf(read, 1).sourceValues.day == "2024-03-01"
+        !applied.error
+        translation("Spec sheet hello", "es") == "Hola libro"
+        // the sheet asked for, the other named in the note
+        !second.error
+        second.sheetName == "Rows"
+        has(second.sourceNote, /"Rows" \(2 sheets\)/)
+        rowOf(secondRead, 1).sourceValues.original == "Spec sheet bye"
+        rowOf(secondRead, 1).sourceValues.count == "7"
+        rowOf(secondRead, 1).sourceValues.day == "2024-03-01"
+        // the first sheet when none is named: one row is no import
+        firstSheet.reasonCode == "FILE_UNREADABLE"
+        has(firstSheet.reason, /header line and at least one row/)
+        missing.reasonCode == "FILE_UNREADABLE"
+        has(missing.reason, /no sheet named Other, it has Notes, Rows/)
+        wide.reasonCode == "FILE_UNREADABLE"
+        has(wide.reason, /Sheet Wide has more than 50 columns/)
+        xls.reasonCode == "FILE_UNREADABLE"
+        has(xls.reason, /An xls spreadsheet \(Excel 97-2003\) is not read here: save it as xlsx or ods/)
+        binary.reasonCode == "FILE_NOT_TEXT"
+        has(binary.reason, /xlsx or ods/)
+    }
+})

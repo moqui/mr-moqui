@@ -44,8 +44,8 @@ fn an_open_formula_is_translated_to_excels_syntax() {
 
 /// An xls or xlsb formula is taken as calamine decodes it only where calamine decodes it as the file has it: not one
 /// that names another sheet (its column comes out wrong), nor one with a cell past column XFD (an xlsb area's relative
-/// flags left in its column), nor one with a mixed reference (calamine puts its `$` on the other part: `moqui-calc`
-/// `testdata/mixed.xls` has `$A1*10+B$1`, which comes out `A$1*10+$B1`); a function's name with digits is no cell, and a text holds anything.
+/// flags left in its column), nor one with a mixed reference (calamine puts its `$` on the other part: an xls with
+/// `$A1*10+B$1` comes out `A$1*10+$B1`); a function's name with digits is no cell, and a text holds anything.
 #[test]
 fn an_xls_formula_is_taken_only_where_calamine_decodes_it_as_it_is() {
     for taken in [

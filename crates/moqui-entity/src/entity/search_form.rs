@@ -360,8 +360,11 @@ fn text_condition(name: &str, field: &SearchField, input: &BTreeMap<String, Valu
             }
         }
         "like" if !value_empty => case(like(name, Value::string(&text), not)),
-        "contains" if !value_empty => case(like(name, Value::string(format!("%{text}%")), not)),
-        "begins" if !value_empty => case(like(name, Value::string(format!("{text}%")), not)),
+        // The text as typed: its `%` and `_` are escaped, where Java's are wildcards (Big-Reviews1 4.2).
+        "contains" if !value_empty && not => case(Condition::not_contains(name, Value::string(&text))),
+        "contains" if !value_empty => case(Condition::contains(name, Value::string(&text))),
+        "begins" if !value_empty && not => Condition::negate(case(Condition::begins(name, Value::string(&text)))),
+        "begins" if !value_empty => case(Condition::begins(name, Value::string(&text))),
         "empty" => {
             // Null or the empty string; "not" is neither.
             if not {

@@ -978,7 +978,10 @@ impl LlmConf {
                 .as_ref()
                 .and_then(|a2a| attr(a2a, "default-agent"))
                 .unwrap_or_else(|| "assist".to_string()),
-            blocking_wait: a2a.as_ref().and_then(|a2a| number(a2a, "blocking-wait")).unwrap_or(120),
+            blocking_wait: a2a
+                .as_ref()
+                .and_then(|a2a| number(a2a, "blocking-wait-seconds"))
+                .unwrap_or(120),
             max_part_bytes: a2a
                 .as_ref()
                 .and_then(|a2a| number(a2a, "max-part-bytes"))
@@ -990,7 +993,10 @@ impl LlmConf {
             push: A2aPushConf {
                 allow_http: push.as_ref().is_some_and(|push| flag(push, "allow-http", false)),
                 allow_hosts: push.as_ref().map(|push| list(push, "allow-hosts")).unwrap_or_default(),
-                timeout: push.as_ref().and_then(|push| number(push, "timeout")).unwrap_or(15),
+                timeout: push
+                    .as_ref()
+                    .and_then(|push| number(push, "timeout-seconds"))
+                    .unwrap_or(15),
                 max_attempts: push.as_ref().and_then(|push| number(push, "max-attempts")).unwrap_or(6),
             },
             security: A2aSecurityConf {
@@ -1016,7 +1022,10 @@ impl LlmConf {
                 .as_ref()
                 .and_then(|mcp| number(mcp, "tools-ttl-ms"))
                 .unwrap_or(300_000),
-            call_timeout: mcp.as_ref().and_then(|mcp| number(mcp, "call-timeout")).unwrap_or(60),
+            call_timeout: mcp
+                .as_ref()
+                .and_then(|mcp| number(mcp, "call-timeout-seconds"))
+                .unwrap_or(60),
             client_enabled: mcp.as_ref().is_none_or(|mcp| flag(mcp, "client-enabled", true)),
             max_result_bytes: mcp
                 .as_ref()
@@ -1031,7 +1040,10 @@ impl LlmConf {
                 .as_ref()
                 .is_some_and(|mcp| flag(mcp, "trust-forwarded-headers", false)),
             request_state_key: mcp.as_ref().and_then(|mcp| attr(mcp, "request-state-key")),
-            approval_wait: mcp.as_ref().and_then(|mcp| number(mcp, "approval-wait")).unwrap_or(20),
+            approval_wait: mcp
+                .as_ref()
+                .and_then(|mcp| number(mcp, "approval-wait-seconds"))
+                .unwrap_or(20),
             max_direct_tools: mcp
                 .as_ref()
                 .and_then(|mcp| number(mcp, "max-direct-tools"))
@@ -1069,7 +1081,7 @@ impl LlmConf {
                 .is_none_or(|gateway| flag(gateway, "require-client", true)),
             timeout: gateway
                 .as_ref()
-                .and_then(|gateway| number(gateway, "timeout"))
+                .and_then(|gateway| number(gateway, "timeout-seconds"))
                 .unwrap_or(300),
             aliases,
         };
@@ -1161,7 +1173,7 @@ fn endpoint_from(element: &MNode) -> Result<EndpointConf, String> {
         .iter()
         .filter_map(|header| Some((attr(header, "name")?, attr(header, "value").unwrap_or_default())))
         .collect();
-    endpoint.connect_timeout = number(element, "connect-timeout").unwrap_or(10);
+    endpoint.connect_timeout = number(element, "connect-timeout-seconds").unwrap_or(10);
     endpoint.idle_timeout = number(element, "idle-timeout").unwrap_or(120);
     endpoint.max_concurrent = number(element, "max-concurrent").filter(|max| *max > 0);
     endpoint.allow_private_network = flag(element, "allow-private-network", false);
