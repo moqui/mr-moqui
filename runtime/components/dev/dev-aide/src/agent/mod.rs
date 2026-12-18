@@ -188,12 +188,22 @@ pub(crate) fn session_root(context: &Context, id: &str) -> Result<String, ToolEr
     if id.is_empty() {
         return Err(ToolError::new("no_root", "Name the root."));
     }
-    let root = context
-        .root(id)
-        .map_err(|err| ToolError::new("no_root", err.to_string()))?;
+    // a loaded component's name stands for the root that holds it, where no root has that id
+    let root = match context.root(id) {
+        Ok(root) => root,
+        Err(err) => component_root(context, id).ok_or_else(|| ToolError::new("no_root", err.to_string()))?,
+    };
     let root = redirected(context, root);
     session_allows(context, root)?;
     Ok(root.id.clone())
+}
+
+/// The root that holds the loaded component `name`.
+fn component_root<'a>(context: &'a Context, name: &str) -> Option<&'a Root> {
+    let components = context.factory.components();
+    let dir = &components.iter().find(|info| info.name == name)?.location;
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
+    roots::locate(&context.roots, &dir).map(|(root, _)| root)
 }
 
 /// Refuse a root a session with worktrees may not reach (`crate::worktree::session_refusal`).

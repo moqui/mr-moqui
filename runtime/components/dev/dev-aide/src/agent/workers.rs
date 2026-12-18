@@ -269,13 +269,25 @@ struct TaskTrees {
 /// The task `task_id` of the conversation of `ctx`, with its worker's worktrees and the manager's of the same repositories.
 fn task_trees(ctx: &TurnContext<'_>, context: &Context, task_id: &str) -> Result<TaskTrees, ToolError> {
     let conversation = ctx.run.map(|run| run.conversation_id.clone()).unwrap_or_default();
-    let row = context
+    let rows = context
         .facade
         .find(TASK)
-        .and_then(|find| find.eq("taskId", Value::string(task_id)).disable_authz().one())
-        .map_err(|err| ToolError::new("unavailable", err.to_string()))?
-        .filter(|row| row.get("parentConversationId").map(to_plain_string).as_deref() == Some(conversation.as_str()))
+        .and_then(|find| {
+            find.eq("parentConversationId", Value::string(&conversation))
+                .disable_authz()
+                .list()
+        })
+        .map_err(|err| ToolError::new("unavailable", err.to_string()))?;
+    let field =
+        |row: &moqui_core::entity::EntityValue, name: &str| row.get(name).map(to_plain_string).unwrap_or_default();
+    // by its id, or by its title where one task has it
+    let by_title: Vec<_> = rows.iter().filter(|row| field(row, "title") == task_id).collect();
+    let row = rows
+        .iter()
+        .find(|row| field(row, "taskId") == task_id)
+        .or_else(|| (by_title.len() == 1).then(|| by_title[0]))
         .ok_or_else(|| ToolError::new("no_task", format!("This conversation gave no task {task_id}.")))?;
+    let task_id = &field(row, "taskId");
     let text = |field: &str| row.get(field).map(to_plain_string).unwrap_or_default();
     let worker = text("childConversationId");
     let mut pairs = Vec::new();
