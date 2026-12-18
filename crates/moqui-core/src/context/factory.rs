@@ -594,6 +594,7 @@ impl ExecutionContextFactory {
                 artifacts: RefCell::new(ArtifactStack::new()),
                 session: RefCell::new(crate::user::Memory::default()),
                 user_context: RefCell::new(std::collections::BTreeMap::new()),
+                install_worker: std::cell::Cell::new(false),
                 agent_origin: RefCell::new(None),
                 listener_origin: RefCell::new(None),
                 shared_map: RefCell::new(indexmap::IndexMap::default()),
@@ -1358,6 +1359,8 @@ struct ContextState {
     /// `ec.user.context`: values for this execution context's user, such as the organizations `setup#UserOrganizationInfo`
     /// finds, that entity filter maps read.
     user_context: RefCell<std::collections::BTreeMap<String, moqui_lib::object::Value>>,
+    /// A continuation of an unrestricted data file, set on its own worker context by the queue only.
+    install_worker: std::cell::Cell<bool>,
     /// The agent run this context works for ([`AgentOrigin`]), which entity hooks deep in a service call read.
     agent_origin: RefCell<Option<AgentOrigin>>,
     /// The listener this context's work came over when no request of its own says so: the SSH server's terminal
@@ -1408,6 +1411,20 @@ impl ExecutionContext {
     /// The `ec.user.context` map.
     pub fn user_context(&self) -> RefMut<'_, std::collections::BTreeMap<String, moqui_lib::object::Value>> {
         self.state.user_context.borrow_mut()
+    }
+
+    pub(crate) fn install_worker(&self) -> bool {
+        self.state.install_worker.get()
+    }
+
+    pub(crate) fn enter_install_worker(&self) -> impl Drop + '_ {
+        struct Install<'a>(&'a std::cell::Cell<bool>, bool);
+        impl Drop for Install<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.1);
+            }
+        }
+        Install(&self.state.install_worker, self.state.install_worker.replace(true))
     }
 
     /// The agent run this context works for: a step job of an agent run sets it after its login, so a trigger's entity

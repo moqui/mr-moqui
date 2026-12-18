@@ -48,9 +48,9 @@ along with this software (see the LICENSE.md file). If not, see
                 Defaults to Y.
             </description>
         </field>
-        <field name="filterMap" type="text-long"><description>A Groovy expression that evaluates to a Map that
-            will be used to constrain if the member is part of the group based on fields/parameters for Entity
-            operations and Service calls.</description></field>
+        <field name="filterMap" type="text-long"><description>A JavaScript object expression. Every key and value
+            must match an entity field or service parameter. Missing parameters do not match a nonempty map,
+            including on permission probes. An empty map adds no condition.</description></field>
         <relationship type="one" related="moqui.security.ArtifactGroup"/>
         <relationship type="one" title="ArtifactType" related="moqui.basic.Enumeration">
             <key-map field-name="artifactTypeEnumId"/></relationship>

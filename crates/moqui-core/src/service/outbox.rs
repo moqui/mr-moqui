@@ -89,7 +89,14 @@ pub(crate) fn write(facade: &EntityFacade, tx: &TransactionManager, rules: &TxRu
     let id = field_text(&row, "serviceOutboxId");
     row.set("serviceName", Value::string(&rules.service));
     row.set("phase", Value::string(&rules.when));
-    row.set("queuedCall", Value::string(super::jobs::rules_json(rules)));
+    row.set(
+        "queuedCall",
+        Value::string(super::queued_authz::sign(
+            &format!("outbox:{id}"),
+            &rules.service,
+            super::jobs::rules_json(rules),
+        )?),
+    );
     row.set("nextAttemptDate", stamp(now_millis().saturating_add(GRACE_MILLIS)));
     row.set("attemptCount", Value::I64(0));
     row.create(facade)?;
@@ -205,7 +212,11 @@ pub(crate) fn replay(
             }
         }
         let entry = OutboxEntry { id, claimed: true };
-        let call = QueuedCall::parse(&field_text(&row, "queuedCall"));
+        let call = QueuedCall::read(
+            &format!("outbox:{}", entry.id),
+            &service,
+            &field_text(&row, "queuedCall"),
+        );
         let job = match call {
             Ok(QueuedCall {
                 parameters,

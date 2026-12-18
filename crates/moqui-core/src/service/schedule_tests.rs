@@ -755,7 +755,8 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     assert_eq!(stored.len(), 2);
     let services: Vec<String> = stored.iter().map(|job| text(job, "serviceName")).collect();
     assert!(services.contains(&"mark#Row".to_string()), "{services:?}");
-    let call: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let envelope: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let call: serde_json::Value = serde_json::from_str(envelope["body"].as_str().unwrap()).unwrap();
     assert_eq!(call["userName"], "queued-caller");
     assert_eq!(call["authority"]["userId"], "QUEUED_CALLER");
     assert_eq!(call["agentId"], "queue-agent");
@@ -1192,7 +1193,8 @@ fn tx_commit_rules_whose_hook_never_ran_run_from_the_outbox_with_their_maps() {
     .expect("the default group's transaction keeps an outbox row");
     let stored = outbox_rows(&world.facade);
     assert_eq!(stored.len(), 1);
-    let call: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let envelope: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let call: serde_json::Value = serde_json::from_str(envelope["body"].as_str().unwrap()).unwrap();
     assert_eq!(call["when"], "tx-commit");
     assert_eq!(call["parameters"]["items"]["color"], "blue");
     assert_eq!(call["results"]["note"], "done");
@@ -1222,7 +1224,8 @@ fn tx_commit_rules_that_find_the_queue_full_stay_in_the_outbox_and_run_later() {
     let stored = outbox_rows(&world.facade);
     assert_eq!(stored.len(), 1);
     assert_eq!(text(&stored[0], "serviceName"), "commit#Map");
-    let call: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let envelope: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let call: serde_json::Value = serde_json::from_str(envelope["body"].as_str().unwrap()).unwrap();
     assert_eq!(call["parameters"]["tags"][1], "b");
     // Registered with authorization disabled, the rules run so.
     assert_eq!(call["authz"]["disabled"], true);

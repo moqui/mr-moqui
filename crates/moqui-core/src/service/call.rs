@@ -420,7 +420,8 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
         return Err(Error::new(format!("Cannot run interface service [{}]", def.name)));
     }
     reject_queued_credentials(parameters)?;
-    let _checked = if crate::user::current_user_id()?.is_some() {
+    let installing = ExecutionContext::with_current(Caller::trusted_load).unwrap_or(false);
+    let _checked = if !installing && crate::user::current_user_id()?.is_some() {
         ExecutionContext::with_current(ExecutionContext::require_authz)
     } else {
         None
@@ -441,7 +442,11 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
         }
     }
     reject_queued_credentials(&cleaned)?;
-    let username = crate::user::current_username()?;
+    let username = if installing {
+        None
+    } else {
+        crate::user::current_username()?
+    };
     cleaned.insert("authUsername".to_string(), username.map_or(Value::Null, Value::String));
     // The retry flag is not a declared parameter: it goes with the call to the worker's call, which takes it out.
     if let Some(retry) = parameters.get(crate::telemetry::operation::RETRY_PARAMETER) {
@@ -676,6 +681,20 @@ fn sync_input(
     let _kept = crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::keep_authz);
     // a service's own code has the whole host, also when a preview's proposed text called it (SEC-AI-102)
     let _preview = crate::script::preview::lift();
+    // A disabled outer frame does not delegate that bypass to nested services. This applies equally to
+    // Rust, JS and XML calls, including transitions and entity rules. A trusted install and a worker
+    // with no acting user still run as the system. A per-call opt-out lasts for that call only.
+    let _checked = if !options.disable_authz
+        && ExecutionContext::with_current(|ctx| {
+            ctx.authz_disabled() && ctx.top_authz_info().is_some() && !Caller::trusted_load(ctx)
+        })
+        .unwrap_or(false)
+        && crate::user::current_user_id()?.is_some()
+    {
+        ExecutionContext::with_current(ExecutionContext::require_authz)
+    } else {
+        None
+    };
     let _authz = if options.disable_authz {
         crate::context::ExecutionContext::with_current(|ctx| ctx.disable_authz())
     } else {
@@ -1278,8 +1297,20 @@ fn register_tx_rules(
             &format!("the {when} rules of {service}"),
         )?;
     }
-    let caller = ExecutionContext::with_current(|ctx| Caller::capture(ctx, service, parameters))
-        .ok_or_else(|| LibError::from(Error::new("no execution context for transaction rules")))??;
+    let caller = ExecutionContext::with_current(|ctx| {
+        // Even a service explicitly run with authorization off cannot enqueue its rules as an ungranted user.
+        // An ordinary checked service already has its authorized frame on the stack.
+        if ctx.authz_disabled() && !Caller::trusted_load(ctx) && crate::user::current_user_id()?.is_some() {
+            let _checked = ctx.require_authz();
+            let def = resolve(service, current_facade().as_ref())?;
+            check_queued(&def, parameters, Tarpit::Skip, |ctx| {
+                Caller::capture(ctx, service, parameters)
+            })
+        } else {
+            Caller::capture(ctx, service, parameters)
+        }
+    })
+    .ok_or_else(|| LibError::from(Error::new("no execution context for transaction rules")))??;
     let rules = super::pool::TxRules {
         caller,
         service: service.to_string(),

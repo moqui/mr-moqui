@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     design-admin §12 AuditChanges): the services' grants and the registered projections of the framework's own records.
     A change of anything not registered here (or by an owner's own seed data) is never found through find#Changes. -->
 <entity-facade-xml type="seed">
-    <!-- find#Changes checks ADMIN_AUDIT_VIEW itself and reads the audit log with authorization off, only by the registered
+    <!-- find#Changes and its grant check ADMIN_AUDIT_VIEW. It reads the audit log with authorization off, only by the registered
         projections; inheritable, so its reads of the registry, the accounts' and groups' names are made as it. -->
     <moqui.security.ArtifactGroup artifactGroupId="AdminAuditServices" description="Admin audit services"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAuditServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
@@ -28,14 +28,16 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.service.job.ServiceJob jobName="purge_SecretAccessLog_daily" description="Purge the decrypt log past its retention"
             serviceName="org.moqui.admin.AuditServices.purge#SecretAccessLog" cronExpression="0 30 2 * * ?" paused="N"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="AdminAuditServicesALL" userGroupId="ALL_USERS" artifactGroupId="AdminAuditServices"
-            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"
+            authzServiceName="org.moqui.admin.AuthorizationServices.check#AdminService"/>
     <!-- call#ChangeSource: not inheritable, so an owner's audit source is authorized as a direct call of it is and finds
         within the caller's own scope (as DataTransferServices.call#TargetService) -->
     <moqui.security.ArtifactGroup artifactGroupId="AdminAuditSource" description="Admin audit source call"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAuditSource" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N" nameIsPattern="N"
             artifactName="org.moqui.admin.AuditServices.call#ChangeSource"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="AdminAuditSourceALL" userGroupId="ALL_USERS" artifactGroupId="AdminAuditSource"
-            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"
+            authzServiceName="org.moqui.admin.AuthorizationServices.check#AdminService"/>
 
     <!-- ===== The framework's own records: of the whole instance (no sourceService), read by a holder of ADMIN_AUDIT_VIEW.
         A user's account, its memberships and its subscriptions belong to the organizations the user works for, which

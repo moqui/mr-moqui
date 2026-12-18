@@ -253,8 +253,20 @@ for rollback" beside the refusal ([JS-XML-Actions](JS-XML-Actions.md#rule-action
 | `ec.artifactExecution.disableAuthz()` / `enableAuthz()` | Off until turned on again. `disableAuthz()` returns whether it was already off, so restore only when it was not |
 | `ec.artifactExecution.runAsSystem(() => ...)` | The function runs with no user and authorization off, in the same transaction |
 
-A running service is on the artifact stack, so the entity operations and service calls it makes inherit its
-authorization. A call with authorization disabled needs no logged-in user.
+A running service is on the artifact stack. An inheritable grant can authorize a nested operation when its action
+matches. Check the grant that wins for the caller, including any row filters. An inherited always-allow can precede
+a service's own grant. Keep explicit checks for an individual record, a sealed operation or a business rule.
+
+Nested service calls as a signed-in user are checked even when an enclosing service, transition or rule has disabled
+authorization. This includes Rust calls, XML actions and the script library's `call` and `probe`. A reviewed internal
+operation can disable authorization for its own synchronous call explicitly. Document the check that protects it.
+An unattended system operation and a trusted install file can still run with authorization off.
+
+Queued work for a user checks the service at submission and again on the worker. The worker signs in as the original
+user, checks the identity, restrictions and scope, and verifies the authorizing grant. Transaction callbacks and
+stored retries use the same checks. A per-call authorization bypass does not transfer to a user-delegated worker.
+The framework signs stored calls with their row ID and service. Requeue through the original service if a call
+must change. Editing a queued payload in the database invalidates its signature.
 
 `runAsSystem` works only in a service's own code: the top artifact frame must be the service's. A screen's actions,
 widget expressions and transitions, a REST resource and a web script are refused ([The system

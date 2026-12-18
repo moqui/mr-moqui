@@ -484,9 +484,9 @@ fn work_a_command_over_a_mesh_hands_on_runs_marked_and_it_writes_no_job() {
         .unwrap()
         .values()
         .iter()
-        .find_map(|row| text_of(row, "queuedCall"))
+        .find_map(|row| Some((text_of(row, "jobName")?, text_of(row, "queuedCall")?)))
         .expect("a queued call");
-    let read = crate::service::jobs::QueuedCall::parse(&stored).unwrap();
+    let read = crate::service::jobs::QueuedCall::read(&stored.0, &call.service, &stored.1).unwrap();
     assert_eq!(
         read.caller.origin.and_then(|origin| origin.mesh_session).as_deref(),
         Some("S1")

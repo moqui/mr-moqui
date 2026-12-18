@@ -16,6 +16,8 @@
 
 use std::collections::BTreeMap;
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use hmac::{KeyInit as _, Mac as _};
 use moqui_lib::object::Value;
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +33,8 @@ pub(crate) struct Caller {
     pub(crate) user_name: Option<String>,
     pub(crate) origin: Option<AgentOrigin>,
     pub(crate) proof: Option<Box<Proof>>,
+    /// An unrestricted install's post-commit work can itself enqueue work after the file load ends.
+    pub(crate) install: bool,
 }
 
 /// A fresh worker has no submitting stack. Recheck the concrete source of an inherited grant, then require that
@@ -56,6 +60,57 @@ fn refused(why: &str) -> Error {
     Error::of_kind(ErrorKind::Unauthorized, format!("Queued work refused: {why}"))
 }
 
+/// A row editor must not be able to switch the caller to system work, retarget the call, or
+/// transplant another row's authority. Sign the exact serialized call, including grant and origin.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StoredCall {
+    body: String,
+    mac: String,
+}
+
+fn queue_keys() -> Result<crate::seal::keyring::SigningKeys, Error> {
+    use crate::seal::keyring::SERVER_GRANT;
+    const LABEL: &str = "moqui service queue v1";
+    // Unit test factories have no seal or persistent cookie key. Keep the same test key on worker threads.
+    #[cfg(test)]
+    let keys = crate::seal::keyring::signing_keys(SERVER_GRANT, LABEL, || Ok(zeroize::Zeroizing::new(vec![7; 32])));
+    #[cfg(not(test))]
+    let keys = user::purpose_keys(SERVER_GRANT, LABEL);
+    keys.map_err(|err| Error::new(err.message()))
+}
+
+fn queue_mac(key: &[u8], row: &str, service: &str, body: &str) -> Result<hmac::Hmac<sha2::Sha256>, Error> {
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key).map_err(|_| refused("unusable queue signing key"))?;
+    mac.update(serde_json::json!([row, service]).to_string().as_bytes());
+    mac.update(body.as_bytes());
+    Ok(mac)
+}
+
+pub(super) fn sign(row: &str, service: &str, body: String) -> Result<String, Error> {
+    let tag = queue_mac(queue_keys()?.signing_key(), row, service, &body)?
+        .finalize()
+        .into_bytes();
+    serde_json::to_string(&StoredCall {
+        body,
+        mac: URL_SAFE_NO_PAD.encode(tag),
+    })
+    .map_err(|_| refused("cannot serialize queued work"))
+}
+
+pub(super) fn verify(row: &str, service: &str, text: &str) -> Result<String, Error> {
+    let call: StoredCall = serde_json::from_str(text).map_err(|_| refused("missing or invalid signed call"))?;
+    let tag = URL_SAFE_NO_PAD
+        .decode(call.mac)
+        .map_err(|_| refused("invalid queue signature"))?;
+    let signed = queue_keys()?
+        .verifying()
+        .any(|(_, key)| queue_mac(key, row, service, &call.body).is_ok_and(|mac| mac.verify_slice(&tag).is_ok()));
+    signed
+        .then_some(call.body)
+        .ok_or_else(|| refused("invalid queue signature"))
+}
+
 fn grants(info: &AuthInfo) -> [Option<String>; 2] {
     [Some(info), info.unnarrowed.as_deref()].map(|frame| {
         frame
@@ -77,9 +132,23 @@ impl Proof {
 }
 
 impl Caller {
-    /// A user always submits under checked authority, even in an enclosing disableAuthz. Unattended framework
-    /// work may be unprivileged too: only a disabled context with no user submits as the system.
+    /// An unrestricted install file may temporarily sign in to populate its demo data. Its callbacks are
+    /// install work. A request, sync, agent or Tools import cannot get this privilege by disabling authorization.
+    pub(super) fn trusted_load(ctx: &ExecutionContext) -> bool {
+        ctx.authz_disabled()
+            && (crate::entity::load_feed::seed_load_running() || ctx.install_worker())
+            && super::pool::current_origin().is_none()
+            && !call::from_request()
+    }
+
+    /// A delegated user always submits under checked authority, even in an enclosing disableAuthz.
     pub(super) fn capture(ctx: &ExecutionContext, service: &str, parameters: &Parameters) -> Result<Self, Error> {
+        if Self::trusted_load(ctx) {
+            return Ok(Self {
+                install: true,
+                ..Self::default()
+            });
+        }
         let user_name = user::current_username()?;
         let user_id = user::current_user_id()?;
         if user_name.is_some() != user_id.is_some() {
@@ -91,6 +160,7 @@ impl Caller {
                 user_name,
                 origin,
                 proof: None,
+                install: false,
             });
         }
         let info = ctx
@@ -135,6 +205,7 @@ impl Caller {
             user_name,
             origin,
             proof: Some(Box::new(proof)),
+            install: false,
         })
     }
 
@@ -147,6 +218,17 @@ impl Caller {
         parameters: &Parameters,
         body: impl FnOnce(Option<&Proof>) -> Result<T, Error>,
     ) -> Result<T, Error> {
+        if self.install {
+            if self.proof.is_some()
+                || self.user_name.is_some()
+                || self.origin.is_some()
+                || user::current_user_id()?.is_some()
+            {
+                return Err(refused("install work cannot carry user authority"));
+            }
+            let _install = ctx.enter_install_worker();
+            return body(None);
+        }
         let Some(proof) = self.proof.as_deref() else {
             if self.user_name.is_some() {
                 return Err(refused("missing submitting identity or authority"));

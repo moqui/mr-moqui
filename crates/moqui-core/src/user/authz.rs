@@ -826,16 +826,17 @@ pub(super) fn pattern_matches(pattern: &str, name: &str) -> Result<bool, String>
         .map_err(|err| format!("name pattern [{pattern}]: {err}"))
 }
 
-/// Every entry of the check's `filterMap` must equal the same parameter. Without parameters the
-/// filter does not apply, as in Java.
+/// Every entry of the check's `filterMap` must equal the same parameter. A probe without
+/// parameters cannot establish that a resource belongs to this user. An empty map is unconditional.
 fn filter_map_matches(expression: &str, parameters: Option<&BTreeMap<String, Value>>) -> Result<bool, String> {
-    let Some(parameters) = parameters else {
-        return Ok(true);
-    };
+    // A skipped script returns an empty map, which would turn a conditional grant into an unconditional one.
+    if crate::script::preview::skipped() {
+        return Err("filterMap cannot be evaluated in a nested preview".to_string());
+    }
     let wanted = crate::script::eval_map(expression).map_err(|err| format!("filterMap [{expression}]: {err}"))?;
     Ok(wanted
         .iter()
-        .all(|(key, value)| parameters.get(key).is_some_and(|actual| actual == value)))
+        .all(|(key, value)| parameters.and_then(|map| map.get(key)) == Some(value)))
 }
 
 /// The service named on an authz record may change the record's type. A call that leaves errors fails the check, where
@@ -853,7 +854,13 @@ fn authz_service_type(
     parameters.insert("authzActionEnumId".to_string(), Value::string(action_id));
     parameters.insert("artifactTypeEnumId".to_string(), Value::string(artifact_type));
     parameters.insert("artifactName".to_string(), Value::string(name));
-    let result = crate::service::call::sync_checked(service, &parameters, &Default::default())?;
+    // An authorization service is part of deciding a grant. Do not ask it to authorize itself
+    // when a nested call restores authorization inside the decision's disabled scope.
+    let options = crate::service::call::CallOptions {
+        disable_authz: true,
+        ..Default::default()
+    };
+    let result = crate::service::call::sync_checked(service, &parameters, &options)?;
     Ok(result
         .get("authzTypeEnumId")
         .map(moqui_lib::object::to_plain_string)

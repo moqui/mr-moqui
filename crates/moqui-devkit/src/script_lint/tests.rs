@@ -334,6 +334,8 @@ function work(p) {
     return json(p.body)
 }
 const call = (name, parameters) => ec.service.sync().name(name).parameters(parameters).call()
+const call = (name, parameters) => ec.service.sync().name(name).parameters(parameters).disableAuthz().call()
+const probe = (name, parameters) => isolated(() => ec.service.sync().name(name).parameters(parameters))
 "#;
     assert_eq!(
         copies("addon/app/service/app/Thing.js", text, Source::Js),
@@ -344,7 +346,9 @@ const call = (name, parameters) => ec.service.sync().name(name).parameters(param
             "ms toMillis 8",
             "nowMs nowMillis 9",
             "yes yes 10",
-            "json json 20"
+            "json json 20",
+            "call call 24",
+            "probe probe 25"
         ]
     );
     let (findings, _) = lint_text("addon/app/service/app/Thing.js", text, Source::Js, &model());

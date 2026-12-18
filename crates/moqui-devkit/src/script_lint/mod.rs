@@ -241,7 +241,7 @@ fn lint_with<'e>(
                     format!("{}: {}", copy.library, copy.name)
                 };
                 let authz = if library_copies::AUTHZ_OFF.contains(&copy.library) {
-                    " (the library's runs with artifact authorization off: a read or call that must keep it is a \
+                    " (the library's runs with artifact authorization off: a read that must keep it is a \
                      function of another name)"
                 } else {
                     ""

@@ -492,6 +492,14 @@ fn an_allow_whose_filter_map_fails_does_not_allow() {
         &[("filterMap", "{orderId: 'O1'}")],
     );
     session::set_user("nobody", "nobody");
+    let empty = std::collections::BTreeMap::new();
+    for missing in [None, Some(&empty)] {
+        let err = world
+            .context
+            .push_checked("AT_SERVICE", service, "all", Authz::Required, Tarpit::Skip, missing)
+            .expect_err("a probe or a call without the parameter does not match a filtered grant");
+        assert!(err.to_string().contains("not authorized"), "{err}");
+    }
     world
         .context
         .push_checked(

@@ -15,8 +15,8 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Backups for delegated administration (mr-boss plan/design-admin.md §11 Backups, §15.3 "Backup scope", §17.2;
     impl-admin P16; Backups.js): what of this instance's data is backed up, the archives kept as metadata, and a backup
     asked for now, over the framework's own backup (org.moqui.impl.ServerServices.backup#EmbeddedDatabase and its seeded
-    job backup_EmbeddedDatabase_daily; docs/Run-Deploy.md "Backups"). ALL_USERS may call the three (data/
-    AdminConfigurationData.xml AdminBackupServices) and each checks the caller itself: ADMIN_BACKUP_VIEW (or
+    job backup_EmbeddedDatabase_daily; docs/Run-Deploy.md "Backups"). The three services and their grant (data/
+    AdminConfigurationData.xml AdminBackupServices) check the caller: ADMIN_BACKUP_VIEW (or
     ADMIN_BACKUP_RUN) to read, ADMIN_BACKUP_RUN to ask for a backup. No parameter of any of them names a path, a file, a
     directory, a mode or a destination: those are the backup job's stored parameters and the instance's properties. There
     is no download and no restore here: an archive is the whole instance's data, and its download is later, under the

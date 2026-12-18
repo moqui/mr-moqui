@@ -101,12 +101,12 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Audit.js').execute('findChanges', context))</script></actions>
     </service>
 
-    <service verb="call" noun="ChangeSource" allow-remote="false">
+    <service verb="call" noun="ChangeSource" authz-action="view" allow-remote="false">
         <description>The owner's audit source a registration names, for find#Changes: sourceService must be the
             sourceService of a registered projection and carry the find#OwnedChanges contract; the projections given to
             it are read from the registry here (those of the source the caller may read, narrowed to
             auditProjectionIdList), never from the request. It is called under the caller's own authorization: this
-            service's ALL_USERS ALLOW (AdminAuditSource) is not inheritable, so the owner's service is authorized as a
+            service's conditional grant (AdminAuditSource) is not inheritable, so the owner's service is authorized as a
             direct call is and finds within the caller's scope. result is the owner's answer. Needs
             ADMIN_AUDIT_VIEW.</description>
         <in-parameters>

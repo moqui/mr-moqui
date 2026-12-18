@@ -680,7 +680,7 @@ fn dispatch(
     // a stored call that does not read never will: the job is paused below, not tried again on every pass
     let mut unreadable = false;
     let submitted = if queued {
-        QueuedCall::parse(&stored_call)
+        QueuedCall::read(&job_name, &field_text(job, "serviceName"), &stored_call)
             .inspect_err(|_| unreadable = true)
             .map(|call| (call.parameters, call.caller, call.rules))
     } else {
@@ -784,6 +784,7 @@ fn call_json(parameters: &BTreeMap<String, Value>, caller: &Caller, rules: Optio
     root.insert("parameters".into(), json_map(parameters));
     match &caller.proof {
         Some(proof) => root.insert("authority".into(), serde_json::json!(proof)),
+        None if caller.install => root.insert("system".into(), "install".into()),
         None => root.insert("system".into(), true.into()),
     };
     if let Some(user_name) = caller.user_name.as_deref() {
@@ -876,8 +877,13 @@ impl QueuedCall {
         call_json(&self.parameters, &self.caller, rules)
     }
 
+    /// Verify the stored envelope before parsing identity or running any part of the call.
+    pub(crate) fn read(id: &str, service: &str, text: &str) -> Result<Self, Error> {
+        Self::parse(&super::queued_authz::verify(id, service, text)?)
+    }
+
     /// The call stored in `text`. The service is the job's `serviceName`, so it is left empty here.
-    pub(crate) fn parse(text: &str) -> Result<Self, Error> {
+    fn parse(text: &str) -> Result<Self, Error> {
         let json: serde_json::Value =
             serde_json::from_str(text).map_err(|err| Error::new(format!("queued call is not JSON: {err}")))?;
         let field = |name: &str| json.get(name).and_then(serde_json::Value::as_str).map(str::to_string);
@@ -902,11 +908,17 @@ impl QueuedCall {
         let origin = with_mesh(origin, field("meshSession"));
         let user_name = field("userName");
         // Legacy calls without trusted identity metadata cannot be re-authorized. Leave them paused for inspection.
-        let proof = match (json.get("authority"), json.get("system")) {
-            (Some(proof), None) => {
-                Some(serde_json::from_value(proof.clone()).map_err(|_| Error::new("invalid queued authority"))?)
+        let (proof, install) = match (json.get("authority"), json.get("system")) {
+            (Some(proof), None) => (
+                Some(serde_json::from_value(proof.clone()).map_err(|_| Error::new("invalid queued authority"))?),
+                false,
+            ),
+            (None, Some(serde_json::Value::String(kind)))
+                if kind == "install" && user_name.is_none() && origin.is_none() =>
+            {
+                (None, true)
             }
-            (None, Some(serde_json::Value::Bool(true))) if user_name.is_none() => None,
+            (None, Some(serde_json::Value::Bool(true))) if user_name.is_none() => (None, false),
             _ => return Err(Error::new("missing or ambiguous queued authority")),
         };
         Ok(Self {
@@ -916,6 +928,7 @@ impl QueuedCall {
                 user_name,
                 origin,
                 proof,
+                install,
             },
             rules: field("when").map(|when| QueuedRules {
                 when,
@@ -990,7 +1003,10 @@ pub(crate) fn persist_queued(factory: &Arc<ExecutionContextFactory>, call: &Queu
         job.set("paused", Value::string("N"));
         // Queued calls go after the jobs people scheduled.
         job.set("priority", Value::I32(9));
-        job.set("queuedCall", Value::string(call.to_json()));
+        job.set(
+            "queuedCall",
+            Value::string(super::queued_authz::sign(&name, &call.service, call.to_json())?),
+        );
         job.create(&facade)?;
         Ok(())
     })?;

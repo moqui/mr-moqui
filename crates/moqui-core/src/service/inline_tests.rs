@@ -527,6 +527,9 @@ const AUTHZ_SERVICES: &str = r#"<services>
             <service-call name="authz#Whoami"><field-map field-name="id" value="NESTED"/></service-call>
         </actions>
     </service>
+    <service verb="explicit" noun="Whoami" authenticate="false">
+        <actions><service-call name="authz#Whoami" disable-authz="true" in-map="{id: 'EXPLICIT'}"/></actions>
+    </service>
     <service verb="create" noun="moqui.test.TestEntity" type="entity-auto" authenticate="false">
         <in-parameters><auto-parameters include="all"/></in-parameters>
     </service>
@@ -664,6 +667,70 @@ fn an_async_call_the_caller_may_not_run_is_refused_before_it_is_queued() {
     let _authz = ctx.disable_authz();
     assert_eq!(medium(&facade, "NO1"), None);
     assert_eq!(medium(&facade, "NO2"), None);
+}
+
+#[test]
+fn disabled_parent_does_not_disable_a_nested_call_for_a_user() {
+    let (facade, ctx) = authz_context();
+    let _entered = ctx.enter();
+    let _disabled = ctx.disable_authz();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    let error = super::sync("call#Whoami", &BTreeMap::new()).unwrap_err();
+    assert_eq!(error.kind(), crate::context::ErrorKind::Unauthorized, "{error}");
+    assert!(ctx.authz_disabled());
+    assert_eq!(medium(&facade, "NESTED"), None);
+    super::sync("explicit#Whoami", &BTreeMap::new()).unwrap();
+    assert!(medium(&facade, "EXPLICIT").is_some());
+    crate::user::logout().unwrap();
+    super::sync("call#Whoami", &BTreeMap::new()).unwrap();
+    assert!(medium(&facade, "NESTED").is_some(), "unattended system maintenance");
+}
+
+#[test]
+fn only_an_unrestricted_install_load_can_queue_system_work_while_signed_in() {
+    use crate::entity::load_feed::{load_entity_data, LoadOptions};
+    let (facade, ctx) = authz_context();
+    super::eca_rules::install(
+        ctx.factory(),
+        super::eca_rules::from_xml(
+            r#"<secas>
+                <seca service="authz#Register" when="tx-commit">
+                    <actions>
+                        <script>ec.user.internalLoginUser('asyncplain')</script>
+                        <service-call name="authz#Whoami" in-map="{id: 'NESTED-INSTALL'}"/>
+                    </actions>
+                </seca>
+                <seca service="authz#Whoami" when="tx-commit">
+                    <actions><service-call name="create#moqui.test.TestEntity" in-map="{testId: 'RULE-' + id, testMedium: 'done'}"/></actions>
+                </seca>
+            </secas>"#,
+            "",
+        ),
+    );
+    let _entered = ctx.enter();
+    let _disabled = ctx.disable_authz();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    let error = super::sync("authz#Whoami", &whoami("USER")).unwrap_err();
+    assert_eq!(error.kind(), crate::context::ErrorKind::Unauthorized, "{error}");
+    assert_eq!(medium(&facade, "USER"), None, "a refused registration rolls back");
+    assert_eq!(ctx.factory().service_pools().pending(), 0);
+    let file = std::env::temp_dir().join(format!("authz-queue-load-{}.xml", std::process::id()));
+    std::fs::write(
+        &file,
+        r#"<entity-facade-xml type="demo"><authz-Whoami id="LOAD"/><authz-Register id="DEFERRED"/></entity-facade-xml>"#,
+    )
+    .unwrap();
+    let load = load_entity_data(&facade, file.to_str().unwrap(), &LoadOptions::default()).unwrap();
+    std::fs::remove_file(file).unwrap();
+    assert!(load.failures.is_empty(), "{:?}", load.failures);
+    assert!(super::async_call("authz#Whoami", &whoami("AFTER")).is_err());
+    crate::user::logout().unwrap();
+    ctx.factory().run_pending();
+    assert_eq!(medium(&facade, "RULE-LOAD").as_deref(), Some("done"));
+    assert!(medium(&facade, "DEFERRED").is_some());
+    assert_eq!(medium(&facade, "RULE-DEFERRED").as_deref(), Some("done"));
+    assert_eq!(medium(&facade, "RULE-NESTED-INSTALL").as_deref(), Some("done"));
+    assert_eq!(medium(&facade, "RULE-USER"), None);
 }
 
 #[test]

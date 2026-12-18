@@ -450,6 +450,33 @@ fn a_stored_call_refuses_a_parameter_that_holds_a_secret() {
     assert!(err.message().contains("newPassword"), "{err}");
 }
 
+#[test]
+fn an_install_continuation_survives_storage_and_never_accepts_a_delegated_user() {
+    let call = super::QueuedCall {
+        service: String::new(),
+        parameters: BTreeMap::new(),
+        caller: super::Caller {
+            install: true,
+            ..Default::default()
+        },
+        rules: None,
+    };
+    let text = call.to_json();
+    let signed = super::super::queued_authz::sign("ASYNC_QUEUE_1", "task", text.clone()).unwrap();
+    let read = super::QueuedCall::read;
+    assert!(read("ASYNC_QUEUE_1", "task", &signed).unwrap().caller.install);
+    assert!(read("ASYNC_QUEUE_1", "task", &text).is_err());
+    assert!(read("ASYNC_QUEUE_2", "task", &signed).is_err());
+    assert!(read("ASYNC_QUEUE_1", "other", &signed).is_err());
+    assert!(read("ASYNC_QUEUE_1", "task", &signed.replace("install", "forged")).is_err());
+    let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    json["userName"] = "plain".into();
+    assert!(super::QueuedCall::parse(&json.to_string()).is_err());
+    json.as_object_mut().unwrap().remove("userName");
+    json["agentId"] = "agent".into();
+    assert!(super::QueuedCall::parse(&json.to_string()).is_err());
+}
+
 /// A queued call keeps its caller's narrowing (user/withhold.rs) with its agent origin, or in an origin of its own when
 /// the caller worked for no agent run; one that does not read refuses the call, and none is no narrowing.
 #[test]
