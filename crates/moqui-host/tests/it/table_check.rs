@@ -220,3 +220,60 @@ fn a_later_start_adds_to_a_large_table_online() {
     facade.check_tables(&[PARENT, PERIOD]).unwrap();
     assert_eq!(texts(conn, keys), ["true"]);
 }
+
+/// A table a DBA made partitioned by time, its key in the database wider than the model's: the check adds what it lacks,
+/// and rows are written, read, changed and deleted by the model's key.
+#[test]
+fn a_table_partitioned_by_time_in_the_database_serves_the_model() {
+    let _lock = crate::common::shared();
+    let dir = crate::common::temp_dir("moqui-check-part");
+    let _guard = crate::common::DirGuard(dir.clone());
+    std::fs::create_dir_all(&dir).unwrap();
+    let (_cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    let driver: Arc<dyn DbDriver> = Arc::new(driver);
+    let mut conn = driver.connect().unwrap();
+    let conn = conn.as_mut();
+    for sql in [
+        "CREATE TABLE period (period_id VARCHAR(40) COLLATE \"C\" NOT NULL, thru_date TIMESTAMPTZ NOT NULL, \
+         CONSTRAINT pk_period PRIMARY KEY (period_id, thru_date)) PARTITION BY RANGE (thru_date)",
+        "CREATE TABLE period_2025 PARTITION OF period FOR VALUES FROM ('2025-01-01Z') TO ('2026-01-01Z')",
+        "CREATE TABLE period_2026 PARTITION OF period FOR VALUES FROM ('2026-01-01Z') TO ('2027-01-01Z')",
+    ] {
+        conn.execute(sql, &[]).unwrap_or_else(|err| panic!("{sql}: {err}"));
+    }
+    let model = r#"<index name="PERIOD_THRU"><index-field name="thruDate" descending="true"/></index>
+        <relationship type="one" related="test.check.Parent"/>"#;
+    let facade = open(&framework(&dir, "one", model), &driver);
+    let check = facade.check_tables_ddl(&[PARENT, PERIOD]).unwrap();
+    assert_eq!(check.errors, 0, "{:?}", check.ddl);
+    let again = facade.check_tables_ddl(&[PARENT, PERIOD]).unwrap();
+    assert!(again.ddl.is_empty() && again.errors == 0, "{:?}", again.ddl);
+
+    let stamp = |text: &str| moqui_lib::object::basic_convert(&Value::string(text), "Timestamp").value;
+    for (id, thru) in [("1", "2025-06-01 00:00:00"), ("2", "2026-06-01 00:00:00")] {
+        let mut row = facade.make_value(PERIOD).unwrap();
+        row.set("periodId", Value::string(id));
+        row.set("thruDate", stamp(thru));
+        row.set("amount", Value::I64(1));
+        row.create(&facade).unwrap();
+    }
+    let one = |id: &str| {
+        facade
+            .find(PERIOD)
+            .unwrap()
+            .eq("periodId", Value::string(id))
+            .one()
+            .unwrap()
+    };
+    let mut row = one("1").unwrap();
+    row.set("amount", Value::I64(5));
+    row.update(&facade).unwrap();
+    assert!(matches!(one("1").unwrap().get("amount"), Some(Value::I64(5))));
+    one("2").unwrap().delete(&facade).unwrap();
+    assert!(one("2").is_none());
+    let stored = "SELECT tableoid::regclass::text || ' ' || period_id FROM period ORDER BY 1";
+    assert_eq!(texts(conn, stored), ["period_2025 1"]);
+    // a year of rows goes with its partition
+    conn.execute("DROP TABLE period_2025", &[]).unwrap();
+    assert!(one("1").is_none());
+}

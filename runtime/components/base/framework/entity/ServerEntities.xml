@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="NAMED_LOCK_EXPIRE"><index-field name="leaseExpireDate"/></index>
     </entity>
 
-    <entity entity-name="Visit" package="moqui.server" sequence-bank-size="100" use="nontransactional" cache="never">
+    <entity entity-name="Visit" package="moqui.server" sequence-bank-size="100" use="logging" cache="never">
         <field name="visitId" type="id" is-pk="true"/>
         <field name="visitorId" type="id"/>
         <field name="userId" type="id"/>
@@ -65,6 +65,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="ClientIpCountry" related="moqui.basic.Geo">
             <key-map field-name="clientIpCountryGeoId" related="geoId"/></relationship>
         <!-- expensive for updates <index name="VisitThruIndex" unique="false"><index-field name="thruDate"/></index> -->
+        <!-- for the purge: visits are written in the order they start -->
+        <index name="VISIT_FROM" method="brin"><index-field name="fromDate"/></index>
         <index name="VISIT_USER_ACC"><index-field name="userId"/></index>
         <index name="VISIT_VISITOR"><index-field name="visitorId"/></index>
     </entity>

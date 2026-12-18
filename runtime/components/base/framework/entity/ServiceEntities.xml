@@ -128,7 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias name="userFullName" entity-alias="UAC"/>
         <alias name="emailAddress" entity-alias="UAC"/>
     </view-entity>
-    <entity entity-name="ServiceJobRun" package="moqui.service.job" use="transactional" cache="never">
+    <entity entity-name="ServiceJobRun" package="moqui.service.job" use="logging" cache="never">
         <field name="jobRunId" type="id" is-pk="true"/>
         <field name="jobName" type="text-short"/>
         <field name="userId" type="id"><description>The user that initiated the job run</description></field>

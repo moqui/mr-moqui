@@ -2117,7 +2117,6 @@
         <load-entity location="component://framework/entity/Security.eecas.xml"/>
         <load-entity location="component://framework/entity/ServerEntities.xml"/>
         <load-entity location="component://framework/entity/ServiceEntities.xml"/>
-        <load-entity location="component://framework/entity/TestEntities.xml"/>
         <load-entity location="component://framework/entity/LlmEntities.xml"/>
         <load-entity location="component://framework/entity/AgentEntities.xml"/>
         <load-entity location="component://framework/entity/AgentEvalEntities.xml"/>

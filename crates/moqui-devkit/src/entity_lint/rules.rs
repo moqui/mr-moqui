@@ -422,6 +422,13 @@ pub(super) fn lint(model: &EntityModel, index: &MemoryIndex) -> Report {
                         .errors
                         .insert(format!("cross-content-foreign-key {}.{}", entity.full_name, rel.name));
                 }
+                // a log may be kept in a database of its own (a group of its own) one day, which no foreign key crosses
+                let log = |e: &EntityDefinition| e.entity_use == "logging";
+                if log(entity) != log(other) {
+                    report
+                        .errors
+                        .insert(format!("log-foreign-key {}.{}", entity.full_name, rel.name));
+                }
             }
         }
     }

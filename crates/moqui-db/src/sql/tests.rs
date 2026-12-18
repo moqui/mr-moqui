@@ -40,8 +40,9 @@ fn framework() -> (EntityModel, Dialects) {
     conf.first_named("entity-facade")
         .unwrap()
         .set_attribute("sql-name-style", "legacy");
+    let framework = root.join("runtime/components/base/framework");
     let model =
-        EntityModel::load_directory(&conf, &root.join("runtime/components/base/framework/entity")).expect("model");
+        EntityModel::load_paths(&conf, &[&framework.join("entity"), &framework.join("test/entity")]).expect("model");
     let dialects = Dialects::load(&conf).expect("dialects");
     (model, dialects)
 }

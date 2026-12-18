@@ -12,7 +12,7 @@ change.
 |---|---|
 | 0. Plan record and sweep | Done: [what was not built](Data-Model-Review2-Sweep.md), with what the user decided of it |
 | 1. PostgreSQL types, collation and indexes | Built December 18, with the retirement path of step 2 |
-| 2. Framework model | Open |
+| 2. Framework model | Built December 18 |
 | 3. Extensions (K5) | Open |
 | 4. Mantle fields | Open |
 | 5. The sweep: shapes, lifecycles, the listed names | Open |
@@ -51,12 +51,17 @@ find can return them in another order: one spec depended on it. Step 6 looks for
 unordered find. Item 7: about 60 application services read `EntityAuditLog` as data (status history, who submitted, stock
 at a date, separation of duties), so its purge takes only the entities an administrator names, and none by default.
 
+Item 23: the labels were right. `nontransactional` is documented to include master data, so `Employment` and `ContactMech`
+have it rightly; what was missing was `use="logging"`, which the real logs now have (`EntityAuditLog`, `Visit`, `LlmCall`,
+`ServiceJobRun`, `SecretAccessLog`, `DatabaseAudit`, `ArtifactAuthzFailure`, `UserLoginHistory`), and the lint goes by it. Item 7:
+a table partitioned by time in the database, its key wider than the model's, works with the model unchanged
+([Run-Deploy](../docs/Run-Deploy.md#logs-that-grow)), so no key needed a date.
+
 **What the check corrected in the review.** Item 5: a subscription request writes one row per topic with the same
 `requestKey`, a file can be staged again under the same `importKey`, a suppression has a row per period, and a repeated
 `CampaignCost` is answered by its operation receipt. Item 7: the engine creates only missing tables, so an operator may be
 able to partition one whose key in the database is wider than the model's (step 2 tests it). Item 14: the shipped user of the
-`moqui.test` entities is the Speed Test screen, not the load tool. Item 23: `use` is not a reliable mark of a log, since
-`Employment` and `ContactMech` have it too. Item 25: four fields of the shipped model are deprecated, not 15.
+`moqui.test` entities is the Speed Test screen, not the load tool. Item 25: four fields of the shipped model are deprecated, not 15.
 
 ## Order of work
 

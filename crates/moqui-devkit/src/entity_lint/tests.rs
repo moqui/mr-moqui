@@ -615,6 +615,32 @@ fn what_a_release_deprecated_may_go_in_the_next() {
     }
 }
 
+/// A foreign key between a log and any other entity is an error, either way round; one between logs, or `one-nofk`, is not.
+#[test]
+fn a_foreign_key_to_or_from_a_log_is_reported() {
+    let conf = MNode::parse_text("conf.xml", CONF).unwrap();
+    let xml = r#"<entity entity-name="Log" package="app" use="logging"><field name="logId" type="id" is-pk="true"/>
+            <field name="ownerId" type="id"/><field name="otherId" type="id"/>
+            <relationship type="one" related="app.Owner"/>
+            <relationship type="one" title="Other" related="app.Log"><key-map field-name="otherId" related="logId"/></relationship>
+        </entity>
+        <entity entity-name="Owner" package="app"><field name="ownerId" type="id" is-pk="true"/>
+            <field name="logId" type="id"/><field name="lastLogId" type="id"/>
+            <relationship type="one" related="app.Log"/>
+            <relationship type="one-nofk" title="Last" related="app.Log"><key-map field-name="lastLogId" related="logId"/></relationship>
+        </entity>"#;
+    let report = rules::lint(&model(&conf, xml), &MemoryIndex::default());
+    let errors: Vec<_> = report
+        .errors
+        .iter()
+        .filter(|e| e.starts_with("log-foreign-key"))
+        .collect();
+    assert_eq!(
+        errors,
+        ["log-foreign-key app.Log.app.Owner", "log-foreign-key app.Owner.app.Log"]
+    );
+}
+
 /// LocalizedEntityField's key fits a MySQL utf8mb4 index (768 characters): with `pkValue` `text-short` it is 636, where
 /// three `text-medium` parts and the locale were 828 and the table was refused (Data-Model-Review, Mechanical).
 #[test]

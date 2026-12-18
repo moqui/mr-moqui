@@ -246,7 +246,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="LLM_QUOTA_GROUP"><index-field name="userGroupId"/></index>
     </entity>
 
-    <entity entity-name="LlmCall" package="moqui.llm" use="transactional" cache="never" sequence-bank-size="100">
+    <entity entity-name="LlmCall" package="moqui.llm" use="logging" cache="never" sequence-bank-size="100">
         <description>One provider request (one attempt). source is agent, gateway, api, probe, embed or test. inputTokens is
             all of the prompt; cachedInputTokens (read from the provider's cache) and cacheWriteTokens are parts of it;
             reasoningTokens is the part of outputTokens spent reasoning. cost is from the model's prices at the time of the

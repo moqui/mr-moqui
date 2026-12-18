@@ -299,6 +299,12 @@ fn custom_runtime_loads_component_entities_extensions_and_merged_configuration()
         browser.entity().entity_dirs(),
         vec![
             framework().join("entity").canonicalize().unwrap(),
+            framework().join("test/entity").canonicalize().unwrap(),
+            runtime
+                .0
+                .join("components/addon/browser-smoke/entity")
+                .canonicalize()
+                .unwrap(),
             component.join("entity").canonicalize().unwrap()
         ]
     );

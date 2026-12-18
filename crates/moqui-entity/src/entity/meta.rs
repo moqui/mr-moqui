@@ -776,12 +776,15 @@ fn lock_startup_check(conn: &mut dyn DbConnection) -> bool {
     let sql = format!("SELECT pg_try_advisory_lock({STARTUP_LOCK}) AS locked");
     loop {
         match query_conn(conn, &sql, &[]) {
-            Ok(rows) => {
-                let value = rows.first().and_then(|row| row.columns.first()).map(|(_, value)| value);
-                if matches!(value, Some(Value::Bool(true))) {
-                    return true;
+            Ok(rows) => match rows.first().and_then(|row| row.columns.first()).map(|(_, value)| value) {
+                Some(Value::Bool(true)) => return true,
+                Some(Value::Bool(false)) => {}
+                // only a lock that is held is waited for, not a database that has no answer
+                _ => {
+                    tracing::warn!("The database gave no answer for the table check's lock, checking without it");
+                    return false;
                 }
-            }
+            },
             Err(err) => {
                 tracing::warn!(error = %err, "Could not take the table check's lock, checking without it");
                 return false;

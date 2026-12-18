@@ -47,11 +47,11 @@ await timed('loadData SecurityTypeData', moqui.request({ op: 'loadData', locatio
     (records) => records > 0);
 await timed('callService find#Enumeration', moqui.callService({ name: 'org.moqui.impl.BasicServices.find#Enumeration', parameters: { enumTypeId: 'UserGroupType' } }),
     (out) => out.enumerationList.length > 0);
-await timed('store', moqui.request({ op: 'store', entity: 'moqui.test.TestEntity', fields: { testId: 'W1', testMedium: 'from wasm' } }));
-await timed('find', moqui.find({ entity: 'moqui.test.TestEntity', equals: { testId: 'W1' } }),
+await timed('store', moqui.request({ op: 'store', entity: 'moqui.browser.SmokeRow', fields: { testId: 'W1', testMedium: 'from wasm' } }));
+await timed('find', moqui.find({ entity: 'moqui.browser.SmokeRow', equals: { testId: 'W1' } }),
     (rows) => rows.length === 1 && rows[0].testMedium === 'from wasm');
-await timed('update', moqui.request({ op: 'store', entity: 'moqui.test.TestEntity', fields: { testId: 'W1', testMedium: 'changed' } }));
-await timed('find after update', moqui.find({ entity: 'moqui.test.TestEntity', equals: { testId: 'W1' } }),
+await timed('update', moqui.request({ op: 'store', entity: 'moqui.browser.SmokeRow', fields: { testId: 'W1', testMedium: 'changed' } }));
+await timed('find after update', moqui.find({ entity: 'moqui.browser.SmokeRow', equals: { testId: 'W1' } }),
     (rows) => rows[0].testMedium === 'changed');
 const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://x');

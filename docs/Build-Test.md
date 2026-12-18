@@ -1547,8 +1547,10 @@ order; the other spec files run after it, by name. Each spec runs in its own exe
 database of the run, so a spec sees what the specs before it wrote. No ServiceJob starts on its schedule while specs
 run ([JS-Testkit, Scheduled jobs](dev/JS-Testkit.md#scheduled-jobs)).
 
-A component's `test/MoquiConf.xml` merges after its `MoquiConf.xml` in `moqui test` runs only, for a test-only setting
-or mount, or test services: a `service-file` there under `test/service/` is found by its name as one under `service/`
+A component's `test/MoquiConf.xml` merges after its `MoquiConf.xml` in `moqui test` runs only, for the load of the run's
+database and its servers, for a test-only setting
+or mount, an entity file the specs use (the framework's loads the `moqui.test` entities, `test/entity/TestEntities.xml`,
+for every component's specs; no server has them), or test services: a `service-file` there under `test/service/` is found by its name as one under `service/`
 is (basic-comms' `test/screen/TextNamesApp.xml` and its provider). `test/client/` holds client specs and `test/agent/` agent tasks, which `moqui test` does not read as specs.
 
 ### A spec file

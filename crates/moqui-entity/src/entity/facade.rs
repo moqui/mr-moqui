@@ -328,11 +328,11 @@ impl EntityFacade {
             return Err(Error::new("entity facade needs a transaction manager"));
         }
         let started = std::time::Instant::now();
-        let framework_entities = framework_dir.join("entity");
+        let framework_entities = framework_entity_dirs(framework_dir);
         let entity_files = load_entity_files(conf, framework_dir, component_entity_dirs);
         // As Java: the conf's `load-entity` files, then the components' `entity` directories. The framework's own
         // `load-entity` files are its directory, read first.
-        let mut directories: Vec<&Path> = vec![framework_entities.as_path()];
+        let mut directories: Vec<&Path> = framework_entities.iter().map(std::path::PathBuf::as_path).collect();
         directories.extend(entity_files.iter().map(std::path::PathBuf::as_path));
         directories.extend(component_entity_dirs.iter().map(std::path::PathBuf::as_path));
         tracing::info!(
@@ -425,7 +425,7 @@ impl EntityFacade {
 
     /// Every `entity` directory of the model: the framework's, then each component's.
     pub fn entity_dirs(&self) -> Vec<std::path::PathBuf> {
-        let mut out = vec![self.inner.framework_dir.join("entity")];
+        let mut out = framework_entity_dirs(&self.inner.framework_dir);
         out.extend(read(&self.inner.component_entity_dirs).iter().cloned());
         out
     }
@@ -438,7 +438,7 @@ impl EntityFacade {
     /// Where the model was read, in order: the framework's `entity` directory, the conf's `load-entity` files, then
     /// each component's `entity` directory.
     pub(crate) fn model_paths(&self) -> Vec<std::path::PathBuf> {
-        let mut out = vec![self.inner.framework_dir.join("entity")];
+        let mut out = framework_entity_dirs(&self.inner.framework_dir);
         out.extend(self.inner.entity_files.iter().cloned());
         out.extend(read(&self.inner.component_entity_dirs).iter().cloned());
         out
@@ -1127,6 +1127,17 @@ fn link_groups(default_group: &str, runtimes: &HashMap<String, GroupRuntime>) {
     TransactionManager::link(&members);
 }
 
+/// The framework's `entity` directory. In the tests of this crate and of the crates above it (the `test-support`
+/// feature, in no shipped build) also its `test/entity`, whose `moqui.test` entities a `moqui test` run takes from the
+/// framework's `test/MoquiConf.xml`.
+pub(crate) fn framework_entity_dirs(framework_dir: &Path) -> Vec<std::path::PathBuf> {
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(unused_mut))]
+    let mut dirs = vec![framework_dir.join("entity")];
+    #[cfg(any(test, feature = "test-support"))]
+    dirs.extend(Some(framework_dir.join("test/entity")).filter(|dir| dir.is_dir()));
+    dirs
+}
+
 fn load_entity_files(
     conf: &MNode,
     framework_dir: &Path,
@@ -1137,8 +1148,10 @@ fn load_entity_files(
     };
     // a directory only built into the binary (moqui_lib::vfs) has no canonical path; its name is used
     let canonical = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| moqui_lib::vfs::normalize(path));
-    let framework_entities = framework_dir.join("entity");
-    let dirs: Vec<&Path> = std::iter::once(framework_entities.as_path())
+    let framework_entities = framework_entity_dirs(framework_dir);
+    let dirs: Vec<&Path> = framework_entities
+        .iter()
+        .map(std::path::PathBuf::as_path)
         .chain(component_entity_dirs.iter().map(std::path::PathBuf::as_path))
         .collect();
     let canonical_dirs: Vec<_> = dirs.iter().map(|dir| canonical(dir)).collect();

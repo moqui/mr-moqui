@@ -467,6 +467,8 @@ fn data_hash(scratch: &Path, framework: &Path) -> Result<u64, Error> {
     // snapshot of yesterday's load reads as a day old to the specs that count on it.
     jiff::ZonedDateTime::now().date().to_string().hash(&mut hasher);
     hash_tree(&framework.join("entity"), &mut hasher);
+    // the moqui.test entities, which the framework's test/MoquiConf.xml adds
+    hash_tree(&framework.join("test/entity"), &mut hasher);
     hash_tree(&framework.join("data"), &mut hasher);
     // the default conf: the datasources and which secrets the load generates under which names (its `.env` goes with
     // the dump), so a snapshot of another conf is not restored into this one's keys (plans/archive/Conf-Paths.md §5)
@@ -479,6 +481,10 @@ fn data_hash(scratch: &Path, framework: &Path) -> Result<u64, Error> {
         let location = std::fs::canonicalize(&component.location).unwrap_or(component.location);
         hash_tree(&location.join("entity"), &mut hasher);
         hash_tree(&location.join("data"), &mut hasher);
+        // the load runs on the test confs too
+        std::fs::read(location.join("test/MoquiConf.xml"))
+            .ok()
+            .hash(&mut hasher);
     }
     Ok(hasher.finish())
 }
