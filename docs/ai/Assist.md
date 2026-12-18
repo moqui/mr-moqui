@@ -2944,7 +2944,9 @@ surface but MCP; a worker's run has none of them.
   what is left: its output is cut to that, and with no room for its prompt it is not made. So all together stay within the
   manager's caps, as well as a prompt's tokens can be estimated. A worker that used its share fails, saying so, and its
   manager may send it more (`task_send`, with a new share) or do the rest; nobody is asked. So does one at its step cap
-  (its agent's `maxSteps`) or out of time: its manager is woken with what it left. A manager with no room beside
+  (its agent's `maxSteps`) or out of time: its manager is woken with what it left. At the step cap it has one step more,
+  with no tool, to say what it found so far, which its manager reads as its answer; when that says nothing, its manager is
+  told that `task_send` lets it go on with all it read. A manager with no room beside
   the shares waits for the next task to end. The seconds a worker may work are those its manager has left. The token cap counts every model's alike, so a local worker that costs
   nothing still spends it.
 - **The most at once** is `llm-facade/limits@run-workers` (3) for a run; one more is refused until one ended. Workers do not
