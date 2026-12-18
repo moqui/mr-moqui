@@ -263,6 +263,20 @@ pub fn exists(path: impl AsRef<Path>) -> bool {
     path.exists() || overlay_is_file(path) || overlay_is_dir(path)
 }
 
+/// [`exists`], or the error when it cannot be told: a path the process may not look at (EACCES) or a disk that failed
+/// to answer (EIO, a network file system's timeout) is not taken for one that is not there.
+///
+/// # Errors
+///
+/// When the file system cannot say whether `path` is there.
+pub fn try_exists(path: impl AsRef<Path>) -> io::Result<bool> {
+    let path = path.as_ref();
+    if path.try_exists()? {
+        return Ok(true);
+    }
+    Ok(overlay_is_file(path) || overlay_is_dir(path))
+}
+
 /// Whether `path` is a file, on disk or in an overlay where the disk has nothing there.
 #[must_use]
 pub fn is_file(path: impl AsRef<Path>) -> bool {

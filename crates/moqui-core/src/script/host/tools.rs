@@ -538,6 +538,8 @@ macro_rules! tools_js {
         };
         Object.assign(ref, {
             getLocation: () => ref.location, getFileName: () => ref.fileName, getExists: () => ref.exists,
+            // whether it is there, thrown when that cannot be told (a file the server may not look at, a disk that failed)
+            tryExists: () => host.resourceTryExists(ref.location),
             isDirectory: () => ref.directory, isFile: () => ref.file, getSize: () => ref.size,
             isText: () => ref.text, isBinary: () => ref.binary, getContentType: () => ref.contentType,
             getLastModified: () => ref.lastModified, length: () => ref.size || 0, getName: () => ref.fileName,
@@ -1315,6 +1317,7 @@ static METHODS: &[Method] = &[
         get_available_time_zones
     ),
     method!("tools", "resourceInfo", [Text], resource_info),
+    method!("tools", "resourceTryExists", [Text], resource_try_exists),
     method!("tools", "resourceRefInfo", [Text], resource_ref_info),
     method!("tools", "resourceStat", [Text], resource_stat),
     method!("tools", "resourceVersionStream", [Text, Text], resource_version_stream),
@@ -2509,6 +2512,20 @@ fn resource_info(call: &mut Call<'_>) -> Result<Ret, HostError> {
         Err(_) if location.starts_with("dbresource:") => Ok(Ret::Value(missing_info_value(&location))),
         Err(_) => Ok(Ret::Value(Value::Null)),
     }
+}
+
+/// Whether the resource at a location is there, thrown as an error when that cannot be told (`ResourceRef::try_exists`):
+/// a reference's `tryExists()`.
+fn resource_try_exists(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let location = call.text_or_empty(0);
+    let resource = match with_ec(|ec| ec.factory().resource().get(&location))? {
+        Ok(resource) => resource,
+        // a `dbresource://` location with no row is not there, as `resourceInfo` says
+        Err(_) if location.starts_with("dbresource:") => return Ok(Ret::Value(Value::Bool(false))),
+        Err(err) => return Err(HostError::Context(err)),
+    };
+    let there = resource.try_exists().map_err(HostError::Context)?;
+    Ok(Ret::Value(Value::Bool(there)))
 }
 
 /// [`resource_info`] for `getLocationReference`, with no GET: for an `http` or `https` location `exists` and `file` are

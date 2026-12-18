@@ -176,9 +176,7 @@ fn a_fetch_error_says_not_found_or_unauthorized() {
             username: None,
             token: token.map(str::to_string),
         };
-        let err = fetch(&dir, url, branch, &credentials, false, None, &|| Ok(()))
-            .err()
-            .expect("the fetch fails");
+        let err = fetch(&dir, url, branch, &credentials, false, None, &|| Ok(())).expect_err("the fetch fails");
         let _ = std::fs::remove_dir_all(&dir);
         (err.kind(), err.to_string())
     };
@@ -201,6 +199,70 @@ fn a_fetch_error_says_not_found_or_unauthorized() {
         assert_eq!(kind, expected, "{status} {token:?}: {text}");
         assert!(!text.contains("t0ken"), "{text}");
     }
+}
+
+/// gix's own words for each kind, as it writes them (gix-protocol's handshake, gix-transport's HTTP, gix's fetch, an
+/// SSH program's), are read as that kind; other words are a fault.
+#[test]
+fn gix_texts_are_read_as_their_kinds() {
+    use moqui_core::context::ErrorKind;
+    for (text, expected) in [
+        (
+            "Credentials provided for \"https://u:tok@h/r\" were not accepted by the remote",
+            ErrorKind::Unauthorized,
+        ),
+        (
+            "No credentials were returned at all as if the credential helper isn't functioning unknowingly",
+            ErrorKind::Unauthorized,
+        ),
+        ("Received HTTP status 401", ErrorKind::Unauthorized),
+        ("Received HTTP status 403", ErrorKind::Unauthorized),
+        (
+            "byron@github.com: Permission denied (publickey).",
+            ErrorKind::Unauthorized,
+        ),
+        ("Received HTTP status 404", ErrorKind::NotFound),
+        (
+            "None of the refspec(s) +refs/heads/main matched any of the 3 refs on the remote",
+            ErrorKind::NotFound,
+        ),
+        (
+            "fatal: repository 'x' does not appear to be a git repository",
+            ErrorKind::NotFound,
+        ),
+        ("Received HTTP status 500", ErrorKind::General),
+        ("Connection refused (os error 111)", ErrorKind::General),
+    ] {
+        assert_eq!(super::fetch_text_kind(text), expected, "{text}");
+    }
+}
+
+/// A rejected credential's text keeps none of the URL's user, password or token.
+#[test]
+fn a_rejected_credentials_text_keeps_no_secret() {
+    use moqui_core::context::ErrorKind;
+    let text = "Credentials provided for \"https://u:tok@h/r\" were not accepted by the remote";
+    let shown = super::redact_error(text, Some("tok"));
+    assert!(!shown.contains("tok") && !shown.contains("u:"), "{shown}");
+    assert!(shown.contains("https://***@h/r"), "{shown}");
+    assert_eq!(
+        super::fetch_text_kind(&shown),
+        ErrorKind::Unauthorized,
+        "still read as refused: {shown}"
+    );
+}
+
+/// gix's class of an error comes before its text: `Unauthenticated` is `Unauthorized`, a `NotFound` gix gave is
+/// `NotFound`, and a `NotFound` read from an I/O error's kind, as a local file's, is not.
+#[test]
+fn gix_classes_come_before_the_text() {
+    use moqui_core::context::ErrorKind;
+    let refused = gix::error::unauthenticated("the remote wants a credential");
+    assert_eq!(super::fetch_error_kind(&refused), ErrorKind::Unauthorized);
+    let missing = gix::error::not_found("no such repository");
+    assert_eq!(super::fetch_error_kind(&missing), ErrorKind::NotFound);
+    let local = std::io::Error::new(std::io::ErrorKind::NotFound, "a helper program");
+    assert_eq!(super::fetch_error_kind(&local), ErrorKind::General);
 }
 
 /// A port whose server answers every request with `status` and nothing else.
