@@ -176,9 +176,7 @@ fn a_fetch_error_says_not_found_or_unauthorized() {
             username: None,
             token: token.map(str::to_string),
         };
-        let err = fetch(&dir, url, branch, &credentials, false, None, &|| Ok(()))
-            .err()
-            .expect("the fetch fails");
+        let err = fetch(&dir, url, branch, &credentials, false, None, &|| Ok(())).expect_err("the fetch fails");
         let _ = std::fs::remove_dir_all(&dir);
         (err.kind(), err.to_string())
     };
