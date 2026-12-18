@@ -196,7 +196,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="targetTypeEnumId" type="id"/>
         <field name="targetName" type="text-medium"/>
         <field name="loadModeEnumId" type="id"/>
-        <field name="matchFields" type="text-medium"/>
+        <field name="matchFields" type="text-long"/>
         <field name="batchSize" type="number-integer"/>
         <field name="stopOnError" type="text-indicator"/>
         <field name="dummyFks" type="text-indicator"/>

@@ -109,7 +109,6 @@ along with this software (see the LICENSE.md file). If not, see
             <form-single name="ModelRow" map="modelRowMap" transition="storeModel">
                 <field name="modelId"><default-field><hidden/></default-field></field>
                 <auto-fields-entity entity-name="moqui.llm.LlmModel" field-type="edit" include="nonpk"/>
-                <field name="lastUpdatedByUserId"><default-field><ignored/></default-field></field>
                 <field name="tier"><default-field><drop-down allow-empty="true">
                     <option key="fast"/><option key="balanced"/><option key="thorough"/></drop-down></default-field></field>
                 <field name="toolMode"><default-field><drop-down allow-empty="true"><option key="native"/><option key="json"/></drop-down></default-field></field>

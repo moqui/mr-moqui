@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="authScheme" type="text-short"><description>The prefix of the key in the auth header, as Bearer; empty
             is the protocol's own</description></field>
         <field name="apiKey" type="text-medium" encrypt="true"/>
-        <field name="headersJson" type="text-very-long"><description>More request headers, a JSON object of name to value</description></field>
+        <field name="headersJson" type="text-very-long" encrypt="true"><description>More request headers, a JSON object of name to value</description></field>
         <field name="connectTimeout" type="number-integer"><description>Seconds; empty is 10</description></field>
         <field name="idleTimeout" type="number-integer"><description>Seconds without a byte of the response before the
             call fails as retryable; empty is 120</description></field>
@@ -49,7 +49,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="allowPrivateNetwork" type="text-indicator"/>
         <field name="isLocal" type="text-indicator"/>
         <field name="disabled" type="text-indicator"/>
-        <field name="lastUpdatedByUserId" type="id"/>
         <relationship type="many" related="moqui.llm.LlmModel" short-alias="models">
             <key-map field-name="llmEndpointId"/></relationship>
     </entity>
@@ -101,7 +100,6 @@ along with this software (see the LICENSE.md file). If not, see
             pixels; empty is 1568, and 2576 is the most (Claude 4.7 and later)</description></field>
         <field name="charsPerToken" type="number-decimal"/>
         <field name="disabled" type="text-indicator"/>
-        <field name="lastUpdatedByUserId" type="id"/>
         <relationship type="one-nofk" related="moqui.llm.LlmEndpoint" short-alias="endpoint"/>
         <relationship type="one-nofk" title="Currency" related="moqui.basic.Uom" short-alias="currency">
             <key-map field-name="currencyUomId" related="uomId"/></relationship>
@@ -175,7 +173,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="device" type="text-short"><description>cpu, metal, cuda, vulkan or auto (an ordinal after a colon, cuda:1); empty is ml@device</description></field>
         <field name="dtype" type="text-short"><description>f32, f16 or bf16; empty is the catalog's or the file's</description></field>
         <field name="idleUnloadMinutes" type="number-integer"/>
-        <field name="lastUpdatedByUserId" type="id"/>
     </entity>
 
     <entity entity-name="LlmLocalModelSpeed" package="moqui.llm" use="configuration" cache="never">

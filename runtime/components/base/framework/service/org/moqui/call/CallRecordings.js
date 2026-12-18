@@ -1287,7 +1287,8 @@ function makeExport(id, row, plan) {
   try {
     if (ec.user.userId) {
       const recent = ec.entity.makeValue('moqui.resource.ResourceRecent')
-      recent.setFields({ userId: ec.user.userId, driveId: drive.driveId, path: place.path, lastModifiedDate: ec.user.nowTimestamp }, true, null, null)
+      recent.setFields({ userId: ec.user.userId, driveId: drive.driveId, path: place.path,
+        pathHash: ec.resource.digestText(place.path), lastModifiedDate: ec.user.nowTimestamp }, true, null, null)
       ec.transaction.runUseOrBegin(null, 'The export was not listed as recent', () => recent.createOrUpdate())
     }
     ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({ driveId: drive.driveId, pathList: [place.path] })

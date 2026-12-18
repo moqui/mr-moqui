@@ -280,10 +280,10 @@ along with this software (see the LICENSE.md file). If not, see
             approved, and a deployment waits for an approver once its pipeline passed</description></field>
         <field name="approverUserGroupId" type="id"><description>The user group whose members approve (the services' approverGroupId); a maintainer of
             the repository (the delete right) when empty. Never the requester.</description></field>
-        <field name="allowedRefs" type="text-medium"><description>Branch patterns (* is any run of characters; one
+        <field name="allowedRefs" type="text-long"><description>Branch patterns (* is any run of characters; one
             that starts with refs/ is a full ref) whose runs get its secrets besides those of protected refs, and
             which deploy to it besides protected branches, separated by spaces. A merge request's run never does.</description></field>
-        <field name="dataTypes" type="text-medium"><description>The data types the target loads of a deployed component's
+        <field name="dataTypes" type="text-long"><description>The data types the target loads of a deployed component's
             data files, comma separated; signed in the attestation. Empty for the target's defaults.</description></field>
         <field name="lastCommitId" type="text-medium"/>
         <field name="lastDeploymentId" type="id"/>

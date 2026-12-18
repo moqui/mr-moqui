@@ -60,7 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="featureId" type="id"/>
         <field name="tier" type="text-short"/>
         <field name="reasoningLevel" type="text-short"/>
-        <field name="surfaces" type="text-medium"/>
+        <field name="surfaces" type="text-long"/>
         <field name="startPath" type="text-medium"/>
         <field name="maxSteps" type="number-integer"/>
         <field name="maxToolCalls" type="number-integer"/>
@@ -70,9 +70,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="minContextWindow" type="number-integer"><description>The context window, in tokens, its work needs:
             assumed for a model that gives none, and a model with less is flagged</description></field>
         <field name="localOnly" type="text-indicator"><description>Use only endpoints marked local</description></field>
-        <field name="requireSkill" type="text-medium"/>
-        <field name="canvasDialects" type="text-medium"/>
-        <field name="constitutionDomains" type="text-medium"/>
+        <field name="requireSkill" type="text-long"/>
+        <field name="canvasDialects" type="text-long"/>
+        <field name="constitutionDomains" type="text-long"/>
         <!-- the agents this one may give tasks to as workers, agentIds comma separated (delegate_task; docs/ai/Assist.md "Workers") -->
         <field name="allowedWorkers" type="text-long"/>
         <field name="exposeA2a" type="text-indicator"/>
@@ -1066,7 +1066,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="closedDate" type="date-time"/>
         <!-- the sender's later messages in the thread that came while the turn was unanswered, eventSeqs comma
             separated: they woke nothing, and the member reads them in the room -->
-        <field name="foldedEventSeqs" type="text-medium"/>
+        <field name="foldedEventSeqs" type="text-long"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="chatRoom"/>
         <index name="AGENT_RTURN_TOKEN" unique="true"><index-field name="tokenHash"/></index>
@@ -1156,9 +1156,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="currentUrl" type="text-long"/>
         <field name="currentTitle" type="text-medium"/>
         <field name="usedTokens" type="number-integer"/>
-        <field name="usedCost" type="currency-amount"/>
+        <field name="usedCost" type="currency-precise"/>
         <field name="capTokens" type="number-integer"/>
-        <field name="capCost" type="currency-amount"/>
+        <field name="capCost" type="currency-precise"/>
         <field name="capRaised" type="text-indicator"/>
         <field name="failedInRow" type="number-integer"/>
         <field name="lastRequestDate" type="date-time"/>
