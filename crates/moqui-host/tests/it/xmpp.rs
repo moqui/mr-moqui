@@ -41,8 +41,9 @@ use tokio_xmpp::minidom::Element;
 use tokio_xmpp::parsers::iq::Iq;
 use tokio_xmpp::parsers::message::Message;
 use tokio_xmpp::parsers::presence::Presence;
+use tokio_xmpp::stanzastream::{Event, StanzaStage, StanzaState, StanzaStream, StreamEvent};
 use tokio_xmpp::xmlstream::{initiate_stream, PendingFeaturesRecv, StreamHeader, Timeouts};
-use tokio_xmpp::{Client, Event, Stanza};
+use tokio_xmpp::Stanza;
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserAccount userId="XMPP_ANN" username="xmpp.ann" userFullName="Ann Xmpp"/>
@@ -201,12 +202,49 @@ fn element(stanza: Stanza) -> Element {
     }
 }
 
+/// A client of tokio-xmpp, its stanza stream used whole. Its `Client` shares the stream between a sender and a receiver
+/// behind a lock, and a receive that finds the lock held by a send waits with nothing to wake it (tokio-xmpp 6.0.0's
+/// `StanzaReceiver::poll_next`): a stanza that comes while the test sends one was then never seen.
+pub(crate) struct Client(StanzaStream);
+
+impl Client {
+    pub(crate) fn new_with_connector(
+        jid: tokio_xmpp::jid::Jid,
+        password: String,
+        connector: DirectTls,
+        timeouts: Timeouts,
+    ) -> Self {
+        Self(StanzaStream::new_c2s(connector, jid, password, timeouts, 16))
+    }
+
+    /// Signed in: the JID the stream is bound to.
+    pub(crate) async fn online(&mut self) -> tokio_xmpp::jid::Jid {
+        let event = tokio::time::timeout(WAIT, self.0.next())
+            .await
+            .expect("signed in in time")
+            .expect("an event");
+        let Event::Stream(StreamEvent::Reset { bound_jid, .. }) = event else {
+            panic!("not online: {event:?}");
+        };
+        bound_jid
+    }
+
+    /// Sends `stanza`, once it is written.
+    pub(crate) async fn send_stanza(&mut self, stanza: Stanza) -> Result<(), std::io::Error> {
+        let mut token = self.0.send(Box::new(stanza)).await;
+        match token.wait_for(StanzaStage::Sent).await {
+            Some(StanzaState::Sent { .. } | StanzaState::Acked { .. }) => Ok(()),
+            other => Err(std::io::Error::other(format!("not sent: {other:?}"))),
+        }
+    }
+}
+
 /// The next stanza the client gets that `wanted` takes.
 pub(crate) async fn next_where(client: &mut Client, wanted: impl Fn(&Element) -> bool) -> Element {
     let until = tokio::time::Instant::now() + WAIT;
     let mut seen = Vec::new();
     loop {
-        let Ok(event) = tokio::time::timeout_at(until, client.next()).await else {
+        let Ok(event) = tokio::time::timeout_at(until, client.0.next()).await else {
             panic!("not in time; got {seen:#?}");
         };
         match event.expect("an event") {
@@ -355,10 +393,7 @@ fn xmpp_clients_sign_in_chat_with_the_web_page_the_archive_upload_publish_and_re
         // ---- Ann: tokio-xmpp, SCRAM-SHA-256-PLUS over tls-exporter ----
         let jid: tokio_xmpp::jid::Jid = "xmpp.ann@moqui.local".parse().unwrap();
         let mut ann = Client::new_with_connector(jid, ann_password.clone(), DirectTls(xmpp_tls), Timeouts::tight());
-        let online = tokio::time::timeout(WAIT, ann.next()).await.expect("signed in in time").expect("an event");
-        let Event::Online { bound_jid, .. } = online else {
-            panic!("not online: {online:?}");
-        };
+        let bound_jid = ann.online().await;
         assert!(bound_jid.to_string().starts_with("xmpp.ann@moqui.local/"));
         ann.send_stanza(stanza("<presence xmlns='jabber:client'/>")).await.unwrap();
 
