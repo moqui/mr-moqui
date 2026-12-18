@@ -26,7 +26,7 @@ use moqui_llm::tools::schema::{object, Property};
 use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolOutcome, ToolSpec};
 use serde_json::{json, Value as Json};
 
-use super::{arg, file, session_allows, session_context, NamedFile};
+use super::{arg, file, named_roots, not_read, redirected, session_context, NamedFile};
 use crate::roots::RootKind;
 use crate::tier::Tier;
 use crate::workspace::{self, Context, Search};
@@ -161,8 +161,7 @@ fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
             None => directory(&context, &named, from, to, cap),
         };
     }
-    let text = std::fs::read_to_string(&named.path)
-        .map_err(|err| ToolError::new("not_read", format!("{}: {err}", named.shown)))?;
+    let text = std::fs::read_to_string(&named.path).map_err(|err| not_read(&context, &named, &err))?;
     let site = named.root.side_of(&named.relative);
     let status = git_status(&context, named.root, &named.relative);
     let line_count = text.lines().count();
@@ -268,10 +267,7 @@ impl Page {
 
 /// The roots this session may read, as `file` names them.
 fn roots(context: &Context) -> Json {
-    let roots: Vec<Json> = context
-        .roots
-        .iter()
-        .filter(|root| root.hosted_branch.is_none() && session_allows(context, root).is_ok())
+    let roots: Vec<Json> = named_roots(context)
         .map(|root| {
             let components: Vec<&str> = root
                 .components
@@ -282,6 +278,104 @@ fn roots(context: &Context) -> Json {
         })
         .collect();
     json!({"roots": roots, "next": "name a file or a folder as root:path or component://<component>/<path>"})
+}
+
+/// The most folders at the top of a root that a worker's task names.
+const TOP_FOLDERS: usize = 16;
+
+/// The roots a worker reads, as `source` with nothing named answers them and with the folders at the top of each: in the
+/// first message of a worker of Dev Assist, which would else guess how a file of its task is named.
+struct Placed;
+
+impl moqui_llm::tools::tasks::TaskAdds for Placed {
+    fn adds(
+        &self,
+        _ctx: &TurnContext<'_>,
+        _worker_id: &str,
+    ) -> Result<Option<moqui_llm::tools::tasks::Added>, ToolError> {
+        Ok(None)
+    }
+
+    fn starts(
+        &self,
+        ctx: &TurnContext<'_>,
+        _worker_id: &str,
+    ) -> Result<Option<moqui_llm::tools::tasks::Added>, ToolError> {
+        if !ctx.caps.has(caps::DEV) {
+            return Ok(None);
+        }
+        let context = session_context(ctx, Tier::View)?;
+        let roots: Vec<RootTold> = named_roots(&context)
+            .map(|root| RootTold {
+                id: root.id.clone(),
+                folders: top_folders(&redirected(&context, root).path),
+                components: root.components.iter().map(|component| component.name.clone()).collect(),
+            })
+            .collect();
+        Ok((!roots.is_empty()).then(|| moqui_llm::tools::tasks::Added {
+            text: told(&roots),
+            said: String::new(),
+        }))
+    }
+}
+
+moqui_llm::submit_task_adds!(&Placed);
+
+/// A root as a worker's task names it.
+struct RootTold {
+    id: String,
+    folders: Vec<String>,
+    components: Vec<String>,
+}
+
+/// The folders at the top of `dir`, not the hidden ones, by name, at most [`TOP_FOLDERS`] and `…` for more.
+fn top_folders(dir: &std::path::Path) -> Vec<String> {
+    let mut folders: Vec<String> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| !name.starts_with('.'))
+                .collect()
+        })
+        .unwrap_or_default();
+    folders.sort();
+    if folders.len() > TOP_FOLDERS {
+        folders.truncate(TOP_FOLDERS);
+        folders.push("…".to_string());
+    }
+    folders
+}
+
+/// The roots in a worker's task.
+fn told(roots: &[RootTold]) -> String {
+    let example = roots
+        .iter()
+        .find_map(|root| Some(format!(" ({}:{}/…)", root.id, root.folders.first()?)))
+        .unwrap_or_default();
+    let mut text = format!(
+        "Where you read: the Workspace's roots, each with the folders at its top. Name a file as root:path{example}, or one \
+         of a loaded component as component://<component>/<path>."
+    );
+    for root in roots {
+        let folders: Vec<String> = root
+            .folders
+            .iter()
+            .map(|name| {
+                if name == "…" {
+                    name.clone()
+                } else {
+                    format!("{name}/")
+                }
+            })
+            .collect();
+        text.push_str(&format!("\n- {}: {}", root.id, folders.join(" ")));
+        if !root.components.is_empty() {
+            text.push_str(&format!(" (components {})", root.components.join(", ")));
+        }
+    }
+    text
 }
 
 /// `root:path` of a directory.

@@ -83,3 +83,50 @@ fn grep_numbers_the_lines_and_marks_the_matches_among_those_around() {
         ]
     );
 }
+
+/// A worker's first message names the roots it reads with the folders at the top of each, and how a file there is named.
+#[test]
+fn a_workers_task_names_the_roots_and_their_folders() {
+    let dir = std::env::temp_dir().join(format!("placed-{}", std::process::id()));
+    for folder in ["crates", "docs", ".git", "runtime"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    std::fs::write(dir.join("README.md"), "").unwrap();
+    let folders = top_folders(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        folders,
+        ["crates", "docs", "runtime"],
+        "folders, not files or hidden ones"
+    );
+    let wide = std::env::temp_dir().join(format!("placed-wide-{}", std::process::id()));
+    for at in 0..20 {
+        std::fs::create_dir_all(wide.join(format!("d{at:02}"))).unwrap();
+    }
+    let most = top_folders(&wide);
+    std::fs::remove_dir_all(&wide).unwrap();
+    assert_eq!(
+        (most.len(), most[0].as_str(), most[TOP_FOLDERS].as_str()),
+        (TOP_FOLDERS + 1, "d00", "…")
+    );
+    let roots = [
+        RootTold {
+            id: "mr-moqui-base".to_string(),
+            folders,
+            components: vec!["framework".to_string(), "tools".to_string()],
+        },
+        RootTold {
+            id: "mr-mantle".to_string(),
+            folders: vec!["entity".to_string(), "…".to_string()],
+            components: vec![],
+        },
+    ];
+    let text = told(&roots);
+    assert!(text.contains("as root:path (mr-moqui-base:crates/…)"), "{text}");
+    assert!(
+        text.ends_with(
+            "\n- mr-moqui-base: crates/ docs/ runtime/ (components framework, tools)\n- mr-mantle: entity/ …"
+        ),
+        "{text}"
+    );
+}

@@ -85,9 +85,8 @@ fn context_in(conversation_id: &str, user_id: &str, least: Tier) -> Result<Conte
     let manager = moqui_llm::run::managed_by(&context.facade, conversation_id).map_err(fault)?;
     if let Some(manager) = manager.filter(|manager| manager.user_id == user_id) {
         if let Some(gone) = tree_gone(&context, &manager.conversation_id, conversation_id)? {
-            return Err(
-                gone.hint("Answer with what you found before, and say that its tree is gone; the rest needs a new task.")
-            );
+            return Err(gone
+                .hint("Answer with what you found before, and say that its tree is gone; the rest needs a new task."));
         }
         for (main, worktree) in of(&context, &manager.conversation_id)? {
             if !context.redirect.iter().any(|(own, _)| *own == main) {
@@ -181,7 +180,7 @@ fn session_allows(context: &Context, root: &Root) -> Result<(), ToolError> {
 }
 
 /// `root`, or the session's worktree of it.
-fn redirected<'a>(context: &'a Context, root: &'a Root) -> &'a Root {
+pub(crate) fn redirected<'a>(context: &'a Context, root: &'a Root) -> &'a Root {
     context
         .redirect
         .iter()
@@ -217,24 +216,22 @@ pub(crate) fn file<'a>(context: &'a Context, named: &str) -> Result<NamedFile<'a
             .find(|info| info.name == component)
             .map(|info| info.location.clone())
             .ok_or_else(|| {
-                ToolError::new("no_component", format!("No component {component} is loaded.")).hint(site_hint(context))
+                let text = format!("No component {component} is loaded.");
+                ToolError::new("no_component", with_found(context, named, text)).hint(site_hint(context))
             })?;
         let full = std::fs::canonicalize(&dir).unwrap_or(dir).join(rest);
-        roots::locate(&context.roots, &full)
-            .ok_or_else(|| ToolError::new("no_root", format!("{named} is in no root of the Workspace.")))?
+        roots::locate(&context.roots, &full).ok_or_else(|| in_no_root(context, named))?
     } else if Path::new(named).is_absolute() {
-        roots::locate(&context.roots, Path::new(named))
-            .ok_or_else(|| ToolError::new("no_root", format!("{named} is in no root of the Workspace.")))?
+        roots::locate(&context.roots, Path::new(named)).ok_or_else(|| in_no_root(context, named))?
     } else if let Some((id, rest)) = named.split_once(':') {
-        let root = context
-            .root(id)
-            .map_err(|err| ToolError::new("no_root", err.to_string()))?;
+        let root = context.root(id).map_err(|_| {
+            let ids: Vec<&str> = named_roots(context).map(|root| root.id.as_str()).collect();
+            ToolError::new("no_root", with_found(context, named, no_root_text(id, &ids)))
+        })?;
         (root, rest.trim_start_matches('/').to_string())
     } else {
-        return Err(ToolError::new(
-            "bad_path",
-            format!("{named}: name the file as component://<component>/<path>, root:path, or an absolute path."),
-        ));
+        let text = format!("{named}: name the file as component://<component>/<path>, root:path, or an absolute path.");
+        return Err(ToolError::new("bad_path", with_found(context, named, text)));
     };
     // in a session with a worktree of this root, the worktree's file at the same place
     let root = redirected(context, root);
@@ -248,6 +245,80 @@ pub(crate) fn file<'a>(context: &'a Context, named: &str) -> Result<NamedFile<'a
         relative: resolved.relative,
         path: resolved.path,
         shown,
+    })
+}
+
+/// The refusal of a file `named` that could not be read: where it is, when it is not there and another root has it.
+pub(crate) fn not_read(context: &Context, named: &NamedFile<'_>, error: &std::io::Error) -> ToolError {
+    let text = format!("{}: {error}", named.shown);
+    let text = if named.path.exists() {
+        text
+    } else {
+        with_found(context, &named.shown, text)
+    };
+    ToolError::new("not_read", text)
+}
+
+/// The refusal of `named`, which is in no root.
+fn in_no_root(context: &Context, named: &str) -> ToolError {
+    let text = format!("{named} is in no root of the Workspace.");
+    ToolError::new("no_root", with_found(context, named, text))
+}
+
+/// The roots a session may name, as `source` lists them: not a hosted one, which has no files, or one its worktrees keep
+/// it from.
+pub(crate) fn named_roots(context: &Context) -> impl Iterator<Item = &Root> {
+    context
+        .roots
+        .iter()
+        .filter(|root| root.hosted_branch.is_none() && session_allows(context, root).is_ok())
+}
+
+/// `text`, and where in the roots the file or folder is that `named` meant, when it is in one: a model that names a file of
+/// a repository by its path alone, or in the wrong root, reads it there next.
+pub(crate) fn with_found(context: &Context, named: &str, text: String) -> String {
+    let roots: Vec<&Root> = named_roots(context).collect();
+    let exists = |at: usize, relative: &str| {
+        let root = redirected(context, roots[at]);
+        context
+            .resolve(root, relative)
+            .is_ok_and(|resolved| resolved.path.exists())
+    };
+    let ids: Vec<&str> = roots.iter().map(|root| root.id.as_str()).collect();
+    found_text(&ids, named, text, exists)
+}
+
+/// `text`, and where in the roots `ids` (`exists` asked of each) the file or folder is that `named` meant.
+fn found_text(ids: &[&str], named: &str, text: String, exists: impl Fn(usize, &str) -> bool) -> String {
+    match found_in(ids, named, exists) {
+        Some((relative, found)) => format!("{text} {relative} is at {found}: name it so."),
+        None => text,
+    }
+}
+
+/// The refusal of a root that is not there, with the roots that are.
+fn no_root_text(id: &str, ids: &[&str]) -> String {
+    format!("No root is named {id}: the roots are {}.", ids.join(", "))
+}
+
+/// The first root, of those `ids` names, where `exists` finds what `named` meant: its path without a scheme or a root,
+/// else that path with its first folders left off, one at a time, down to the last two parts. The path and `root:path`.
+fn found_in(ids: &[&str], named: &str, exists: impl Fn(usize, &str) -> bool) -> Option<(String, String)> {
+    let path = named.strip_prefix("component://").unwrap_or(named);
+    // a root's id, not the letter of a drive
+    let path = match path.split_once(':') {
+        Some((id, rest)) if id.len() > 1 && !id.contains(['/', '\\']) => rest,
+        _ => path,
+    };
+    let parts: Vec<&str> = path
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty() && *part != "." && *part != "..")
+        .collect();
+    let last = if parts.len() > 1 { parts.len() - 1 } else { parts.len() };
+    (0..last).find_map(|from| {
+        let relative = parts[from..].join("/");
+        let at = (0..ids.len()).find(|at| exists(*at, &relative))?;
+        Some((relative.clone(), format!("{}:{relative}", ids[at])))
     })
 }
 
@@ -323,8 +394,11 @@ fn site_hint(context: &Context) -> String {
 /// [`site_hint`] of the site components `sites` with the components `loaded`.
 fn site_hint_of(sites: &[String], loaded: &[String]) -> String {
     let (usable, missing) = split_sites(sites, loaded);
-    if usable.is_empty() {
+    if usable.is_empty() && !missing.is_empty() {
         return site_note(&usable, &missing).unwrap_or_default();
+    }
+    if usable.is_empty() {
+        return format!("The loaded components are {}.", loaded.join(", "));
     }
     format!("The site component is {}: an extension goes there.", usable.join(", "))
 }
@@ -368,7 +442,9 @@ mod tests {
         for name in ["dev", "dev-explore", "dev-review"] {
             let file = format!("{}/prompt/{name}.md", env!("CARGO_MANIFEST_DIR"));
             let text = std::fs::read_to_string(file).unwrap();
-            let length = format!("## Instructions for this agent\n{}", text.trim()).chars().count();
+            let length = format!("## Instructions for this agent\n{}", text.trim())
+                .chars()
+                .count();
             let cap = moqui_llm::prompt::caps::AGENT_INSTRUCTIONS;
             assert!(length <= cap, "{name}: {length} characters, over {cap}");
         }
@@ -398,8 +474,59 @@ mod tests {
         assert!(out["siteNote"].as_str().unwrap().contains("my-site"), "{out:?}");
     }
 
+    /// A file named by a component that is not loaded, by a root that is not there, in the wrong root, by its path alone or
+    /// by a full path is found where it is, and its answer names it as `root:path`; one that no root has is not.
+    #[test]
+    fn an_answer_names_where_the_file_is_that_was_meant() {
+        let ids = ["mr-moqui-base", "mr-mantle"];
+        let step = "crates/moqui-llm/src/run/step.rs";
+        // the files of each root, by index
+        let exists = |at: usize, relative: &str| match at {
+            0 => [step, "crates", "crates/moqui-llm"].contains(&relative),
+            _ => relative == "service/mantle/Order.xml",
+        };
+        let at_base = format!("{step} is at mr-moqui-base:{step}: name it so.");
+        for named in [
+            format!("component://{step}"),
+            format!("component://dev-aide/{step}"),
+            format!("root:{step}"),
+            format!("mr-mantle:{step}"),
+            step.to_string(),
+            format!("../{step}"),
+            format!("/home/someone/elsewhere/{step}"),
+        ] {
+            let text = super::found_text(&ids, &named, "Not here.".to_string(), exists);
+            assert_eq!(text, format!("Not here. {at_base}"), "{named}");
+        }
+        assert_eq!(
+            super::found_text(&ids, "root:crates", "No.".to_string(), exists),
+            "No. crates is at mr-moqui-base:crates: name it so.",
+            "a folder at the top of a root"
+        );
+        assert_eq!(
+            super::found_text(
+                &ids,
+                "component://mr-mantle/service/mantle/Order.xml",
+                "No.".to_string(),
+                exists
+            ),
+            "No. service/mantle/Order.xml is at mr-mantle:service/mantle/Order.xml: name it so."
+        );
+        for nowhere in ["component://crates/moqui-llm/src/run/gone.rs", "root:", "", "step.rs"] {
+            assert_eq!(
+                super::found_text(&ids, nowhere, "No.".to_string(), exists),
+                "No.",
+                "{nowhere}"
+            );
+        }
+        assert_eq!(
+            super::no_root_text("root", &ids),
+            "No root is named root: the roots are mr-moqui-base, mr-mantle."
+        );
+    }
+
     /// A component that is not there answers with the loaded site component, never one Settings names that is not
-    /// loaded (the model would name it again and fail again).
+    /// loaded (the model would name it again and fail again); with no site component, with the loaded components.
     #[test]
     fn the_hint_names_only_a_loaded_site_component() {
         let loaded = names(&["framework", "example"]);
@@ -409,6 +536,9 @@ mod tests {
         );
         let hint = super::site_hint_of(&names(&["my-site"]), &loaded);
         assert!(hint.contains("my-site") && hint.contains("not loaded"), "{hint}");
-        assert!(super::site_hint_of(&[], &loaded).contains("No site component"));
+        assert_eq!(
+            super::site_hint_of(&[], &loaded),
+            "The loaded components are framework, example."
+        );
     }
 }

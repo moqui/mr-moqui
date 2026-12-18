@@ -216,6 +216,15 @@ fn workers_read_their_managers_worktree_and_write_nothing_there() {
     );
     assert!(worker.contains("notes.md"), "{worker}");
     assert!(manager.contains("**Found**: it is there"), "{manager}");
+    // its first message says where it reads and how a file there is named
+    let sent: Json = serde_json::from_str(&worker).unwrap();
+    let first = sent["messages"][0]["text"].as_str().unwrap();
+    assert!(
+        first.starts_with(find)
+            && first.contains("Where you read: the Workspace's roots")
+            && first.contains("as root:path ("),
+        "{first}"
+    );
 
     let request = "Review: add a comment to the spec";
     let (_, worker) = gives(

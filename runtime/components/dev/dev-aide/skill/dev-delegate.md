@@ -21,7 +21,8 @@ Workers read this conversation's tree, its worktree where it has one, and change
   more than it saves there. Do not do a task's search yourself as well.
 
 ## Explore
-Write one question each, with what you know already: names, the component, where to begin. Say what the answer is for and how
+Write one question each, with what you know already: names, the component, where to begin. Name a file as the tools do,
+`root:path` (`mr-moqui-base:crates/…`) or `component://<component>/<path>`: a path alone may be in any root. Say what the answer is for and how
 long it may be. Divide by place or by question, so that no two read the same files.
 
 What they find comes to you by itself. Go on with what does not need it, else `task_wait`. An answer has **Found**, with
