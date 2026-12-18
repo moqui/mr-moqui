@@ -123,7 +123,7 @@ impl Settings {
                 disk_mb: agent_disk_mb,
                 at_once: attr("agent-build-slots").parse().unwrap_or(2),
             },
-            agent_build_target_mb: attr("agent-build-target-mb").parse().unwrap_or(40960),
+            agent_build_target_mb: attr("agent-build-target-mb").parse().unwrap_or(81920),
         };
         if let Ok(conf) = MNode::parse_shared("moqui-conf", &factory.conf_text()) {
             for element in conf.named_iter("dev-aide") {
@@ -193,4 +193,25 @@ pub fn store(facade: &EntityFacade, name: &str, value: &str) -> Result<(), moqui
         .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX));
     row.set("changedDate", moqui_core::user::stamp_value(now));
     row.create_or_update(facade)
+}
+
+#[cfg(test)]
+mod tests {
+    /// A build slot holds the debug build of every crate's tests, which took 42,935 MB in an empty target (2026-12-18), with
+    /// room for `./moq test-framework`'s build of `moqui` and its scratch runtimes; the conf says the same as the default.
+    #[test]
+    fn a_build_slot_holds_the_frameworks_tests() {
+        let ec = moqui_core::context::ExecutionContextFactory::test_context();
+        let settings = super::Settings::of(ec.factory(), None);
+        assert!(
+            settings.agent_build_target_mb >= 42_935 * 3 / 2,
+            "{}",
+            settings.agent_build_target_mb
+        );
+        let conf = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/MoquiConf.xml")).unwrap();
+        assert!(
+            conf.contains(&format!("agent-build-target-mb=\"{}\"", settings.agent_build_target_mb)),
+            "MoquiConf.xml's agent-build-target-mb is the default"
+        );
+    }
 }

@@ -4168,7 +4168,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="agent-build-slots" type="xs:string" default="2"><xs:annotation><xs:documentation>The agents' builds that
                 go at once on the server, the others waiting in line, and the volumes that are kept for their target: each is one
                 user's for one repository, and the one longest unused makes place for another's. 0 for no builds.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="agent-build-target-mb" type="xs:string" default="40960"><xs:annotation><xs:documentation>The most one
+            <xs:attribute name="agent-build-target-mb" type="xs:string" default="81920"><xs:annotation><xs:documentation>The most one
                 of those volumes may take on the container engine's disk; a build that passes it is stopped, and the volume is
                 emptied.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="coedit-max-rooms" type="xs:string" default="20"><xs:annotation><xs:documentation>In

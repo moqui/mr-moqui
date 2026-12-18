@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
             agent-container="" agent-image="localhost/moqui-agent:latest" agent-run-memory-mb="4096" agent-run-cpus="4"
             agent-run-pids="1024" agent-run-timeout-minutes="10" agent-run-disk-mb="4096" agent-run-limit="4"
             agent-build-memory-mb="16384" agent-build-cpus="8" agent-build-pids="4096" agent-build-timeout-minutes="60"
-            agent-build-slots="2" agent-build-target-mb="40960"
+            agent-build-slots="2" agent-build-target-mb="81920"
             coedit-max-rooms="20" coedit-max-total-bytes="67108864" hosted-max-deleted="2000"
             agents-file-max-chars="16000" agents-file-min-window="100000">
         <!-- the apps a task opens in (plans/archive/design-dev-aide.md 14); Settings adds more as DevAideTaskApp rows -->

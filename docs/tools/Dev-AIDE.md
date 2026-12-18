@@ -1258,7 +1258,7 @@ The `dev-aide` conf element (the component's `MoquiConf.xml`; Settings stores so
 | `agent-build-memory-mb`, `agent-build-cpus`, `agent-build-pids` | 16384, 8, 4096 | The most of each [build of Rust](#builds-of-rust) of an agent's, which has less memory where less is free; `/tmp` is in the memory and may take half of it |
 | `agent-build-timeout-minutes` | 60 | After which a build is stopped; the next goes on from what it made |
 | `agent-build-slots` | 2 | Builds at once on the server, and the volumes kept for their `target`; 0 for none |
-| `agent-build-target-mb` | 40960 | The most one of those volumes may take |
+| `agent-build-target-mb` | 81920 | The most one of those volumes may take: the debug build of every crate's tests (`cargo test --workspace`) takes some 43 GB by itself, and `./moq test-framework` or `test-apps` adds its build of `moqui` and the specs' scratch runtimes |
 | `hosted-max-deleted` | 2000 | The most files a delete of a hosted root's folder removes in its one commit; a folder with more is refused |
 | `agents-file-max-chars` | 16000 | The most characters of the followed roots' [AGENTS.md](#dev-assist) in an agent's conversation, all together, shared out alike; each is cut at its share, with where to read on |
 | `agents-file-min-window` | 100000 | Below this model window, in tokens, a followed AGENTS.md is only named |
