@@ -25,7 +25,7 @@ use moqui_lib::object::Value;
 use moqui_core::context::Error;
 use moqui_core::entity::EntityFacade;
 
-use super::{field, millis, now_millis, DEPLOYMENT, JOB_RUN, PIPELINE_RUN, RUNNER, RUNNER_POOL};
+use super::{field, millis, now_millis, word_of, DEPLOYMENT, JOB_RUN, PIPELINE_RUN, RUNNER, RUNNER_POOL};
 
 /// A job token starts with this, so the git server and the runner endpoints tell it from an access token.
 pub const JOB_PREFIX: &str = "mqcj_";
@@ -118,7 +118,7 @@ pub fn job_token(entity: &EntityFacade, token: &str) -> Result<JobToken, Error> 
     else {
         return Ok(JobToken::Unknown);
     };
-    if field(&job, "statusId").as_deref() != Some("running")
+    if word_of(&job).as_deref() != Some("running")
         || millis(&job, "tokenExpireDate").is_none_or(|expires| expires <= now_millis())
     {
         return Ok(JobToken::Ended);
@@ -181,7 +181,7 @@ pub fn runner_token(entity: &EntityFacade, token: &str) -> Result<RunnerToken, E
     let Some(row) = entity
         .find(RUNNER)?
         .eq("tokenHash", Value::string(hash(token)))
-        .eq("statusId", Value::string("active"))
+        .eq("statusCode", Value::string("active"))
         .one()?
     else {
         return Ok(RunnerToken::Unknown);
@@ -250,7 +250,7 @@ pub fn deploy_token(entity: &EntityFacade, token: &str) -> Result<DeployToken, E
     else {
         return Ok(DeployToken::Unknown);
     };
-    if field(&row, "statusId").as_deref() != Some("deploying")
+    if word_of(&row).as_deref() != Some("deploying")
         || millis(&row, "fetchTokenExpireDate").is_none_or(|expires| expires <= now_millis())
     {
         return Ok(DeployToken::Unknown);

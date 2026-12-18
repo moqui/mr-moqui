@@ -271,7 +271,8 @@
                         <field name="createdDate"><default-field title="Created"><display text="${createdText}"/></default-field></field>
                         <field name="action"><default-field title="Action"><display/></default-field></field>
                         <field name="target"><default-field title="Target"><display/></default-field></field>
-                        <field name="statusId"><default-field title="Status"><display/></default-field></field>
+                        <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" key-field-name="statusId"
+                                text="${description}"/></default-field></field>
                         <field name="verificationStatus"><default-field title="Verification"><display/></default-field></field>
                         <field name="incidentId"><default-field title="Incident"><link url="incident" text="${incidentId}" parameter-map="{incidentId:incidentId}" link-type="anchor"/></default-field></field>
                     </form-list>

@@ -30,8 +30,8 @@ use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use super::file::{CiFile, Event, Pipeline};
 use super::plan::PlannedJob;
 use super::{
-    builtin, field, int, is_yes, opt, parameters, plan, status, trust, yes_no, JOB_RUN, JOB_STEP, MERGE_REQUEST,
-    PIPELINE_RUN,
+    builtin, field, int, is_yes, opt, parameters, plan, status, status_value, trust, word_of, yes_no, JOB_RUN,
+    JOB_STEP, MERGE_REQUEST, PIPELINE_RUN,
 };
 use crate::GitProvider;
 
@@ -342,7 +342,7 @@ fn duplicate(entity: &EntityFacade, request: &RunRequest, pipeline: &str) -> Res
         .any(|row| {
             field(row, "refName").as_deref() == Some(request.ref_name.as_str())
                 && field(row, "mergeRequestId") == request.merge_request_id
-                && (once || field(row, "statusId").is_some_and(|status| !super::ENDED.contains(&status.as_str())))
+                && (once || word_of(row).is_some_and(|status| !super::ENDED.contains(&status.as_str())))
         }))
 }
 
@@ -378,7 +378,7 @@ fn create_run(entity: &EntityFacade, request: &RunRequest, new: &NewRun<'_>) -> 
         run.set("protectedRef", yes_no(new.protected));
         run.set("hidden", yes_no(request.hidden));
         run.set("approvalState", Value::string(new.approval));
-        run.set("statusId", Value::string(new.status));
+        run.set("statusId", status_value(PIPELINE_RUN, new.status));
         run.set("statusMessage", opt(new.message.clone()));
         run.set("gitCiEnvironmentId", opt(request.environment_id.clone()));
         run.set("retryOfRunId", opt(request.retry_of_run_id.clone()));
@@ -421,7 +421,7 @@ pub(crate) fn create_job(
     row.set("poolName", opt(job.pool.clone()));
     row.set("runnerPoolId", opt(runner_pool_id.map(str::to_string)));
     row.set("image", Value::string(&job.image));
-    row.set("statusId", Value::string(status));
+    row.set("statusId", status_value(JOB_RUN, status));
     row.set("statusMessage", opt(message.map(str::to_string)));
     row.set("timeoutMinutes", int(i64::from(job.timeout_minutes)));
     row.set("jobSpecJson", Value::string(job.spec.to_string()));
@@ -441,7 +441,7 @@ pub(crate) fn create_job(
         step.set("stepName", opt(name.clone()));
         step.set("command", Value::string(command));
         step.set(
-            "statusId",
+            "statusCode",
             Value::string(if status == "error" { "skipped" } else { "pending" }),
         );
         step.create(entity)?;

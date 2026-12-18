@@ -688,7 +688,7 @@ along with this software (see the LICENSE.md file). If not, see
                     delivery.setSequencedIdPrimary()
                     delivery.setFields({chatRoomId: chatRoomId, eventSeq: eventSeq, chatRoomBridgeId: mapping.chatRoomBridgeId,
                         chatBridgeId: mapping.chatBridgeId, idempotencyKey: `moqui-chat:${chatRoomId}:${eventSeq}:${mapping.chatRoomBridgeId}`,
-                        dependsOnDeliveryId: dependsOn, statusEnumId: 'CdsPending', attemptCount: 0, createdDate: now}, true, null, null)
+                        dependsOnDeliveryId: dependsOn, statusId: 'CdsPending', attemptCount: 0, createdDate: now}, true, null, null)
                     delivery.create()
                     queued++
                 }
@@ -1304,7 +1304,7 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 const limitedAt = toMillis(radio.limitedDate)
                 const limited = limitedAt != null && toMillis(ec.user.nowTimestamp) - limitedAt < 600000
-                const waiting = ec.entity.find('moqui.chat.ChatBridgeDelivery').condition({chatRoomId: roomId, chatBridgeId: bridgeId, statusEnumId: 'CdsPending'})
+                const waiting = ec.entity.find('moqui.chat.ChatBridgeDelivery').condition({chatRoomId: roomId, chatBridgeId: bridgeId, statusId: 'CdsPending'})
                         .disableAuthz().count()
                 // the radio down (not connected, or nothing from its node for 3 minutes): the room's messages wait for it;
                 // and how old the room's newest message from the mesh is (CM8)

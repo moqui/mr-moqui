@@ -21,25 +21,26 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="ChatStickerPack" package="moqui.chat" use="transactional" cache="never">
         <description>A pack of stickers: the server's (no ownerUserId), offered to every chat user, or a user's own, offered to
-            them only. statusEnumId CspActive (offered) or CspHidden (kept, not offered). coverStickerId is the sticker its
+            them only. statusId CspActive (offered) or CspHidden (kept, not offered). coverStickerId is the sticker its
             tab shows.</description>
         <field name="chatStickerPackId" type="id" is-pk="true"/>
         <field name="packName" type="text-medium"/>
         <field name="ownerUserId" type="id"/>
-        <field name="statusEnumId" type="id"/>
+        <field name="statusId" type="id"/>
         <field name="sequenceNum" type="number-integer"/>
         <field name="coverStickerId" type="id"/>
         <field name="createdByUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount" short-alias="owner">
             <key-map field-name="ownerUserId" related="userId"/></relationship>
-        <relationship type="one" title="ChatStickerPackStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
-        <index name="CHAT_STICKER_PACK_OWNER"><index-field name="ownerUserId"/><index-field name="statusEnumId"/></index>
+        <relationship type="one" title="ChatStickerPackStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <index name="CHAT_STICKER_PACK_OWNER"><index-field name="ownerUserId"/><index-field name="statusId"/></index>
         <seed-data>
-            <moqui.basic.EnumerationType description="Chat Sticker Pack Status" enumTypeId="ChatStickerPackStatus"/>
-            <moqui.basic.Enumeration description="Offered" enumId="CspActive" enumCode="active" enumTypeId="ChatStickerPackStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Hidden" enumId="CspHidden" enumCode="hidden" enumTypeId="ChatStickerPackStatus" sequenceNum="2"/>
+            <moqui.basic.StatusType statusTypeId="ChatStickerPackStatus" description="Chat Sticker Pack Status"/>
+            <moqui.basic.StatusItem statusId="CspActive" statusTypeId="ChatStickerPackStatus" statusCode="active" sequenceNum="1" description="Offered"/>
+            <moqui.basic.StatusItem statusId="CspHidden" statusTypeId="ChatStickerPackStatus" statusCode="hidden" sequenceNum="2" description="Hidden"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CspActive" toStatusId="CspHidden" transitionName="Hide"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CspHidden" toStatusId="CspActive" transitionName="Show"/>
         </seed-data>
     </entity>
 

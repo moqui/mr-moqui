@@ -193,7 +193,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="decided" type="Boolean"/>
-            <parameter name="statusEnumId"/>
+            <parameter name="statusId"/>
             <parameter name="decidedCount" type="Integer"/>
             <parameter name="failedList" type="List"/>
             <parameter name="reasonCode"/>

@@ -8,7 +8,7 @@
     <transition name="error"><default-response url="../ErrorDetail"/></transition>
     <transition name="compare"><default-response url="../Split"/></transition>
     <transition name="dismissRegression">
-        <service-call name="org.moqui.monitor.MonitorServices.update#Regression" in-map="{regressionId:regressionId, statusId:'Dismissed'}"/>
+        <service-call name="org.moqui.monitor.MonitorServices.update#Regression" in-map="{regressionId:regressionId, statusId:'MrgDismissed'}"/>
         <default-response url="."/>
     </transition>
     <actions><script><![CDATA[
@@ -72,12 +72,13 @@
                         <field name="dataQuality"><default-field title="Data"><display/></default-field></field>
                         <field name="locality"><default-field title="Where"><display/></default-field></field>
                         <field name="affectedInstances"><default-field title="Affected"><display/></default-field></field>
-                        <field name="statusId"><default-field title="Status"><display/></default-field></field>
+                        <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" key-field-name="statusId"
+                                text="${description}"/></default-field></field>
                         <field name="incidentId"><default-field title="Incident">
                             <link url="incident" text="${incidentId || ''}" condition="incidentId" parameter-map="{incidentId:incidentId}" link-type="anchor"/>
                         </default-field></field>
                         <field name="dismiss"><default-field title="">
-                            <link url="dismissRegression" text="Dismiss" condition="statusId == 'Open'" parameter-map="{regressionId:regressionId, serviceName:serviceName, version:version}"/>
+                            <link url="dismissRegression" text="Dismiss" condition="statusId == 'MrgOpen'" parameter-map="{regressionId:regressionId, serviceName:serviceName, version:version}"/>
                         </default-field></field>
                     </form-list>
                 </widgets><fail-widgets>

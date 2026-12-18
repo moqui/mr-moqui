@@ -361,7 +361,7 @@ pub fn read(
 ) -> Result<LogRead, Error> {
     let _rows = crate::rows_guard();
     let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
-    let finished = field(job, "statusId").is_some_and(|status| super::ENDED.contains(&status.as_str()));
+    let finished = super::word_of(job).is_some_and(|status| super::ENDED.contains(&status.as_str()));
     let log_bytes = long(job, "logBytes").unwrap_or(0);
     let mut out = LogRead {
         next_chunk_seq: after_seq.max(0) + 1,

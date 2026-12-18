@@ -57,7 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
             // A count stops here: the list says "100 or more" past it.
             const LIMIT = 100
             const DAY = 24 * 60 * 60 * 1000
-            const OPEN_INCIDENT = ['Open', 'Mitigating', 'Monitoring', 'Reopened']
+            const OPEN_INCIDENT = ['MicOpen', 'MicMitigating', 'MicMonitoring', 'MicReopened']
             const READINESS = 'org.moqui.admin.ReadinessServices.get#Readiness'
             const LISTENERS = 'org.moqui.admin.ListenerServices.get#Listeners'
             const SELF_SIGNED = 'org.moqui.admin.CertificateServices.get#SelfSignedCertificate'

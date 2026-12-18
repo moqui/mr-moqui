@@ -147,7 +147,7 @@ along with this software (see the LICENSE.md file). If not, see
             entitiesAdded = preview ? (preview.entities?.added || []).join(', ') : ''
             entitiesChanged = preview ? (preview.entities?.changed || []).join(', ') : ''
             // the components a git deploy staged, with the preview kept on their row
-            stagedList = Array.from(deployedList).filter((row) => row.status === 'staged').map((row) => {
+            stagedList = Array.from(deployedList).filter((row) => row.statusId === 'DcpStaged').map((row) => {
                 let staged = {}
                 try { staged = JSON.parse(row.lastReport || '{}') } catch (err) { staged = {} }
                 const load = staged.load || {}
@@ -158,7 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
                     confChanges: (load.conf?.changes || []).length, dataTypeText: types.map((type) => `${type} (${load.dataTypes[type]})`).join(', '),
                     stagedTypes: types.filter((type) => ['seed', 'seed-initial', 'install'].includes(type)).join(',')}
             })
-            deployedRows = Array.from(deployedList).filter((row) => row.status !== 'staged')
+            deployedRows = Array.from(deployedList).filter((row) => row.statusId !== 'DcpStaged')
             storageOptions = [{key: 'database', text: ec.l10n.localize('Database')}, {key: 'bare', text: ec.l10n.localize('Bare repository on disk')},
                 {key: 'clone', text: ec.l10n.localize('Working clone in a component directory')}]
         ]]></script>
@@ -283,23 +283,24 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="DeployedSection" condition="deployedRows.length > 0"><widgets>
                 <form-list name="DeployedList" list="deployedRows" skip-form="true">
                     <field name="componentName"><default-field title="Component"><display/></default-field></field>
-                    <field name="status"><default-field><display/></default-field></field>
+                    <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" key-field-name="statusId"
+                        text="${description}"/></default-field></field>
                     <field name="source"><default-field><display/></default-field></field>
                     <field name="dataTypes"><default-field title="Data"><display/></default-field></field>
                     <field name="changedDate"><default-field title="Changed"><display/></default-field></field>
                     <field name="location"><default-field><display/></default-field></field>
                     <field name="removeLink"><default-field title="">
                         <link url="checkUpdate" text="Check for Update" link-type="hidden-form-link"
-                                condition="source == 'git' &amp;&amp; status == 'deployed'"><parameter name="componentName"/></link>
-                        <link url="updateComponent" text="Update" link-type="hidden-form-link" condition="source == 'git' &amp;&amp; status == 'deployed'"
+                                condition="source == 'git' &amp;&amp; statusId == 'DcpDeployed'"><parameter name="componentName"/></link>
+                        <link url="updateComponent" text="Update" link-type="hidden-form-link" condition="source == 'git' &amp;&amp; statusId == 'DcpDeployed'"
                                 confirmation="Update ${componentName} to the head of ${branch} and load its changed seed data?">
                             <parameter name="componentName"/></link>
                         <link url="updateComponent" text="Update and Restart" link-type="hidden-form-link"
-                                condition="source == 'git' &amp;&amp; status == 'deployed' &amp;&amp; restartAllowed"
+                                condition="source == 'git' &amp;&amp; statusId == 'DcpDeployed' &amp;&amp; restartAllowed"
                                 confirmation="Update ${componentName}, then restart the server for the changes that wait for a restart? Sessions are lost.">
                             <parameter name="componentName"/><parameter name="mode" value="restart-now"/></link>
                         <link url="removeComponent" text="Remove" link-type="hidden-form-link" btn-type="danger"
-                                condition="status != 'removed'"
+                                condition="statusId != 'DcpRemoved'"
                                 confirmation="Leave ${componentName} out at the next start? Its directory is moved aside; its tables and data stay.">
                             <parameter name="componentName"/></link>
                     </default-field></field>

@@ -52,12 +52,19 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="IatRollback" enumTypeId="InstanceActionType" enumCode="rollback" description="Rollback" sequenceNum="11"/>
     <moqui.basic.Enumeration enumId="IatBackup" enumTypeId="InstanceActionType" enumCode="backup" description="Backup" sequenceNum="12"/>
 
-    <moqui.basic.EnumerationType enumTypeId="InstanceActionStatus" description="Managed instance action status"/>
-    <moqui.basic.Enumeration enumId="IasWaiting" enumTypeId="InstanceActionStatus" enumCode="waiting" description="Waiting for its lease" sequenceNum="1"/>
-    <moqui.basic.Enumeration enumId="IasRunning" enumTypeId="InstanceActionStatus" enumCode="running" description="Running" sequenceNum="2"/>
-    <moqui.basic.Enumeration enumId="IasDone" enumTypeId="InstanceActionStatus" enumCode="done" description="Done" sequenceNum="3"/>
-    <moqui.basic.Enumeration enumId="IasFailed" enumTypeId="InstanceActionStatus" enumCode="failed" description="Failed" sequenceNum="4"/>
-    <moqui.basic.Enumeration enumId="IasRefused" enumTypeId="InstanceActionStatus" enumCode="refused" description="Refused" sequenceNum="5"/>
+    <moqui.basic.StatusType statusTypeId="InstanceActionStatus" description="Managed instance action status"/>
+    <moqui.basic.StatusItem statusId="IasWaiting" statusTypeId="InstanceActionStatus" statusCode="waiting" sequenceNum="1" description="Waiting for its lease"/>
+    <moqui.basic.StatusItem statusId="IasRunning" statusTypeId="InstanceActionStatus" statusCode="running" sequenceNum="2" description="Running"/>
+    <moqui.basic.StatusItem statusId="IasDone" statusTypeId="InstanceActionStatus" statusCode="done" sequenceNum="3" description="Done"/>
+    <moqui.basic.StatusItem statusId="IasFailed" statusTypeId="InstanceActionStatus" statusCode="failed" sequenceNum="4" description="Failed"/>
+    <moqui.basic.StatusItem statusId="IasRefused" statusTypeId="InstanceActionStatus" statusCode="refused" sequenceNum="5" description="Refused"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="IasWaiting" toStatusId="IasRunning" transitionName="Start"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="IasWaiting" toStatusId="IasRefused" transitionName="Refuse"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="IasWaiting" toStatusId="IasFailed" transitionName="Fail"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="IasRunning" toStatusId="IasDone" transitionName="Finish"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="IasRunning" toStatusId="IasFailed" transitionName="Fail"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="IasRunning" toStatusId="IasWaiting" transitionName="Wait"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="IasFailed" toStatusId="IasWaiting" transitionName="Try Again"/>
 
     <!-- The driver contract: the container services of an instance, Rust over moqui_lib::docker (crates/moqui-instance),
         and the run services of a CI job's container (crates/moqui-git/src/ci/driver) -->

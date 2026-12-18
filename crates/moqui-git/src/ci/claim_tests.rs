@@ -65,7 +65,7 @@ fn fill(fixture: &Fixture) {
         &[
             ("pipelineRunId", s("R1")),
             ("repositoryId", s("app")),
-            ("statusId", s("queued")),
+            ("statusId", s("GciQueued")),
             ("trusted", s("Y")),
             ("commitId", s("0123456789012345678901234567890123456789")),
         ],
@@ -81,7 +81,7 @@ fn fill(fixture: &Fixture) {
                 ("jobName", s(job)),
                 ("poolName", s("mac")),
                 ("image", s("macos")),
-                ("statusId", s("queued")),
+                ("statusId", s("GciQueued")),
                 ("queuedDate", moqui_core::user::now_value()),
                 ("attempt", Value::I64(1)),
             ],
@@ -95,7 +95,7 @@ fn fill(fixture: &Fixture) {
                 ("runnerId", s(runner)),
                 ("runnerPoolId", s("P1")),
                 ("tokenHash", s(&token::hash(&runner_token(runner)))),
-                ("statusId", s("active")),
+                ("statusCode", s("active")),
             ],
         );
     }
@@ -134,7 +134,7 @@ fn status_of(fixture: &Fixture, job: &str) -> String {
     let _authz = fixture.context.disable_authz();
     super::one(&fixture.entity, JOB_RUN, "gitJobRunId", job)
         .unwrap()
-        .and_then(|row| super::field(&row, "statusId"))
+        .and_then(|row| crate::ci::word_of(&row))
         .unwrap_or_default()
 }
 
@@ -178,7 +178,7 @@ fn of_engines_racing_for_one_queued_job_exactly_one_starts_it() {
     assert_eq!(audits.len(), 1);
     assert_eq!(
         super::field(&audits.iter().next().unwrap().clone(), "newValueText").as_deref(),
-        Some("running")
+        Some("GciRunning")
     );
 }
 
@@ -195,7 +195,7 @@ fn a_claim_whose_later_writes_fail_is_queued_again_and_an_old_one_undoes_no_new_
         one(RUNNER_POOL, "runnerPoolId", "P1"),
     );
     let hash_of = || super::field(&one(JOB_RUN, "gitJobRunId", "J1"), "tokenHash").unwrap_or_default();
-    let status = || super::field(&one(JOB_RUN, "gitJobRunId", "J1"), "statusId").unwrap_or_default();
+    let status = || crate::ci::word_of(&one(JOB_RUN, "gitJobRunId", "J1")).unwrap_or_default();
 
     engine::FAIL_AFTER_CLAIM.with(|fail| fail.set(true));
     let failed = engine::claim_job(&fixture.entity, &run, &one(JOB_RUN, "gitJobRunId", "J1"), &pool, None);
@@ -280,7 +280,7 @@ fn the_token_of_an_ended_job_is_gone_and_an_unknown_one_is_not_valid() {
             let mut row = super::one(&fixture.entity, JOB_RUN, "gitJobRunId", job)
                 .unwrap()
                 .unwrap();
-            row.set("statusId", s(status));
+            row.set("statusId", super::status_value(JOB_RUN, status));
             row.set("tokenHash", s(&token::hash(token)));
             row.set("tokenExpireDate", moqui_core::user::stamp_value(expires));
             row.update(&fixture.entity).unwrap();

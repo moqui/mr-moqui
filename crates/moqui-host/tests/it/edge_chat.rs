@@ -526,7 +526,7 @@ fn texts_cross_the_edge_node_and_wait_while_the_link_is_down() {
         rows(
             &edge,
             "moqui.edge.EdgeQueueItem",
-            &[("idempotencyKey", text_key.as_str()), ("statusEnumId", status)],
+            &[("idempotencyKey", text_key.as_str()), ("statusId", status)],
         )
         .len()
     };

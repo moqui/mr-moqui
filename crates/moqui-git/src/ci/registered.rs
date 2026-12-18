@@ -22,7 +22,7 @@ use moqui_lib::object::Value;
 use moqui_core::context::Error;
 use moqui_core::entity::{EntityFacade, EntityValue};
 
-use super::{field, long, opt, token, JOB_RUN, PIPELINE_RUN, RUNNER, RUNNER_POOL};
+use super::{field, long, opt, status_value, token, word_of, JOB_RUN, PIPELINE_RUN, RUNNER, RUNNER_POOL};
 
 /// How a new pool token is made.
 #[derive(Clone, Debug, Default)]
@@ -72,7 +72,7 @@ pub fn new_pool_token(
         let runners = entity
             .find(RUNNER)?
             .eq("runnerPoolId", Value::string(runner_pool_id))
-            .eq("statusId", Value::string("active"))
+            .eq("statusCode", Value::string("active"))
             .list()?;
         for runner in runners.iter() {
             if let Some(id) = field(runner, "runnerId") {
@@ -158,7 +158,7 @@ pub fn register_in(
     let active = entity
         .find(RUNNER)?
         .eq("runnerPoolId", Value::string(pool_id))
-        .eq("statusId", Value::string("active"))
+        .eq("statusCode", Value::string("active"))
         .count()?;
     if active >= max {
         tracing::warn!(
@@ -178,7 +178,7 @@ pub fn register_in(
         opt(platform.map(|platform| platform.chars().take(100).collect())),
     );
     row.set("tokenHash", Value::string(hashed));
-    row.set("statusId", Value::string("active"));
+    row.set("statusCode", Value::string("active"));
     row.set("registeredDate", moqui_core::user::now_value());
     row.set("lastContactDate", moqui_core::user::now_value());
     row.set(
@@ -367,7 +367,7 @@ pub fn claim_for(
     // a runner runs one job at a time
     let busy = entity
         .find(JOB_RUN)?
-        .eq("statusId", Value::string("running"))
+        .eq("statusId", status_value(JOB_RUN, "running"))
         .eq("runnerId", Value::string(&runner_id))
         .count()?;
     if busy > 0 {
@@ -380,7 +380,7 @@ pub fn claim_for(
     let pool_name = field(&pool, "poolName").unwrap_or_else(|| "default".to_string());
     let queued = entity
         .find(JOB_RUN)?
-        .eq("statusId", Value::string("queued"))
+        .eq("statusId", status_value(JOB_RUN, "queued"))
         .order_by("queuedDate", false)
         .order_by("gitJobRunId", false)
         .limit(200)
@@ -415,7 +415,7 @@ pub fn claim_for(
             continue;
         };
         // a run that ended (cancelled as this claim read its jobs) gives none
-        if field(&run, "statusId").is_some_and(|status| super::ENDED.contains(&status.as_str())) {
+        if word_of(&run).is_some_and(|status| super::ENDED.contains(&status.as_str())) {
             continue;
         }
         if super::is_yes(&run, "trusted") != trusted
@@ -508,7 +508,7 @@ fn free_stale_job(entity: &EntityFacade, runner_id: &str) -> Result<(), Error> {
         return Ok(());
     };
     let running_here = super::one(entity, JOB_RUN, "gitJobRunId", &current)?.is_some_and(|job| {
-        field(&job, "statusId").as_deref() == Some("running") && field(&job, "runnerId").as_deref() == Some(runner_id)
+        word_of(&job).as_deref() == Some("running") && field(&job, "runnerId").as_deref() == Some(runner_id)
     });
     if !running_here {
         release_runner(entity, runner_id, &current);

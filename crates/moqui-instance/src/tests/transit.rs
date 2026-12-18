@@ -275,7 +275,7 @@ fn the_approval_policy_waits_for_a_member_and_an_approval_is_bound_to_its_ask() 
         field_of(&facade, ACTION, "instanceActionId", &action_id, "report").contains(&format!("approved by {member}"))
     );
     assert_eq!(
-        field_of(&facade, ACTION, "instanceActionId", &action_id, "statusEnumId"),
+        field_of(&facade, ACTION, "instanceActionId", &action_id, "statusId"),
         "IasDone"
     );
     // the next unseal waits again

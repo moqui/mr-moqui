@@ -92,7 +92,7 @@ spec({
             put("moqui.resource.GitCiEnvironment", { gitCiEnvironmentId: "ci-deploytest", repositoryId: "mr-home", name: "deploytest",
                 instanceEnvironmentId: "deploytest", cloneUrl: MR_HOME_URL, requiredPipeline: "release" })
             put("moqui.resource.GitPipelineRun", { pipelineRunId: "deploytest-release", repositoryId: "mr-home", pipelineName: "release",
-                event: "push", refName: "refs/heads/master", commitId: MR_HOME_COMMIT, trusted: "Y", protectedRef: "Y", statusId: "success",
+                event: "push", refName: "refs/heads/master", commitId: MR_HOME_COMMIT, trusted: "Y", protectedRef: "Y", statusId: "GciSuccess",
                 createdDate: ec.user.nowTimestamp, finishedDate: ec.user.nowTimestamp })
             put("moqui.server.instance.InstanceImage", { instanceImageId: "MoquiDeployBase", instanceKindId: "mr-moqui",
                 imageName: "localhost/moqui:deploytest" })
@@ -113,6 +113,6 @@ feature("the InstanceDeploy rows are there, and its users sign in with a passwor
     then({ users, environment, run }) {
         users.every((user) => user.account != null && user.account.disabled == "N" && user.factor != null && user.factor.thruDate == null)
         environment.vaultId == "deploytest-vault"
-        run.statusId == "success"
+        run.statusId == "GciSuccess"
     },
 })

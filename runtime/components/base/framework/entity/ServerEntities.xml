@@ -154,13 +154,41 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="username" type="text-medium"/>
         <field name="accessToken" type="text-medium" encrypt="true"/>
         <field name="dataTypes" type="text-medium"><description>The data types to load, comma separated.</description></field>
-        <field name="status" type="text-short"><description>deployed (loaded, its data loaded), pending-restart (its
+        <field name="statusId" type="id"><description>Staged (a git deploy previewed), deployed (loaded, its data loaded), pending-restart (its
             files in place, loaded and its data loaded at the next start), failed, or removed (left out at the next
             start).</description></field>
         <field name="lastReport" type="text-very-long"/>
         <field name="changedDate" type="date-time"/>
         <field name="changedByUserId" type="id"/>
         <relationship type="one-nofk" related="moqui.resource.GitRepository" short-alias="gitRepository"/>
+        <relationship type="one" title="DeployedComponent" related="moqui.basic.StatusItem" short-alias="status"/>
+        <seed-data>
+            <moqui.basic.StatusType statusTypeId="DeployedComponent" description="Deployed component"/>
+            <moqui.basic.StatusItem statusId="DcpStaged" statusTypeId="DeployedComponent" sequenceNum="1" description="Staged"/>
+            <moqui.basic.StatusItem statusId="DcpPendingRestart" statusTypeId="DeployedComponent" sequenceNum="2" description="Pending restart"/>
+            <moqui.basic.StatusItem statusId="DcpDeployed" statusTypeId="DeployedComponent" sequenceNum="3" description="Deployed"/>
+            <moqui.basic.StatusItem statusId="DcpFailed" statusTypeId="DeployedComponent" sequenceNum="4" description="Failed"/>
+            <moqui.basic.StatusItem statusId="DcpRemoved" statusTypeId="DeployedComponent" sequenceNum="5" description="Removed"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpStaged" toStatusId="DcpDeployed" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpStaged" toStatusId="DcpPendingRestart" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpStaged" toStatusId="DcpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpStaged" toStatusId="DcpRemoved" transitionName="Remove"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpPendingRestart" toStatusId="DcpDeployed" transitionName="Load"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpPendingRestart" toStatusId="DcpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpPendingRestart" toStatusId="DcpRemoved" transitionName="Remove"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpDeployed" toStatusId="DcpPendingRestart" transitionName="Update"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpDeployed" toStatusId="DcpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpDeployed" toStatusId="DcpRemoved" transitionName="Remove"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpDeployed" toStatusId="DcpStaged" transitionName="Stage"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpFailed" toStatusId="DcpStaged" transitionName="Stage"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpFailed" toStatusId="DcpPendingRestart" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpFailed" toStatusId="DcpDeployed" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpFailed" toStatusId="DcpRemoved" transitionName="Remove"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpRemoved" toStatusId="DcpStaged" transitionName="Stage"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpRemoved" toStatusId="DcpPendingRestart" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpRemoved" toStatusId="DcpDeployed" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpRemoved" toStatusId="DcpFailed" transitionName="Fail"/>
+        </seed-data>
     </entity>
     <!-- The last attestation a component took (docs/tools/Component-Deploy.md "The gate"), kept apart from
         DeployedComponent so a discarded or removed component keeps it: an attestation issued at or before issuedDate is
@@ -186,10 +214,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="componentName" type="text-medium" not-null="true" create-only="true"/>
         <field name="historyDate" type="date-time" not-null="true" create-only="true"/>
         <field name="action" type="text-short"><description>load, deploy, update, remove, or data</description></field>
-        <field name="status" type="text-short"/>
+        <field name="statusId" type="id"/>
         <field name="commitId" type="text-medium"/>
         <field name="userId" type="id"/>
         <field name="report" type="text-very-long"/>
+        <relationship type="one" title="DeployedComponent" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="DEPLOY_HIST_COMPONENT"><index-field name="componentName"/><index-field name="historyDate"/></index>
     </entity>
 
@@ -665,7 +694,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="claimToken" type="id"/>
         <field name="claimedUntil" type="date-time"/>
         <field name="instanceActionId" type="id"/>
-        <field name="lastStatusEnumId" type="id"><description>IasDone or IasFailed</description></field>
+        <field name="lastStatusId" type="id"><description>IasDone or IasFailed</description></field>
         <field name="lastEndDate" type="date-time"/>
         <field name="lastActionId" type="id"/>
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
@@ -678,7 +707,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="instanceActionId" type="id" is-pk="true"/>
         <field name="appInstanceId" type="id"/>
         <field name="actionEnumId" type="id"/>
-        <field name="statusEnumId" type="id"/>
+        <field name="statusId" type="id"/>
         <field name="leaseId" type="id"/>
         <field name="machineAccess" type="text-indicator"/>
         <field name="gitDeploymentId" type="id"/>
@@ -707,8 +736,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.server.instance.AppInstance"/>
         <relationship type="one" title="Action" related="moqui.basic.Enumeration">
             <key-map field-name="actionEnumId"/></relationship>
-        <relationship type="one" title="Status" related="moqui.basic.Enumeration">
-            <key-map field-name="statusEnumId"/></relationship>
+        <relationship type="one" title="Status" related="moqui.basic.StatusItem"/>
         <index name="INST_ACTION_INST"><index-field name="appInstanceId"/><index-field name="startDate"/></index>
         <index name="INST_ACTION_DEPLOY"><index-field name="gitDeploymentId"/></index>
     </entity>

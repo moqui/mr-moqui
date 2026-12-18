@@ -113,7 +113,7 @@ pub fn release(facade: &EntityFacade, vault_id: &str, binding: &str, token: &str
         row.set("claimToken", Value::Null);
         row.set("claimedUntil", Value::Null);
         if let Some((status, action_id)) = ended {
-            row.set("lastStatusEnumId", Value::string(status));
+            row.set("lastStatusId", Value::string(status));
             row.set("lastEndDate", moqui_core::user::now_value());
             row.set("lastActionId", Value::string(action_id));
         }
@@ -162,7 +162,7 @@ pub fn failed_since(
         .one()?;
     Ok(row
         .filter(|row| {
-            field(row, "lastStatusEnumId") == crate::actions::FAILED
+            field(row, "lastStatusId") == crate::actions::FAILED
                 && row
                     .get("lastEndDate")
                     .and_then(moqui_core::user::value_millis)

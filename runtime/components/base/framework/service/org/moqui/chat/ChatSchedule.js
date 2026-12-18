@@ -185,12 +185,12 @@ function schedule(p) {
   if (access.isArchived) return refuse('archived', 'The room is archived')
   const sendAt = millis(p.sendDate)
   if (badTime(sendAt)) return refuse('badTime', 'Pick a time at least a minute from now and within a year')
-  const waiting = find(SCHEDULED).condition('senderUserId', me).condition('statusEnumId', 'CsmScheduled').count()
+  const waiting = find(SCHEDULED).condition('senderUserId', me).condition('statusId', 'CsmScheduled').count()
   if (waiting >= MAX_SCHEDULED) return refuse('tooMany', 'You have 100 scheduled messages: send or cancel some first')
   const encrypted = !!(access.room && (access.room.encrypted === true || access.room.encrypted === 'Y'))
   const row = ec.entity.makeValue(SCHEDULED)
   row.setSequencedIdPrimary()
-  const fields = { chatRoomId: p.chatRoomId, senderUserId: me, sendDate: new Date(sendAt), statusEnumId: 'CsmScheduled', attemptCount: 0,
+  const fields = { chatRoomId: p.chatRoomId, senderUserId: me, sendDate: new Date(sendAt), statusId: 'CsmScheduled', attemptCount: 0,
     replyToEventSeq: p.replyToEventSeq ?? null, threadRootEventSeq: p.threadRootEventSeq ?? null, createdDate: ec.user.nowTimestamp,
     screenPathJson: screensNow() }
   const ids = Array.from(new Set(Array.from(p.chatAttachmentIdList || []).map((id) => String(id || '').trim()).filter((id) => id)))
@@ -240,9 +240,9 @@ function listed(row, devices) {
       fileSize: file.fileSize != null ? Number(file.fileSize) : null }))
   const held = !!row.heldByDeviceId
   const device = held ? (row.heldByDeviceId in devices ? devices[row.heldByDeviceId] : liveDevice(row.senderUserId, row.heldByDeviceId)) : null
-  const waiting = row.statusEnumId === 'CsmScheduled'
+  const waiting = row.statusId === 'CsmScheduled'
   return { chatScheduledMessageId: row.chatScheduledMessageId, chatRoomId: row.chatRoomId, sendDate: millis(row.sendDate),
-    status: STATUS[row.statusEnumId] || null, body: row.body ?? null, bodyText: row.bodyText ?? null,
+    status: STATUS[row.statusId] || null, body: row.body ?? null, bodyText: row.bodyText ?? null,
     replyToEventSeq: row.replyToEventSeq != null ? Number(row.replyToEventSeq) : null,
     threadRootEventSeq: row.threadRootEventSeq != null ? Number(row.threadRootEventSeq) : null, files,
     held, heldByDeviceId: row.heldByDeviceId ?? null, heldByDeviceName: row.heldByDeviceName ?? null,
@@ -256,7 +256,7 @@ function listed(row, devices) {
 function update(p) {
   const row = mine(SCHEDULED, 'chatScheduledMessageId', p.chatScheduledMessageId, 'senderUserId')
   if (!row) return refuse('notFound', 'Scheduled message not found')
-  if (row.statusEnumId !== 'CsmScheduled') return refuse('notScheduled', 'This message was sent or is no longer scheduled')
+  if (row.statusId !== 'CsmScheduled') return refuse('notScheduled', 'This message was sent or is no longer scheduled')
   if (row.heldByDeviceId) {
     if (String(p.deviceId || '') !== row.heldByDeviceId) return refuse('notHolder', 'Only the device that keeps this message can change it')
     if (!blank(p.body)) return refuse('encryptedRoom', 'In an encrypted room the device that schedules a message keeps it: only its time is sent here')
@@ -297,9 +297,9 @@ function removeFiles(row) {
 function cancel(p) {
   const row = mine(SCHEDULED, 'chatScheduledMessageId', p.chatScheduledMessageId, 'senderUserId')
   if (!row) return refuse('notFound', 'Scheduled message not found')
-  if (row.statusEnumId !== 'CsmScheduled' && row.statusEnumId !== 'CsmFailed') return refuse('notScheduled', 'This message was sent or is no longer scheduled')
+  if (row.statusId !== 'CsmScheduled' && row.statusId !== 'CsmFailed') return refuse('notScheduled', 'This message was sent or is no longer scheduled')
   if (row.leaseDeviceId && millis(row.leaseExpireDate) > now()) return refuse('sending', 'This message is being sent now')
-  done(row, { statusEnumId: 'CsmCancelled' })
+  done(row, { statusId: 'CsmCancelled' })
   removeFiles(row)
   return {}
 }
@@ -322,7 +322,7 @@ function sendNow(p) {
   const row = mine(SCHEDULED, 'chatScheduledMessageId', p.chatScheduledMessageId, 'senderUserId', true)
   if (!row) return refuse('notFound', 'Scheduled message not found')
   if (row.heldByDeviceId) return refuse('notHolder', 'The device that keeps this message sends it')
-  if (row.statusEnumId !== 'CsmScheduled' && row.statusEnumId !== 'CsmFailed') return refuse('notScheduled', 'This message was sent or is no longer scheduled')
+  if (row.statusId !== 'CsmScheduled' && row.statusId !== 'CsmFailed') return refuse('notScheduled', 'This message was sent or is no longer scheduled')
   const result = deliverOne(row.chatScheduledMessageId, true)
   if (result.skipped) return refuse('notScheduled', 'This message was sent or is no longer scheduled')
   if (result.waiting) return refuse('locked', 'Your account is locked for a while: the message waits and goes after')
@@ -338,7 +338,7 @@ function sendNow(p) {
 function deliver(p) {
   const row = find(SCHEDULED).condition('chatScheduledMessageId', p.chatScheduledMessageId).forUpdate(true).one()
   // Send now takes a failed one again
-  const waiting = row && (row.statusEnumId === 'CsmScheduled' || (p.atOnce && row.statusEnumId === 'CsmFailed'))
+  const waiting = row && (row.statusId === 'CsmScheduled' || (p.atOnce && row.statusId === 'CsmFailed'))
   if (!waiting || row.heldByDeviceId) return { skipped: true }
   if (!p.atOnce && millis(row.sendDate) > now() + 1000) return { skipped: true }
   const refused = (code, text) => {
@@ -364,7 +364,7 @@ function deliver(p) {
   row.screenPathJson)
   if (sent.state === 'locked') return { waiting: true }
   if (sent.errors || sent.result.eventSeq == null) return refused(sent.result.reasonCode || 'sendRefused', sent.errors || null)
-  done(row, { statusEnumId: 'CsmSent', sentEventSeq: sent.result.eventSeq, sentDate: ec.user.nowTimestamp, attemptCount: Number(row.attemptCount || 0) + 1, lastAttemptDate: ec.user.nowTimestamp,
+  done(row, { statusId: 'CsmSent', sentEventSeq: sent.result.eventSeq, sentDate: ec.user.nowTimestamp, attemptCount: Number(row.attemptCount || 0) + 1, lastAttemptDate: ec.user.nowTimestamp,
     reasonCode: null, lastError: null })
   return { eventSeq: sent.result.eventSeq }
 }
@@ -388,7 +388,7 @@ function notifyFailed(row) {
 
 /** Fail a row: CsmFailed with the reason, no lease, the sender told and notified. */
 function failRow(row, reasonCode, lastError) {
-  row.setFields({ statusEnumId: 'CsmFailed', reasonCode: reasonCode || 'failed', lastError: lastError ? String(lastError).slice(0, 255) : null,
+  row.setFields({ statusId: 'CsmFailed', reasonCode: reasonCode || 'failed', lastError: lastError ? String(lastError).slice(0, 255) : null,
     leaseDeviceId: null, leaseExpireDate: null, reviewNeeded: null }, true, null, null)
   row.update()
   told(row.senderUserId, row.chatRoomId, 'scheduled')
@@ -401,7 +401,7 @@ function failRow(row, reasonCode, lastError) {
  */
 function fail(p) {
   const row = find(SCHEDULED).condition('chatScheduledMessageId', p.chatScheduledMessageId).forUpdate(true).one()
-  if (!row || (row.statusEnumId !== 'CsmScheduled' && row.statusEnumId !== 'CsmFailed')) return { failed: false }
+  if (!row || (row.statusId !== 'CsmScheduled' && row.statusId !== 'CsmFailed')) return { failed: false }
   const attempts = Number(row.attemptCount || 0) + 1
   if (blank(p.reasonCode) && attempts < MAX_ATTEMPTS) {
     row.setFields({ attemptCount: attempts, lastAttemptDate: ec.user.nowTimestamp, lastError: p.lastError ? String(p.lastError).slice(0, 255) : null }, true, null, null)
@@ -463,7 +463,7 @@ function sendDueMessages(p) {
   const cf = ec.entity.conditionFactory
   let sentCount = 0, failedCount = 0, left = 0
   // the messages the server holds: held ones never stand in their way
-  const due = Array.from(find(SCHEDULED).condition('statusEnumId', 'CsmScheduled').condition('heldByDeviceId', null)
+  const due = Array.from(find(SCHEDULED).condition('statusId', 'CsmScheduled').condition('heldByDeviceId', null)
     .condition(cf.makeCondition('sendDate', 'less-equals', ec.user.nowTimestamp))
     .selectField('chatScheduledMessageId').selectField('senderUserId').orderBy('sendDate').orderBy('chatScheduledMessageId').limit(limit).list())
   const bySender = {}
@@ -478,13 +478,13 @@ function sendDueMessages(p) {
   if (left) ec.logger.info(`${left} due chat messages wait for the next run of send#DueMessages`)
   // the held ones: a revoked device's (any time), and those due longer than awayDays (their device was not open since)
   const ends = []
-  for (const row of find(SCHEDULED).condition('statusEnumId', 'CsmScheduled').condition('heldByDeviceId', 'not-equals', null)
+  for (const row of find(SCHEDULED).condition('statusId', 'CsmScheduled').condition('heldByDeviceId', 'not-equals', null)
     .selectField('senderUserId').selectField('heldByDeviceId').distinct(true).limit(1000).list()) {
     if (liveDevice(row.senderUserId, row.heldByDeviceId)) continue
-    for (const gone of find(SCHEDULED).condition({ statusEnumId: 'CsmScheduled', senderUserId: row.senderUserId, heldByDeviceId: row.heldByDeviceId })
+    for (const gone of find(SCHEDULED).condition({ statusId: 'CsmScheduled', senderUserId: row.senderUserId, heldByDeviceId: row.heldByDeviceId })
       .selectField('chatScheduledMessageId').limit(200).list()) ends.push([gone.chatScheduledMessageId, 'deviceGone'])
   }
-  for (const row of find(SCHEDULED).condition('statusEnumId', 'CsmScheduled').condition('heldByDeviceId', 'not-equals', null)
+  for (const row of find(SCHEDULED).condition('statusId', 'CsmScheduled').condition('heldByDeviceId', 'not-equals', null)
     .condition(cf.makeCondition('sendDate', 'less-equals', new Date(now() - awayDays() * DAY))).selectField('chatScheduledMessageId')
     .orderBy('sendDate').limit(200).list()) ends.push([row.chatScheduledMessageId, 'deviceAway'])
   const ended = new Set()
@@ -508,8 +508,8 @@ function sentFor(row) {
 /** A held row whose message went: sent (late, or after a cancel, as it was). */
 function markSent(row, eventSeq) {
   const at = now()
-  done(row, { statusEnumId: 'CsmSent', sentEventSeq: Number(eventSeq), sentDate: new Date(at), reasonCode: null, lastError: null,
-    sentLate: at - millis(row.sendDate) > LATE_MS ? 'Y' : null, sentAfterCancel: row.statusEnumId === 'CsmCancelled' ? 'Y' : null })
+  done(row, { statusId: 'CsmSent', sentEventSeq: Number(eventSeq), sentDate: new Date(at), reasonCode: null, lastError: null,
+    sentLate: at - millis(row.sendDate) > LATE_MS ? 'Y' : null, sentAfterCancel: row.statusId === 'CsmCancelled' ? 'Y' : null })
 }
 
 /** The caller's held row by id, locked, with its message if it went; null when not theirs or not held. */
@@ -526,10 +526,10 @@ function heldRow(id) {
 function claimHeld(p) {
   const row = heldRow(p.chatScheduledMessageId)
   if (!row) return refuse('notFound', 'Scheduled message not found')
-  if (row.statusEnumId === 'CsmSent') return { claimed: false, sent: true }
+  if (row.statusId === 'CsmSent') return { claimed: false, sent: true }
   const made = sentFor(row)
   if (made) { markSent(row, made.eventSeq); return { claimed: false, sent: true } }
-  if (row.statusEnumId !== 'CsmScheduled') return { claimed: false, reasonCode: row.reasonCode || STATUS[row.statusEnumId] || null }
+  if (row.statusId !== 'CsmScheduled') return { claimed: false, reasonCode: row.reasonCode || STATUS[row.statusId] || null }
   if (String(p.deviceId || '') !== row.heldByDeviceId || !liveDevice(row.senderUserId, row.heldByDeviceId)) {
     return refuse('notHolder', 'Only the device that keeps this message sends it')
   }
@@ -560,7 +560,7 @@ function claimHeld(p) {
 function sendHeld(p) {
   const row = heldRow(p.chatScheduledMessageId)
   if (!row) return refuse('notFound', 'Scheduled message not found')
-  if (row.statusEnumId !== 'CsmScheduled' || row.leaseDeviceId !== String(p.deviceId || '') || !(millis(row.leaseExpireDate) > now())) {
+  if (row.statusId !== 'CsmScheduled' || row.leaseDeviceId !== String(p.deviceId || '') || !(millis(row.leaseExpireDate) > now())) {
     return refuse('notClaimed', 'This message is no longer waiting to be sent from this device')
   }
   const out = ec.service.sync().name(CHAT + 'send#Message').parameters({ chatRoomId: row.chatRoomId, encrypted: p.encrypted || null,
@@ -579,13 +579,13 @@ function sendHeld(p) {
 function completeHeld(p) {
   const row = heldRow(p.chatScheduledMessageId)
   if (!row) return refuse('notFound', 'Scheduled message not found')
-  if (row.statusEnumId === 'CsmSent') return { sent: true }
+  if (row.statusId === 'CsmSent') return { sent: true }
   const made = sentFor(row)
   if (made && (p.eventSeq == null || Number(made.eventSeq) === Number(p.eventSeq))) {
     markSent(row, made.eventSeq)
     return { sent: true, sentLate: row.sentLate === 'Y' }
   }
-  if (row.statusEnumId !== 'CsmScheduled') return refuse('notScheduled', 'This message was sent or is no longer scheduled')
+  if (row.statusId !== 'CsmScheduled') return refuse('notScheduled', 'This message was sent or is no longer scheduled')
   if (String(p.deviceId || '') !== row.heldByDeviceId) return refuse('notHolder', 'Only the device that keeps this message sends it')
   if (p.draftLost === true || p.draftLost === 'true') {
     failRow(row, 'draftLost', null)
@@ -602,7 +602,7 @@ function completeHeld(p) {
 function reportHeld(p) {
   const row = heldRow(p.chatScheduledMessageId)
   if (!row) return refuse('notFound', 'Scheduled message not found')
-  if (row.statusEnumId !== 'CsmScheduled') return { failed: false }
+  if (row.statusId !== 'CsmScheduled') return { failed: false }
   if (String(p.deviceId || '') !== row.heldByDeviceId) return refuse('notHolder', 'Only the device that keeps this message sends it')
   if (p.review === true || p.review === 'true') {
     row.setFields({ reviewNeeded: 'Y', leaseDeviceId: null, leaseExpireDate: null }, true, null, null)
@@ -636,18 +636,18 @@ function setReminder(p) {
   const at = millis(p.remindDate)
   if (badTime(at)) return refuse('badTime', 'Pick a time at least a minute from now and within a year')
   const pending = find(REMINDER).condition('userId', me).condition('chatRoomId', p.chatRoomId).condition('eventSeq', Number(p.eventSeq))
-    .condition('statusEnumId', 'CrmPending').forUpdate(true).list()
+    .condition('statusId', 'CrmPending').forUpdate(true).list()
   let row = pending.length ? pending[0] : null
   if (row) {
     row.setFields({ remindDate: new Date(at), screenPathJson: screensNow() }, true, null, null)
     row.update()
   } else {
-    if (find(REMINDER).condition('userId', me).condition('statusEnumId', 'CrmPending').count() >= MAX_REMINDERS) {
+    if (find(REMINDER).condition('userId', me).condition('statusId', 'CrmPending').count() >= MAX_REMINDERS) {
       return refuse('tooMany', 'You have 200 reminders: cancel some first')
     }
     row = ec.entity.makeValue(REMINDER)
     row.setSequencedIdPrimary()
-    row.setFields({ userId: me, chatRoomId: p.chatRoomId, eventSeq: Number(p.eventSeq), remindDate: new Date(at), statusEnumId: 'CrmPending',
+    row.setFields({ userId: me, chatRoomId: p.chatRoomId, eventSeq: Number(p.eventSeq), remindDate: new Date(at), statusId: 'CrmPending',
       screenPathJson: screensNow(), createdDate: ec.user.nowTimestamp }, true, null, null)
     row.create()
   }
@@ -659,8 +659,8 @@ function setReminder(p) {
 function cancelReminder(p) {
   const row = mine(REMINDER, 'chatMessageReminderId', p.chatMessageReminderId, 'userId')
   if (!row) return refuse('notFound', 'Reminder not found')
-  if (row.statusEnumId === 'CrmPending') {
-    row.set('statusEnumId', 'CrmCancelled')
+  if (row.statusId === 'CrmPending') {
+    row.set('statusId', 'CrmCancelled')
     row.update()
     told(row.userId, row.chatRoomId, 'reminder')
   }
@@ -683,9 +683,9 @@ function senderName(event) {
 /** fire#Reminder (its own transaction): one reminder that is due. Out: fired, dropped, waiting (a sign-in lock). */
 function fire(p) {
   const row = find(REMINDER).condition('chatMessageReminderId', p.chatMessageReminderId).forUpdate(true).one()
-  if (!row || row.statusEnumId !== 'CrmPending' || millis(row.remindDate) > now() + 1000) return {}
+  if (!row || row.statusId !== 'CrmPending' || millis(row.remindDate) > now() + 1000) return {}
   const drop = (reasonCode) => {
-    row.setFields({ statusEnumId: 'CrmDropped', reasonCode }, true, null, null)
+    row.setFields({ statusId: 'CrmDropped', reasonCode }, true, null, null)
     row.update()
     told(row.userId, row.chatRoomId, 'reminder')
     return { dropped: true }
@@ -713,7 +713,7 @@ function fire(p) {
     messageEventSeq: Number(row.eventSeq), actorUserId: event.senderUserId ?? null, chatActorId: event.senderActorId ?? null,
     activityDate: ec.user.nowTimestamp }, true, null, null)
   activity.create()
-  row.setFields({ statusEnumId: 'CrmFired', firedDate: ec.user.nowTimestamp }, true, null, null)
+  row.setFields({ statusId: 'CrmFired', firedDate: ec.user.nowTimestamp }, true, null, null)
   row.update()
   // the push and the notification: one that fails is logged, and the reminder still fired (its Activity row holds it)
   ec.message.pushErrors()
@@ -741,7 +741,7 @@ function fire(p) {
 function sendDueReminders(p) {
   const limit = p.limit > 0 ? Number(p.limit) : 500
   const cf = ec.entity.conditionFactory
-  const due = Array.from(find(REMINDER).condition('statusEnumId', 'CrmPending').condition(cf.makeCondition('remindDate', 'less-equals', ec.user.nowTimestamp))
+  const due = Array.from(find(REMINDER).condition('statusId', 'CrmPending').condition(cf.makeCondition('remindDate', 'less-equals', ec.user.nowTimestamp))
     .selectField('chatMessageReminderId').orderBy('remindDate').orderBy('chatMessageReminderId').limit(limit).list())
   let firedCount = 0, droppedCount = 0, waitingCount = 0
   for (const row of due) {
@@ -770,15 +770,15 @@ function getSchedule() {
   if (!me) return { scheduledList: [], reminderList: [] }
   const cf = ec.entity.conditionFactory
   const rows = Array.from(find(SCHEDULED).condition('senderUserId', me).condition(cf.makeCondition([
-    cf.makeCondition('statusEnumId', 'in', ['CsmScheduled', 'CsmFailed']),
-    cf.makeCondition([cf.makeCondition('statusEnumId', 'equals', 'CsmSent'), cf.makeCondition('lateSeenDate', 'equals', null),
+    cf.makeCondition('statusId', 'in', ['CsmScheduled', 'CsmFailed']),
+    cf.makeCondition([cf.makeCondition('statusId', 'equals', 'CsmSent'), cf.makeCondition('lateSeenDate', 'equals', null),
       cf.makeCondition([cf.makeCondition('sentLate', 'equals', 'Y'), cf.makeCondition('sentAfterCancel', 'equals', 'Y')], 'or'),
       cf.makeCondition('sentDate', 'greater-equals', new Date(now() - KEEP_DAYS * DAY))], 'and')], 'or'))
     .orderBy('sendDate').orderBy('chatScheduledMessageId').limit(MAX_SCHEDULED * 2).list())
   const devices = {}
   for (const row of rows) if (row.heldByDeviceId && !(row.heldByDeviceId in devices)) devices[row.heldByDeviceId] = liveDevice(me, row.heldByDeviceId)
   const scheduledList = rows.map((row) => listed(row, devices))
-  const reminders = Array.from(find(REMINDER).condition('userId', me).condition('statusEnumId', 'CrmPending').orderBy('remindDate')
+  const reminders = Array.from(find(REMINDER).condition('userId', me).condition('statusId', 'CrmPending').orderBy('remindDate')
     .orderBy('chatMessageReminderId').limit(MAX_REMINDERS).list())
   const reminderList = []
   // what is kept from an agent whose read this is (ChatExpiry.js): its own rooms' texts waiting to be sent, and a message's words
@@ -815,7 +815,7 @@ function clean(p) {
   const at = now()
   const cf = ec.entity.conditionFactory
   let removedCount = 0
-  const old = (status, field) => Array.from(find(SCHEDULED).condition('statusEnumId', status)
+  const old = (status, field) => Array.from(find(SCHEDULED).condition('statusId', status)
     .condition(cf.makeCondition(field, 'less', new Date(at - KEEP_DAYS * DAY))).limit(1000).list())
   for (const row of old('CsmSent', 'sentDate').concat(old('CsmCancelled', 'lastUpdatedStamp'), old('CsmFailed', 'lastUpdatedStamp'))) {
     try {
@@ -827,7 +827,7 @@ function clean(p) {
     }
   }
   try {
-    removedCount += find(REMINDER).condition('statusEnumId', 'in', ['CrmFired', 'CrmCancelled', 'CrmDropped'])
+    removedCount += find(REMINDER).condition('statusId', 'in', ['CrmFired', 'CrmCancelled', 'CrmDropped'])
       .condition(cf.makeCondition('lastUpdatedStamp', 'less', new Date(at - KEEP_DAYS * DAY))).deleteAll()
   } catch (err) {
     ec.logger.error(`Could not remove old chat reminders: ${message(err)}`)

@@ -26,7 +26,7 @@ use moqui_lib::object::Value;
 
 use super::{
     add_caught, add_error, authz_disabled, current_user, field_value, int, may, none, number, out, provider, refuse,
-    text,
+    status_value, text, word_of,
 };
 use super::{Out, Parameters};
 use crate::ci::file::Event;
@@ -230,7 +230,8 @@ fn request_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out
     )?;
     Ok(out([
         ("deploymentId", Value::string(&requested.deployment_id)),
-        ("statusId", Value::string(&requested.status)),
+        ("statusId", status_value(DEPLOYMENT, &requested.status)),
+        ("statusCode", Value::string(&requested.status)),
         (
             "pipelineRunId",
             requested.pipeline_run_id.map_or(Value::Null, Value::string),
@@ -322,7 +323,10 @@ fn decide_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out 
             .get("leaseApproval")
             .filter(|value| !matches!(value, Value::Null)),
     ) {
-        Ok(status) => Ok(out([("statusId", Value::string(status))])),
+        Ok(status) => Ok(out([
+            ("statusId", status_value(DEPLOYMENT, &status)),
+            ("statusCode", Value::string(status)),
+        ])),
         Err(err) => {
             add_caught(err.message(), &err);
             none()
@@ -343,7 +347,10 @@ fn cancel_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out 
         return none();
     }
     match deploy::cancel(facade, &deployment, current_user().as_deref()) {
-        Ok(()) => Ok(out([("statusId", Value::string(deploy::CANCELLED))])),
+        Ok(()) => Ok(out([
+            ("statusId", status_value(DEPLOYMENT, deploy::CANCELLED)),
+            ("statusCode", Value::string(deploy::CANCELLED)),
+        ])),
         Err(err) => {
             add_caught(err.message(), &err);
             none()
@@ -371,6 +378,7 @@ fn deployment_value(facade: &EntityFacade, row: &EntityValue, maintainer: bool) 
         copy("refName"),
         copy("componentName"),
         copy("statusId"),
+        ("statusCode", crate::ci::opt(crate::ci::word_of(row))),
         copy("pipelineRunId"),
         ("runNum", run_num.map_or(Value::Null, int)),
         copy("requestedByUserId"),
@@ -412,6 +420,9 @@ fn find_git_deployments(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 find = find.eq(field_name, Value::string(value));
             }
         }
+        if let Some(word) = text(parameters, "statusCode") {
+            find = find.eq("statusId", status_value(DEPLOYMENT, word));
+        }
         Ok(find)
     };
     let count = filtered()?.count()?;
@@ -439,7 +450,7 @@ fn get_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return none();
     };
     let repository = field(&deployment, "repositoryId").unwrap_or_default();
-    let state = field(&deployment, "statusId").unwrap_or_default();
+    let state = word_of(&deployment).unwrap_or_default();
     let can_decide = state == deploy::WAITING_APPROVAL && may_decide(facade, &deployment).is_ok();
     let mine = current_user().is_some() && current_user() == field(&deployment, "requestedByUserId");
     let can_cancel = (mine || may(&repository, "update"))

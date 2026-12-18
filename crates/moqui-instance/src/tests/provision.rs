@@ -147,7 +147,7 @@ fn actions(facade: &EntityFacade, instance_id: &str) -> Vec<(String, String)> {
             .map(|row| {
                 (
                     crate::common::field(row, "actionEnumId"),
-                    crate::common::field(row, "statusEnumId"),
+                    crate::common::field(row, "statusId"),
                 )
             })
             .collect()
@@ -797,13 +797,7 @@ fn an_action_asked_from_a_screen_waits_for_its_lease_then_runs() {
     fleet.vault.approve(&lease_id);
     let until = std::time::Instant::now() + Duration::from_secs(10);
     let status = loop {
-        let status = field_of(
-            &facade,
-            ACTION,
-            "instanceActionId",
-            &requested.action_id,
-            "statusEnumId",
-        );
+        let status = field_of(&facade, ACTION, "instanceActionId", &requested.action_id, "statusId");
         // a waiting action is running once its lease opens, then done
         let busy = status == crate::actions::WAITING || status == crate::actions::RUNNING;
         if !busy || std::time::Instant::now() > until {
@@ -832,15 +826,7 @@ fn a_waiting_action_starts_once_its_request_commits_and_runs_as_who_asked() {
     let lease_id = requested.lease_id.clone().unwrap();
     fleet.vault.approve(&lease_id);
     login(&fleet.vault.maker.user);
-    let status = || {
-        field_of(
-            &facade,
-            ACTION,
-            "instanceActionId",
-            &requested.action_id,
-            "statusEnumId",
-        )
-    };
+    let status = || field_of(&facade, ACTION, "instanceActionId", &requested.action_id, "statusId");
     std::thread::sleep(Duration::from_millis(500));
     // its lease is open, and nothing ran: the request has not committed
     assert_eq!(status(), crate::actions::WAITING);

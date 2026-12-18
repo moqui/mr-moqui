@@ -458,7 +458,7 @@ fn the_size_cap_holds_for_each_pairing_alone() {
     let failed: Vec<String> = facade
         .find(QUEUE_ITEM)
         .unwrap()
-        .eq("statusEnumId", Value::string(FAILED))
+        .eq("statusId", Value::string(FAILED))
         .order_by("conversationKey", false)
         .disable_authz()
         .list()
@@ -512,7 +512,7 @@ fn the_cap_spares_accepted_mail_and_mail_waits_past_its_share() {
     let failed: Vec<String> = facade
         .find(QUEUE_ITEM)
         .unwrap()
-        .eq("statusEnumId", Value::string(FAILED))
+        .eq("statusId", Value::string(FAILED))
         .disable_authz()
         .list()
         .unwrap()
@@ -535,7 +535,7 @@ fn the_cap_spares_accepted_mail_and_mail_waits_past_its_share() {
     let pending: Vec<String> = facade
         .find(QUEUE_ITEM)
         .unwrap()
-        .eq("statusEnumId", Value::string(PENDING))
+        .eq("statusId", Value::string(PENDING))
         .disable_authz()
         .list()
         .unwrap()

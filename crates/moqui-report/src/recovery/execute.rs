@@ -18,7 +18,7 @@ use serde_json::{json, Value as Json};
 pub(crate) const ACTION: &str = "moqui.monitor.RecoveryAction";
 pub(crate) const ADAPTER: &str = "moqui.monitor.RecoveryAdapter";
 /// Statuses of an action that holds its scope.
-pub(crate) const ACTIVE: [&str; 3] = ["Persisted", "Running", "AwaitingOperator"];
+pub(crate) const ACTIVE: [&str; 3] = ["RcaPersisted", "RcaRunning", "RcaAwaitingOperator"];
 /// Webhook attempts before an action waits only for its deadline.
 const MAX_ATTEMPTS: i64 = 5;
 /// The route of System › Monitor, where an incident opens.
@@ -182,7 +182,7 @@ pub(crate) fn start(
         row.set("idempotencyKey", Value::string(&key));
         row.set("callbackTokenHash", Value::String(sha256(&token)));
         row.set("leaseToken", lease.clone().map_or(Value::Null, Value::String));
-        row.set("statusId", Value::string("Persisted"));
+        row.set("statusId", Value::string("RcaPersisted"));
         row.set("attempts", Value::I64(0));
         row.set("createdDate", stamp(now));
         row.set("deadlineDate", stamp(now + deadline));
@@ -269,7 +269,7 @@ fn apply(
     let action_id = field(row, "recoveryActionId");
     let summary = match ran {
         Ran::Succeeded { undo, state } => {
-            row.set("statusId", Value::string("Succeeded"));
+            row.set("statusId", Value::string("RcaSucceeded"));
             row.set("effectiveDate", stamp(now));
             if let Some(undo) = undo {
                 row.set("undoJson", Value::String(undo.to_string()));
@@ -279,7 +279,7 @@ fn apply(
             format!("{} {} took effect: {state}", field(row, "action"), field(row, "target"))
         }
         Ran::Running { external, note } => {
-            row.set("statusId", Value::string("Running"));
+            row.set("statusId", Value::string("RcaRunning"));
             if let Some(external) = external {
                 row.set("externalId", Value::String(external));
             }
@@ -287,11 +287,11 @@ fn apply(
             format!("{} accepted by the controller", field(row, "action"))
         }
         Ran::AwaitingOperator => {
-            row.set("statusId", Value::string("AwaitingOperator"));
+            row.set("statusId", Value::string("RcaAwaitingOperator"));
             format!("{} waits for an operator to carry it out", field(row, "action"))
         }
         Ran::Failed(reason) => {
-            row.set("statusId", Value::string("Failed"));
+            row.set("statusId", Value::string("RcaFailed"));
             row.set("responseText", Value::string(&reason));
             finish(ec, entity, row, now);
             format!("{} failed: {reason}", field(row, "action"))
@@ -668,7 +668,7 @@ fn instance_status(entity: &EntityFacade, row: &EntityValue) -> Result<Option<Ra
         return Ok(Some(Ran::Failed(format!("InstanceAction {id} is gone"))));
     };
     let report = field(&action, "report");
-    Ok(match field(&action, "statusEnumId").as_str() {
+    Ok(match field(&action, "statusId").as_str() {
         "IasDone" => Some(Ran::Succeeded {
             undo: None,
             state: format!("InstanceAction {id} done: {report}"),
@@ -730,8 +730,8 @@ fn refused_by_decision(
         return Ok(Some(format!("the action is not the one decision {decision_id} chose")));
     }
     let allowed = match field(&decision, "statusId").as_str() {
-        "Approved" => true,
-        "Blocked" => !action.is_some_and(Action::changes_system),
+        "RcdApproved" => true,
+        "RcdBlocked" => !action.is_some_and(Action::changes_system),
         _ => false,
     };
     Ok((!allowed).then(|| format!("decision {decision_id} is not approved")))
@@ -748,7 +748,7 @@ pub(crate) fn advance(
 ) -> Result<(), Error> {
     let status = field(row, "statusId");
     if millis(row.get("deadlineDate")).is_some_and(|deadline| now > deadline) {
-        row.set("statusId", Value::string("TimedOut"));
+        row.set("statusId", Value::string("RcaTimedOut"));
         cancel_on_manager(entity, row, "timed out");
         finish(ec, entity, row, now);
         row.update(entity)?;
@@ -767,7 +767,7 @@ pub(crate) fn advance(
     }
     let attempts = millis(row.get("attempts")).unwrap_or(0);
     match status.as_str() {
-        "Persisted" if attempts < MAX_ATTEMPTS => {
+        "RcaPersisted" if attempts < MAX_ATTEMPTS => {
             // a row written around the services (a generic write, a load) has no decision that allows it, and an
             // allowed one does not run while the emergency stop is on (plans/archive/Security-Review-Medium.md SEC-TLS-11)
             let action = Action::parse(&field(row, "action"));
@@ -779,7 +779,7 @@ pub(crate) fn advance(
             }
             attempt(ec, entity, row, incident, contact, None, now)
         }
-        "Running" => {
+        "RcaRunning" => {
             let adapter_id = field(row, "recoveryAdapterId");
             let Some(adapter) = adapters(entity)?.into_iter().find(|adapter| adapter.id == adapter_id) else {
                 return Ok(());
@@ -921,7 +921,7 @@ pub(crate) fn cancel(
     if !ACTIVE.contains(&field(row, "statusId").as_str()) {
         return Err(fail("only an active action can be cancelled"));
     }
-    row.set("statusId", Value::string("Cancelled"));
+    row.set("statusId", Value::string("RcaCancelled"));
     cancel_on_manager(entity, row, "cancelled");
     finish(ec, entity, row, now);
     row.update(entity)

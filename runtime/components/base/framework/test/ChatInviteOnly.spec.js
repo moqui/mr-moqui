@@ -112,7 +112,7 @@ feature("an invite-only room takes its maker's first row, and a person by an inv
         shared.notTheirs.reasonCode == "notFound"
         shared.accept.errors == ""
         shared.acceptAgain.reasonCode == "notFound"
-        shared.inviteRow.statusEnumId == "CriAccepted"
+        shared.inviteRow.statusId == "CriAccepted"
         shared.inviteRow.joinedDate != null
         shared.backWithout.includes("accepting an invite")
         shared.back.errors == ""

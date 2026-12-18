@@ -241,7 +241,7 @@ feature("a read receipt is past delivered, and a final one names the provider's 
         sys(() => {
             const row = ec.entity.makeValue("moqui.chat.ChatBridgeDelivery")
             row.setFields({chatBridgeDeliveryId: "RICH_SPEC_DELIVERY", chatRoomId: roomId, eventSeq: cardSeq, chatRoomBridgeId: "RICH_SPEC_MAP",
-                chatBridgeId: BRIDGE, statusEnumId: "CdsAccepted", remoteEventId: "SM-rich-1", providerContentId: content,
+                chatBridgeId: BRIDGE, statusId: "CdsAccepted", remoteEventId: "SM-rich-1", providerContentId: content,
                 createdDate: ec.user.nowTimestamp}, true, null, null)
             row.create()
         })
@@ -256,7 +256,7 @@ feature("a read receipt is past delivered, and a final one names the provider's 
         sys(() => {
             const failed = ec.entity.makeValue("moqui.chat.ChatBridgeDelivery")
             failed.setFields({chatBridgeDeliveryId: "RICH_SPEC_FAILED", chatRoomId: roomId, eventSeq: cardSeq + 1, chatRoomBridgeId: "RICH_SPEC_MAP",
-                chatBridgeId: BRIDGE, statusEnumId: "CdsFailed", remoteEventId: "SM-rich-2", receiptStatus: "failed", createdDate: ec.user.nowTimestamp}, true, null, null)
+                chatBridgeId: BRIDGE, statusId: "CdsFailed", remoteEventId: "SM-rich-2", receiptStatus: "failed", createdDate: ec.user.nowTimestamp}, true, null, null)
             failed.create()
         })
         const lateRead = sys(() => run("org.moqui.chat.ChatBridgeServices.note#DeliveryReceipt", {chatBridgeId: BRIDGE, remoteEventId: "SM-rich-2", status: "read"}))
@@ -273,7 +273,7 @@ feature("a read receipt is past delivered, and a final one names the provider's 
         row.providerContentId == null
         lateRead.out.changed == false
         failedRow.receiptStatus == "failed"
-        failedRow.statusEnumId == "CdsFailed"
+        failedRow.statusId == "CdsFailed"
     }
 })
 

@@ -100,7 +100,7 @@ pub fn record(
     row.set_sequenced_id_primary(facade)?;
     row.set("appInstanceId", Value::string(instance_id));
     row.set("actionEnumId", Value::string(action_enum(verb)));
-    row.set("statusEnumId", Value::string(status));
+    row.set("statusId", Value::string(status));
     if let Some(lease_id) = lease_id {
         row.set("leaseId", Value::string(lease_id));
     }
@@ -140,7 +140,7 @@ pub fn cancel_waiting(
     let Some(row) = one(facade, ACTION, "instanceActionId", action_id)? else {
         return Err(fail(format!("No InstanceAction {action_id}")));
     };
-    if field(&row, "statusEnumId") != WAITING {
+    if field(&row, "statusId") != WAITING {
         return Ok(false);
     }
     finish(facade, action_id, FAILED, why)?;
@@ -191,7 +191,7 @@ pub fn finish(facade: &EntityFacade, action_id: &str, status: &str, report: &str
     let Some(mut row) = one(facade, ACTION, "instanceActionId", action_id)? else {
         return Err(fail(format!("No InstanceAction {action_id}")));
     };
-    row.set("statusEnumId", Value::string(status));
+    row.set("statusId", Value::string(status));
     if !report.is_empty() {
         row.set("report", Value::string(report));
     }
@@ -530,7 +530,7 @@ pub fn wait_then_run(
                 one(&facade, ACTION, "instanceActionId", &waiting_action)
                     .ok()
                     .flatten()
-                    .map(|row| field(&row, "statusEnumId"))
+                    .map(|row| field(&row, "statusId"))
                     .unwrap_or_default()
             };
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -279,7 +279,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="instanceActionId"/>
-            <parameter name="statusEnumId"/>
+            <parameter name="statusId"/>
             <parameter name="leaseId"/>
         </out-parameters>
     </service>
@@ -403,7 +403,7 @@ along with this software (see the LICENSE.md file). If not, see
         <implements service="org.moqui.dev.InstanceServices.define#InstanceDeployParameters"/>
         <out-parameters>
             <parameter name="instanceActionId"/>
-            <parameter name="statusEnumId"/>
+            <parameter name="statusId"/>
             <parameter name="leaseId"/>
         </out-parameters>
     </service>
@@ -457,7 +457,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="instanceActionId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="instanceActionId"/>
-            <parameter name="statusEnumId"/>
+            <parameter name="statusId"/>
         </out-parameters>
     </service>
     <!-- Monitor (plans/archive/Vault-Instances.md §4.8) -->
@@ -542,7 +542,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="instanceActionId"/>
-            <parameter name="statusEnumId"/>
+            <parameter name="statusId"/>
             <parameter name="leaseId"/>
             <parameter name="bindingList" type="List"/>
             <parameter name="notRotatedList" type="List"/>

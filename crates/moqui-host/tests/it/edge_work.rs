@@ -246,7 +246,7 @@ fn item(edge: &Gate, payload: &str) -> (String, String) {
             .unwrap()
             .unwrap_or_else(|| panic!("no item {payload}"));
         let text = |field: &str| row.get(field).map(to_plain_string).unwrap_or_default();
-        (text("statusEnumId"), text("leaseOwner"))
+        (text("statusId"), text("leaseOwner"))
     })
 }
 

@@ -612,7 +612,7 @@ pub(crate) fn request_instance_action(params: &Params, facade: &EntityFacade) ->
     )?;
     Ok(out([
         ("instanceActionId", Value::string(requested.action_id)),
-        ("statusEnumId", Value::string(requested.status)),
+        ("statusId", Value::string(requested.status)),
         ("leaseId", requested.lease_id.map_or(Value::Null, Value::string)),
     ]))
 }
@@ -1026,7 +1026,7 @@ fn request_instance_deploy(params: &Params, facade: &EntityFacade) -> Out {
     )?;
     Ok(out([
         ("instanceActionId", Value::string(requested.action_id)),
-        ("statusEnumId", Value::string(requested.status)),
+        ("statusId", Value::string(requested.status)),
         ("leaseId", requested.lease_id.map_or(Value::Null, Value::string)),
     ]))
 }
@@ -1035,7 +1035,7 @@ fn request_instance_deploy(params: &Params, facade: &EntityFacade) -> Out {
 /// gate, and the lease of what the deploy opens, held on this member.
 fn prepare_git_deployment(params: &Params, facade: &EntityFacade) -> Out {
     let deployment_id = required(params, "deploymentId")?;
-    deployment_step(facade, &deployment_id, "waiting-pipeline", None)?;
+    deployment_step(facade, &deployment_id, "GdpWaitingPipeline", None)?;
     check_deploy_caller(&deployment_environment(facade, &deployment_id)?, facade)?;
     let _authz = authz_off();
     let prepared = crate::deploy::prepare_git(facade, &*registry()?, &required(params, "deploymentId")?)?;
@@ -1053,7 +1053,7 @@ fn prepare_git_deployment(params: &Params, facade: &EntityFacade) -> Out {
 /// environment's machine access.
 fn deploy_git_deployment(params: &Params, facade: &EntityFacade) -> Out {
     let deployment_id = required(params, "deploymentId")?;
-    deployment_step(facade, &deployment_id, "deploying", Some(&text(params, "leaseId")))?;
+    deployment_step(facade, &deployment_id, "GdpDeploying", Some(&text(params, "leaseId")))?;
     check_deploy_caller(&deployment_environment(facade, &deployment_id)?, facade)?;
     let _authz = authz_off();
     let component = crate::deploy::Component {
@@ -1169,7 +1169,7 @@ fn approve_instance_deploy(params: &Params, facade: &EntityFacade) -> Out {
     let row = instance(facade, &field(&action, "appInstanceId"))?;
     check_deploy_caller(&field(&row, "environmentId"), facade)?;
     let stored = field(&action, "deployRequest");
-    if field(&action, "statusEnumId") != crate::actions::WAITING
+    if field(&action, "statusId") != crate::actions::WAITING
         || !field(&action, "leaseId").is_empty()
         || stored.is_empty()
     {
@@ -1211,7 +1211,7 @@ fn approve_instance_deploy(params: &Params, facade: &EntityFacade) -> Out {
             "instanceActionId",
             Value::string(outcome.action_ids.last().cloned().unwrap_or_default()),
         ),
-        ("statusEnumId", Value::string(crate::actions::DONE)),
+        ("statusId", Value::string(crate::actions::DONE)),
     ]))
 }
 
