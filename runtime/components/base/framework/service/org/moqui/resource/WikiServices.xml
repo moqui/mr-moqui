@@ -2328,8 +2328,24 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.popErrors();
                 }
                 if (fileOut == null) return;
-                // deleted before it was indexed: out of the index, as a deleted page is
-                if (!fileOut.exists) { deleted = true; return; }
+                // deleted before it was indexed: out of the index, as a deleted page is, but only when it is certainly not
+                // there: a file or folder that cannot be looked at (a permission, a network file system's failure) keeps
+                // the page in the index until it can be
+                if (!fileOut.exists) {
+                    // true or false, or null when it cannot be told, which is logged
+                    const there = (location) => {
+                        try {
+                            return !!ec.resource.getLocationReference(location).tryExists();
+                        } catch (e) {
+                            ec.logger.warn(`Wiki page ${document.pagePath || ""} of space ${document.wikiSpaceId} is kept in the index: ${location} could not be looked at: ${e?.message ?? e}`);
+                            return null;
+                        }
+                    };
+                    const pageLocation = String(fileOut.pageLocation || "");
+                    const folder = pageLocation.substring(0, pageLocation.lastIndexOf("/"));
+                    if (pageLocation && there(pageLocation) === false && (!folder || there(folder) !== null)) deleted = true;
+                    return;
+                }
                 const pageLocation = fileOut.pageLocation;
                 const there = !fileOut.folderPage || !!fileOut.pageReference?.exists;
                 let text = "";

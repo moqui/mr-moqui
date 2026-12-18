@@ -35,6 +35,14 @@ use crate::string::to_string_clean_bom;
 pub trait Resource: Sized + Clone {
     fn location(&self) -> &str;
     fn exists(&self) -> bool;
+    /// [`Self::exists`], or the error when it cannot be told, rather than taking it for not there.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot say whether the resource is there.
+    fn try_exists(&self) -> Result<bool, Error> {
+        Ok(self.exists())
+    }
     fn is_file(&self) -> bool;
     fn is_directory(&self) -> bool;
     fn read_bytes(&self) -> Result<Vec<u8>, Error>;
@@ -378,6 +386,10 @@ impl Resource for FileResource {
 
     fn exists(&self) -> bool {
         crate::vfs::exists(&self.path)
+    }
+
+    fn try_exists(&self) -> Result<bool, Error> {
+        crate::vfs::try_exists(&self.path).map_err(|err| Error::new(format!("{}: {err}", self.location)))
     }
 
     fn is_file(&self) -> bool {
