@@ -16,7 +16,7 @@ change.
 | 3. Extensions (K5) | Built December 18 |
 | 4. Mantle fields | Built December 18 |
 | 5. The sweep: shapes, lifecycles, the listed names | Built December 18 |
-| 6. Finds and locking | Finds built and the locking convention written December 18; of the [edits with no check](#edits-with-no-check), groups 1 and 2 were chosen |
+| 6. Finds and locking | Finds built and the locking convention written December 18; of the [edits with no check](#edits-with-no-check), groups 1 and 2 are built |
 | 7. Close | Regression suites, lints, import evidence and both databases pass December 18; the edit checks and the import rehearsal are in [Remaining-Work](Remaining-Work.md#data-model-before-010) |
 
 ## Decisions
@@ -118,7 +118,7 @@ parameter is an addition, at any time.
 | 5. Assets and places | `update#Asset`, `update#Facility`, `update#FacilityCertification`, `store#WorkCenter` | As 3 |
 | 6. Service settings | `save#ServiceQueue`, `save#CaseTemplate`, `save#AssignmentRule`, `store#CallQueue`, `store#VoiceTrunk`, `store#IvrMenu`, `save#Definition` (reports), `update#DataDocument`, `update#GitRepository` | Few people edit these; the audit log has most |
 
-Proposed: groups 1 and 2, by an optional `lastUpdatedStamp` that the form sends and the service compares under a lock (the
+Built December 18: groups 1 and 2 (sales agreements had the check), by an optional `lastUpdatedStamp` that the form sends and the service compares under a lock (the
 convention in [Practices-App-Dev](../docs/dev/Practices-App-Dev.md#failure-tolerance-and-errors)), not by
 `optimistic-lock` on the entities, which status changes, totals and jobs write too.
 
