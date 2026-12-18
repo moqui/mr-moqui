@@ -907,8 +907,10 @@ class LocationShareService : Service(), LocationListener {
             return
         }
         val interval = LocationRules.serviceIntervalMs(sent.map { it.approximate to it.intervalMs }, moving)
-        // still: balanced accuracy (Wi-Fi and cell), the GPS off between fixes
-        val quality = if (moving) LocationRules.quality(exact) else "balanced"
+        // still: balanced accuracy (Wi-Fi and cell), the GPS off between fixes, when the motion sensor can wake it;
+        // without the sensor a fix at the still interval is what shows the phone moving again
+        val motionSensor = getSystemService(SensorManager::class.java)?.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION) != null
+        val quality = if (moving) LocationRules.quality(exact) else LocationRules.stillQuality(exact, motionSensor)
         if (asked == Triple(provider, interval, quality)) return
         try {
             lm.removeUpdates(this)

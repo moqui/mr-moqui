@@ -95,6 +95,10 @@ class LocationRulesTest {
         assertEquals(emptyList<String>(), LocationRules.permissionsToAsk(true, true, true, false))
         assertEquals("high", LocationRules.quality(true))
         assertEquals("balanced", LocationRules.quality(false))
+        // still: balanced only when the motion sensor can wake the fixes; without it, the share's own accuracy
+        assertEquals("balanced", LocationRules.stillQuality(true, true))
+        assertEquals("high", LocationRules.stillQuality(true, false))
+        assertEquals("balanced", LocationRules.stillQuality(false, false))
     }
 
     @Test

@@ -86,6 +86,9 @@ feature("a batch out of order is taken in time order, kept on the trail, and onl
         shared.first = batch(shared.shareId, [point(30, 40.3, 81), point(10, 40.1, 83), point(20, 40.2, 82)])
         shared.pushed = positionsPushed(shared.shareId)
         shared.read = as(ANA, "get#Share", {shareId: shared.shareId})
+        // the viewer's live list (the app's People and the Maps screens read it), as the viewer
+        ec.user.internalLoginUser(USERNAMES[ANA])
+        shared.live = ec.resource.script("component://framework/service/org/moqui/maps/MapConfig.js").execute("liveShares", {})
     },
     then() {
         shared.first.errors == ""
@@ -99,6 +102,7 @@ feature("a batch out of order is taken in time order, kept on the trail, and onl
         shared.read.trailCount == 3
         shared.read.trailList.map(row => row.latitude).join(",") == "40.1,40.2,40.3"
         shared.read.latest.batteryLevel == 81
+        Array.from(shared.live.locationShares).find(row => row.shareId == shared.shareId).latest.batteryLevel == 81
     }
 })
 

@@ -158,6 +158,13 @@ object LocationRules {
     fun quality(exact: Boolean): String = if (exact) "high" else "balanced"
 
     /**
+     * The accuracy asked while the phone is still. Balanced (Wi-Fi and cell, the GPS off) only when the significant
+     * motion sensor can say that the phone moves again: balanced gives no fix with no Wi-Fi or cell location (out of
+     * coverage, or a phone without a network location provider), and then only a fix could show that the phone moves.
+     */
+    fun stillQuality(exact: Boolean, motionSensor: Boolean): String = if (motionSensor) "balanced" else quality(exact)
+
+    /**
      * The periodic check of the notification: with notifications off nothing is sent (`stop`, and the shares are
      * stopped on their servers), else it is posted again (`repost`: one the person dismissed comes back).
      */
