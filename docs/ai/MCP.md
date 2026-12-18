@@ -204,6 +204,11 @@ Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`.
   `describe_tools` and `run_tool` are listed instead, as the drawer has them;
 - `annotations` (`readOnlyHint`, `destructiveHint`, `openWorldHint`) from the class, and `_meta["org.moqui/classification"]`.
 
+The framework seeds one such service for both surfaces, `screen_help` (`org.moqui.ui.ShellServices.get#ScreenHelp`): the help
+pages people read on a screen, by its path, as this server's own text, for a screen the caller may open. Each page is rendered
+through the screen's own `screenDoc` transition as the caller, fenced, and its grant does not pass on to that render, so a screen
+the caller may not open answers `found` false.
+
 `artifact` and `check` take a `project`: the absolute directory, on the server's machine, of another Moqui project,
 whose artifacts they answer about instead of the server's own runtime (the same parameter is on the `DevToolsServices`
 artifact services, and `moqui check`, `refs` and `lsp` send it with `--server URL --project DIR`). Its layout is told
