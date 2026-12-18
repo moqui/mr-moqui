@@ -161,13 +161,29 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- The user's apps and devices signed in by a key of their own, for the desktop client's Devices (get#UserDeviceKeys:
-        current is the device of this request's key), and one signed out (revoke#UserDeviceKey). The services act on the
-        current user's own keys only, so they run without authorization, as the shell's own services do. 401 without a
-        user. -->
+        current is the device of this request's key), each with the offline map packages it downloaded (packageList,
+        get#DevicePackages: the user's own downloads by that device's key; empty when they cannot be read, the devices
+        listed all the same), and one signed out (revoke#UserDeviceKey). The services act on the current user's own keys
+        and rows only, so they run without authorization, as the shell's own services do. 401 without a user. -->
     <transition name="clientDevices" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
-            else ec.web.sendJsonResponse({deviceList: ec.service.sync().name('org.moqui.impl.UserServices.get#UserDeviceKeys').disableAuthz().call().deviceList ?? []})
+            else {
+                const deviceList = Array.from(ec.service.sync().name('org.moqui.impl.UserServices.get#UserDeviceKeys').disableAuthz().call().deviceList ?? [])
+                const held = new Map()
+                ec.message.pushErrors()
+                try {
+                    const found = ec.service.sync().name('org.moqui.maps.MapSourceServices.get#DevicePackages').disableAuthz().call() || {}
+                    if (ec.message.hasError()) ec.logger.error('The devices\' offline maps were not read: ' + ec.message.errorsString)
+                    else for (const entry of Array.from(found.devicePackageList || [])) held.set(String(entry.loginKey), Array.from(entry.packageList || []))
+                } catch (err) {
+                    ec.logger.error('The devices\' offline maps were not read: ' + (err?.message ?? err))
+                } finally {
+                    ec.message.clearErrors()
+                    ec.message.popErrors()
+                }
+                ec.web.sendJsonResponse({deviceList: deviceList.map((device) => Object.assign({}, device, {packageList: held.get(String(device.loginKey)) || []}))})
+            }
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
