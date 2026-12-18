@@ -252,3 +252,49 @@ fn a_start_point_is_a_whole_commit_hash_for_a_new_branch() {
         "an existing branch is where it is"
     );
 }
+
+/// The rows kept of a gone conversation, a removed worktree's and the AGENTS.md files it was told of, are swept, each
+/// entity by itself; a conversation that is there keeps its own; where the rows cannot be read the sweep only logs.
+#[test]
+fn the_rows_of_a_gone_conversation_are_swept() {
+    let (_ec, context) = crate::workspace::Context::of_roots(Vec::new());
+    let facade = &context.facade;
+    let row = |entity: &str, fields: &[(&str, &str)]| {
+        let mut row = facade.make_value(entity).unwrap();
+        for (field, value) in fields {
+            row.set(*field, moqui_lib::object::Value::string(*value));
+        }
+        row.create(facade).unwrap();
+    };
+    row(super::CONVERSATION, &[("conversationId", "kept")]);
+    for (id, conversation) in [("G1", "gone"), ("G2", "kept")] {
+        row(super::GONE, &[("worktreeGoneId", id), ("conversationId", conversation)]);
+    }
+    for (id, conversation) in [("N1", "gone"), ("N2", "gone"), ("N3", "kept")] {
+        row(
+            "moqui.dev.DevAideAgentsFileNamed",
+            &[
+                ("namedId", id),
+                ("conversationId", conversation),
+                ("fileName", "a:b/AGENTS.md"),
+            ],
+        );
+    }
+    super::sweep_gone(&context);
+    let left = |entity: &str| -> Vec<String> {
+        facade
+            .find(entity)
+            .unwrap()
+            .list()
+            .unwrap()
+            .iter()
+            .map(|row| moqui_lib::object::to_plain_string(row.get("conversationId").unwrap()))
+            .collect()
+    };
+    assert_eq!(left(super::GONE), ["kept"]);
+    assert_eq!(left("moqui.dev.DevAideAgentsFileNamed"), ["kept"]);
+    // a database with neither entity: logged, and nothing stops
+    let (_ec, mut bare) = crate::workspace::Context::of_roots(Vec::new());
+    bare.facade = moqui_core::testing::open();
+    super::sweep_gone(&bare);
+}
