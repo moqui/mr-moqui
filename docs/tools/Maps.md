@@ -1213,8 +1213,9 @@ for that share, for its days after the share ends (at most `location@trail-max-d
 time (`delete#Trail`, Delete trail). The hourly job (`clean#LocationShares`) ends the shares past their end, deletes the
 trails whose purge date has come (`trailPurgeDate`, set when the share ends) and removes the shares ended more than
 `location@trail-max-days` ago, with their audience, their snapshot and their chat links (`ChatLiveShare`, which stay
-until then so that a block or a removal from a room still reaches a share sent there). Each part goes on when one share
-fails, which is logged by its id.
+until then so that a block or a removal from a room still reaches a share sent there, also after its message has
+disappeared). Each part goes on when one share fails, which is logged by its id; a share whose chat links could not be
+deleted is kept, with them, for the next run.
 
 ### Devices
 
