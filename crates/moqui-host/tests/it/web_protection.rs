@@ -16,9 +16,14 @@
 //! per-client parts are on because there is a trusted proxy, wrong Basic credentials counted by the login inside the
 //! request worker ban that client at the edge and no other, a rate limit answers 429 with `Retry-After`, and
 //! `/metrics` shows it. The failures also count toward the account's own lockout. A screen hit past the demo tarpit
-//! (`ALL_SCREENS`, 120 a minute) is 429 with `Retry-After` too.
+//! (`ALL_SCREENS`, 120 a minute) is 429 with `Retry-After` too. A guest link's reads (`/location/*/read`) are limited
+//! per client by the tools component's own rate limit.
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "axum"))]
+
+use std::time::{Duration, Instant};
+
+use moqui_lib::object::{to_plain_string, Value};
 
 use crate::common::{basic, exchange, header, http_request, start, start_with_conf};
 
@@ -226,6 +231,136 @@ fn a_limit_and_a_rule_apply_to_the_path_a_request_reached() {
     assert_eq!(status, 404, "{body}");
     let (status, _, body) = send("POST", "/fop/Login/login", "203.0.113.72");
     assert_eq!(status, 404, "{body}");
+}
+
+/// The tools component's `shared-location-read` limit (its `MoquiConf.xml`: POST `/location/*/read`, 60 a minute with a
+/// burst of 10, plans/archive/Location-Sharing.md §3.7), as the server merges it, with no conf of the test's but the
+/// proxy that turns the per-client parts on: a guest link's reader is refused at the edge past its burst, with
+/// `Retry-After`, before the read runs (the link's own count, `viewMinuteCount`, is not raised); another client reads
+/// on; and the refused client reads again once the wait it was told has passed.
+#[test]
+fn a_guest_links_reads_are_limited_per_client_and_read_again_after_the_wait() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let conf = r#"<webapp-list><webapp name="webroot" client-ip-header="X-Forwarded-For" trusted-proxies="127.0.0.1"/></webapp-list>"#;
+    let gate = start_with_conf("web-protection-location", conf, &[]);
+    // john.doe's share with a guest link, made as the page makes it (its token, the selector and the secret, once)
+    let token = {
+        let factory = gate.server.factory();
+        let context = factory.new_context();
+        let _entered = context.enter();
+        moqui_core::user::internal_login_user("john.doe").unwrap();
+        let until = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+            + 2 * 3_600_000;
+        let parameters = moqui_lib::json::from_json(&serde_json::json!({
+            "audienceList": [{"audienceTypeEnumId": "LsaLink"}],
+            "thruDate": until,
+            "label": "Van 7",
+        }));
+        let Value::Map(parameters) = parameters else {
+            unreachable!()
+        };
+        let parameters = parameters.into_iter().collect();
+        let out = moqui_core::service::sync("org.moqui.maps.LocationServices.create#Share", &parameters).unwrap();
+        out.get("linkToken").map(to_plain_string).unwrap_or_default()
+    };
+    let (selector, secret) = token
+        .split_once('.')
+        .unwrap_or_else(|| panic!("no link token: {token:?}"));
+    let address = gate.server.address();
+    let path = format!("/location/{selector}/read");
+    let body = format!("linkSecret={secret}");
+    let read = |client: &str| {
+        let headers = [
+            ("X-Forwarded-For", client),
+            ("Content-Type", "application/x-www-form-urlencoded"),
+        ];
+        exchange(address, &http_request("POST", &path, &headers, &body))
+    };
+    // the read's own answer, a JSON statusCode; none for the edge's plain refusal
+    let answered = |body: &str| {
+        serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|json| json["statusCode"].as_i64())
+    };
+    let views = || {
+        let factory = gate.server.factory();
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        factory
+            .entity()
+            .unwrap()
+            .find("moqui.maps.LocationShareAudience")
+            .unwrap()
+            .eq("tokenSelector", Value::string(selector))
+            .one()
+            .unwrap()
+            .and_then(|row| row.get("viewMinuteCount").map(to_plain_string))
+            .unwrap_or_default()
+    };
+
+    // the burst of 10 at once, and a read a second after it: so many pass in the time the reads took, and then 429
+    let started = Instant::now();
+    let mut passed = 0_u64;
+    let mut refused = None;
+    for _ in 0..25 {
+        let (status, headers, body) = read("203.0.113.80");
+        if status == 429 {
+            refused = Some((headers, body));
+            break;
+        }
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(answered(&body), Some(200), "{body}");
+        passed += 1;
+    }
+    let allowed = 10 + started.elapsed().as_secs() + 1;
+    let (refused_headers, refused_body) =
+        refused.unwrap_or_else(|| panic!("no 429 after {passed} reads in {:?}", started.elapsed()));
+    assert!(
+        (10..=allowed).contains(&passed),
+        "{passed} reads passed, at most {allowed}"
+    );
+    // the edge's refusal, not the read's own per-link limit (a JSON answer)
+    assert_eq!(answered(&refused_body), None, "{refused_body}");
+    let retry_of = |headers: &[(String, String)]| -> u64 {
+        let retry = header(headers, "retry-after")
+            .unwrap_or_else(|| panic!("no Retry-After: {headers:?}"))
+            .parse()
+            .unwrap();
+        assert!((1..=60).contains(&retry), "Retry-After {retry}");
+        retry
+    };
+    let mut retry = retry_of(&refused_headers);
+    assert_eq!(views(), passed.to_string(), "the refused read reached the link");
+
+    // still refused before the wait: the next read is let in (passed - 9) seconds after the first, at the soonest
+    let before = started.elapsed();
+    let (status, headers, body) = read("203.0.113.80");
+    if before < Duration::from_secs(passed - 9) {
+        assert_eq!(status, 429, "a read {before:?} after the first: {body}");
+    }
+    if status == 429 {
+        retry = retry_of(&headers);
+    } else {
+        passed += 1;
+    }
+
+    // another client has its own count
+    let (status, _, body) = read("203.0.113.81");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(answered(&body), Some(200), "{body}");
+
+    // the refused client, after the wait it was told
+    std::thread::sleep(Duration::from_secs(retry));
+    let (status, _, body) = read("203.0.113.80");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(answered(&body), Some(200), "{body}");
+    assert_eq!(views(), (passed + 2).to_string());
 }
 
 /// SEC-WEB-91: behind a trusted proxy that appends to `X-Forwarded-Proto`, the request's scheme is the proxy's value,
