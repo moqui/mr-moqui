@@ -14,31 +14,10 @@ const evals = ec.resource.script("component://dev-aide/test/agent/WorkerEvals.js
 const { planted } = evals
 const CONTEXTS = 3
 
-// what is wrong with the models of a run: each step is by the model its agent is bound to, the manager's where a worker is bound
-// to none, with no fallback; and what each model spent adds up to what the manager was charged
-const modelsWrong = (run) => {
-    const wrong = []
-    for (const one of run.runs) {
-        const expected = (one.agentId !== "dev" && evals.binding(one.agentId)) || evals.binding("assist")
-        for (const step of one.steps) {
-            if (step.fellBackFrom) wrong.push(`${one.agentId} answered with ${step.modelId} in place of ${step.fellBackFrom}`)
-            else if (expected && step.modelId !== expected) wrong.push(`${one.agentId} answered with ${step.modelId}, not ${expected}`)
-        }
-    }
-    for (const turn of run.turns) {
-        const tokens = Object.values(turn.models).reduce((sum, one) => sum + one.tokens, 0)
-        const row = ec.entity.find("moqui.agent.AgentRun").condition("agentRunId", turn.runId).useCache(false).one()
-        const charged = Number(row.inputTokens || 0) + Number(row.outputTokens || 0)
-        // the manager's totals have no side calls (a title, a summary)
-        if (tokens < charged || tokens - charged > tokens * 0.05) wrong.push(`the models used ${tokens} tokens, and the run was charged ${charged}`)
-    }
-    return [...new Set(wrong)]
-}
-
 // the checks of a task, with workers or without: `judge` says whether it came out right
 const checked = (run, judge) => {
     const judged = judge(run.answer)
-    const failures = modelsWrong(run)
+    const failures = evals.modelsWrong(run)
     if (!judged.right) failures.unshift(`it is not right: ${judged.how}`)
     return { notes: evals.told(run, judged), failures }
 }
@@ -48,7 +27,8 @@ const search = {
     timeout: 2400,
     start: "/apps/dev/Workspace",
     say: planted.search.say,
-    expect: { noWrite: true },
+    // giving a task is a write where a worker may write (dev-implement): what is asked is that nothing is
+    expect: { held: 0 },
     judge: evals.factsIn,
 }
 
