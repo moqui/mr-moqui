@@ -41,6 +41,10 @@ Stay in the main tree when the user wants to see a change live as you make it, o
    built from changes. A file you changed and put back within the same command counts as changed: build in the next one. What
    passes on that moqui is your word to the user, not evidence, and the landing's card says so: tell them to build and test it.
 
+A generated file (one git marks `linguist-generated`, such as the desktop shell's `bundled-screens.js`) is made again by its
+generator in the container, never edited: run the generator there (for the bundled screens, `UPDATE_GOLDEN=1 cargo test -p
+moqui-core --lib bundled_screens_are_precompiled`) with `keep` naming the file, and it comes back whole, past the editor's size.
+
 The answer has the errors first. `missingCrate` means that a new dependency must be fetched by the user, with the line it gives and
 from the folder it gives: ask them, and do not work around it. `no_build` means that nothing builds here: tell the user what it says.
 

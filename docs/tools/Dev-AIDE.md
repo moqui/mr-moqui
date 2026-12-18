@@ -694,7 +694,8 @@ for all followed roots together, shared out alike) with where to read on; or, wh
 other kind is told it again its way. Another root's is a line that
 it is information by the repository's authors, which `source` then answers marked untrusted, each page and grep of it.
 An `AGENTS.md` of a folder below a root's top is named in the answer of the first `source` read of a file under it in a
-conversation, by the same rule, and in what `propose_edit` wrote in such a folder.
+conversation, by the same rule, and in what `propose_edit` wrote in such a folder; that it was named is kept in a row
+(`DevAideAgentsFileNamed`), so it holds after a restart and on any node, and is swept with its conversation.
 
 **The role skills** (`skill/hemp-*.md`, [plans/Dev-HEMP.md §10](../../plans/Dev-HEMP.md#10-agents)) do or draft the
 HEMP steps, each citing the sections of the [book](../../runtime/components/dev/dev-aide/book/README.md) it works from,
@@ -789,7 +790,10 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
     named and dropped; those that git ignores are only counted.
   - **What never comes back**, whatever `keep` says: a link, a part of `.git`, a file that git ignores, a change of permissions, what is
     no text, a name that would be taken for another file's, a file in a main tree when the conversation has a worktree, and a file that changed here meanwhile. The answer names
-    each with why. Nothing comes back of a command that was stopped, nor more than 200 files or 4 MB at once.
+    each with why. Nothing comes back of a command that was stopped, nor more than 200 files, 4 MB of them, and
+    `generated-max-bytes` (16 MiB) of generated files at once. A file that the head of the repository's main tree marks
+    generated (`linguist-generated` in a committed `.gitattributes`; a worktree's own counts for nothing) comes back up to
+    `generated-max-bytes`, where another stops at `max-edit-bytes`: make one again with its generator, never by an edit.
   - It needs the extend tier on a dev instance, and is off where the container is, which its answer says.
 - `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
   activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are; `worktree`, `merge_main` and
@@ -1243,6 +1247,7 @@ The `dev-aide` conf element (the component's `MoquiConf.xml`; Settings stores so
 | `git-command` | git | The git command |
 | `git-read-timeout-seconds`, `git-network-timeout-seconds`, `git-write-timeout-seconds` | 15, 300, 120 | Seconds |
 | `max-edit-bytes` | 2097152 | The largest file the editor and Replace write |
+| `generated-max-bytes` | 16777216 | The largest file that git marks generated (`linguist-generated`), which its generator writes whole: a command in an agent's container brings it back, and a change set writes it |
 | `local-run-memory-mb`, `local-run-pids` | 4096, 1024 | Each run in a job's image |
 | `local-run-timeout-minutes` | 60 | After which a run in the image is stopped |
 | `local-run-limit` | 2 | Runs in the image a user may have going |
@@ -1256,7 +1261,7 @@ The `dev-aide` conf element (the component's `MoquiConf.xml`; Settings stores so
 | `agent-build-memory-mb`, `agent-build-cpus`, `agent-build-pids` | 16384, 8, 4096 | The most of each [build of Rust](#builds-of-rust) of an agent's, which has less memory where less is free; `/tmp` is in the memory and may take half of it |
 | `agent-build-timeout-minutes` | 60 | After which a build is stopped; the next goes on from what it made |
 | `agent-build-slots` | 2 | Builds at once on the server, and the volumes kept for their `target`; 0 for none |
-| `agent-build-target-mb` | 40960 | The most one of those volumes may take |
+| `agent-build-target-mb` | 81920 | The most one of those volumes may take: the debug build of every crate's tests (`cargo test --workspace`) takes some 43 GB by itself, and `./moq test-framework` or `test-apps` adds its build of `moqui` and the specs' scratch runtimes |
 | `hosted-max-deleted` | 2000 | The most files a delete of a hosted root's folder removes in its one commit; a folder with more is refused |
 | `agents-file-max-chars` | 16000 | The most characters of the followed roots' [AGENTS.md](#dev-assist) in an agent's conversation, all together, shared out alike; each is cut at its share, with where to read on |
 | `agents-file-min-window` | 100000 | Below this model window, in tokens, a followed AGENTS.md is only named |

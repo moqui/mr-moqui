@@ -99,7 +99,13 @@ impl Context {
         let settings = Settings::of(&factory, None);
         let context = Self {
             factory,
-            facade: moqui_core::testing::open(),
+            facade: {
+                // with dev-aide's own entities
+                let entities = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("entity");
+                let facade = moqui_core::testing::open_groups_with_components("nosql", &[entities]);
+                facade.assume_db_tables();
+                facade
+            },
             settings,
             roots,
             tier: Tier::View,
@@ -245,6 +251,17 @@ impl Context {
             )));
         }
         Ok(resolved)
+    }
+
+    /// The most bytes of a file at `relative` of `root` that are written: `generated-max-bytes` for one git marks
+    /// generated, which its generator writes whole, else `max-edit-bytes`.
+    pub(crate) fn max_bytes_of(&self, root: &Root, relative: &str) -> u64 {
+        let generated = root.kind == RootKind::Git && self.git().is_generated(&root.path, relative);
+        if generated {
+            self.settings.generated_max_bytes.max(self.settings.max_edit_bytes)
+        } else {
+            self.settings.max_edit_bytes
+        }
     }
 
     pub(crate) fn git(&self) -> Git {
@@ -1050,11 +1067,9 @@ fn save_checked(
     checks: HempChecks,
 ) -> Result<Parameters, LibError> {
     context.may_write(root, &resolved.relative)?;
-    if content.len() as u64 > context.settings.max_edit_bytes {
-        return Err(LibError::new(format!(
-            "the text is over {} bytes",
-            context.settings.max_edit_bytes
-        )));
+    let most = context.max_bytes_of(root, &resolved.relative);
+    if content.len() as u64 > most {
+        return Err(LibError::new(format!("the text is over {most} bytes")));
     }
     let mut out = Parameters::new();
     let existing = std::fs::read(&resolved.path).ok();

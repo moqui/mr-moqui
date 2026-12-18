@@ -39,6 +39,7 @@ what git shows as changed. Each problem is `path:line:col: error: message [rule,
 JSON object per line. The exit status is 1 when there is an error and 0 otherwise, so it works as a hook.
 
 - A file that does not parse as XML keeps the definitions loaded before.
+- A .qvue template that Vue's compiler refuses does not render.
 - An element the schema does not allow here is a typo or misplaced.
 - An attribute the schema does not define for the element is ignored.
 - A required attribute is missing.
@@ -48,7 +49,8 @@ JSON object per line. The exit status is 1 when there is an error and 0 otherwis
 
 The schemas are the framework's XSDs in `framework/xsd`; each element's documentation there says what it does. Schema
 problems are warnings: the XSDs trail a few attributes and values the framework reads, so check the framework's code
-before changing a file for one. References, expressions and XML that does not parse are errors.
+before changing a file for one. References, expressions and XML that does not parse are errors. A `.qvue` is no XML: its
+template is compiled by Vue as the client compiles it, so `&&` and `<` are written as they are in an attribute.
 
 ## References
 Names in a file are checked against what the server loaded. `moqui refs <name>` lists what uses an artifact (`--in`)
