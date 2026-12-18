@@ -72,9 +72,13 @@ Guide [Monitoring](../docs/tools/Monitoring.md).
 The whole rehearsal passed on a real Java database (the mantle-usl demo and test data, 37,376 rows:
 [verification](archive/data-model-review/import/verification.md#the-whole-rehearsal-on-a-real-java-database-december-16)); guides
 [Database](../docs/tools/Database.md#offline-snapshot-import) and [Moqui-Java-Migration](../docs/dev/Moqui-Java-Migration.md).
+That run was before the changes of [Data-Model-Review2](Data-Model-Review2.md). Since them the steps' fixtures pass, and the
+whole rehearsal on the empty Java schema, which has no rows (December 18, 2026).
 
 | Area | Item | Source |
 |---|---|---|
+| The demo database again | Before the test release: the December 16 rehearsal repeated on the model as it is now, with the same Java database (demo data and mantle-usl's tests), and its reconciliation compared with that run's | [verification](archive/data-model-review/import/verification.md#the-whole-rehearsal-on-a-real-java-database-december-16) |
+| Real production data, by the community | With the test release before 0.1.0 (binaries on GitHub, for current Moqui users to review): a few sites each rehearse the import of a copy of their production database (`./moq import-rehearsal --settings FILE`), which reads the source and never writes it, and send back what they found. The rehearsal is a script of the repository, so a site needs a checkout of the release's version beside its binary. Wanted back: `report.md` (times, space, rows held for review by reason, the two targets' comparison, the reconciliation, and the site's own tables and columns), read by the site before it is shared, as it has ledger, invoice and payment totals, organization ids and table names; never the dump, the targets, the journals or the settings, which hold the site's data and keys. What a site finds may still change the model: it freezes at 0.1.0, and databases made before that are not upgraded | [Database, The import rehearsal](../docs/tools/Database.md#the-import-rehearsal), [Moqui-Java-Migration](../docs/dev/Moqui-Java-Migration.md) |
 | Volume | `./moq import-rehearsal` on a copy of a production Java database past 200,000 rows in its large tables: elapsed time, peak space, restart time and the reconciliation, against the demo run's 134 s | [verification](archive/data-model-review/import/verification.md) |
 
 ### Dev AIDE
