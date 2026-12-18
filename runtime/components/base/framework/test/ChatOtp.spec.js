@@ -64,11 +64,13 @@ spec({
             }
         })
         make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Chat codes spec"})
-        make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat codes spec"})
-        make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.(chat|comms)\\..*", artifactTypeEnumId: "AT_SERVICE",
-            nameIsPattern: "Y", inheritAuthz: "Y"})
-        make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
-            authzActionEnumId: "AUTHZA_ALL"})
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat codes spec"})
+            make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.(chat|comms)\\..*", artifactTypeEnumId: "AT_SERVICE",
+                nameIsPattern: "Y", inheritAuthz: "Y"})
+            make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
+                authzActionEnumId: "AUTHZA_ALL"})
+        })
         for (const userId of USERS) make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId, fromDate: new Date(Date.now() - DAY)})
         sys(() => ec.entity.find("moqui.security.UserPreference").condition("userId", "in", USERS).deleteAll())
         shared.team = room(A, {roomName: "Otp team", memberUserIdList: [B]})

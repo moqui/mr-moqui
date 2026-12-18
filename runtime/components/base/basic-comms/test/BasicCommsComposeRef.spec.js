@@ -4,6 +4,7 @@
 // same through run#Operation, which hands a user IronStone serves to its ComposeServices when mr-boss is installed.
 // Run: ./moq test basic-comms --spec BasicCommsComposeRef
 const OWNER = "basic.comms.ref"
+const root = "component://basic-comms/screen/BasicComms.xml"
 const OTHER = "basic.comms.ref.other"
 const MESSAGE = "moqui.basic.email.EmailMessage"
 const capture = ec.factory.getTool("MailCapture")
@@ -25,7 +26,15 @@ function attempt(name, parameters) {
     let out = {}
     let thrown = ""
     try {
-        out = sys(() => call(name, parameters || {})) || {}
+        // The send registers a worker. Replay must be authorized by the real app grant.
+        if (name.endsWith(".send#Compose") || parameters?.operation === "send#Compose") {
+            ec.artifactExecution.push(root, "AT_XML_SCREEN", "AUTHZA_VIEW", true)
+            try {
+                out = call(name, parameters) || {}
+            } finally {
+                ec.artifactExecution.pop()
+            }
+        } else out = sys(() => call(name, parameters || {})) || {}
     } catch (err) {
         thrown = String(err.message || err)
     }
@@ -54,21 +63,23 @@ const attachments = emailMessageId =>
     )
 function makeUser(username) {
     sys(() => {
-        if (ec.entity.find("moqui.security.UserAccount").condition("username", username).count() > 0) return
-        const user = ec.entity.makeValue("moqui.security.UserAccount")
-        user.setFields(
-            {
+        let user = ec.entity.find("moqui.security.UserAccount").condition("username", username).one()
+        if (!user) {
+            user = ec.entity.makeValue("moqui.security.UserAccount")
+            user.setFields({
                 userId: username.replace(/\./g, "_").toUpperCase(),
                 username,
                 userFullName: "Ref " + username,
                 emailAddress: username + "@example.com",
                 disabled: "N"
-            },
-            true,
-            null,
-            null
-        )
-        user.create()
+            }, true, null, null)
+            user.create()
+        }
+        const fields = {userId: user.userId, userGroupId: "BASIC_COMMS_USERS"}
+        if (ec.entity.find("moqui.security.UserGroupMember").condition(fields).count() > 0) return
+        const membership = ec.entity.makeValue("moqui.security.UserGroupMember")
+        membership.setFields({...fields, fromDate: 0}, true, null, null)
+        membership.create()
     })
 }
 // a mail account of the current user's own with an SMTP host that the capture never connects to
@@ -97,6 +108,7 @@ const draftOf = (fromValue, clientRef, subject) => ({
 spec({
     stepwise: true,
     setupSpec() {
+        login("john.doe")
         makeUser(OWNER)
         makeUser(OTHER)
         ec.user.internalLoginUser(OWNER)

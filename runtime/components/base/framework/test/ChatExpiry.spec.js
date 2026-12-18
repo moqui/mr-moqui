@@ -42,11 +42,13 @@ function setup() {
         const make = (entity, fields) => ec.entity.makeValue(entity).setFields(fields, true, null, null).createOrUpdate()
         for (const userId of USERS) make("moqui.security.UserAccount", {userId, username: username(userId), userFullName: "Expiry " + userId.slice(12), disabled: "N"})
         make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Chat expiry spec"})
-        make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat expiry spec"})
-        make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\..*", artifactTypeEnumId: "AT_SERVICE",
-            nameIsPattern: "Y", inheritAuthz: "Y"})
-        make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
-            authzActionEnumId: "AUTHZA_ALL"})
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat expiry spec"})
+            make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\..*", artifactTypeEnumId: "AT_SERVICE",
+                nameIsPattern: "Y", inheritAuthz: "Y"})
+            make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
+                authzActionEnumId: "AUTHZA_ALL"})
+        })
         for (const userId of USERS) make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId, fromDate: new Date(Date.now() - 60000)})
         // the Chat screen's transitions (createFrom, fileOnRecord), as the BasicComms users have them
         if (ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "BASIC_COMMS_USERS").count())

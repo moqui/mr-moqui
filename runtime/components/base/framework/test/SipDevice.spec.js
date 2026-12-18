@@ -98,7 +98,7 @@ let first = null
 spec({
     stepwise: true,
     setupSpec() {
-        makeUser(ADMIN, "ADMIN")
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => makeUser(ADMIN, "ADMIN"))
         makeUser(A)
         makeUser(B)
         clean()

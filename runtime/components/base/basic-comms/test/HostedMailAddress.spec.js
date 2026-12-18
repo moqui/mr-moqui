@@ -43,11 +43,13 @@ spec({
     setupSpec() {
         sys(() => {
             make("moqui.security.UserGroup", { userGroupId: "SPEC_HMA_MAIL", description: "Spec hosted mail users" })
-            make("moqui.security.ArtifactGroup", { artifactGroupId: "SPEC_HMA_MAIL", description: "Spec mail services" })
-            make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_HMA_MAIL", artifactName: "org\\.moqui\\.mail\\.EmailClientServices\\..*",
-                nameIsPattern: "Y", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "Y" })
-            make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_HMA_MAIL", userGroupId: "SPEC_HMA_MAIL", artifactGroupId: "SPEC_HMA_MAIL",
-                authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                make("moqui.security.ArtifactGroup", { artifactGroupId: "SPEC_HMA_MAIL", description: "Spec mail services" })
+                make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_HMA_MAIL", artifactName: "org\\.moqui\\.mail\\.EmailClientServices\\..*",
+                    nameIsPattern: "Y", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "Y" })
+                make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_HMA_MAIL", userGroupId: "SPEC_HMA_MAIL", artifactGroupId: "SPEC_HMA_MAIL",
+                    authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
+            })
             make("moqui.security.UserGroup", { userGroupId: "SPEC_HMA_HOLDERS", description: "Spec hosted mail holders" })
             make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_HMA_HOLDERS", userPermissionId: "EMAIL_ACCOUNT_HOSTED", fromDate: ec.user.nowTimestamp })
             for (const userId of [USER, HOLDER]) {

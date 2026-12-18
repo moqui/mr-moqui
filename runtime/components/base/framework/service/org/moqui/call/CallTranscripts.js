@@ -112,12 +112,17 @@ function recordingSource(callRecordingId) {
 }
 
 /** A file of a drive the user may view: its location and name, or a refusal. */
-function fileSource(driveId, path) {
+function fileSource(driveId, path, claimedJob = null) {
   if (!ec.user.userId) return { refusal: refuse('notSignedIn', 'Sign in first') }
   const clean = String(path || '').split('/').filter((part) => part && part !== '.').join('/')
   if (!driveId || !clean || String(path).split('/').includes('..')) return { refusal: refuse('notFound', 'File not found') }
-  const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({ driveId, path: clean })
-    .call() || {}
+  const accessCall = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({ driveId, path: clean })
+  // The drain has no screen grant. Recheck its stored path as the signed-in requester, with no internal drive override.
+  if (claimedJob && claimedJob.userId === ec.user.userId && claimedJob.driveId === driveId &&
+      claimedJob.path === path && claimedJob.statusId === 'CrxRunning' && ec.artifactExecution.authzDisabled()) {
+    accessCall.disableAuthz()
+  }
+  const access = accessCall.call() || {}
   if (ec.message.hasError() || !access.drive || !(access.level >= 1)) {
     ec.message.clearErrors()
     return { refusal: refuse('notFound', 'File not found') }
@@ -300,7 +305,8 @@ function transcribeRecording({ callRecordingId }) {
     transcriptRunDate: null, transcriptEndedDate: null, transcriptProgress: 0, transcriptTurnCount: null, transcriptFailedCount: null,
     transcriptReasonCode: null, transcriptErrorText: null }, true, null, null)
   recording.update()
-  ec.service.special().name('org.moqui.call.CallTranscriptServices.drain#RecordingTranscripts').registerOnCommit()
+  ec.service.special().name('org.moqui.call.CallTranscriptServices.wake#RecordingTranscript')
+    .parameter('callRecordingId', callRecordingId).registerOnCommit()
   return { transcript: jobView(recording) }
 }
 
@@ -499,7 +505,8 @@ function transcribeFile({ driveId, path }) {
   row.setFields({ userId: me, driveId, path: got.path, fileName: got.name, statusId: 'CrxPending', requestedDate: ec.user.nowTimestamp,
     progress: 0 }, true, null, null)
   row.create()
-  ec.service.special().name('org.moqui.call.CallTranscriptServices.drain#FileTranscripts').registerOnCommit()
+  ec.service.special().name('org.moqui.call.CallTranscriptServices.wake#FileTranscript')
+    .parameter('fileTranscriptId', row.fileTranscriptId).registerOnCommit()
   return { fileTranscript: fileJobView(row) }
 }
 
@@ -584,10 +591,12 @@ function noteFileProgress({ progressId, fraction }) {
  * helper (prepare#SpeechAudio) to a temporary WAV, removed after; without one it fails notAvailable.
  */
 function runFile({ fileTranscriptId }) {
+  if (!ec.artifactExecution.authzDisabled()) return refuse('notAllowed', 'Only the transcript worker may run a file job')
   const row = fileTranscriptId ? one(FILE_JOB, { fileTranscriptId }) : null
   if (!row || row.statusId !== 'CrxRunning') return {}
   try {
-    const got = fileSource(row.driveId, row.path)
+    if (row.userId !== ec.user.userId) return fileJobFailed(fileTranscriptId, 'notFound', 'The requester is unavailable')
+    const got = fileSource(row.driveId, row.path, row)
     ec.message.clearErrors()
     if (got.refusal) return fileJobFailed(fileTranscriptId, 'notFound', 'The one who asked may no longer view the file')
     return makeFileTranscript(fileTranscriptId, got)

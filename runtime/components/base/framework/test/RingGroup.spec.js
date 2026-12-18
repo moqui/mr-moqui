@@ -134,7 +134,7 @@ let call2 = null
 spec({
     stepwise: true,
     setupSpec() {
-        makeUser(ADMIN, "ADMIN")
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => makeUser(ADMIN, "ADMIN"))
         for (const userId of [M1, M2, M3, OUT]) makeUser(userId)
         clean()
         upsert("moqui.call.VoiceTrunk", {voiceTrunkId: TRUNK}, {name: "Spec trunk", host: "sip.example.invalid", transportEnumId: "VtrTls",
@@ -491,9 +491,10 @@ feature("a member who blocked the caller is not rung: no leg, no mobile, no miss
 
 feature("a chat call from someone a member blocked: a direct call is refused as no such callee, a room's call leaves the blocker out", {
     when() {
+        // Establish the shared room first. The block also prevents adding the blocker to a new room.
+        const room = as(M3, "org.moqui.chat.ChatServices.create#Room", {roomTypeEnumId: "CrtPrivate", roomName: "RG spec room", memberUserIdList: [M1, M2]})
         const blocked = as(M1, "org.moqui.chat.ChatBlockServices.block#ChatUser", {blockedUserId: M3})
         const direct = as(M3, "org.moqui.call.CallServices.start#Call", {calleeUserIdList: [M1]})
-        const room = as(M3, "org.moqui.chat.ChatServices.create#Room", {roomTypeEnumId: "CrtPrivate", roomName: "RG spec room", memberUserIdList: [M1, M2]})
         const started = as(M3, "org.moqui.call.CallServices.start#Call", {chatRoomId: room.chatRoomId})
         const m1Legs = legsOfUser(started.callSessionId, M1)
         const m1Log = log(started.callSessionId, M1)

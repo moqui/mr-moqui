@@ -438,8 +438,10 @@ along with this software (see the LICENSE.md file). If not, see
             if (open.length) {
                 ec.message.pushErrors()
                 try {
+                    // The invite route has no app grant. Ask only the refusal hooks for the users left
+                    // after the relationship checks. The dispatcher resolves the sender's own apps.
                     const out = ec.service.sync().name('org.moqui.ui.ShellServices.call#Providers').parameters({hook: hookName,
-                        parameters: {userIdList: open}}).call() || {}
+                        parameters: {userIdList: open}}).disableAuthz().call() || {}
                     if (out.unavailable !== true) {
                         if (Array.from(out.failedParts || []).length) {
                             ec.logger.warn(`The ${hookName} providers failed for ${open.join(', ')}: every one is refused`)
@@ -2901,7 +2903,12 @@ along with this software (see the LICENSE.md file). If not, see
                         visibilityEnumId: roomRow.visibilityEnumId, recordEntityName: roomRow.recordEntityName ?? null, recordId: roomRow.recordId ?? null,
                         agentsReadExternal: roomRow.agentsReadExternal ?? null}}
             } else {
-                access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameters({chatRoomId: chatRoomId, userId: sender}).call()
+                // A server reply can be from the node. Check that sender's own membership in this
+                // room, preserving the internal authority required by the sender check above.
+                const roomAccess = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
+                        .parameters({chatRoomId, userId: sender})
+                if (sender !== me && ec.artifactExecution.authzDisabled()) roomAccess.disableAuthz()
+                access = roomAccess.call()
                 if (ec.message.hasError()) return
                 if (!access.canRead) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
                 if (!access.isMember) { ec.message.addError(ec.l10n.localize('Join the room to post in it')); return }

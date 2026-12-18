@@ -103,6 +103,16 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('recordingJob', context))</script></actions>
     </service>
+    <service verb="wake" noun="RecordingTranscript" allow-remote="false">
+        <description>After commit as the requester. Wake the internal drain only while their recording job is pending.</description>
+        <in-parameters><parameter name="callRecordingId" required="true"/></in-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.call.CallRecording" value-field="job"/>
+            <if condition="ec.user.userId &amp;&amp; job?.transcriptUserId === ec.user.userId &amp;&amp; job.transcriptStatusId === 'CrxPending'">
+                <service-call name="org.moqui.call.CallTranscriptServices.drain#RecordingTranscripts" disable-authz="true"/>
+            </if>
+        </actions>
+    </service>
     <service verb="drain" noun="RecordingTranscripts" type="rust" location="moqui_host::speech_audio::drain_recording_transcripts">
         <description>Wake the transcripts' drain (moqui-host src/media/drain.rs), started on a thread of its own when it is
             not running: it claims the waiting transcript jobs oldest first (claim#RecordingTranscript) and runs each on a
@@ -184,6 +194,16 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('discardFile', context))</script></actions>
+    </service>
+    <service verb="wake" noun="FileTranscript" allow-remote="false">
+        <description>After commit as the requester. A file job already claimed or discarded needs no wake-up.</description>
+        <in-parameters><parameter name="fileTranscriptId" required="true"/></in-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.call.CallFileTranscript" value-field="job"/>
+            <if condition="ec.user.userId &amp;&amp; job?.userId === ec.user.userId &amp;&amp; job.statusId === 'CrxPending'">
+                <service-call name="org.moqui.call.CallTranscriptServices.drain#FileTranscripts" disable-authz="true"/>
+            </if>
+        </actions>
     </service>
     <service verb="drain" noun="FileTranscripts" type="rust" location="moqui_host::speech_audio::drain_file_transcripts">
         <description>Wake the files' transcripts' drain (moqui-host src/media/drain.rs), as drain#RecordingTranscripts

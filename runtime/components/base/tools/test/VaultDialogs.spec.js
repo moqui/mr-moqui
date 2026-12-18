@@ -35,19 +35,21 @@ spec({
         // the deny an application gives its groups on System.xml, as mr-boss's BOSS_ADM_SYSTEM does
         make("moqui.security.UserGroup", {userGroupId: "SPEC_VD_NO_SYSTEM", description: "Spec: System.xml denied"})
         make("moqui.security.UserGroupMember", {userGroupId: "SPEC_VD_NO_SYSTEM", userId: DENIED, fromDate: ec.user.nowTimestamp})
-        make("moqui.security.ArtifactGroup", {artifactGroupId: "SPEC_VD_SYSTEM", description: "Spec: System.xml"})
-        make("moqui.security.ArtifactGroupMember", {
-            artifactGroupId: "SPEC_VD_SYSTEM",
-            artifactName: "component://tools/screen/System.xml",
-            artifactTypeEnumId: "AT_XML_SCREEN",
-            inheritAuthz: "Y"
-        })
-        make("moqui.security.ArtifactAuthz", {
-            artifactAuthzId: "SPEC_VD_SYSTEM_DENY",
-            userGroupId: "SPEC_VD_NO_SYSTEM",
-            artifactGroupId: "SPEC_VD_SYSTEM",
-            authzTypeEnumId: "AUTHZT_DENY",
-            authzActionEnumId: "AUTHZA_ALL"
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactGroup", {artifactGroupId: "SPEC_VD_SYSTEM", description: "Spec: System.xml"})
+            make("moqui.security.ArtifactGroupMember", {
+                artifactGroupId: "SPEC_VD_SYSTEM",
+                artifactName: "component://tools/screen/System.xml",
+                artifactTypeEnumId: "AT_XML_SCREEN",
+                inheritAuthz: "Y"
+            })
+            make("moqui.security.ArtifactAuthz", {
+                artifactAuthzId: "SPEC_VD_SYSTEM_DENY",
+                userGroupId: "SPEC_VD_NO_SYSTEM",
+                artifactGroupId: "SPEC_VD_SYSTEM",
+                authzTypeEnumId: "AUTHZT_DENY",
+                authzActionEnumId: "AUTHZA_ALL"
+            })
         })
         // both approve for an operational vault (its rows only, as a member's client leaves them)
         make("moqui.security.vault.Vault", {
