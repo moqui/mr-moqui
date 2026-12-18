@@ -38,6 +38,7 @@ use crate::workspace::{flag, json_value, Context};
 pub(crate) mod agent;
 pub(crate) mod base;
 mod build;
+pub(crate) mod clean;
 mod folder;
 pub(crate) mod session;
 pub(crate) mod slots;
@@ -954,6 +955,7 @@ fn sweep_container_runs(
         settings.agent_build.at_once,
         settings.agent_build_target_bytes(),
     );
+    clean::sweep(&engines, &runtime);
     if let Some(facade) = ec.factory().entity() {
         if let Err(err) = crate::agent::specs::sweep_runs(&facade) {
             tracing::error!("Dev AIDE: the old spec runs were not deleted: {err}");

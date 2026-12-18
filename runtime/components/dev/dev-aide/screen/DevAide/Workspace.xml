@@ -191,6 +191,12 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/></transition>
     <transition name="deleteBranch"><service-call name="org.moqui.devaide.VcsServices.delete#Branch" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
+    <transition name="startCleanBuild"><service-call name="org.moqui.devaide.LocalRunServices.start#CleanBuild" in-map="true" web-send-json-response="true"/>
+        <default-response type="none"/></transition>
+    <transition name="cleanBuild" read-only="true"><service-call name="org.moqui.devaide.LocalRunServices.get#CleanBuild" in-map="true" web-send-json-response="true"/>
+        <default-response type="none"/></transition>
+    <transition name="stopCleanBuild"><service-call name="org.moqui.devaide.LocalRunServices.stop#CleanBuild" in-map="true" web-send-json-response="true"/>
+        <default-response type="none"/></transition>
     <transition name="mergeBranch"><service-call name="org.moqui.devaide.VcsServices.merge#Branch" in-map="true" web-send-json-response="true"/>
         <default-response type="none"/></transition>
     <transition name="compareRefs" read-only="true"><service-call name="org.moqui.devaide.VcsServices.compare#Refs" in-map="true" web-send-json-response="true"/>

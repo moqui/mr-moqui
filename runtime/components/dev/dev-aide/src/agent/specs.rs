@@ -83,6 +83,8 @@ pub(super) const OWN_MOQUI: &str =
 /// What a kept run says of the `moqui` that ran it (`DevAideSpecRun.moquiOf`).
 pub(super) const OF_SERVER: &str = "server";
 pub(super) const OF_AGENT: &str = "agent";
+/// A clean build's: one the server made itself from the tree, in a volume of its own ([`super::clean_build`]).
+pub(super) const OF_CLEAN: &str = "clean";
 pub(super) const SPEC_RUN: &str = "moqui.dev.DevAideSpecRun";
 /// How long a child that was told to stop may take: it stops its database and its browser.
 #[cfg(unix)]
@@ -466,7 +468,8 @@ fn carry_out(
         // a run in which nothing ran says nothing of its tree
         let ran_some = answer["nothing"].is_null();
         if let (Some((hash, _)), Ended::Exited(_), true) = (&ran.tree, &ran.ended, ran_some) {
-            record(job, group, whose, (hash, ran.own_moqui), &answer);
+            let of = if ran.own_moqui { OF_AGENT } else { OF_SERVER };
+            record(job, group, whose, (hash, of, None), &answer);
         }
         places.push(ran.place);
         own_moqui &= ran.own_moqui;
@@ -712,9 +715,15 @@ fn on_host(
     })
 }
 
-/// Keep that `group` ran to its end on the tree of `hash`, and whether on a `moqui` of the agent's: the specs that a landing
-/// of these very files can show. A failure is logged.
-fn record(job: &Job<'_>, group: &Group<'_>, whose: Whose<'_>, (hash, own_moqui): (&str, bool), answer: &Json) {
+/// Keep that `group` ran to its end on the tree of `hash`, whose `moqui` ran it (`moqui_of`), and for a clean build's the hash of
+/// the files that one was built from (`built`): the specs that a landing of these very files can show. A failure is logged.
+fn record(
+    job: &Job<'_>,
+    group: &Group<'_>,
+    whose: Whose<'_>,
+    (hash, moqui_of, built): (&str, &str, Option<&str>),
+    answer: &Json,
+) {
     // the tool is a read, and this is the server's own record of it
     let _lifted = moqui_core::entity::fence::lift();
     let store = || -> Result<(), moqui_lib::error::Error> {
@@ -723,7 +732,10 @@ fn record(job: &Job<'_>, group: &Group<'_>, whose: Whose<'_>, (hash, own_moqui):
         row.set("userId", Value::string(whose.user));
         row.set("conversationId", Value::string(job.tree_of));
         row.set("treeHash", Value::string(hash));
-        row.set("moquiOf", Value::string(if own_moqui { OF_AGENT } else { OF_SERVER }));
+        row.set("moquiOf", Value::string(moqui_of));
+        if let Some(built) = built {
+            row.set("moquiHash", Value::string(built));
+        }
         row.set("componentName", Value::string(job.component));
         row.set("specNames", Value::string(group.names.join(", ")));
         if let Some(feature) = job.feature {
@@ -746,6 +758,108 @@ fn record(job: &Job<'_>, group: &Group<'_>, whose: Whose<'_>, (hash, own_moqui):
     if let Some(Err(err)) = stored {
         tracing::error!("Dev AIDE: a spec run of {} was not kept: {err}", job.component);
     }
+}
+
+/// A group of specs of a kept run as a clean build runs it again ([`super::clean_build`]), on the `moqui` it built.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Again {
+    pub component: String,
+    pub names: Vec<String>,
+    /// Browser specs (`moqui test-client`).
+    pub client: bool,
+    offline: bool,
+    pub feature: Option<String>,
+}
+
+impl Again {
+    fn group(&self) -> Group<'_> {
+        Group {
+            names: &self.names,
+            client: self.client,
+            offline: self.offline,
+            on_host: None,
+        }
+    }
+
+    /// The command in its container, by the clean `moqui`'s path.
+    pub(super) fn argv(&self) -> Vec<String> {
+        let out = format!("{}/{OUT}", container::WORKDIR);
+        let words = words_of(&self.component, &self.group(), self.feature.as_deref(), Path::new(&out));
+        std::iter::once(container::CLEAN_MOQUI.to_string())
+            .chain(words)
+            .collect()
+    }
+
+    /// What it is, in a line: `my-site Site`.
+    pub(super) fn told(&self) -> String {
+        format!("{} {}", self.component, self.names.join(", "))
+    }
+
+    /// Keep that it ran on the tree of `hash`, on a `moqui` built from the files of the hash `built`, for `whose` conversation, to
+    /// its end with `code` or stopped (`None`), and printed `output`: whether it passed, and its result in a line. A run in which
+    /// nothing ran is not kept.
+    pub(super) fn keep(
+        &self,
+        context: &Context,
+        whose: Whose<'_>,
+        (hash, built): (&str, &str),
+        code: Option<i64>,
+        output: &str,
+    ) -> (bool, String) {
+        let mut answer = read_output(output);
+        match code {
+            Some(code) => Ended::Exited(code),
+            None => Ended::Stopped("stopped".to_string()),
+        }
+        .tell(&mut answer);
+        let job = Job {
+            context,
+            session: None,
+            component: &self.component,
+            feature: self.feature.as_deref(),
+            tree_of: whose.conversation,
+            worker: None,
+            looked: None,
+        };
+        if code.is_some() && answer["nothing"].is_null() {
+            record(&job, &self.group(), whose, (hash, OF_CLEAN, Some(built)), &answer);
+        }
+        (answer["passed"] == true, brief_of(&answer))
+    }
+}
+
+/// The groups that `runs` ran, each once, with the specs that are there now in the session's tree of each component: what a
+/// clean build runs again. What is not there is told.
+pub(super) fn again(session: &Session, runs: &[super::landing::card::SpecRun]) -> (Vec<Again>, Vec<String>) {
+    let (mut all, mut notes): (Vec<Again>, Vec<String>) = (Vec::new(), Vec::new());
+    for run in runs {
+        let names: Vec<String> = run.specs.split(", ").map(str::to_string).collect();
+        let feature = Some(run.feature.clone()).filter(|feature| !feature.is_empty());
+        let named = session
+            .component_dir(&run.component)
+            .ok_or_else(|| format!("{} is not loaded", run.component))
+            .and_then(|dir| spec_names(&names, &dir).map_err(|error| error.instruction));
+        let named = match named {
+            Ok(named) => named,
+            Err(why) => {
+                notes.push(format!("{} {} does not run again: {why}", run.component, run.specs));
+                continue;
+            }
+        };
+        for (names, client) in [(named.server, false), (named.client, true)] {
+            let one = Again {
+                component: run.component.clone(),
+                names,
+                client,
+                offline: named.offline,
+                feature: feature.clone(),
+            };
+            if !one.names.is_empty() && !all.contains(&one) {
+                all.push(one);
+            }
+        }
+    }
+    (all, notes)
 }
 
 /// Delete the spec runs older than [`KEPT`].
