@@ -29,6 +29,7 @@ screen/webroot/apps
 screen/webroot/css/moqui-html.css
 screen/webroot/js/moqui-html.js
 screen/webroot/js/moqui-form-when.js
+screen/webroot/js/login-water.js
 screen/webroot/libs/tom-select
 screen/webroot/libs/sortablejs
 screen/webroot/libs/NOTICES.md

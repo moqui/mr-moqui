@@ -367,6 +367,23 @@ details.panel > .body { padding: 8px 10px; }
 .Login .tabs li { flex: 1 0 auto; text-align: center; }
 .Login .tabs li > a { padding: 6px 8px; white-space: nowrap; }
 .Login { padding-top: 24px; }
+/* The Login screen only (the body class is the screen name; SecondFactor's container is also .Login). The canvas is
+   js/login-water.js. With the script off, or with no WebGL, this gradient is the page. Clicks outside the card reach
+   the canvas; the card keeps the form. */
+body.Login { background: linear-gradient(180deg, #7ec8c8 0%, #1a7d88 100%); }
+body.Login .tabs ul { overflow-y: hidden; }
+body.Login #login-water {
+    position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; display: block; touch-action: none;
+}
+body.Login #content {
+    position: relative; z-index: 1; pointer-events: none;
+    display: flex; align-items: safe center; justify-content: safe center;
+}
+body.Login #content > .inner {
+    pointer-events: auto; width: min(440px, calc(100% - 32px)); margin: 24px auto; padding: 20px 20px 12px;
+    background: color-mix(in srgb, var(--panel) 92%, transparent); border-radius: 16px;
+    box-shadow: 0 16px 48px rgba(0, 16, 24, 0.45);
+}
 
 /* ---------- form-list ---------- */
 

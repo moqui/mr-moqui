@@ -20,6 +20,7 @@ the html render mode, comes to use another file, add the file to that list.
 |---|---|
 | `css/moqui-html.css` | style sheet of the `html` mode (light and dark, responsive, print) |
 | `js/moqui-html.js` | client of the `html` mode; `js/README.md` lists the data attributes |
+| `js/login-water.js` | the `/Login` page's water background: a WebGL canvas behind the sign-in card; the form still posts with the script off |
 | `js/*.js` (`MoquiLib.js`, `WebrootVue.qvt.js` and the rest) | client of the `qvt` mode and the `/qapps` shell (Vue 3.5, Quasar 2.35); `js/README.md` lists the files, [docs/ui/Qvt-Client.md](../../../../../../docs/ui/Qvt-Client.md) is the reference |
 | `css/WebrootVue.qvt.css` | style sheet of the `qvt` shell and widgets: only what Quasar 2.35 has no prop for (tonal buttons, the div-table rules, the container-box accents, print) |
 | `css/WebrootVue.qvt.green-screen.css` | the Green Screen theme's look over that sheet (mono font, square corners, ASCII-style borders), from the tokens so any color scheme recolors it ([Qvt-Client](../../../../../../docs/ui/Qvt-Client.md#themes)) |
