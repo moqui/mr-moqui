@@ -5,7 +5,7 @@ description: Use when the user wants a field chosen from a list of values: an en
 kind: procedure
 screens: [/apps, /apps/dev]
 requires: [site-customizing, moqui-dev]
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer]
 aliases: [picklist, drop-down, enumeration, choice list]
 risk: confirm

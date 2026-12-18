@@ -3,7 +3,7 @@ name: data-files
 title: Data files
 description: Use when you add seed or demo records, such as enumerations and status items, in a data file.
 kind: reference
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer, chat, tui]
 aliases: [seed data, enumeration, status item, entity-facade-xml]
 sections:

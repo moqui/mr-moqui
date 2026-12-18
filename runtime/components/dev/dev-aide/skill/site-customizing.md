@@ -3,7 +3,7 @@ name: site-customizing
 title: Customizing a site from its site component
 description: Use when you add a field, column, rule or seed data to an upstream app: extend it from the site component.
 kind: guide
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer, chat, tui]
 aliases: [extend, extend-entity, screen-extend, customize, site component, upstream, DbForm, fork]
 sections:

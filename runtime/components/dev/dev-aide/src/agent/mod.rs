@@ -365,7 +365,7 @@ mod tests {
     /// line, and the dev agent lost its last rules so (an eval run logged the cut on every task).
     #[test]
     fn the_dev_agents_instructions_fit_their_cap() {
-        for name in ["dev", "dev-explore", "dev-review"] {
+        for name in ["dev", "dev-explore", "dev-review", "dev-implement"] {
             let file = format!("{}/prompt/{name}.md", env!("CARGO_MANIFEST_DIR"));
             let text = std::fs::read_to_string(file).unwrap();
             let length = format!("## Instructions for this agent\n{}", text.trim()).chars().count();

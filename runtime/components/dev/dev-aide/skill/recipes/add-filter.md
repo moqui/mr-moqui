@@ -5,7 +5,7 @@ description: Use when the user wants to filter a list by another field: add it t
 kind: procedure
 screens: [/apps]
 requires: [site-customizing, moqui-dev]
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer]
 aliases: [filter, search field, find by]
 risk: confirm

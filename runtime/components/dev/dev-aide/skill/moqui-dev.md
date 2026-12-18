@@ -4,7 +4,7 @@ title: Changing Moqui components with the dev tools
 description: Use when you change or extend a Moqui component's files with propose_edit, or need how a save reloads.
 kind: guide
 unlocks: [propose_edit]
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer, chat, tui]
 aliases: [propose_edit, change set, component, dev assist, artifact, reload]
 sections:

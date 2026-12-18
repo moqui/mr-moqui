@@ -30,6 +30,11 @@ along with this software (see the LICENSE.md file). If not, see
             surfaces="job" constitutionDomains="dev" modes="manual,plan,auto"
             instructionsLocation="component://dev-aide/prompt/dev-review.md"
             description="Reads finished work with fresh eyes, runs specs on it and reports its faults. Its task: the request in the user's own words, and nothing of what you think of the work; the server adds the diff."/>
+    <moqui.agent.AgentDefinition agentId="dev-implement" agentName="Dev Implementer" maxSteps="150" maxRunSeconds="3600"
+            surfaces="job" constitutionDomains="dev" modes="manual,auto"
+            instructionsLocation="component://dev-aide/prompt/dev-implement.md"
+            description="Does one piece of work in a worktree of its own: edits, runs its specs and commits there, and nothing else. Its task: the goal, the files or component (paths), the specs, and what not to touch. Its manager lands what it committed."/>
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_EXPLORE_LAST" agentId="dev-explore" sequenceNum="1000" toolPattern="*" approvalModeEnumId="AgamNever"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_IMPLEMENT_LAST" agentId="dev-implement" sequenceNum="1000" toolPattern="*" approvalModeEnumId="AgamNever"/>
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_REVIEW_LAST" agentId="dev-review" sequenceNum="1000" toolPattern="*" approvalModeEnumId="AgamNever"/>
 </entity-facade-xml>

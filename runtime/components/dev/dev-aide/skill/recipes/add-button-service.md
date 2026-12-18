@@ -5,7 +5,7 @@ description: Use when the user wants a button on a page that runs a service on t
 kind: procedure
 screens: [/apps]
 requires: [site-customizing, moqui-dev]
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer]
 aliases: [button, action, run service]
 risk: confirm
