@@ -363,7 +363,8 @@ panel beside a tool's answer: an HTML page it frames in a sandbox and talks to o
   `{ok, tool, result}` with `tool` its MCP name, when it is within `max-result-bytes`; `screen`'s page, below). Every
   result keeps its text, for the model and for every other client.
 - Which tool has a panel is its exposure's `uiResourceUri` (System › LLM › Tools, **MCP App Panel**). The seed gives
-  `report_run_query` the report chart. A panel goes only on a tool that reads (its Refresh calls the tool again), and
+  `report_run_query` the report chart, and BOSS its `insights_operations_query`, whose answer carries its rows again as one
+  frame. A panel goes only on a tool that reads (its Refresh calls the tool again), and
   only one this server serves: either refused when saved, and a row that names one anyway is listed without it.
   `screen` has the record card of its own.
 - A panel is a `ui://moqui/<name>` resource of `text/html;profile=mcp-app`, read by `resources/read` (`ttlMs` of
