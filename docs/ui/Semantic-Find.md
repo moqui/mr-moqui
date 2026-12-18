@@ -23,7 +23,7 @@ Include the script and attach it to the element that holds the text:
 
 | Option | Default | What it does |
 |---|---|---|
-| `root` | the body | The element, or a selector, whose text is searched |
+| `root` | the body | The element, or a selector, whose text is searched. One given that is not on the page when the key is pressed is no text: nothing is sent and Ctrl+F stays the browser's |
 | `ignore` | none | A selector of elements whose text is not searched |
 | `url` | `/find/rank` | The transition that ranks the sentences |
 | `keys` | `Mod+F` | The key that opens the bar. `Mod` is Ctrl, or Cmd on a Mac |
