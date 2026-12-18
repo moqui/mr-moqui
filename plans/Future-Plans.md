@@ -178,7 +178,7 @@ After them:
 - End-to-end encrypted boards: Yjs updates sealed with a room key, the server keeping only ciphertext and no preview.
 - Board templates (a retrospective, a flow, a week's plan) in a templates space; a presenter's timer and voting; export to
   PDF with the page's print layout; share and annotation on iOS. Assist drawing on a board, Mermaid included, is in
-  [Assist-Upgrades2](Assist-Upgrades2.md#j4-whiteboards).
+  [Assist-Upgrades2](archive/Assist-Upgrades2.md#j4-whiteboards).
 - Several shares on the stage at once (one at a time with take over is built).
 - A board drawn in place in IronStone Knowledge (it opens Comms' board editor now).
 - The Android screen share keeps its crypto device for the share: a page that registers its device again mid-call
@@ -483,7 +483,7 @@ commit with it, and Burn's main is on the branch `burn-update-0-23`). Moved here
 
 ### Inkling 2 Mini, a USA-based model
 
-The user, 2026-12-17: to consider after [Assist-Upgrades2](Assist-Upgrades2.md), for organizations that want a USA-based model, above
+The user, 2026-12-17: to consider after [Assist-Upgrades2](archive/Assist-Upgrades2.md), for organizations that want a USA-based model, above
 all as a local judge for Auto-approve that lets them use remote models at all. It is from Thinking Machines Lab, 2026-11-20:
 26.4B parameters, 3.4B active in a pass and 5.4B with its loops, text and images in, 1M tokens of context.
 
@@ -593,10 +593,29 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
 
 ## Assist after the upgrades
 
-Left by [Assist-Upgrades](archive/Assist-Upgrades.md), archived 2026-12-16. Its next work is in
-[Assist-Upgrades2](Assist-Upgrades2.md), the tools that draw first: a screen defines tools for agents (its
-[part J](Assist-Upgrades2.md#j-screen-tools)), for whiteboards, sheets, calendars, dashboards and chat. Guide
-[Assist](../docs/ai/Assist.md).
+Left by [Assist-Upgrades](archive/Assist-Upgrades.md), archived 2026-12-16, and by
+[Assist-Upgrades2](archive/Assist-Upgrades2.md), archived 2026-12-18: screen tools (its
+[part J](archive/Assist-Upgrades2.md#j-screen-tools)) for whiteboards, sheets, calendars, dashboards and chat; Dev Assist's
+commands, specs and Rust builds in a container on a worktree; landing; workers that explore, review and write. Its
+measurements are in its [Measured](archive/Assist-Upgrades2.md#measured-1) section. Guide [Assist](../docs/ai/Assist.md).
+- **When workers pay off.** Managers on Sonnet and Opus gave work to workers only when asked to. On small tasks workers were
+  3 to 5 times slower and dearer than one agent (two pieces in two components: one Sonnet agent 64 to 120 s, with two
+  writers 318 to 628 s); three local explorers at once beat one agent (188 s against 229 s). Next: a larger task that splits
+  into separate pieces, Fable or Opus as the manager, and guidance in `dev-delegate` on when to give work away.
+- **A review before landing, as Dev Assist's default** (a setting): in a blind grading of twelve changes, a run that had a
+  `dev-review` worker read its work before the commit was first in all three tasks, at about a third more cost; one run of
+  each, so a sign and not a measurement.
+- **Local workers at once**: with three Qwen4 explorers the first token waited up to 17 s; the GPUs wrote about 60 tokens
+  a second over the three against 42 for one.
+- From its Later list:
+  - **Another machine**: a worker's branch committed and run as a CI job there (`start#InstanceRun`, the job's clone, its
+    JUnit).
+  - **A live server for a worktree**: a container that stays, with a port to the user's browser, to try screens.
+  - **Network for a run**: a list of named hosts through a proxy, with its own approval.
+  - **Claude Code or Codex in a container**: PR #287's adapters; they need exec, credentials and egress rules.
+  - **Workers for plain Assist**: the engine serves any agent with `allowedWorkers`; which would help is not known.
+  - **The screen index built in the background** once the server is ready (14 s in a debug build on the first `discover`);
+    good enough for now (the user, 2026-12-16).
 - **More screens with tools of their own**, when those have shown their worth, by what a user would ask there:
   - the timeline (one contract for Projects' Timeline, the production schedule and the shift roster): move an item, add a
     dependency, say what is overbooked;
@@ -613,7 +632,7 @@ Left by [Assist-Upgrades](archive/Assist-Upgrades.md), archived 2026-12-16. Its 
 
 The user, 2026-12-16. Local models only is a rule about an agent or a feature today, not about data: nothing keeps an agent on a
 remote model from reading a private record itself, and `ai-opt-out` keeps a field from every model, local ones too.
-[Assist-Upgrades2](Assist-Upgrades2.md) F5 has the other half: a local worker's answer waits for its user before a
+[Assist-Upgrades2](archive/Assist-Upgrades2.md) F5 has the other half: a local worker's answer waits for its user before a
 remote manager reads it.
 - **A mark one step below `ai-opt-out`**: on a field, a section, a screen, a drive or a folder, a mail account, a chat room, a
   wiki space. An agent on a remote model is told by its tools that a local worker can read this, so it delegates. One on a

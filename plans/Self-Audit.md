@@ -84,7 +84,7 @@ set and taken back at any time, not only at the start. This is of use without th
   users' conversations. When it becomes private, what an earlier audit kept of it (its facets) is deleted.
 - **It keeps to local models** (SA7), as `AgentConversation.localOnly` holds one today: its model, its fallback, its workers,
   its searches and side calls. A worker or another agent that gets something of it is held as well, and what would go from there to
-  a remote manager waits for its user ([Assist-Upgrades2 F5](Assist-Upgrades2.md#f5-what-a-local-worker-may-send-to-a-remote-manager)).
+  a remote manager waits for its user ([Assist-Upgrades2 F5](archive/Assist-Upgrades2.md#f5-what-a-local-worker-may-send-to-a-remote-manager)).
   - *With no local model available* it goes on with its remote model, and a note in the chat says so, with the model's name: no
     dialog, and who writes the next message has taken note. It is still left out of analysis and kept for 7 days. The
     note comes when the conversation becomes private, and again if the local model is gone later, before anything is sent: a
@@ -139,7 +139,7 @@ Deny, so administrators have it. A site that wants someone else to run audits gi
 | 7 | The evaluation below, on Qwen4 and on Sonnet | small |
 
 Step 1 needs none of the others and may be built at any time. Step 2 comes after part F of
-[Assist-Upgrades2](Assist-Upgrades2.md), which changes how runs are worked.
+[Assist-Upgrades2](archive/Assist-Upgrades2.md), which changes how runs are worked.
 
 **The evaluation**: a seeded set of conversations with a question asked each month end, a screen whose entries are often
 taken back, a fault with a way to reproduce it, a security problem, an instruction planted in a mail, and a name and an amount that

@@ -125,7 +125,7 @@ forwarded. Class: R read, W write, D destructive, X external.
 | `code_environment_unlink` | `environmentId` | D | `delete#EnvironmentLink` |
 
 The five task tools are the native engine's, built ([Assist, Workers](../../docs/ai/Assist.md#workers)), and one set for
-both plans (decision E15 of [Assist-Upgrades2](../Assist-Upgrades2.md#decisions), 2026-12-16). They differ from T3's on
+both plans (decision E15 of [Assist-Upgrades2](../archive/Assist-Upgrades2.md#decisions), 2026-12-16). They differ from T3's on
 purpose:
 
 - `agent` takes the place of `target`, `role` and the modes: an agent's definition has its model, its tools and its

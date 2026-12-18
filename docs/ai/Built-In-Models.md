@@ -712,7 +712,7 @@ The setting `make_room`, on a model's Set up page, says what a model does (it ap
 The Built-in page shows what each loaded model holds on each GPU, and for one that stepped aside how many layers are in RAM,
 for which model, and its tokens a second now and before.
 
-Measured in [Assist-Upgrades2](../../plans/Assist-Upgrades2.md#measured), by the opt-in tests of
+Measured in [Assist-Upgrades2](../../plans/archive/Assist-Upgrades2.md#measured), by the opt-in tests of
 `crates/moqui-ml/tests/qwen4_room.rs` on the real files: what Qwen4's contexts leave, what a layer moved costs, an unload
 against the next answer, and speech beside its replies and prompts.
 

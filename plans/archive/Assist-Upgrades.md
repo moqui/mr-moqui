@@ -2,7 +2,7 @@
 
 Status 2026-12-16: built, all seven batches of [Build order](#build-order), and archived. What it does is in the guides
 below; F's measurements are in [Qwen4-Local](../Qwen4-Local.md) §8. What is left is in
-[Assist-Upgrades2](../Assist-Upgrades2.md#left-from-the-first-plan), [Future-Plans](../Future-Plans.md#assist-after-the-upgrades)
+[Assist-Upgrades2](Assist-Upgrades2.md#left-from-the-first-plan), [Future-Plans](../Future-Plans.md#assist-after-the-upgrades)
 and [Testing-Needed](../Testing-Needed.md). The user's decisions are in [Decisions](#decisions). Where a part below differs from [Corrections](#corrections), the corrections hold. From the
 user's notes of that day, read against the code at 125d05abd, PR #287 (Agent Code, head 42d53db6a), and the Dev Assist
 session of that morning that the notes came from (the database of the `mr-moqui-base` checkout, read from a copy).

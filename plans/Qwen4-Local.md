@@ -969,7 +969,7 @@ dot products on the CPU for all but IQ1_M (IQ4_XS and IQ4_NL as well). The GSQ-R
 - *At 131,072 tokens* (fp8, no drafts, 2026-12-16): 126 tok/s on both cards with 1 context, the first 5 layers on the
   5060 Ti, which keeps 12.5 GiB free (7.1 with 4 contexts); 84 on the 5070 Ti alone with 8 layers' experts in RAM, and
   about 0.45 ms a token more for each layer moved there. What it does when other models need the GPU is measured in
-  [Assist-Upgrades2, part I](Assist-Upgrades2.md#measured).
+  [Assist-Upgrades2, part I](archive/Assist-Upgrades2.md#measured).
 - *The CPU.* The AVX2 forms run IQ3_S at 4.7 GB/s a thread (portable 1.8) and IQ4_XS at 15.5 (1.7); the prompt went
   from 51 to 69 tok/s and decode from 13.3 to 14.3. What is left is the experts: 5.7 of the prompt's 7.5 s, as the
   i-quants have no expert-major prompt kernel (`moe_x86` has the K-quants), and decode is held by the grid types' dot
