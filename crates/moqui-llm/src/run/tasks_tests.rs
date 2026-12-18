@@ -1215,48 +1215,7 @@ fn a_worker_held_for_its_tree_is_left_to_the_call_that_makes_it() {
     assert_eq!(run_of(&bed, &started.run_id).attempt, attempt);
     // the manager's call made again, by its id, makes what was not and hands the run on
     fake::script("held-b", vec![fake::Reply::text("Written")]);
-    let manager = run_of(&bed, &run_id);
-    let agent = crate::run::AgentDef::load(&bed.facade, "assist").unwrap().unwrap();
-    let user = crate::run::context::UserRef {
-        user_id: USER.to_string(),
-        username: USER.to_string(),
-    };
-    let run_ref = crate::run::context::RunRef {
-        run_id: run_id.clone(),
-        conversation_id: manager.conversation_id.clone(),
-        step_seq: 1,
-    };
-    let mut budget = crate::run::Budget::default();
-    let mut sink = crate::run::EventSink::new(&bed.factory, &bed.facade, &run_id, USER);
-    let cancel = crate::provider::CancelToken::default();
-    let call = crate::run::context::ToolCallRef {
-        tool_call_id: "held-call".to_string(),
-        provider_call_id: "held-call".to_string(),
-        name: "delegate_task".to_string(),
-        classification: crate::tools::Classification::Write,
-    };
-    let mut ctx = crate::run::TurnContext {
-        run: Some(&run_ref),
-        user: &user,
-        agent: &agent,
-        surface: manager.surface,
-        caps: &manager.caps,
-        budget: &mut budget,
-        cancel: &cancel,
-        events: &mut sink,
-        screen: None,
-        approvals: crate::run::context::Approvals::new(crate::tools::ApprovalMode::Ask, true),
-        spill: crate::run::context::Spill {
-            result_cap: 8000,
-            list_limit: 0,
-            run_id: None,
-            tool_call_id: "held-call",
-        },
-        call: &call,
-    };
-    let args = json!({"agent": "explore", "title": "Held", "task": "Write it"});
-    let tool = crate::tools::tasks::DelegateTask::default();
-    let said = match crate::tools::AgentTool::call(&tool, &mut ctx, args) {
+    let said = match delegate_again(&bed, &run_id, "held-call", &[]) {
         ToolOutcome::Done(result) => result.text,
         other => panic!("{other:?}"),
     };
@@ -1304,4 +1263,137 @@ fn a_failure_after_something_was_made_tells_of_it() {
         "It could not start. The task was not given; what was made for it stays: You work in a worktree of site."
     );
     assert_eq!(with_notes(failed.clone(), ""), failed);
+}
+
+/// The `delegate_task` call `call_id` of the manager run `run_id` made again, as after a crash, giving `explore` a task.
+fn delegate_again(bed: &Bed, run_id: &str, call_id: &str, paths: &[&str]) -> ToolOutcome {
+    let manager = run_of(bed, run_id);
+    let agent = crate::run::AgentDef::load(&bed.facade, "assist").unwrap().unwrap();
+    let user = crate::run::context::UserRef {
+        user_id: USER.to_string(),
+        username: USER.to_string(),
+    };
+    let run_ref = crate::run::context::RunRef {
+        run_id: run_id.to_string(),
+        conversation_id: manager.conversation_id.clone(),
+        step_seq: 1,
+    };
+    let mut budget = crate::run::Budget::default();
+    let mut sink = crate::run::EventSink::new(&bed.factory, &bed.facade, run_id, USER);
+    let cancel = crate::provider::CancelToken::default();
+    let call = crate::run::context::ToolCallRef {
+        tool_call_id: call_id.to_string(),
+        provider_call_id: call_id.to_string(),
+        name: "delegate_task".to_string(),
+        classification: crate::tools::Classification::Write,
+    };
+    let mut ctx = crate::run::TurnContext {
+        run: Some(&run_ref),
+        user: &user,
+        agent: &agent,
+        surface: manager.surface,
+        caps: &manager.caps,
+        budget: &mut budget,
+        cancel: &cancel,
+        events: &mut sink,
+        screen: None,
+        approvals: crate::run::context::Approvals::new(crate::tools::ApprovalMode::Ask, true),
+        spill: crate::run::context::Spill {
+            result_cap: 8000,
+            list_limit: 0,
+            run_id: None,
+            tool_call_id: call_id,
+        },
+        call: &call,
+    };
+    let args = json!({"agent": "explore", "title": "Held", "task": "Write it", "paths": paths});
+    crate::tools::AgentTool::call(&crate::tools::tasks::DelegateTask::default(), &mut ctx, args)
+}
+
+/// The path of a task whose tree cannot be made: a component that fails to make what its worker works in.
+const UNMADE: &str = "unmade:x";
+
+struct Unmade;
+
+impl crate::tools::tasks::TaskAdds for Unmade {
+    fn adds(
+        &self,
+        _ctx: &crate::run::TurnContext<'_>,
+        _worker_id: &str,
+    ) -> Result<Option<crate::tools::tasks::Added>, crate::tools::format::ToolError> {
+        Ok(None)
+    }
+
+    fn begun(
+        &self,
+        _ctx: &crate::run::TurnContext<'_>,
+        giving: &crate::tools::tasks::Giving<'_>,
+        _task_id: &str,
+        _worker: &str,
+    ) -> Result<Option<crate::tools::tasks::Added>, crate::tools::format::ToolError> {
+        if giving.paths.iter().any(|path| path == UNMADE) {
+            return Err(crate::tools::format::ToolError::new("no_worktree", "Nothing was made."));
+        }
+        Ok(None)
+    }
+}
+
+crate::submit_task_adds!(&Unmade);
+
+/// A held task whose call made again cannot make its tree ends as the first call's would, so nothing holds it; and a held run
+/// whose task was canceled before its run was told to stop is never resumed by the sweep.
+#[test]
+fn a_held_task_that_is_not_made_ends() {
+    let bed = bed("unmade", BINDS);
+    let _entered = bed.ctx.enter();
+    fake::script("unmade-a", vec![behind("unmade-m", "Done")]);
+    let run_id = start(&bed);
+    until(|| asked("unmade-a") == 1);
+    let held = |call: &str| {
+        let ask = super::super::workers::Ask {
+            worker_id: "explore",
+            text: "Write it",
+            conversation_id: None,
+            task: TaskStart {
+                tool_call_id: call.to_string(),
+                title: "Held".to_string(),
+                held: true,
+                ..TaskStart::default()
+            },
+        };
+        let started = super::super::workers::start(&run_id, &ask, super::super::RunLimits::default()).unwrap();
+        (of_call(&bed.facade, call).unwrap().unwrap(), started.run_id)
+    };
+    let (_, child) = held("unmade-call");
+    let ToolOutcome::Failed(why) = delegate_again(&bed, &run_id, "unmade-call", &[UNMADE]) else {
+        panic!("it was given");
+    };
+    assert!(why.contains("no_worktree"), "{why}");
+    assert_eq!(
+        of_call(&bed.facade, "unmade-call").unwrap().unwrap().state,
+        TaskState::Canceled
+    );
+    until(|| run_of(&bed, &child).state.is_terminal());
+    assert_eq!(asked("unmade-b"), 0);
+
+    // canceled, and its run not told yet (a server that stopped between the two)
+    let (task, child) = held("canceled-call");
+    let canceled = ("taskId", task.task_id.as_str());
+    set(
+        &bed,
+        "moqui.agent.AgentDelegatedTask",
+        canceled,
+        "statusId",
+        TaskState::Canceled.status_id(),
+    );
+    let past = moqui_core::user::stamp_value(super::super::now_millis() - 1_000);
+    let run = bed.facade.find(RUN).unwrap().eq("agentRunId", Value::string(&child));
+    run.disable_authz()
+        .update_all([("leaseExpireDate".to_string(), past)])
+        .unwrap();
+    assert_eq!(super::super::lease::sweep(&bed.factory).unwrap(), 0);
+    assert_eq!(asked("unmade-b"), 0);
+    cancel_run(&bed.factory, &run_id, None).unwrap();
+    fake::open_gate("unmade-m");
+    until(|| run_of(&bed, &run_id).state.is_terminal());
 }

@@ -649,15 +649,14 @@ pub(crate) fn made(facade: &EntityFacade, task_id: &str, text: Option<&str>) -> 
     task.set(facade, fields)
 }
 
-/// Whether the run `run_id` is a worker's that waits for what it works in ([`Task::held`]).
+/// Whether the run `run_id` is a worker's that waits for what it works in ([`Task::held`]), its task at work or not: one that
+/// was canceled before its run was told to stop is stopped by the sweep of workers, never resumed with no tree.
 ///
 /// # Errors
 ///
 /// Returns an error when the rows cannot be read.
 pub(crate) fn held_run(facade: &EntityFacade, run_id: &str) -> Result<bool, Error> {
-    Ok(tasks(facade, "childRunId", run_id)?
-        .iter()
-        .any(|task| task.held && task.state == TaskState::Working))
+    Ok(tasks(facade, "childRunId", run_id)?.iter().any(|task| task.held))
 }
 
 /// The tasks of the conversation `conversation_id` that hold one of `paths`, or a path inside one or around one, each with the

@@ -445,7 +445,11 @@ impl AgentTool for DelegateTask {
                 if task.held && task.state == TaskState::Working {
                     match made_for(ctx, &facade, &giving, &task) {
                         Ok(made) => said.push_str(&made),
-                        Err(outcome) => return outcome,
+                        // as the first call ends it: held with no tree, nothing would ever run it or let its paths go
+                        Err(outcome) => {
+                            ended_unmade(&facade, &manager_id, &task);
+                            return outcome;
+                        }
                     }
                     hand_on(&facade, &task);
                 }
