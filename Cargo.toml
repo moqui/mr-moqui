@@ -399,7 +399,7 @@ html5ever = "0.40"
 # main at a pinned revision: upstream main (get_cells_block, which the sheet rooms need, is after the 0.9.1 release)
 # with our speed and memory work, offered back (plans/archive/IronCalc-DB.md, Engine speed in the fork). `ironcalc`
 # re-exports `ironcalc_base` as `ironcalc::base`. Shares zip and quick-xml with the workspace.
-ironcalc = { git = "https://github.com/moqui/IronCalc", rev = "d8049aea496fb4eecfef81f35aa8e60740f8b6c2" }
+ironcalc = { git = "https://github.com/moqui/IronCalc", rev = "4f6fd71f5836140443dcf500ec6eb38c23c60444" }
 # Test fixtures only (a dev-dependency of the crates whose tests read a workbook another writer made): the xlsx writers
 # are on ironcalc. Defaults are empty; the chrono and jiff features stay off.
 rust_xlsxwriter = { version = "0.105", default-features = false }
