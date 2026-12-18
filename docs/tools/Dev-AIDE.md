@@ -790,7 +790,10 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
     named and dropped; those that git ignores are only counted.
   - **What never comes back**, whatever `keep` says: a link, a part of `.git`, a file that git ignores, a change of permissions, what is
     no text, a name that would be taken for another file's, a file in a main tree when the conversation has a worktree, and a file that changed here meanwhile. The answer names
-    each with why. Nothing comes back of a command that was stopped, nor more than 200 files or 4 MB at once.
+    each with why. Nothing comes back of a command that was stopped, nor more than 200 files, 4 MB of them, and
+    `generated-max-bytes` (16 MiB) of generated files at once. A file that the head of the repository's main tree marks
+    generated (`linguist-generated` in a committed `.gitattributes`; a worktree's own counts for nothing) comes back up to
+    `generated-max-bytes`, where another stops at `max-edit-bytes`: make one again with its generator, never by an edit.
   - It needs the extend tier on a dev instance, and is off where the container is, which its answer says.
 - `vcs` (git reads and writes, each write an approval; a site extender's push is Publish, whose `activities` name the
   activities its commit delivers as `Activity:` lines, checked as Publish's own picker's are; `worktree`, `merge_main` and
