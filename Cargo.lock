@@ -5312,6 +5312,7 @@ version = "0.1.0"
 dependencies = [
  "dev-aide",
  "example",
+ "moqui-embedded-data",
  "moqui-host",
  "serde_json",
  "tikv-jemallocator",
@@ -5585,8 +5586,17 @@ name = "moqui-embedded"
 version = "0.1.0"
 dependencies = [
  "flate2",
- "serde_json",
+ "inventory",
  "similar",
+]
+
+[[package]]
+name = "moqui-embedded-data"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "moqui-embedded",
+ "serde_json",
 ]
 
 [[package]]
@@ -5706,6 +5716,7 @@ dependencies = [
  "moqui-devkit",
  "moqui-drivers",
  "moqui-embedded",
+ "moqui-embedded-data",
  "moqui-git",
  "moqui-helper",
  "moqui-instance",

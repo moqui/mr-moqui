@@ -104,7 +104,7 @@ inherits = "release"
 
 [env]
 POSTGRESQL_VERSION = { value = "=18.6.0", force = true }
-# The OpenSearch version `./moq opensearch-download` gets and an embed-opensearch build embeds (crates/moqui-embedded);
+# The OpenSearch version `./moq opensearch-download` gets and an embed-opensearch build embeds (crates/moqui-embedded-data);
 # moq reads it from here.
 MOQUI_OPENSEARCH_VERSION = { value = "3.4.0", force = true }
 

@@ -1,0 +1,36 @@
+# What a build puts in the binary besides code: the runtime files build.rs packs (the framework and tools components, a
+# webroot stub and the runtime's confs, and with the production or all feature the other components too), the program
+# archives, and the source revision. Only a final binary links it (crates/moqui, the generated target/moqui-app, and the
+# tests of moqui-host), so an edit to a runtime file or a commit compiles this crate and the binary's main again and
+# relinks, and no other crate: never make it a dependency of a library. The host reads it through moqui-embedded, which
+# it fills with an inventory entry.
+
+[package]
+name = "moqui-embedded-data"
+description = "The runtime files, program archives and source revision built into the binary."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The level of the runtime built in (crates/moqui-embedded/src/select.rs): none is the framework level; `production` is
+# what `./moq archive` puts in by default (every base and add-on component less its tests and plans), `all` adds the
+# tests, plans and the dev and test sets.
+production = []
+all = ["production"]
+# The program archives built in, unpacked into the install directory and run as their own processes: OpenSearch and
+# Chromium (build.rs finds the archives `./moq opensearch-download` and `./moq chromium-download` keep). Postgres is
+# moqui-drivers' embedded-postgres.
+opensearch = []
+chromium = []
+
+[dependencies]
+moqui-embedded = { workspace = true }
+
+[build-dependencies]
+serde_json = { workspace = true }
+flate2 = { workspace = true }
+
+[lints]
+workspace = true

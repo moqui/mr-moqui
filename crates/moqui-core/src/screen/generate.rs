@@ -34,57 +34,36 @@ use super::cache::ScreenFacade;
 use super::definition::ScreenDef;
 use super::form::{self, FormInstance};
 use super::statics::{Eligibility, StaticTemplate};
+use crate::built_in::framework_text;
 use crate::context::{Error, ExecutionContextFactory};
 use crate::script::walker::{self, Resolve};
 
-const TEMPLATE_SUPPORT: &str =
-    include_str!("../../../../runtime/components/base/framework/template/TemplateSupport.js");
-const SCREEN_SUPPORT: &str =
-    include_str!("../../../../runtime/components/base/framework/template/screen/ScreenSupport.js");
-
-/// The mode modules built into the binary, by file name.
+/// The mode modules built into the binary, by file name, with their paths in the framework.
 const MODE_MODULES: [(&str, &str); 10] = [
-    (
-        "ScreenText.js",
-        include_str!("../../../../runtime/components/base/framework/template/screen/ScreenText.js"),
-    ),
-    (
-        "ScreenCsv.js",
-        include_str!("../../../../runtime/components/base/framework/template/screen/ScreenCsv.js"),
-    ),
-    (
-        "ScreenXml.js",
-        include_str!("../../../../runtime/components/base/framework/template/screen/ScreenXml.js"),
-    ),
-    (
-        "ScreenHtmlPrint.js",
-        include_str!("../../../../runtime/components/base/framework/template/screen/ScreenHtmlPrint.js"),
-    ),
-    (
-        "ScreenHtml.js",
-        include_str!("../../../../runtime/components/base/framework/template/screen/ScreenHtml.js"),
-    ),
-    (
-        "ScreenQvt.js",
-        include_str!("../../../../runtime/components/base/framework/template/screen/ScreenQvt.js"),
-    ),
-    (
-        "ScreenQvtStatic.js",
-        include_str!("../../../../runtime/components/base/framework/template/screen/ScreenQvtStatic.js"),
-    ),
-    (
-        "ScreenPlain.js",
-        include_str!("../../../../runtime/components/base/framework/template/screen/ScreenPlain.js"),
-    ),
-    (
-        "ScreenXlsx.js",
-        include_str!("../../../../runtime/components/base/framework/template/screen/ScreenXlsx.js"),
-    ),
-    (
-        "ScreenTui.js",
-        include_str!("../../../../runtime/components/base/framework/template/screen/ScreenTui.js"),
-    ),
+    ("ScreenText.js", "template/screen/ScreenText.js"),
+    ("ScreenCsv.js", "template/screen/ScreenCsv.js"),
+    ("ScreenXml.js", "template/screen/ScreenXml.js"),
+    ("ScreenHtmlPrint.js", "template/screen/ScreenHtmlPrint.js"),
+    ("ScreenHtml.js", "template/screen/ScreenHtml.js"),
+    ("ScreenQvt.js", "template/screen/ScreenQvt.js"),
+    ("ScreenQvtStatic.js", "template/screen/ScreenQvtStatic.js"),
+    ("ScreenPlain.js", "template/screen/ScreenPlain.js"),
+    ("ScreenXlsx.js", "template/screen/ScreenXlsx.js"),
+    ("ScreenTui.js", "template/screen/ScreenTui.js"),
 ];
+
+/// The built-in mode module `file` (`ScreenHtml.js`); `None` when there is none of that name.
+///
+/// # Errors
+///
+/// Returns an error when the program does not have the module's text.
+fn built_in_module(file: &str) -> Result<Option<&'static str>, Error> {
+    MODE_MODULES
+        .iter()
+        .find(|(name, _)| *name == file)
+        .map(|(_, path)| framework_text(path))
+        .transpose()
+}
 
 const BUILT_IN_DIR: &str = "framework/template/screen/";
 const MAX_STATIC_TEMPLATES: usize = 64;
@@ -608,7 +587,13 @@ fn runtime_id(runtime: &str) -> u64 {
 
 /// The module `source` for `mode` on the thread's quickjs-oxide generator.
 fn load_module(source: &str, mode: &str, debug: bool) -> Result<ModeModule, Error> {
-    let module = crate::script::oxide::walker::screen_module(TEMPLATE_SUPPORT, SCREEN_SUPPORT, source, mode, debug)?;
+    let module = crate::script::oxide::walker::screen_module(
+        framework_text("template/TemplateSupport.js")?,
+        framework_text("template/screen/ScreenSupport.js")?,
+        source,
+        mode,
+        debug,
+    )?;
     Ok(ModeModule {
         prelude: module.prelude.clone(),
         epilogue: module.epilogue.clone(),
@@ -638,10 +623,8 @@ fn mode_source(factory: &ExecutionContextFactory, location: &str) -> Result<Stri
             }
         }
     }
-    MODE_MODULES
-        .iter()
-        .find(|(name, _)| *name == file)
-        .map(|(_, source)| (*source).to_string())
+    built_in_module(file)?
+        .map(str::to_string)
         .ok_or_else(|| Error::new(format!("there is no macro module {file} at {location}")))
 }
 
@@ -671,11 +654,7 @@ fn generate_body(module: &ModeModule, root: &MNode, resolve: Option<Resolve<'_>>
 ///
 /// Returns an error when the module does not load.
 pub fn widget_vocabulary() -> Result<(HashSet<String>, HashSet<String>), Error> {
-    let source = MODE_MODULES
-        .iter()
-        .find(|(name, _)| *name == "ScreenHtml.js")
-        .map(|(_, source)| *source)
-        .ok_or_else(|| Error::new("missing built-in module"))?;
+    let source = built_in_module("ScreenHtml.js")?.ok_or_else(|| Error::new("missing built-in module"))?;
     with_module(source, "html", false, |module| {
         let names = module.module.macro_names()?;
         Ok((names, module.opaque().clone()))
@@ -703,11 +682,7 @@ pub fn generate_xml(mode: &str, xml: &str, debug_comments: bool) -> Result<Strin
         "tui" => "ScreenTui.js",
         other => return Err(Error::new(format!("no built-in macro module for render mode {other}"))),
     };
-    let source = MODE_MODULES
-        .iter()
-        .find(|(name, _)| *name == file)
-        .map(|(_, source)| *source)
-        .ok_or_else(|| Error::new("missing built-in module"))?;
+    let source = built_in_module(file)?.ok_or_else(|| Error::new("missing built-in module"))?;
     let root = MNode::parse_text("fixture", xml)?;
     with_module(source, mode, debug_comments, |module| {
         generate_body(module, &root, None, mode)
@@ -733,11 +708,7 @@ pub fn generate_unit_source(mode: &str, xml: &str) -> Result<String, Error> {
         "tui" => "ScreenTui.js",
         _ => "ScreenXml.js",
     };
-    let source = MODE_MODULES
-        .iter()
-        .find(|(name, _)| *name == file)
-        .map(|(_, source)| *source)
-        .ok_or_else(|| Error::new("missing built-in module"))?;
+    let source = built_in_module(file)?.ok_or_else(|| Error::new("missing built-in module"))?;
     let root = MNode::parse_text("fixture", xml)?;
     with_module(source, mode, false, |module| {
         let body = generate_unit_body(module, &root, None, mode)?;
@@ -794,11 +765,7 @@ mod tests {
     ];
 
     fn built_in(file: &str) -> &'static str {
-        MODE_MODULES
-            .iter()
-            .find(|(name, _)| *name == file)
-            .map(|(_, source)| *source)
-            .unwrap()
+        built_in_module(file).unwrap().unwrap()
     }
 
     /// The `widgets` and `fail-widgets` of the framework's screen files, each with its file's name.

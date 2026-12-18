@@ -243,6 +243,14 @@ fn a_changed_files_location_starts_the_helper_again_configured_with_it() {
     assert_eq!(stale_for_files(&current, std::slice::from_ref(&own), &kept), None);
 }
 
+// This program's revision, as a binary has it from moqui-embedded-data: the helper's own here, so both are of one build.
+moqui_core::built_in::submit! {
+    moqui_core::built_in::BuiltIn {
+        framework_file: |_| None,
+        revision: || Some(moqui_ml_helper::REVISION),
+    }
+}
+
 /// A helper of this server's build says so; one of another build (a helper left from an older `./moq build`) is used,
 /// since its protocol agrees, and its difference names both builds and how to rebuild it.
 #[test]
@@ -272,7 +280,7 @@ fn a_helper_of_another_build_is_used_and_said_to_differ() {
     let difference = engine.build_difference().expect("another build");
     assert!(difference.contains("revision 0123456789abcdef-older"), "{difference}");
     assert!(
-        difference.contains(&format!("revision {}", moqui_core::build_info::GIT_REVISION)),
+        difference.contains(&format!("revision {}", moqui_core::build_info::git_revision())),
         "{difference}"
     );
     assert!(

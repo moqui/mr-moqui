@@ -47,8 +47,6 @@ pub fn server_static_cache_control() -> String {
     web::conf_header("screen-server-static", "Cache-Control").unwrap_or_else(|| "private, no-store".to_string())
 }
 const COMPILER_LOCATION: &str = "component://webroot/screen/webroot/libs/vue/compiler-dom.cjs.js";
-const STATIC_MODULE_SOURCE: &str =
-    include_str!("../../../../runtime/components/base/framework/template/screen/ScreenQvtStatic.js");
 /// The keys the renderer sets for a paginated list, after the list name.
 pub const PAGE_SUFFIXES: [&str; 6] = [
     "Count",
@@ -253,7 +251,9 @@ fn identity(def: &ScreenDef) -> u64 {
         hash = fnv1a_extend(hash, source.location.as_bytes());
         hash = fnv1a_extend(hash, &source.modified.unwrap_or(0).to_le_bytes());
     }
-    fnv1a_extend(hash, STATIC_MODULE_SOURCE.as_bytes())
+    // without the module nothing renders, so its absence changes no validator a client could have
+    let module = crate::built_in::framework_text("template/screen/ScreenQvtStatic.js").unwrap_or_default();
+    fnv1a_extend(hash, module.as_bytes())
 }
 
 /// The compiler's text, read once for the factory.

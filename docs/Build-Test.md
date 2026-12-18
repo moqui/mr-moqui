@@ -209,9 +209,9 @@ beside moqui that a `./moq build` did not make and that is older than moqui (the
 `--ml-helper`, or the default one with `--no-ml-helper`) is named in a warning with how to rebuild it, and left in
 place. At run time the
 helper's hello carries its build, its version and the commit it was built from (`MOQUI_BUILD_REVISION`, else `git
-rev-parse HEAD`, as the server's own): the server logs a warning, once, when that is not its own build, naming both
-and how to rebuild it, and goes on; a helper of another protocol version is refused by the handshake until it is
-rebuilt. `cargo build -p moqui-ml-helper` (debug, beside `target/debug/moqui`) is the quick one for development.
+rev-parse HEAD`, as the server's own: `crates/moqui-embedded-data/git_revision.rs`): the server logs a warning, once,
+when that is not its own build, naming both and how to rebuild it, and goes on; a helper of another protocol version is
+refused by the handshake until it is rebuilt. `cargo build -p moqui-ml-helper` (debug, beside `target/debug/moqui`) is the quick one for development.
 
 **What carries it.** `./moq archive` puts the CPU helper beside `moqui`: the one in the binary's directory, built with
 it unless `--nobuild` (which takes the debug binary and its helper when that is the newer, and refuses one with no
@@ -538,10 +538,10 @@ engine's GPU builds are the helper's, `moqui-ml-helper` (its `vulkan`, which `./
 
 | Feature | Crate | What it builds in |
 |---|---|---|
-| `embed-production` | host (`moqui-embedded/production`) | The whole webroot and every base and add-on component, less tests and plans: the file set of `./moq archive` |
-| `embed-all` | host (`moqui-embedded/all`) | The production level with tests, plans and the dev and test sets |
-| `embed-opensearch` | host (`moqui-embedded/opensearch`) | The OpenSearch archive (Linux), unpacked into `install/opensearch/<version>` |
-| `embed-chromium` | host (`moqui-embedded/chromium`) | The Chromium snapshot archive, unpacked into `install/chromium/<revision>` |
+| `embed-production` | binary (`moqui-embedded-data/production`) | The whole webroot and every base and add-on component, less tests and plans: the file set of `./moq archive` |
+| `embed-all` | binary (`moqui-embedded-data/all`) | The production level with tests, plans and the dev and test sets |
+| `embed-opensearch` | binary (`moqui-embedded-data/opensearch`) | The OpenSearch archive (Linux), unpacked into `install/opensearch/<version>` |
+| `embed-chromium` | binary (`moqui-embedded-data/chromium`) | The Chromium snapshot archive, unpacked into `install/chromium/<revision>` |
 | `cuda` | `moqui-ml-helper` (`moqui-ml`'s `cuda`) | The built-in engine on NVIDIA GPUs: candle's CUDA backend, the helper packaged as `moqui-ml-helper-cuda` ([Built-in models](ai/Built-In-Models.md#the-helper-process), `ml@helper`, `ml@device`) |
 | `vulkan` | `moqui-ml-helper` (`moqui-ml`'s) | candle's Vulkan: every GPU with a Vulkan driver (AMD's, Intel's, NVIDIA's without the CUDA toolkit). Its shaders are compiled by `glslc` at build time; `./moq build` turns it on in the default helper where `glslc` is found ([The ML helpers](#the-ml-helpers)) |
 
@@ -643,9 +643,16 @@ own ([Built-in runtime files](Run-Deploy.md#built-in-runtime-files)). How much i
 ./moq archive --binary                         # the production binary, gzipped, with its checksums
 ```
 
-- **Levels.** `crates/moqui-embedded/src/select.rs` has what each level takes, and build.rs includes it; its tests
-  check the rules on scratch runtimes. A production build packs the runtime `./moq` uses (`MOQUI_EMBED_RUNTIME`, set
-  to `MOQUI_RUNTIME` or `runtime/`), so the components in `runtime/components` when it is built are the ones built in.
+- **Where they are.** The packed files, the program archives and the source revision are in `crates/moqui-embedded-data`,
+  which only the final binary links (`crates/moqui` or the generated `target/moqui-app`, and moqui-host's tests);
+  `crates/moqui-embedded` reads them, and moqui-core gets the macro modules (`XmlActions.js`, `ScreenHtml.js` and the
+  others) and the revision through `moqui_core::built_in`. So an edit to a file under `runtime/`, or a commit, compiles
+  that crate and the binary's `main` again and relinks (2 to 4 s for the release package, where it was 80 to 160 s
+  when a library held them). Keep it so: no library depends on moqui-embedded-data, and none includes a runtime file that
+  is often edited with `include_str!`.
+- **Levels.** `crates/moqui-embedded/src/select.rs` has what each level takes, and moqui-embedded-data's build.rs
+  includes it; its tests check the rules on scratch runtimes. A production build packs the runtime `./moq` uses
+  (`MOQUI_EMBED_RUNTIME`, set to `MOQUI_RUNTIME` or `runtime/`), so the components in `runtime/components` when it is built are the ones built in.
   Neither the binary nor `./moq archive` takes the names `crates/moqui-embedded/archive-excludes.txt` lists. Each file
   is deflated on its own; at the production level with mr-mantle, mr-boss and the other add-ons that is about 25 MB of
   the binary for about 4,500 files. Cargo watches each component's top-level entries, not its `test/` or `.git`, and

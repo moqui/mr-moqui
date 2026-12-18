@@ -21,8 +21,12 @@ use std::sync::OnceLock;
 /// What the host registered: its package name and its features.
 static HOST: OnceLock<(&'static str, Vec<&'static str>)> = OnceLock::new();
 
-/// Source revision embedded at build time, or `unknown` for a source archive without Git metadata.
-pub const GIT_REVISION: &str = env!("MOQUI_GIT_REVISION");
+/// The source revision this binary was built from, or `unknown` for a source archive without Git metadata and for a
+/// program that links no built-in files ([`crate::built_in`]).
+#[must_use]
+pub fn git_revision() -> &'static str {
+    crate::built_in::revision()
+}
 
 /// The framework features in this build, with those of the linked framework crates (crate::extension).
 #[must_use]

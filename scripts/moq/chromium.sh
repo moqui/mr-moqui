@@ -82,7 +82,7 @@ task_chromium_download() {
     esac
     need_tool curl unzip tar gzip
     # The snapshot repacked as a gzipped tar (modes and the macOS app's links kept) is kept in the cache an
-    # --embed-chromium build embeds from (crates/moqui-embedded/build.rs), with its revision beside it.
+    # --embed-chromium build embeds from (crates/moqui-embedded-data/build.rs), with its revision beside it.
     cache=$(embed_cache_dir)
     cached=$cache/chromium-$(embed_host_target).tar.gz || exit 1
     if [ -z "$revision" ]; then
