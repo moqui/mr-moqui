@@ -561,16 +561,16 @@ fn a_conflict_goes_back_and_a_task_ends_its_worktree() {
         Path::new(&failed.tree[0]).exists(),
         "one with changes in no commit stays"
     );
-    let row = factory.entity().unwrap().find("moqui.dev.DevAideRoot").unwrap();
-    let row = row
-        .eq("location", Value::string(&failed.tree[0]))
-        .disable_authz()
-        .one()
-        .unwrap()
-        .unwrap();
-    assert!(
+    // by this call or by the rule that the archive set off after its commit, whichever came first
+    until("its user is told", || {
+        let row = factory.entity().unwrap().find("moqui.dev.DevAideRoot").unwrap();
+        let row = row
+            .eq("location", Value::string(&failed.tree[0]))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap();
         row.get("worktreeEndedDate")
-            .is_some_and(|date| !moqui_lib::object::is_empty(date)),
-        "its user is told"
-    );
+            .is_some_and(|date| !moqui_lib::object::is_empty(date))
+    });
 }

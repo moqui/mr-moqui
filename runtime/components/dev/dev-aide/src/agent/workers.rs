@@ -215,11 +215,26 @@ impl TaskAdds for Trees {
                     )
                 })?;
                 let head = landing::commit_of(&git, &Tree::from(tree))?;
-                let branch = format!(
+                let named = format!(
                     "agent/{}-{}",
                     crate::worktree::tag_of(&manager),
                     crate::worktree::tag_of(task_id)
                 );
+                // one that a run of an earlier database left has a number added
+                let main_dir = &context
+                    .root(&main)
+                    .map_err(|err| ToolError::new("no_root", err.to_string()))?
+                    .path;
+                let there = |branch: &str| {
+                    let name = format!("refs/heads/{branch}");
+                    git.read(main_dir, &["rev-parse", "--verify", "--quiet", &name])
+                        .is_ok_and(|out| !out.trim().is_empty())
+                };
+                let more = (2..100).map(|at| format!("{named}-{at}"));
+                let branch = std::iter::once(named.clone())
+                    .chain(more)
+                    .find(|branch| !there(branch))
+                    .unwrap_or(named);
                 let made = super::vcs::call(
                     "org.moqui.devaide.WorktreeServices.create#Worktree",
                     &[
