@@ -128,13 +128,24 @@ fn the_defaults_are_the_shipped_confs() {
     let path = moqui_core::testing::framework_dir().join("conf/MoquiDefaultConf.xml");
     let conf = moqui_lib::node::MNode::parse_file(path).unwrap();
     let ml = conf.first_named("ml").unwrap();
+    for name in ["idle-unload-minutes", "parked-mb", "helper-idle-exit-minutes"] {
+        assert!(ml.attribute(name).is_some(), "the shipped ml element sets {name}");
+    }
     let shipped = MlSettings::read(Path::new("/srv/moqui/runtime"), |name| {
         ml.attribute(name).unwrap_or_default()
     });
     let defaults = MlSettings::read(Path::new("/srv/moqui/runtime"), |_| String::new());
     assert_eq!(
-        (shipped.idle_unload_minutes, shipped.parked_mb),
-        (defaults.idle_unload_minutes, defaults.parked_mb)
+        (
+            shipped.idle_unload_minutes,
+            shipped.parked_mb,
+            shipped.helper_idle_exit_minutes
+        ),
+        (
+            defaults.idle_unload_minutes,
+            defaults.parked_mb,
+            defaults.helper_idle_exit_minutes
+        )
     );
 }
 
