@@ -20,6 +20,13 @@ along with this software (see the LICENSE.md file). If not, see
         <subscreens-item name="Load" location="component://tools/screen/Tools/Load.xml" menu-title="Load testing" menu-index="11"
                 menu-include="ec.user.hasPermission('LOAD_RUNNER')"/>
     </subscreens>
+    <!-- Big-Reviews1 (Easy-Wins A1-15): entity and service names in the palette, each opening its Tools page, for a user whose
+        own grant opens Tools (moqui.tools.ToolsHomeServices.search#Artifacts, run by the shell under this root's frame, whose
+        grant it inherits); a text with no space, of three characters or more -->
+    <shell-providers>
+        <palette-source group="Artifacts" label="Entities and services" icon="sym_o_data_object"
+                service="moqui.tools.ToolsHomeServices.search#Artifacts" id-pattern="[A-Za-z_][A-Za-z0-9_.#]{2,}" sequence="90"/>
+    </shell-providers>
     <widgets>
         <subscreens-panel id="tools-app" type="popup"/>
     </widgets>
