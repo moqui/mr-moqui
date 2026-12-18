@@ -243,8 +243,8 @@ pinned revision with only the files its script reads:
     generation prompt's empty think block, from there), appending over the rest in the same buffers. The kept caches
     are counted in the bytes of their buffers, the running conversation's included, within the model's working
     memory less 256 MiB (at least one context; the `cache_bytes` setting), the least recently used dropped first; at
-    most `max_conversations` (8), each dropped once idle `cache_idle_minutes` (30); they go with the session
-    (`ml@idle-unload-minutes`), and `info` reports them. A conversation's next turn goes to the session that kept it
+    most `max_conversations` (8), each dropped once idle `cache_idle_minutes` (120, as long as the model stays loaded
+    by default); they go with the session (`ml@idle-unload-minutes`), and `info` reports them. A conversation's next turn goes to the session that kept it
     (the engine's affinity: a session remembers every conversation it served; waiting up to 2 s for it to finish its
     release).
   - **Its memory** beyond the weights is the key/value cache at f32: 224 KiB a token for the 1.7B (28 layers, 8
