@@ -15,8 +15,11 @@
 use super::*;
 use crate::workspace::Context as Workspace;
 
+/// A root to make: its id, whether it is developed here, and its files with their text.
+type Made<'a> = (&'a str, bool, &'a [(&'a str, &'a str)]);
+
 /// Roots in a directory of their own, each with the files given, `developed` as given.
-fn roots(name: &str, made: &[(&str, bool, &[(&str, &str)])]) -> (std::path::PathBuf, Vec<Root>) {
+fn roots(name: &str, made: &[Made<'_>]) -> (std::path::PathBuf, Vec<Root>) {
     let dir = std::env::temp_dir().join(format!("agents-file-{name}-{}", std::process::id()));
     let mut roots = Vec::new();
     for (id, developed, files) in made {

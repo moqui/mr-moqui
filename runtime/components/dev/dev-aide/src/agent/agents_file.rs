@@ -165,8 +165,11 @@ pub(crate) fn cut(text: &str, max: usize, named: &str) -> String {
     )
 }
 
-/// The folders of each conversation whose nested `AGENTS.md` a result named, and when each conversation was last asked.
-static NAMED: Mutex<Option<HashMap<String, (Instant, HashSet<String>)>>> = Mutex::new(None);
+/// The files a conversation's results named, and when it was last asked, by conversation.
+type Named = HashMap<String, (Instant, HashSet<String>)>;
+
+/// The folders of each conversation whose nested `AGENTS.md` a result named.
+static NAMED: Mutex<Option<Named>> = Mutex::new(None);
 
 /// What the result of a call that reaches `relative` in `root` adds: each `AGENTS.md` in a folder between the root's top
 /// and the file that the conversation `conversation_id` was not told of yet. None when there is nothing new.
