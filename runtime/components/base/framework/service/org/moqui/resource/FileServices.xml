@@ -2279,7 +2279,7 @@ along with this software (see the LICENSE.md file). If not, see
             row.setSequencedIdPrimary()
             shareId = row.resourceShareId
             const fields = {driveId: driveId, path: path, isDirectory: isDirectory ? 'Y' : 'N', permissionEnumId: permissionEnumId,
-                expireDate: expireDate ?? null, note: note || null, createdByUserId: ec.user.userId || null, createdDate: ec.user.nowTimestamp,
+                expireDate: expireDate ?? null, comments: note || null, createdByUserId: ec.user.userId || null, createdDate: ec.user.nowTimestamp,
                 openedCount: 0}
             if (link) {
                 linkToken = ec.user.randomString(32)
@@ -2395,7 +2395,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const sharePath = clean(share.path)
                 const row = {shareId: share.resourceShareId, driveId: share.driveId, path: sharePath, name: sharePath ? sharePath.slice(sharePath.lastIndexOf('/') + 1) : null,
                     isDirectory: share.isDirectory === 'Y', permissionEnumId: share.permissionEnumId ?? null, expireDate: toMillis(share.expireDate),
-                    note: share.note ?? null, createdByUserId: share.createdByUserId ?? null, createdByName: nameOf(share.createdByUserId),
+                    note: share.comments ?? null, createdByUserId: share.createdByUserId ?? null, createdByName: nameOf(share.createdByUserId),
                     createdDate: toMillis(share.createdDate), revokedDate: toMillis(share.revokedDate), ended: ended}
                 const mine = share.createdByUserId === userId
                 if (share.isLink === 'Y') {
@@ -2636,7 +2636,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!under(share.path)) continue
                 const kind = share.isLink === 'Y' ? 'link' : 'share'
                 activityList.push({action: kind, date: toMillis(share.createdDate), userId: share.createdByUserId ?? null,
-                    note: share.note ?? null, shareId: share.resourceShareId, paths: [clean(share.path)], permissionEnumId: share.permissionEnumId ?? null,
+                    note: share.comments ?? null, shareId: share.resourceShareId, paths: [clean(share.path)], permissionEnumId: share.permissionEnumId ?? null,
                     sharedWithUserId: share.userId ?? null})
                 if (share.revokedDate != null) activityList.push({action: 'revoke', date: toMillis(share.revokedDate), userId: null,
                     shareId: share.resourceShareId, paths: [clean(share.path)]})
@@ -3155,7 +3155,7 @@ along with this software (see the LICENSE.md file). If not, see
             const drive = ec.entity.find('moqui.resource.ResourceDrive').condition('driveId', share.driveId).disableAuthz().one()
             routeContext = {name: path ? path.slice(path.lastIndexOf('/') + 1) : (drive ? drive.driveName : null), isDirectory: share.isDirectory === 'Y',
                 permissionEnumId: share.permissionEnumId ?? null, needsPassword: share.passwordHash != null, sharerName: sharerName,
-                note: share.note ?? null, linkLabel: share.linkLabel ?? null, expireDate: toMillis(share.expireDate)}
+                note: share.comments ?? null, linkLabel: share.linkLabel ?? null, expireDate: toMillis(share.expireDate)}
         ]]></script></actions>
     </service>
 

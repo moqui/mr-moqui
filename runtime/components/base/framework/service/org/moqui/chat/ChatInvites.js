@@ -326,7 +326,7 @@ function notifyModerators(room, request) {
     try {
       ec.makeNotificationMessage().topic('ChatJoinRequest').userIds([userId]).reason('approval')
         .message({ roomName: room.roomName || room.chatRoomId, chatRoomId: room.chatRoomId, chatJoinRequestId: request.chatJoinRequestId,
-          requesterName: name, note: request.note || null })
+          requesterName: name, note: request.comments || null })
         .record('moqui.chat.ChatRoom', room.chatRoomId).actorUserId(request.userId).link(roomUrl(room.chatRoomId)).send()
     } catch (err) {
       ec.logger.error(`Moderator ${userId} was not told of join request ${request.chatJoinRequestId}: ${message(err)}`)
@@ -355,7 +355,7 @@ function makeRequest(room, userId, link, note) {
   const request = ec.entity.makeValue(REQUEST)
   request.setSequencedIdPrimary()
   request.setFields({ chatRoomId: room.chatRoomId, userId, chatInviteLinkId: link ? link.chatInviteLinkId : null, statusId: 'CjrPending',
-    note: blank(note) ? null : String(note).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200), requestedDate: ec.user.nowTimestamp }, true, null, null)
+    comments: blank(note) ? null : String(note).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200), requestedDate: ec.user.nowTimestamp }, true, null, null)
   request.create()
   notifyModerators(room, request)
   return { outcome: 'requested', chatJoinRequestId: request.chatJoinRequestId, repeated: false }
@@ -504,7 +504,7 @@ function findRequests(p) {
     .condition('removedByUserId', 'not-equals', null).selectField('userId').list()).map((row) => row.userId) : [])
   return {
     requestList: list.map((request) => ({
-      chatJoinRequestId: request.chatJoinRequestId, userId: request.userId, name: names[request.userId] || request.userId, note: request.note || null,
+      chatJoinRequestId: request.chatJoinRequestId, userId: request.userId, name: names[request.userId] || request.userId, note: request.comments || null,
       requestedDate: ms(request.requestedDate), fromBrowse: !request.chatInviteLinkId,
       linkLabel: request.chatInviteLinkId ? (labels[request.chatInviteLinkId] || {}).label || null : null,
       linkRevoked: request.chatInviteLinkId ? !!(labels[request.chatInviteLinkId] || {}).revoked : false, wasRemoved: removed.has(request.userId),

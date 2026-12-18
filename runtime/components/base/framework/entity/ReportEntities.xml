@@ -19,7 +19,7 @@
         <field name="definitionId" type="id-long" is-pk="true"/>
         <field name="versionNumber" type="number-integer" is-pk="true"/>
         <field name="bodyJson" type="text-very-long"/>
-        <field name="note" type="text-long"/>
+        <field name="comments" type="text-long"/>
         <field name="createdByUserId" type="id"><description>The version's author</description></field>
         <field name="createdDate" type="date-time"/>
         <relationship type="one" related="moqui.report.ReportDefinition"/>

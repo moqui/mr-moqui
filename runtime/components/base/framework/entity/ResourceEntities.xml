@@ -777,7 +777,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="permissionEnumId" type="id"><description>RspView, RspEdit or RspUpload (a file drop)</description></field>
         <field name="expireDate" type="date-time"/>
         <field name="passwordHash" type="text-medium"/>
-        <field name="note" type="text-long"/>
+        <field name="comments" type="text-long"/>
         <field name="createdByUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <field name="openedCount" type="number-integer"/>
@@ -1008,7 +1008,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="reviewerUserId" type="id"/>
         <field name="requestedDate" type="date-time"/>
         <field name="dueDate" type="date-time"/>
-        <field name="note" type="text-long"><description>The requester's note</description></field>
+        <field name="comments" type="text-long"><description>The requester's note</description></field>
         <field name="decidedByUserId" type="id"/>
         <field name="decidedDate" type="date-time"/>
         <field name="decisionNote" type="text-long"><description>The reviewer's note with the decision: the changes asked for</description></field>

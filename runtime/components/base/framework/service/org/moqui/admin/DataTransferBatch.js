@@ -1,7 +1,7 @@
 // The batch part of org.moqui.admin.DataTransferServices (mr-boss plan/design-admin.md §11.1, DataImport and ImportDetail;
 // impl-admin P15): the import of a target that has no batch of its owner's (moqui.server.TransferTarget, targetMode rows),
 // kept in TransferBatch and TransferItem and answering the same contract an owner's five steps answer (operationKey,
-// mappingRevision, inputFingerprint (the batch's inputHash), importRows and the counts), so one wizard serves both.
+// mappingRevision, inputHash (the batch's inputHash), importRows and the counts), so one wizard serves both.
 //
 // What a file may hold. Delimited UTF-8 text within the target's bounds (bytes, rows; 50 columns, 2000 characters a cell),
 // or a workbook (xlsx, xlsm, xlsb, ods; an xls is refused) whose sheet is read as that text would be (each cell its saved
@@ -566,7 +566,7 @@ function applyItem(p) {
         throw notAvailable()
     const batch = {row: map(row), request: lib.json(row.requestJson, {})}
     const retry = p.retry === true
-    if (!retry && (!text(p.inputFingerprint) || text(p.inputFingerprint) !== text(row.inputHash)))
+    if (!retry && (!text(p.inputHash) || text(p.inputHash) !== text(row.inputHash)))
         throw new Error("The validation changed; review the import again")
     const item = find(ITEM, {transferBatchId: row.transferBatchId, itemSeqId: Number(p.itemSeqId)})
         .forUpdate(true)
@@ -722,8 +722,8 @@ function apply(target, p) {
     const current = Object.assign(get(target, p), {changedRows: 0, attemptedCount: 0})
     // the preview its caller reviewed: the same validation, mapping, options and registration
     if (
-        !text(p.inputFingerprint) ||
-        text(p.inputFingerprint) !== text(batch.row.inputHash) ||
+        !text(p.inputHash) ||
+        text(p.inputHash) !== text(batch.row.inputHash) ||
         batch.request.validatedRevision !== mappingRevision(batch.row, batch.request, target)
     )
         return Object.assign(
@@ -741,7 +741,7 @@ function apply(target, p) {
     let changedRows = 0
     for (const item of work)
         if (
-            runItem(target, batch.row.transferBatchId, Number(item.itemSeqId), {inputFingerprint: p.inputFingerprint}).applied === true
+            runItem(target, batch.row.transferBatchId, Number(item.itemSeqId), {inputHash: p.inputHash}).applied === true
         )
             changedRows++
     // nothing to do: the answer of the first apply, as it stands
@@ -876,7 +876,7 @@ function get(target, p) {
                 restricted: hidden.has(column.name)
             })),
             mappingRevision: mappingRevision(batch.row, batch.request, target),
-            inputFingerprint: batch.row.inputHash || null,
+            inputHash: batch.row.inputHash || null,
             pageIndex,
             pageSize,
             shownCount: shown.length,

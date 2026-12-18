@@ -15,7 +15,7 @@ change.
 | 2. Framework model | Built December 18 |
 | 3. Extensions (K5) | Built December 18 |
 | 4. Mantle fields | Built December 18 |
-| 5. The sweep: shapes, lifecycles, the listed names | Open |
+| 5. The sweep: shapes, lifecycles, the listed names | Lifecycles and the listed names built December 18; the shapes are open |
 | 6. Finds and locking | Open |
 | 7. Close | Open |
 

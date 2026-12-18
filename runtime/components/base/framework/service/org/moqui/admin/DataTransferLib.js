@@ -75,7 +75,7 @@ const stepInputs = [
     "numberFormat",
     "dateFormat",
     "batchOptions",
-    "inputFingerprint",
+    "inputHash",
     "selectedRowIds",
     "pageIndex",
     "errorsOnly"

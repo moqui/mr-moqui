@@ -1135,7 +1135,7 @@ along with this software (see the LICENSE.md file). If not, see
             the same batch. scopeKey is the scope the import is for (an organization), userId who staged it: the batch
             and its rows are read by that user, and by a holder of the target's view permission whom the target's scope
             service admits. requestJson holds the file's headers, the mapping, defaults, value mappings and batch
-            options; inputHash the revision of the last validation, which an apply must name (as its inputFingerprint). Its status is staged,
+            options; inputHash the revision of the last validation, which an apply must name (as its inputHash). Its status is staged,
             mapped, validated, applying, complete or partial. The staged rows are removed after the target's retention
             (purgedDate), the outcomes kept.</description>
         <field name="transferBatchId" type="id-long" is-pk="true"/>
