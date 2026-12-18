@@ -315,6 +315,9 @@ nothing shares and the use stamps of credentials and checks stay as they are (de
 
 | Area | Item | Source |
 |---|---|---|
+| Edits with no check | Groups 1 and 2 of the audit (orders, shipments, returns, quotes and agreements; books not yet posted), 14 services: an optional `lastUpdatedStamp` the form sends and the service compares under a lock. Decided December 18, 2026; an addition, so any time | [Data-Model-Review2](Data-Model-Review2.md#edits-with-no-check) |
+| Import rehearsal | `./moq import-rehearsal` on the model as it is now; the evidence of each step passes | [Data-Model-Review2](Data-Model-Review2.md) |
+| MySQL | A row made in a transaction of its own that names a row its caller holds waits for the caller until the lock times out, where PostgreSQL's foreign key check passes: `create#UnsubscribeToken` under `send#UnsubscribeVerifyEmail` (the confirmation is logged as not sent). Look for the others | `mr-mantle/service/mantle/party/ConsentServices.xml` |
 | Posting receipts | M6's trim of `PostingOperation` to posting's own facts: the cart, checkout and capability postings and the project cost lines keep their facts there until `OperationReceipt` can be held by a guest, a bearer or a job (its `userId` is not-null) | [M6](archive/Data-Model-Review.md#m6-one-operation-receipt-r8) |
 | Import | A shipment label's image as `RecordContent` evidence in `java-shipments` (the label rows are imported, the image is not) | [import](archive/data-model-review/import/README.md), [Database](../docs/tools/Database.md#offline-snapshot-import) |
 | Known limits | A case moved to a queue whose rules pick the agent locks the parties first, but a concurrent round-robin turn can still pick an agent locked after the case; a caller that captures two bills in one transaction must read `BILL_BUSY` itself (only the group payment does, and it checks the status after) | [status](archive/Data-Model-Review.md#status-of-steps-6-to-9-december-16) |

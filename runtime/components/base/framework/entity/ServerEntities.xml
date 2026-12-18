@@ -779,7 +779,7 @@ along with this software (see the LICENSE.md file). If not, see
             start; a preference always applies at once</description></field>
         <field name="managePermission" type="id-long"><description>A permission a change needs beside
             ADMIN_SETTINGS_MANAGE, if any</description></field>
-        <field name="operatorNote" type="text-medium"><description>How an operator changes a configuration value</description></field>
+        <field name="operatorNote" type="text-long"><description>How an operator changes a configuration value</description></field>
         <field name="sequenceNum" type="number-integer"/>
         <field name="disabled" type="text-indicator"><description>Y leaves the setting out</description></field>
         <relationship type="one" title="InstanceSettingValueType" related="moqui.basic.Enumeration">
@@ -950,7 +950,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="dataPermission" type="text-medium"/>
         <field name="describeService" type="text-medium"/>
         <field name="recoverService" type="text-medium"/>
-        <field name="idempotencyNote" type="text-medium"><description>What makes a repeat safe, in words, shown before
+        <field name="idempotencyNote" type="text-long"><description>What makes a repeat safe, in words, shown before
             an action is confirmed</description></field>
         <field name="ownerRoute" type="text-medium"><description>The owner's own place for such a record, as a key the
             application showing it resolves (never a URL)</description></field>
@@ -995,7 +995,7 @@ along with this software (see the LICENSE.md file). If not, see
             (RecoveryDescriptor, targetKind ServiceJob). The registration adds no right.</description>
         <field name="jobName" type="text-short" is-pk="true"/>
         <field name="title" type="text-medium"/>
-        <field name="description" type="text-medium"/>
+        <field name="description" type="text-long"/>
         <field name="ownerApp" type="text-short"/>
         <field name="managePermission" type="text-medium"/>
         <field name="scheduleEditable" type="text-indicator"/>
@@ -1089,7 +1089,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="direction" type="text-short"><description>import</description></field>
         <field name="title" type="text-medium"/>
         <field name="description" type="text-medium"/>
-        <field name="effectsNote" type="text-medium"><description>What applying it does, in words, shown before it is confirmed</description></field>
+        <field name="effectsNote" type="text-long"><description>What applying it does, in words, shown before it is confirmed</description></field>
         <field name="ownerApp" type="text-short"/>
         <field name="targetVersion" type="text-short"/>
         <field name="targetMode" type="text-short"><description>steps, rows or wizard</description></field>

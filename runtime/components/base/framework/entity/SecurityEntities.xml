@@ -1269,7 +1269,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="artifactName" type="text-medium"/>
         <field name="entityName" type="text-medium"/>
         <field name="fieldName" type="text-medium"/>
-        <field name="pkText" type="text-medium"/>
+        <field name="pkText" type="text-long"/>
         <field name="keyId" type="text-short"/>
         <field name="valueHmac" type="text-short"/>
         <field name="accessCount" type="number-integer"/>
@@ -1289,7 +1289,7 @@ along with this software (see the LICENSE.md file). If not, see
             ADMIN_ACCESS_VIEW through the access services only.</description>
         <field name="authzHistoryId" type="id" is-pk="true"/>
         <field name="entityName" type="text-medium"/>
-        <field name="pkText" type="text-medium"><description>The row's primary key values, in key order, as JSON</description></field>
+        <field name="pkText" type="text-long"><description>The row's primary key values, in key order, as JSON</description></field>
         <field name="changeKind" type="text-short"><description>create, update or delete</description></field>
         <field name="changeDate" type="date-time"/>
         <field name="changedByUserId" type="id"/>

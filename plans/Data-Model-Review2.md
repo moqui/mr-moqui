@@ -16,8 +16,8 @@ change.
 | 3. Extensions (K5) | Built December 18 |
 | 4. Mantle fields | Built December 18 |
 | 5. The sweep: shapes, lifecycles, the listed names | Built December 18 |
-| 6. Finds and locking | Finds built and the locking convention written December 18; the [edits with no check](#edits-with-no-check) wait for the user's choice |
-| 7. Close | Open |
+| 6. Finds and locking | Finds built and the locking convention written December 18; of the [edits with no check](#edits-with-no-check), groups 1 and 2 were chosen |
+| 7. Close | Regression suites, lints, import evidence and both databases pass December 18; the edit checks and the import rehearsal are in [Remaining-Work](Remaining-Work.md#data-model-before-010) |
 
 ## Decisions
 
@@ -90,6 +90,11 @@ first row of an unordered find is now the first by key: `rows` and `rowsIn` of t
 through a new `orderByKey()` of a find, which costs about a microsecond (reading the entity's definition from a script for
 it cost over a millisecond). That showed a fault: a case took any of its mails as the one it came by; it takes the
 earliest now.
+
+Step 7: the whole model and every data file load on PostgreSQL 18 and MySQL 8.4. PostgreSQL's `text-medium` has no bound, so
+MySQL alone showed five seed values longer than their fields: two patterns of services are two rows each now, and
+`pkText`, `operatorNote`, `idempotencyNote`, `effectsNote` and a job's description are `text-long`. The entity lint refuses
+such a seed value (`seed-text-too-long`).
 
 **What the check corrected in the review.** Item 5: a subscription request writes one row per topic with the same
 `requestKey`, a file can be staged again under the same `importKey`, a suppression has a row per period, and a repeated

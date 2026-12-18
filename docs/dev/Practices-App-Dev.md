@@ -169,6 +169,10 @@ database's locale, and a find by a prefix uses their index. Text fields sort as 
   milliseconds. It returns null when the requested start is already covered. `moqui lint --entities` reports a data
   row with no id (`grant-period-without-id`). A script that reads a period for update and then writes it calls
   `ec.entity.lockGrantPeriods(entityName, userGroupId, subjectId)` before the read, so it locks in the writers' order.
+- **A seed value fits its field's type**: 40 characters for `id`, 63 for `text-short`, 255 for `text-medium` and `id-long`.
+  PostgreSQL holds the longer texts unbounded, so a longer value loads there and on MySQL stops its file, then every file
+  that names its rows. `moqui lint --entities` refuses one (`seed-text-too-long`). Split a long pattern over two rows, or
+  give the field `text-long`.
 - **Reads come from view permissions.** Do not make an app's read capability "holds any of its permissions": another
   app's group is given an edit permission for its own work (Projects' managers hold `RECEIVABLE_EDIT` to bill), and it
   then opens this app's lists, search and links. Give each kind of record a view permission

@@ -49,7 +49,10 @@ pub(super) fn check(factory: &ExecutionContextFactory, model: &EntityModel, repo
             *number += 1;
             report.errors.insert(match target.strip_prefix("grant:") {
                 Some(entity) => format!("grant-period-without-id {entity} from {} data #{number}", file.location),
-                None => format!("deprecated-reference {target} from {} data #{number}", file.location),
+                None => match target.strip_prefix("long:") {
+                    Some(field) => format!("seed-text-too-long {field} from {} data #{number}", file.location),
+                    None => format!("deprecated-reference {target} from {} data #{number}", file.location),
+                },
             });
         };
         if file.kind == ArtifactKind::Entity {
@@ -83,8 +86,20 @@ const GRANT_PERIOD_IDS: [(&str, &str); 2] = [
     ("moqui.security.UserGroupPermission", "userGroupPermissionId"),
 ];
 
+/// The most characters a field type takes on a database that bounds it (MySQL; `MoquiDefaultConf.xml`'s dictionary).
+/// PostgreSQL holds the longer texts unbounded, so a longer value loads there and stops the rest of its file on MySQL.
+fn most_characters(field_type: &str) -> Option<usize> {
+    match field_type {
+        "id" => Some(40),
+        "text-short" => Some(63),
+        "text-medium" | "id-long" => Some(255),
+        _ => None,
+    }
+}
+
 /// Note what a data record (and each record nested in it) refers to that the rules flag: a deprecated entity or field
-/// (`entity:` and `field:` targets), and a grant period with no id (`grant:`).
+/// (`entity:` and `field:` targets), a grant period with no id (`grant:`), and a value longer than its field's type
+/// holds (`long:`).
 pub(super) fn record(
     node: &MNode,
     model: &EntityModel,
@@ -113,6 +128,20 @@ pub(super) fn record(
     for field in entity.fields.iter().filter(|field| field.deprecated) {
         if node.attribute(&field.name).is_some() || node.named_iter(&field.name).next().is_some() {
             note(format!("field:{}.{}", entity.full_name, field.name));
+        }
+    }
+    for field in &entity.fields {
+        let Some(most) = most_characters(&field.field_type) else {
+            continue;
+        };
+        let long = |text: &str| text.chars().count() > most;
+        if node.attribute(&field.name).is_some_and(|text| long(&text))
+            || node
+                .named_iter(&field.name)
+                .next()
+                .is_some_and(|child| child.text().is_some_and(|text| long(text.trim())))
+        {
+            note(format!("long:{}.{}", entity.full_name, field.name));
         }
     }
     for child in node.child_iter() {

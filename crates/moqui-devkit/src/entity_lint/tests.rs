@@ -659,3 +659,28 @@ fn localized_entity_field_key_fits_a_mysql_index() {
         .collect();
     assert!(oversize.is_empty(), "{oversize:?}");
 }
+
+/// A seed value longer than its field's type holds loads on PostgreSQL, whose `text-medium` has no bound, and on MySQL
+/// stops its file and then every file that names its rows: it is refused, in an attribute and in a child element.
+#[test]
+fn a_seed_text_longer_than_its_type_is_refused() {
+    let conf = MNode::parse_text("conf.xml", CONF).unwrap();
+    let xml = r#"<entity entity-name="Note" package="app"><field name="noteId" type="id" is-pk="true"/>
+        <field name="words" type="text-medium"/><field name="seen" type="date-time"/></entity>"#;
+    let model = model(&conf, xml);
+    let hits = |words: &str, body: &str| {
+        let text = format!(r#"<app.Note noteId="N" words="{words}" seen="{body}"/>"#);
+        let row = MNode::parse_text("data.xml", &text).unwrap();
+        let mut hits = Vec::new();
+        assert!(data::record(&row, &model, None, &mut |target| hits.push(target)));
+        hits
+    };
+    let (most, over) = ("é".repeat(255), "é".repeat(256));
+    assert!(hits(&most, &over).is_empty());
+    assert_eq!(hits(&over, ""), ["long:app.Note.words"]);
+    let row = format!(r#"<app.Note noteId="N"><words>{over}</words></app.Note>"#);
+    let row = MNode::parse_text("data.xml", &row).unwrap();
+    let mut nested = Vec::new();
+    assert!(data::record(&row, &model, None, &mut |target| nested.push(target)));
+    assert_eq!(nested, ["long:app.Note.words"]);
+}
