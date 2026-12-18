@@ -63,7 +63,7 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
             none.engine.max_memory_mb,
             none.engine.idle_unload_minutes
         ),
-        (4, 0, 30)
+        (4, 0, 120)
     );
     assert!(none.models.is_empty() && none.scripts.is_none() && none.listen.is_none());
 

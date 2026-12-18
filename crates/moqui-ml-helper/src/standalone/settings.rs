@@ -24,7 +24,7 @@
 //! threads = 0                       # compute threads; 0 is candle's own count
 //! max-concurrent = 4                # session threads, or "auto" (from the device)
 //! max-memory-mb = 0                 # what loaded models may hold in the host's memory; 0 is no limit but the free
-//! idle-unload-minutes = 30
+//! idle-unload-minutes = 120
 //! map-weights = true                # a GGUF's CPU tensors mapped from the file (ml@map-weights); false on a network fs
 //! listen = "127.0.0.1:8090"         # serve's --listen
 //! keys = "keys.txt"                 # serve's --keys
@@ -54,7 +54,7 @@ use serde::Deserialize;
 /// The default of `max-concurrent` (the server's `ml@max-concurrent`).
 pub const DEFAULT_MAX_CONCURRENT: usize = 4;
 /// The default of `idle-unload-minutes` (the server's `ml@idle-unload-minutes`).
-pub const DEFAULT_IDLE_UNLOAD_MINUTES: u64 = 30;
+pub const DEFAULT_IDLE_UNLOAD_MINUTES: u64 = 120;
 /// The default models location, in the settings file's directory, else the current one.
 pub const DEFAULT_MODELS_LOCATION: &str = "models";
 

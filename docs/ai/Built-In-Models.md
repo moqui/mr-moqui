@@ -566,7 +566,7 @@ environment name, `moqui_conf__ml__download=auto`):
 
 ```xml
 <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-    max-memory-mb="0" idle-unload-minutes="30" device="auto" isolation="in-process"
+    max-memory-mb="0" idle-unload-minutes="120" device="auto" isolation="in-process"
     helper="auto" helper-idle-exit-minutes="30" map-weights="true"/>
 ```
 
@@ -578,7 +578,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `threads` | Compute threads: rayon's global pool, on which candle's matmul (gemm) and the tokenizers run, sized once per process. 0 is candle's own count (`RAYON_NUM_THREADS`, else the physical cores, the performance cores on Apple silicon) when that leaves at least two logical cores for requests and calls' media threads, else half the logical cores. candle splits each matmul into its own count of parts whatever the pool's size, so a number set here works best as that count or a divisor of it. candle's element-wise operations do not use this pool: they run on candle's own threads, sized by `CANDLE_NUM_THREADS` (else `RAYON_NUM_THREADS`, else the physical cores) at the normal priority (macOS raises theirs). To keep cores free for the rest of the server, set `CANDLE_NUM_THREADS` and `RAYON_NUM_THREADS` in the server's environment as well. |
 | `max-concurrent` | Session threads, busy or idle. `auto` is computed by the helper from its device: on a GPU two for each live leg it serves (two legs per 16 GB of the GPU) and two more, at least 4; 4 on a CPU. |
 | `max-memory-mb` | What loaded models may hold in all in the host's memory (a GPU's weights are the GPU's, not counted here); 0 is no limit beyond the free memory. |
-| `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Half an hour keeps a model warm across a working session's pauses without holding its memory overnight. |
+| `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Two hours keep a model, and the conversations it keeps, warm across a working session's pauses and a long build without holding its memory overnight; an idle model is unloaded sooner when its thread or memory is wanted for another. |
 | `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best the helper's build has), the default ([Devices and `auto`](#devices-and-auto)): CUDA in the CUDA helper ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else a discrete Vulkan GPU in the default helper built with `glslc`, else an integrated Vulkan GPU that won its probe against the CPU, else the CPU; set `cpu` to keep the models off a GPU. `vulkan` is candle's in the default helper ([Candle-Vulkan](../../plans/Candle-Vulkan.md); its GPUs numbered discrete first, then integrated); `cuda:1` and `vulkan:1` name another GPU. This is how a GPU is picked: the helper's scrubbed environment passes no `CUDA_VISIBLE_DEVICES`, and the helper numbers CUDA's GPUs in the PCI bus's order (it sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` itself), so `cuda:1` is nvidia-smi's GPU 1, as the Built-in page and `moqui models hardware` list them. |
 | `isolation` | `in-process` (within the helper's process); `worker` (a child process of the helper) is later. |
 | `helper` | The helper program the engine runs in ([The helper process](#the-helper-process)): `auto`, the default, or a program's name (beside the server's binary, else on the `PATH`) or its path. |

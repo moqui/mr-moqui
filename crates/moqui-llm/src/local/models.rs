@@ -59,7 +59,7 @@ use moqui_core::context::ExecutionContextFactory;
 /// The default of `ml@max-concurrent` (MoquiDefaultConf.xml has the same).
 pub const DEFAULT_MAX_CONCURRENT: usize = 4;
 /// The default of `ml@idle-unload-minutes` (MoquiDefaultConf.xml has the same).
-pub const DEFAULT_IDLE_UNLOAD_MINUTES: u64 = 30;
+pub const DEFAULT_IDLE_UNLOAD_MINUTES: u64 = 120;
 /// The default of `ml@models-location`, relative to the runtime directory.
 pub const DEFAULT_MODELS_LOCATION: &str = "models";
 /// Where the scripts of a component with no files on disk are copied to, in the runtime directory.

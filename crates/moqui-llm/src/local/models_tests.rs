@@ -65,7 +65,7 @@ fn settings_read_their_defaults_paths_and_bad_values() {
         (defaults.threads, defaults.max_concurrent, defaults.max_memory_mb),
         (0, 4, 0)
     );
-    assert_eq!(defaults.idle_unload_minutes, 30);
+    assert_eq!(defaults.idle_unload_minutes, 120);
     assert!(defaults.map_weights && defaults.engine_config().map_weights);
     assert_eq!(defaults.device, DeviceKind::Auto);
     assert_eq!(
@@ -105,7 +105,10 @@ fn settings_read_their_defaults_paths_and_bad_values() {
     assert_eq!(set.model_roots, [runtime.join("shared"), PathBuf::from("/mnt/models")]);
     assert_eq!((set.download, set.download_name()), (DownloadPolicy::Auto, "auto"));
     assert_eq!((set.threads, set.max_concurrent, set.max_memory_mb), (6, 1, 8192));
-    assert_eq!(set.idle_unload_minutes, 30, "a value that does not read is its default");
+    assert_eq!(
+        set.idle_unload_minutes, 120,
+        "a value that does not read is its default"
+    );
     assert_eq!(set.device, DeviceKind::Metal(0));
     assert_eq!(set.isolation, Isolation::InProcess);
     assert_eq!(set.helper, "/opt/moqui/moqui-ml-helper-cuda");
