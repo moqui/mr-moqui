@@ -201,8 +201,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="LlmApiClient" package="moqui.llm" use="transactional" cache="never">
         <description>A program that calls the A2A server, the MCP server or the gateway as a user, with an app password or a
-            login key of that user. scopes is a comma list of a2a, mcp and gateway; allowedAgents and allowedAliases are
-            comma lists, empty for all the user may use. The quota fields override the user's daily quota for this
+            login key of that user. scopes is a comma list of a2a, mcp and gateway; allowedAliases is a comma list, empty
+            for all the user may use; limitAgents and LlmApiClientAgent say the agents. The quota fields override the user's daily quota for this
             client.</description>
         <field name="llmApiClientId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -210,7 +210,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="appPasswordId" type="id"/>
         <field name="loginKey" type="text-medium"><description>The hash a UserLoginKey is stored under</description></field>
         <field name="scopes" type="text-medium"/>
-        <field name="allowedAgents" type="text-long"/>
+        <field name="limitAgents" type="text-indicator"><description>Y: only the agents of LlmApiClientAgent (none without
+            one); empty or N: every agent the user may use</description></field>
         <field name="allowedAliases" type="text-long"/>
         <field name="dailyTokens" type="number-integer"/>
         <field name="dailyCost" type="currency-amount"/>
@@ -221,6 +222,14 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" related="moqui.security.UserAppPassword" short-alias="appPassword"/>
         <index name="LLM_CLIENT_USER"><index-field name="userId"/></index>
+    </entity>
+    <entity entity-name="LlmApiClientAgent" package="moqui.llm" use="transactional" cache="never">
+        <description>An agent a client of limited agents (limitAgents) may call</description>
+        <field name="llmApiClientId" type="id" is-pk="true"/>
+        <field name="agentId" type="id" is-pk="true"/>
+        <relationship type="one" related="moqui.llm.LlmApiClient" short-alias="client"/>
+        <!-- no foreign key: an agent may be the conf's, with no row -->
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
     </entity>
 
     <entity entity-name="LlmQuota" package="moqui.llm" use="configuration" cache="true">

@@ -576,14 +576,6 @@ pub(crate) fn open(address: &Address, call: Call<'_>) -> Result<Opened, String> 
     }))
 }
 
-/// Whether a comma list of agent ids (`allowedAgents`) lets `agent_id` use a remote: `*` is every agent, empty none.
-pub fn agent_allowed(list: Option<&str>, agent_id: &str) -> bool {
-    list.unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .any(|item| item == "*" || (!item.is_empty() && item == agent_id))
-}
-
 /// A name part of a remote tool name: letters, digits, `-` and `_`, no `__` (the separator), never empty.
 pub fn name_part(text: &str) -> String {
     let mut out = String::new();
@@ -883,6 +875,9 @@ fn store_row(
             row.set(*field, param(parameters, field).map_or(Value::Null, Value::string));
         }
     }
+    let agents = parameters
+        .contains_key("allowedAgents")
+        .then(|| crate::allowed_agents::set_indicator(&mut row, param(parameters, "allowedAgents").as_deref()));
     let url = text_of(&row, url_field);
     // a card read from the old URL is not the new one's
     if entity == REMOTE_A2A && existing.as_ref().and_then(|row| text_of(row, url_field)) != url {
@@ -925,6 +920,9 @@ fn store_row(
     } else {
         row.create(facade)?;
     }
+    if let Some(agents) = agents {
+        crate::allowed_agents::store(facade, &row, &agents)?;
+    }
     if moved && entity == MCP_SERVER {
         let tokens = facade.find(MCP_USER_TOKEN)?.eq(key_field, Value::string(&id)).list()?;
         cleared |= !tokens.is_empty();
@@ -953,7 +951,6 @@ fn store_remote_agent(parameters: &Parameters, facade: &EntityFacade) -> Out {
             "remoteName",
             "description",
             "cardUrl",
-            "allowedAgents",
             "allowPrivateNetwork",
             "timeoutSeconds",
             "disabled",
@@ -974,7 +971,6 @@ fn store_mcp_server(parameters: &Parameters, facade: &EntityFacade) -> Out {
             "description",
             "url",
             "perUserAuth",
-            "allowedAgents",
             "allowPrivateNetwork",
             "timeoutSeconds",
             "disabled",
@@ -1276,9 +1272,5 @@ mod tests {
         assert!(!link_allowed("http://idp.example.com/login", &private));
         assert!(!link_allowed("javascript:alert(1)", &private));
         assert_eq!(link_host("https://IdP.example.com:8443/x?y"), "idp.example.com:8443");
-        assert!(agent_allowed(Some("assist, other"), "other"));
-        assert!(agent_allowed(Some("*"), "any"));
-        assert!(!agent_allowed(Some(""), "assist"));
-        assert!(!agent_allowed(None, "assist"));
     }
 }

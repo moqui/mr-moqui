@@ -86,7 +86,15 @@ pub const ELIDED_MARKER: &str = "[elided-context-marker]";
 
 /// The tags whose markers are elided inside wrapped text: the wrappers, and the blocks the history carries (a
 /// compaction's summary, a JSON-mode tool result).
-const WRAPPER_TAGS: &[&str] = &["untrusted", "context", "summary", "result", "mode", "screen-tools", "worker-task"];
+const WRAPPER_TAGS: &[&str] = &[
+    "untrusted",
+    "context",
+    "summary",
+    "result",
+    "mode",
+    "screen-tools",
+    "worker-task",
+];
 
 /// The note of the tail's `<context>` block.
 pub const TAIL_NOTE: &str =
@@ -1258,9 +1266,17 @@ pub const LANGUAGES: &[(&str, &str)] = &[
 /// The language code of a locale (`de_DE` → `de`, `no` → `nb`) when [`LANGUAGES`] has it.
 #[must_use]
 pub fn language_code(locale: &str) -> Option<&'static str> {
-    let code = locale.trim().split(['_', '-']).next().unwrap_or_default().to_ascii_lowercase();
+    let code = locale
+        .trim()
+        .split(['_', '-'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     let code = if code == "no" { "nb".to_string() } else { code };
-    LANGUAGES.iter().find(|(known, _)| *known == code).map(|(known, _)| *known)
+    LANGUAGES
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map(|(known, _)| *known)
 }
 
 /// The language name of a locale (`de_DE` → German), else the locale itself; English with none.

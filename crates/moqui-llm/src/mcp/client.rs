@@ -71,7 +71,6 @@ pub struct Server {
     pub address: Address,
     pub auth: Auth,
     pub timeout: Duration,
-    pub allowed_agents: Option<String>,
     pub disabled: bool,
     pub per_user: bool,
 }
@@ -127,7 +126,6 @@ impl Server {
                     .filter(|seconds| *seconds > 0)
                     .map_or(conf_timeout, i64::unsigned_abs),
             ),
-            allowed_agents: text_of(row, "allowedAgents"),
             disabled: text_of(row, "disabled").as_deref() == Some("Y"),
             per_user,
             server_id,

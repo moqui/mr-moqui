@@ -1011,7 +1011,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A remote A2A agent an agent may delegate to (the tool a2a__remoteId, docs/ai/A2A.md): its card URL
             (admin configuration only), its authentication (encrypted, never shown: {"bearer": key}, {"basic": {username,
             password}} or {"header": {name, value}}), the card as last read, the local agents that may delegate to it
-            (allowedAgents, comma separated, * for all; empty for none), whether its address may be a private one
+            (AgentRemoteA2aAgent rows, or allAgents), whether its address may be a private one
             (allowPrivateNetwork: loopback, LAN), and the seconds a delegation may wait (timeoutSeconds, else the conf's
             a2a client-timeout).</description>
         <field name="remoteId" type="id" is-pk="true"/>
@@ -1021,10 +1021,18 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="authJson" type="text-very-long" encrypt="true"/>
         <field name="cardJson" type="text-very-long"/>
         <field name="cardReadDate" type="date-time"/>
-        <field name="allowedAgents" type="text-medium"/>
+        <field name="allAgents" type="text-indicator"><description>Y: every local agent may use it, whatever rows name</description></field>
         <field name="allowPrivateNetwork" type="text-indicator"/>
         <field name="timeoutSeconds" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
+    </entity>
+    <entity entity-name="AgentRemoteA2aAgent" package="moqui.agent" use="configuration" cache="true">
+        <description>A local agent that may delegate to a remote A2A agent</description>
+        <field name="remoteId" type="id" is-pk="true"/>
+        <field name="agentId" type="id" is-pk="true"/>
+        <relationship type="one" related="moqui.agent.AgentRemoteA2a"/>
+        <!-- no foreign key: an agent may be the conf's, with no row -->
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
     </entity>
 
     <entity entity-name="AgentRemoteEndpoint" package="moqui.agent" use="configuration" cache="true">
@@ -1099,7 +1107,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A remote MCP server whose tools agents may call (the tools mcp__server__tool, docs/ai/MCP.md): its
             URL (admin configuration only), its authentication (encrypted, never shown, as AgentRemoteA2a's), whether
             each user calls with a token of their own (AgentMcpUserToken), the local agents that may call it
-            (allowedAgents, comma separated, * for all; empty for none), whether its address may be a private one
+            (AgentMcpServerAgent rows, or allAgents), whether its address may be a private one
             (allowPrivateNetwork), and the seconds a call may take (timeoutSeconds, else the conf's mcp
             call-timeout-seconds).</description>
         <field name="mcpServerId" type="id" is-pk="true"/>
@@ -1108,10 +1116,18 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="url" type="text-medium"/>
         <field name="authJson" type="text-very-long" encrypt="true"/>
         <field name="perUserAuth" type="text-indicator"/>
-        <field name="allowedAgents" type="text-medium"/>
+        <field name="allAgents" type="text-indicator"><description>Y: every local agent may use it, whatever rows name</description></field>
         <field name="allowPrivateNetwork" type="text-indicator"/>
         <field name="timeoutSeconds" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
+    </entity>
+    <entity entity-name="AgentMcpServerAgent" package="moqui.agent" use="configuration" cache="true">
+        <description>A local agent that may use a remote MCP server</description>
+        <field name="mcpServerId" type="id" is-pk="true"/>
+        <field name="agentId" type="id" is-pk="true"/>
+        <relationship type="one" related="moqui.agent.AgentMcpServer"/>
+        <!-- no foreign key: an agent may be the conf's, with no row -->
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
     </entity>
 
     <entity entity-name="AgentMcpServerTool" package="moqui.agent" use="configuration" cache="true">

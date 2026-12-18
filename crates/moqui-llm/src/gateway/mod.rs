@@ -2545,7 +2545,6 @@ fn store_api_client(parameters: &Parameters, facade: &EntityFacade) -> Out {
     row.set("scopes", Value::string(scopes.join(",")));
     for field in [
         "description",
-        "allowedAgents",
         "allowedAliases",
         "dailyTokens",
         "dailyCost",
@@ -2556,10 +2555,16 @@ fn store_api_client(parameters: &Parameters, facade: &EntityFacade) -> Out {
             row.set(field, param(parameters, field).map_or(Value::Null, Value::string));
         }
     }
+    let agents = parameters
+        .contains_key("allowedAgents")
+        .then(|| crate::allowed_agents::set_indicator(&mut row, param(parameters, "allowedAgents").as_deref()));
     if creating {
         row.create(facade)?;
     } else {
         row.update(facade)?;
+    }
+    if let Some(agents) = agents {
+        crate::allowed_agents::store(facade, &row, &agents)?;
     }
     let id = row.get("llmApiClientId").map(to_plain_string).unwrap_or_default();
     Ok(BTreeMap::from([("clientId".to_string(), Value::string(id))]))

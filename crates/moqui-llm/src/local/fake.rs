@@ -494,7 +494,9 @@ impl LocalEngine for FakeEngine {
                 // as the chat script's `cache_whole`: the namespace's kept conversation whose messages all start this
                 // request's, the longest, counted by its messages' characters; taken, and this request's kept in turn
                 let messages = request.messages.as_array().cloned().unwrap_or_default();
-                let mut kept = chat_namespaces().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut kept = chat_namespaces()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let conversations = kept.entry(namespace.to_string()).or_default();
                 let found = conversations
                     .iter()

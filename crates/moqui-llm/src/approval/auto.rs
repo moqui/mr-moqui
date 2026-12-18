@@ -409,12 +409,9 @@ pub fn rows_added(name: &str, before: &str, after: &str) -> (Option<Json>, Optio
             let work = || {
                 let of = facade.as_ref()?;
                 of.with_model(|model| {
-                    model
-                        .entity(entity)
-                        .ok()
-                        .map(|entity| {
-                            entity.entity_use_said && matches!(entity.entity_use.as_str(), "transactional" | "logging")
-                        })
+                    model.entity(entity).ok().map(|entity| {
+                        entity.entity_use_said && matches!(entity.entity_use.as_str(), "transactional" | "logging")
+                    })
                 })
             };
             let demo = says_demo(&row.text);

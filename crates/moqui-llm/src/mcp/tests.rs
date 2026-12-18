@@ -1131,10 +1131,18 @@ fn an_api_client_of_the_key_must_have_the_mcp_scope_and_allow_the_agent() {
             .one()
             .unwrap()
             .unwrap();
+        let mut agents = None;
         for (field, text) in fields {
-            client.set(*field, Value::string(*text));
+            if *field == "allowedAgents" {
+                agents = Some(crate::allowed_agents::set_indicator(&mut client, Some(*text)));
+            } else {
+                client.set(*field, Value::string(*text));
+            }
         }
         client.update(&bed.facade).unwrap();
+        if let Some(agents) = agents {
+            crate::allowed_agents::store(&bed.facade, &client, &agents).unwrap();
+        }
     };
     for (fields, allowed) in [
         // a key whose rows are for the gateway or A2A only: MCP is bounded by the account's permissions alone
@@ -1142,6 +1150,8 @@ fn an_api_client_of_the_key_must_have_the_mcp_scope_and_allow_the_agent() {
         (&[("scopes", "a2a,mcp"), ("disabled", "Y")][..], false),
         (&[("disabled", "N"), ("allowedAgents", "assist")][..], false),
         (&[("allowedAgents", "assist,mcp")][..], true),
+        // limited with no agent named: none, not every one
+        (&[("allowedAgents", ""), ("limitAgents", "Y")][..], false),
     ] {
         set(fields);
         let (status, answer) = list(&bed);

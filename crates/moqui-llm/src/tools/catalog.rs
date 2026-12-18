@@ -702,7 +702,11 @@ fn parameters_at(schema: &Json, most: usize, depth: usize) -> Vec<String> {
                     )
                 })
                 .unwrap_or_default();
-            let mut lines = vec![format!("{}- {name}: {}{description}", "  ".repeat(depth), parts.join(", "))];
+            let mut lines = vec![format!(
+                "{}- {name}: {}{description}",
+                "  ".repeat(depth),
+                parts.join(", ")
+            )];
             // the entries of a list are its items' parameters
             let within = property.get("items").unwrap_or(property);
             if depth < PARAMETER_DEPTH {

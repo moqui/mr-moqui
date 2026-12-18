@@ -140,10 +140,13 @@ fn an_agent_that_reads_what_others_wrote_is_named_with_why_and_a_plain_one_is_no
     );
     let sources = super::untrusted_sources(&facade, &member).unwrap();
     assert_eq!(sources, vec!["it answers MCP clients", "it is a chat member"]);
-    make(
-        "moqui.agent.AgentRemoteA2a",
-        &[("remoteId", "UT_REMOTE"), ("allowedAgents", "OTHER, UT_PLAIN")],
-    );
+    make("moqui.agent.AgentRemoteA2a", &[("remoteId", "UT_REMOTE")]);
+    for agent in ["OTHER", "UT_PLAIN"] {
+        make(
+            "moqui.agent.AgentRemoteA2aAgent",
+            &[("remoteId", "UT_REMOTE"), ("agentId", agent)],
+        );
+    }
     make(
         "moqui.agent.AgentTrigger",
         &[
@@ -159,7 +162,7 @@ fn an_agent_that_reads_what_others_wrote_is_named_with_why_and_a_plain_one_is_no
     );
     make(
         "moqui.agent.AgentMcpServer",
-        &[("mcpServerId", "UT_MCP"), ("allowedAgents", "*")],
+        &[("mcpServerId", "UT_MCP"), ("allAgents", "Y")],
     );
     assert!(super::untrusted_sources(&facade, &member)
         .unwrap()
