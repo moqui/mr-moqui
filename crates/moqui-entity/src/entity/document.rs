@@ -1268,7 +1268,10 @@ fn post_process(facade: &EntityFacade, info: &DocumentInfo, docs: Vec<Document>)
     let mut out = Vec::with_capacity(docs.len());
     for mut doc in docs {
         if let Some(service) = &info.manual_data_service {
-            doc = manual_data(service, info, doc);
+            match manual_data(service, info, doc) {
+                Some(kept) => doc = kept,
+                None => continue,
+            }
         }
         if info.has_expression {
             run_expressions(facade, &info.root, &mut doc, None);
@@ -1280,7 +1283,9 @@ fn post_process(facade: &EntityFacade, info: &DocumentInfo, docs: Vec<Document>)
     Ok(out)
 }
 
-fn manual_data(service: &str, info: &DocumentInfo, doc: Document) -> Document {
+/// `doc` as manual data service `service` makes it; `None` when the service says its source is gone (`deleted`): it is
+/// left out, so a feed takes it out of the index as a record that no longer assembles.
+fn manual_data(service: &str, info: &DocumentInfo, doc: Document) -> Option<Document> {
     let mut params = BTreeMap::new();
     params.insert("dataDocumentId".to_string(), Value::string(&info.data_document_id));
     params.insert("document".to_string(), Value::Map(doc.clone()));
@@ -1293,11 +1298,19 @@ fn manual_data(service: &str, info: &DocumentInfo, doc: Document) -> Document {
                     service,
                     "Error calling manual data service, document may be missing data: {errors}"
                 );
-                return doc;
+                return Some(doc);
+            }
+            if matches!(result.get("deleted"), Some(Value::Bool(true))) {
+                tracing::debug!(
+                    document = %info.data_document_id,
+                    id = %doc.get("_id").map(moqui_lib::object::to_plain_string).unwrap_or_default(),
+                    "the document's source is gone: it is left out of the index"
+                );
+                return None;
             }
             match result.get("document") {
-                Some(Value::Map(out)) if !out.is_empty() => out.clone(),
-                _ => doc,
+                Some(Value::Map(out)) if !out.is_empty() => Some(out.clone()),
+                _ => Some(doc),
             }
         }
         Err(err) => {
@@ -1307,7 +1320,7 @@ fn manual_data(service: &str, info: &DocumentInfo, doc: Document) -> Document {
                 error = %err,
                 "Error calling manual data service, document may be missing data"
             );
-            doc
+            Some(doc)
         }
     }
 }

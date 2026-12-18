@@ -767,6 +767,15 @@ interface MoquiProtectedUse {
     retainUntilDate?: Timestamp | Date | null;
 }
 
+/** A resource reference, from `ec.resource.getLocationReference`; only some of its members are typed here, the rest
+ * are in docs/dev/JS-Core-API.md (`ec.resource`). */
+interface MoquiResourceReference {
+    [member: string]: any;
+    /** Whether it is there: true or false where that is known, thrown as an error where it cannot be told (a folder that
+     * cannot be searched, an I/O error), where `exists` is false. */
+    tryExists(): boolean;
+}
+
 interface MoquiResourceFacade {
     /** Localizes text shorter than 256 characters, then expands `${}` against the context and `map`. */
     expand(text: string, location?: string | null, map?: MoquiMap | null): string;
@@ -781,6 +790,8 @@ interface MoquiResourceFacade {
     script(location: string, method?: string | null, additionalContext?: MoquiMap | null): unknown;
     getContentType(filename: string): string | null;
     getLocationStream(location: string): unknown;
+    /** A resource reference; its members are in docs/dev/JS-Core-API.md (`ec.resource`). */
+    getLocationReference(location: string): MoquiResourceReference;
     getUriReference(uri: string): unknown;
     template(location: string, data?: MoquiMap | null): string;
     /** CommonMark as HTML, not sanitized; relative links resolved against `base` when given. */

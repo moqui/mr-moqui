@@ -25,7 +25,7 @@ use gix::refs::{FullName, Target};
 use gix::ObjectId;
 
 use super::store::{is_hex_prefix, ref_changes, GitStore, RefChange, RefEdit, RefOutcome};
-use moqui_core::context::Error;
+use moqui_core::context::{Error, ErrorKind};
 
 fn git_error(what: &str, path: &Path, err: impl std::fmt::Display) -> Error {
     Error::new(format!("{what} {}: {err}", path.display()))
@@ -499,11 +499,14 @@ pub(crate) fn fetch(
         .map_err(|err| Error::new(format!("bad git remote {}: {err}", moqui_core::outbound::redacted(url))))?;
     let secret = credentials.token.clone();
     let connection = remote.connect(gix::remote::Direction::Fetch).map_err(|err| {
-        Error::new(format!(
-            "cannot connect to {}: {}",
-            moqui_core::outbound::redacted(url),
-            redact_error(&err.to_string(), secret.as_deref())
-        ))
+        Error::of_kind(
+            fetch_error_kind(&err),
+            format!(
+                "cannot connect to {}: {}",
+                moqui_core::outbound::redacted(url),
+                redact_error(&err.to_string(), secret.as_deref())
+            ),
+        )
     })?;
     let connection = match public_only {
         Some(options) => connection.with_transport_options(options),
@@ -548,11 +551,14 @@ pub(crate) fn fetch(
         .prepare_fetch(gix::progress::Discard, gix::remote::ref_map::Options::default())
         .and_then(|prepare| prepare.receive(gix::progress::Discard, &interrupt))
         .map_err(|err| {
-            Error::new(format!(
-                "fetching {}: {}",
-                moqui_core::outbound::redacted(url),
-                redact_error(&err.to_string(), secret.as_deref())
-            ))
+            Error::of_kind(
+                fetch_error_kind(&err),
+                format!(
+                    "fetching {}: {}",
+                    moqui_core::outbound::redacted(url),
+                    redact_error(&err.to_string(), secret.as_deref())
+                ),
+            )
         })?;
     let mut refused = Vec::new();
     if mirror {
@@ -625,6 +631,61 @@ pub(crate) fn fetch(
         before,
         refused,
     })
+}
+
+/// The kind of a failed fetch, from gix's error and its sources: a credential the remote asks for or refuses
+/// (`Unauthorized`), a repository or branch that is not there (`NotFound`), else `General`, a fault (a connection that
+/// failed, a broken pack, a program not found). gix's own classes come first (`gix::error::classify`: `Unauthenticated`,
+/// and `NotFound` where gix said so, never one it reads from an I/O error's kind, as a local file's or program's would
+/// pass for the remote's), then its text and the remote's ([`fetch_text_kind`]), as an HTTP 404 has no class.
+fn fetch_error_kind(err: &(dyn std::error::Error + 'static)) -> ErrorKind {
+    let mut not_found = false;
+    for found in gix::error::classify(err) {
+        match found.class() {
+            gix::error::Class::Unauthenticated => return ErrorKind::Unauthorized,
+            gix::error::Class::NotFound if found.io_kind().is_none() => not_found = true,
+            _ => {}
+        }
+    }
+    if not_found {
+        return ErrorKind::NotFound;
+    }
+    let mut text = String::new();
+    let mut current = Some(err);
+    while let Some(found) = current {
+        text.push_str(&found.to_string());
+        text.push('\n');
+        current = found.source();
+    }
+    fetch_text_kind(&text)
+}
+
+/// [`fetch_error_kind`] by gix's text and the remote's: HTTP 401 and 403, credentials asked for with none to give or
+/// not accepted, an SSH key refused;
+/// HTTP 404, a refspec that matched none of the remote's refs, a repository the remote does not have.
+fn fetch_text_kind(text: &str) -> ErrorKind {
+    const UNAUTHORIZED: [&str; 6] = [
+        "were not accepted",
+        "No credentials were returned",
+        "HTTP status 401",
+        "HTTP status 403",
+        "Permission denied (publickey",
+        "Authentication failed",
+    ];
+    const NOT_FOUND: [&str; 5] = [
+        "HTTP status 404",
+        "matched any of the",
+        "Repository not found",
+        "does not appear to be a git repository",
+        "not a git repository",
+    ];
+    if UNAUTHORIZED.iter().any(|said| text.contains(said)) {
+        ErrorKind::Unauthorized
+    } else if NOT_FOUND.iter().any(|said| text.contains(said)) {
+        ErrorKind::NotFound
+    } else {
+        ErrorKind::General
+    }
 }
 
 #[cfg(test)]

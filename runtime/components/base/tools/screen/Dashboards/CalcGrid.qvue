@@ -18,6 +18,8 @@
         <div class="col-auto row items-center q-gutter-xs">
             <div v-if="slowCalculation" class="text-caption text-warning m-calc-slow"><q-icon name="warning" size="xs"></q-icon> calculated in {{Math.round(room.evaluateMs)}} ms
                 <q-tooltip>The last calculation took longer than {{room.slowMs}} ms. Formulas over whole columns, or many lookups, make every edit slower</q-tooltip></div>
+            <div v-if="room && Number(room.lateCount) > 0" class="text-caption text-negative m-calc-late"><q-icon name="schedule" size="xs"></q-icon> {{room.lateCount}} not calculated in time
+                <q-tooltip>The calculation took longer than {{room.maxMs}} ms, so these show #CALC!: {{(room.lateCells || []).join(', ')}}. Each is calculated again when it or what it reads changes</q-tooltip></div>
             <div v-if="room && room.memoryBytes >= 1048576" class="text-caption" :class="mutedClass">{{(room.memoryBytes / 1048576).toFixed(1)}} MB in memory</div>
             <q-btn v-if="access.canAuthor" flat dense no-caps icon="add" label="New" @click="newOpen = true"></q-btn>
             <q-btn flat dense no-caps icon="refresh" label="Refresh" :disable="!room || busy" :loading="busy" @click="refresh"><q-tooltip>Read the data sheets again</q-tooltip></q-btn>

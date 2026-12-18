@@ -13,8 +13,8 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- The dev agent (plans/archive/design-dev-aide.md 13.1): Dev Assist in the drawer of Dev AIDE's pages (its startPath) and in the
-    agent picker of a Dev AIDE user elsewhere, with the dev tools (artifact, source, check, propose_edit, try_service; vcs
-    and hosting from the lazy catalog), the screen-xml canvas, and writes only through the user's approval. Seed of the dev-aide,
+    agent picker of a Dev AIDE user elsewhere, with the dev tools (artifact, source, check, propose_edit, try_service,
+    run_specs, container, vcs; hosting from the lazy catalog), the screen-xml canvas, and writes only through the user's approval. Seed of the dev-aide,
     so it exists only where the component loads (a dev instance). Its workers are in DevAideWorkerAgentData.xml. -->
 <entity-facade-xml type="seed">
     <moqui.agent.AgentDefinition agentId="dev" agentName="Dev Assist" featureId="assist" reasoningLevel="medium"

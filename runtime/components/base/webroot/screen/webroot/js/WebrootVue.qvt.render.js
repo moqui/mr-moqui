@@ -2764,11 +2764,12 @@
               ]))
             }
         } },
-        "m-assist-landing": { hash: "f348d623", make: function (Vue) {
+        "m-assist-landing": { hash: "48b143b9", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, normalizeClass: _normalizeClass, createBlock: _createBlock } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_icon = _resolveComponent("q-icon")
+              const _component_q_spinner = _resolveComponent("q-spinner")
               const _component_q_btn = _resolveComponent("q-btn")
 
               return (_openBlock(), _createElementBlock("div", {
@@ -2828,15 +2829,16 @@
                         (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.specs.runs, (run, at) => {
                           return (_openBlock(), _createElementBlock("div", {
                             key: at,
-                            class: _normalizeClass(run.passed ? 'text-positive' : 'text-negative')
+                            class: _normalizeClass(run.passed ? 'text-positive' : 'text-negative'),
+                            "data-assist-landing-run": run.clean ? 'clean' : null
                           }, [
                             _createVNode(_component_q_icon, {
-                              name: run.passed ? 'sym_o_check_circle' : 'sym_o_cancel',
+                              name: run.passed ? (run.clean ? 'sym_o_verified' : 'sym_o_check_circle') : 'sym_o_cancel',
                               size: "xs",
                               "aria-hidden": "true"
                             }, null, 8, ["name"]),
                             _createTextVNode(" " + _toDisplayString(run.line), 1)
-                          ], 2))
+                          ], 10, ["data-assist-landing-run"]))
                         }), 128)),
                         (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.specs.notes, (note) => {
                           return (_openBlock(), _createElementBlock("div", {
@@ -2852,9 +2854,119 @@
                           ]))
                         }), 128))
                       ]),
-                      ((_ctx.landing.live || []).length)
+                      (_ctx.landing.cleanBuild && _ctx.clean)
                         ? (_openBlock(), _createElementBlock("div", {
                             key: 0,
+                            class: "q-mt-sm",
+                            "data-assist-landing-clean": ""
+                          }, [
+                            _createElementVNode("div", { class: "text-caption text-weight-medium" }, _toDisplayString(_ctx.labels.landingClean), 1),
+                            (_ctx.clean.state === 'running')
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 0,
+                                  "data-assist-landing-clean-line": ""
+                                }, [
+                                  _createVNode(_component_q_spinner, { size: "1em" }),
+                                  _createTextVNode(" " + _toDisplayString(_ctx.clean.line), 1)
+                                ]))
+                              : (_ctx.cleanState)
+                                ? (_openBlock(), _createElementBlock("div", {
+                                    key: 1,
+                                    class: _normalizeClass(_ctx.clean.state === 'passed' ? 'text-positive' : 'text-warning'),
+                                    "data-assist-landing-clean-state": ""
+                                  }, _toDisplayString(_ctx.cleanState), 3))
+                                : _createCommentVNode("", true),
+                            (_ctx.clean.error)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 2,
+                                  class: "m-assist-pre text-negative",
+                                  "data-assist-landing-clean-error": ""
+                                }, _toDisplayString(_ctx.clean.error), 1))
+                              : _createCommentVNode("", true),
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.clean.ran || [], (run, at) => {
+                              return (_openBlock(), _createElementBlock("div", {
+                                key: 'r' + at,
+                                class: _normalizeClass(run.passed ? 'text-positive' : 'text-negative')
+                              }, [
+                                _createVNode(_component_q_icon, {
+                                  name: run.passed ? 'sym_o_verified' : 'sym_o_cancel',
+                                  size: "xs",
+                                  "aria-hidden": "true"
+                                }, null, 8, ["name"]),
+                                _createTextVNode(" " + _toDisplayString(run.line), 1)
+                              ], 2))
+                            }), 128)),
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.clean.notes || [], (note) => {
+                              return (_openBlock(), _createElementBlock("div", {
+                                key: note,
+                                class: "text-warning"
+                              }, [
+                                _createVNode(_component_q_icon, {
+                                  name: "sym_o_warning",
+                                  size: "xs",
+                                  "aria-hidden": "true"
+                                }),
+                                _createTextVNode(" " + _toDisplayString(note), 1)
+                              ]))
+                            }), 128)),
+                            (_ctx.clean.specsError)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 3,
+                                  class: "text-warning"
+                                }, _toDisplayString(_ctx.clean.specsError), 1))
+                              : _createCommentVNode("", true),
+                            (_ctx.clean.state === 'running')
+                              ? (_openBlock(), _createBlock(_component_q_btn, {
+                                  key: 4,
+                                  flat: "",
+                                  dense: "",
+                                  "no-caps": "",
+                                  size: "sm",
+                                  icon: "sym_o_stop",
+                                  label: _ctx.labels.landingCleanStop,
+                                  "data-assist-action": "landing-clean-stop",
+                                  onClick: _ctx.cleanStop
+                                }, null, 8, ["label", "onClick"]))
+                              : (_openBlock(), _createElementBlock(_Fragment, { key: 5 }, [
+                                  _createVNode(_component_q_btn, {
+                                    flat: "",
+                                    dense: "",
+                                    "no-caps": "",
+                                    size: "sm",
+                                    icon: "sym_o_build",
+                                    label: _ctx.labels.landingCleanBuild,
+                                    disable: _ctx.clean.available === false || !!_ctx.clean.busy,
+                                    "data-assist-action": "landing-clean",
+                                    onClick: _ctx.cleanStart
+                                  }, null, 8, ["label", "disable", "onClick"]),
+                                  (_ctx.clean.available === false)
+                                    ? (_openBlock(), _createElementBlock("div", {
+                                        key: 0,
+                                        class: "text-warning",
+                                        "data-assist-landing-clean-why": ""
+                                      }, _toDisplayString(_ctx.labels.landingCleanNo) + ": " + _toDisplayString(_ctx.clean.reason), 1))
+                                    : (_ctx.clean.busy)
+                                      ? (_openBlock(), _createElementBlock("div", {
+                                          key: 1,
+                                          class: "text-warning"
+                                        }, _toDisplayString(_ctx.clean.busy), 1))
+                                      : (_openBlock(), _createElementBlock("div", {
+                                          key: 2,
+                                          class: "text-caption m-muted"
+                                        }, _toDisplayString(_ctx.labels.landingCleanAbout), 1))
+                                ], 64)),
+                            (_ctx.cleanError)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 6,
+                                  class: "text-negative",
+                                  "data-assist-landing-clean-fault": ""
+                                }, _toDisplayString(_ctx.cleanError), 1))
+                              : _createCommentVNode("", true)
+                          ]))
+                        : _createCommentVNode("", true),
+                      ((_ctx.landing.live || []).length)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 1,
                             class: "q-mt-sm",
                             "data-assist-landing-live": ""
                           }, [

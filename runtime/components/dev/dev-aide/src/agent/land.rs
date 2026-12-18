@@ -348,8 +348,8 @@ pub(super) fn make_merge_main(ctx: &TurnContext<'_>, approval_id: &str, args: &J
 static LANDING: Mutex<()> = Mutex::new(());
 
 /// What lands, with the message of each merge commit.
-struct Landings {
-    all: Vec<Landing>,
+pub(super) struct Landings {
+    pub all: Vec<Landing>,
     messages: Vec<String>,
 }
 
@@ -370,7 +370,7 @@ impl Landings {
 }
 
 /// Work out the landing of every worktree of the session in its main tree, with `written` as the message of the merges.
-fn look(context: &Context, written: &str) -> Result<Landings, ToolError> {
+pub(super) fn look(context: &Context, written: &str) -> Result<Landings, ToolError> {
     let mut pairs = Vec::new();
     for (main, worktree) in &context.redirect {
         pairs.push(Pair {
@@ -601,7 +601,7 @@ fn reload(context: &Context, made: &[(&Landing, String)]) -> Json {
 
 /// The specs of `conversation` that ran on exactly the tree that `landings` give, by the hash each run was kept with
 /// (`moqui.dev.DevAideSpecRun`), and what is to be said where there are none.
-fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landing]) -> Specs {
+pub(super) fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landing]) -> Specs {
     let mut specs = Specs::default();
     let rows = match spec_rows(context, user, conversation) {
         Ok(rows) => rows,
@@ -634,7 +634,9 @@ fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landi
         without: Vec<String>,
     }
     let mut trees: Vec<(String, Option<Now>)> = Vec::new();
-    let (mut others, mut elsewhere, mut not_looked) = (0, 0, 0);
+    let (mut others, mut elsewhere, mut not_looked, mut earlier) = (0, 0, 0, 0);
+    // what the whole tree's `moqui` is built from now: a run's spec hash covers only the components its specs need
+    let mut built_now: Option<Option<String>> = None;
     for row in &rows {
         let component = &row.run.component;
         if !trees.iter().any(|(name, _)| name == component) {
@@ -666,10 +668,19 @@ fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landi
         } else if !now.holds {
             elsewhere += 1;
         } else {
-            specs.runs.push(SpecRun {
+            let mut run = SpecRun {
                 without: now.without.clone(),
                 ..row.run.clone()
-            });
+            };
+            if run.clean {
+                let now = built_now
+                    .get_or_insert_with(|| session.moqui_hash(&git, context.settings.agent_build.disk_bytes()).ok());
+                if now.as_deref() != Some(row.built.as_str()) {
+                    (run.clean, run.earlier_clean) = (false, true);
+                    earlier += 1;
+                }
+            }
+            specs.runs.push(run);
         }
     }
     // the newest first in each
@@ -692,6 +703,13 @@ fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landi
     left_out(others, "on another state of the files");
     left_out(elsewhere, "of specs whose tree holds nothing of what lands");
     left_out(not_looked, "of more components than are looked at");
+    if earlier > 0 {
+        specs.notes.push(format!(
+            "{} on a clean build of an earlier state of the Rust code, which they say nothing of: a file that moqui is built \
+             from is not as it was built then, in this tree or in another component's",
+            title::counted(earlier, "run")
+        ));
+    }
     if i64::try_from(rows.len()) == Ok(ROWS) {
         specs.notes.push(format!(
             "Runs before the last {ROWS} of this conversation are not looked at"
@@ -710,10 +728,12 @@ fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landi
     specs
 }
 
-/// A kept spec run with the hash of the tree it was given.
+/// A kept spec run with the hash of the tree it was given, and for a clean build's the hash of the files its `moqui` was built
+/// from.
 pub(super) struct Kept {
     pub run: SpecRun,
     pub tree: String,
+    pub built: String,
 }
 
 /// The spec runs kept for `conversation`, the newest first.
@@ -750,10 +770,13 @@ pub(super) fn spec_rows(
                 ran: text("ranDate"),
                 // what is not known to be the server's is no evidence
                 worker: text("workerAgentId"),
-                agents_moqui: text("moquiOf") != super::specs::OF_SERVER,
+                agents_moqui: ![super::specs::OF_SERVER, super::specs::OF_CLEAN].contains(&text("moquiOf").as_str()),
+                clean: text("moquiOf") == super::specs::OF_CLEAN,
+                earlier_clean: false,
                 without: Vec::new(),
             },
             tree: text("treeHash"),
+            built: text("moquiHash"),
         }
     });
     Ok(each.collect())

@@ -213,3 +213,24 @@ fn two_mounts_keep_to_their_own_directories_and_a_remount_replaces() {
     assert!(!unmount(&second.0));
     assert!(!is_file(second.0.join("a.txt")));
 }
+
+/// Where a file cannot be looked at (its folder may be listed but not searched), `exists` says false and `try_exists`
+/// says why; a file that is not there is false to both.
+#[cfg(unix)]
+#[test]
+fn try_exists_tells_a_file_not_there_from_one_that_cannot_be_looked_at() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("vfs-try-exists-{}", std::process::id()));
+    let folder = dir.join("locked");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("page.md"), "x").unwrap();
+    assert!(super::try_exists(folder.join("page.md")).unwrap());
+    assert!(!super::try_exists(folder.join("gone.md")).unwrap());
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let looked = super::try_exists(folder.join("page.md"));
+    let plain = super::exists(folder.join("page.md"));
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(!plain, "exists takes it for not there");
+    assert!(looked.is_err(), "{looked:?}");
+}

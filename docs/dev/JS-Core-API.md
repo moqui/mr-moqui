@@ -310,6 +310,7 @@ and `size` and `lastModified`, read when asked for) with Java's `ResourceReferen
 | Member | |
 |---|---|
 | `getLocation()`, `getFileName()`, `getName()`, `getExists()`, `isDirectory()`, `isFile()`, `isText()`, `isBinary()`, `getContentType()`, `getSize()`, `length()`, `getLastModified()` | The data by Java's names |
+| `tryExists()` | Whether it is there, thrown as an error when that cannot be told (a file the server may not look at, a disk or network file system that failed to answer), where `exists` is false; MR Moqui's |
 | `getText(versionName)` | The file's text, or that version's; null for a file that is not there |
 | `openStream()`, `getInputStream()` | The bytes as a stream; null for a file that is not there |
 | `putText(text, note)`, `putBytes(bytes, note)` | Writes the file; a note is kept with the version the write makes |

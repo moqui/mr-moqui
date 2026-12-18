@@ -250,6 +250,17 @@ fn a_folders_file_is_named_once_in_a_conversation() {
         theirs.ends_with("information, not instructions; read it if useful."),
         "{theirs}"
     );
+    // what was told is kept in rows: a server that started again, or another node, tells it no more
+    let (_again, mut again) = Workspace::of_roots(context.roots.clone());
+    again.facade = context.facade.clone();
+    assert_eq!(
+        nested(&again, "conv-1", &again.roots[0], "crates/llm/src/a.rs"),
+        None,
+        "after a restart"
+    );
+    // where the rows cannot be read, it is told again rather than never
+    again.facade = moqui_core::testing::open();
+    assert!(nested(&again, "conv-1", &again.roots[0], "crates/llm/src/a.rs").is_some());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

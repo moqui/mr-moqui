@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="DEV_AIDE_AUDIT_DATE"><index-field name="auditDate"/></index>
     </entity>
     <entity entity-name="DevAideSpecRun" package="moqui.dev" use="transactional" cache="never">
-        <description>Specs an agent's run_specs ran to their end, with the hash of the very tree they tested
+        <description>Specs an agent's run_specs or a clean build ran to their end, with the hash of the very tree they tested
             (src/container_run/tree.rs, TreeCopy::hash), so that a landing of the same files can show what passed on them.
             Not a run on the server's own tree, nor one that was stopped. The job sweep_DevAideContainerRuns_frequent
             deletes those older than 30 days.</description>
@@ -43,8 +43,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"/>
         <field name="conversationId" type="id"/>
         <field name="treeHash" type="text-medium"/>
-        <field name="moquiOf" type="text-short"><description>Whose moqui ran them: server, or agent for one that the agent's
-            commands built for that tree and could change, which is evidence of nothing</description></field>
+        <field name="moquiOf" type="text-short"><description>Whose moqui ran them: server; agent for one that the agent's
+            commands built for that tree and could change, which is evidence of nothing; or clean for one that the server built
+            itself from that tree in a volume of its own (src/agent/clean_build.rs)</description></field>
+        <field name="moquiHash" type="text-medium"><description>For a clean build's run: the hash of the whole tree's files that
+            its moqui was built from (src/container_run/session.rs, moqui_hash), which a landing's tree must have for the run to
+            count for the Rust that lands; a run's own hash covers only the components its specs need</description></field>
         <field name="componentName" type="text-medium"/>
         <field name="specNames" type="text-long"><description>Comma separated</description></field>
         <field name="featureText" type="text-medium"><description>Only the features whose name contains this ran</description></field>
@@ -96,6 +100,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="gitBranch" type="text-medium"><description>A hosted root's branch: each Save is a commit to it</description></field>
         <field name="hostedByUserId" type="id"><description>Who added the hosted root</description></field>
         <index name="DEV_AIDE_ROOT_LOC" unique="true"><index-field name="location"/></index>
+    </entity>
+    <entity entity-name="DevAideAgentsFileNamed" package="moqui.dev" use="transactional" cache="never">
+        <description>An AGENTS.md of a folder below a root's top that a tool's answer named to a conversation's agent, once
+            (src/agent/agents_file.rs, nested). Deleted once its conversation is gone (the job
+            sweep_DevAideWorktrees_frequent).</description>
+        <field name="namedId" type="id" is-pk="true"/>
+        <field name="conversationId" type="id"/>
+        <field name="fileName" type="text-medium"><description>root:path of the AGENTS.md</description></field>
+        <field name="namedDate" type="date-time"/>
+        <index name="DEV_AIDE_AGENTS_NAMED_CONV"><index-field name="conversationId"/></index>
     </entity>
     <entity entity-name="DevAideWorktreeGone" package="moqui.dev" use="transactional" cache="never">
         <description>A session's worktree that was removed, for its workers: one that was given its task before that reads no

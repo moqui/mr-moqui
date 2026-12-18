@@ -337,4 +337,26 @@ test("the shell's Maps entry opens Browse when the server answers and the offlin
     const route = methods.route.call({ commsRel: "BasicComms", componentOf: (view) => (view === "maps" ? {} : null) }, "/qapps/maps/Offline");
     assert.deepEqual([route.view, route.pathList], ["maps", ["maps", "Offline"]]);
 });
+
+test("the shell's Apps and devices shows each device's offline maps from /qapps/clientDevices", async () => {
+    const methods = moqui.bundledComponent("Shell/Root").methods;
+    const harbor = { packageId: "P7", name: "Harbor", revision: 3, packageRevision: 4, outdated: true };
+    const deviceList = [{ loginKey: "K1", deviceName: "Phone", current: true, packageList: [harbor] }, { loginKey: "K2", deviceName: "Laptop", packageList: [] }];
+    const realRequest = moqui.request;
+    const requested = [];
+    moqui.request = (path) => { requested.push(path); return Promise.resolve({ json: { deviceList } }); };
+    try {
+        const shell = { devicesOpen: false, devices: [], devicesLoaded: false, failed: (err) => { throw err; } };
+        methods.openDevices.call(shell);
+        await until(() => shell.devicesLoaded, "the devices read");
+        assert.deepEqual(requested, ["/qapps/clientDevices"]);
+        assert.deepEqual(shell.devices.map((device) => device.packageList.map((pkg) => pkg.packageId)), [["P7"], []]);
+        assert.equal(methods.packageLine.call(shell, harbor), "Offline map Harbor, revision 3");
+        // the dialog's template shows each package of a device by packageLine, and one built again since
+        const render = String(moqui.bundledComponent("Shell/Root").render);
+        assert.ok(render.includes("device.packageList") && render.includes("packageLine(pkg)") && render.includes("pkg.outdated"), "the template lists a device's packages");
+    } finally {
+        moqui.request = realRequest;
+    }
+});
 })();

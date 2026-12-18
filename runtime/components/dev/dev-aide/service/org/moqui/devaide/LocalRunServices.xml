@@ -109,8 +109,55 @@ along with this software (see the LICENSE.md file). If not, see
             the containers of agents' runs this server made and follows no more, as after it was killed, those of Run locally
             that ended a day ago, and the folders and executables their runs worked on; the build slots (the volumes agents'
             builds have as target) that take more than agent-build-target-mb, were not built in for 14 days or are more than
-            agent-build-slots, and those of a server whose runtime was deleted; and the kept spec runs (DevAideSpecRun) older than 30 days.</description>
+            agent-build-slots, and those of a server whose runtime was deleted; the volumes of clean builds that this server has
+            none of now (src/container_run/clean.rs); and the kept spec runs (DevAideSpecRun) older than 30 days.</description>
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
+    </service>
+    <service verb="start" noun="CleanBuild" type="rust" location="dev_aide::agent::clean_build::start_clean_build" allow-remote="false" outside-effect="process">
+        <description>A clean build for the landing approvalId (Dev Assist's land) that waits for the current user's decision: in
+            the background, the server builds moqui from the session's tree, which is what would land, itself, with cargo build
+            -p moqui in a container of the agents' build kind whose target is a volume made for it alone and removed after it,
+            then runs on that moqui the specs the landing's card names, each kept as a spec run of a clean build
+            (DevAideSpecRun.moquiOf clean), which the card counts (src/agent/clean_build.rs). The full tier, as merge#Branch; a
+            person's, from a session (the tier refuses a header login) and never under a fence; one at a time for a user, and
+            no more at once than agent-build-slots. Each run keeps the hash of the whole tree moqui was built from (moquiHash).
+            Refused where no container runs for agents, with why.</description>
+        <in-parameters><parameter name="approvalId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="state"/>
+            <parameter name="line"/>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="CleanBuild" type="rust" location="dev_aide::agent::clean_build::get_clean_build" allow-remote="false" read-only="true">
+        <description>The current user's clean build for the landing approvalId: available and reason (whether one runs here, as
+            far as that is known without a container), state (none, running, passed, failed, stopped or error), line (what it
+            does now), error, ran (each group of specs, {line, passed}), notes (what did not run, and why), busy (one for
+            another landing runs); once it ended and the landing still waits, specs: the card's specs as they are now
+            ({runs, counts, notes}), the runs of the clean build among them.</description>
+        <in-parameters><parameter name="approvalId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="available" type="Boolean"/>
+            <parameter name="reason"/>
+            <parameter name="state"/>
+            <parameter name="line"/>
+            <parameter name="started" type="Timestamp"/>
+            <parameter name="ended" type="Timestamp"/>
+            <parameter name="error"/>
+            <parameter name="ran" type="List"/>
+            <parameter name="notes" type="List"/>
+            <parameter name="busy"/>
+            <parameter name="specs" type="Map"/>
+            <parameter name="specsError"/>
+        </out-parameters>
+    </service>
+    <service verb="stop" noun="CleanBuild" type="rust" location="dev_aide::agent::clean_build::stop_clean_build" allow-remote="false" outside-effect="process">
+        <description>Stop the current user's clean build for the landing approvalId: its container is stopped and its volume
+            removed.</description>
+        <in-parameters><parameter name="approvalId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="stopped" type="Boolean"/>
+            <parameter name="state"/>
+        </out-parameters>
     </service>
     <service verb="stop" noun="LocalRun" type="rust" location="dev_aide::local_run::stop_local_run" allow-remote="false" outside-effect="process">
         <description>A run in the job's image of the current user's removed, running or not; one still being made is

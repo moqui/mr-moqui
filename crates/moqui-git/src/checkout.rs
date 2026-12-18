@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use gix::objs::Kind;
 use gix::ObjectId;
-use moqui_core::context::Error;
+use moqui_core::context::{Error, ErrorKind};
 
 use super::store::GitStore;
 use super::{fs, ops, revwalk, GitProvider};
@@ -78,7 +78,7 @@ impl GitProvider {
         outcome
             .head
             .map(|head| head.to_string())
-            .ok_or_else(|| Error::new(format!("{redacted} has no branch {branch}")))
+            .ok_or_else(|| Error::of_kind(ErrorKind::NotFound, format!("{redacted} has no branch {branch}")))
     }
 
     /// Write the files of `revision` (a commit id or a prefix of one; the head of the repository's branch when

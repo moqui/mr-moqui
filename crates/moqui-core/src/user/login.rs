@@ -1905,6 +1905,8 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     move_location_shares(&facade, &hashed, &renewed_hash);
     // and the app passwords made for it (the phone's contacts sync, plans/archive/Comms-Messaging2.md §4)
     move_key_app_passwords(&facade, &hashed, &renewed_hash);
+    // and the record of the offline maps it downloaded, which the account's Devices list shows by the device's key
+    move_map_package_downloads(&facade, &hashed, &renewed_hash);
     #[allow(clippy::cast_possible_truncation)] // As make_login_key_for's expiry.
     let thru = now.saturating_add((hours * HOUR_MILLIS).round() as i64);
     Ok(Some((renewed, thru)))
@@ -1969,6 +1971,28 @@ fn move_location_shares(facade: &EntityFacade, old_key: &str, new_key: &str) {
     });
     if let Err(err) = moved {
         tracing::warn!(error = %err, "the location shares of a renewed device key were not moved");
+    }
+}
+
+/// The offline map packages the device key `old_key` downloaded (`MapPackageDownload.userLoginKey`, a stored hash) go
+/// with its renewal `new_key`, so the account's Devices list (`get#DevicePackages`) goes on showing them on the device
+/// (plans/archive/Maps-Offline.md §4). In a transaction of its own, as the location shares' move; a failure is logged,
+/// and the device then shows the packages it downloads from then on.
+fn move_map_package_downloads(facade: &EntityFacade, old_key: &str, new_key: &str) {
+    const DOWNLOAD: &str = "moqui.maps.MapPackageDownload";
+    if old_key.is_empty() || new_key.is_empty() || !crate::entity::info::is_entity_defined(facade, DOWNLOAD) {
+        return;
+    }
+    let moved = facade.transactions_for(DOWNLOAD).and_then(|tx| {
+        tx.run(crate::transaction::TransactionAttribute::ForceNew, None, || {
+            facade
+                .find(DOWNLOAD)?
+                .eq("userLoginKey", Value::string(old_key))
+                .update_all([("userLoginKey".to_string(), Value::string(new_key))])
+        })
+    });
+    if let Err(err) = moved {
+        tracing::warn!(error = %err, "the offline map downloads of a renewed device key were not moved");
     }
 }
 

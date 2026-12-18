@@ -23,6 +23,7 @@
 //! form has no row of data, no value computed from one, and none of the data's texts in the workbook's shared strings.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use moqui_core::context::Error;
 use moqui_core::workbook::ironcalc::base::expressions::lexer::util::get_tokens;
@@ -539,12 +540,22 @@ fn worksheet_name(workbook: &Workbook, index: u32) -> String {
 
 /// The stored form of a workbook: `model` (as bytes of [`Model::to_bytes`]) with each data sheet (its name and the
 /// data rows it holds) cut back to its header and [`STUB_ROWS`] empty rows, the texts only the data used dropped from
-/// the shared strings, and every formula evaluated over the empty data.
+/// the shared strings, and every formula evaluated over the empty data, for as long as it takes.
 ///
 /// # Errors
 ///
 /// Returns the engine's error.
 pub fn stored_form(bytes: &[u8], data: &[(String, usize)]) -> Result<Vec<u8>, Error> {
+    stored_form_within(bytes, data, None)
+}
+
+/// [`stored_form`], its evaluation held to `limit` (a room's `calc@max-ms`): past it the formulas not done hold
+/// `#CALC!`.
+///
+/// # Errors
+///
+/// Returns the engine's error.
+pub fn stored_form_within(bytes: &[u8], data: &[(String, usize)], limit: Option<Duration>) -> Result<Vec<u8>, Error> {
     let mut model = Model::from_bytes(bytes, "en").map_err(engine)?;
     let mut emptied = Vec::new();
     let tables = table_names(&data.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>());
@@ -605,6 +616,7 @@ pub fn stored_form(bytes: &[u8], data: &[(String, usize)]) -> Result<Vec<u8>, Er
     }
     workbook.shared_strings = kept;
     let mut model = Model::from_workbook(workbook, "en").map_err(engine)?;
+    model.set_evaluation_time_limit(limit);
     model.evaluate();
     Ok(model.to_bytes())
 }

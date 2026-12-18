@@ -13,6 +13,16 @@ changes, the WASM engine in the browser and the three items moved out at review 
 [CalcGrid and access profiles](../../docs/tools/Database.md#calcgrid-and-access-profiles) and
 [CalcGrid rooms](../../docs/ui/Qvt-Client.md#calcgrid-rooms).
 
+**After, Dec 18, 2026.** The fork merged upstream again (132 commits: autofilters, the range union and intersection
+operators, AGGREGATE, the parser's error results, a formula that does not parse kept with its locale, and fixes; the fork's
+merge commit says what was dropped, kept and adapted). Upstream's TEXTJOIN limit replaced ours; the nesting depth was moved
+onto upstream's parser; SUM, COUNT and the walks a row at a time stayed ours; the stored form is version 4, version 3 still
+read. Two of upstream's needed a fix: GAMMA of a huge number never ended, and an autofilter's change did not mark the
+sheet for our evaluation of the changes. Then the engine got a time limit (`Model::set_evaluation_time_limit`), which
+CalcGrid sets from `calc@max-ms` (2 seconds): past it the formulas not done hold `#CALC!`, "not calculated in time", the
+others keep their values, and the views say which ([Calc mode](../../docs/tools/Database.md#calc-mode)). The data_sheet
+example measured the same before and after, within its noise.
+
 Paths: `calc/` is `crates/moqui-calc/src/`, `tui/` is `crates/moqui-tui/src/`, `report/` is `crates/moqui-report/src/`,
 `js/` is `runtime/components/base/webroot/screen/webroot/js/`, `tools/` is `runtime/components/base/tools/`,
 `IronCalc/` is the fork's checkout beside mr-moqui. Sizes: S under a day, M one to three days, L more.

@@ -14,8 +14,7 @@ sections:
   conflicts: When it does not land
 ---
 A worktree is a copy of a root (a repository) on a branch of its own, for this conversation alone. Nothing in it is live: no
-service, screen or entity is loaded from it, so a change there cannot break the running server. `vcs` is in the tool
-catalog: run it with `run_tool`.
+service, screen or entity is loaded from it, so a change there cannot break the running server. `vcs` does the git work.
 
 ## Make
 In Auto-approve edits and commits in a worktree run at once, unjudged and unasked, while each edit of the main tree is judged.
@@ -41,6 +40,10 @@ Stay in the main tree when the user wants to see a change live as you make it, o
 3. `cargo build -p moqui` when specs depend on the Rust you changed: `run_specs` then runs on that moqui until a file it is
    built from changes. A file you changed and put back within the same command counts as changed: build in the next one. What
    passes on that moqui is your word to the user, not evidence, and the landing's card says so: tell them to build and test it.
+
+A generated file (one git marks `linguist-generated`, such as the desktop shell's `bundled-screens.js`) is made again by its
+generator in the container, never edited: run the generator there (for the bundled screens, `UPDATE_GOLDEN=1 cargo test -p
+moqui-core --lib bundled_screens_are_precompiled`) with `keep` naming the file, and it comes back whole, past the editor's size.
 
 The answer has the errors first. `missingCrate` means that a new dependency must be fetched by the user, with the line it gives and
 from the folder it gives: ask them, and do not work around it. `no_build` means that nothing builds here: tell the user what it says.

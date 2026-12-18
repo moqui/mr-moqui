@@ -91,6 +91,9 @@
             landingInto: "lands on", landingCommits: "Commits", landingSigned: "the merge commit is signed as git is set up", landingUnsigned: "the merge commit is not signed", landingMessage: "Message of the merge commit",
             landingSpecs: "Specs that ran on exactly what lands", landingLive: "What goes live", landingGit: "Git runs on this machine with the merge, in", landingOthers: "Changes that are not committed stay as they are, and no spec ran with them, in",
             landingDecides: "Decides security, or what runs", landingRuns: "Runs on this machine once landed", landingRest: "Other files", landingMore: "Show the other files", landingNotWhole: "Files that are not shown whole here", landingWhole: "All of it, in", landingNotRun: "Hooks that are not run, as the merge commit is made beside the tree, in", landingOlder: "older commits are not listed", landingNoPush: "Nothing is pushed.", landingFiles: "Files",
+            landingClean: "Clean build", landingCleanBuild: "Build clean and run the specs", landingCleanStop: "Stop", landingCleanNo: "No clean build here",
+            landingCleanAbout: "The server builds moqui from what lands, itself, in a volume that no command of the agent's had, and runs these specs on it: some minutes, and some 17 GB of disk while it runs.",
+            landingCleanPassed: "Built clean, and the specs passed on it", landingCleanFailed: "Built clean; not every spec passed or ran", landingCleanStopped: "Stopped", landingCleanError: "Not built",
             toolPage: "On", toolOtherPage: "This is not the page you are on.", toolHiddenPage: "A value of its page is hidden, so it cannot be told whether it is the page you are on.", toolPreview: "What it would change, as the tool says", toolDetails: "Details", toolDetailsMore: "Details, more than is said above: {names}", toolAgain: "With your edit it would change more than the values you edited, so look again.",
             fromDefault: "default", fromPage: "from the page", fromReplaceable: "from the page, unless the screen sets another", fromScreen: "set by the screen",
             fromDefaultOrScreen: "default, unless the screen sets another", fromMaybeScreen: "not given; the screen may set it", fromPageOnly: "of the page, which the screen may go by",
@@ -4286,15 +4289,21 @@
     // worktrees merged into their main trees. What decides comes first: where each lands, the specs that ran on exactly it, what is
     // live at once, what git runs; then each file, those that decide security before those that run here and the rest, opened by
     // itself. The server cuts what is long and says what it cut. Decided, it is the branches and the files.
+    // A pending one offers a clean build (src/agent/clean_build.rs) where the card names its screen (cleanBuild): its progress is
+    // asked every few seconds while it runs, and once it ended the card's specs are those the server reads again, its runs among them.
     components["m-assist-landing"] = {
         name: "mAssistLanding",
         props: { card: Object, pending: Boolean },
-        data() { return { opened: {}, all: {} }; },
+        data() { return { opened: {}, all: {}, clean: null, cleanError: "", cleanTimer: null }; },
         computed: {
             labels() { return labelsOf(this); },
             landing() { return this.card.landing || {}; },
             repositories() { return this.landing.repositories || []; },
-            specs() { return Object.assign({ runs: [], notes: [], counts: "" }, this.landing.specs); },
+            specs() { return Object.assign({ runs: [], notes: [], counts: "" }, this.landing.specs, this.clean && this.clean.specs); },
+            cleanState() {
+                const state = this.clean ? this.clean.state : "";
+                return { passed: this.labels.landingCleanPassed, failed: this.labels.landingCleanFailed, stopped: this.labels.landingCleanStopped, error: this.labels.landingCleanError }[state] || "";
+            },
             files() { return (this.landing.files || []).map((file, at) => Object.assign({ at }, file)); },
             // each part with its files: all of those with a mark, and of the others the first, with how many there are more
             groups() {
@@ -4307,8 +4316,26 @@
             },
             several() { return this.repositories.length > 1; }
         },
+        mounted() { if (this.pending && this.landing.cleanBuild) this.cleanAsk(); },
+        beforeUnmount() { clearTimeout(this.cleanTimer); },
         methods: {
             open(file, event) { if (event.target.open) this.opened[file.at] = true; },
+            cleanCall(name, method) {
+                return moqui.request(assist.base() + this.landing.cleanBuild + "/" + name, { method, params: { approvalId: this.card.approvalId } })
+                    .then((result) => result.json || {}, (err) => { throw (err && err.json && err.json.errors) || (err && err.status ? "HTTP " + err.status : "network"); });
+            },
+            cleanAsk() {
+                clearTimeout(this.cleanTimer);
+                this.cleanCall("cleanBuild", "GET").then((answer) => {
+                    this.clean = answer;
+                    if (answer.state === "running" && this.pending) this.cleanTimer = setTimeout(() => this.cleanAsk(), 3000);
+                }, (error) => { this.cleanError = String(error); });
+            },
+            cleanStart() {
+                this.cleanError = "";
+                this.cleanCall("startCleanBuild", "POST").then(() => this.cleanAsk(), (error) => { this.cleanError = String(error); });
+            },
+            cleanStop() { this.cleanCall("stopCleanBuild", "POST").then(() => this.cleanAsk(), (error) => { this.cleanError = String(error); }); },
             lines(file) { return String(file.diff || "").replace(/\n$/, "").split("\n").map((text) => ({ text: text || " ", kind: { "+": "added", "-": "removed", "@": "place" }[text.charAt(0)] || null })); }
         },
         template:
@@ -4321,8 +4348,21 @@
                     '<div v-if="one.notWhole" class="text-warning" data-assist-landing-whole>{{labels.landingNotWhole}}: {{one.notWhole}}. {{labels.landingWhole}} {{one.label}}: <code>{{one.diffCommand}}</code></div></div>' +
                 '<template v-if="pending">' +
                     '<div class="q-mt-sm" data-assist-landing-specs><div class="text-caption text-weight-medium">{{labels.landingSpecs}}: {{specs.counts}}</div>' +
-                        '<div v-for="(run, at) in specs.runs" :key="at" :class="run.passed ? \'text-positive\' : \'text-negative\'"><q-icon :name="run.passed ? \'sym_o_check_circle\' : \'sym_o_cancel\'" size="xs" aria-hidden="true"></q-icon> {{run.line}}</div>' +
+                        '<div v-for="(run, at) in specs.runs" :key="at" :class="run.passed ? \'text-positive\' : \'text-negative\'" :data-assist-landing-run="run.clean ? \'clean\' : null"><q-icon :name="run.passed ? (run.clean ? \'sym_o_verified\' : \'sym_o_check_circle\') : \'sym_o_cancel\'" size="xs" aria-hidden="true"></q-icon> {{run.line}}</div>' +
                         '<div v-for="note in specs.notes" :key="note" class="text-warning"><q-icon name="sym_o_warning" size="xs" aria-hidden="true"></q-icon> {{note}}</div></div>' +
+                    '<div v-if="landing.cleanBuild && clean" class="q-mt-sm" data-assist-landing-clean><div class="text-caption text-weight-medium">{{labels.landingClean}}</div>' +
+                        '<div v-if="clean.state === \'running\'" data-assist-landing-clean-line><q-spinner size="1em"></q-spinner> {{clean.line}}</div>' +
+                        '<div v-else-if="cleanState" :class="clean.state === \'passed\' ? \'text-positive\' : \'text-warning\'" data-assist-landing-clean-state>{{cleanState}}</div>' +
+                        '<div v-if="clean.error" class="m-assist-pre text-negative" data-assist-landing-clean-error>{{clean.error}}</div>' +
+                        '<div v-for="(run, at) in clean.ran || []" :key="\'r\' + at" :class="run.passed ? \'text-positive\' : \'text-negative\'"><q-icon :name="run.passed ? \'sym_o_verified\' : \'sym_o_cancel\'" size="xs" aria-hidden="true"></q-icon> {{run.line}}</div>' +
+                        '<div v-for="note in clean.notes || []" :key="note" class="text-warning"><q-icon name="sym_o_warning" size="xs" aria-hidden="true"></q-icon> {{note}}</div>' +
+                        '<div v-if="clean.specsError" class="text-warning">{{clean.specsError}}</div>' +
+                        '<q-btn v-if="clean.state === \'running\'" flat dense no-caps size="sm" icon="sym_o_stop" :label="labels.landingCleanStop" data-assist-action="landing-clean-stop" @click="cleanStop"></q-btn>' +
+                        '<template v-else><q-btn flat dense no-caps size="sm" icon="sym_o_build" :label="labels.landingCleanBuild" :disable="clean.available === false || !!clean.busy" data-assist-action="landing-clean" @click="cleanStart"></q-btn>' +
+                            '<div v-if="clean.available === false" class="text-warning" data-assist-landing-clean-why>{{labels.landingCleanNo}}: {{clean.reason}}</div>' +
+                            '<div v-else-if="clean.busy" class="text-warning">{{clean.busy}}</div>' +
+                            '<div v-else class="text-caption m-muted">{{labels.landingCleanAbout}}</div></template>' +
+                        '<div v-if="cleanError" class="text-negative" data-assist-landing-clean-fault>{{cleanError}}</div></div>' +
                     '<div v-if="(landing.live || []).length" class="q-mt-sm" data-assist-landing-live><div class="text-caption text-weight-medium">{{labels.landingLive}}</div><div v-for="line in landing.live" :key="line">{{line}}</div></div>' +
                     '<template v-for="one in repositories" :key="one.label">' +
                         '<div v-if="(one.gitRuns || []).length" class="q-mt-sm text-warning" data-assist-landing-git>{{labels.landingGit}} {{one.label}}: {{one.gitRuns.join(", ")}}</div>' +

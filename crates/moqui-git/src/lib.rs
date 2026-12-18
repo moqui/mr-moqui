@@ -1366,6 +1366,8 @@ impl GitProvider {
                 // and again right before the refs move, after the long network read
                 &|| lease::check(shared.as_ref()),
             )
+            // the mirror's remoteUrl and token are its configuration: what the remote refuses or lacks is a fault
+            .map_err(|err| err.with_kind(ErrorKind::General))
         };
         self.refresh(repository_id);
         match outcome {
@@ -1642,7 +1644,15 @@ impl GitProvider {
             } else {
                 &definition.credentials
             };
-            fs::fetch(&path, &source, &definition.branch, credentials, false, None, &|| Ok(()))?;
+            // a source the caller named that is not there, or refuses, is their refusal; the repository's own
+            // remoteUrl is its configuration, a fault
+            fs::fetch(&path, &source, &definition.branch, credentials, false, None, &|| Ok(())).map_err(|err| {
+                if from_caller {
+                    err
+                } else {
+                    err.with_kind(ErrorKind::General)
+                }
+            })?;
             scratch = Some(path.clone());
             (Box::new(fs::FsStore::open(&path)?), definition.branch.clone())
         };

@@ -110,6 +110,20 @@ pub fn slow_ms() -> f64 {
         .unwrap_or(DEFAULT_SLOW_MS)
 }
 
+/// How long a calculation may take, in milliseconds, when the conf does not say.
+const DEFAULT_MAX_MS: u64 = 2000;
+
+/// How long a calculation of an open document, a save or a refresh may take: the conf setting `calc@max-ms`, read each
+/// time, 2,000 ms when it is not a number, and no limit for 0. Past it the formulas not done hold `#CALC!`, "not
+/// calculated in time", and the others keep their values ([`Room::late_cells`]), so a slow formula holds up the others
+/// who have the sheet open no longer than that.
+#[must_use]
+pub fn max_ms() -> Option<Duration> {
+    let set = moqui_core::context::conf_env::setting("calc@max-ms");
+    let ms = set.trim().parse::<u64>().unwrap_or(DEFAULT_MAX_MS);
+    (ms > 0).then(|| Duration::from_millis(ms))
+}
+
 /// The engine's model for a room. The room keeps its own history and log ([`Room::apply_ops`], [`crate::log`]), so the
 /// engine keeps neither: they would grow for as long as the room is open.
 fn user_model(model: Model<'static>) -> UserModel<'static> {
@@ -259,6 +273,8 @@ pub struct Room {
     skipped: BTreeMap<i64, Vec<usize>>,
     /// A copy to try edits on ([`Room::of_copy`]), which nobody has open.
     tried: bool,
+    /// A limit of its own in place of `calc@max-ms` ([`Room::hold_to`]).
+    own_limit: Option<Duration>,
 }
 
 /// An open workbook copied ([`Room::copied`]), with what the edits of it go by.
@@ -308,6 +324,7 @@ impl Room {
         formats::trim_merges(&mut model, &id);
         let data_names: Vec<String> = data_rows.iter().map(|(name, _)| name.clone()).collect();
         rules::trim_rules(&mut model, &id, &data_names);
+        model.set_evaluation_time_limit(max_ms());
         let started = Instant::now();
         model.evaluate();
         let took = elapsed_ms(started);
@@ -341,6 +358,7 @@ impl Room {
             steps_skipped: 0,
             skipped: BTreeMap::new(),
             tried: false,
+            own_limit: None,
         };
         room.assign_rule_ids();
         room.timed(took, true);
@@ -410,6 +428,7 @@ impl Room {
             steps_skipped: 0,
             skipped: BTreeMap::new(),
             tried: true,
+            own_limit: None,
         };
         copy.assign_rule_ids();
         Ok(copy)
@@ -475,7 +494,42 @@ impl Room {
     ///
     /// Returns the engine's error.
     pub fn stored_form(&self) -> Result<Vec<u8>, Error> {
-        fill::stored_form(&self.model.to_bytes(), &self.data_rows)
+        fill::stored_form_within(&self.model.to_bytes(), &self.data_rows, self.limit())
+    }
+
+    /// How long a calculation of this room may take: its own limit, else `calc@max-ms`. A copy an agent's edit is tried
+    /// on has none: the process it is tried in has its own bounds ([`crate::apart`]).
+    fn limit(&self) -> Option<Duration> {
+        if self.tried {
+            None
+        } else {
+            self.own_limit.or_else(max_ms)
+        }
+    }
+
+    /// Hold the room's calculations to `limit` in place of `calc@max-ms` (a test's).
+    pub fn hold_to(&mut self, limit: Duration) {
+        self.own_limit = Some(limit);
+    }
+
+    /// The formulas that hold `#CALC!` because a calculation ran out of time ([`max_ms`]), as `Sheet!A1`, in order.
+    #[must_use]
+    pub fn late_cells(&self) -> Vec<String> {
+        let model = self.model();
+        model
+            .late_cells()
+            .iter()
+            .map(|cell| {
+                let sheet = model
+                    .workbook
+                    .worksheets
+                    .get(cell.sheet as usize)
+                    .map_or("", |worksheet| worksheet.name.as_str());
+                let column = moqui_core::workbook::ironcalc::base::expressions::utils::number_to_column(cell.column)
+                    .unwrap_or_default();
+                format!("{sheet}!{column}{}", cell.row)
+            })
+            .collect()
     }
 
     /// What the open workbook takes in memory, in bytes: the engine's estimate of its cells, texts and dependencies.
@@ -532,7 +586,14 @@ impl Room {
                 }
             }
         }
-        let base = fill::open_stored(&self.stored_form()?)?;
+        // the stored form and the calculation of the new rows share one deadline
+        let until = self.limit().map(|limit| Instant::now() + limit);
+        let left = || until.map(|until| until.saturating_duration_since(Instant::now()));
+        let base = fill::open_stored(&fill::stored_form_within(
+            &self.model.to_bytes(),
+            &self.data_rows,
+            left(),
+        )?)?;
         let data_rows: Vec<(String, usize)> = rows
             .iter()
             .map(|sheet| (sheet.name.clone(), sheet.rows.len()))
@@ -543,8 +604,11 @@ impl Room {
             .map(|sheet| sheet.name.clone())
             .collect();
         let mut model = fill::fill(base, &rows)?;
+        model.set_evaluation_time_limit(left());
         let started = Instant::now();
         model.evaluate();
+        // and the room's calculations after it have their whole time again
+        model.set_evaluation_time_limit(self.limit());
         self.timed(elapsed_ms(started), true);
         self.model = user_model(model);
         // the same sheets and rules, in the same order: the ids stay
@@ -857,6 +921,8 @@ impl Room {
     /// Evaluate the workbook, and time it.
     pub fn evaluate(&mut self) {
         self.model.resume_evaluation();
+        // read each time, as calc@slow-ms is: a conf reload applies at the next calculation
+        self.model.set_evaluation_time_limit(self.limit());
         let started = Instant::now();
         self.model.evaluate();
         let full = self.model.last_changes().full;

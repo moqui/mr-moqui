@@ -250,6 +250,45 @@ fn renders_file(
     Ok(out)
 }
 
+/// The errors of Vue's compiler on a `.qvue` file's template (`text` the whole file), as the client compiles it: each with
+/// its line and column in the file, both from 1, and its message. A file with no template has none.
+///
+/// # Errors
+///
+/// Returns an error when the compiler bundle does not load or the compile script itself fails.
+pub fn qvue_template_errors(compiler_source: &str, text: &str) -> Result<Vec<(u32, u32, String)>, Error> {
+    let Some(template) = qvue_parts(text).template else {
+        return Ok(Vec::new());
+    };
+    // where the template begins in the file: its lines are the file's from there
+    let start = template.as_ptr() as usize - text.as_ptr() as usize;
+    let before = &text[..start];
+    let first_line = u32::try_from(before.matches('\n').count()).unwrap_or(u32::MAX);
+    let first_column = u32::try_from(before.len() - before.rfind('\n').map_or(0, |at| at + 1)).unwrap_or(0);
+    let errors = compile_errors(compiler_source, &[template.to_string()])?;
+    Ok(errors
+        .into_iter()
+        .map(|error| {
+            let error = error
+                .split_once(": ")
+                .map_or(error.as_str(), |(_, rest)| rest)
+                .to_string();
+            let Some((message, place)) = error.rsplit_once(" at ") else {
+                return (first_line + 1, first_column + 1, error);
+            };
+            let mut numbers = place.split(':').map(|part| part.trim().parse::<u32>().unwrap_or(1));
+            let (line, column) = (numbers.next().unwrap_or(1), numbers.next().unwrap_or(1));
+            // the template is compiled inside a `<div>` of five characters, on its first line
+            let column = if line == 1 {
+                first_column + column.saturating_sub(5)
+            } else {
+                column
+            };
+            (first_line + line, column.max(1), message.to_string())
+        })
+        .collect())
+}
+
 /// A screen of a `.qvue` file, bundled with a client that has no template compiler and no `unsafe-eval` (the desktop
 /// client's shell, plans/archive/Mobile-Desktop.md §4 "Bundled shell and host contracts"): its name, and its file's text.
 pub struct BundledQvue<'a> {

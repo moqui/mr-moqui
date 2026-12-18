@@ -703,9 +703,7 @@ fn sweep_conversation_worktrees(
             tracing::error!("Dev AIDE: the worktrees of conversation {conversation} were not swept: {err}");
         }
     }
-    if let Err(err) = sweep_gone(&context) {
-        tracing::error!("Dev AIDE: the rows of removed worktrees were not swept: {err}");
-    }
+    sweep_gone(&context);
     let mut out = Parameters::new();
     out.insert(
         "conversationCount".into(),
@@ -714,20 +712,50 @@ fn sweep_conversation_worktrees(
     Ok(out)
 }
 
-/// Delete what is kept of removed worktrees ([`GONE`]) whose conversation is gone.
-fn sweep_gone(context: &Context) -> Result<(), LibError> {
-    for row in context.facade.find(GONE)?.list()?.iter() {
-        let conversation = row.get("conversationId").cloned().unwrap_or(Value::Null);
-        let there = context
-            .facade
-            .find(CONVERSATION)?
-            .eq("conversationId", conversation)
-            .count()?;
-        if there == 0 {
-            row.delete(&context.facade)?;
+/// Delete what is kept of removed worktrees ([`GONE`]), and of the AGENTS.md files a conversation was told of
+/// (`DevAideAgentsFileNamed`), whose conversation is gone: each entity by itself, each conversation once. One that cannot
+/// be read or deleted is logged, and the rest go on.
+fn sweep_gone(context: &Context) {
+    for entity in [GONE, "moqui.dev.DevAideAgentsFileNamed"] {
+        let conversations = || -> Result<std::collections::BTreeSet<String>, LibError> {
+            let rows = context.facade.find(entity)?.select_field("conversationId").list()?;
+            Ok(rows
+                .iter()
+                .filter_map(|row| row.get("conversationId").map(moqui_lib::object::to_plain_string))
+                .filter(|conversation| !conversation.is_empty())
+                .collect())
+        };
+        let conversations = match conversations() {
+            Ok(conversations) => conversations,
+            Err(err) => {
+                tracing::error!("Dev AIDE: the rows of {entity} were not read to sweep: {err}");
+                continue;
+            }
+        };
+        for conversation in conversations {
+            let gone = || -> Result<bool, LibError> {
+                let there = context
+                    .facade
+                    .find(CONVERSATION)?
+                    .eq("conversationId", Value::string(&conversation))
+                    .count()?;
+                Ok(there == 0)
+            };
+            let swept = gone().and_then(|gone| {
+                if gone {
+                    context
+                        .facade
+                        .find(entity)?
+                        .eq("conversationId", Value::string(&conversation))
+                        .delete_all()?;
+                }
+                Ok(())
+            });
+            if let Err(err) = swept {
+                tracing::error!("Dev AIDE: the {entity} rows of conversation {conversation} were not swept: {err}");
+            }
         }
     }
-    Ok(())
 }
 
 /// The worktrees of `conversation`, when it ended (archived, or deleted): each clean one removed as `remove#Worktree`

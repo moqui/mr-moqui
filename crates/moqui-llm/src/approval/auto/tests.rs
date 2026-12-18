@@ -766,6 +766,8 @@ fn files_that_decide_security_ask() {
         "crates/x/build.rs",
         ".githooks/pre-commit",
         ".cargo/config.toml",
+        "mr-moqui:.gitattributes",
+        "mr-moqui:crates/x/.gitattributes",
     ] {
         assert!(file_asks(shown, &[]).is_some(), "{shown}");
     }

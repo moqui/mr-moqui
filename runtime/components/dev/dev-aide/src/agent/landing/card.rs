@@ -32,6 +32,9 @@ const FILES: usize = 500;
 const ROW_FILES: usize = 100;
 /// The most paths of other changes that are named.
 const OTHERS: usize = 50;
+/// The screen whose transitions start a clean build of a landing and say how it goes, which the drawer's card calls
+/// (`screen/DevAide/Workspace.xml`, [`crate::agent::clean_build`]).
+const CLEAN_BUILD: &str = "/qapps/dev/Workspace";
 
 /// The specs that ran on exactly what lands.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -55,6 +58,12 @@ pub(in super::super) struct SpecRun {
     pub worker: String,
     /// The `moqui` that ran them is one that the agent built: a pass on it is its word, and no evidence.
     pub agents_moqui: bool,
+    /// The `moqui` that ran them is one the server built itself from this tree, in a volume no agent's command had (a clean
+    /// build): what they say holds for the Rust that lands too.
+    pub clean: bool,
+    /// The `moqui` that ran them is a clean build of files that it is built from that are not as they are now: the run counts,
+    /// and says nothing of the Rust that lands.
+    pub earlier_clean: bool,
     /// What lands and was not in the tree of the run.
     pub without: Vec<String>,
 }
@@ -68,6 +77,10 @@ impl SpecRun {
         };
         let moqui = if self.agents_moqui {
             ", on a moqui the agent built, which its commands could change"
+        } else if self.clean {
+            ", on a clean build of the server's own"
+        } else if self.earlier_clean {
+            ", on a clean build of an earlier state of the Rust code"
         } else {
             ""
         };
@@ -87,19 +100,37 @@ impl SpecRun {
 }
 
 impl Specs {
-    /// What the runs do not say of the Rust code that lands (`unbuilt`), whichever `moqui` they had.
+    /// What the runs do not say of the Rust code that lands (`unbuilt`), whichever `moqui` they had: those on a clean build say
+    /// it.
     pub fn old_moqui(&self, unbuilt: Unbuilt) -> Option<String> {
-        let servers = self.runs.iter().any(|run| !run.agents_moqui);
-        if self.runs.iter().all(|run| !run.agents_moqui) {
-            return specs::old_binary(unbuilt, "the specs");
+        let others: Vec<&SpecRun> = self.runs.iter().filter(|run| !run.clean).collect();
+        if others.is_empty() {
+            return None;
         }
-        let on = if servers {
-            "the server's moqui, built before that, or on one the agent built, which its commands could change"
+        let what = if others.len() < self.runs.len() {
+            "the specs that are not on a clean build"
         } else {
-            "a moqui the agent built, which its commands could change"
+            "the specs"
         };
+        let has = |kind: fn(&SpecRun) -> bool| others.iter().any(|run| kind(run));
+        let kinds: [(bool, &str); 3] = [
+            (
+                has(|run| !run.agents_moqui && !run.earlier_clean),
+                "the server's moqui, built before that",
+            ),
+            (has(|run| run.earlier_clean), "a clean build of an earlier state of it"),
+            (
+                has(|run| run.agents_moqui),
+                "a moqui the agent built, which its commands could change",
+            ),
+        ];
+        let on: Vec<&str> = kinds.iter().filter(|(any, _)| *any).map(|(_, on)| *on).collect();
+        if on == ["the server's moqui, built before that"] {
+            return specs::old_binary(unbuilt, what);
+        }
+        let on = on.join(", or on ");
         specs::unbuilt_told(unbuilt)
-            .map(|tree| format!("{tree}, and the specs ran on {on}: the result proves nothing of those changes."))
+            .map(|tree| format!("{tree}, and {what} ran on {on}: the result proves nothing of those changes."))
     }
 
     /// The runs that count: not a pass on a `moqui` of the agent's.
@@ -112,6 +143,15 @@ impl Specs {
         let claimed = self.runs.iter().filter(|run| run.passed && run.agents_moqui);
         let claimed = claimed.map(|run| format!("Not counted: {}", run.line()));
         claimed.chain(self.notes.iter().cloned()).collect()
+    }
+
+    /// As a card has them: the runs that count, how many, and what is to be said with them.
+    pub fn json(&self) -> Json {
+        let runs: Vec<Json> = self
+            .counted()
+            .map(|run| json!({"line": run.line(), "passed": run.passed, "ran": run.ran, "clean": run.clean}))
+            .collect();
+        json!({"runs": runs, "counts": self.counts(), "notes": self.said()})
     }
 
     /// How many runs there are, and how many of them failed.
@@ -177,13 +217,9 @@ pub(in super::super) fn whole(landings: &[(&Landing, &str)], specs: &Specs) -> J
             })
         })
         .collect();
-    let runs: Vec<Json> = specs
-        .counted()
-        .map(|run| json!({"line": run.line(), "passed": run.passed, "ran": run.ran}))
-        .collect();
     json!({
         "repositories": repositories, "files": shown, "moreFiles": more_files(&all),
-        "live": live(&each), "specs": {"runs": runs, "counts": specs.counts(), "notes": specs.said()},
+        "live": live(&each), "specs": specs.json(), "cleanBuild": CLEAN_BUILD,
         "hidden": moqui_llm::approval::hidden_json(&hidden(landings)),
     })
 }

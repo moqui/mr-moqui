@@ -984,7 +984,9 @@ there until it is deleted there, also after the server revokes access to what is
 so does the apps' [privacy notice](../Privacy.md). It is kept in the app's own files, readable only by the app, outside
 the account's store (`client/data/<account>.packages/`). A personal device keeps it across sign-outs; a shared device's
 go with the account's data at its sign-out, and removing an account always deletes them. The server records which
-device downloaded which revision (`MapPackageDownload`); the account's Devices list does not show them yet. Browsing a
+device downloaded which revision (`MapPackageDownload`), and the account's Apps and devices list shows them: under each of
+the user's own devices the packages its key downloaded, each at the newest revision it took and marked when built again
+since (`get#DevicePackages`, by `/qapps/clientDevices`); a renewed device key keeps them. Browsing a
 package sends nothing: no tile, style or search leaves the device, and only a saved place goes to the server, when it
 answers.
 

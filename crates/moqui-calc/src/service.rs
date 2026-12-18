@@ -161,6 +161,8 @@ fn opened_out(facade: &EntityFacade, room: &Room, user_id: &str) -> BTreeMap<Str
 pub const MAX_DATA_ROWS: usize = 100_000;
 /// The most edits of one `edit#CalcDocument` call.
 const MAX_EDIT_OPS: usize = 2_000;
+/// The most of the formulas a calculation had no time for that a room's state names; `lateCount` says how many.
+const MAX_LATE_NAMED: usize = 20;
 /// The largest stored overlay, in bytes.
 pub const MAX_OVERLAY_BYTES: usize = 8 * 1024 * 1024;
 /// The largest workbook file opened as a document.
@@ -811,6 +813,22 @@ fn room_out(facade: &EntityFacade, room: &Room, user_id: &str) -> BTreeMap<Strin
     );
     // past it an author is shown the time as a warning (calc@slow-ms)
     out.insert("slowMs".to_string(), Value::F64(crate::room::slow_ms()));
+    // the formulas the last calculation had no time for (calc@max-ms): #CALC!, said in the views
+    let late = room.late_cells();
+    out.insert(
+        "lateCount".to_string(),
+        Value::I64(i64::try_from(late.len()).unwrap_or(i64::MAX)),
+    );
+    out.insert(
+        "lateCells".to_string(),
+        Value::List(late.iter().take(MAX_LATE_NAMED).map(Value::string).collect()),
+    );
+    out.insert(
+        "maxMs".to_string(),
+        crate::room::max_ms().map_or(Value::Null, |limit| {
+            Value::I64(i64::try_from(limit.as_millis()).unwrap_or(i64::MAX))
+        }),
+    );
     out.insert(
         "memoryBytes".to_string(),
         Value::I64(i64::try_from(room.memory_bytes()).unwrap_or(i64::MAX)),
@@ -1998,6 +2016,7 @@ fn render_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
         Ok(model) => model,
         Err(err) => return refused(err.message()),
     };
+    // an export holds nobody up: it calculates for as long as it takes
     model.evaluate();
     let charts = body["charts"].as_array().map(Vec::as_slice).unwrap_or_default();
     if let Err(err) = add_charts(&mut model, charts) {

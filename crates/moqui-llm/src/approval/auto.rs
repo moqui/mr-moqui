@@ -121,6 +121,11 @@ const FILES: &[(&[&str], &[&str], &str)] = &[
     ),
     (&["/authors.md"], &[], "the contributor agreement"),
     (
+        &["/.gitattributes"],
+        &[],
+        "how git takes the repository's files: its filters, and which are generated",
+    ),
+    (
         &["/ci.xml", "/.gitlab-ci.yml", "/jenkinsfile", "/.woodpecker.yml"],
         &[
             "/.github/",
