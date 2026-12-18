@@ -137,7 +137,7 @@ impl Session {
     pub(crate) fn look_for(&self, git: &Git, component: &str, max_bytes: u64) -> Result<(String, Made), String> {
         let mut tree = TreeCopy::unwritten(max_bytes, "agent-run-disk-mb");
         let made = self.fill(&mut tree, git, Some(component))?;
-        Ok((tree.hash(), made))
+        Ok((self.spec_hash(&tree, component), made))
     }
 
     /// [`moqui_hash`] of the whole tree as it is now, with nothing copied.
@@ -271,6 +271,11 @@ impl Session {
                 .push(tree::look(git, &self.swaps(), &worktree.swap.worktree, max_bytes)?);
         }
         self.changed(&made)
+    }
+
+    /// The hash of the tree `tree` as a run of the specs of `component` was given it ([`super::tree::TreeCopy::spec_hash`]).
+    pub(crate) fn spec_hash(&self, tree: &super::tree::TreeCopy, component: &str) -> String {
+        tree.spec_hash(&self.checkout.place_of(component).unwrap_or_default())
     }
 
     /// The directory of a loaded component as the session has it: in its worktree, or its main tree.

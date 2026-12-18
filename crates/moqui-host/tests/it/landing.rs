@@ -385,3 +385,57 @@ fn a_conflict_is_solved_in_the_worktree_and_worktrees_land_together() {
     assert_eq!(state, RunState::Completed, "{results:?}");
     assert!(results.last().unwrap().contains("\"not_allowed\""), "{results:?}");
 }
+
+/// Specs that ran on files not yet committed count for a landing of a commit of exactly those files, in one commit or two: what
+/// a run tested is the content of the tree. One run before an edit that lands too does not count.
+#[test]
+fn specs_that_ran_before_the_commit_count_for_what_lands() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = crate::plan_mode::gate();
+    let factory = gate.server.factory();
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let site = &gate.runtime.join("components/addon/my-site");
+    let session = Session::of(factory, site, "EX_JOHN_DOE", "john.doe");
+    settle(site);
+    let worktree = &session.worktree;
+    let run_specs = || {
+        let (run_id, state, results) = session.go(factory, Mode::Manual, vec![specs(), Reply::text("Done.")]);
+        assert_eq!(state, RunState::InputRequired, "{results:?}");
+        session.approve(factory, &run_id);
+    };
+    let land = || {
+        let (run_id, state, results) = session.go(
+            factory,
+            Mode::Auto,
+            vcs(json!({"action": "land", "summary": "Land it"})),
+        );
+        assert_eq!(state, RunState::InputRequired, "{results:?}");
+        let card = asked(factory, &run_id).to_json()["landing"]["specs"].clone();
+        session.decide(factory, &run_id, "reject");
+        card
+    };
+    write(worktree, "docs/a.md", "# A\n");
+    write(worktree, "docs/b.md", "# B\n");
+    run_specs();
+    git(worktree, &["add", "docs/a.md"]);
+    git(worktree, &["commit", "-q", "-m", "A"]);
+    git(worktree, &["add", "docs/b.md"]);
+    git(worktree, &["commit", "-q", "-m", "B"]);
+    let specs = land();
+    assert!(
+        specs["runs"][0]["line"]
+            .as_str()
+            .is_some_and(|line| line.starts_with("my-site Site: ")),
+        "{specs}"
+    );
+
+    // an edit after the run, which lands too
+    write(worktree, "docs/b.md", "# B, again\n");
+    commit(worktree, "B again");
+    let specs = land();
+    assert_eq!(specs["runs"], json!([]), "{specs}");
+    assert!(specs["notes"].to_string().contains("on another state"), "{specs}");
+}

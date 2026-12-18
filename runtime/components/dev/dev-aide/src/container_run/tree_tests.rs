@@ -587,3 +587,35 @@ fn a_file_that_another_thread_holds_is_found() {
     assert!(ended, "its first thread did not end, so nothing is proven");
     assert!(held, "{open:?}");
 }
+
+/// The tree a run of a component's specs is told by leaves out the specs of the other components, which it never loads: a run
+/// counts after another component's spec changed, and not after a change of its own specs or of anything else.
+#[test]
+fn a_spec_runs_tree_leaves_out_the_other_components_specs() {
+    let hash = |files: &[(&str, &str)]| {
+        let mut tree = TreeCopy::unwritten(1 << 20, "agent-run-disk-mb");
+        for (path, text) in files {
+            tree.put(path, text.as_bytes()).unwrap();
+        }
+        tree.spec_hash("runtime/components/dev/example")
+    };
+    let own = "runtime/components/dev/example/test/Mine.spec.js";
+    let other = "runtime/components/base/tools/test/Theirs.spec.js";
+    let code = "runtime/components/base/tools/screen/List.xml";
+    let first = hash(&[(own, "a"), (other, "a"), (code, "a")]);
+    assert_eq!(hash(&[(own, "a"), (other, "b"), (code, "a")]), first);
+    assert_eq!(hash(&[(own, "a"), (code, "a")]), first);
+    assert_ne!(hash(&[(own, "b"), (other, "a"), (code, "a")]), first);
+    assert_ne!(hash(&[(own, "a"), (other, "a"), (code, "b")]), first);
+    assert!(super::others_test(other, "runtime/components/dev/example"));
+    assert!(!super::others_test(own, "runtime/components/dev/example"));
+    assert!(!super::others_test(
+        "runtime/components/dev/example-two/x.js",
+        "runtime/components/dev/example"
+    ));
+    assert!(super::others_test(
+        "runtime/components/dev/example-two/test/x.js",
+        "runtime/components/dev/example"
+    ));
+    assert!(!super::others_test(other, ""), "not known: all of it counts");
+}
