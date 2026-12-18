@@ -24,7 +24,7 @@
 //! nothing. The login replaces the session id. A failure is logged and the browser goes back to `/Login`, as in Java.
 //!
 //! Bounded delegation (mr-boss plan/design-admin.md §1.1, §6; impl-admin P10), which a sign-in obeys whoever wrote the
-//! flow's rows, since the sync writes with authorization off and the security EECAs skip such writes:
+//! flow's rows. The membership rules still apply when sync disables artifact authorization.
 //! - an existing account that no provider id is linked to is linked only by the flow's rule
 //!   (`AuthFlow.accountLinkEnumId`): `AflVerifiedEmail`, the provider's verified email address equal to the
 //!   account's; any other value, or none, links no existing account. An account in a privileged group, or in a group

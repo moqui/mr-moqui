@@ -28,6 +28,63 @@ use crate::user::{hash_password, login_user};
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn initial_admin_memberships_are_limited_to_one_checked_creation() {
+    use super::super::call::{sync_checked, CallOptions};
+    let config = r#"<moqui-conf><user-facade><login initial-admin-enabled="true" initial-admin-secret="abcd-efgh-jkmn-pqrs-tuvw" initial-admin-local="in-process"/></user-facade></moqui-conf>"#;
+    for advanced in [false, true] {
+        let (facade, context, _runtime) = boot_security_with_conf(Some(config));
+        let _entered = context.enter();
+        {
+            let _authz = context.disable_authz();
+            seed_entity_allow(&facade);
+            create_row(
+                &facade,
+                "moqui.security.UserAccount",
+                &[("userId", "_NA_"), ("username", "_NA_")],
+            );
+            facade.set_disable_entity_eca(true);
+            for group in ["ADMIN", "ADMIN_ADV"] {
+                permission_row(&facade, group, "ADMIN_PASSWORD")
+                    .create(&facade)
+                    .unwrap();
+            }
+            facade.set_disable_entity_eca(false);
+        }
+        let create = |username: &str, secret: &str| {
+            sync_checked(
+                "org.moqui.impl.UserServices.create#InitialAdminAccount",
+                &std::collections::BTreeMap::from([
+                    ("username".into(), Value::string(username)),
+                    ("setupSecret".into(), Value::string(secret)),
+                    ("newPassword".into(), Value::string("Initial-Admin-1")),
+                    ("newPasswordVerify".into(), Value::string("Initial-Admin-1")),
+                    ("joinAdvanced".into(), Value::Bool(advanced)),
+                ]),
+                &CallOptions::default(),
+            )
+        };
+        crate::user::with_client_ip("203.0.113.5", || {
+            let secret = "abcd-efgh-jkmn-pqrs-tuvw";
+            let denied = create("initial", "wrong").unwrap_err();
+            assert!(denied.to_string().contains("setup secret"), "{denied}");
+            context.message().clear();
+            let account = create("initial", secret).expect("create first administrator");
+            assert_eq!(member_count(&facade, "ADMIN"), 1);
+            assert_eq!(member_count(&facade, "ADMIN_ADV"), usize::from(advanced));
+            let second = create("second", secret).unwrap_err();
+            assert!(second.to_string().contains("no UserAccount"), "{second}");
+            context.message().clear();
+            let _authz = context.disable_authz();
+            let user_id = account["userId"].as_str().unwrap();
+            member_row(&facade, "SYSMSG_RECEIVE", user_id)
+                .create(&facade)
+                .expect_err("setup authority ended");
+            assert_eq!(member_count(&facade, "SYSMSG_RECEIVE"), 0);
+        });
+    }
+}
+
+#[test]
 fn sealed_permission_create_is_denied_even_when_authz_is_disabled() {
     let (facade, context, _runtime) = boot_security();
     let _entered = context.enter();
@@ -501,6 +558,14 @@ fn grant_checks_use_the_stored_identity_for_id_only_writes() {
         let mut row = member_row(&facade, "ADMIN", "U2");
         row.set("userGroupMemberId", Value::string("M"));
         row.create(&facade).unwrap();
+        create_row(
+            &facade,
+            "moqui.security.UserAccount",
+            &[("userId", "U2"), ("username", "grantor")],
+        );
+        permission_row(&facade, "ADMIN", "ADMIN_PASSWORD")
+            .create(&facade)
+            .unwrap();
         let mut grant = permission_row(&facade, "CUSTOM", "ADMIN_PASSWORD");
         grant.set("userGroupPermissionId", Value::string("P"));
         grant.create(&facade).unwrap();
@@ -522,6 +587,7 @@ fn grant_checks_use_the_stored_identity_for_id_only_writes() {
     {
         let _authz = context.disable_authz();
         // These columns remain immutable even for someone authorized to change both grants.
+        crate::user::internal_login_user("grantor").unwrap();
         for (entity, key, id, field, change) in [
             (membership, "userGroupMemberId", "L", "userId", "U1"),
             (membership, "userGroupMemberId", "L", "userGroupId", "ALL_USERS"),
@@ -534,6 +600,7 @@ fn grant_checks_use_the_stored_identity_for_id_only_writes() {
             let err = edit.update(&facade).expect_err("retargeting a grant");
             assert!(err.to_string().contains("immutable"), "{err}");
         }
+        crate::user::internal_login_user("plain").unwrap();
     }
     for (entity, key, id, check) in [
         (membership, "userGroupMemberId", "M", "membership of group ADMIN"),
@@ -560,10 +627,13 @@ fn grant_checks_use_the_stored_identity_for_id_only_writes() {
             .unwrap()
             .unwrap();
         assert!(current.get("thruDate").is_none_or(Value::is_null));
-        row.update(&facade).expect_err("disabled authorization cannot end a protected grant");
+        row.update(&facade)
+            .expect_err("disabled authorization cannot end a protected grant");
         let mut key_only = facade.make_value(entity).unwrap();
         key_only.set(key, Value::string(id));
-        key_only.delete(&facade).expect_err("disabled authorization cannot delete a protected grant");
+        key_only
+            .delete(&facade)
+            .expect_err("disabled authorization cannot delete a protected grant");
     }
 }
 

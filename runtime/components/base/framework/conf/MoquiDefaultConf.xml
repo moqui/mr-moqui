@@ -962,7 +962,8 @@
         <login max-failures="3" disable-minutes="5" history-store="true" initial-admin-enabled="false"
                initial-admin-local="loopback" initial-admin-secret="" reauth-email-codes-per-hour="5"/>
         <!-- privileged-groups: UserGroupMember create/update/delete for these groups is allowed only if the caller is
-            already a member (seed/install and disableAuthz skip the check). SYSMSG_RECEIVE is one: its members may call
+            already a member, except during trusted setup. Disabling artifact authorization leaves membership
+            and sealed permission checks in force. Members of SYSMSG_RECEIVE may call
             receive#IncomingSystemMessage (SystemMessageServices) as a remote system. sealed-permissions: UserGroupPermission
             create/update/delete for these IDs is allowed only if the caller already has that permission (LISTENER_CONTROL
             among them: turning the listeners on and off can close every way in). A component adds
@@ -1557,7 +1558,7 @@
         sessions recorded), forced on every host session (always) or off; recordings are kept recording-days and stop
         at recording-max-mb. Host sessions run as the server's OS user (run-as="server"), or as each user's own OS
         account (person: a TerminalOsAccount, through run-as-sudo and the root-owned /etc/moqui/run-as.conf, Linux only;
-        moqui term-exec --print-setup prints the setup). sudo runs run-as-exec as root (empty: this binary), which only
+        the print-setup option of moqui term-exec prints the setup). sudo runs run-as-exec as root (empty: this binary), which only
         root may be able to change, its directories too, else term-exec refuses: a copy at /usr/local/libexec/moqui/moqui
         when this binary's directory is the server user's. On a dev instance (command-line and host-sessions: dev by default, false off, true on
         for any purpose; any other value off, logged) the browser terminal offers the moqui> command line to a user with

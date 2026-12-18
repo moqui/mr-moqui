@@ -64,6 +64,7 @@ mod images;
 pub(crate) use images::decode_limited as decode_image;
 pub mod http_fixtures;
 pub mod info;
+mod initial_admin;
 #[cfg(test)]
 mod inline_tests;
 mod job_lease;
