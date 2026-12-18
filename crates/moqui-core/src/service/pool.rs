@@ -295,7 +295,7 @@ pub(crate) enum Work {
     Call(CallJob),
     Job(Box<super::jobs::JobRun>),
     Closure(ClosureJob),
-    Rules(RulesJob),
+    Rules(Box<RulesJob>),
     #[cfg(test)]
     Task(Box<dyn FnOnce() + Send>),
 }
@@ -313,6 +313,7 @@ pub(crate) struct ClosureJob {
 /// rules run under.
 #[derive(Clone, Debug)]
 pub(crate) struct TxRules {
+    pub(crate) caller: super::queued_authz::Caller,
     pub(crate) service: String,
     pub(crate) when: String,
     pub(crate) parameters: BTreeMap<String, Value>,
@@ -324,8 +325,6 @@ pub(crate) struct TxRules {
 pub(crate) struct RulesJob {
     rules: TxRules,
     factory: Arc<ExecutionContextFactory>,
-    user_name: Option<String>,
-    origin: Option<crate::context::AgentOrigin>,
     trace_context: Option<crate::telemetry::TraceContext>,
     /// The outbox row that keeps them until a run commits (HL-025); None for tx-rollback rules and a call outside the
     /// outbox's transaction.
@@ -337,15 +336,11 @@ impl RulesJob {
     pub(crate) fn from_outbox(
         rules: TxRules,
         factory: Arc<ExecutionContextFactory>,
-        user_name: Option<String>,
-        origin: Option<crate::context::AgentOrigin>,
         entry: super::outbox::OutboxEntry,
     ) -> Self {
         Self {
             rules,
             factory,
-            user_name,
-            origin,
             trace_context: None,
             outbox: Some(entry),
         }
@@ -356,13 +351,8 @@ type ClosureOut = Result<Box<dyn Any + Send>, Error>;
 type ClosureFn = Box<dyn FnOnce() -> ClosureOut + Send>;
 
 pub(crate) struct CallJob {
-    name: String,
-    parameters: BTreeMap<String, Value>,
+    call: CheckedCall,
     factory: Arc<ExecutionContextFactory>,
-    /// The user who made the call; the worker acts as them.
-    user_name: Option<String>,
-    /// The agent run the call was made in, which the worker works for too (the agent triggers' loop guard).
-    origin: Option<crate::context::AgentOrigin>,
     trace_context: Option<crate::telemetry::TraceContext>,
     reply: Option<Sender<Result<BTreeMap<String, Value>, Error>>>,
 }
@@ -380,57 +370,35 @@ pub(crate) fn current_origin() -> Option<crate::context::AgentOrigin> {
             floor_scope: floor_scope.or(origin.floor_scope.clone()),
             ..origin
         }),
-        None => withheld.map(crate::context::AgentOrigin::narrowing_only),
+        None if withheld.is_some() || floor_scope.is_some() => Some(crate::context::AgentOrigin {
+            mesh_session: None,
+            agent_id: String::new(),
+            run_id: None,
+            withheld,
+            floor_scope,
+        }),
+        None => None,
     }
 }
 
 /// A fire-and-forget call already checked as its caller (`call::prepare_async`), with the caller it runs as.
 pub(crate) struct CheckedCall {
     pub(crate) name: String,
-    parameters: BTreeMap<String, Value>,
-    user_name: Option<String>,
-    origin: Option<crate::context::AgentOrigin>,
-}
-
-impl CheckedCall {
-    /// A call checked just now, by the current user and agent run.
-    pub(crate) fn new(name: String, parameters: BTreeMap<String, Value>) -> Self {
-        Self {
-            name,
-            parameters,
-            user_name: crate::user::current_username().ok().flatten(),
-            origin: current_origin(),
-        }
-    }
+    pub(crate) parameters: BTreeMap<String, Value>,
+    pub(crate) caller: super::queued_authz::Caller,
 }
 
 impl Work {
-    fn service(call: CheckedCall, factory: Arc<ExecutionContextFactory>) -> Self {
-        Work::Call(CallJob {
-            name: call.name,
-            parameters: call.parameters,
-            factory,
-            user_name: call.user_name,
-            origin: call.origin,
-            trace_context: crate::telemetry::capture(),
-            reply: None,
-        })
-    }
-
-    fn replied(
-        name: String,
-        parameters: BTreeMap<String, Value>,
+    fn service(
+        call: CheckedCall,
         factory: Arc<ExecutionContextFactory>,
-        reply: Sender<Result<BTreeMap<String, Value>, Error>>,
+        reply: Option<Sender<Result<BTreeMap<String, Value>, Error>>>,
     ) -> Self {
         Work::Call(CallJob {
-            name,
-            parameters,
+            call,
             factory,
-            user_name: crate::user::current_username().ok().flatten(),
-            origin: current_origin(),
             trace_context: crate::telemetry::capture(),
-            reply: Some(reply),
+            reply,
         })
     }
 }
@@ -639,8 +607,6 @@ impl ServicePools {
         let job = RulesJob {
             rules,
             factory: Arc::clone(factory),
-            user_name: crate::user::current_username().ok().flatten(),
-            origin: current_origin(),
             trace_context: crate::telemetry::capture(),
             outbox: outbox.map(|id| super::outbox::OutboxEntry { id, claimed: false }),
         };
@@ -651,7 +617,7 @@ impl ServicePools {
         let job = {
             let mut state = lock(&shared.state);
             if !state.stop && state.queue.len() < shared.queue_cap {
-                state.queue.push_back(Work::Rules(job));
+                state.queue.push_back(Work::Rules(Box::new(job)));
                 state.idle.wake_one();
                 return;
             }
@@ -719,10 +685,10 @@ impl ServicePools {
         let factory = capture_factory()?;
         // a value leased from a vault stays in its operation: never a queued call's parameter (Vault-Instances §3.7)
         crate::vault_hooks::refuse_leased(&format!("async call of {name}"), parameters).map_err(Error::from)?;
-        let AsyncCall::Run(parameters) = super::call::prepare_async(name, parameters)? else {
+        let AsyncCall::Run(call) = super::call::prepare_async(name, parameters)? else {
             return Ok(());
         };
-        self.submit_checked(&factory, CheckedCall::new(name.to_string(), parameters))
+        self.submit_checked(&factory, call)
     }
 
     /// Queue a call [`Self::submit`] checked, now or later (a call registered for the end of a transaction), with no
@@ -734,7 +700,7 @@ impl ServicePools {
     ) -> Result<(), Error> {
         super::call::note_pending(&call.name);
         if let Some(inline) = &self.inline {
-            lock(&inline.queue).push_back(Work::service(call, Arc::clone(factory)));
+            lock(&inline.queue).push_back(Work::service(call, Arc::clone(factory), None));
             return Ok(());
         }
         let shared = self.running()?;
@@ -742,7 +708,7 @@ impl ServicePools {
             let mut state = lock(&shared.state);
             // A stopping pool stores the call too: the database is still up while the queue drains (HL-025).
             if !state.stop && state.queue.len() < shared.queue_cap {
-                state.queue.push_back(Work::service(call, Arc::clone(factory)));
+                state.queue.push_back(Work::service(call, Arc::clone(factory), None));
                 state.idle.wake_one();
                 return Ok(());
             }
@@ -755,8 +721,7 @@ impl ServicePools {
             &super::jobs::QueuedCall {
                 service: name.clone(),
                 parameters: call.parameters,
-                user_name: call.user_name,
-                origin: call.origin,
+                caller: call.caller,
                 rules: None,
             },
         )
@@ -880,13 +845,12 @@ impl Shared {
         parameters: &BTreeMap<String, Value>,
     ) -> Result<CallReceiver, Error> {
         let factory = capture_factory()?;
-        let parameters = match super::call::prepare_async(name, parameters)? {
-            AsyncCall::Run(parameters) => parameters,
+        let call = match super::call::prepare_async(name, parameters)? {
+            AsyncCall::Run(call) => call,
             AsyncCall::Skip(result) => return Ok(settled(Ok(result))),
         };
-        let parameters = &parameters;
         if in_worker() {
-            return reserved(self, factory, name, parameters);
+            return reserved(self, factory, call);
         }
         let (tx, rx) = mpsc::channel();
         {
@@ -897,9 +861,7 @@ impl Shared {
             if state.queue.len() >= self.queue_cap {
                 return Err(Error::new("service worker queue is full"));
             }
-            state
-                .queue
-                .push_back(Work::replied(name.to_string(), parameters.clone(), factory, tx));
+            state.queue.push_back(Work::service(call, factory, Some(tx)));
             state.idle.wake_one();
         }
         Ok(rx)
@@ -1182,7 +1144,7 @@ fn run_work(shared: &Shared, work: Work) {
     match work {
         Work::Job(run) => run_job_work(run),
         Work::Closure(job) => run_closure(shared, job),
-        Work::Rules(job) => run_rules(job, true),
+        Work::Rules(job) => run_rules(*job, true),
         other => {
             if let Some(job) = call_job(other) {
                 run_call(job);
@@ -1220,13 +1182,7 @@ fn run_call(job: CallJob) {
         let _cleanup = WorkCleanup::new(Some(Arc::clone(&job.factory)));
         unwind_result(catch_unwind(AssertUnwindSafe(|| {
             let _flag = WorkerFlag::enter();
-            invoke(
-                &job.factory,
-                &job.name,
-                &job.parameters,
-                job.user_name.as_deref(),
-                job.origin.as_ref(),
-            )
+            invoke(&job.factory, &job.call, false)
         })))
     };
     match job.reply {
@@ -1236,7 +1192,7 @@ fn run_call(job: CallJob) {
         None => {
             // Nobody waits on a fire-and-forget call, so a failure is only visible here.
             if let Err(err) = outcome {
-                tracing::error!(service = %job.name, error = %err, "async service call failed");
+                tracing::error!(service = %job.call.name, error = %err, "async service call failed");
             }
         }
     }
@@ -1244,52 +1200,26 @@ fn run_call(job: CallJob) {
 
 fn invoke(
     factory: &Arc<ExecutionContextFactory>,
-    name: &str,
-    parameters: &BTreeMap<String, Value>,
-    user_name: Option<&str>,
-    origin: Option<&crate::context::AgentOrigin>,
+    call: &CheckedCall,
+    inline_future: bool,
 ) -> Result<BTreeMap<String, Value>, Error> {
     let ctx = factory.new_context();
     let _entered = ctx.enter();
-    if let Some(user_name) = user_name {
-        crate::user::internal_login_queued_user(user_name)?;
-    }
-    ctx.set_agent_origin(origin.cloned());
-    // As Java's `AsyncServiceInfo`: authorization was checked as the caller before the call was queued.
     let options = super::call::CallOptions {
-        disable_authz: true,
+        require_new_transaction: inline_future.then_some(true),
         ..super::call::CallOptions::default()
     };
-    super::call::sync_with(name, parameters, &options)
+    call.caller.invoke(&ctx, &call.name, &call.parameters, options)
 }
 
-/// `callFuture()` on the inline executor: run now in a fresh context, as the caller, under a new
-/// transaction so the call does not join the caller's.
+/// An inline future runs at once in a fresh context under a new transaction so it does not join the caller's.
 fn call_now(name: &str, parameters: &BTreeMap<String, Value>) -> Result<BTreeMap<String, Value>, Error> {
     let factory = capture_factory()?;
-    let parameters = match super::call::prepare_async(name, parameters)? {
-        AsyncCall::Run(parameters) => parameters,
+    let call = match super::call::prepare_async(name, parameters)? {
+        AsyncCall::Run(call) => call,
         AsyncCall::Skip(result) => return Ok(result),
     };
-    let parameters = &parameters;
-    let user_name = crate::user::current_username().ok().flatten();
-    let origin = current_origin();
-    // Checked as the caller above, so the call runs with authorization disabled, as on a worker.
-    let options = super::call::CallOptions {
-        require_new_transaction: Some(true),
-        disable_authz: true,
-        ..super::call::CallOptions::default()
-    };
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let ctx = factory.new_context();
-        let _entered = ctx.enter();
-        if let Some(user_name) = user_name.as_deref() {
-            crate::user::internal_login_queued_user(user_name)?;
-        }
-        ctx.set_agent_origin(origin);
-        super::call::sync_with(name, parameters, &options)
-    }));
-    unwind_result(result)
+    unwind_result(catch_unwind(AssertUnwindSafe(|| invoke(&factory, &call, true))))
 }
 
 /// One queued item on the inline executor. Mirrors [`run_work`] without the worker flag: a nested
@@ -1312,15 +1242,7 @@ fn run_inline(work: Work) {
         }
         Work::Call(job) => {
             let _trace = crate::telemetry::attach(job.trace_context.clone());
-            let result = catch_unwind(AssertUnwindSafe(|| {
-                invoke(
-                    &job.factory,
-                    &job.name,
-                    &job.parameters,
-                    job.user_name.as_deref(),
-                    job.origin.as_ref(),
-                )
-            }));
+            let result = catch_unwind(AssertUnwindSafe(|| invoke(&job.factory, &job.call, false)));
             let outcome = unwind_result(result);
             drop(cleanup);
             match job.reply {
@@ -1329,7 +1251,7 @@ fn run_inline(work: Work) {
                 }
                 None => {
                     if let Err(err) = outcome {
-                        tracing::error!(service = %job.name, error = %err, "async service call failed");
+                        tracing::error!(service = %job.call.name, error = %err, "async service call failed");
                     }
                 }
             }
@@ -1344,7 +1266,7 @@ fn run_inline(work: Work) {
             let _trace = crate::telemetry::attach(trace_context);
             let _ = reply.send(closure_outcome(catch_unwind(AssertUnwindSafe(run))));
         }
-        Work::Rules(job) => run_rules(job, false),
+        Work::Rules(job) => run_rules(*job, false),
         #[cfg(test)]
         Work::Task(task) => {
             let _ = catch_unwind(AssertUnwindSafe(task));
@@ -1363,16 +1285,11 @@ impl Drop for DrainFlag<'_> {
 fn reserved(
     shared: &Arc<Shared>,
     factory: Arc<ExecutionContextFactory>,
-    name: &str,
-    parameters: &BTreeMap<String, Value>,
+    call: CheckedCall,
 ) -> Result<CallReceiver, Error> {
     // A nested wait must not take a thread the pool cannot spare: at most one per worker.
     let slot = ReservedSlot::take(shared, shared.workers)?;
     let (tx, rx) = mpsc::channel();
-    let name = name.to_string();
-    let parameters = parameters.clone();
-    let user_name = crate::user::current_username().ok().flatten();
-    let origin = current_origin();
     let trace_context = crate::telemetry::capture();
     // The thread ends when the call does; its slot is held until then.
     crate::script::spawn_script_thread("moqui-reserved".to_string(), WORKER_STACK, move || {
@@ -1382,7 +1299,7 @@ fn reserved(
             let _cleanup = WorkCleanup::new(Some(Arc::clone(&factory)));
             unwind_result(catch_unwind(AssertUnwindSafe(|| {
                 let _flag = WorkerFlag::enter();
-                invoke(&factory, &name, &parameters, user_name.as_deref(), origin.as_ref())
+                invoke(&factory, &call, false)
             })))
         };
         let _ = tx.send(outcome);
@@ -1451,7 +1368,7 @@ fn fail_one(work: Work) {
     match work {
         Work::Call(job) => match job.reply {
             Some(reply) => {
-                tracing::warn!(service = %job.name, "the service worker pool stopped before a waited-for call ran");
+                tracing::warn!(service = %job.call.name, "the service worker pool stopped before a waited-for call ran");
                 let _ = reply.send(Err(stopped));
             }
             None => spill_call(job),
@@ -1465,7 +1382,7 @@ fn fail_one(work: Work) {
         Work::Rules(job) if job.outbox.is_some() => {
             left_in_outbox(&job, "the service worker pool stopped before they ran")
         }
-        Work::Rules(job) => spill_rules(job, "the service worker pool stopped before they ran"),
+        Work::Rules(job) => spill_rules(*job, "the service worker pool stopped before they ran"),
         Work::Job(run) => super::jobs::abandon(*run),
         #[cfg(test)]
         Work::Task(_) => {}
@@ -1583,8 +1500,6 @@ fn run_rules(job: RulesJob, own_cleanup: bool) {
     let RulesJob {
         mut rules,
         factory,
-        user_name,
-        origin,
         trace_context,
         outbox,
     } = job;
@@ -1594,14 +1509,6 @@ fn run_rules(job: RulesJob, own_cleanup: bool) {
         let _flag = own_cleanup.then(WorkerFlag::enter);
         let ctx = factory.new_context();
         let _entered = ctx.enter();
-        // As a job's user: a user that cannot be logged in is logged, and the rules still run, as before they carried
-        // the caller.
-        if let Some(user_name) = user_name.as_deref() {
-            if let Err(err) = crate::user::internal_login_queued_user(user_name) {
-                tracing::warn!(service = %rules.service, when = %rules.when, error = %err, "could not log in the user of tx rules");
-            }
-        }
-        ctx.set_agent_origin(origin);
         let outbox_id = outbox.as_ref().map(|entry| entry.id.as_str());
         super::call::run_tx_rules(&factory, &mut rules, outbox_id).map(|()| BTreeMap::new())
     })));
@@ -1640,8 +1547,6 @@ fn spill_rules(job: RulesJob, why: &str) {
     let RulesJob {
         rules,
         factory,
-        user_name,
-        origin,
         trace_context: _,
         outbox: _,
     } = job;
@@ -1649,8 +1554,7 @@ fn spill_rules(job: RulesJob, why: &str) {
     let call = super::jobs::QueuedCall {
         service: rules.service,
         parameters: rules.parameters,
-        user_name,
-        origin,
+        caller: rules.caller,
         rules: Some(super::jobs::QueuedRules {
             when: rules.when,
             results: rules.results,
@@ -1671,18 +1575,18 @@ fn spill_rules(job: RulesJob, why: &str) {
 /// Store a fire-and-forget call the stopping pool did not run as a queued job.
 fn spill_call(job: CallJob) {
     let CallJob {
-        name,
-        parameters,
+        call: CheckedCall {
+            name,
+            parameters,
+            caller,
+        },
         factory,
-        user_name,
-        origin,
         ..
     } = job;
     let call = super::jobs::QueuedCall {
         service: name.clone(),
         parameters,
-        user_name,
-        origin,
+        caller,
         rules: None,
     };
     match super::jobs::persist_queued(&factory, &call) {

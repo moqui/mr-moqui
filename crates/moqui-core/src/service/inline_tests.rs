@@ -650,6 +650,7 @@ fn an_async_call_the_caller_may_not_run_is_refused_before_it_is_queued() {
     let (facade, ctx) = authz_context();
     let _entered = ctx.enter();
     crate::user::internal_login_user("asyncplain").unwrap();
+    let _disabled = ctx.disable_authz();
     let err = super::async_call("authz#Whoami", &whoami("NO1")).unwrap_err();
     assert_eq!(
         crate::context::ErrorKind::of(&err),
@@ -665,10 +666,33 @@ fn an_async_call_the_caller_may_not_run_is_refused_before_it_is_queued() {
     assert_eq!(medium(&facade, "NO2"), None);
 }
 
-/// The queue-time check passed, so the run has authorization disabled, as Java's `AsyncServiceInfo`: the service's
-/// entity write, which no one is allowed, goes through. It runs as the user who queued it, with `authUsername` added.
 #[test]
-fn an_authorized_async_call_runs_as_its_caller_with_authz_disabled() {
+fn queued_calls_never_carry_alternate_credentials() {
+    let (_facade, ctx) = authz_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("asyncok").unwrap();
+    let mut parameters = whoami("NO");
+    parameters.insert("authPassword".into(), Value::string("secret"));
+    assert!(super::async_call("authz#Whoami", &parameters).is_err());
+    parameters.remove("authPassword");
+    parameters.insert(
+        "authUserAccount".into(),
+        Value::Map(
+            [
+                ("username".into(), Value::string("other")),
+                ("currentPassword".into(), Value::string("secret")),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+    );
+    assert!(super::async_call("authz#Whoami", &parameters).is_err());
+    assert_eq!(ctx.factory().service_pools().pending(), 0);
+}
+
+/// The service grant does not inherit. Neither the queue nor the inline fallback may write an unauthorized row.
+#[test]
+fn an_authorized_async_call_still_checks_entity_access() {
     let (facade, ctx) = authz_context();
     let _entered = ctx.enter();
     crate::user::internal_login_user("asyncok").unwrap();
@@ -678,13 +702,133 @@ fn an_authorized_async_call_runs_as_its_caller_with_authz_disabled() {
     assert_eq!(ctx.factory().run_pending(), 1);
     {
         let _authz = ctx.disable_authz();
-        assert_eq!(medium(&facade, "OK1").as_deref(), Some("asyncok/asyncok"));
+        assert_eq!(medium(&facade, "OK1"), None);
     }
     // Run now, as the inline executor runs a future.
     crate::user::internal_login_user("asyncok").unwrap();
-    super::call_future("authz#Whoami", &whoami("OK2")).unwrap();
+    assert!(super::call_future("authz#Whoami", &whoami("OK2")).is_err());
     let _authz = ctx.disable_authz();
-    assert_eq!(medium(&facade, "OK2").as_deref(), Some("asyncok/asyncok"));
+    assert_eq!(medium(&facade, "OK2"), None);
+}
+
+/// The active organization is rebuilt in a new worker context. A caller cannot run the internal hook, change
+/// its own context by submitting work, or retarget the queued work by changing its preference.
+#[test]
+fn queued_scope_is_bound_to_the_submitted_target() {
+    let path = std::env::temp_dir().join(format!("moqui-queued-scope-{}.xml", std::process::id()));
+    std::fs::write(&path, r#"<services>
+        <service verb="scope" noun="Queue" authenticate="false">
+            <in-parameters><parameter name="parameters" type="Map"/><parameter name="submittedScope" type="Map"/></in-parameters>
+            <out-parameters><parameter name="scope" type="Map"/></out-parameters>
+            <actions><script>
+                const org = submittedScope ? parameters.next : ec.user.context.activeOrgId
+                scope = { area: "finance", organization: org }
+                ec.user.context.activeOrgId = submittedScope ? org : "hook"
+            </script></actions>
+        </service>
+        <service verb="read" noun="Target" authenticate="false">
+            <in-parameters><parameter name="next"/></in-parameters>
+            <out-parameters><parameter name="organization"/></out-parameters>
+            <actions><set field="organization" from="ec.user.context.activeOrgId"/></actions>
+        </service>
+    </services>"#).unwrap();
+    let facade = crate::testing::open();
+    let ctx = ExecutionContextFactory::test_context_with(
+        r#"<moqui-conf><user-facade><authz queued-context-service="scope#Queue"/></user-facade></moqui-conf>"#,
+        ServicePools::inline(),
+    );
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let failures = crate::service::lint(&[path]).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+    account.set("userId", Value::string("CALLER"));
+    account.set("username", Value::string("caller"));
+    account.create(&facade).unwrap();
+    crate::user::internal_login_user("caller").unwrap();
+    ctx.user_context().insert("activeOrgId".into(), Value::string("A"));
+    assert!(super::sync("scope#Queue", &BTreeMap::new()).is_err());
+    let run = |next: &str| super::call_future("read#Target", &BTreeMap::from([("next".into(), Value::string(next))]));
+    assert_eq!(run("A").unwrap()["organization"], Value::string("A"));
+    assert!(run("B").is_err());
+    assert_eq!(ctx.user_context()["activeOrgId"], Value::string("A"));
+    assert!(ctx.authz_disabled(), "the caller's guard is unchanged");
+}
+
+/// An ordinary job started by a user also checks the service, even under an enclosing disabled guard.
+#[test]
+fn a_manual_job_rechecks_its_caller_and_records_revocation() {
+    let (facade, ctx) = authz_context();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let mut job = facade.make_value("moqui.service.job.ServiceJob").unwrap();
+    job.set("jobName", Value::string("USER_JOB"));
+    job.set("serviceName", Value::string("authz#Register"));
+    job.create(&facade).unwrap();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    assert!(super::jobs::run_job_now("USER_JOB", &whoami("DENIED")).is_err());
+    crate::user::logout().unwrap();
+    crate::user::internal_login_user("asyncinherit").unwrap();
+    let run = super::jobs::run_job_now("USER_JOB", &whoami("REVOKED")).unwrap();
+    crate::user::logout().unwrap();
+    let mut grant = facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+    grant.set("artifactAuthzId", Value::string("REGISTER_ALLOW"));
+    grant.delete(&facade).unwrap();
+    assert_eq!(ctx.factory().run_pending(), 1);
+    let history = facade
+        .find("moqui.service.job.ServiceJobRun")
+        .unwrap()
+        .eq("jobRunId", Value::string(run))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(history.get("hasError"), Some(&Value::string("Y")));
+    assert_eq!(medium(&facade, "REVOKED"), None);
+}
+
+/// A queued callback cannot keep a revoked parent grant. Revocation happens after registration but before the
+/// transaction ends and the callback is placed in the queue.
+#[test]
+fn a_deferred_call_rechecks_the_grant_it_inherited() {
+    let (facade, ctx) = authz_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("asyncinherit").unwrap();
+    let tx = facade.transactions_for("moqui.test.TestEntity").unwrap();
+    assert!(tx.begin(None).unwrap());
+    super::sync("authz#Register", &whoami("REVOKED")).unwrap();
+    let _authz = ctx.disable_authz();
+    let mut grant = facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+    grant.set("artifactAuthzId", Value::string("REGISTER_ALLOW"));
+    grant.delete(&facade).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(ctx.factory().run_pending(), 1);
+    assert_eq!(medium(&facade, "REVOKED"), None);
+}
+
+/// Registration binds the user before rollback. A disabled account is never retried as system work.
+#[test]
+fn a_rollback_callback_refuses_a_disabled_account() {
+    let (facade, ctx) = prober_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("prober").unwrap();
+    let tx = facade.transactions_for("moqui.test.TestEntity").unwrap();
+    for id in ["OPEN", "CLOSED"] {
+        assert!(tx.begin(None).unwrap());
+        super::register_on_end("inline#Probe", &probe(id), false).unwrap();
+        tx.rollback().unwrap();
+        if id == "CLOSED" {
+            let _authz = ctx.disable_authz();
+            let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+            account.set("userId", Value::string("prober"));
+            account.set("disabled", Value::string("Y"));
+            account.update(&facade).unwrap();
+        }
+        assert_eq!(ctx.factory().run_pending(), 1);
+    }
+    let _authz = ctx.disable_authz();
+    assert_eq!(medium(&facade, "OPEN").as_deref(), Some("Y"));
+    assert_eq!(medium(&facade, "CLOSED"), None);
 }
 
 /// An agent run's narrowing (user/withhold.rs) goes with its async work: a call queued, and a future run at once, see

@@ -47,8 +47,7 @@ fn claimed(ctx: &ExecutionContext, facade: &EntityFacade, job: &str, run_id: &st
         job_run_id: run_id.to_string(),
         last_run_time: timestamp_value(PREVIOUS),
         delete_when_done: false,
-        user_name: None,
-        origin: None,
+        caller: super::Caller::default(),
         topic: None,
         description: None,
         error_history_only: false,
@@ -473,8 +472,10 @@ fn a_queued_call_keeps_its_narrowing_and_refuses_one_that_does_not_read() {
         let call = super::QueuedCall {
             service: String::new(),
             parameters: BTreeMap::new(),
-            user_name: Some("ada".to_string()),
-            origin: Some(origin.clone()),
+            caller: super::Caller {
+                origin: Some(origin.clone()),
+                ..Default::default()
+            },
             rules: None,
         };
         let text = call.to_json();
@@ -483,14 +484,18 @@ fn a_queued_call_keeps_its_narrowing_and_refuses_one_that_does_not_read() {
         assert_eq!(json["agentWithheld"]["artifactGroups"], serde_json::json!(["G1"]));
         assert_eq!(json["agentWithheld"]["tools"], serde_json::json!(["remember"]));
         let back = super::QueuedCall::parse(&text).unwrap();
-        assert_eq!(back.origin, Some(origin));
+        assert_eq!(back.caller.origin, Some(origin));
     }
-    let none = super::QueuedCall::parse(r#"{"parameters":{},"agentId":"assist"}"#).unwrap();
-    assert_eq!(none.origin.unwrap().withheld, None, "no narrowing stored is none");
+    let none = super::QueuedCall::parse(r#"{"system":true,"parameters":{},"agentId":"assist"}"#).unwrap();
+    assert_eq!(
+        none.caller.origin.unwrap().withheld,
+        None,
+        "no narrowing stored is none"
+    );
     for malformed in [
-        r#"{"parameters":{},"agentId":"assist","agentWithheld":"G1"}"#,
-        r#"{"parameters":{},"agentWithheld":{"artifactGroups":"G1"}}"#,
-        r#"{"parameters":{},"agentWithheld":{"permissions":[1]}}"#,
+        r#"{"system":true,"parameters":{},"agentId":"assist","agentWithheld":"G1"}"#,
+        r#"{"system":true,"parameters":{},"agentWithheld":{"artifactGroups":"G1"}}"#,
+        r#"{"system":true,"parameters":{},"agentWithheld":{"permissions":[1]}}"#,
     ] {
         assert!(super::QueuedCall::parse(malformed).is_err(), "{malformed}");
     }

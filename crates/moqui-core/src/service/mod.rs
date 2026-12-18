@@ -78,6 +78,7 @@ mod outbox;
 pub mod overlay;
 pub mod pool;
 mod protocol_admin;
+mod queued_authz;
 mod recent_auth;
 mod remote;
 mod replay_store;
