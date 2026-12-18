@@ -197,7 +197,6 @@ comes after v0.1.0 is in [Future-Plans](Future-Plans.md#dev-aide).
 | Universal search result links go to the generic entity edit screens until the apps have record screens; the per-document hook predicate is not built | [SearchFacade, REST service and UI](archive/SearchFacade.md) |
 | Postgres broad queries (common words: rank, facets, proximity) take tens to hundreds of ms at 50k documents; candidates are a stored per-field `tsvector`, a ranked-row cap, and measuring cover density on a real corpus. Hybrid `k` and weights wait on a relevance set | [Performance, Search](Performance.md) |
 | Semantic retrieval has the development hash embedder and `LlmEmbedder` (`embedder="llm"`, a model server's `/v1/embeddings`); there is no built-in local model, and no live embedding model has been run | [Implementation-Phases, Phase 9](archive/Implementation-Phases.md); docs/ai/Gateway.md |
-| mr-mantle `search#Universal` can now limit to current party rows (its TODO on `parties.partyThruDate`) | `UniversalSearchServices.xml` |
 
 ## Framework UI review
 
