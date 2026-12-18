@@ -497,7 +497,13 @@ fn a_worker_of_a_local_manager_never_calls_elsewhere_nor_does_a_later_turn_in_it
     fake::clear("held-near");
     near(std::iter::once(calls_worker("explore")).chain(down()).collect());
     let run_id = start(&bed);
-    assert_eq!(ended(&bed, &run_id), RunState::Failed);
+    // through every retry of the worker's calls and then the manager's, some seconds alone and more beside other tests
+    let deadline = std::time::Instant::now() + 4 * WAIT;
+    while !load_run(&bed.facade, &run_id).unwrap().unwrap().state.is_terminal() {
+        assert!(std::time::Instant::now() < deadline, "it did not end");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Failed);
     let worker = worker_run(&bed, &run_id, "explore");
     assert_eq!(load_run(&bed.facade, &worker).unwrap().unwrap().state, RunState::Failed);
     assert_eq!((asked("held-b"), asked("held-c")), (0, 0));
