@@ -308,7 +308,7 @@ impl moqui_llm::tools::tasks::TaskAdds for Placed {
         let context = match session_context(ctx, Tier::View) {
             Ok(context) => context,
             Err(error) => {
-                tracing::error!(
+                tracing::warn!(
                     "the roots for a task of {worker_id} could not be read: {}",
                     error.instruction
                 );

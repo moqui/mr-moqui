@@ -216,8 +216,15 @@ pub(crate) fn file<'a>(context: &'a Context, named: &str) -> Result<NamedFile<'a
             .find(|info| info.name == component)
             .map(|info| info.location.clone())
             .ok_or_else(|| {
+                // the whole location, else the path after the component, as a root of that name has it
                 let text = format!("No component {component} is loaded.");
-                ToolError::new("no_component", meant(context, location, None, text)).hint(site_hint(context))
+                let found = meant(context, location, None, text.clone());
+                let found = if found == text {
+                    meant(context, rest, None, text)
+                } else {
+                    found
+                };
+                ToolError::new("no_component", found).hint(site_hint(context))
             })?;
         let full = std::fs::canonicalize(&dir).unwrap_or(dir).join(rest);
         roots::locate(&context.roots, &full)
@@ -517,6 +524,11 @@ mod tests {
             format!("No root is named root: the roots are base, home, mantle. {step} is at base:{step}: name it so.")
         );
         assert!(refused(&format!("../{step}")).ends_with(&format!("{step} is at base:{step}: name it so.")));
+        assert_eq!(
+            refused("component://home/service/Home.xml"),
+            "No component home is loaded. service/Home.xml is at home:service/Home.xml: name it so.",
+            "the path after a component that is the name of a root"
+        );
         assert!(
             refused("docs/README.md").ends_with(
                 "There is a docs/README.md in more than one root: base:docs/README.md, mantle:docs/README.md."
