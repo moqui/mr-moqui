@@ -157,7 +157,7 @@ function unheldSensitive(groupId, sealed = sealedIds()) {
         row => current(row, at) && sensitivePermission(row.userPermissionId) && !ec.user.hasPermission(row.userPermissionId)
     )
     if (permission) return permission.userPermissionId
-    const filtersOf = row => new Set(rows(AUTHZ_FILTER, {artifactAuthzId: row.artifactAuthzId}).map(filter => filter.entityFilterSetId))
+    const filtersOf = row => new Set(bindingKeys(row.artifactAuthzId))
     const mine = new Set(Array.from(ec.user.getUserGroupIdSet() || []).map(String))
     const withheld = new Set(ec.user.withheldArtifactGroupIds() || [])
     // whether a binding of type and action with the row rules filters reaches as far as row
@@ -173,7 +173,7 @@ function unheldSensitive(groupId, sealed = sealedIds()) {
         reachesAs(
             registration.authzTypeEnumId || "AUTHZT_ALLOW",
             registration.authzActionEnumId || "AUTHZA_ALL",
-            registeredFilterSetIds(registration),
+            registeredFilters(registration).map(bindingKey),
             row
         )
     const sensitiveBinding = row => {
@@ -332,12 +332,16 @@ function findGroups(p) {
 
 // The filter sets bound to an artifact binding, and the filter sets a bundle's registered binding carries
 // (CapabilityBundleArtifactFilter rows).
+const bindingKey = filter => JSON.stringify([filter.entityFilterSetId, filter.applyCond || null])
+const bindingKeys = artifactAuthzId => rows(AUTHZ_FILTER, {artifactAuthzId}).map(bindingKey).sort()
 const filterSetIds = artifactAuthzId =>
     rows(AUTHZ_FILTER, {artifactAuthzId})
         .map(filter => filter.entityFilterSetId)
         .sort()
-const registeredFilterSetIds = registration =>
+const registeredFilters = registration =>
     rows(BUNDLE_ARTIFACT_FILTER, {userGroupId: registration.userGroupId, artifactGroupId: registration.artifactGroupId})
+const registeredFilterSetIds = registration =>
+    registeredFilters(registration)
         .map(filter => filter.entityFilterSetId)
         .sort()
 // The revision of a group's grants: its permission and artifact rows as they are, with each binding's filter sets, so a preview
@@ -353,7 +357,7 @@ function grantRevision(groupId) {
                 row.artifactGroupId,
                 row.authzTypeEnumId,
                 stamp(row),
-                filterSetIds(row.artifactAuthzId).join("+")
+                bindingKeys(row.artifactAuthzId).join("+")
             ].join("|")
         )
         .sort()
@@ -1000,7 +1004,10 @@ function applyGrants(p) {
             })) {
                 if (filterSetIds(row.artifactAuthzId).includes(change.filterSetId)) continue
                 const filter = ec.entity.makeValue(AUTHZ_FILTER)
-                filter.setFields({artifactAuthzId: row.artifactAuthzId, entityFilterSetId: change.filterSetId}, true, null, null)
+                const registered = one(BUNDLE_ARTIFACT_FILTER, {userGroupId: change.bundleGroupId,
+                    artifactGroupId: change.id, entityFilterSetId: change.filterSetId})
+                filter.setFields({artifactAuthzId: row.artifactAuthzId, entityFilterSetId: change.filterSetId,
+                    applyCond: registered?.applyCond}, true, null, null)
                 filter.create()
                 // the filter rows are not audit-logged: the bound row rule is recorded here, none before, the set after
                 ec.service
@@ -1038,9 +1045,9 @@ function applyGrants(p) {
             )
             value.setSequencedIdPrimary()
             value.create()
-            for (const filterSetId of registeredFilterSetIds(definition)) {
+            for (const {entityFilterSetId, applyCond} of registeredFilters(definition)) {
                 const filter = ec.entity.makeValue(AUTHZ_FILTER)
-                filter.setFields({artifactAuthzId: value.artifactAuthzId, entityFilterSetId: filterSetId}, true, null, null)
+                filter.setFields({artifactAuthzId: value.artifactAuthzId, entityFilterSetId, applyCond}, true, null, null)
                 filter.create()
             }
             added++

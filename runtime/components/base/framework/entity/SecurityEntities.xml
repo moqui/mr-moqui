@@ -793,6 +793,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userGroupId" type="id" is-pk="true"/>
         <field name="artifactGroupId" type="id" is-pk="true"/>
         <field name="entityFilterSetId" type="id" is-pk="true"/>
+        <field name="applyCond" type="text-medium">
+            <description>Copy the registered binding condition together with the filter set.</description>
+        </field>
         <relationship type="one" related="moqui.security.CapabilityBundleArtifact" short-alias="artifact"/>
         <relationship type="one-nofk" related="moqui.security.EntityFilterSet" short-alias="filterSet">
             <description>No FK: a component seeds a bundle's binding before or after the filter set it names. A binding naming
