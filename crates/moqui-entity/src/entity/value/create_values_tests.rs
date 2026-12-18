@@ -273,7 +273,7 @@ fn creation_stamps_are_insert_only_for_bulk_create_store_and_historical_rows() {
     let make = |id: &str| {
         let mut record = facade.make_value(STATUS).unwrap();
         record.set("commitStatusId", Value::string(id));
-        record.set("state", Value::string("started"));
+        record.set("stateCode", Value::string("started"));
         record
     };
     let read = |id: &str| {
@@ -316,10 +316,10 @@ fn creation_stamps_are_insert_only_for_bulk_create_store_and_historical_rows() {
         for (index, mut edit) in [make(id), before].into_iter().enumerate() {
             edit.set("createdDate", Value::I64(500_000));
             edit.set("createdByUserId", Value::string("replacement"));
-            edit.set("state", Value::string(index.to_string()));
+            edit.set("stateCode", Value::string(index.to_string()));
             edit.create_or_update(&facade).unwrap();
             let after = read(id);
-            assert_eq!(after.get("state"), Some(&Value::string(index.to_string())));
+            assert_eq!(after.get("stateCode"), Some(&Value::string(index.to_string())));
             assert_eq!(stamp(&after, "createdDate"), created);
             assert_eq!(stamp(&after, "createdByUserId"), creator);
         }
@@ -376,7 +376,7 @@ fn only_a_deferred_snapshot_link_keeps_the_historical_stamp_on_update() {
         .enter();
         let mut record = facade.make_value(STATUS).unwrap();
         record.set("commitStatusId", Value::string(id));
-        record.set("state", Value::string("original"));
+        record.set("stateCode", Value::string("original"));
         record.set("lastUpdatedStamp", stamp);
         facade.create_values(STATUS, [record]).unwrap();
         let mut loaded = read(id);
@@ -384,12 +384,12 @@ fn only_a_deferred_snapshot_link_keeps_the_historical_stamp_on_update() {
         // an ordinary update in the import's scope advances the stamp; only the link's own update keeps it
         let mut other = facade.make_value(STATUS).unwrap();
         other.set("commitStatusId", Value::string(format!("{id}-other")));
-        other.set("state", Value::string("original"));
+        other.set("stateCode", Value::string("original"));
         other.set("lastUpdatedStamp", Value::I64(123_000));
         facade.create_values(STATUS, [other]).unwrap();
         let mut repaired = read(&format!("{id}-other"));
         let original = repaired.get("lastUpdatedStamp").cloned();
-        repaired.set("state", Value::string("repaired"));
+        repaired.set("stateCode", Value::string("repaired"));
         repaired.update(&facade).unwrap();
         assert_ne!(read(&format!("{id}-other")).get("lastUpdatedStamp").cloned(), original);
         let link = crate::entity::WriteSwitches {
@@ -397,14 +397,14 @@ fn only_a_deferred_snapshot_link_keeps_the_historical_stamp_on_update() {
             ..Default::default()
         }
         .enter();
-        loaded.set("state", Value::string("linked"));
+        loaded.set("stateCode", Value::string("linked"));
         loaded.update(&facade).unwrap();
         drop(link);
         drop(guard);
         let mut linked = read(id);
-        assert_eq!(linked.get("state"), Some(&Value::string("linked")));
+        assert_eq!(linked.get("stateCode"), Some(&Value::string("linked")));
         assert_eq!(linked.get("lastUpdatedStamp"), before.as_ref());
-        linked.set("state", Value::string("changed"));
+        linked.set("stateCode", Value::string("changed"));
         linked.update(&facade).unwrap();
         assert_ne!(read(id).get("lastUpdatedStamp"), before.as_ref());
     }

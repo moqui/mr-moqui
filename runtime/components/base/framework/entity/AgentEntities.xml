@@ -74,7 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="canvasDialects" type="text-medium"/>
         <field name="constitutionDomains" type="text-medium"/>
         <!-- the agents this one may give tasks to as workers, agentIds comma separated (delegate_task; docs/ai/Assist.md "Workers") -->
-        <field name="allowedWorkers" type="text-medium"/>
+        <field name="allowedWorkers" type="text-long"/>
         <field name="exposeA2a" type="text-indicator"/>
         <field name="exposeMcp" type="text-indicator"/>
         <field name="a2aSkillsJson" type="text-very-long"/>

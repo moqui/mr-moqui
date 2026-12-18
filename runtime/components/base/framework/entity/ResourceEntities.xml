@@ -299,7 +299,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="repositoryId" type="id"/>
         <field name="commitId" type="text-medium"/>
         <field name="context" type="text-medium"><description>What checked it (ci/build); default when empty</description></field>
-        <field name="state" type="text-short"><description>pending, success, failure or error</description></field>
+        <field name="stateCode" type="text-short"><description>pending, success, failure or error (GitHub's words)</description></field>
         <field name="targetUrl" type="text-medium"><description>The run, on the CI server</description></field>
         <field name="description" type="text-medium"/>
         <field name="createdByUserId" type="id"/>

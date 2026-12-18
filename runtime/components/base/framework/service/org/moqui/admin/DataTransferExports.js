@@ -14,7 +14,7 @@
 // an owner that answered more is not passed on. The answer names what was left out.
 //
 // Delivery. The file is the service's answer to its caller and nothing else: it is not stored, mailed or sent to an
-// address, and no parameter names one. A record of the export is kept (TransferBatch, state exported: who, the target, the
+// address, and no parameter names one. A record of the export is kept (TransferBatch, status exported: who, the target, the
 // scope, the selection, the fields, the row count, the file's name and the hash of its content; never the content), with
 // an audit log row. A file is bounded by the target's rows and bytes (at most 50000 rows and 16 MiB): a larger one is
 // refused whole, never cut short. An
@@ -350,7 +350,7 @@ function runExport(p) {
         earlier &&
         (earlier.userId !== ec.user.userId ||
             earlier.transferTargetId !== target.targetId ||
-            earlier.state !== "exported" ||
+            earlier.statusId !== "TbsExported" ||
             earlier.inputHash !== hash)
     )
         return refusal("OPERATION_KEY_CONFLICT", ec.l10n.localize("That operation key was used for another export or import"))
@@ -370,7 +370,7 @@ function runExport(p) {
                 transferTargetId: target.targetId,
                 scopeKey: request.scopeKey || null,
                 userId: ec.user.userId,
-                state: "exported",
+                statusId: "TbsExported",
                 filename: file.filename,
                 // evidence of what was made, never the content
                 fileHash: lib.sha(file.fileText),
@@ -430,7 +430,7 @@ function exportRunsOf(target, filter) {
     const titles = new Map(scopes.scopeList.map(scope => [scope.scopeKey, scope.title]))
     const names = new Map()
     return Array.from(
-        find(BATCH, {transferTargetId: target.targetId, state: "exported"})
+        find(BATCH, {transferTargetId: target.targetId, statusId: "TbsExported"})
             .condition("stagedDate", "greater-equals", lib.iso(filter.fromDate))
             .condition("stagedDate", "less", lib.iso(filter.thruDate))
             .orderBy("-stagedDate")

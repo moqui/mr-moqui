@@ -175,7 +175,7 @@ fn statuses(fixture: &Fixture, repository: &str, commit: &str) -> BTreeMap<Strin
         .map(|row| {
             (
                 text(&row, "context"),
-                (text(&row, "state"), text(&row, "description"), text(&row, "targetUrl")),
+                (text(&row, "stateCode"), text(&row, "description"), text(&row, "targetUrl")),
             )
         })
         .collect()

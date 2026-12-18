@@ -1234,7 +1234,7 @@ fn status_value(row: &EntityValue, facade: &EntityFacade) -> Value {
             "context",
             Value::string(field(row, "context").unwrap_or_else(|| "default".into())),
         ),
-        ("state", field_value(row, "state")),
+        ("state", field_value(row, "stateCode")),
         ("targetUrl", field_value(row, "targetUrl")),
         ("target_url", field_value(row, "targetUrl")),
         ("description", field_value(row, "description")),
@@ -1317,7 +1317,7 @@ fn create_commit_status(parameters: &Parameters, facade: &EntityFacade) -> Out {
         "context",
         Value::string(text(parameters, "context").unwrap_or_else(|| "default".into())),
     );
-    row.set("state", Value::string(&state));
+    row.set("stateCode", Value::string(&state));
     row.set("targetUrl", opt(target_url));
     row.set("description", opt(text(parameters, "description")));
     row.set("createdByUserId", opt(current_user()));
@@ -1377,7 +1377,7 @@ fn combined(statuses: &[EntityValue]) -> Option<&'static str> {
     if statuses.is_empty() {
         return None;
     }
-    let states: Vec<String> = statuses.iter().filter_map(|row| field(row, "state")).collect();
+    let states: Vec<String> = statuses.iter().filter_map(|row| field(row, "stateCode")).collect();
     Some(if states.iter().any(|state| state == "failure" || state == "error") {
         "failure"
     } else if states.iter().any(|state| state == "pending") {
@@ -2214,7 +2214,7 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let successful: Vec<String> = latest_statuses(facade, &id, &[head.to_string()])?
         .values()
         .flatten()
-        .filter(|status| field(status, "state").as_deref() == Some("success"))
+        .filter(|status| field(status, "stateCode").as_deref() == Some("success"))
         .filter_map(|status| field(status, "context"))
         .collect();
     if let Err(reason) = rules::check_merge(
@@ -2399,7 +2399,7 @@ mod tests {
             row.set("repositoryId", Value::string("R1"));
             row.set("commitId", Value::string("c0ffee"));
             row.set("context", Value::string("ci/build"));
-            row.set("state", Value::string(state));
+            row.set("stateCode", Value::string(state));
             row.set("createdDate", at.clone());
             row.create(&facade).unwrap();
         }
@@ -2407,6 +2407,6 @@ mod tests {
         let rows = &latest["c0ffee"];
         assert_eq!(rows.len(), 1);
         assert_eq!(field(&rows[0], "commitStatusId").as_deref(), Some("100000"));
-        assert_eq!(field(&rows[0], "state").as_deref(), Some("success"));
+        assert_eq!(field(&rows[0], "stateCode").as_deref(), Some("success"));
     }
 }
