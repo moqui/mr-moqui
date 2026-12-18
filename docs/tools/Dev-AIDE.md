@@ -820,18 +820,19 @@ coding-agent skill (`runtime/components/base/framework/skill/moqui-coding-agent.
 
 ### Workers
 
-Dev Assist may give work to two other agents, up to three tasks at once, and goes on meanwhile ([Assist, Workers](../ai/Assist.md#workers)). Each
+Dev Assist may give work to three other agents, up to three tasks at once, and goes on meanwhile ([Assist, Workers](../ai/Assist.md#workers)). Each
 has a card under its answer, with its state and what it spent.
 
 | Agent | For | Uses |
 | --- | --- | --- |
 | `dev-explore` | One question each: where a thing is, how it works, what uses it | `artifact`, `source`, `check`, `vcs` (status, log, diff), and `data` for the rest of a long result alone |
 | `dev-review` | Finished work, read with fresh eyes: its faults, the worst first | Those, with `run_specs`, and `container` with no `keep` |
+| `dev-implement` | One piece of work, in a worktree of its own, up to a commit | `artifact`, `source`, `check`, `propose_edit`, `try_service`, `run_specs`, `container`, `vcs` and `skill`; no `terminal`, `hosting`, push, `page`, `screen` or `browser` |
 
-- **They only read.** The rules of their tool policies say so, and not their prompts: the last rule offers nothing but the tools above, also of tools
-  that are added later. So they work in Plan too, where an exploration belongs.
-- **They read your conversation's tree**: its worktree where it has one, with what is not committed, else the main tree. They write nothing there, and
-  an agent of your own that Dev Assist gives work to, whose rules let it write, is refused in that worktree as well. A worktree that is removed while
+- **Two only read.** The rules of their tool policies say so, and not their prompts: the last rule offers nothing but the tools above, also of tools
+  that are added later. So they work in Plan too, where an exploration belongs. `dev-implement`'s last rule is the same; it writes, so Plan gives it
+  nothing, and in Manual each of its writes asks.
+- **They read your conversation's tree**: its worktree where it has one, with what is not committed, else the main tree. They write nothing there. A worktree that is removed while
   a worker reads it is gone for that worker: it says so, and reads no other tree in its place.
 - **The reviewer gets your request and the change**, and nothing that the agent which made it thinks of it. The server adds the change to its task from the
   tree: the lines themselves, or only the files where they come to more than 24,000 characters, which it then reads one at a time. With no
@@ -840,7 +841,7 @@ has a card under its answer, with its state and what it spent.
   like a secret in another is `[redacted]`. With nothing changed no reviewer starts. Leave the files alone until the review is in.
 - **An answer has a form**: what was found, each fact with `file:line`, and what was not looked at. The specs that a reviewer ran count on the card
   of a landing as your conversation's, and it says that the reviewer ran them.
-- **When**: separate questions, a wide search, a review of finished work; not for one file. Ask for it in words ("have it reviewed") or leave it to the agent; its
+- **When**: separate questions, a wide search, separate pieces of work, a review of finished work; not for one file. Ask for it in words ("have it reviewed") or leave it to the agent; its
   skill `dev-delegate` has the practice.
 - **Their models**: with none set they run on the model of your conversation. System › LLM › Models has a feature for each (`dev-explore`,
   `dev-review`), so a local or a small model may do the searching and a strong one the review: `<bind feature="dev-explore" model="qwen4"
@@ -850,7 +851,26 @@ has a card under its answer, with its state and what it spent.
   seed-initial, so an instance that had Dev AIDE before them loads them once, `./moq load -l
   runtime/components/dev/dev-aide/data/DevAideWorkerData.xml`; until then the two have no tool.
 
-Their evaluations (`test/agent/workers.agent.js`, `review.agent.js`, `explorers.agent.js`; [Build-Test](../Build-Test.md#agent-evaluation)) plant a change in a
+**Workers that write** (`dev-implement`, or an agent of your own whose rules let it write; `src/agent/workers.rs`):
+
+1. `delegate_task` takes `paths`, the files or components the worker changes; it needs them, and two open tasks with one of
+   them, or one inside the other, are refused: a check against a bad split, not a lock.
+2. Your worktree of each repository they are in is made if you have none, and must have nothing uncommitted. The worker's own
+   worktree begins at its last commit, on the branch `agent/<conversation>-<task>`, before its run begins.
+3. The worker edits, runs specs and commits there alone, as you do in yours: in Auto-approve that runs unjudged. Any other
+   tree, a push, `land`, `worktree`, `take` and `drop` are refused it; its `merge_main` merges your head. Its answer names its
+   commits and the specs it ran, with the tree they ran on.
+4. You read a task's change with `vcs` `diff` and `task`, then `take` it: one merge commit in your worktree, which asks
+   nobody in Auto-approve. Tasks are taken one after another; one that conflicts is refused with nothing changed: send it back
+   (`task_send`, to merge your head) or make that part yourself and `drop` it. When all are in, run the specs of the whole and
+   have it reviewed; you are asked once, when your worktree lands in the main tree. That card names each task taken and the
+   specs its worker ran on its own tree, which is not what lands.
+5. A taken task's worktree is removed with its branch; `drop` removes one and keeps its branch. One with changes in no commit is
+   kept and named. A worker's worktree is ended by its task, or with your conversation (then as a session's), never by the
+   sweep of its own conversation, which is never archived.
+6. One that keeps to local models under a Dev Assist elsewhere gets no such task, as it would write nothing.
+
+Their evaluations (`test/agent/workers.agent.js`, `review.agent.js`, `explorers.agent.js`, `implement.agent.js`; [Build-Test](../Build-Test.md#agent-evaluation)) plant a change in a
 worktree of this repository. One that is killed (`kill -9`) leaves its scratch runtime under `runtime/tmp/mt-<pid>-...` with that worktree and a running
 Postgres, and the branch `agent/scratch-<pid>-...` in this repository. The next `moqui test` of any component removes all four.
 
