@@ -86,6 +86,21 @@ fn mode_of(metadata: &Map<String, Json>) -> Option<Mode> {
     metadata.get(MODE).and_then(Json::as_str).and_then(Mode::parse)
 }
 
+/// [`store`], for the notes of a component ([`super::conversation_note`]).
+///
+/// # Errors
+///
+/// Returns an error when it cannot be stored.
+pub(crate) fn store_held(
+    facade: &EntityFacade,
+    run: &RunRow,
+    holder: &Holder,
+    text: &str,
+    metadata: &Map<String, Json>,
+) -> Result<String, Error> {
+    store(facade, run, holder, text, metadata)
+}
+
 /// Store a note with `metadata`, while `holder` holds the run's lease. Out: its message.
 ///
 /// # Errors

@@ -1568,6 +1568,9 @@ impl Turn {
             return self.end_canceled();
         }
         self.tell_mode()?;
+        let holder = self.sink.holder().clone();
+        let window = target.model.context_window;
+        super::conversation_note::tell(&self.factory, &self.facade, &self.run, &holder, window)?;
         self.call_model(target, started)
     }
 

@@ -275,6 +275,11 @@ choice. Only the drawer's and the terminal's conversations have modes.
   role `system` (`run/mode_note.rs`), sent as a user message; nothing sent before is changed, so the prompt cache and
   Claude's preserved thinking stay valid. The conversation's `items` and an export leave it out. A compaction that
   summarizes the note says the mode again.
+- **A component's note** (`run/conversation_note.rs`). A linked crate submits a `ConversationNote` with
+  `submit_conversation_note!`: a step that finds the conversation without it asks for its text (with the run's agent,
+  user, capabilities and the model's context window) and stores it as the mode's note is, so it is told once, after the
+  conversation's first message, and stays in the history the prompt cache holds; a compaction that summarizes it away
+  has it told again. Dev AIDE tells a repository's `AGENTS.md` so ([Dev AIDE, Dev Assist](../tools/Dev-AIDE.md#dev-assist)).
 - **Plans.** An agent with Plan has the tool `present_plan` (`tools/plan.rs`) in every mode, so its tool list does not
   change with the mode. `present` (title, summary, steps, and the plan's Markdown as `text` or the `file` Plan wrote)
   ends planning: the plan is kept as an artifact of the conversation, of kind `plan`, and its approval is asked, of
