@@ -551,7 +551,7 @@ def load(name):
                 UNION ALL SELECT n.resource_id, t.path || '/' || n.filename FROM db_resource n JOIN tree t ON n.parent_resource_id=t.id)
             SELECT json_object_agg(path, encode(f.file_data,'hex')) FROM tree JOIN db_resource_file f ON resource_id=id
             WHERE path LIKE 'proof/%' OR path LIKE '%PROOF_FACE%'"""), report("""SELECT json_agg(json_build_array(
-                h.version_name, encode(h.file_data,'hex'), h.last_updated_stamp) ORDER BY h.version_name)
+                h.version_name, encode(h.file_data,'hex'), h.last_updated_stamp AT TIME ZONE 'UTC') ORDER BY h.version_name)
             FROM db_resource_file_history h JOIN db_resource n USING(resource_id) WHERE n.filename='logo'""")],
             database="moqui_content")
         face = "mantle/content/party/PROOF_ORG/content_PROOF_FACE/face.png"
