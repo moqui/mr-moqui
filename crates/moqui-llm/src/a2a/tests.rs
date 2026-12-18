@@ -205,6 +205,13 @@ fn a_model_the_caller_named_that_cannot_be_used_is_invalid_params_and_a_fault_st
         said(&moqui_lib::error::Error::new("the database did not answer")),
         A2aError::internal()
     );
+    // the caller reads a refusal's message alone, not a script's stack or the other indented diagnostic lines
+    let staged: moqui_lib::error::Error = moqui_core::context::Error::of_kind(
+        moqui_core::context::ErrorKind::NotFound,
+        "no agent a9\n    at find (Agents.js:7:3)\n    Rust: a2a.rs:12",
+    )
+    .into();
+    assert_eq!(said(&staged), A2aError::invalid_params("no agent a9"));
     // a tarpit is still said in the plain shape
     let tarpit: moqui_lib::error::Error =
         moqui_core::context::Error::of_kind(moqui_core::context::ErrorKind::Tarpit, "too many").into();

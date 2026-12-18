@@ -85,7 +85,7 @@ since the SDKs parse strictly; Moqui's own values are in `metadata` (a task's `a
 
 | Code | Reason | HTTP |
 | --- | --- | --- |
-| -32700 / -32600 / -32602 | JSON_PARSE, INVALID_REQUEST (a batch, a malformed envelope), INVALID_PARAMS (also a refusal an operation made by its kind, with its reason, as a service answers it: a model the caller named that is not configured or is turned off) | 400 |
+| -32700 / -32600 / -32602 | JSON_PARSE, INVALID_REQUEST (a batch, a malformed envelope), INVALID_PARAMS (also a refusal an operation made by its kind, with its reason and without the indented diagnostic lines below it, as a service answers it: a model the caller named that is not configured or is turned off) | 400 |
 | -32601 | METHOD_NOT_FOUND (a 0.3 name such as `message/send`, an unknown path) | 404 |
 | -32001 | TASK_NOT_FOUND: no such task, or another user's (owner-scoped: never named) | 404 |
 | -32002 | TASK_NOT_CANCELABLE: the task has ended | 400 |
