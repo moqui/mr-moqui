@@ -2120,10 +2120,11 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    Since Big-Reviews1 4.1 (December 2026) the times MR Moqui added to the conf name their unit, with no alias:
    `web-protection/ban@seconds` is `window-seconds` and `ban@duration` is `duration-seconds`; under `llm-facade`,
    `endpoint@connect-timeout`, `a2a/push@timeout`, `a2a@blocking-wait`, `mcp@call-timeout`, `mcp@approval-wait` and
-   `gateway@timeout` each end in `-seconds`; and `dev-aide@git-network-timeout` is `git-network-timeout-seconds`. The
-   values carry over. A conf file or an environment name (`moqui_conf__llm_facade__mcp__approval_wait`) that still sets
-   an old name is refused at boot, naming the new one: rename it in a component's `MoquiConf.xml`, `runtime/conf` and
-   `.env`.
+   `gateway@timeout` each end in `-seconds`; and `dev-aide@git-network-timeout` is `git-network-timeout-seconds`. Later
+   in December `dev-aide@git-read-timeout` became `git-read-timeout-seconds` and `git-write-timeout` became
+   `git-write-timeout-seconds` in the same way. The values carry over. A conf file or an environment name
+   (`moqui_conf__llm_facade__mcp__approval_wait`) that still sets an old name is refused at boot, naming the new one:
+   rename it in a component's `MoquiConf.xml`, `runtime/conf` and `.env`.
 
    Since Big-Reviews1 4.2 (mid December 2026) `AgentConversation.searchText` and `AgentSkill.body` are `text-very-long`,
    no longer `text-fts`, and a `like` on any field is SQL `LIKE`. On Postgres the generated full-text columns and their

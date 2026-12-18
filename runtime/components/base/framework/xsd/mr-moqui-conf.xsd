@@ -4095,11 +4095,12 @@ along with this software (see the LICENSE.md file). If not, see
                 server: network git commands are off until an admin enables them.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="allow-upstream-edits" type="xs:string" default="false"/>
             <xs:attribute name="git-command" type="xs:string" default="git"/>
-            <xs:attribute name="git-read-timeout" type="xs:string" default="15"><xs:annotation><xs:documentation>Seconds
-                a git read may run.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="git-read-timeout-seconds" type="xs:string" default="15"><xs:annotation><xs:documentation>
+                Seconds a git read may run (was git-read-timeout).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="git-network-timeout-seconds" type="xs:string" default="300"><xs:annotation><xs:documentation>
                 Seconds a git command over the network (a fetch, pull or push) may run (was git-network-timeout).</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="git-write-timeout" type="xs:string" default="120"><xs:annotation><xs:documentation>Seconds a write (which may run hooks) may take.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="git-write-timeout-seconds" type="xs:string" default="120"><xs:annotation><xs:documentation>
+                Seconds a write (which may run hooks) may take (was git-write-timeout).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-edit-bytes" type="xs:string" default="2097152"><xs:annotation><xs:documentation>A
                 text over this many bytes opens read only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="local-run-memory-mb" type="xs:string" default="4096"><xs:annotation><xs:documentation>Run

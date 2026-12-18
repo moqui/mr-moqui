@@ -90,9 +90,9 @@ impl Settings {
             git_command: Some(attr("git-command"))
                 .filter(|command| !command.is_empty())
                 .unwrap_or_else(|| "git".into()),
-            git_read_timeout: seconds("git-read-timeout", 15),
+            git_read_timeout: seconds("git-read-timeout-seconds", 15),
             git_network_timeout: seconds("git-network-timeout-seconds", 300),
-            git_write_timeout: seconds("git-write-timeout", 120),
+            git_write_timeout: seconds("git-write-timeout-seconds", 120),
             max_edit_bytes: attr("max-edit-bytes").parse().unwrap_or(2_097_152),
             roots: Vec::new(),
             excludes: Vec::new(),
