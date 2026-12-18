@@ -1179,11 +1179,11 @@ fn a_run_that_works_for_a_manager_is_settled_once_the_manager_is_gone() {
 /// its lease lapsed (a crash between the two), so no step of it runs before the tree is there; one that is not held it takes.
 #[test]
 fn a_worker_held_for_its_tree_is_left_to_the_call_that_makes_it() {
-    let bed = bed("held", BINDS);
+    let bed = bed("treeheld", BINDS);
     let _entered = bed.ctx.enter();
-    fake::script("held-a", vec![behind("held-m", "Done")]);
+    fake::script("treeheld-a", vec![behind("treeheld-m", "Done")]);
     let run_id = start(&bed);
-    until(|| asked("held-a") == 1);
+    until(|| asked("treeheld-a") == 1);
     let ask = super::super::workers::Ask {
         worker_id: "explore",
         text: "Write it",
@@ -1214,7 +1214,7 @@ fn a_worker_held_for_its_tree_is_left_to_the_call_that_makes_it() {
     assert_eq!(super::super::lease::sweep(&bed.factory).unwrap(), 0);
     assert_eq!(run_of(&bed, &started.run_id).attempt, attempt);
     // the manager's call made again, by its id, makes what was not and hands the run on
-    fake::script("held-b", vec![fake::Reply::text("Written")]);
+    fake::script("treeheld-b", vec![fake::Reply::text("Written")]);
     let said = match delegate_again(&bed, &run_id, "held-call", &[]) {
         ToolOutcome::Done(result) => result.text,
         other => panic!("{other:?}"),
@@ -1224,10 +1224,10 @@ fn a_worker_held_for_its_tree_is_left_to_the_call_that_makes_it() {
         "{said}"
     );
     assert!(!of_call(&bed.facade, "held-call").unwrap().unwrap().held);
-    until(|| asked("held-b") == 1);
+    until(|| asked("treeheld-b") == 1);
     assert_eq!(tasks_of(&bed, &run_id).len(), 1);
     cancel_run(&bed.factory, &run_id, None).unwrap();
-    fake::open_gate("held-m");
+    fake::open_gate("treeheld-m");
     until(|| run_of(&bed, &run_id).state.is_terminal() && run_of(&bed, &started.run_id).state.is_terminal());
 }
 
