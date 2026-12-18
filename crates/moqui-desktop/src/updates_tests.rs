@@ -42,6 +42,9 @@ fn item_follows_the_phase() {
     assert_eq!(Phase::Idle.text(), "Check for updates…");
     assert!(Phase::Idle.enabled());
     assert!(!Phase::Checking.enabled());
+    let released = Phase::Released("0.2.0".to_string());
+    assert_eq!(released.text(), "MR Moqui 0.2.0 is available…");
+    assert!(released.enabled(), "it opens the release page");
     let available = Phase::Available("0.2.0".to_string());
     assert_eq!(available.text(), "Install update 0.2.0…");
     assert!(available.enabled());
@@ -56,6 +59,8 @@ fn notification_names_the_version_and_the_item() {
     let body = available_body("0.2.0");
     assert!(body.contains("\"Install update 0.2.0…\""), "{body}");
     assert!(body.contains("restarts"), "{body}");
+    let released = released_body("0.2.0");
+    assert!(released.contains("\"MR Moqui 0.2.0 is available…\"") && released.contains("release page"), "{released}");
 }
 
 /// SEC-CLI-118: an update past the ceiling, as it comes or as announced, is dropped before it is all in memory.

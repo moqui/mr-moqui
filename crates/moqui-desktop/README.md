@@ -317,9 +317,14 @@ bundles are unsigned and the app has no updater.
 - **Notarization:** `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`, or `APPLE_API_KEY` and `APPLE_API_ISSUER` (and
   `APPLE_API_KEY_PATH`); the Tauri CLI also reads `APPLE_PROVIDER_SHORT_NAME`, for an Apple ID in more than one team.
 - **Updates:** `MOQUI_DESKTOP_UPDATER_PUBKEY` (from `cargo tauri signer generate`) and `MOQUI_DESKTOP_UPDATER_ENDPOINT`
-  (https URLs), with `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to sign the artifacts. The
-  tray's "Check for updates…" asks the feed; installing stops the node first, replaces the app and its sidecar, and
-  restarts (`src/updates.rs`).
+  (https URLs), with `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to sign the artifacts. When
+  the release check finds a newer release the feed is asked; installing stops the node first, replaces the app and its
+  sidecar, and restarts (`src/updates.rs`).
+- **The release check** is in every build: the tray's "Check for updates…" and "Check for updates daily" (on by
+  default) compare the app's version with the latest `v*` tag of the release repository
+  (`moqui_client::release_check`, [Privacy](../../docs/Privacy.md)). A newer release is notified once, and the tray
+  item opens its release page. `MOQUI_RELEASE_REPO` at build time names another repository, or with an empty value
+  turns the check off.
 
 ## Run
 

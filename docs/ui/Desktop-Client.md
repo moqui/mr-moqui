@@ -854,6 +854,18 @@ shared device's hint of what is kept, and the sign-out's list of what is unsent.
   queued send of a server draft carries `baseStamp`, the `draftStamp` Compose last saw, so the conflict is found. An
   internal message offline waits in the outbox when `kinds().internalSend` is true, else it is kept as a draft as in MD4.
 
+## The release check
+
+The app compares its version with the latest `v*` tag of the release repository (`moqui_client::release_check`,
+[Release-Checks §2.3](../../plans/Release-Checks.md#23-in-the-apps)): once a day while it runs and at a start after a
+day away, unless the tray's "Check for updates daily" is off, and whenever the tray's "Check for updates…" is chosen. It
+is git's own `ls-refs` request for `refs/tags/v`, carrying nothing of the user ([Privacy](../Privacy.md)). A newer
+release is notified once, and the tray item becomes "MR Moqui <version> is available…", which opens the release's page;
+with an update feed, the feed is asked next and the item installs the update (`src/updates.rs`). As a client, the
+account menu's Updates (`moquiDesktop.release`, the command `client_release`) shows the app's version, the latest
+release and the last check, with the daily switch, Check now and the release page. A build of another's names its own
+repository with `MOQUI_RELEASE_REPO` at build time, or turns the check off with an empty value.
+
 ## Notifications
 
 The desktop app gets the chat over the account's `/notws` while it runs, so its notifications are the page's, not

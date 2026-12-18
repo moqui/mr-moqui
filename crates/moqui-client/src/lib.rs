@@ -42,6 +42,8 @@
 //!   answered when the server cannot be reached; [`sync`]: the pushes, the outbox and its sender, and the mirror.
 //! - [`packages`]: the offline map packages downloaded here, checked, unpacked and served to the shell
 //!   (plans/archive/Maps-Offline.md §2.4).
+//! - [`release_check`]: the apps' daily check of the release repository's latest version tag (plans/Release-Checks.md
+//!   §2.3).
 //! - [`modes`]: what each device mode keeps; [`renewal`]: the keys renewed before they run out; [`assets`]: the
 //!   shell's own files.
 //! - [`vault`]: the vault module run natively for the pages (plans/archive/Vault-Instances.md V5), with rollback memory and
@@ -78,6 +80,7 @@ pub mod modes;
 pub mod offline;
 pub mod packages;
 pub mod proxy;
+pub mod release_check;
 pub mod renewal;
 pub mod socket;
 // Its one caller is moqui-client-tauri's `speech`, which has the off stub of the commands.

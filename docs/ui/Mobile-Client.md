@@ -281,6 +281,14 @@ device. In memory they take less than their files, as their linear weights are h
 tables at bf16: on the emulator about 2.4 GB resident at a dictation's peak and 2.2 GB at a reading's, so both run on a
 6 GB phone ([Built-In-Models, On Android](../ai/Built-In-Models.md#on-android)).
 
+## The release check
+
+At its start and when it comes back to the front, the app checks the release repository's latest `v*` tag once a day
+(`moqui_client_tauri::release::check_if_due`, the desktop's check: [Desktop-Client](Desktop-Client.md#the-release-check),
+[Privacy](../Privacy.md)). A release newer than the app is notified once, when the app may notify; the account menu's
+Updates (`moquiDesktop.release`, `client_release`) shows the version, the latest release and the last check, with the
+daily switch, Check now and Open the release page. A Play install would be updated by Play; the check stays the same.
+
 ## Back
 
 Android's back (the gesture or the button) asks the page first (`MainActivity.kt`'s back callback, added after
