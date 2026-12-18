@@ -24,6 +24,17 @@ const TIMEOUT_SECONDS: u64 = 60;
 /// Seconds to connect: a server that drops the packets is offline soon, so the shell opens on its cache.
 pub(crate) const CONNECT_SECONDS: u64 = 10;
 
+/// Seconds an unused connection stays in the pool.
+pub(crate) const POOL_IDLE_SECONDS: u64 = 30;
+/// Seconds between HTTP/2 pings, and how long a ping waits for its answer. One connection to a host carries all its
+/// requests, so a connection that died with a network change (a VPN or Wi-Fi switch) must close by itself, or each
+/// later request waits on it for its whole timeout (minutes for the proxy) until the app is restarted.
+pub(crate) const PING_SECONDS: u64 = 5;
+/// Seconds of silence before a TCP keep-alive probe, and between probes, and how many probes go unanswered before the
+/// connection closes: the same for an HTTP/1.1 connection.
+pub(crate) const PROBE_SECONDS: u64 = 5;
+pub(crate) const PROBE_RETRIES: u32 = 3;
+
 /// A client with no redirects (the proxy hands them to the page), no cookie store (the key is the session) and no
 /// `Origin` (the server's origin checks pass a request without one).
 pub(crate) fn client() -> Result<reqwest::blocking::Client, Error> {
@@ -41,6 +52,13 @@ pub(crate) fn client_with(timeout: Duration) -> Result<reqwest::blocking::Client
         .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout)
         .connect_timeout(Duration::from_secs(CONNECT_SECONDS))
+        .pool_idle_timeout(Duration::from_secs(POOL_IDLE_SECONDS))
+        .tcp_keepalive(Duration::from_secs(PROBE_SECONDS))
+        .tcp_keepalive_interval(Duration::from_secs(PROBE_SECONDS))
+        .tcp_keepalive_retries(PROBE_RETRIES)
+        .http2_keep_alive_interval(Duration::from_secs(PING_SECONDS))
+        .http2_keep_alive_timeout(Duration::from_secs(PING_SECONDS))
+        .http2_keep_alive_while_idle(true)
         .user_agent(concat!("moqui-client/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|err| Error::new(format!("HTTP client: {err}")))
