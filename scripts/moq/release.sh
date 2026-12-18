@@ -661,7 +661,7 @@ release_archives_linux_server() {
     local version=$1 dir=$2 stage=$ROOT/target/build-image/release-archives name engine
     run_cmd rm -rf "$stage" && run_cmd mkdir -p "$stage" || die "could not make $(rel "$stage")"
     release_in_image ./moq build --release
-    release_in_image ./moq archive --nobuild --tgz --no-data --ml-helper-downloads \
+    release_in_image ./moq archive --nobuild --tgz --no-data --no-downloads --ml-helper-downloads \
         "/src/target/release-archives/mr-moqui-$version-linux-x86_64.tar.gz"
     release_glibc_check "$ROOT/target/build-image/release/moqui" "$ROOT/target/build-image/release/moqui-ml-helper" \
         $([ -f "$ROOT/target/build-image/release/moqui-gpl-helper" ] && echo "$ROOT/target/build-image/release/moqui-gpl-helper")
@@ -708,7 +708,7 @@ release_archives_macos() {
     case $part in
         server)
             run_cmd "$MOQ" build --release || die "./moq build --release failed"
-            run_cmd "$MOQ" archive --nobuild --tgz --no-data "$dir/mr-moqui-$version-macos-aarch64.tar.gz" ||
+            run_cmd "$MOQ" archive --nobuild --tgz --no-data --no-downloads "$dir/mr-moqui-$version-macos-aarch64.tar.gz" ||
                 die "./moq archive failed"
             ;;
         desktop)
@@ -834,11 +834,13 @@ Makes the release's downloads (docs/Downloads.md) on this machine, into target/r
 
   on Linux x86-64            mr-moqui-<version>-source.tar.gz         ./moq source-archive
                              mr-moqui-<version>-linux-x86_64.tar.gz   ./moq build --release and archive --tgz
-                             moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz   --no-data --ml-helper-downloads,
+                             moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz   --no-data --no-downloads
+                                                                      --ml-helper-downloads,
                                                                       in the build image (Debian 13's glibc)
                              mr-moqui-desktop_<version>_amd64.deb     ./moq desktop build --bundles deb, in the image
                              mr-moqui-mobile-<version>-android.apk    ./moq android build --release --apk, signed
   on macOS (Apple silicon)   mr-moqui-<version>-macos-aarch64.tar.gz  ./moq build --release and archive --tgz --no-data
+                                                                      --no-downloads
                              mr-moqui-desktop-<version>-macos-aarch64.dmg   ./moq desktop build --bundles dmg (unsigned
                                                                       unless the APPLE_ variables are set)
 

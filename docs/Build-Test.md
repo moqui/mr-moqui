@@ -256,14 +256,15 @@ written. The files' modes, owners (0) and times (the commit's) are the same whoe
 carries no extended attributes. CI's `release` pipeline writes them with the archive; its image's `glslc` (Debian
 13's) gives its helper Vulkan, less `matmul_cm_bf16`.
 
-**Sizes** (x86_64 Linux, release, Dec 9, 2026; stripped, and that gzipped with `-9`):
+**Sizes** (x86_64 Linux, release, built in the build image Dec 18, 2026; stripped, and that gzipped with `-9`):
 
 | Program | Stripped | Gzipped |
 |---|---|---|
-| `moqui` (Maximal with the dev tools, no engine since H-4) | 195.9 MiB | 86.5 MiB |
-| `moqui-ml-helper` (CPU; Dec 12, with the serve mode) | 27.5 MiB | 10.2 MiB |
-| `moqui-ml-helper` with candle's Vulkan (Dec 12) | 28.8 MiB | 10.5 MiB |
-| `moqui-ml-helper-cuda` (toolkit 13.1) | 90.1 MiB | 22.1 MiB |
+| `moqui` (Maximal with the dev tools, no engine since H-4) | 208.4 MiB | 91.7 MiB |
+| `moqui-ml-helper` with candle's Vulkan | 37.0 MiB | 13.3 MiB |
+| `moqui-gpl-helper` | 25.2 MiB | 10.1 MiB |
+| `moqui-ml-helper` (CPU; Dec 12, on the host) | 27.5 MiB | 10.2 MiB |
+| `moqui-ml-helper-cuda` (toolkit 13.1; Dec 9, on the host) | 90.1 MiB | 22.1 MiB |
 
 **Run-time needs** (`ldd` and a traced run of the helper's GPU test, Ubuntu 26.04):
 
@@ -746,8 +747,9 @@ logs each difference, and `moqui embedded extract` writes them out
 ([Built-in runtime files](Run-Deploy.md#built-in-runtime-files)). With no
 `MOQUI_CONF`, it merges `<runtime>/MoquiConf.xml`, else `<runtime>/conf/MoquiDevConf.xml`. `--tgz` needs GNU or BSD tar.
 The embedded database, OpenSearch and Chromium go in when they are in `runtime/`, so the embedded Postgres must be
-stopped; `--no-data` leaves out the database, OpenSearch data, `.env` and `cert/` for a fresh instance. A binary runs
-on the OS and CPU it was built for.
+stopped; `--no-data` leaves out the database, OpenSearch data, `.env`, `cert/` and the local models (`models/`) for a
+fresh instance, and `--no-downloads` OpenSearch, Chromium and the models. A binary runs on the OS and CPU it was built
+for.
 
 A production archive carries no tests, plans or dev tools by default: it leaves out each component's `test/` (the
 regression and acceptance suites, agent replays and load scripts), `plan/` and `plans/`, and the test set,
@@ -1293,10 +1295,10 @@ from the source archive or a clone. `./moq release-archives` makes them on the m
 | File | Made on | By |
 |---|---|---|
 | `mr-moqui-<version>-source.tar.gz` | Linux x86-64 | `./moq source-archive` |
-| `mr-moqui-<version>-linux-x86_64.tar.gz`, `moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz` | Linux x86-64, in the build image | `./moq build --release`, `./moq archive --tgz --no-data --ml-helper-downloads` |
+| `mr-moqui-<version>-linux-x86_64.tar.gz`, `moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz` | Linux x86-64, in the build image | `./moq build --release`, `./moq archive --tgz --no-data --no-downloads --ml-helper-downloads` |
 | `mr-moqui-desktop_<version>_amd64.deb` | Linux x86-64, in the build image | `./moq desktop build --bundles deb` |
 | `mr-moqui-mobile-<version>-android.apk` | Linux x86-64 | `./moq android build --release --apk` (the universal APK, signed) |
-| `mr-moqui-<version>-macos-aarch64.tar.gz` | macOS, Apple silicon | `./moq build --release`, `./moq archive --tgz --no-data` |
+| `mr-moqui-<version>-macos-aarch64.tar.gz` | macOS, Apple silicon | `./moq build --release`, `./moq archive --tgz --no-data --no-downloads` |
 | `mr-moqui-desktop-<version>-macos-aarch64.dmg` | macOS, Apple silicon | `./moq desktop build --bundles dmg`, not signed for 0.1.0 |
 
 Beside them: `<file>.sha256` for each, `SHA256SUMS`, and `DOWNLOADS.md`, which is [Downloads](Downloads.md) with the

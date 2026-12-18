@@ -468,7 +468,7 @@ complete_task() {
             case $cur in
                 -*)
                     filter_prefix "$cur" --lite --debug --release --enterprise --nobuild -c --conf --tgz --with-save --with-tests --with-dev \
-                        --no-data --no-gpl-helper -f --force --binary --embed --embed-opensearch --embed-chromium
+                        --no-data --no-downloads --no-gpl-helper -f --force --binary --embed --embed-opensearch --embed-chromium
                     ;;
                 *) echo @files ;;
             esac

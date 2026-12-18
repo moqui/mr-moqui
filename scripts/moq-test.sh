@@ -1952,6 +1952,24 @@ if have zip && have unzip && have tar && have gzip; then
     check "archive --tgz with a .zip name" 1 'not four.zip' -- "$M" archive --tgz "$O/four.zip"
     check "archive into a directory" 0 "Created $O/x/mr-moqui-[0-9]{8}\.zip" -- "$M" archive "$O/x/"
     check "archive --with-save" 0 ' saved/save/t1/moqui.dump' -- sh -c "'$M' archive --with-save '$O/saved.zip' && unzip -l '$O/saved.zip'"
+    # --no-data leaves the models an instance downloaded out with its data; --no-downloads the programs too, so a
+    # release's archive is the same whoever makes it
+    mkdir -p "$R/runtime/models/m1" "$R/runtime/chromium" "$R/runtime/worktrees/w1" "$R/runtime/sftp"
+    for part in models/m1/model.safetensors chromium/chrome worktrees/w1/x sftp/x; do : >"$R/runtime/$part"; done
+    check "archive keeps the models" 0 ' all/models/m1/model.safetensors' -- \
+        sh -c "'$M' archive '$O/all.zip' && unzip -l '$O/all.zip'"
+    check "archive --no-data" 0 'Created' -- "$M" archive --no-data "$O/nodata.zip"
+    check "archive --no-data keeps the programs" 0 ' nodata/chromium/chrome' -- unzip -l "$O/nodata.zip"
+    for part in models worktrees sftp cert '\.env' db opensearch/data/nodes; do
+        lacks "archive --no-data leaves out $part" " nodata/$part" -- unzip -l "$O/nodata.zip"
+    done
+    check "archive --no-downloads" 0 'Created' -- "$M" archive --no-downloads "$O/nodl.zip"
+    for part in models opensearch chromium; do
+        lacks "archive --no-downloads leaves out $part" " nodl/$part" -- unzip -l "$O/nodl.zip"
+    done
+    check "archive --binary refuses --no-downloads" 1 'for a runtime archive' -- \
+        "$M" archive --binary --no-downloads "$O/b.gz"
+    rm -rf "$R/runtime/models" "$R/runtime/chromium" "$R/runtime/worktrees" "$R/runtime/sftp"
     check "archive --conf" 0 'Created' -- "$M" archive -c conf/MoquiDevConf.xml "$O/dev.zip"
     # the ML helper packaged has candle's Vulkan, else it is refused unless --cpu-ml-helper (plans/Candle-Vulkan.md VK3)
     if [ "$(uname -s)" != Darwin ]; then
