@@ -1271,3 +1271,20 @@ fn a_worker_held_for_its_tree_is_left_to_the_call_that_makes_it() {
     fake::open_gate("held-m");
     until(|| run_of(&bed, &run_id).state.is_terminal() && run_of(&bed, &started.run_id).state.is_terminal());
 }
+
+/// Two names of one path meet, and so does a path inside another; a name that only begins as another does not.
+#[test]
+fn paths_meet_by_their_names_and_inside_one_another() {
+    assert_eq!(path_key("component://site/entity/"), "site/entity");
+    assert_eq!(path_key(" site:entity/A.xml "), "site/entity/A.xml");
+    assert_eq!(path_key("./a\\b"), "a/b");
+    assert_eq!(path_key("/abs/path"), "/abs/path");
+    assert!(meets(
+        &path_key("component://site/entity"),
+        &path_key("site:entity/A.xml")
+    ));
+    assert!(meets("site/entity", "site/entity"));
+    assert!(!meets("site/ent", "site/entity"));
+    assert!(!meets("site/entity", "other/entity"));
+    assert!(!meets("", "site"));
+}

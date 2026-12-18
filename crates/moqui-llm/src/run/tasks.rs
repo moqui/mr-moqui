@@ -224,6 +224,9 @@ pub(crate) struct Task {
     pub paths: Vec<String>,
     /// Its run waits for what it works in to be made, and is not handed on before ([`made`]).
     pub held: bool,
+    /// Something was made for it to work in (`worktreeText`), whose work was not yet taken (`landedDate`) or dropped
+    /// (`droppedDate`): it holds its paths until then.
+    pub unsettled_tree: bool,
     row: EntityValue,
 }
 
@@ -272,6 +275,10 @@ impl Task {
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or_default(),
             held: text_of(row, "treeHeld").as_deref() == Some("Y"),
+            unsettled_tree: text_of(row, "worktreeText").is_some_and(|text| !text.is_empty())
+                && ["landedDate", "droppedDate"]
+                    .iter()
+                    .all(|field| row.get(*field).is_none_or(moqui_lib::object::is_empty)),
             row: row.clone(),
         }
     }
@@ -653,8 +660,8 @@ pub(crate) fn held_run(facade: &EntityFacade, run_id: &str) -> Result<bool, Erro
         .any(|task| task.held && task.state == TaskState::Working))
 }
 
-/// The open tasks of the conversation `conversation_id` that were given one of `paths`, or a path inside one or around one,
-/// each with the path it shares.
+/// The tasks of the conversation `conversation_id` that hold one of `paths`, or a path inside one or around one, each with the
+/// path it shares: one at work, or one whose worktree's work was neither taken nor dropped.
 ///
 /// # Errors
 ///
@@ -666,7 +673,7 @@ pub(crate) fn sharing(
 ) -> Result<Vec<(Task, String)>, Error> {
     let mut found = Vec::new();
     for task in of_conversation(facade, conversation_id)? {
-        if task.state != TaskState::Working {
+        if task.state != TaskState::Working && !task.unsettled_tree {
             continue;
         }
         let shared = task

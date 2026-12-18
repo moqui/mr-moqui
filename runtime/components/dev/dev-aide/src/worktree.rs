@@ -497,21 +497,18 @@ fn create_worktree(
         )));
     }
     // a worker's begins at its manager's commit, which is in this repository as the manager's worktree is
-    let start = text(parameters, "startPoint").trim().to_string();
-    let hex = (start.len() == 40 || start.len() == 64) && start.bytes().all(|byte| byte.is_ascii_hexdigit());
-    if !start.is_empty() && (exists || !hex) {
-        return Err(LibError::new("startPoint is a commit's whole hash, for a new branch"));
-    }
-    let start = if start.is_empty() {
-        "HEAD".to_string()
-    } else {
-        let commit = format!("{start}^{{commit}}");
-        context
-            .git()
-            .read(&main.path, &["rev-parse", "--verify", "--quiet", &commit])
-            .ok()
-            .filter(|found| found.trim() == start)
-            .ok_or_else(|| LibError::new(format!("{} has no commit {start}", main.label)))?
+    let given = text(parameters, "startPoint");
+    let start = match start_point(&given, exists)? {
+        None => "HEAD".to_string(),
+        Some(start) => {
+            let commit = format!("{start}^{{commit}}");
+            context
+                .git()
+                .read(&main.path, &["rev-parse", "--verify", "--quiet", &commit])
+                .ok()
+                .filter(|found| found.trim() == start)
+                .ok_or_else(|| LibError::new(format!("{} has no commit {start}", main.label)))?
+        }
     };
     let worktrees = context.factory.runtime_dir().join(DIR);
     std::fs::create_dir_all(&worktrees).map_err(|err| LibError::new(format!("{}: {err}", worktrees.display())))?;
@@ -562,6 +559,24 @@ fn create_worktree(
     out.insert("branch".into(), Value::string(branch));
     out.insert("note".into(), Value::string(NOT_LOADED));
     Ok(out)
+}
+
+/// The `startPoint` of `create#Worktree`: none, or a commit's whole hash (SHA-1 or SHA-256) for a new branch, never a name or an
+/// option that git would read otherwise.
+///
+/// # Errors
+///
+/// For anything else.
+pub(crate) fn start_point(text: &str, exists: bool) -> Result<Option<&str>, LibError> {
+    let start = text.trim();
+    if start.is_empty() {
+        return Ok(None);
+    }
+    let hex = (start.len() == 40 || start.len() == 64) && start.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if exists || !hex {
+        return Err(LibError::new("startPoint is a commit's whole hash, for a new branch"));
+    }
+    Ok(Some(start))
 }
 
 /// `remove#Worktree`: a worktree root removed (`git worktree remove`) with its row, refused while it has uncommitted

@@ -306,8 +306,15 @@ fn two_implementers_work_apart_and_land_once() {
         );
     }
 
-    // the manager reads one change and takes both, asking nobody
+    // the manager reads one change and takes both, asking nobody; a task on a path of one that ended and is not taken yet is
+    // refused, by another name of it too
+    let again = give(
+        "Again",
+        "Change the entity again",
+        &["component://my-site/entity/Thing.xml"],
+    );
     let replies = vec![
+        calls(&[again]),
         call("run_tool", lazy("vcs", json!({"action": "diff", "task": one.id}))),
         calls(&[
             (
@@ -329,6 +336,12 @@ fn two_implementers_work_apart_and_land_once() {
         .find(|result| result.contains("<untrusted from=\"change\">"))
         .unwrap();
     assert!(diff.contains("+<entities/>") && !diff.contains("<screen/>"), "{diff}");
+    assert!(
+        results
+            .iter()
+            .any(|result| result.contains("paths_taken") && result.contains("(Field)")),
+        "{results:?}"
+    );
     for given in [one, other] {
         assert!(!Path::new(&given.tree[0]).exists(), "{results:?}");
         assert!(!has_branch(site, &given.tree[1]), "{}", given.tree[1]);

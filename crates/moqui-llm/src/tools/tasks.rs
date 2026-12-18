@@ -76,6 +76,16 @@ pub trait TaskAdds: Send + Sync {
         Ok(None)
     }
 
+    /// The paths of a task as they are compared with those of others: each as the repository it is in and its path there,
+    /// so that two names of one file meet. `None` from a component that does not know them.
+    ///
+    /// # Errors
+    ///
+    /// Why a path names nothing, for the model.
+    fn resolves(&self, _ctx: &TurnContext<'_>, _paths: &[String]) -> Result<Option<Vec<String>>, ToolError> {
+        Ok(None)
+    }
+
     /// `giving` was given as the task `task_id` to the worker in the conversation `worker`, whose run has not begun: make
     /// what it works in. Called again for a call made again, where what was made before is kept. Out: `text`, where it
     /// works, for the task's record; `said`, that for the manager.
@@ -447,14 +457,22 @@ impl AgentTool for DelegateTask {
                 if let Some(refused) = refused.or_else(|| refused_to_read(class, &facade, &worker.agent_id)) {
                     return refused;
                 }
-                match quietly(|| tasks::sharing(&facade, &conversation_id, &paths)) {
+                let mut keys = paths.clone();
+                for registered in inventory::iter::<TaskAddsRegistration> {
+                    match registered.adds.resolves(ctx, &paths) {
+                        Ok(Some(resolved)) => keys = resolved,
+                        Ok(None) => {}
+                        Err(error) => return error.outcome(),
+                    }
+                }
+                match quietly(|| tasks::sharing(&facade, &conversation_id, &keys)) {
                     Ok(shared) => {
                         if let Some((other, path)) = shared.first() {
                             return fails(
                                 "paths_taken",
                                 format!(
-                                    "Task {} ({}) is at work on {path}: give each worker files or a component of its own, \
-                                     or wait for that task to end.",
+                                    "Task {} ({}) has {path}: give each worker files or a component of its own, or wait \
+                                     until that task ended and its work was taken (vcs take) or dropped (vcs drop).",
                                     other.task_id, other.title
                                 ),
                             );
@@ -469,7 +487,7 @@ impl AgentTool for DelegateTask {
                         Err(error) => return error.outcome(),
                     }
                 }
-                for note in notes {
+                for note in &notes {
                     said.push_str(&format!(". {note}"));
                 }
                 let task = match with_added(ctx, &worker.agent_id, task) {
@@ -490,7 +508,7 @@ impl AgentTool for DelegateTask {
                         title: crate::prompt::one_line(&title, TITLE_MAX),
                         waits,
                         again: None,
-                        paths: paths.clone(),
+                        paths: keys.clone(),
                         held: giving.writes,
                     },
                 };

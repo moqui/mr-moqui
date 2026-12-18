@@ -853,8 +853,9 @@ has a card under its answer, with its state and what it spent.
 
 **Workers that write** (`dev-implement`, or an agent of your own whose rules let it write; `src/agent/workers.rs`):
 
-1. `delegate_task` takes `paths`, the files or components the worker changes; it needs them, and two open tasks with one of
-   them, or one inside the other, are refused: a check against a bad split, not a lock.
+1. `delegate_task` takes `paths`, the files or components the worker changes; it needs them. A task holds them, each as its
+   repository and its path there whatever name it was given by, until its work is taken or dropped; another with one of them,
+   or one inside or around it, is refused: a check against a bad split, not a lock.
 2. Your worktree of each repository they are in is made if you have none, and must have nothing uncommitted. The worker's own
    worktree begins at its last commit, on the branch `agent/<conversation>-<task>`, before its run begins.
 3. The worker edits, runs specs and commits there alone, as you do in yours: in Auto-approve that runs unjudged. Any other

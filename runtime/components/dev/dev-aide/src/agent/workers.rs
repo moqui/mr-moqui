@@ -54,7 +54,7 @@ fn mains_of(context: &Context, paths: &[String]) -> Result<Vec<String>, ToolErro
     }
     let mut mains: Vec<String> = Vec::new();
     for path in paths {
-        let root = root_of(context, path)?;
+        let (root, _) = root_of(context, path)?;
         let main = root.worktree_of.clone().unwrap_or_else(|| root.id.clone());
         if !mains.contains(&main) {
             mains.push(main);
@@ -72,11 +72,12 @@ fn mains_of(context: &Context, paths: &[String]) -> Result<Vec<String>, ToolErro
     Ok(mains)
 }
 
-/// The root that `path` is in, named as a component location, `root:path` or an absolute path; it need not be there yet.
-fn root_of<'a>(context: &'a Context, path: &str) -> Result<&'a Root, ToolError> {
+/// The root that `path` is in, named as a component location, `root:path` or an absolute path, with its path there; it need not
+/// be there yet.
+fn root_of<'a>(context: &'a Context, path: &str) -> Result<(&'a Root, String), ToolError> {
     let unknown = || ToolError::new("no_root", format!("{path} is in no root of the Workspace."));
-    if let Some(location) = path.strip_prefix("component://") {
-        let component = location.split('/').next().unwrap_or_default();
+    let full = if let Some(location) = path.strip_prefix("component://") {
+        let (component, rest) = location.split_once('/').unwrap_or((location, ""));
         let dir = context
             .factory
             .components()
@@ -84,25 +85,31 @@ fn root_of<'a>(context: &'a Context, path: &str) -> Result<&'a Root, ToolError> 
             .find(|info| info.name == component)
             .map(|info| info.location.clone())
             .ok_or_else(|| ToolError::new("no_component", format!("No component {component} is loaded.")))?;
-        let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
-        return roots::locate(&context.roots, &dir)
-            .map(|(root, _)| root)
-            .ok_or_else(unknown);
-    }
-    if std::path::Path::new(path).is_absolute() {
-        return roots::locate(&context.roots, std::path::Path::new(path))
-            .map(|(root, _)| root)
-            .ok_or_else(unknown);
-    }
-    let (id, _) = path.split_once(':').ok_or_else(|| {
-        ToolError::new(
-            "bad_path",
-            format!("{path}: name it as component://<component>/<path>, root:path, or an absolute path."),
-        )
-    })?;
-    context
-        .root(id)
-        .map_err(|err| ToolError::new("no_root", err.to_string()))
+        std::fs::canonicalize(&dir).unwrap_or(dir).join(rest)
+    } else if std::path::Path::new(path).is_absolute() {
+        std::path::PathBuf::from(path)
+    } else {
+        let (id, rest) = path.split_once(':').ok_or_else(|| {
+            ToolError::new(
+                "bad_path",
+                format!("{path}: name it as component://<component>/<path>, root:path, or an absolute path."),
+            )
+        })?;
+        let root = context
+            .root(id)
+            .map_err(|err| ToolError::new("no_root", err.to_string()))?;
+        return Ok((root, rest.trim_matches('/').to_string()));
+    };
+    roots::locate(&context.roots, &full)
+        .map(|(root, relative)| (root, relative.trim_matches('/').to_string()))
+        .ok_or_else(unknown)
+}
+
+/// `path` as the main tree it is in and its path there: two names of one file are one.
+fn key_of(context: &Context, path: &str) -> Result<String, ToolError> {
+    let (root, relative) = root_of(context, path)?;
+    let main = root.worktree_of.clone().unwrap_or_else(|| root.id.clone());
+    Ok(format!("{main}:{relative}"))
 }
 
 /// The manager's worktree of `main` in its session `context`.
@@ -136,6 +143,18 @@ struct Trees;
 impl TaskAdds for Trees {
     fn adds(&self, _ctx: &TurnContext<'_>, _worker_id: &str) -> Result<Option<Added>, ToolError> {
         Ok(None)
+    }
+
+    fn resolves(&self, ctx: &TurnContext<'_>, paths: &[String]) -> Result<Option<Vec<String>>, ToolError> {
+        if paths.is_empty() || !ctx.caps.has(caps::DEV) {
+            return Ok(None);
+        }
+        let context = session_context(ctx, Tier::View)?;
+        let keys = paths
+            .iter()
+            .map(|path| key_of(&context, path))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(keys))
     }
 
     /// Not a worker whose worktree was removed: its work was taken or dropped.
@@ -545,7 +564,7 @@ pub(super) fn taken(ctx: &TurnContext<'_>, approval_id: &str, args: &Json) -> Re
         }
     }
     let _lifted = moqui_core::entity::fence::lift();
-    mark_landed(&context, &found.task_id);
+    mark(&context, &found.task_id, "landedDate");
     let ended = end_trees(&context, &found.worker, &ctx.user.user_id, Ending::Taken);
     Ok(json!({"taken": made, "worktree": ended,
         "next": "Run the specs of the whole in your worktree once every task is in; land it then, which the user approves."}))
@@ -567,18 +586,19 @@ pub(super) fn drop_task(ctx: &TurnContext<'_>, args: &Json) -> Result<ToolOutcom
     }
     let _lifted = moqui_core::entity::fence::lift();
     let ended = end_trees(&context, &found.worker, &ctx.user.user_id, Ending::Dropped);
+    mark(&context, &found.task_id, "droppedDate");
     Ok(super::json(&json!({"dropped": found.task_id, "worktree": ended})))
 }
 
-/// Keep that the task's work was taken, for the landing's card.
-fn mark_landed(context: &Context, task_id: &str) {
+/// Keep when the task's work was taken (`landedDate`, for the landing's card) or dropped (`droppedDate`): its paths are free.
+fn mark(context: &Context, task_id: &str, field: &str) {
     let marked = context.facade.find(TASK).and_then(|find| {
         find.eq("taskId", Value::string(task_id))
             .disable_authz()
-            .update_all([("landedDate".to_string(), moqui_core::user::now_value())])
+            .update_all([(field.to_string(), moqui_core::user::now_value())])
     });
     if let Err(err) = marked {
-        tracing::error!("Dev AIDE: task {task_id} was not marked as taken: {err}");
+        tracing::error!("Dev AIDE: task {task_id} was not marked ({field}): {err}");
     }
 }
 
