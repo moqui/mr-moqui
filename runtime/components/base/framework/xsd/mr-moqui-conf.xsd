@@ -3914,6 +3914,11 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="sql-type" type="xs:string" use="required"/>
             <xs:attribute name="sql-type-alias" type="xs:string"/>
             <xs:attribute name="java-type" type="xs:string"/>
+            <xs:attribute name="collate" type="xs:string">
+                <xs:annotation><xs:documentation>The collation of a column of this type, as the database writes it
+                    (&quot;C&quot; with its quotes on Postgres), in place of the database's own. Not used where the
+                    database element has a collate.</xs:documentation></xs:annotation>
+            </xs:attribute>
         </xs:complexType>
     </xs:element>
 

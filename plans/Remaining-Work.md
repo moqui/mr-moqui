@@ -310,13 +310,12 @@ items) and say how apps plug into the framework in §1.5. The framework items th
 Built through Step 9; plan archived as [Data-Model-Review](archive/Data-Model-Review.md), its domain files in
 [data-model-review/](archive/data-model-review/). After 0.1.0 a key, a name or a field's meaning cannot change while an older member writes
 ([Build-Test, Changing the model after 0.1.0](../docs/Build-Test.md#changing-the-model-after-010)), so each of these is
-decided before it.
+decided before it. The second review's decisions and their order of work are in
+[Data-Model-Review2](Data-Model-Review2.md), with the decided changes a sweep of the domain files found not built. The keys
+nothing shares and the use stamps of credentials and checks stay as they are (decided December 18, 2026).
 
 | Area | Item | Source |
 |---|---|---|
-| Undecided keys | People's `rowSeqId` second parts of `AttendanceImportRow` and `PayrollExchangeRow` ("low value" so far), and the forum and marketing token and watermark keys (`MarketingReportWatermark [watermarkKey]` and the rest the files leave) | [People 2.4](archive/data-model-review/People.md#24-key-names-shared-with-an-unrelated-entity-k3), [Marketing-Public](archive/data-model-review/Marketing-Public.md#key-names-shared-with-an-unrelated-entity-k3) |
-| Keys nothing shares | Rename now or record as kept: the moqui.llm and maps keys the files call free to fix, the content keys (`DatabaseJob.jobId` and the rest), and Framework-Core's instance, session, edge queue, app password, SSH key and vault keys | [Framework-Core](archive/data-model-review/Framework-Core.md#key-names-k3), [Framework-Content 2.6](archive/data-model-review/Framework-Content.md#26-key-names-shared-with-an-unrelated-entity-k3), [Framework-Comms 2.9](archive/data-model-review/Framework-Comms.md#29-key-names-shared-with-an-unrelated-entity-k3) |
-| Companions not built | The `*Use` companions of `UserAppPassword`, `DeviceCredential`, `IngestKey` and `Vault` (their use stamps), `WebPushSubscription`'s counters, the last-result companions of scrape targets, synthetic checks and edge clients: build them, or record that the fields stay on the parent (after 0.1.0 a companion can only be added beside the old fields) | [Framework-Core 6](archive/data-model-review/Framework-Core.md#6-fields), [status](archive/Data-Model-Review.md#status-of-steps-6-to-9-december-16) |
 | Posting receipts | M6's trim of `PostingOperation` to posting's own facts: the cart, checkout and capability postings and the project cost lines keep their facts there until `OperationReceipt` can be held by a guest, a bearer or a job (its `userId` is not-null) | [M6](archive/Data-Model-Review.md#m6-one-operation-receipt-r8) |
 | Import | A shipment label's image as `RecordContent` evidence in `java-shipments` (the label rows are imported, the image is not) | [import](archive/data-model-review/import/README.md), [Database](../docs/tools/Database.md#offline-snapshot-import) |
 | Known limits | A case moved to a queue whose rules pick the agent locks the parties first, but a concurrent round-robin turn can still pick an agent locked after the case; a caller that captures two bills in one transaction must read `BILL_BUSY` itself (only the group payment does, and it checks the status after) | [status](archive/Data-Model-Review.md#status-of-steps-6-to-9-december-16) |

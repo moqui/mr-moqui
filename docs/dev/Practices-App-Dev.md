@@ -49,7 +49,8 @@ Each component is its own git repository. Commit in each repository that a chang
 
 ### Entity lifecycle
 
-- Mark a retired entity or field `deprecated="true"`. Keep existing reads, writes and exports working. For
+- Mark a retired entity or field `deprecated="true"`. It leaves the model in the next release
+  ([Build-Test](../Build-Test.md#changing-the-model-after-010)). Keep existing reads, writes and exports working. For
   discovery, use `ec.entity.getAllEntityNames(null, true)` and `<auto-fields-entity exclude-deprecated="true">`.
   Application forms keep all fields by default. The opt-in exclusion keeps primary keys.
 - Use `runtime="true"` for state that only exists while the system runs, such as leases and sessions. It needs
@@ -61,6 +62,24 @@ Each component is its own git repository. Commit in each repository that a chang
   with the devkit's full index rebuild. Recreate WikiPageLink from page text with `WikiServices.index#WikiPageLinks`
   for each page. Reimport OverturePlace and OvertureAddress with the OvertureImport job for each region, theme
   and source release.
+
+### Indexes
+
+The table check makes an entity's `index` elements and an index for each `one` relationship, except one that the primary
+key, a declared index or another relationship's index already covers by starting with the same fields in the same order.
+Do not declare an index for a foreign key alone. A unique index is settled before a release: one added later fails on
+rows older members write. Besides `index-field`, an index can have:
+
+| | Use it for | Databases |
+|---|---|---|
+| `unique="true"` `nulls-equal="true"` | A unique key with a field that may be empty, where two rows with it empty are the same. By default each empty value is different | Postgres 15 and later; elsewhere the service keeps the rule |
+| `econdition` (`is-null`, `is-not-null`, `equals`, `not-equals` with a literal) | A partial index, for a find or a unique rule over few of the rows. A find uses it only when its own conditions imply it: `date-filter` does not imply `thruDate` `is-null` | Postgres; elsewhere over every row and not unique |
+| `include-field` | A field a frequent find selects beside the key | Postgres |
+| `index-field` `descending="true"` | A list by one field ascending and another descending | All |
+| `method="brin"` | A large table read by a range of the date its rows are written in | Postgres; elsewhere btree |
+
+On Postgres `id` and `id-long` columns have the `C` collation, so they compare and sort by character code whatever the
+database's locale, and a find by a prefix uses their index. Text fields sort as the database's locale does.
 
 ### Languages and render modes
 

@@ -164,6 +164,7 @@ mod dev_workers;
 mod ssh;
 mod sso;
 mod system_sync;
+mod table_check;
 mod telemetry_partitions;
 mod telemetry_rollup;
 mod termws;

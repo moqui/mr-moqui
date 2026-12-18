@@ -563,6 +563,58 @@ fn a_dialect_option_change_is_reported() {
     );
 }
 
+/// A field, its index and foreign key, and an entity go without an error once a release had them deprecated. One that was
+/// not, or that may not be empty, is still an error.
+#[test]
+fn what_a_release_deprecated_may_go_in_the_next() {
+    let released = r#"<entity entity-name="Grant" package="app">
+        <field name="grantId" type="id" is-pk="true"/>
+        <field name="ownerId" type="id" deprecated="true"/>
+        <field name="note" type="text-medium"/>
+        <field name="codeText" type="text-medium" not-null="true" deprecated="true"/>
+        <relationship type="one" related="app.Owner"/>
+        <index name="GRANT_OWNER"><index-field name="ownerId"/><index-field name="note"/></index>
+    </entity>
+    <entity entity-name="Owner" package="app"><field name="ownerId" type="id" is-pk="true"/></entity>
+    <entity entity-name="Old" package="app" deprecated="true"><field name="oldId" type="id" is-pk="true"/></entity>"#;
+    let snapshot = through_file(&capture(CONF, released), "deprecated");
+    let cut = |text: &str, parts: &[&str]| {
+        parts.iter().fold(text.to_string(), |text, part| {
+            assert!(text.contains(part), "{part}");
+            text.replacen(part, "", 1)
+        })
+    };
+    let owner = [
+        r#"<field name="ownerId" type="id" deprecated="true"/>"#,
+        r#"<relationship type="one" related="app.Owner"/>"#,
+        r#"<index name="GRANT_OWNER"><index-field name="ownerId"/><index-field name="note"/></index>"#,
+        r#"<entity entity-name="Old" package="app" deprecated="true"><field name="oldId" type="id" is-pk="true"/></entity>"#,
+    ];
+    let report = compare(&snapshot, &capture(CONF, &cut(released, &owner)));
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    for retired in ["app.Grant.ownerId: retired", "app.Old: retired"] {
+        assert!(
+            report.review.iter().any(|line| line.contains(retired)),
+            "{retired}: {:?}",
+            report.review
+        );
+    }
+    // only the mark changed: nothing to report
+    let unmarked = released.replace(r#" deprecated="true""#, "");
+    assert!(compare(&snapshot, &capture(CONF, &unmarked)).errors.is_empty());
+    for (part, field) in [
+        (r#"<field name="note" type="text-medium"/>"#, "app.Grant.note: removed"),
+        (
+            r#"<field name="codeText" type="text-medium" not-null="true" deprecated="true"/>"#,
+            "app.Grant.codeText: removed",
+        ),
+    ] {
+        let changed = cut(released, &[owner[2], part]);
+        let errors = compare(&snapshot, &capture(CONF, &changed)).errors;
+        assert!(errors.iter().any(|line| line.contains(field)), "{field}: {errors:?}");
+    }
+}
+
 /// LocalizedEntityField's key fits a MySQL utf8mb4 index (768 characters): with `pkValue` `text-short` it is 636, where
 /// three `text-medium` parts and the locale were 828 and the table was refused (Data-Model-Review, Mechanical).
 #[test]

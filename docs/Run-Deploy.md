@@ -1132,6 +1132,10 @@ embeds it.
 
 ### External Postgres or MySQL
 
+An external Postgres is version 15 or later: a unique index with `nulls-equal` needs it (`NULLS NOT DISTINCT`). Dates and
+times are `TIMESTAMPTZ` columns, written and read in UTC. Ids have the `C` collation; other text follows the database's
+locale, and when an operating system upgrade changes that locale's sort rules, `REINDEX DATABASE` rebuilds its indexes.
+
 Set the transactional datasource's attributes, by their names in `runtime/.env` or the environment, or on the
 `datasource` element in the runtime conf ([Settings and the environment](#settings-and-the-environment)). There are
 examples in `runtime/conf/MoquiDevConf.xml`. Use `mysql8` for MySQL 8 and `mysql` for MariaDB (which has no

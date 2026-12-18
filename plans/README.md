@@ -18,6 +18,8 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
   [Testing-Needed](Testing-Needed.md#java-import); the rule for changes after 0.1.0 is in
   [Build-Test](../docs/Build-Test.md#changing-the-model-after-010), the import and compatibility scripts in
   [scripts/data-model](../scripts/data-model/README.md).
+- [Data-Model-Review2](Data-Model-Review2.md) is the follow-up of 2026-12-18: 25 points (PostgreSQL types and collation,
+  indexes, the decided extensions that were not built, due dates, log tables), decided with the user, all for 0.1.0.
 
 **Three reviews of December 14 and 15**
 - [Big-Reviews1.md](Big-Reviews1.md) is the pass after the data model: the significant findings of the
