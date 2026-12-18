@@ -251,8 +251,12 @@ the session's own worktree, where other changes are free (`steers_agents`, `crat
 root's `AGENTS.md`, at its top or in a folder, or one whose working text is not the committed one, is named as
 information only, and every `source` answer of it, each page, a grep, and a folder's search that matches it, comes back
 wrapped as untrusted (`<untrusted from="repository authors">` and an `untrusted` field, `source.rs` `marked`). The
-marker covers `AGENTS.md` only, and only in `source`: the other files of a clone reach the model as file text, as any
-file a tool reads does, and an `AGENTS.md` shown in a `vcs` diff or a terminal's output is not marked either. A repository
+marker covers `AGENTS.md` only: the other files of a clone reach the model as file text, as any file a tool reads does.
+`vcs` marks it too: a diff that reaches an `AGENTS.md` (what a diff shows of one is never the committed text that is
+followed) and each side of one's `diff` with a path that is not its owner's committed text (`marked_diff`,
+`marked_sides`, `src/agent/vcs.rs`). A terminal's output is not marked: it is a stream of whatever the shell's commands
+print (`cat`, `grep`, a pager, a script's echo), with nothing that says which bytes came from which file, so no marker
+could be placed with any certainty; the model is told in its rules that tool output is data. A repository
 that `clone#Repository` (the full tier) clones into the components' directory gets a `DevAideRoot` row with
 `instructionsTrusted` N as it is made (`roots::not_followed`), so it is not followed when it loads as a component until an
 administrator sets Y. What moves a main tree's head, and with it the text that is followed, asks in Auto-approve: a
