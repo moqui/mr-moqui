@@ -27,7 +27,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use moqui_client::account::Account;
-use moqui_client::location::{Fix, Next, Outcome, Reporter, Stopped, REPORT_PATH, STOP_PATH};
+use moqui_client::location::{
+    BatchOutcome, Fix, Next, Outcome, Reporter, Stopped, REPORT_BATCH_PATH, REPORT_PATH, STOP_PATH,
+};
 use serde_json::Value;
 
 use crate::calls::Poster;
@@ -56,6 +58,9 @@ pub(crate) struct ShareAsk {
     /// The audience version the person confirms with these words (`get#AppShare`), sent with each report: the server
     /// refuses another (409 `AUDIENCE_CHANGED`) before it writes or pushes anything.
     pub(crate) audience_version: i64,
+    /// Whether it runs until its owner stops it (`location@allow-ongoing`): its end moves forward on the server, so the
+    /// phone keeps sending past the end it was given until a report says it ended.
+    pub(crate) ongoing: bool,
 }
 
 /// Why a share was not read from its server for the app's confirmation.
@@ -109,6 +114,7 @@ impl ShareAsk {
             "audience": self.audience,
             "untilText": self.until_text,
             "audienceVersion": self.audience_version,
+            "ongoing": self.ongoing,
         })
         .to_string()
     }
@@ -162,9 +168,12 @@ pub(crate) fn report_location(
     key_now: &dyn Fn() -> Option<String>,
     now_ms: i64,
 ) -> String {
-    let fix = fix_json
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|json| Fix::from_json(&json));
+    let parsed = fix_json.and_then(|text| serde_json::from_str::<Value>(text).ok());
+    if let Some(Value::Array(list)) = &parsed {
+        let fixes: Vec<Fix> = list.iter().filter_map(Fix::from_json).collect();
+        return report_batch(account, share_id, &fixes, signed_in, poster, key_now, now_ms);
+    }
+    let fix = parsed.and_then(|json| Fix::from_json(&json));
     let entry = (account.to_string(), share_id.to_string());
     let next = with_reporters(|reporters| {
         let Some(reporter) = reporters.get_mut(&entry) else {
@@ -211,7 +220,68 @@ pub(crate) fn report_location(
         );
         with_reporters(|reporters| reporters.remove(&entry));
     }
-    outcome.to_json().to_string()
+    with_end(&entry, outcome.to_json())
+}
+
+/// The outcome with the share's end as its server last answered it (`thruDate`), which an ongoing share's report moves
+/// forward: the native service keeps sending until then.
+fn with_end(entry: &(String, String), mut json: Value) -> String {
+    if let Some(thru) = with_reporters(|reporters| reporters.get(entry).and_then(Reporter::thru_ms)) {
+        json["thruDate"] = Value::from(thru);
+    }
+    json.to_string()
+}
+
+/// [`report_location`] for a list of fixes (the ones the native service kept, the oldest first): one batch to the
+/// account's server ([`REPORT_BATCH_PATH`]), posted with no lock held. Its [`BatchOutcome`] as JSON, with the share's end.
+fn report_batch(
+    account: &str,
+    share_id: &str,
+    fixes: &[Fix],
+    signed_in: Option<(&Account, &str)>,
+    poster: &dyn Poster,
+    key_now: &dyn Fn() -> Option<String>,
+    now_ms: i64,
+) -> String {
+    let entry = (account.to_string(), share_id.to_string());
+    let form = with_reporters(|reporters| {
+        let Some(reporter) = reporters.get_mut(&entry) else {
+            return Err(BatchOutcome::Stopped(Stopped::SignedOut));
+        };
+        if signed_in.is_none() {
+            reporter.stop(Stopped::SignedOut);
+            return Err(BatchOutcome::Stopped(Stopped::SignedOut));
+        }
+        reporter.batch(fixes, now_ms)
+    });
+    let outcome = match (form, signed_in) {
+        (Err(outcome), _) => outcome,
+        (Ok(form), Some((server, key))) => {
+            let fields: Vec<(&str, &str)> = form
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect();
+            let answer = poster.post(server, key, REPORT_BATCH_PATH, &fields);
+            if let Err(err) = &answer {
+                // the share and the failure only: never a position
+                log::info!("Location: a batch of share {share_id} did not reach {account}: {err}");
+            }
+            let key_changed = key_now().is_some_and(|now| now != key);
+            with_reporters(|reporters| match reporters.get_mut(&entry) {
+                Some(reporter) => reporter.answered_batch(answer, now_ms, key_changed),
+                None => BatchOutcome::Stopped(Stopped::SignedOut),
+            })
+        }
+        (Ok(_), None) => BatchOutcome::Stopped(Stopped::SignedOut),
+    };
+    if let BatchOutcome::Stopped(why) = outcome {
+        log::info!(
+            "Location: share {share_id} of {account} is no longer sent from here ({})",
+            why.as_str()
+        );
+        with_reporters(|reporters| reporters.remove(&entry));
+    }
+    with_end(&entry, outcome.to_json())
 }
 
 /// What a stop on the server came to ([`stop_share`]).
@@ -371,6 +441,7 @@ pub(crate) fn read_share(
             .to_string(),
         until_text: share.get("untilText").and_then(Value::as_str).unwrap_or("").to_string(),
         audience_version,
+        ongoing: share.get("ongoing").and_then(Value::as_bool) == Some(true),
     }
     .checked(now_ms)
     .map_err(ReadRefused::Gone)

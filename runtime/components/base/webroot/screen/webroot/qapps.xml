@@ -513,6 +513,7 @@ along with this software (see the LICENSE.md file). If not, see
                     const out = ec.service.sync().name('org.moqui.maps.LocationServices.report#Position').requireNewTransaction(true)
                         .parameters({shareId: value('shareId') || '', latitude: value('latitude'), longitude: value('longitude'),
                             accuracy: value('accuracy'), heading: value('heading'), speed: value('speed'), audienceVersion: value('audienceVersion'),
+                            batteryLevel: value('batteryLevel'),
                             observedDate: value('observedDate') && Number.isFinite(observed) ? new Date(observed) : null}).call() || {}
                     // the errors' status (MD5-5): a fault 500, tried again; 401 or 403 a sign-in; a refusal 400, passed over
                     answer = {statusCode: Number(out.statusCode) || ec.message.errorStatus(), reasonCode: out.reasonCode || null,
@@ -522,6 +523,32 @@ along with this software (see the LICENSE.md file). If not, see
                         reason: ec.message.hasError() ? ec.message.errorsString : null}
                 } catch (err) {
                     // the failure's text may hold what was posted: it is not logged or answered
+                    answer = {statusCode: 500, reasonCode: 'FAILED'}
+                } finally { ec.message.clearErrors(); ec.message.popErrors() }
+                ec.web.sendJsonResponse(answer)
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- The positions the app kept with no network, in one batch (report#Positions: positions, a JSON list): its outcome
+        as reportClientLocation's, with taken, duplicates, dropped and throughDate. Nothing posted is logged or answered. -->
+    <transition name="reportClientLocations" method="post">
+        <actions><script><![CDATA[
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else {
+                const p = ec.web.parameters
+                const value = (name) => (p[name] == null ? null : String(p[name]).trim() || null)
+                const number = (v) => (v == null ? null : Number(v))
+                let answer = {statusCode: 500, reasonCode: 'FAILED'}
+                ec.message.pushErrors()
+                try {
+                    const out = ec.service.sync().name('org.moqui.maps.LocationServices.report#Positions').requireNewTransaction(true)
+                        .parameters({shareId: value('shareId') || '', positions: value('positions'), audienceVersion: value('audienceVersion')}).call() || {}
+                    answer = {statusCode: Number(out.statusCode) || ec.message.errorStatus(), reasonCode: out.reasonCode || null,
+                        retryAfterSeconds: number(out.retryAfterSeconds), taken: number(out.taken), duplicates: number(out.duplicates),
+                        dropped: number(out.dropped), throughDate: number(out.throughDate), thruDate: number(out.thruDate),
+                        reason: ec.message.hasError() ? ec.message.errorsString : null}
+                } catch (err) {
                     answer = {statusCode: 500, reasonCode: 'FAILED'}
                 } finally { ec.message.clearErrors(); ec.message.popErrors() }
                 ec.web.sendJsonResponse(answer)

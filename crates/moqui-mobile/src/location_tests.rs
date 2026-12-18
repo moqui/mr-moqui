@@ -416,3 +416,29 @@ fn each_report_carries_the_confirmed_audience_version_and_a_changed_audience_pau
     assert_eq!(state(&report(40.3, 13_000))["state"], "sent");
     assert_eq!(posts.field(2, "audienceVersion").as_deref(), Some("3"));
 }
+
+/// A list of fixes (the ones the native service kept with no network) goes as one batch to the batch transition, the
+/// outcome names how far the server took them and the share's end; an older server without the transition says so.
+#[test]
+fn a_list_of_kept_fixes_goes_as_one_batch_with_the_shares_end() {
+    let ann = account("location-test-batch");
+    let posts = Posts::answering(vec![
+        (200, json!({ "statusCode": 200, "taken": 2, "throughDate": 2_000, "thruDate": 90_000_000 })),
+        (404, Value::Null),
+    ]);
+    begin(&ann.id, "300", 5_000, 1);
+    let signed_in = Some((&ann, "device-key"));
+    let list = format!("[{},{}]", fix(40.1, 1_000), fix(40.2, 2_000));
+    let sent = state(&report_location(&ann.id, "300", Some(&list), signed_in, &posts, &same_key, 10_000));
+    assert_eq!(sent["state"], "sent");
+    assert_eq!(sent["through"], 2_000);
+    assert_eq!(sent["taken"], 2);
+    assert_eq!(sent["thruDate"], 90_000_000);
+    assert_eq!(posts.made.borrow()[0].0, REPORT_BATCH_PATH);
+    let positions: Value = serde_json::from_str(&posts.field(0, "positions").unwrap()).unwrap();
+    assert_eq!(positions.as_array().unwrap().len(), 2);
+    let older = state(&report_location(&ann.id, "300", Some(&list), signed_in, &posts, &same_key, 20_000));
+    assert_eq!(older["state"], "unsupported");
+    // still sent from here: a single report goes on
+    assert_eq!(sending(&ann.id), vec!["300".to_string()]);
+}

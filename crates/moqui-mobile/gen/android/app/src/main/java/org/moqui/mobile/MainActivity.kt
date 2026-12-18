@@ -202,6 +202,8 @@ class MainActivity : TauriActivity() {
     // that grew after the person's Send is asked again here
     LocationShare.foreground = true
     LocationShare.confirmPaused(this)
+    // a share a phone restart could not resume (no "Allow all the time"): said once, with Resume
+    LocationShare.appOpened(this)
     // the screen off at the ear follows the app coming to the front
     CallAudio.changed(null)
     // the contacts allowed in Android's settings while the app was away: the page names its phone rooms again
