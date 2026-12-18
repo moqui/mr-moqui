@@ -60,7 +60,7 @@ fn program(conf: &SealConf) -> Result<String, Error> {
 }
 
 /// Run `command` with `args`, `input` on its standard input, and give its standard output.
-fn run(command: &str, args: &[&str], input: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
+pub(crate) fn run(command: &str, args: &[&str], input: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
     let mut child = Command::new(command)
         .args(args)
         .stdin(Stdio::piped())
@@ -69,9 +69,12 @@ fn run(command: &str, args: &[&str], input: &[u8]) -> Result<Zeroizing<Vec<u8>>,
         .spawn()
         .map_err(|err| Error::new(format!("could not run {command}")).with_source(err))?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(input)
-            .map_err(|err| Error::new(format!("could not write to {command}")).with_source(err))?;
+        match stdin.write_all(input) {
+            // it ended without reading its input (it refused at once): its status and its error output say why
+            Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => {}
+            Err(err) => return Err(Error::new(format!("could not write to {command}")).with_source(err)),
+            Ok(()) => {}
+        }
     }
     // its output is a credential or a key, far under a pipe's buffer, so it is read once the program has ended
     let deadline = Instant::now() + TIMEOUT;
