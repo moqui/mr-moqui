@@ -118,11 +118,15 @@ fn manager_tree<'a>(context: &'a Context, main: &str) -> Option<&'a Root> {
     context.root(tree).ok()
 }
 
-/// Refuse to fill a worktree with the files of the tree `dir` of the repository `main` when git would run a program of this
-/// machine as it does (a hook, a filter, a monitor, by the repository's settings or a hook folder in the tree): making the
-/// manager's or the worker's worktree here asks nobody, and `vcs worktree` asks for that.
-fn checkout_runs_nothing(context: &Context, dir: &std::path::Path, main: &str) -> Result<(), ToolError> {
-    let runs = super::act_place::runs_with(&context.git(), dir, &super::act_place::CHECKOUT)
+/// Refuse to make a worktree of the main tree `main` for a task when git would run a program of this machine as it fills it (a
+/// hook, a filter, a monitor, by the repository's settings or a hook folder that they name): `git worktree add` runs in the main
+/// tree, which is where a relative `core.hooksPath` is read, as `vcs worktree` looks (`of_new_worktree`). Making the manager's
+/// or the worker's worktree here asks nobody, and `vcs worktree` asks for that.
+fn checkout_runs_nothing(context: &Context, main: &str) -> Result<(), ToolError> {
+    let root = context
+        .root(main)
+        .map_err(|err| ToolError::new("no_root", err.to_string()))?;
+    let runs = super::act_place::runs_with(&context.git(), &root.path, &super::act_place::CHECKOUT)
         .unwrap_or_else(|err| vec![format!("not known: {err}")]);
     if runs.is_empty() {
         return Ok(());
@@ -209,13 +213,10 @@ impl TaskAdds for Trees {
                          commit.",
                     )
                 })?;
-                checkout_runs_nothing(&context, &tree.path, &main)?;
+                checkout_runs_nothing(&context, &main)?;
                 continue;
             }
-            let root = context
-                .root(&main)
-                .map_err(|err| ToolError::new("no_root", err.to_string()))?;
-            checkout_runs_nothing(&context, &root.path, &main)?;
+            checkout_runs_nothing(&context, &main)?;
             let made = super::land::make_worktree(ctx, &json!({"root": main}))?;
             let mut note = format!(
                 "You work in a worktree of {main} from now on ({}), made for this task: the worker's begins at its last commit, \
@@ -266,8 +267,7 @@ impl TaskAdds for Trees {
                         format!("You have no worktree of {main} to begin the worker's from."),
                     )
                 })?;
-                // the worker's tree is filled with the files of the manager's, whose hooks git may run
-                checkout_runs_nothing(&context, &tree.path, &main)?;
+                checkout_runs_nothing(&context, &main)?;
                 let head = landing::commit_of(&git, &Tree::from(tree))?;
                 let named = format!(
                     "agent/{}-{}",

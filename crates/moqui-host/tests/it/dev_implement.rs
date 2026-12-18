@@ -669,8 +669,8 @@ fn a_hook_is_never_run_unasked_for_a_worker() {
     git(site, &["config", "core.hooksPath", ".githooks"]);
     let marker = gate.runtime.join("hook-ran");
 
-    // the manager's own commit has a hook that filling a tree runs
-    hook(&session.worktree, ".githooks/post-checkout", &marker);
+    // the main tree has a hook that git runs as it fills a worktree there, as the worker's would be made
+    hook(site, ".githooks/post-checkout", &marker);
     let replies = vec![calls(&[give("Hooked", "Write it", &["my-site:a"])]), Reply::text("No.")];
     let run_id = start(factory, &session, replies, Vec::new());
     let (_, results) = ended(factory, &run_id, false);
@@ -681,6 +681,33 @@ fn a_hook_is_never_run_unasked_for_a_worker() {
         "{results:?}"
     );
     assert!(tasks(factory, &session.conversation).is_empty() && !marker.exists());
+    git(site, &["rm", "-q", ".githooks/post-checkout"]);
+    git(site, &["commit", "-q", "-m", "No hook"]);
+
+    // one in the manager's tree alone git does not run there, and is no reason to refuse
+    hook(&session.worktree, ".githooks/post-checkout", &marker);
+    let task_text = "Look at f";
+    let replies = vec![
+        calls(&[give("Free", task_text, &["my-site:f"])]),
+        call("task_wait", json!({})),
+        Reply::text("Done."),
+    ];
+    let run_id = start(
+        factory,
+        &session,
+        replies,
+        vec![(task_text, vec![Reply::text("Nothing to do.")])],
+    );
+    let (state, results) = ended(factory, &run_id, false);
+    assert_eq!(state, run::RunState::Completed, "{results:?}");
+    assert!(
+        results
+            .iter()
+            .any(|said| said.contains("in a worktree of its own") && said.contains(": Free.")),
+        "{results:?}"
+    );
+    assert_eq!(tasks(factory, &session.conversation).len(), 1);
+    assert!(!marker.exists());
     git(&session.worktree, &["rm", "-q", ".githooks/post-checkout"]);
     git(&session.worktree, &["commit", "-q", "-m", "No hook"]);
 

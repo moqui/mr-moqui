@@ -857,7 +857,10 @@ has a card under its answer, with its state and what it spent.
    repository and its path there whatever name it was given by, until its work is taken or dropped; another with one of them,
    or one inside or around it, is refused: a check against a bad split, not a lock.
 2. Your worktree of each repository they are in is made if you have none, and must have nothing uncommitted. The worker's own
-   worktree begins at its last commit, on the branch `agent/<conversation>-<task>`, before its run begins.
+   worktree begins at its last commit, on the branch `agent/<conversation>-<task>`, before its run begins. Making them asks
+   nobody, so where git would run a program of this machine as it fills a worktree of that repository (a hook, a filter or a
+   monitor, by its settings, read in the main tree as `vcs worktree` reads them) the task is refused (`runs_here`); make your
+   worktree with `vcs worktree`, which asks, and do that work yourself.
 3. The worker edits, runs specs and commits there alone, as you do in yours: in Auto-approve that runs unjudged. Any other
    tree, a push, `land`, `worktree`, `take` and `drop` are refused it; its `merge_main` merges your head. Its answer names its
    commits and the specs it ran, with the tree they ran on.
