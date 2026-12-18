@@ -1573,6 +1573,20 @@ fn cancel_agent_run(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     }
 }
 
+/// The usage of a turn an external harness reports, by its fields' `tokens`: `cacheWrite1hTokens` is the part of
+/// `cacheWriteTokens` written for an hour (Anthropic's `ephemeral_1h_input_tokens`), costed at twice the input price.
+fn step_usage(tokens: impl Fn(&str) -> u64) -> usage::Usage {
+    usage::Usage {
+        input: tokens("inputTokens"),
+        cached_input: tokens("cachedInputTokens"),
+        cache_write: tokens("cacheWriteTokens"),
+        cache_write_1h: tokens("cacheWrite1hTokens"),
+        cache_write_12h: 0,
+        output: tokens("outputTokens"),
+        reasoning: tokens("reasoningTokens"),
+    }
+}
+
 /// `record#AgentRunUsage`: the provider turns of a run an external harness works (`stepList`), each written as its
 /// `AgentRunStep` and priced at its model's prices; the run's totals rolled up, and its cancel requested when it passed
 /// `maxTokens` or `maxCost`. Server-side callers only (the harness's adapter): it is not allowed remotely.
@@ -1626,13 +1640,7 @@ fn record_agent_run_usage(parameters: &Parameters, facade: &EntityFacade) -> Out
             steps.push(super::run::external::ExternalStep {
                 seq: field(step, "stepSeq").and_then(|seq| seq.parse().ok()).unwrap_or(0),
                 model: field(step, "modelId"),
-                usage: usage::Usage {
-                    input: tokens(step, "inputTokens"),
-                    cached_input: tokens(step, "cachedInputTokens"),
-                    cache_write: tokens(step, "cacheWriteTokens"),
-                    output: tokens(step, "outputTokens"),
-                    reasoning: tokens(step, "reasoningTokens"),
-                },
+                usage: step_usage(|key| tokens(step, key)),
                 finish_reason: field(step, "finishReason"),
                 started: date(step, "startedDate"),
                 ended: date(step, "endedDate"),
@@ -2060,6 +2068,29 @@ mod tests {
     use super::*;
     use crate::conf::{EndpointConf, ModelConf, ProtocolId};
     use crate::provider::fake;
+
+    /// A harness's turn reads its 1-hour cache writes apart, which its cost counts at twice the input price.
+    #[test]
+    fn a_harness_turn_reads_its_one_hour_cache_writes() {
+        let fields = [
+            ("inputTokens", 9000),
+            ("cachedInputTokens", 4000),
+            ("cacheWriteTokens", 3000),
+            ("cacheWrite1hTokens", 2000),
+            ("outputTokens", 50),
+        ];
+        let usage = step_usage(|key| fields.iter().find(|(name, _)| *name == key).map_or(0, |(_, n)| *n));
+        assert_eq!(
+            (
+                usage.input,
+                usage.cached_input,
+                usage.cache_write,
+                usage.cache_write_1h,
+                usage.output
+            ),
+            (9000, 4000, 3000, 2000, 50)
+        );
+    }
 
     fn target(id: &str) -> registry::Target {
         fake::clear(id);

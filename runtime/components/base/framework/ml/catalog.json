@@ -844,7 +844,6 @@
         "second_device": "auto",
         "mtp_drafts": 2,
         "top_k": 20,
-        "parked_mb": 8192,
         "batches": true
       },
       "repository": "unsloth/Qwen4-35B-A3B-GGUF",
@@ -905,7 +904,7 @@
         {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["auto", "none", "cuda:0", "cuda:1", "cuda:2", "cuda:3"], "description": "A second GPU that holds the first layers whole: auto takes another CUDA GPU when the first lacks room; none keeps those layers' experts in RAM."},
         {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "Tokens the multi-token prediction block drafts a step; 0 loads no block (less memory, slower replies)."},
         {"name": "vision", "title": "Images", "type": "boolean", "unset": "yes, once its vision file is downloaded", "description": "Whether the model sees images, with its vision file downloaded beside it. Its tower takes 1.6 GiB of a GPU where the model leaves that much free; else it waits in RAM, and the first image may move some of the model's experts there."},
-        {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
+        {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "unset": "the server's ml@parked-mb (8192)", "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
         {"name": "prefixes", "title": "Shared openings", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "How many of its users' openings (the tools and instructions their conversations start with) are kept in the parked conversations' RAM, for a new conversation to go on from. 0 keeps none."},
         {"name": "cpu_expert_layers", "title": "Layers with experts in RAM", "type": "integer", "min": 0, "max": 64, "unset": "as many on the GPU as fit", "description": "The layers, from the first, whose experts stay in RAM."},
         {"name": "prefill_chunk", "title": "Prompt piece (tokens)", "type": "integer", "min": 16, "max": 16384, "unset": "512", "description": "The longest piece a prompt runs in on the GPU; it bounds the GPU's working area, and how long the other callers' replies wait for a step while a prompt runs."},

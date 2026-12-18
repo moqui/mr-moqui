@@ -51,7 +51,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value as Json};
 
-use moqui_core::context::{ErrorKind, ExecutionContextFactory};
+use moqui_core::context::{client_text, is_refusal_kind, ErrorKind, ExecutionContextFactory};
 pub use types::A2aError;
 
 /// An HTTP request to `/a2a` as the host hands it over.
@@ -482,8 +482,11 @@ impl From<A2aError> for Failure {
 }
 
 impl Failure {
-    /// A failure of the framework: a tarpit or an unavailable pool is said; anything else is logged with `what` and
-    /// is "Internal error" to the caller.
+    /// A failure of the framework: a tarpit or an unavailable pool is said, and so is a refusal by its kind, as
+    /// INVALID_PARAMS with its own client text, written for the caller as a service's is, without a script's stack or
+    /// the other indented diagnostic lines ([`moqui_core::context::client_text`]): a model the caller named that is not
+    /// there or is turned off, [`crate::registry::Registry::resolve_model`]; MD5-5. Anything else, a fault, is logged
+    /// with `what` and is "Internal error" to the caller.
     pub(crate) fn of(error: &moqui_lib::error::Error, what: &str) -> Self {
         match ErrorKind::of(error) {
             ErrorKind::Tarpit => {
@@ -496,6 +499,7 @@ impl Failure {
             ErrorKind::Unavailable => Failure::Reply(
                 refusal(503, "UNAVAILABLE", "the server is busy; try again").with_header("retry-after", "5"),
             ),
+            kind if is_refusal_kind(kind) => Failure::A2a(A2aError::invalid_params(client_text(error.message()))),
             _ => {
                 tracing::error!("A2A {what} failed: {error}");
                 Failure::A2a(A2aError::internal())

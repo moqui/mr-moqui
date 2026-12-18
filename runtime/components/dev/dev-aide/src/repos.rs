@@ -317,7 +317,7 @@ pub(crate) fn offer_load(context: &Context, location: &Path, out: &mut Parameter
     let reasons = match &found {
         None => vec!["it is not in a component directory this server reads".to_string()],
         Some(component) => match load::preview(&context.factory, &component.name) {
-            Err(err) => vec![err],
+            Err(err) => vec![err.to_string()],
             Ok(preview) => {
                 let mut reasons = preview.refusals;
                 if preview.restart_needed {

@@ -172,6 +172,8 @@ fn usage_of(usage: &api::Usage) -> Usage {
         input: usage.input,
         cached_input: usage.cached_input,
         cache_write: usage.cache_write,
+        cache_write_1h: 0,
+        cache_write_12h: 0,
         output: usage.output,
         reasoning: usage.reasoning,
     }

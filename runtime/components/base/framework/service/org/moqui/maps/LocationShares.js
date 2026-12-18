@@ -1972,6 +1972,56 @@ function status(p) {
     return {found: !!share, active: isActive(share, nowMillis())}
 }
 
+/**
+ * get#LiveShareCounts, for System › Monitor › Live location (plans/archive/Location-Sharing.md §1, "Monitor shows counts
+ * only"): how many shares are on now, how many of them have a guest link (an LsaLink entry not taken out), how many a chat
+ * link (a live location message's moqui.chat.ChatLiveShare), and how many end within the hour. Numbers only: the reads
+ * take a share's id, its end and whether it is ongoing, and nothing of an owner, a label, an audience, a link or a
+ * position; nothing of a share is answered or logged. A share with both kinds of link is in both counts, one with
+ * neither in liveCount alone. An ongoing share is not one that ends within the hour while location@allow-ongoing is
+ * true, since its end is moved forward. The shares are read in batches by their id.
+ */
+function liveCounts() {
+    const now = nowMillis()
+    const soon = now + HOUR
+    const endsMove = ongoingAllowed()
+    const counts = {liveCount: 0, guestLinkCount: 0, chatLinkCount: 0, endingSoonCount: 0}
+    // how many of a batch's shares have a row of the entity: each share once, however many rows it has
+    const sharesWith = (entity, shareIds, narrow) =>
+        Array.from(
+            narrow(find(entity).condition("locationShareId", "in", shareIds))
+                .selectField("locationShareId")
+                .distinct(true)
+                .list()
+        ).length
+    let after = null
+    for (;;) {
+        let batch = find(SHARE)
+            .condition("revokedDate", null)
+            .condition("endedDate", null)
+            .condition("thruDate", "greater", new Date(now))
+        if (after != null) batch = batch.condition("locationShareId", "greater", after)
+        const rows = Array.from(
+            batch
+                .selectField("locationShareId,thruDate,ongoing")
+                .orderBy("locationShareId")
+                .limit(CLEAN_BATCH)
+                .list()
+        )
+        if (!rows.length) break
+        const shareIds = rows.map(row => row.locationShareId)
+        counts.liveCount += rows.length
+        counts.endingSoonCount += rows.filter(row => millis(row.thruDate) <= soon && !(endsMove && yes(row.ongoing))).length
+        counts.guestLinkCount += sharesWith(AUDIENCE, shareIds, rowFind =>
+            rowFind.condition("audienceTypeEnumId", "LsaLink").condition("revokedDate", null)
+        )
+        counts.chatLinkCount += sharesWith("moqui.chat.ChatLiveShare", shareIds, rowFind => rowFind)
+        if (rows.length < CLEAN_BATCH) break
+        after = shareIds[shareIds.length - 1]
+    }
+    return counts
+}
+
 // ----- guest links (plans/archive/Location-Sharing.md §3.7): the public page Maps/SharedLocation.xml at /location/<selector>, its
 // secret in the link's fragment, posted by the page. The page answers the share's label, its purpose text and its latest
 // position with its age, on the outline or a basemap the installation marks public, and nothing else. -----
@@ -2249,7 +2299,7 @@ function roomJoined(p) {
     return {notifiedCount}
 }
 
-const operations = {create, update, stop, revoke, report, xmppReport, xmppLast, meshReport, findMine, findShared, get, deleteTrail, clean, indicator, appShare, deviceShares, status,
+const operations = {create, update, stop, revoke, report, xmppReport, xmppLast, meshReport, findMine, findShared, get, deleteTrail, clean, indicator, appShare, deviceShares, status, liveCounts,
     chatAudience: revokeChatAudience, linkCheck, linkRead, shareRecord, recordShares, remind, roomLeft, roomJoined}
 
 function execute(op, parameters) {

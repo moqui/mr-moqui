@@ -70,6 +70,11 @@ impl Log {
     }
 }
 
+/// A time past the idle unload of [`config`]'s.
+fn past_idle() -> Instant {
+    Instant::now() + Duration::from_secs((config().idle_unload_minutes + 1) * 60)
+}
+
 fn config() -> EngineConfig {
     EngineConfig {
         max_concurrent: 2,
@@ -184,7 +189,7 @@ fn an_embed_session_loads_once_and_answers_float_vectors() {
     assert_eq!(log.lines().len(), 2, "reuse itself does not load");
     drop(again);
     settled(&engine);
-    assert_eq!(engine.unload_idle(Instant::now() + Duration::from_secs(3600)), 1);
+    assert_eq!(engine.unload_idle(past_idle()), 1);
     assert!(engine.loaded().is_empty());
 }
 
@@ -1293,7 +1298,7 @@ fn sessions_share_the_weights_after_the_collector_frees_the_state_dict_and_free_
     drop((again, second));
     settled(&engine);
     assert!(cached(), "idle sessions keep the weights");
-    assert_eq!(engine.unload_idle(Instant::now() + Duration::from_secs(16 * 60)), 2);
+    assert_eq!(engine.unload_idle(past_idle()), 2);
     let deadline = Instant::now() + Duration::from_secs(10);
     while cached() {
         assert!(

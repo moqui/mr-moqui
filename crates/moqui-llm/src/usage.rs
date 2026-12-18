@@ -79,13 +79,17 @@ const SUMMARY_FIELDS: [&str; 9] = [
 pub const NO_USER: &str = "_NA_";
 
 /// The tokens of one provider call, normalized across the protocols: `input` is the whole prompt, of which
-/// `cached_input` was read from the provider's cache and `cache_write` written to it; `reasoning` is the part of
-/// `output` spent reasoning. (Anthropic reports cache reads and writes beside its input tokens; its decoder adds them in.)
+/// `cached_input` was read from the provider's cache and `cache_write` written to it, of which `cache_write_1h` was
+/// written to be kept an hour (Anthropic's 1-hour cache) and `cache_write_12h` twelve hours (OpenAI's); `reasoning` is
+/// the part of `output` spent reasoning.
+/// (Anthropic reports cache reads and writes beside its input tokens; its decoder adds them in.)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Usage {
     pub input: u64,
     pub cached_input: u64,
     pub cache_write: u64,
+    pub cache_write_1h: u64,
+    pub cache_write_12h: u64,
     pub output: u64,
     pub reasoning: u64,
 }
@@ -113,14 +117,17 @@ impl Usage {
         self.input = self.input.saturating_add(other.input);
         self.cached_input = self.cached_input.saturating_add(other.cached_input);
         self.cache_write = self.cache_write.saturating_add(other.cache_write);
+        self.cache_write_1h = self.cache_write_1h.saturating_add(other.cache_write_1h);
+        self.cache_write_12h = self.cache_write_12h.saturating_add(other.cache_write_12h);
         self.output = self.output.saturating_add(other.output);
         self.reasoning = self.reasoning.saturating_add(other.reasoning);
     }
 }
 
 /// The cost of `usage` at `prices` (per million tokens): the input that was neither read from nor written to the cache
-/// at the input price, cache reads and writes at theirs (the input price when they have none), and the output at the
-/// output price. `None` when the model has no prices.
+/// at the input price, cache reads and writes at theirs (the input price when they have none), except that a write kept
+/// an hour costs twice the input price (Anthropic's) and one kept twelve hours 2.5 times (OpenAI's), and the output at
+/// the output price. `None` when the model has no prices.
 pub fn cost(prices: &Prices, usage: &Usage) -> Option<Decimal> {
     if prices.is_unknown() {
         return None;
@@ -133,10 +140,14 @@ pub fn cost(prices: &Prices, usage: &Usage) -> Option<Decimal> {
         .input
         .saturating_sub(usage.cached_input)
         .saturating_sub(usage.cache_write);
+    let write_1h = usage.cache_write_1h.min(usage.cache_write);
+    let write_12h = usage.cache_write_12h.min(usage.cache_write - write_1h);
     let tokens = |count: u64, price: Decimal| Decimal::from(count).checked_mul(price).unwrap_or_default();
     let total = tokens(plain, input)
         + tokens(usage.cached_input, cached)
-        + tokens(usage.cache_write, write)
+        + tokens(usage.cache_write - write_1h - write_12h, write)
+        + tokens(write_1h, input.saturating_mul(Decimal::TWO))
+        + tokens(write_12h, input.saturating_mul(Decimal::new(25, 1)))
         + tokens(usage.output, output);
     Some((total / Decimal::from(1_000_000)).round_dp(8).normalize())
 }
@@ -546,6 +557,8 @@ impl Totals {
             input: count("inputTokens"),
             cached_input: count("cachedInputTokens"),
             cache_write: count("cacheWriteTokens"),
+            cache_write_1h: 0,
+            cache_write_12h: 0,
             output: count("outputTokens"),
             reasoning: count("reasoningTokens"),
         });

@@ -40,3 +40,19 @@ pub fn require_passed_run(factory: &moqui_core::context::ExecutionContextFactory
 /// What the gate says of a deploy that is not attested while it is on.
 pub const GATE_REFUSAL: &str = "this server deploys a commit only with an attestation that it passed its \
      environment's pipeline (component-deploy require-passed-run): deploy it from its repository's environment";
+
+pub(crate) use moqui_core::context::{Error, ErrorKind};
+
+/// A refusal of `kind`, made where it is decided: a service that records it by its kind (`services::add_caught`)
+/// answers 400, which a client does not retry (MD5-5), or 403 for `Unauthorized`. What failed rather than was refused
+/// is `Error::new`, a fault.
+#[track_caller]
+pub(crate) fn refused(kind: ErrorKind, text: impl Into<String>) -> Error {
+    Error::of_kind(kind, text)
+}
+
+/// A caught error with its own text and the kind of the first framework error in its chain: a refusal another crate
+/// made stays one, and an I/O, database or parse error is a fault.
+pub(crate) fn caught(err: impl std::error::Error + 'static) -> Error {
+    Error::of_kind(ErrorKind::of(&err), err.to_string())
+}

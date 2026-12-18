@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use moqui_core::context::ExecutionContextFactory;
 
 use super::{
-    check_name, check_url, clone_directory, component_name, final_location, git_command, network_allowed,
-    with_listed_sets, DeployRequest, Storage,
+    caught, check_name, check_url, clone_directory, component_name, final_location, git_command, network_allowed,
+    with_listed_sets, DeployRequest, Error, ErrorKind, Storage,
 };
 
 #[test]
@@ -33,7 +33,11 @@ fn a_deploy_fetches_over_https_or_ssh_only() {
         "git://example.com/repo.git",
         "https:///repo.git",
     ] {
-        assert!(check_url(refused).is_err(), "{refused}");
+        assert_eq!(
+            check_url(refused).unwrap_err().kind(),
+            ErrorKind::BadRequest,
+            "{refused}"
+        );
     }
 }
 
@@ -164,7 +168,8 @@ fn on_production_an_internal_or_unknown_deploy_host_is_refused() {
     .collect();
     moqui_core::web::TEST_PRODUCTION.with(|flag| flag.set(None));
     for refused in &checked[..4] {
-        assert!(refused.is_err(), "{checked:?}");
+        let kind = refused.as_ref().map_err(Error::kind);
+        assert_eq!(kind, Err(ErrorKind::BadRequest), "{checked:?}");
     }
     assert!(checked[4].is_ok(), "{checked:?}");
 }
@@ -182,6 +187,29 @@ fn a_component_name_is_one_directory_name() {
         "mr-pass"
     );
     assert!(component_name(b"<component/>").is_err());
+}
+
+/// MD5-5: a refusal has a client kind where it is made, and what failed has none, so the service that records the
+/// error by its kind answers 400 for the first, which a client does not retry, and 500 for the second, which it may.
+#[test]
+fn a_refusal_has_a_client_kind_and_a_failed_git_command_is_a_fault() {
+    let dirs = ["components/addon".to_string()];
+    let err = clone_directory(Path::new("/srv/moqui/runtime"), "elsewhere", &dirs).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::BadRequest, "{err}");
+    assert_eq!(check_name("../conf").unwrap_err().kind(), ErrorKind::BadRequest);
+    // what was fetched is not a component: the same branch is refused again
+    for manifest in ["<component/>", "<component"] {
+        let err = component_name(manifest.as_bytes()).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unprocessable, "{manifest}: {err}");
+    }
+    // git ran and failed (or is not installed): nothing was refused
+    let err = git_command(None, &DeployRequest::default(), &["no-such-git-command"], None).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::General, "{err}");
+    // a refusal another crate made keeps its kind and its text, an I/O error has no kind
+    let branch: moqui_lib::error::Error = Error::of_kind(ErrorKind::NotFound, "no such branch").into();
+    let err = caught(branch);
+    assert_eq!((err.kind(), err.message()), (ErrorKind::NotFound, "no such branch"));
+    assert_eq!(caught(std::io::Error::other("disk full")).kind(), ErrorKind::General);
 }
 
 #[test]
@@ -341,8 +369,9 @@ fn a_working_clone_fetch_is_refused_in_sim_mode() {
     let refused = network_allowed(context.factory(), url);
     entity.set_sim_active(false);
     let err = refused.unwrap_err();
-    assert!(err.contains("sim mode"), "{err}");
-    assert!(!err.contains("secret-token"), "{err}");
+    assert!(err.message().contains("sim mode"), "{err}");
+    assert_eq!(err.kind(), ErrorKind::Conflict);
+    assert!(!err.message().contains("secret-token"), "{err}");
 }
 
 const SECRET: &str = "issued-by-this-target-0123456789";
@@ -431,9 +460,10 @@ fn the_gate_refuses_an_unattested_stale_forged_misaddressed_or_unallowed_deploy_
     let now = moqui_core::service::util::now_millis();
 
     // a deploy from this server's own pages, with no attestation
+    let err = gate_commit(factory, "site", COMMIT).unwrap_err();
     assert_eq!(
-        gate_commit(factory, "site", COMMIT),
-        Err(crate::deploy::GATE_REFUSAL.to_string())
+        (err.kind(), err.message()),
+        (ErrorKind::Conflict, crate::deploy::GATE_REFUSAL)
     );
     // a good attestation verifies, and in its deploy lets in its component at its commit only
     let (text, signature) = attested(SECRET, now - 1_000);
@@ -451,31 +481,32 @@ fn the_gate_refuses_an_unattested_stale_forged_misaddressed_or_unallowed_deploy_
         assert!(gate_commit(factory, "other", COMMIT).is_err());
     }
     assert!(gate_commit(factory, "site", COMMIT).is_err(), "only for its own deploy");
-    assert!(gate().is_err(), "no attestation, no permission: COMPONENT_DEPLOY again");
+    // no attestation, no permission: COMPONENT_DEPLOY again, an authorization refusal (a 403), not a conflict
+    let err = gate().unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unauthorized, "{err}");
+    assert!(err.message().contains("COMPONENT_DEPLOY"), "{err}");
 
     // stale
     let (old, old_signature) = attested(SECRET, now - 301_000);
     let err = verify_attestation(factory, &old, &old_signature, now).unwrap_err();
-    assert!(err.contains("too old"), "{err}");
+    assert!(err.message().contains("too old"), "{err}");
     // forged (another secret) and altered: one refusal, a failed sign-in, the secret in neither
     let _ = moqui_core::web::take_auth_failure();
     let (forged, forged_signature) = attested("another-secret-entirely-0123456789", now);
-    assert_eq!(
-        verify_attestation(factory, &forged, &forged_signature, now),
-        Err(NOT_ACCEPTED.to_string())
-    );
+    let err = verify_attestation(factory, &forged, &forged_signature, now).unwrap_err();
+    assert_eq!((err.kind(), err.message()), (ErrorKind::BadRequest, NOT_ACCEPTED));
     assert!(
         moqui_core::web::take_auth_failure(),
         "a forged attestation is a failed sign-in"
     );
     let err = verify_attestation(factory, &text.replace("\"site\"", "\"other\""), &signature, now).unwrap_err();
-    assert_eq!(err, NOT_ACCEPTED);
+    assert_eq!(err.message(), NOT_ACCEPTED);
     // addressed to another server that shares the secret
     let mut elsewhere = attestation(now);
     elsewhere.audience = "https://other-target.example.com".to_string();
     let (text, signature) = signed(SECRET, &elsewhere);
     let err = verify_attestation(factory, &text, &signature, now).unwrap_err();
-    assert!(err.contains("addressed to another server"), "{err}");
+    assert!(err.message().contains("addressed to another server"), "{err}");
     // signed, but of a component, a repository or a branch no allow entry names
     for (component, url, branch) in [
         ("admin-tools", SOURCE_URL, "refs/heads/main"),
@@ -489,7 +520,7 @@ fn the_gate_refuses_an_unattested_stale_forged_misaddressed_or_unallowed_deploy_
         let (text, signature) = signed(SECRET, &unallowed);
         let err = verify_attestation(factory, &text, &signature, now).unwrap_err();
         assert!(
-            err.contains("component-deploy allow"),
+            err.message().contains("component-deploy allow"),
             "{component} {url} {branch}: {err}"
         );
     }
@@ -513,10 +544,8 @@ fn a_server_with_no_secret_refuses_as_for_a_forged_signature_and_the_gate_is_off
     assert!(gate_commit(factory, "site", COMMIT).is_ok());
     let (text, signature) = attested(SECRET, now);
     let _ = moqui_core::web::take_auth_failure();
-    assert_eq!(
-        verify_attestation(factory, &text, &signature, now),
-        Err(NOT_ACCEPTED.to_string())
-    );
+    let err = verify_attestation(factory, &text, &signature, now).unwrap_err();
+    assert_eq!((err.kind(), err.message()), (ErrorKind::BadRequest, NOT_ACCEPTED));
     assert!(moqui_core::web::take_auth_failure());
 
     let unknown = format!(
@@ -527,7 +556,7 @@ fn a_server_with_no_secret_refuses_as_for_a_forged_signature_and_the_gate_is_off
     let factory = context.factory();
     let _entered = context.enter();
     let err = verify_attestation(factory, &text, &signature, now).unwrap_err();
-    assert!(err.contains("addressed to another server"), "{err}");
+    assert!(err.message().contains("addressed to another server"), "{err}");
 }
 
 /// The claim of an attestation (docs/tools/Component-Deploy.md "The gate"): of many deploys of one attestation at
@@ -557,10 +586,10 @@ fn an_attestation_is_claimed_once_and_never_for_an_older_one() {
         .count();
     assert_eq!(claimed, 1, "one deploy of an attestation goes on");
     let err = claim_attestation(&factory, &same).unwrap_err();
-    assert!(err.contains("not taken again"), "{err}");
+    assert!(err.message().contains("not taken again"), "{err}");
     // older: no rolling back to an older attested commit
     let err = claim_attestation(&factory, &attestation(now - 1)).unwrap_err();
-    assert!(err.contains("not taken again"), "{err}");
+    assert!(err.message().contains("not taken again"), "{err}");
     // newer: taken, and the older one stays refused
     assert!(claim_attestation(&factory, &attestation(now + 1)).is_ok());
     assert!(claim_attestation(&factory, &attestation(now)).is_err());
@@ -601,11 +630,11 @@ fn an_attested_deploy_records_its_claim_so_a_replay_is_refused() {
     let newer = deploy_attested(factory, &fresh, &fresh_signature).unwrap_err();
     entity.set_sim_active(false);
     assert!(
-        first.contains("sim mode") || first.contains("git resources are not installed"),
+        first.message().contains("sim mode") || first.message().contains("git resources are not installed"),
         "{first}"
     );
-    assert!(replay.contains("not taken again"), "{replay}");
-    assert!(!newer.contains("not taken again"), "{newer}");
+    assert!(replay.message().contains("not taken again"), "{replay}");
+    assert!(!newer.message().contains("not taken again"), "{newer}");
 }
 
 /// An attested deploy of a component deployed from git already updates it only from the same repository URL and the
@@ -629,13 +658,13 @@ fn an_attested_deploy_takes_only_its_components_repository_url_branch_and_staged
     );
     let (text, signature) = attested(SECRET, now - 2_000);
     let err = deploy_attested(factory, &text, &signature).unwrap_err();
-    assert!(err.contains("another repository URL"), "{err}");
+    assert!(err.message().contains("another repository URL"), "{err}");
     deployed(&entity, &[("remoteUrl", SOURCE_URL), ("branch", "main")]);
     let mut release = attestation(now - 1_000);
     release.ref_name = "refs/heads/release".to_string();
     let (text, signature) = signed(SECRET, &release);
     let err = deploy_attested(factory, &text, &signature).unwrap_err();
-    assert!(err.contains("deployed from the branch main"), "{err}");
+    assert!(err.message().contains("deployed from the branch main"), "{err}");
 
     let good = attestation(now);
     let staged = |component: &str, commit: &str| DeployPreview {
@@ -645,7 +674,10 @@ fn an_attested_deploy_takes_only_its_components_repository_url_branch_and_staged
     };
     assert!(check_staged(&staged("site", COMMIT), &good).is_ok());
     let err = check_staged(&staged("site", OTHER_COMMIT), &good).unwrap_err();
-    assert!(err.contains("the branch main holds site at fedcba987654"), "{err}");
+    assert!(
+        err.message().contains("the branch main holds site at fedcba987654"),
+        "{err}"
+    );
     assert!(check_staged(&staged("other", COMMIT), &good).is_err());
 }
 
@@ -738,7 +770,7 @@ fn under_the_gate_a_start_and_another_member_write_only_an_attested_commit() {
     assert!(gate_restore(factory, "site", COMMIT).is_ok());
     assert!(gate_restore(factory, "site", OTHER_COMMIT).is_err());
     let err = gate_restore(factory, "site", "").unwrap_err();
-    assert!(err.contains("its head"), "{err}");
+    assert!(err.message().contains("its head"), "{err}");
 
     let open = ExecutionContextFactory::test_context();
     let _entered = open.enter();
@@ -806,7 +838,7 @@ fn an_attested_update_puts_in_place_only_the_attested_head() {
     moved.commit_id.clone_from(&first);
     let (text, signature) = signed(SECRET, &moved);
     let err = deploy_attested(factory, &text, &signature).unwrap_err();
-    assert!(err.contains("deploy its new head"), "{err}");
+    assert!(err.message().contains("deploy its new head"), "{err}");
     // update's own check of the commit it is about to put in place
     {
         let _scope = AttestedScope::enter(Attested {
@@ -845,7 +877,7 @@ fn an_attested_update_puts_in_place_only_the_attested_head() {
     back.issued_at = now + 1_000;
     // not marked a rollback: the branch's head only, as an attested deploy
     let err = super::deploy_managed(factory, &serde_json::to_string(&back).unwrap()).unwrap_err();
-    assert!(err.contains("deploy its new head"), "{err}");
+    assert!(err.message().contains("deploy its new head"), "{err}");
     back.issued_at = now + 1_500;
     let mut rollback = serde_json::to_value(&back).unwrap();
     rollback["rollback"] = serde_json::Value::Bool(true);
@@ -860,7 +892,8 @@ fn an_attested_update_puts_in_place_only_the_attested_head() {
     failed.run_status = "failure".to_string();
     failed.issued_at = now + 2_000;
     let err = super::deploy_managed(factory, &serde_json::to_string(&failed).unwrap()).unwrap_err();
-    assert!(err.contains("not an attestation of a passed run"), "{err}");
+    assert!(err.message().contains("not an attestation of a passed run"), "{err}");
+    assert_eq!(err.kind(), ErrorKind::BadRequest);
     assert!(super::deploy_managed(factory, "not json").is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -914,10 +947,8 @@ fn an_attestation_under_the_previous_secret_is_taken_while_it_is_set() {
     let factory = context.factory();
     let _entered = context.enter();
     let (text, signature) = attested(SECRET, now - 1_000);
-    assert_eq!(
-        verify_attestation(factory, &text, &signature, now),
-        Err(NOT_ACCEPTED.to_string())
-    );
+    let err = verify_attestation(factory, &text, &signature, now).unwrap_err();
+    assert_eq!((err.kind(), err.message()), (ErrorKind::BadRequest, NOT_ACCEPTED));
 }
 
 /// DG13: an attested deploy's fetch token is that fetch's alone: the kept repository's row stores no credential of a
@@ -960,4 +991,22 @@ fn a_one_time_fetch_token_is_kept_nowhere() {
         kept("component-kept", false),
         ("deploy".to_string(), "mqcd_0123".to_string())
     );
+}
+
+/// An update of a component with no `DeployedComponent` row is the refusal "not deployed"; an error reading the row
+/// (the database) stays a fault, not that refusal.
+#[test]
+fn an_update_of_no_row_is_not_deployed_and_a_database_error_stays_a_fault() {
+    let absent = super::deployed("site", Ok(None)).unwrap_err();
+    assert_eq!(
+        (absent.kind(), absent.message()),
+        (ErrorKind::NotFound, "site is not deployed")
+    );
+    let failed = super::deployed("site", Err(Error::new("the database did not answer"))).unwrap_err();
+    assert!(
+        !moqui_core::context::is_refusal_kind(failed.kind()),
+        "{:?}",
+        failed.kind()
+    );
+    assert_eq!(failed.message(), "the database did not answer");
 }
