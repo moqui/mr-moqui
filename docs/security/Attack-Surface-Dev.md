@@ -249,8 +249,11 @@ the session's own worktree, where other changes are free (`steers_agents`, `crat
 root's `AGENTS.md`, at its top or in a folder, or one whose working text is not the committed one, is named as
 information only, and every `source` answer of it, each page, a grep, and a folder's search that matches it, comes back
 wrapped as untrusted (`<untrusted from="repository authors">` and an `untrusted` field, `source.rs` `marked`). The
-marker covers `AGENTS.md` only: the other files of a clone reach the model as file text, as any file a tool reads does. The text is cut at
-`dev-aide@agents-file-max-chars`, and resolved through `Context::resolve`, so a root's denied places are not read.
+marker covers `AGENTS.md` only: the other files of a clone reach the model as file text, as any file a tool reads does.
+The followed text goes in a `<repository-instructions root="…">` block whose marker `elide_markers` removes from the
+file's text (`WRAPPER_TAGS`, `crates/moqui-llm/src/prompt.rs`), so the file cannot close it; all of it together is cut at
+`dev-aide@agents-file-max-chars`, and a path is resolved through `Context::resolve`, so a root's denied places are not
+read.
 
 The `hosting` tool's reads run under the agent's read fence with a permit for the connected server's origin (`src/agent/hosting.rs:266`, `fence::enter_remote`), which the client checks before it lifts the fence for that GET. A successful answer reaches the model wrapped as untrusted (`hosting.rs:219`); a failure's text is the tool error's `instruction` (`hosting.rs:189`; `crates/moqui-llm/src/tools/format.rs:130`).
 

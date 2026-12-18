@@ -24,9 +24,9 @@ along with this software (see the LICENSE.md file). If not, see
     minutes, the MB its tree and what it writes there may take, and how many go at once on the server, the others waiting; and
     the agent-build-* limits of one that builds Rust: the same, agent-build-slots for how many go at once, which is as many
     volumes as are kept for their target, and agent-build-target-mb for what one of those may take; and
-    hosted-max-deleted, the most files a delete of a hosted root's folder removes in its one commit; and for a root's AGENTS.md
-    in the agents' conversations, agents-file-max-chars, past which its text is cut, and agents-file-min-window, the model's
-    context window in tokens below which a followed one is only named. -->
+    hosted-max-deleted, the most files a delete of a hosted root's folder removes in its one commit; and for the roots'
+    AGENTS.md in the agents' conversations, agents-file-max-chars, the most of the followed ones' text together, shared out
+    alike, and agents-file-min-window, the model's context window in tokens below which a followed one is only named. -->
 <moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
     <screen-facade>
         <screen location="component://webroot/screen/webroot/apps.xml">

@@ -685,13 +685,15 @@ features, and Dev Assist's page with the model it would run on now.
 
 **A repository's AGENTS.md** (`src/agent/agents_file.rs`). Dev Assist and its workers, each agent that is offered
 `source`, `check` or `propose_edit`, are told the `AGENTS.md` at the top of each root their session reads, once in a
-conversation, in a note after its first message that stays in the history: a root whose AGENTS.md is followed
-(Settings › Roots, [the Workspace](#the-guided-tools-and-the-workspace)) as "Instructions of repository <root>", its text
-as committed at the head of the root's main tree (never a working tree's, which an agent may have written), cut at `agents-file-max-chars` (16,000) with where to read on, or, when the model's window is under
-`agents-file-min-window` (100,000 tokens), a line naming it to read before changing files; another root's with a line
-that it is information by the repository's authors, which `source` then answers marked untrusted. An `AGENTS.md` of a
-folder below a root's top is named in the answer of the first `source` read of a file under it in a conversation, by the
-same rule; `propose_edit` proposes nothing the first time it reaches such a folder, and names the file to read first.
+conversation, in a note after its first message that stays in the history. A root whose AGENTS.md is followed (Settings ›
+Roots, [the Workspace](#the-guided-tools-and-the-workspace)) is told as "Instructions of repository <root>": its text as
+committed at the head of the root's main tree (never a working tree's, which an agent may have written), in a
+`<repository-instructions root="…">` block that no text of the file can close, cut at `agents-file-max-chars` (16,000,
+for all followed roots together, shared out alike) with where to read on; or, when the model's window is under
+`agents-file-min-window` (100,000 tokens), a line naming it to read before changing files. Another root's is a line that
+it is information by the repository's authors, which `source` then answers marked untrusted, each page and grep of it.
+An `AGENTS.md` of a folder below a root's top is named in the answer of the first `source` read of a file under it in a
+conversation, by the same rule, and in what `propose_edit` wrote in such a folder.
 
 **The role skills** (`skill/hemp-*.md`, [plans/Dev-HEMP.md §10](../../plans/Dev-HEMP.md#10-agents)) do or draft the
 HEMP steps, each citing the sections of the [book](../../runtime/components/dev/dev-aide/book/README.md) it works from,
@@ -1229,7 +1231,7 @@ The `dev-aide` conf element (the component's `MoquiConf.xml`; Settings stores so
 | `agent-build-slots` | 2 | Builds at once on the server, and the volumes kept for their `target`; 0 for none |
 | `agent-build-target-mb` | 40960 | The most one of those volumes may take |
 | `hosted-max-deleted` | 2000 | The most files a delete of a hosted root's folder removes in its one commit; a folder with more is refused |
-| `agents-file-max-chars` | 16000 | Past this a root's [AGENTS.md](#dev-assist) in an agent's conversation is cut, with where to read on |
+| `agents-file-max-chars` | 16000 | The most characters of the followed roots' [AGENTS.md](#dev-assist) in an agent's conversation, all together, shared out alike; each is cut at its share, with where to read on |
 | `agents-file-min-window` | 100000 | Below this model window, in tokens, a followed AGENTS.md is only named |
 
 The framework's `dev-reload` element (`MoquiDefaultConf.xml`) has the dev tools' own: `index-writers` (3), the
