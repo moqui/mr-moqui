@@ -13,7 +13,7 @@ change.
 | 0. Plan record and sweep | Done: [what was not built](Data-Model-Review2-Sweep.md), with what the user decided of it |
 | 1. PostgreSQL types, collation and indexes | Built December 18, with the retirement path of step 2 |
 | 2. Framework model | Built December 18 |
-| 3. Extensions (K5) | Open |
+| 3. Extensions (K5) | Built December 18 |
 | 4. Mantle fields | Open |
 | 5. The sweep: shapes, lifecycles, the listed names | Open |
 | 6. Finds and locking | Open |
@@ -56,6 +56,15 @@ have it rightly; what was missing was `use="logging"`, which the real logs now h
 `ServiceJobRun`, `SecretAccessLog`, `DatabaseAudit`, `ArtifactAuthzFailure`, `UserLoginHistory`), and the lint goes by it. Item 7:
 a table partitioned by time in the database, its key wider than the model's, works with the model unchanged
 ([Run-Deploy](../docs/Run-Deploy.md#logs-that-grow)), so no key needed a date.
+
+Step 3: the extensions are read with their work effort or request in one view (`WorkEffortAndMethod`,
+`WorkEffortAndProduction`, `RequestAndOrderChange`, `RequestItemAndOrderChange`) and written through one module each
+(`WorkMethods.js`, `RunRecords.js`, `OrderChangeRecords.js`), which map the names the services take. An entity update ignores a
+name that is no field, so a write left on the old entity is silent: look for them by structure, not by line. The rule
+that gives an order change its order's seller moved with `orderId` to an entity rule of `OrderChangeRequest`.
+
+`moqui test` databases no longer wait for the disk (`scratch-cluster` in the cluster directory, written only by the
+scratch runtime): twelve workers restored their databases in seconds where sixteen had taken 325.
 
 **What the check corrected in the review.** Item 5: a subscription request writes one row per topic with the same
 `requestKey`, a file can be staged again under the same `importKey`, a suppression has a row per period, and a repeated
