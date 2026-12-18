@@ -1654,7 +1654,7 @@ fn messaged(bridge_id: &str, external_room_id: &str) -> Result<bool, String> {
             let accepted = facade
                 .find("moqui.chat.ChatBridgeDelivery")?
                 .eq("chatRoomBridgeId", Value::string(&id))
-                .eq("statusEnumId", Value::string("CdsAccepted"))
+                .eq("statusId", Value::string("CdsAccepted"))
                 .disable_authz()
                 .count()?;
             if accepted > 0 {

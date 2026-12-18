@@ -1022,7 +1022,7 @@ along with this software (see the LICENSE.md file). If not, see
                 recordList: Array.from(access.recordList || [])}
             if (opened && ec.user.userId) {
                 const recent = ec.entity.makeValue('moqui.resource.ResourceRecent')
-                recent.setFields({userId: ec.user.userId, driveId: driveId, path: path, lastOpenedDate: ec.user.nowTimestamp}, true, null, null)
+                recent.setFields({userId: ec.user.userId, driveId: driveId, path: path, pathHash: ec.resource.digestText(path), lastOpenedDate: ec.user.nowTimestamp}, true, null, null)
                 recent.createOrUpdate()
             }
         ]]></script></actions>
@@ -1381,7 +1381,8 @@ along with this software (see the LICENSE.md file). If not, see
             const done = written.filter((row) => row.outcome !== 'failed').map((row) => row.path)
             if (ec.user.userId) for (const donePath of done) {
                 const recent = ec.entity.makeValue('moqui.resource.ResourceRecent')
-                recent.setFields({userId: ec.user.userId, driveId: driveId, path: donePath, lastModifiedDate: ec.user.nowTimestamp}, true, null, null)
+                recent.setFields({userId: ec.user.userId, driveId: driveId, path: donePath, pathHash: ec.resource.digestText(donePath),
+                    lastModifiedDate: ec.user.nowTimestamp}, true, null, null)
                 recent.createOrUpdate()
             }
             ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({driveId: driveId, pathList: done}).disableAuthz().call()
@@ -1512,7 +1513,7 @@ along with this software (see the LICENSE.md file). If not, see
             versionName = result.versionName ?? (change ? change.versionName : null)
             if (ec.user.userId) {
                 const recent = ec.entity.makeValue('moqui.resource.ResourceRecent')
-                recent.setFields({userId: ec.user.userId, driveId: driveId, path: path, lastModifiedDate: ec.user.nowTimestamp}, true, null, null)
+                recent.setFields({userId: ec.user.userId, driveId: driveId, path: path, pathHash: ec.resource.digestText(path), lastModifiedDate: ec.user.nowTimestamp}, true, null, null)
                 recent.createOrUpdate()
             }
             ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({driveId: driveId, pathList: [path]}).disableAuthz().call()
@@ -1628,7 +1629,7 @@ along with this software (see the LICENSE.md file). If not, see
                 .replace(/[\u0000-\u001f\u007f<>&"]+/g, ' ').trim().slice(0, 200)
             ec.resource.putContent(`${root}/${path}`, bytes, note)
             const recent = ec.entity.makeValue('moqui.resource.ResourceRecent')
-            recent.setFields({userId: ec.user.userId, driveId, path, lastModifiedDate: ec.user.nowTimestamp}, true, null, null)
+            recent.setFields({userId: ec.user.userId, driveId, path, pathHash: ec.resource.digestText(path), lastModifiedDate: ec.user.nowTimestamp}, true, null, null)
             recent.createOrUpdate()
             ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({driveId, pathList: [path]}).disableAuthz().call()
         ]]></script></actions>
@@ -1702,7 +1703,7 @@ along with this software (see the LICENSE.md file). If not, see
                     row.update()
                 }
             }
-            // the path is part of the recent list's key: a new row, and the old one removed
+            // the path's hash is part of the recent list's key: a new row, and the old one removed
             for (const entityName of ['moqui.resource.ResourceRecent']) {
                 for (const row of ec.entity.find(entityName).condition('driveId', driveId).list()) {
                     const next = moved(row.path)
@@ -1710,6 +1711,7 @@ along with this software (see the LICENSE.md file). If not, see
                     const copy = ec.entity.makeValue(entityName)
                     copy.setFields(row.getMap ? row.getMap() : row, true, null, null)
                     copy.path = next
+                    copy.pathHash = ec.resource.digestText(next)
                     copy.createOrUpdate()
                     row.delete()
                 }
@@ -2279,7 +2281,7 @@ along with this software (see the LICENSE.md file). If not, see
             row.setSequencedIdPrimary()
             shareId = row.resourceShareId
             const fields = {driveId: driveId, path: path, isDirectory: isDirectory ? 'Y' : 'N', permissionEnumId: permissionEnumId,
-                expireDate: expireDate ?? null, note: note || null, createdByUserId: ec.user.userId || null, createdDate: ec.user.nowTimestamp,
+                expireDate: expireDate ?? null, comments: note || null, createdByUserId: ec.user.userId || null, createdDate: ec.user.nowTimestamp,
                 openedCount: 0}
             if (link) {
                 linkToken = ec.user.randomString(32)
@@ -2395,7 +2397,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const sharePath = clean(share.path)
                 const row = {shareId: share.resourceShareId, driveId: share.driveId, path: sharePath, name: sharePath ? sharePath.slice(sharePath.lastIndexOf('/') + 1) : null,
                     isDirectory: share.isDirectory === 'Y', permissionEnumId: share.permissionEnumId ?? null, expireDate: toMillis(share.expireDate),
-                    note: share.note ?? null, createdByUserId: share.createdByUserId ?? null, createdByName: nameOf(share.createdByUserId),
+                    note: share.comments ?? null, createdByUserId: share.createdByUserId ?? null, createdByName: nameOf(share.createdByUserId),
                     createdDate: toMillis(share.createdDate), revokedDate: toMillis(share.revokedDate), ended: ended}
                 const mine = share.createdByUserId === userId
                 if (share.isLink === 'Y') {
@@ -2636,7 +2638,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!under(share.path)) continue
                 const kind = share.isLink === 'Y' ? 'link' : 'share'
                 activityList.push({action: kind, date: toMillis(share.createdDate), userId: share.createdByUserId ?? null,
-                    note: share.note ?? null, shareId: share.resourceShareId, paths: [clean(share.path)], permissionEnumId: share.permissionEnumId ?? null,
+                    note: share.comments ?? null, shareId: share.resourceShareId, paths: [clean(share.path)], permissionEnumId: share.permissionEnumId ?? null,
                     sharedWithUserId: share.userId ?? null})
                 if (share.revokedDate != null) activityList.push({action: 'revoke', date: toMillis(share.revokedDate), userId: null,
                     shareId: share.resourceShareId, paths: [clean(share.path)]})
@@ -2723,7 +2725,7 @@ along with this software (see the LICENSE.md file). If not, see
             const fileType = ec.resource.contentTypeOf(name) || ''
             if (ec.user.userId) {
                 const recent = ec.entity.makeValue('moqui.resource.ResourceRecent')
-                recent.setFields({userId: ec.user.userId, driveId: driveId, path: path, lastOpenedDate: ec.user.nowTimestamp}, true, null, null)
+                recent.setFields({userId: ec.user.userId, driveId: driveId, path: path, pathHash: ec.resource.digestText(path), lastOpenedDate: ec.user.nowTimestamp}, true, null, null)
                 recent.createOrUpdate()
             }
             // the cache key: the file, its version and size, and what is previewed
@@ -3155,7 +3157,7 @@ along with this software (see the LICENSE.md file). If not, see
             const drive = ec.entity.find('moqui.resource.ResourceDrive').condition('driveId', share.driveId).disableAuthz().one()
             routeContext = {name: path ? path.slice(path.lastIndexOf('/') + 1) : (drive ? drive.driveName : null), isDirectory: share.isDirectory === 'Y',
                 permissionEnumId: share.permissionEnumId ?? null, needsPassword: share.passwordHash != null, sharerName: sharerName,
-                note: share.note ?? null, linkLabel: share.linkLabel ?? null, expireDate: toMillis(share.expireDate)}
+                note: share.comments ?? null, linkLabel: share.linkLabel ?? null, expireDate: toMillis(share.expireDate)}
         ]]></script></actions>
     </service>
 

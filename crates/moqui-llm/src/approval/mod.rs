@@ -439,11 +439,11 @@ impl ApprovalView {
             status: text_of(row, "statusId")
                 .and_then(|status| ApprovalStatus::from_status_id(&status))
                 .unwrap_or(ApprovalStatus::Pending),
-            decision_user_id: text_of(row, "decisionUserId"),
+            decision_user_id: text_of(row, "decidedByUserId"),
             decision_channel: text_of(row, "decisionChannel"),
-            feedback: text_of(row, "feedback"),
+            feedback: text_of(row, "reason"),
             expires: row.get("expireDate").and_then(millis_of),
-            created: row.get("createdDate").and_then(millis_of),
+            created: row.get("requestedDate").and_then(millis_of),
             result: json_of("resultJson"),
             policy: text_of(row, "policy"),
             verdict: text_of(row, "verdict").map(|decision| {
@@ -955,7 +955,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
                 if let Some(preview) = &previewed {
                     row.set("previewJson", Value::string(preview.to_string()));
                 }
-                row.set("createdDate", run::stamp(now));
+                row.set("requestedDate", run::stamp(now));
                 row.set("expireDate", run::stamp(expires));
                 if let Some(verdict) = &judged {
                     verdict.set_on(&mut row);
@@ -965,7 +965,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
                         row.set("statusId", Value::string(ApprovalStatus::Approved.status_id()));
                         // no person decided what Auto-approve let through
                         if !by_auto {
-                            row.set("decisionUserId", Value::string(&ctx.user.user_id));
+                            row.set("decidedByUserId", Value::string(&ctx.user.user_id));
                         }
                         row.set("decisionDate", run::stamp(now));
                         row.set("decisionChannel", Value::string(channel.as_str()));
@@ -1119,7 +1119,7 @@ fn deny(
                 ] {
                     row.set(field, Value::string(value));
                 }
-                row.set("createdDate", run::stamp(now));
+                row.set("requestedDate", run::stamp(now));
                 row.set("decisionDate", run::stamp(now));
                 verdict.set_on(&mut row);
                 row.create(facade)?;
@@ -1368,7 +1368,7 @@ pub fn for_call(ctx: &TurnContext<'_>) -> Result<Option<ApprovalView>, Error> {
             .find(APPROVAL)?
             .eq("agentRunId", Value::string(&run.run_id))
             .eq("toolCallId", Value::string(&ctx.call.tool_call_id))
-            .order_by("createdDate", true)
+            .order_by("requestedDate", true)
             .limit(1)
             .disable_authz()
             .list()?
@@ -2023,7 +2023,7 @@ pub(crate) fn suspended<T>(
 /// (`path_permitted`, the check the run made for the requester before it asked), a service's own permission
 /// ([`crate::tools::catalog::user_permitted`]). Any other write (another system's tool, an add-on's, a change set) has no
 /// check of the decider's, so only its requester approves it. The write still runs as the requester; the approval keeps
-/// both, `userId` the requester and `decisionUserId` the decider.
+/// both, `userId` the requester and `decidedByUserId` the decider.
 ///
 /// # Errors
 ///
@@ -2129,7 +2129,7 @@ fn decide_in(
         ));
     };
     let mut fields: Vec<(&str, Value)> = vec![
-        ("decisionUserId", Value::string(&decider.user_id)),
+        ("decidedByUserId", Value::string(&decider.user_id)),
         ("decisionDate", run::stamp(now)),
         ("decisionChannel", Value::string(decider.channel.as_str())),
     ];
@@ -2205,9 +2205,9 @@ fn decide_in(
         }
         Decision::Reject { feedback, pasted } => {
             if !member && !feedback.trim().is_empty() {
-                fields.push(("feedback", Value::string(feedback.trim())));
+                fields.push(("reason", Value::string(feedback.trim())));
                 if let Some(Json::String(words)) = auto::shown::said(feedback.trim(), pasted).get("words") {
-                    fields.push(("feedbackWords", Value::string(words)));
+                    fields.push(("reasonWords", Value::string(words)));
                 }
             }
             (ApprovalStatus::Rejected, "rejected")
@@ -2415,7 +2415,7 @@ pub(crate) fn of_call(facade: &EntityFacade, run_id: &str, tool_call_id: &str) -
         .find(APPROVAL)?
         .eq("agentRunId", Value::string(run_id))
         .eq("toolCallId", Value::string(tool_call_id))
-        .order_by("createdDate", true)
+        .order_by("requestedDate", true)
         .limit(1)
         .disable_authz()
         .list()?

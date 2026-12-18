@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The rows the browser smoke pages and scripts/wasm-smoke.mjs write: the package has none of the moqui.test entities. -->
+<entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
+    <entity entity-name="SmokeRow" package="moqui.browser">
+        <field name="testId" type="id" is-pk="true"/>
+        <field name="testMedium" type="text-medium"/>
+    </entity>
+</entities>

@@ -106,7 +106,7 @@ fn remote_rest_runs_on_the_installed_sender_and_a_failure_rolls_back_the_write()
 
     let kept = browser
         .find(
-            "moqui.test.TestEntity",
+            "moqui.browser.SmokeRow",
             &BTreeMap::from([param("testId", "KEEP")]),
             &[],
             None,
@@ -114,7 +114,7 @@ fn remote_rest_runs_on_the_installed_sender_and_a_failure_rolls_back_the_write()
         .unwrap();
     let gone = browser
         .find(
-            "moqui.test.TestEntity",
+            "moqui.browser.SmokeRow",
             &BTreeMap::from([param("testId", "GONE")]),
             &[],
             None,

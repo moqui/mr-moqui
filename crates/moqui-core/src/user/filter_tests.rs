@@ -867,7 +867,8 @@ fn product_facade() -> (EntityFacade, TempDir) {
         &conf_dir.join("MoquiDefaultConf.xml"),
     )
     .unwrap();
-    for entry in std::fs::read_dir(real.join("entity")).unwrap() {
+    let test_entities = std::fs::read_dir(real.join("test/entity")).unwrap();
+    for entry in std::fs::read_dir(real.join("entity")).unwrap().chain(test_entities) {
         let entry = entry.unwrap();
         if !entry.file_type().unwrap().is_file() {
             continue;

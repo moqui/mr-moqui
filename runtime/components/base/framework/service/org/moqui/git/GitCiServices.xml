@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="refUpdates" type="List"><description>As org.moqui.GitServices.process#GitEca's</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="runList" type="List"><description>Maps: pipelineRunId, runNum, pipelineName,
-            statusId (queued, waiting or error)</description></parameter></out-parameters>
+            statusId, statusCode (queued, waiting or error)</description></parameter></out-parameters>
     </service>
     <service verb="queue" noun="MergeRequestRuns" type="rust" location="moqui_git::ci::service::queue_merge_request_runs">
         <description>For the service ECA rule on queue#MergeRequestEvent (GitCi.secas.xml): queue the merge-request
@@ -97,7 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="repositoryId" required="true"/>
             <parameter name="refName"><description>A full ref (refs/heads/main)</description></parameter>
             <parameter name="event"/>
-            <parameter name="statusId"/>
+            <parameter name="statusId"/><parameter name="statusCode"/>
             <parameter name="mergeRequestId"/>
             <parameter name="commitId"/>
             <parameter name="pipelineName"/>
@@ -109,7 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="runList" type="List"><description>Maps: pipelineRunId, repositoryId, runNum,
                 pipelineName, definitionSource, event, refName, commitId, mergeRequestId, sourceRepositoryId,
-                triggeredByUserId, ownerId, trusted, protectedRef, hidden, approvalState, approvedByUserId, statusId,
+                triggeredByUserId, ownerId, trusted, protectedRef, hidden, approvalState, approvedByUserId, approvedDate, statusId, statusCode,
                 statusMessage, environmentId, retryOfRunId, createdDate, startedDate, finishedDate, durationSeconds</description></parameter>
             <parameter name="runCount" type="Integer"/>
         </out-parameters>
@@ -126,7 +126,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="run" type="Map"/>
             <parameter name="jobList" type="List"><description>Maps: jobRunId, pipelineRunId, jobName, matrixKey,
-                attempt, superseded, needs (List), context, poolName, runnerPoolId, runnerId, image, statusId,
+                attempt, superseded, needs (List), context, poolName, runnerPoolId, runnerId, image, statusId, statusCode,
                 statusMessage, exitCode, timeoutMinutes, logBytes, hasLog, minutesUsed, testCount, testFailedCount,
                 commitStatusId, queuedDate, startedDate, finishedDate, durationSeconds</description></parameter>
             <parameter name="canUpdate" type="Boolean"><description>The caller may cancel, retry and approve</description></parameter>
@@ -141,7 +141,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="run" type="Map"/>
             <parameter name="job" type="Map"/>
-            <parameter name="stepList" type="List"><description>Maps: stepSeq, stepName, command, statusId, exitCode,
+            <parameter name="stepList" type="List"><description>Maps: stepSeq, stepName, command, statusCode, exitCode,
                 firstChunkSeq, startedDate, finishedDate, durationSeconds</description></parameter>
             <parameter name="failedTestList" type="List"><description>Maps: testSeq, suiteName, testName, filePath,
                 lineNumber, message, durationMillis</description></parameter>
@@ -171,7 +171,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="nextOffset" type="Integer"/>
             <parameter name="logBytes" type="Integer"/>
             <parameter name="finished" type="Boolean"/>
-            <parameter name="statusId"/>
+            <parameter name="statusId"/><parameter name="statusCode"/>
         </out-parameters>
     </service>
     <service verb="get" noun="RunArtifact" type="rust" location="moqui_git::ci::service::get_run_artifact">
@@ -255,7 +255,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="pipelineRunId"/>
             <parameter name="runNum" type="Integer"/>
-            <parameter name="statusId"/>
+            <parameter name="statusId"/><parameter name="statusCode"/>
         </out-parameters>
     </service>
     <service verb="rerun" noun="PipelineRun" type="rust" location="moqui_git::ci::service::rerun_pipeline_run">
@@ -270,7 +270,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="pipelineRunId"/>
             <parameter name="runNum" type="Integer"/>
-            <parameter name="statusId"/>
+            <parameter name="statusId"/><parameter name="statusCode"/>
         </out-parameters>
     </service>
     <service verb="cancel" noun="PipelineRun" type="rust" location="moqui_git::ci::service::cancel_pipeline_run">
@@ -283,7 +283,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="runNum" type="Integer"/>
             <parameter name="includeHidden" type="Boolean"/>
         </in-parameters>
-        <out-parameters><parameter name="statusId"/></out-parameters>
+        <out-parameters><parameter name="statusId"/><parameter name="statusCode"/></out-parameters>
     </service>
     <service verb="retry" noun="JobRun" type="rust" location="moqui_git::ci::service::retry_job_run">
         <description>Run an ended job again in its run, with the run's trust: a new attempt is queued, the jobs
@@ -295,7 +295,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="jobRunId"><description>The new attempt</description></parameter>
-            <parameter name="statusId"/>
+            <parameter name="statusId"/><parameter name="statusCode"/>
         </out-parameters>
     </service>
     <service verb="approve" noun="PipelineRun" type="rust" location="moqui_git::ci::service::approve_pipeline_run">
@@ -310,7 +310,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="includeHidden" type="Boolean"/>
         </in-parameters>
         <out-parameters>
-            <parameter name="statusId"/>
+            <parameter name="statusId"/><parameter name="statusCode"/>
             <parameter name="approvalState"/>
         </out-parameters>
     </service>
@@ -371,7 +371,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="revoke" noun="Runner" type="rust" location="moqui_git::ci::service::pools::revoke_runner">
-        <description>Revoke a registered runner (GitRunner.statusId revoked): its token is refused from now on and
+        <description>Revoke a registered runner (GitRunner.statusCode revoked): its token is refused from now on and
             the job it runs ends as an error. An operator's.</description>
         <in-parameters><parameter name="runnerId" required="true"/></in-parameters>
         <out-parameters><parameter name="revoked" type="Boolean"/></out-parameters>
@@ -511,7 +511,8 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="deploymentId"/>
-            <parameter name="statusId"><description>waiting-pipeline, or failed with message (no such pipeline with the
+            <parameter name="statusId"/>
+            <parameter name="statusCode"><description>waiting-pipeline, or failed with message (no such pipeline with the
                 deploy event, a run refused by the run check, pipelines off here)</description></parameter>
             <parameter name="pipelineRunId"/>
             <parameter name="message"/>
@@ -532,13 +533,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="leaseApproval" type="Map"><description>approve#VaultLease's approval of the deployment's
                 lease, made in the approver's client</description></parameter>
         </in-parameters>
-        <out-parameters><parameter name="statusId"/></out-parameters>
+        <out-parameters><parameter name="statusId"/><parameter name="statusCode"/></out-parameters>
     </service>
     <service verb="cancel" noun="GitDeployment" type="rust" location="moqui_git::ci::service::deploys::cancel_git_deployment">
         <description>Cancel a deployment whose deploy step has not begun, with its pipeline's run when that has not
             ended: by the requester, or with the update right.</description>
         <in-parameters><parameter name="deploymentId" required="true"/></in-parameters>
-        <out-parameters><parameter name="statusId"/></out-parameters>
+        <out-parameters><parameter name="statusId"/><parameter name="statusCode"/></out-parameters>
     </service>
     <service verb="find" noun="GitDeployments" type="rust" location="moqui_git::ci::service::deploys::find_git_deployments">
         <description>The deployments of a repository the caller views, newest first, paged in the database;
@@ -546,16 +547,17 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="environment"><description>The environment's name</description></parameter>
-            <parameter name="statusId"/>
+            <parameter name="statusId"/><parameter name="statusCode"/>
             <parameter name="commitId"/>
             <parameter name="pageIndex" type="Integer"/>
             <parameter name="pageSize" type="Integer"/>
         </in-parameters>
         <out-parameters>
             <parameter name="deploymentList" type="List"><description>Maps: deploymentId, repositoryId,
-                environmentId, environment, commitId, refName, componentName, statusId (requested, waiting-pipeline,
+                environmentId, environment, commitId, refName, componentName, statusId, statusCode (requested, waiting-pipeline,
                 waiting-approval, deploying, deployed, failed, refused, cancelled), pipelineRunId, runNum,
-                requestedByUserId, approvalRequired, approvedByUserId, approvedDate, refusedByUserId, deployResult (the
+                requestedByUserId, approvalRequired, approvedByUserId, approvedDate, refusedByUserId, decidedDate, decisionNote (a maintainer's only),
+                deployResult (the
                 target's answer as JSON), errorText (a maintainer's only: it may hold the target's own words),
                 createdDate, startedDate, finishedDate</description></parameter>
             <parameter name="deploymentCount" type="Integer"><description>All that match</description></parameter>

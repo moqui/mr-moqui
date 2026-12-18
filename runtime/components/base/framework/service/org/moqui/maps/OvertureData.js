@@ -218,7 +218,7 @@ function findData() {
     const themeNames = Object.fromEntries(themes.map(theme => [theme.overtureThemeId, L(text(theme.themeName) || theme.overtureThemeId)]))
     const regionRows = rows(REGION).sort((a, b) => text(a.regionName).localeCompare(text(b.regionName)))
     const regionNames = Object.fromEntries(regionRows.map(region => [region.regionId, text(region.regionName)]))
-    const runs = Array.from(find(IMPORT).orderBy("-overtureImportId").limit(MAX_RUNS).list())
+    const runs = Array.from(find(IMPORT).orderBy("-startedDate,-overtureImportId").limit(MAX_RUNS).list())
     const regions = regionRows.map(region => {
         const regionThemes = rows(REGION_THEME, {regionId: region.regionId}).map(row => {
             const active = row.activeImportId ? one(IMPORT, {overtureImportId: row.activeImportId}) : null
@@ -836,7 +836,7 @@ function readiness(p) {
     const failed = []
     const active = []
     for (const row of regionThemes) {
-        const last = find(IMPORT, {regionId: row.regionId, overtureThemeId: row.overtureThemeId}).orderBy("-overtureImportId").limit(1).one()
+        const last = find(IMPORT, {regionId: row.regionId, overtureThemeId: row.overtureThemeId}).orderBy("-startedDate,-overtureImportId").limit(1).one()
         const name = (regions[row.regionId] || row.regionId) + " (" + row.overtureThemeId + ")"
         if (last?.statusId === "OviReview") review.push(name)
         if (last?.statusId === "OviFailed") failed.push(name)

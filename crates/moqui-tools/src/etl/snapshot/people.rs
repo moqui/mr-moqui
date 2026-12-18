@@ -29,6 +29,7 @@ use moqui_lib::{
 const SKILL: &str = "empl_position_class_skill";
 const HISTORY: &str = "employment_pay_history";
 const DETAIL: &str = "employment_pay_detail";
+const BASIS: &str = "mantle.humanres.employment.EmploymentPayBasis";
 pub(super) const WAGE: &str = "payroll_garnish_min_wage";
 
 struct People<'a, P> {
@@ -64,7 +65,21 @@ pub(super) fn prepare(target: &dyn Installed) -> (Vec<Mapping>, impl Mapper + '_
             "party_relationship_id pay_date payroll_adjustment_id adj_calc_service_id item_type_enum_id quantity amount is_employer_paid tax_authority_id payee_party_id payee_reference",
         ),
     ] {
-        mappings.push(primary(entity, table(name, keys, &format!("{fields} last_updated_stamp"))));
+        let mapping = primary(entity, table(name, keys, &format!("{fields} last_updated_stamp")));
+        if name == HISTORY {
+            // Java's columns of a pay record for the social and the medical tax basis are rows of their own
+            let basis = |role: &str| Mapping {
+                name: format!("{HISTORY}_{role}"),
+                entity: BASIS.into(),
+                role: role.into(),
+                table: mapping.table.clone(),
+            };
+            let bases = [basis("social"), basis("medical")];
+            mappings.push(mapping);
+            mappings.extend(bases);
+            continue;
+        }
+        mappings.push(mapping);
     }
     (mappings, People { periods, target })
 }
@@ -94,6 +109,37 @@ impl<P: Mapper> Mapper for People<'_, P> {
         journal: &Journal,
     ) -> Result<Outcome, Error> {
         match m.name.as_str() {
+            _ if m.entity == BASIS => {
+                let pay = &source[format!("{}_taxable_pay_amount", m.role).as_str()];
+                let year = &source[format!("{}_taxable_ytd_income", m.role).as_str()];
+                if pay.is_null() && year.is_null() {
+                    return Ok(Outcome::Excluded("no_basis"));
+                }
+                let header = vec![source["party_relationship_id"].clone(), source["pay_date"].clone()];
+                let Some(id) = journal.resolve(HISTORY, &header)? else {
+                    return Ok(Outcome::Blocked {
+                        mapping: HISTORY.into(),
+                        key: header,
+                    });
+                };
+                let basis = if m.role == "social" {
+                    "PrbsSocial"
+                } else {
+                    "PrbsMedical"
+                };
+                let key = vec![id[0].clone(), Value::string(basis)];
+                let row = [
+                    ("employmentPayHistoryId", key[0].clone()),
+                    ("basisEnumId", key[1].clone()),
+                    ("taxablePayAmount", pay.clone()),
+                    ("taxableYtdIncome", year.clone()),
+                    ("lastUpdatedStamp", source["last_updated_stamp"].clone()),
+                ]
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value))
+                .collect();
+                Ok(Outcome::Write { key, row })
+            }
             DETAIL => {
                 let header = vec![source["party_relationship_id"].clone(), source["pay_date"].clone()];
                 if !is_id(&header[0]) || !matches!(header[1], Value::Date(_)) {
@@ -135,7 +181,11 @@ impl<P: Mapper> Mapper for People<'_, P> {
                 if overlap::held(journal, &m.name, &key)? {
                     return Ok(Outcome::Failed(overlap::INSTALLED_REASON));
                 }
-                Ok(period_row(m, &key, project_columns(source)))
+                let mut row = project_columns(source);
+                if m.name == HISTORY {
+                    row.retain(|name, _| !name.starts_with("socialTaxable") && !name.starts_with("medicalTaxable"));
+                }
+                Ok(period_row(m, &key, row))
             }
             WAGE => {
                 let outcome = self.periods.project(m, source, assigned, journal)?;

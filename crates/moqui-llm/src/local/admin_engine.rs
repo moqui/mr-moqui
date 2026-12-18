@@ -886,7 +886,6 @@ pub(super) fn add(parameters: &Parameters, facade: &EntityFacade) -> Out {
         row.set("confirmedByUserId", opt(current_user()));
         row.set("confirmedDate", moqui_core::user::now_value());
     }
-    row.set("lastUpdatedByUserId", opt(current_user()));
     row.create(facade)?;
     let description = text(parameters, "description");
     let model_id = match ensure_model(facade, &registry, &endpoint, &id, description.as_deref())? {
@@ -1420,7 +1419,6 @@ pub(super) fn files_location(parameters: &Parameters, facade: &EntityFacade) -> 
         "filesMounted",
         opt(resolved.as_ref().map(|_| if mounted { "Y" } else { "N" })),
     );
-    row.set("lastUpdatedByUserId", opt(current_user()));
     row.create_or_update(facade)?;
     match (&here.engine, here.catalog.get(&id)) {
         (Ok(engine), _) => {

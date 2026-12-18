@@ -64,6 +64,69 @@ pub(crate) const RUNNER_USAGE: &str = "moqui.resource.GitRunnerUsage";
 pub(crate) const DEPLOYMENT: &str = "moqui.resource.GitDeployment";
 pub(crate) const MERGE_REQUEST: &str = "moqui.resource.GitMergeRequest";
 
+/// The word of a status: what the engine, its runners, a pipeline file and an outside reader call it. The rows of a
+/// pipeline run, a job and a deployment hold a `StatusItem`'s id, named for it (`GciRunning`, `GdpWaitingPipeline`), whose
+/// `statusCode` is the word; a runner and a step hold the word alone (`statusCode`).
+const STATUS_PREFIXES: [(&str, &str); 3] = [(PIPELINE_RUN, "Gci"), (JOB_RUN, "Gci"), (DEPLOYMENT, "Gdp")];
+
+/// The field an entity of the engine keeps its status in.
+pub(crate) fn status_field(entity_name: &str) -> &'static str {
+    if matches!(entity_name, RUNNER | JOB_STEP) {
+        "statusCode"
+    } else {
+        "statusId"
+    }
+}
+
+/// The value of [`status_field`] for a word: the `StatusItem`'s id, or the word. An id stays as it is.
+pub(crate) fn status_value(entity_name: &str, word: impl AsRef<str>) -> Value {
+    let word = word.as_ref();
+    let prefix = STATUS_PREFIXES.iter().find(|(name, _)| *name == entity_name);
+    let Some((_, prefix)) = prefix.filter(|(_, prefix)| !word.starts_with(prefix)) else {
+        return Value::string(word);
+    };
+    let mut id = (*prefix).to_string();
+    for part in word.split('-') {
+        let mut letters = part.chars();
+        id.extend(letters.next().map(|first| first.to_ascii_uppercase()));
+        id.push_str(letters.as_str());
+    }
+    Value::string(id)
+}
+
+/// The word of a `statusId` of the engine; another entity's id stays as it is.
+pub(crate) fn status_word(id: &str) -> String {
+    let Some(name) = ["Gci", "Gdp"].iter().find_map(|prefix| id.strip_prefix(prefix)) else {
+        return id.to_string();
+    };
+    let mut word = String::new();
+    for letter in name.chars() {
+        if letter.is_ascii_uppercase() && !word.is_empty() {
+            word.push('-');
+        }
+        word.push(letter.to_ascii_lowercase());
+    }
+    word
+}
+
+/// The status of a row of the engine as its word: `statusId` by [`status_word`], or a `statusCode`.
+pub(crate) fn word_of(row: &EntityValue) -> Option<String> {
+    field(row, "statusId")
+        .map(|id| status_word(&id))
+        .or_else(|| field(row, "statusCode"))
+}
+
+/// `fields` as an entity keeps them: a `("statusId", word)` under [`status_field`] with its [`status_value`].
+fn kept<'a>(entity_name: &str, fields: Vec<(&'a str, Value)>) -> Vec<(&'a str, Value)> {
+    fields
+        .into_iter()
+        .map(|(name, value)| match (name, value.as_str()) {
+            ("statusId", Some(word)) => (status_field(entity_name), status_value(entity_name, word)),
+            _ => (name, value),
+        })
+        .collect()
+}
+
 /// The states a job or a run ends in.
 pub(crate) const ENDED: [&str; 5] = ["success", "failure", "error", "cancelled", "skipped"];
 
@@ -182,10 +245,11 @@ pub(crate) fn set_fields(
     status: Option<&str>,
     fields: Vec<(&str, Value)>,
 ) -> Result<bool, Error> {
+    let fields = kept(entity_name, fields);
     let Some(status) = status.filter(|_| !entity.sim_active()) else {
         let mut find = entity.find(entity_name)?.eq(key, Value::string(id));
         if let Some(status) = status {
-            find = find.eq("statusId", Value::string(status));
+            find = find.eq(status_field(entity_name), status_value(entity_name, status));
         }
         let changed = find.update_all(fields.into_iter().map(|(name, value)| (name.to_string(), value)))?;
         return Ok(changed > 0);
@@ -211,14 +275,16 @@ pub(crate) fn update_when(
 ) -> Result<bool, Error> {
     let condition = moqui_core::entity::Condition::and(vec![
         moqui_core::entity::Condition::equals(key, Value::string(id)),
-        moqui_core::entity::Condition::equals("statusId", Value::string(status)),
+        moqui_core::entity::Condition::equals(status_field(entity_name), status_value(entity_name, status)),
     ]);
-    Ok(crate::conditional::update_where(entity, entity_name, fields, &condition, commit)? > 0)
+    let fields = kept(entity_name, fields.to_vec());
+    Ok(crate::conditional::update_where(entity, entity_name, &fields, &condition, commit)? > 0)
 }
 
 /// The audit log of a `statusId` a conditional update moved from `was`, when the entity audits it (as
 /// `EntityAuditLog` rows an entity update writes). A failure is logged: the move itself is made.
 pub(crate) fn audit_status(entity: &EntityFacade, entity_name: &str, id: &str, was: &str, fields: &[(&str, Value)]) {
+    let fields = kept(entity_name, fields.to_vec());
     let Some((_, new)) = fields.iter().find(|(name, _)| *name == "statusId") else {
         return;
     };
@@ -241,7 +307,7 @@ pub(crate) fn audit_status(entity: &EntityFacade, entity_name: &str, id: &str, w
         row.set("changedEntityName", Value::string(entity_name));
         row.set("changedFieldName", Value::string("statusId"));
         row.set("pkPrimaryValue", Value::string(id));
-        row.set("oldValueText", Value::string(was));
+        row.set("oldValueText", status_value(entity_name, was));
         row.set("newValueText", Value::string(to_plain_string(new)));
         row.set("changedDate", moqui_core::user::now_value());
         if let Some(user_id) = moqui_core::user::current_user_id().ok().flatten() {
@@ -332,7 +398,7 @@ pub(crate) fn delete_repository_rows(entity: &EntityFacade, repository_id: &str)
             let Some(job_id) = field(job, "gitJobRunId") else {
                 continue;
             };
-            if field(job, "statusId").is_some_and(|status| !ENDED.contains(&status.as_str())) {
+            if word_of(job).is_some_and(|status| !ENDED.contains(&status.as_str())) {
                 engine::release(entity, job);
             }
             for entity_name in [JOB_STEP, LOG_CHUNK, TEST_FAILURE, RUN_ARTIFACT, RUNNER_USAGE] {

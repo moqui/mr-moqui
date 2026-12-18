@@ -22,11 +22,12 @@ use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
 use moqui_db::dialect::Dialect;
-use moqui_db::model::{EntityDefinition, EntityModel, Relationship};
+use moqui_db::model::{EntityDefinition, EntityModel, IndexDefinition, Relationship};
 use moqui_db::sql::catalog::{same_sql_type, schema_catalog};
 use moqui_db::sql::{
-    create_fk_index, create_foreign_key, create_index, field_sql_type, foreign_key_index_name, foreign_key_name,
-    fts_column_name, fts_index_name, fts_index_sql, is_mysql, is_sqlite, physical_column_name, physical_name,
+    create_fk_index, create_foreign_key, create_index, field_sql_type, foreign_key_index_name, foreign_key_indexes,
+    foreign_key_name, fts_column_name, fts_index_name, fts_index_sql, index_is_unique, index_marks, is_mysql,
+    is_sqlite, physical_column_name, physical_name,
 };
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -407,26 +408,20 @@ fn expected_indexes(entity: &EntityDefinition, dialect: &Dialect) -> Vec<Expecte
         for index in entity.indexes.iter().filter(|index| !index.fields.is_empty()) {
             expected.push(ExpectedIndex {
                 name: index.name.clone(),
-                columns: index
-                    .fields
-                    .iter()
-                    .map(|field| column_of(entity, dialect, field))
-                    .collect(),
-                unique: index.unique && dialect.use_indexes_unique,
+                columns: declared_columns(entity, index, dialect),
+                unique: index_is_unique(index, dialect),
                 kind: IndexKind::Declared,
                 ddl: create_index(entity, index, dialect).into_iter().collect(),
             });
         }
-        if dialect.use_foreign_key_indexes {
-            for relationship in entity.relationships.iter().filter(|r| is_key_relationship(r)) {
-                expected.push(ExpectedIndex {
-                    name: foreign_key_index_name(entity, relationship, dialect),
-                    columns: key_columns(entity, dialect, relationship),
-                    unique: false,
-                    kind: IndexKind::ForeignKey,
-                    ddl: create_fk_index(entity, relationship, dialect).into_iter().collect(),
-                });
-            }
+        for relationship in foreign_key_indexes(entity, dialect) {
+            expected.push(ExpectedIndex {
+                name: foreign_key_index_name(entity, relationship, dialect),
+                columns: key_columns(entity, dialect, relationship),
+                unique: false,
+                kind: IndexKind::ForeignKey,
+                ddl: create_fk_index(entity, relationship, dialect).into_iter().collect(),
+            });
         }
     }
     for field in entity.fields.iter().filter(|field| field.field_type == "text-fts") {
@@ -450,6 +445,26 @@ fn expected_indexes(entity: &EntityDefinition, dialect: &Dialect) -> Vec<Expecte
         });
     }
     expected
+}
+
+/// A declared index's columns as the catalog query lists them: ` DESC` after a descending one on Postgres, then what it
+/// has besides its key ([`index_marks`]).
+fn declared_columns(entity: &EntityDefinition, index: &IndexDefinition, dialect: &Dialect) -> Vec<String> {
+    let postgres = dialect.name.to_ascii_lowercase().starts_with("postgres");
+    let mut columns: Vec<String> = index
+        .fields
+        .iter()
+        .map(|field| {
+            let column = column_of(entity, dialect, field);
+            if postgres && index.descending.contains(field) {
+                format!("{column} DESC")
+            } else {
+                column
+            }
+        })
+        .collect();
+    columns.extend(index_marks(entity, index, dialect));
+    columns
 }
 
 fn same_order(expected: &[String], actual: &[String]) -> bool {

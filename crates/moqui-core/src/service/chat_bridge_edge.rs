@@ -697,7 +697,7 @@ fn unverified_waiting(facade: &EntityFacade, node: &str, bridge_id: &str) -> Res
         .find(queue::QUEUE_ITEM)?
         .eq("pairedNodeId", Value::string(node))
         .eq("kind", Value::string(KIND_WEBHOOK))
-        .eq("statusEnumId", Value::string(queue::PENDING))
+        .eq("statusId", Value::string(queue::PENDING))
         .condition(Condition::or(vec![
             Condition::equals("conversationKey", Value::string(&prefix)),
             Condition::like("conversationKey", Value::string(format!("{prefix}:%"))),
@@ -1314,7 +1314,7 @@ fn items_state(facade: &EntityFacade, items: &[String]) -> Result<ItemsState, Li
                 items.iter().map(Value::string).collect(),
             ))
             .select_field("queueItemId")
-            .select_field("statusEnumId")
+            .select_field("statusId")
             .select_field("lastError")
             .use_cache(false)
             .disable_authz()
@@ -1322,7 +1322,7 @@ fn items_state(facade: &EntityFacade, items: &[String]) -> Result<ItemsState, Li
     })?;
     let mut delivered = 0;
     for row in rows.values() {
-        match text_of(row, "statusEnumId").as_deref() {
+        match text_of(row, "statusId").as_deref() {
             Some(queue::DELIVERED) => delivered += 1,
             Some(queue::FAILED) => {
                 return Ok(ItemsState::Failed(

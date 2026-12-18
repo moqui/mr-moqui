@@ -659,7 +659,7 @@ pub fn note_action_end(facade: &EntityFacade, action: &EntityValue, status: &str
                 .map(|rows| {
                     rows.into_values().iter().any(|other| {
                         field(other, "instanceActionId") != field(action, "instanceActionId")
-                            && field(other, "statusEnumId") == crate::actions::FAILED
+                            && field(other, "statusId") == crate::actions::FAILED
                             && field(other, "actionEnumId") == action_enum
                     })
                 })

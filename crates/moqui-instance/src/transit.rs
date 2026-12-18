@@ -321,7 +321,7 @@ fn record(facade: &EntityFacade, ask: &Ask<'_>, status: &str, report: &str) -> R
     row.set_sequenced_id_primary(facade)?;
     row.set("appInstanceId", Value::string(ask.instance_id));
     row.set("actionEnumId", Value::string(UNSEAL_ACTION));
-    row.set("statusEnumId", Value::string(status));
+    row.set("statusId", Value::string(status));
     row.set("machineAccess", Value::string("N"));
     row.set("report", Value::string(report));
     row.set(
@@ -343,7 +343,7 @@ fn unseal_actions(facade: &EntityFacade, instance_id: &str, status: &str) -> Res
     Ok(find(facade, ACTION)?
         .eq("appInstanceId", Value::string(instance_id))
         .eq("actionEnumId", Value::string(UNSEAL_ACTION))
-        .eq("statusEnumId", Value::string(status))
+        .eq("statusId", Value::string(status))
         .order_by("startDate", true)
         .list()?
         .into_values())
@@ -473,7 +473,7 @@ pub fn approve(facade: &EntityFacade, action_id: &str) -> Result<String, LibErro
         .ok_or_else(|| fail(format!("No unseal InstanceAction {action_id}")))?;
     let instance_id = field(&action, "appInstanceId");
     crate::link::check_caller(facade, &instance(facade, &instance_id)?)?;
-    if field(&action, "statusEnumId") != WAITING {
+    if field(&action, "statusId") != WAITING {
         return Err(fail(format!(
             "InstanceAction {action_id} is not waiting for an approval"
         )));
@@ -484,7 +484,7 @@ pub fn approve(facade: &EntityFacade, action_id: &str) -> Result<String, LibErro
         .ok_or_else(|| fail("an approval is a signed-in member's"))?;
     let _authz = authz_off();
     let mut action = action;
-    action.set("statusEnumId", Value::string(RUNNING));
+    action.set("statusId", Value::string(RUNNING));
     action.set("userId", Value::string(&user));
     action.set(
         "approvedUntil",

@@ -174,7 +174,7 @@ feature("a receipt marks the delivery it answers as delivered", {
         })
         const delivery = sys(() => ec.entity.find("moqui.chat.ChatBridgeDelivery").condition({chatRoomId: room, eventSeq: sent.eventSeq}).one())
         sys(() => {
-            delivery.setFields({statusEnumId: "CdsAccepted", remoteEventId: "moqui-spec-1", acceptedDate: ec.user.nowTimestamp}, true, null, null)
+            delivery.setFields({statusId: "CdsAccepted", remoteEventId: "moqui-spec-1", acceptedDate: ec.user.nowTimestamp}, true, null, null)
             delivery.update()
         })
         const wrong = from("friend@remote.test", {id: "r0", receivedId: "moqui-spec-0"})

@@ -770,7 +770,7 @@ fn do_not_disturb_holds_the_pushes_and_sends_one_summary() {
     for device in ["BOB-PHONE", "BOB-WEB"] {
         let held = outbox(&bed.facade, device);
         assert_eq!(held.len(), 1, "{device}");
-        assert_eq!(field(&held[0], "statusEnumId"), "PosHeld");
+        assert_eq!(field(&held[0], "statusId"), "PosHeld");
         assert_eq!(count_of(&held[0], "messageCount"), 3);
     }
     run(bed.now + 60_000);
@@ -996,7 +996,7 @@ fn a_push_behind_a_leased_push_of_the_room_waits_for_it() {
         OUTBOX,
         &[("pushOutboxId", &first)],
         &[
-            ("statusEnumId", text("PosSent")),
+            ("statusId", text("PosSent")),
             ("leaseOwner", Value::Null),
             ("leaseExpireDate", Value::Null),
         ],
@@ -1005,7 +1005,7 @@ fn a_push_behind_a_leased_push_of_the_room_waits_for_it() {
     let posts = phone(&bed.net);
     assert_eq!(posts.len(), 1);
     assert_eq!(payload(&posts[0])["snippet"], "two");
-    assert_eq!(field(&outbox(&bed.facade, "BOB-PHONE")[1], "statusEnumId"), "PosSent");
+    assert_eq!(field(&outbox(&bed.facade, "BOB-PHONE")[1], "statusId"), "PosSent");
 }
 
 /// FCM 429 and 5xx wait with backoff and jitter, or the Retry-After FCM gave, and the push fails after its tries; the
@@ -1034,7 +1034,7 @@ fn a_push_not_taken_is_sent_again_with_backoff() {
     let push = outbox(&bed.facade, "BOB-PHONE").remove(0);
     let next = millis_of(&push, "nextAttemptDate").unwrap() - bed.now;
     assert!((8_000..=12_000).contains(&next), "{next}");
-    assert_eq!(field(&push, "statusEnumId"), "PosPending");
+    assert_eq!(field(&push, "statusId"), "PosPending");
     // the one field set of a retried row (M7): the try's time and error, the lease given back
     assert_eq!(millis_of(&push, "lastAttemptDate"), Some(bed.now));
     assert!(field(&push, "lastError").contains("503"), "{push:?}");
@@ -1053,7 +1053,7 @@ fn a_push_not_taken_is_sent_again_with_backoff() {
     run(second + 120_000);
     assert_eq!(devices(&bed.net.take()), set(["BOB-PHONE"]));
     let push = outbox(&bed.facade, "BOB-PHONE").remove(0);
-    assert_eq!(field(&push, "statusEnumId"), "PosSent");
+    assert_eq!(field(&push, "statusId"), "PosSent");
     assert_eq!(count_of(&push, "attemptCount"), 3);
     let phone = rows(&bed.facade, DEVICE, &[("webPushSubscriptionId", "BOB-PHONE")]).remove(0);
     assert_eq!(count_of(&phone, "sentCount"), 1);
@@ -1075,7 +1075,7 @@ fn a_push_not_taken_is_sent_again_with_backoff() {
     }
     let pushes = outbox(&bed.facade, "BOB-PHONE");
     let last = pushes.last().unwrap();
-    assert_eq!(field(last, "statusEnumId"), "PosFailed");
+    assert_eq!(field(last, "statusId"), "PosFailed");
     assert_eq!(field(last, "reasonCode"), "attempts");
     let phone = rows(&bed.facade, DEVICE, &[("webPushSubscriptionId", "BOB-PHONE")]).remove(0);
     assert_eq!(count_of(&phone, "failedCount"), 1);
@@ -1272,7 +1272,7 @@ fn a_user_whose_budget_is_spent_waits_and_the_others_are_pushed() {
         first.iter().any(|device| device == "DAVE-UP"),
         "dave is pushed in the same round: {first:?}"
     );
-    let put_off = rows(&bed.facade, OUTBOX, &[("userId", "bob"), ("statusEnumId", PENDING)]);
+    let put_off = rows(&bed.facade, OUTBOX, &[("userId", "bob"), ("statusId", PENDING)]);
     assert_eq!(put_off.len(), 1);
     assert!(put_off
         .iter()
@@ -2395,7 +2395,7 @@ fn a_reminder_pushes_though_read_and_is_held_by_do_not_disturb() {
     bed.net.take();
     let reminders = rows(&bed.facade, OUTBOX, &[("userId", "bob"), ("kindEnumId", KIND_REMINDER)]);
     assert_eq!(reminders.len(), 2);
-    assert!(reminders.iter().all(|row| field(row, "statusEnumId") == SENT));
+    assert!(reminders.iter().all(|row| field(row, "statusId") == SENT));
 
     // do not disturb and previews off: held, then sent, with no text
     row(

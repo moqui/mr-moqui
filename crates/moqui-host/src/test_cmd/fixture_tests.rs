@@ -17,7 +17,10 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{data_hash, keep_runtime_env, prune_snapshots, restore_runtime_env, scratch_runtime, USED_MARK};
+use super::{
+    data_hash, keep_runtime_env, place_snapshot, prune_snapshots, restore_runtime_env, scratch_runtime, RUNTIME_SEAL,
+    USED_MARK,
+};
 
 /// A runtime with the framework, `components/addon/plain` and the dev component `components/dev/devonly`.
 fn runtime() -> PathBuf {
@@ -154,6 +157,34 @@ fn removing_a_scratch_runtime_leaves_the_linked_directory() {
     assert!(!scratch.exists());
     super::super::interrupt::remove_scratch(&runtime);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Two runs that load at once each make a whole snapshot: the first put in place stays, with its own seal beside its own
+/// dump, and the second's goes.
+#[test]
+fn a_second_runs_snapshot_never_mixes_with_the_first() {
+    let save = std::env::temp_dir().join(format!("moqui-fixture-place-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&save);
+    let made = |run: &str| {
+        let making = save.join(format!("test-a.{run}.making"));
+        std::fs::create_dir_all(&making).unwrap();
+        for name in ["moqui.dump", RUNTIME_SEAL] {
+            std::fs::write(making.join(name), run).unwrap();
+        }
+        making
+    };
+    let (first, second, dir) = (made("1"), made("2"), save.join("test-a"));
+    place_snapshot(&first, &dir).unwrap();
+    place_snapshot(&second, &dir).unwrap();
+    for name in ["moqui.dump", RUNTIME_SEAL] {
+        assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), "1");
+    }
+    assert!(!first.exists() && !second.exists());
+    assert!(
+        place_snapshot(&second, &save.join("test-b")).is_err(),
+        "nothing to put in place"
+    );
+    let _ = std::fs::remove_dir_all(&save);
 }
 
 /// At a run's end the other snapshots go once no run has used them for an hour: the one the run used stays however old,

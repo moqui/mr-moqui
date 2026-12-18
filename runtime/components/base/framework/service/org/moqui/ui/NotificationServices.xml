@@ -686,9 +686,9 @@ along with this software (see the LICENSE.md file). If not, see
             for (const row of ec.entity.find('moqui.basic.Enumeration').condition('enumTypeId', 'PushProvider').disableAuthz().list()) providers[row.enumId] = row.description
             if (ids.length) {
                 for (const row of ec.entity.find('moqui.chat.PushOutbox').condition('webPushSubscriptionId', 'in', ids)
-                        .condition('statusEnumId', 'in', ['PosPending', 'PosHeld']).selectField('webPushSubscriptionId').disableAuthz().list())
+                        .condition('statusId', 'in', ['PosPending', 'PosHeld']).selectField('webPushSubscriptionId').disableAuthz().list())
                     waiting[row.webPushSubscriptionId] = (waiting[row.webPushSubscriptionId] || 0) + 1
-                for (const row of ec.entity.find('moqui.chat.PushOutbox').condition('webPushSubscriptionId', 'in', ids).condition('statusEnumId', 'PosSent')
+                for (const row of ec.entity.find('moqui.chat.PushOutbox').condition('webPushSubscriptionId', 'in', ids).condition('statusId', 'PosSent')
                         .condition('kindEnumId', 'PokMessage').condition('ackedDate', null).condition('sentDate', 'greater-equals', new Date(now - 86400000))
                         .condition('sentDate', 'less', new Date(now - 600000))
                         .selectField('webPushSubscriptionId').disableAuthz().list())
@@ -708,7 +708,7 @@ along with this software (see the LICENSE.md file). If not, see
                     acknowledges: Number(row.ackedCount || 0) > 0, missedAcks: Number(row.ackedCount || 0) > 0 && (unacked[id] || 0) > 0})
             }
             deviceList.sort((left, right) => Number(right.missedAcks) - Number(left.missedAcks))
-            const failedDay = ec.entity.find('moqui.chat.PushOutbox').condition('statusEnumId', 'PosFailed')
+            const failedDay = ec.entity.find('moqui.chat.PushOutbox').condition('statusId', 'PosFailed')
                     .condition('createdDate', 'greater-equals', new Date(now - 86400000)).disableAuthz().count()
             totals = {deviceCount: deviceList.length, waitingCount: Object.values(waiting).reduce((sum, count) => sum + count, 0),
                 failedDayCount: Number(failedDay), missedCount: deviceList.filter((device) => device.missedAcks).length}

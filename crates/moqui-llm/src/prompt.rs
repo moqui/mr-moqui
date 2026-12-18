@@ -1277,9 +1277,17 @@ pub const LANGUAGES: &[(&str, &str)] = &[
 /// The language code of a locale (`de_DE` → `de`, `no` → `nb`) when [`LANGUAGES`] has it.
 #[must_use]
 pub fn language_code(locale: &str) -> Option<&'static str> {
-    let code = locale.trim().split(['_', '-']).next().unwrap_or_default().to_ascii_lowercase();
+    let code = locale
+        .trim()
+        .split(['_', '-'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     let code = if code == "no" { "nb".to_string() } else { code };
-    LANGUAGES.iter().find(|(known, _)| *known == code).map(|(known, _)| *known)
+    LANGUAGES
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map(|(known, _)| *known)
 }
 
 /// The language name of a locale (`de_DE` → German), else the locale itself; English with none.

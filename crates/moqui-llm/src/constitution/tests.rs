@@ -649,9 +649,15 @@ fn a_small_models_section_lists_the_rules_and_the_rule_tool_reads_one_whole() {
         let id = document::id_of(rule);
         assert!(compact.contains(&format!("\n{id} — ")), "{id} is listed");
         let text = render::rule_text(&doc, "en", &["dev".to_string()], id).unwrap();
-        assert!(text.starts_with(&format!("{id} — ")) && full.contains(text.lines().nth(1).unwrap()), "{text}");
+        assert!(
+            text.starts_with(&format!("{id} — ")) && full.contains(text.lines().nth(1).unwrap()),
+            "{text}"
+        );
     }
     let with_note = render::rule_text(&doc, "en", &["dev".to_string()], "c01").unwrap();
-    assert!(with_note.starts_with("C01 — "), "ids are matched without case: {with_note}");
+    assert!(
+        with_note.starts_with("C01 — "),
+        "ids are matched without case: {with_note}"
+    );
     assert!(render::rule_text(&doc, "en", &[], "C999").is_none());
 }

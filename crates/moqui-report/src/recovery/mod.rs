@@ -194,7 +194,7 @@ fn facts(
     let open: Vec<&EntityValue> = regressions
         .values()
         .iter()
-        .filter(|row| field(row, "statusId") == "Open")
+        .filter(|row| field(row, "statusId") == "MrgOpen")
         .collect();
     let split = |text: String| -> Vec<String> {
         text.split(',')
@@ -230,7 +230,7 @@ fn facts(
     let top_cause = causes
         .values()
         .iter()
-        .find(|row| field(row, "statusId") != "rejected")
+        .find(|row| field(row, "statusId") != "MccRejected")
         .map(|row| (field(row, "kind"), number(row, "score", 0.0)));
     let rollback_to = open
         .iter()
@@ -265,7 +265,7 @@ fn facts(
         .filter_map(|row| {
             let at = millis(row.get("createdDate"))?;
             let status = field(row, "statusId");
-            (now - at < 2 * DAY && status != "Cancelled").then(|| Past {
+            (now - at < 2 * DAY && status != "RcaCancelled").then(|| Past {
                 action: Action::parse(&field(row, "action")).unwrap_or(Action::Observe),
                 target: Some(field(row, "target")).filter(|target| !target.is_empty()),
                 incident: field(row, "monitorIncidentId"),
@@ -345,9 +345,9 @@ fn decide_for(
         return Ok(None);
     }
     for row in decisions.values() {
-        if matches!(field(row, "statusId").as_str(), "Proposed" | "AwaitingApproval") {
+        if matches!(field(row, "statusId").as_str(), "RcdProposed" | "RcdAwaitingApproval") {
             let mut row = row.clone();
-            row.set("statusId", Value::string("Superseded"));
+            row.set("statusId", Value::string("RcdSuperseded"));
             row.update(entity)?;
         }
     }
@@ -446,10 +446,10 @@ fn run_decision(
         return Ok(());
     }
     if Action::parse(&field(decision, "action")).is_some_and(Action::changes_system)
-        && matches!(field(incident, "statusId").as_str(), "Open" | "Reopened")
+        && matches!(field(incident, "statusId").as_str(), "MicOpen" | "MicReopened")
     {
         let mut incident = incident.clone();
-        incident.set("statusId", Value::string("Mitigating"));
+        incident.set("statusId", Value::string("MicMitigating"));
         incident.set("lastUpdated", stamp(now));
         incident.update(entity)?;
     }
@@ -500,7 +500,7 @@ fn run(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Result<Par
                 execute::advance(ec, &entity, &mut row, &incident, &contact, now)?;
                 return Ok(true);
             }
-            if status == "Succeeded"
+            if status == "RcaSucceeded"
                 && field(&row, "verificationStatus").is_empty()
                 && Action::parse(&field(&row, "action")).is_some_and(Action::changes_system)
                 && millis(row.get("verifyAfterDate")).is_some_and(|at| now >= at)
@@ -525,7 +525,10 @@ fn run(ec: &ExecutionContext, _: &ServiceInfo<'_>, _: &Parameters) -> Result<Par
         .limit(200)
         .list()?;
     for incident in incidents.values() {
-        if !matches!(field(incident, "statusId").as_str(), "Open" | "Reopened" | "Mitigating") {
+        if !matches!(
+            field(incident, "statusId").as_str(),
+            "MicOpen" | "MicReopened" | "MicMitigating"
+        ) {
             continue;
         }
         let id = field(incident, "monitorIncidentId");
@@ -611,8 +614,8 @@ fn verify_action(
     match result {
         verify::Outcome::Verified => {
             let mut incident = incident.clone();
-            if field(&incident, "statusId") != "Resolved" {
-                incident.set("statusId", Value::string("Monitoring"));
+            if field(&incident, "statusId") != "MicResolved" {
+                incident.set("statusId", Value::string("MicMonitoring"));
                 incident.set("recoveredDate", stamp(now));
                 incident.set("lastUpdated", stamp(now));
                 incident.update(entity)?;
@@ -683,7 +686,10 @@ fn approve(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result
         .eq("recoveryDecisionId", Value::string(id))
         .one()?
         .ok_or_else(|| fail(format!("no decision {id}")))?;
-    if !matches!(field(&decision, "statusId").as_str(), "Proposed" | "AwaitingApproval") {
+    if !matches!(
+        field(&decision, "statusId").as_str(),
+        "RcdProposed" | "RcdAwaitingApproval"
+    ) {
         return Err(fail(format!(
             "decision {id} is {}, not waiting for approval",
             field(&decision, "statusId")
@@ -715,7 +721,7 @@ fn approve(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result
     if facts.stopped {
         return Err(fail("the emergency stop is on"));
     }
-    decision.set("statusId", Value::string("Approved"));
+    decision.set("statusId", Value::string("RcdApproved"));
     decision.set("approvedByUserId", Value::string(&user));
     decision.set("approvedDate", stamp(now));
     decision.update(&entity)?;
@@ -745,13 +751,16 @@ fn refuse(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<
         .eq("recoveryDecisionId", Value::string(id))
         .one()?
         .ok_or_else(|| fail(format!("no decision {id}")))?;
-    if !matches!(field(&decision, "statusId").as_str(), "Proposed" | "AwaitingApproval") {
+    if !matches!(
+        field(&decision, "statusId").as_str(),
+        "RcdProposed" | "RcdAwaitingApproval"
+    ) {
         return Err(fail(format!(
             "decision {id} is {}, not waiting for approval",
             field(&decision, "statusId")
         )));
     }
-    decision.set("statusId", Value::string("Refused"));
+    decision.set("statusId", Value::string("RcdRefused"));
     decision.update(&entity)?;
     let reason = options["reason"].as_str().unwrap_or("");
     incident::add_evidence(
@@ -864,11 +873,11 @@ fn revert(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<
     let entity = entity_of(ec)?;
     let _authz = ec.disable_authz();
     let mut row = action_row(&entity, id)?;
-    if field(&row, "statusId") != "Succeeded" {
+    if field(&row, "statusId") != "RcaSucceeded" {
         return Err(fail("only an action that took effect can be reverted"));
     }
     let done = execute::revert(ec, &entity, &row)?;
-    row.set("statusId", Value::string("Reverted"));
+    row.set("statusId", Value::string("RcaReverted"));
     row.update(&entity)?;
     incident::add_evidence(
         &entity,

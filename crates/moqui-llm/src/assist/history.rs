@@ -129,14 +129,14 @@ fn approval_line(approval: &EntityValue) -> String {
     let kind = text_of(approval, "targetKind").unwrap_or_default();
     let status = status_words(&text_of(approval, "statusId").unwrap_or_default());
     let mut line = format!("> **Approval** · {kind} `{target}`: {status}");
-    if let Some(user) = text_of(approval, "decisionUserId") {
+    if let Some(user) = text_of(approval, "decidedByUserId") {
         line.push_str(&format!(" by {user}"));
     }
     let decided = when(approval, "decisionDate");
     if !decided.is_empty() {
         line.push_str(&format!(", {decided}"));
     }
-    if let Some(feedback) = text_of(approval, "feedback") {
+    if let Some(feedback) = text_of(approval, "reason") {
         line.push_str(&format!(": {}", crate::prompt::one_line(&feedback, 500)));
     }
     line
@@ -169,7 +169,7 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
             facade
                 .find(crate::approval::APPROVAL)?
                 .condition(moqui_db::sql::Condition::is_in("agentRunId", run_ids))
-                .order_by("createdDate", false)
+                .order_by("requestedDate", false)
                 .disable_authz()
                 .list()
         })?

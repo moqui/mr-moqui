@@ -222,10 +222,10 @@ pub enum Status {
 impl Status {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Proposed => "Proposed",
-            Self::AwaitingApproval => "AwaitingApproval",
-            Self::Approved => "Approved",
-            Self::Blocked => "Blocked",
+            Self::Proposed => "RcdProposed",
+            Self::AwaitingApproval => "RcdAwaitingApproval",
+            Self::Approved => "RcdApproved",
+            Self::Blocked => "RcdBlocked",
         }
     }
 }

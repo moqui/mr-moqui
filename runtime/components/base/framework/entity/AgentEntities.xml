@@ -60,7 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="featureId" type="id"/>
         <field name="tier" type="text-short"/>
         <field name="reasoningLevel" type="text-short"/>
-        <field name="surfaces" type="text-medium"/>
+        <field name="surfaces" type="text-long"/>
         <field name="startPath" type="text-medium"/>
         <field name="maxSteps" type="number-integer"/>
         <field name="maxToolCalls" type="number-integer"/>
@@ -70,11 +70,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="minContextWindow" type="number-integer"><description>The context window, in tokens, its work needs:
             assumed for a model that gives none, and a model with less is flagged</description></field>
         <field name="localOnly" type="text-indicator"><description>Use only endpoints marked local</description></field>
-        <field name="requireSkill" type="text-medium"/>
-        <field name="canvasDialects" type="text-medium"/>
-        <field name="constitutionDomains" type="text-medium"/>
+        <field name="requireSkill" type="text-long"/>
+        <field name="canvasDialects" type="text-long"/>
+        <field name="constitutionDomains" type="text-long"/>
         <!-- the agents this one may give tasks to as workers, agentIds comma separated (delegate_task; docs/ai/Assist.md "Workers") -->
-        <field name="allowedWorkers" type="text-medium"/>
+        <field name="allowedWorkers" type="text-long"/>
         <field name="exposeA2a" type="text-indicator"/>
         <field name="exposeMcp" type="text-indicator"/>
         <field name="a2aSkillsJson" type="text-very-long"/>
@@ -214,9 +214,9 @@ along with this software (see the LICENSE.md file). If not, see
             earlier messages)</description></field>
         <field name="compactionSummary" type="text-very-long"/>
         <field name="screenStateJson" type="text-very-long"/>
-        <field name="screenToolsJson" type="text-long"><description>The pages whose tools its agent was told of, the last
+        <field name="screenToolsJson" type="text-very-long"><description>The pages whose tools its agent was told of, the last
             told last (path, parameters, tools): a call of a screen's tool is of the page it was offered on</description></field>
-        <field name="pageStateJson" type="text-long"><description>What its user's page showed when their tab last told (path,
+        <field name="pageStateJson" type="text-very-long"><description>What its user's page showed when their tab last told (path,
             shown: the values by name of the page's m-screen-context), for the tools of that page</description></field>
         <field name="recordEntityName" type="text-medium"/>
         <field name="recordId" type="text-medium"/>
@@ -399,7 +399,7 @@ along with this software (see the LICENSE.md file). If not, see
             user sent it to: it goes to no other elsewhere. With the result at its user again, where they sent it
             before</description></field>
         <field name="sentToModel" type="text-medium"/>
-        <field name="decisionUserId" type="id"/>
+        <field name="decidedByUserId" type="id"/>
         <field name="decisionDate" type="date-time"/>
         <field name="decisionChannel" type="text-short"><description>Where its user decided, or time: they did not, and the
             time for it ran out (sentAs is done then)</description></field>
@@ -610,15 +610,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="recordRefsJson" type="text-very-long"/>
         <field name="previewJson" type="text-very-long"/>
         <field name="statusId" type="id" enable-audit-log="true"/>
-        <field name="decisionUserId" type="id"/>
+        <field name="decidedByUserId" type="id"/>
         <field name="decisionDate" type="date-time"/>
         <field name="decisionChannel" type="text-short"><description>drawer, chat, tui, link, mesh, canvas (the click), policy
             (a background agent's), mode (a plan file written in Plan), grant (the user's leave for the document, AgentDocumentGrant)
             or auto (Auto-approve)</description></field>
-        <field name="feedback" type="text-long"/>
-        <field name="feedbackWords" type="text-long"><description>The feedback without what its user pasted or quoted in it, for
+        <field name="reason" type="text-long"><description>What its user said with the decision (the services' feedback)</description></field>
+        <field name="reasonWords" type="text-long"><description>The reason without what its user pasted or quoted in it, for
             Auto-approve; none when all of it is their own words</description></field>
-        <field name="createdDate" type="date-time"/>
+        <field name="requestedDate" type="date-time"/>
         <field name="expireDate" type="date-time"/>
         <field name="resultJson" type="text-very-long"/>
         <field name="policy" type="text-medium"/>
@@ -634,8 +634,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentToolCall" short-alias="toolCall"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
-        <relationship type="one-nofk" title="Decision" related="moqui.security.UserAccount" short-alias="decisionUser">
-            <key-map field-name="decisionUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount" short-alias="decidedByUser">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
         <relationship type="one-nofk" related="moqui.llm.LlmCall" short-alias="llmCall">
             <key-map field-name="llmCallId" related="callId"/></relationship>
         <relationship type="one-nofk" title="Verdict" related="moqui.llm.LlmModel" short-alias="verdictModel">
@@ -1021,7 +1021,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A remote A2A agent an agent may delegate to (the tool a2a__remoteId, docs/ai/A2A.md): its card URL
             (admin configuration only), its authentication (encrypted, never shown: {"bearer": key}, {"basic": {username,
             password}} or {"header": {name, value}}), the card as last read, the local agents that may delegate to it
-            (allowedAgents, comma separated, * for all; empty for none), whether its address may be a private one
+            (AgentRemoteA2aAgent rows, or allAgents), whether its address may be a private one
             (allowPrivateNetwork: loopback, LAN), and the seconds a delegation may wait (timeoutSeconds, else the conf's
             a2a client-timeout).</description>
         <field name="remoteId" type="id" is-pk="true"/>
@@ -1031,10 +1031,18 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="authJson" type="text-very-long" encrypt="true"/>
         <field name="cardJson" type="text-very-long"/>
         <field name="cardReadDate" type="date-time"/>
-        <field name="allowedAgents" type="text-medium"/>
+        <field name="allAgents" type="text-indicator"><description>Y: every local agent may use it, whatever rows name</description></field>
         <field name="allowPrivateNetwork" type="text-indicator"/>
         <field name="timeoutSeconds" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
+    </entity>
+    <entity entity-name="AgentRemoteA2aAgent" package="moqui.agent" use="configuration" cache="true">
+        <description>A local agent that may delegate to a remote A2A agent</description>
+        <field name="remoteId" type="id" is-pk="true"/>
+        <field name="agentId" type="id" is-pk="true"/>
+        <relationship type="one" related="moqui.agent.AgentRemoteA2a"/>
+        <!-- no foreign key: an agent may be the conf's, with no row -->
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
     </entity>
 
     <entity entity-name="AgentRemoteEndpoint" package="moqui.agent" use="configuration" cache="true">
@@ -1076,7 +1084,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="closedDate" type="date-time"/>
         <!-- the sender's later messages in the thread that came while the turn was unanswered, eventSeqs comma
             separated: they woke nothing, and the member reads them in the room -->
-        <field name="foldedEventSeqs" type="text-medium"/>
+        <field name="foldedEventSeqs" type="text-long"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="chatRoom"/>
         <index name="AGENT_RTURN_TOKEN" unique="true"><index-field name="tokenHash"/></index>
@@ -1109,7 +1117,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A remote MCP server whose tools agents may call (the tools mcp__server__tool, docs/ai/MCP.md): its
             URL (admin configuration only), its authentication (encrypted, never shown, as AgentRemoteA2a's), whether
             each user calls with a token of their own (AgentMcpUserToken), the local agents that may call it
-            (allowedAgents, comma separated, * for all; empty for none), whether its address may be a private one
+            (AgentMcpServerAgent rows, or allAgents), whether its address may be a private one
             (allowPrivateNetwork), and the seconds a call may take (timeoutSeconds, else the conf's mcp
             call-timeout-seconds).</description>
         <field name="mcpServerId" type="id" is-pk="true"/>
@@ -1118,10 +1126,18 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="url" type="text-medium"/>
         <field name="authJson" type="text-very-long" encrypt="true"/>
         <field name="perUserAuth" type="text-indicator"/>
-        <field name="allowedAgents" type="text-medium"/>
+        <field name="allAgents" type="text-indicator"><description>Y: every local agent may use it, whatever rows name</description></field>
         <field name="allowPrivateNetwork" type="text-indicator"/>
         <field name="timeoutSeconds" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
+    </entity>
+    <entity entity-name="AgentMcpServerAgent" package="moqui.agent" use="configuration" cache="true">
+        <description>A local agent that may use a remote MCP server</description>
+        <field name="mcpServerId" type="id" is-pk="true"/>
+        <field name="agentId" type="id" is-pk="true"/>
+        <relationship type="one" related="moqui.agent.AgentMcpServer"/>
+        <!-- no foreign key: an agent may be the conf's, with no row -->
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
     </entity>
 
     <entity entity-name="AgentMcpServerTool" package="moqui.agent" use="configuration" cache="true">
@@ -1166,9 +1182,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="currentUrl" type="text-long"/>
         <field name="currentTitle" type="text-medium"/>
         <field name="usedTokens" type="number-integer"/>
-        <field name="usedCost" type="currency-amount"/>
+        <field name="usedCost" type="currency-precise"/>
         <field name="capTokens" type="number-integer"/>
-        <field name="capCost" type="currency-amount"/>
+        <field name="capCost" type="currency-precise"/>
         <field name="capRaised" type="text-indicator"/>
         <field name="failedInRow" type="number-integer"/>
         <field name="lastRequestDate" type="date-time"/>

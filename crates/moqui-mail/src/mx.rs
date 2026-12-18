@@ -246,7 +246,7 @@ pub(super) fn record(
     };
     for (domain, recipients) in &by_domain {
         let mut row = new_row(domain, recipients)?;
-        row.set("statusEnumId", Value::string(PENDING));
+        row.set("statusId", Value::string(PENDING));
         row.set("nextAttemptDate", stamp_value(now));
         row.create(facade)?;
     }
@@ -254,7 +254,7 @@ pub(super) fn record(
         // queued back to the local node or stored here in this transaction: finished, and reported with the rest
         let mut row = new_row(LOCAL_DOMAIN, local)?;
         let status = if refused.is_empty() { SENT } else { BOUNCED };
-        row.set("statusEnumId", Value::string(status));
+        row.set("statusId", Value::string(status));
         row.set("sentCount", Value::I64(i64::try_from(local.len()).unwrap_or(0)));
         row.set("bouncedCount", Value::I64(i64::try_from(refused.len()).unwrap_or(0)));
         row.set("refusedText", Value::string(clip(&refused.join(" | "), MAX_REPORT)));
@@ -525,7 +525,7 @@ fn due_rows(facade: &EntityFacade, active: &[String], now: i64) -> Result<Vec<En
     let mut rows = Vec::new();
     for node in active {
         let page = facade.find(DELIVERY).and_then(|find| {
-            find.eq("statusEnumId", Value::string(PENDING))
+            find.eq("statusId", Value::string(PENDING))
                 .eq("pairedNodeId", Value::string(node))
                 .condition(Condition::less_equal("nextAttemptDate", stamp_value(now)))
                 .order_by("nextAttemptDate", false)
@@ -577,7 +577,7 @@ fn fail_unpaired(factory: &ExecutionContextFactory, facade: &EntityFacade) -> Re
         .into_iter()
         .map(Value::string)
         .collect();
-    let mut find = facade.find(DELIVERY)?.eq("statusEnumId", Value::string(PENDING));
+    let mut find = facade.find(DELIVERY)?.eq("statusId", Value::string(PENDING));
     if !active.is_empty() {
         find = find.condition(Condition::or(vec![
             Condition::is_null("pairedNodeId"),
@@ -599,10 +599,10 @@ fn fail_unpaired(factory: &ExecutionContextFactory, facade: &EntityFacade) -> Re
             facade
                 .find(DELIVERY)?
                 .eq("mailDeliveryId", Value::string(&id))
-                .eq("statusEnumId", Value::string(PENDING))
+                .eq("statusId", Value::string(PENDING))
                 .disable_authz()
                 .update_all([
-                    ("statusEnumId".to_string(), Value::string(BOUNCED)),
+                    ("statusId".to_string(), Value::string(BOUNCED)),
                     (
                         "lastReplyText".to_string(),
                         Value::string("the local node is not paired"),
@@ -629,7 +629,7 @@ fn fail_unpaired(factory: &ExecutionContextFactory, facade: &EntityFacade) -> Re
 fn next_due(facade: &EntityFacade) -> Result<Option<i64>, LibError> {
     let row = facade
         .find(DELIVERY)?
-        .eq("statusEnumId", Value::string(PENDING))
+        .eq("statusId", Value::string(PENDING))
         .select_field("nextAttemptDate")
         .order_by("nextAttemptDate", false)
         .limit(1)
@@ -657,7 +657,7 @@ fn try_row(factory: &ExecutionContextFactory, facade: &EntityFacade, row: &Entit
         facade
             .find(DELIVERY)?
             .eq("mailDeliveryId", Value::string(&id))
-            .eq("statusEnumId", Value::string(PENDING))
+            .eq("statusId", Value::string(PENDING))
             .eq("attemptCount", Value::I64(i64::from(attempts)))
             .condition(Condition::less_equal("nextAttemptDate", stamp_value(now)))
             .disable_authz()
@@ -804,7 +804,7 @@ fn finish(
         }
         if done {
             let status = if bounced == 0 { SENT } else { BOUNCED };
-            fields.push(("statusEnumId".to_string(), Value::string(status)));
+            fields.push(("statusId".to_string(), Value::string(status)));
             fields.push(("finishedDate".to_string(), stamp_value(now)));
             fields.push(("nextAttemptDate".to_string(), Value::Null));
         } else {
@@ -872,7 +872,7 @@ fn report(factory: &ExecutionContextFactory, facade: &EntityFacade, id: &str) ->
             .disable_authz()
             .list()?;
         let rows = rows.values();
-        let waiting = rows.iter().any(|row| field_text(row, "statusEnumId") == PENDING);
+        let waiting = rows.iter().any(|row| field_text(row, "statusId") == PENDING);
         if waiting {
             let refused = field_text(&row, "refusedText");
             if !refused.is_empty() {
@@ -956,7 +956,7 @@ pub(crate) fn record_relayed(
     row.set("recipientsJson", Value::string(&recipients));
     row.set("envelopeJson", Value::string(&recipients));
     row.set("mailFrom", Value::string(mail_from));
-    row.set("statusEnumId", Value::string(SENT));
+    row.set("statusId", Value::string(SENT));
     row.set("attemptCount", Value::I64(1));
     row.set("bouncedCount", Value::I64(0));
     row.set("sentCount", Value::I64(i64::try_from(to.len()).unwrap_or(0)));
@@ -1042,7 +1042,7 @@ fn clean(factory: &ExecutionContextFactory) {
     let removed = transaction(&facade, || {
         facade
             .find(DELIVERY)?
-            .condition(Condition::not_equals("statusEnumId", Value::string(PENDING)))
+            .condition(Condition::not_equals("statusId", Value::string(PENDING)))
             .condition(Condition::less("finishedDate", stamp_value(before)))
             .disable_authz()
             .delete_all()

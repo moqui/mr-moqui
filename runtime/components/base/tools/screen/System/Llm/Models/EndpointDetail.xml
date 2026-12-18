@@ -76,7 +76,6 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="llmEndpointId" from="endpointId"><default-field><hidden/></default-field></field>
                     <auto-fields-entity entity-name="moqui.llm.LlmEndpoint" field-type="edit" include="nonpk"/>
                     <field name="apiKey"><default-field><ignored/></default-field></field>
-                    <field name="lastUpdatedByUserId"><default-field><ignored/></default-field></field>
                     <field name="protocol"><default-field><drop-down allow-empty="true">
                         <option key="chat-completions"/><option key="responses"/><option key="anthropic-messages"/><option key="fake"/><option key="local"/>
                     </drop-down></default-field></field>

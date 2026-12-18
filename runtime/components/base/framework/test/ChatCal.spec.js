@@ -48,7 +48,7 @@ const row = (entity, fields) => sys(() => ec.entity.find(entity).condition(field
 const rows = (entity, fields) => sys(() => Array.from(ec.entity.find(entity).condition(fields).list()))
 const room = (userId, fields) => as(userId, CHAT + "create#Room", Object.assign({roomTypeEnumId: "CrtPrivate"}, fields)).chatRoomId
 const timeline = (userId, chatRoomId) => Array.from(as(userId, CHAT + "get#Timeline", {chatRoomId}).eventList || [])
-const reminder = (userId, eventSeq) => rows("moqui.chat.ChatMessageReminder", {userId, eventSeq}).find((one) => one.statusEnumId === "CrmPending") || null
+const reminder = (userId, eventSeq) => rows("moqui.chat.ChatMessageReminder", {userId, eventSeq}).find((one) => one.statusId === "CrmPending") || null
 const event = (fields) => Object.assign({title: "Picnic", startDate: START, endDate: END, timeZone: ZONE, place: "Liberty Park", description: "Bring a chair"}, fields)
 const shared = {}
 

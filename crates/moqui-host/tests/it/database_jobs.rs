@@ -170,8 +170,8 @@ fn a_concurrent_index_job_runs_is_cancelled_through_the_backend_and_runs_again()
     let context = factory.new_context();
     let _entered = context.enter();
     moqui_core::user::internal_login_user("john.doe").unwrap();
-    // Reuse the isolated catalog. Only key columns participate in uniqueness, and an
-    // expression or predicate must not look like a plain index on the remaining columns.
+    // Reuse the isolated catalog. Only key columns participate in uniqueness, so an included column is marked as one, and
+    // an expression or predicate must not look like a plain index on the remaining columns.
     sql(&facade, "CREATE TABLE compare_keys (a int, b text)");
     sql(
         &facade,
@@ -193,7 +193,7 @@ fn a_concurrent_index_job_runs_is_cancelled_through_the_backend_and_runs_again()
         .iter()
         .map(|row| to_plain_string(&row[1]))
         .collect();
-    assert_eq!(keys, ["a,<expression>", "a", "a,<partial>"]);
+    assert_eq!(keys, ["a,<expression>", "a,<include b>", "a,<partial>"]);
 
     let indexes = indexes_of(&facade, "enumeration");
     assert!(indexes.len() >= 2, "{indexes:?}");

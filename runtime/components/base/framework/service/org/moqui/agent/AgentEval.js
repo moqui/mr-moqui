@@ -133,7 +133,7 @@ function start(p){
  const agentId=p.serviceName?null:(p.agentId||d.agentId);if(!agentId&&!p.serviceName)throw new Error(ec.l10n.localize('Choose an agent or a service to run'))
  if(agentId&&!one('AgentDefinition',{agentId}))throw new Error('Agent '+agentId+' is not available')
  if(!items.length)throw new Error(ec.l10n.localize('The dataset has no items'));if(items.length*trials>200)throw new Error(ec.l10n.localize('An experiment runs at most 200 items × trials'))
- const e=create('AgentExperiment',{experimentName:p.experimentName||d.datasetName+' v'+version,agentDatasetId:d.agentDatasetId,datasetVersion:version,agentId,serviceName:p.serviceName||null,trials,statusId:'EvRunning',startedByUserId:ec.user.userId,startedDate:now(),resultCount:items.length*trials,doneCount:0,failedCount:0,notes:p.notes||null})
+ const e=create('AgentExperiment',{experimentName:p.experimentName||d.datasetName+' v'+version,agentDatasetId:d.agentDatasetId,datasetVersion:version,agentId,serviceName:p.serviceName||null,trials,statusId:'EvRunning',startedByUserId:ec.user.userId,startedDate:now(),resultCount:items.length*trials,doneCount:0,failedCount:0,comments:p.notes||null})
  for(const item of items)for(let t=1;t<=trials;t++){
   const r=create('AgentExperimentResult',{experimentId:e.experimentId,itemId:item.itemId,trialNum:t,statusId:'AerPending'})
   if(!agentId)continue

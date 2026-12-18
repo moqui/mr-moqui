@@ -584,7 +584,7 @@ fn compare_version(
             // Only good data says a regression is gone; gaps or too few samples leave it open.
             if verdict.quality == Quality::Good {
                 let _authz = ec.disable_authz();
-                open.set("statusId", Value::string("Resolved"));
+                open.set("statusId", Value::string("MrgResolved"));
                 open.set("resolvedDate", stamp(now));
                 open.set("candidateValue", Value::F64(verdict.candidate_value));
                 open.update(entity)?;
@@ -608,7 +608,7 @@ fn open_regression(
         .eq("serviceName", Value::string(service))
         .eq("metric", Value::string(metric.as_str()))
         .eq("candidateVersion", Value::string(version))
-        .eq("statusId", Value::string("Open"))
+        .eq("statusId", Value::string("MrgOpen"))
         .one()
 }
 
@@ -637,7 +637,7 @@ fn save_regression(
             row.set("serviceName", Value::string(service));
             row.set("metric", Value::string(verdict.metric.as_str()));
             row.set("candidateVersion", Value::string(version));
-            row.set("statusId", Value::string("Open"));
+            row.set("statusId", Value::string("MrgOpen"));
             row.set("firstObserved", stamp(onset));
             row
         }
@@ -937,7 +937,7 @@ fn list_releases(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> 
                 "previousVersion": index.checked_sub(1).map(|previous| releases[previous].version.clone()),
                 "attributionUncertain": release.uncertain,
                 "instancesNow": running.iter().filter(|(version, _)| *version == release.version).map(|(_, instance)| instance.clone()).collect::<Vec<_>>(),
-                "openRegressions": regressions.iter().filter(|row| row["statusId"] == "Open").count(),
+                "openRegressions": regressions.iter().filter(|row| row["statusId"] == "MrgOpen").count(),
                 "regressions": regressions.len(),
             }));
         }
@@ -1072,8 +1072,8 @@ fn update_regression(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters)
     let options = input(p);
     let id = options["regressionId"].as_str().unwrap_or("");
     let status = options["statusId"].as_str().unwrap_or("");
-    if !matches!(status, "Dismissed" | "Open") {
-        return Err(fail("a regression can be set to Dismissed or Open"));
+    if !matches!(status, "MrgDismissed" | "MrgOpen") {
+        return Err(fail("a regression can be set to MrgDismissed or MrgOpen"));
     }
     let entity = ec.factory().entity().ok_or_else(|| fail("no entity facade"))?;
     let _authz = ec.disable_authz();

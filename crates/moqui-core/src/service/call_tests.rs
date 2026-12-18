@@ -2025,7 +2025,8 @@ fn stamp_fixture(tag: &str) -> PathBuf {
         &dir.join("conf/MoquiDefaultConf.xml"),
     )
     .unwrap();
-    for entry in std::fs::read_dir(real.join("entity")).unwrap() {
+    let test_entities = std::fs::read_dir(real.join("test/entity")).unwrap();
+    for entry in std::fs::read_dir(real.join("entity")).unwrap().chain(test_entities) {
         let entry = entry.unwrap();
         if entry.file_type().unwrap().is_file() {
             moqui_lib::fs_link::link(&entry.path(), &dir.join("entity").join(entry.file_name())).unwrap();

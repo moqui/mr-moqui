@@ -635,9 +635,21 @@ pub(crate) fn fetch(
 
 /// The kind of a failed fetch, from gix's error and its sources: a credential the remote asks for or refuses
 /// (`Unauthorized`), a repository or branch that is not there (`NotFound`), else `General`, a fault (a connection that
-/// failed, a broken pack, a program not found). gix gives these as text, not as types of their own; its I/O kinds are
-/// not read, as a local file's or program's would pass for the remote's.
+/// failed, a broken pack, a program not found). gix's own classes come first (`gix::error::classify`: `Unauthenticated`,
+/// and `NotFound` where gix said so, never one it reads from an I/O error's kind, as a local file's or program's would
+/// pass for the remote's), then its text and the remote's ([`fetch_text_kind`]), as an HTTP 404 has no class.
 fn fetch_error_kind(err: &(dyn std::error::Error + 'static)) -> ErrorKind {
+    let mut not_found = false;
+    for found in gix::error::classify(err) {
+        match found.class() {
+            gix::error::Class::Unauthenticated => return ErrorKind::Unauthorized,
+            gix::error::Class::NotFound if found.io_kind().is_none() => not_found = true,
+            _ => {}
+        }
+    }
+    if not_found {
+        return ErrorKind::NotFound;
+    }
     let mut text = String::new();
     let mut current = Some(err);
     while let Some(found) = current {

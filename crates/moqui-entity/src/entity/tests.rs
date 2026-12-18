@@ -637,7 +637,7 @@ fn iterator_streams_committed_rows_and_hides_a_held_delete() {
 fn foobar_select_view_joins_member_entities() {
     let framework = framework_dir();
     let conf = MNode::parse_file(framework.join("conf/MoquiDefaultConf.xml")).unwrap();
-    let model = EntityModel::load_directory(&conf, &framework.join("entity")).unwrap();
+    let model = EntityModel::load_paths(&conf, &[&framework.join("test/entity")]).unwrap();
     let dialects = Dialects::load(&conf).unwrap();
     let dialect = dialects.get("postgres").unwrap();
     let view = model.entity("moqui.test.FooBar").unwrap();
@@ -1737,7 +1737,8 @@ impl ParityFixture {
             &dir.join("conf/MoquiDefaultConf.xml"),
         )
         .unwrap();
-        for entry in std::fs::read_dir(real.join("entity")).unwrap() {
+        let test_entities = std::fs::read_dir(real.join("test/entity")).unwrap();
+        for entry in std::fs::read_dir(real.join("entity")).unwrap().chain(test_entities) {
             let entry = entry.unwrap();
             if entry.file_type().unwrap().is_file() {
                 moqui_lib::fs_link::link(&entry.path(), &dir.join("entity").join(entry.file_name())).unwrap();

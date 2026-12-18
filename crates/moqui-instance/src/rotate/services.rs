@@ -178,7 +178,7 @@ pub(crate) fn request_instance_rotation(params: &Params, facade: &EntityFacade) 
     let (requested, plan) = super::request(&factory, facade, &registry, &environment_id, &bindings)?;
     Ok(out([
         ("instanceActionId", Value::string(requested.action_id)),
-        ("statusEnumId", Value::string(requested.status)),
+        ("statusId", Value::string(requested.status)),
         ("leaseId", requested.lease_id.map_or(Value::Null, Value::string)),
         (
             "bindingList",
@@ -331,7 +331,7 @@ fn tell_failed(environment_id: &str, binding: &str, action_id: &str, retry_days:
 fn rotation_waits(facade: &EntityFacade, environment_id: &str) -> Result<bool, LibError> {
     let waiting = find(facade, ACTION)?
         .eq("actionEnumId", Value::string("IatRotate"))
-        .eq("statusEnumId", Value::string(crate::actions::WAITING))
+        .eq("statusId", Value::string(crate::actions::WAITING))
         .list()?
         .into_values();
     for action in waiting {

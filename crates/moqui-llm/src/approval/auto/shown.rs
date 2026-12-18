@@ -173,7 +173,7 @@ fn without_titles(text: &str) -> String {
 
 /// What the user said when they rejected a call, as its row has it: without what they pasted into it.
 fn feedback_of(approval: &EntityValue) -> Option<String> {
-    text_of(approval, "feedbackWords").or_else(|| text_of(approval, "feedback"))
+    text_of(approval, "reasonWords").or_else(|| text_of(approval, "reason"))
 }
 
 /// `text` without what is in its fences: from the first to the last, as a fence inside one would seem to end it, and to
@@ -396,7 +396,7 @@ fn decided(approval: Option<&EntityValue>) -> String {
     };
     let status = text_of(approval, "statusId").and_then(|status| ApprovalStatus::from_status_id(&status));
     let auto = text_of(approval, "decisionChannel").as_deref() == Some(Channel::Auto.as_str());
-    let by_user = text_of(approval, "decisionUserId").is_some();
+    let by_user = text_of(approval, "decidedByUserId").is_some();
     let judged = text_of(approval, "verdictModelId").is_some();
     decided_as(status, auto, judged, by_user, feedback_of(approval))
 }
@@ -700,7 +700,7 @@ pub(crate) fn messages(
         .find(APPROVAL)?
         .condition(Condition::is_in("agentRunId", runs_of(facade, &run.conversation_id)?))
         .eq("statusId", Value::string(ApprovalStatus::Rejected.status_id()))
-        .condition(Condition::is_not_null("feedback"))
+        .condition(Condition::is_not_null("reason"))
         .disable_authz()
         .list()?;
     for row in rejected.values() {

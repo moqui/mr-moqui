@@ -82,7 +82,7 @@ struct Step {
 fn step_of(facade: &EntityFacade, recovery_action_id: &str) -> Result<Step, LibError> {
     let row = one(facade, RECOVERY_ACTION, "recoveryActionId", recovery_action_id)?
         .ok_or_else(|| fail(format!("No recovery action {recovery_action_id}")))?;
-    if !matches!(field(&row, "statusId").as_str(), "Persisted" | "Running") {
+    if !matches!(field(&row, "statusId").as_str(), "RcaPersisted" | "RcaRunning") {
         return Err(fail(format!(
             "Recovery action {recovery_action_id} is {}, not active",
             field(&row, "statusId")
@@ -91,7 +91,7 @@ fn step_of(facade: &EntityFacade, recovery_action_id: &str) -> Result<Step, LibE
     let decision_id = field(&row, "recoveryDecisionId");
     let decision = one(facade, RECOVERY_DECISION, "recoveryDecisionId", &decision_id)?
         .ok_or_else(|| fail(format!("Recovery action {recovery_action_id} names no decision")))?;
-    if field(&decision, "statusId") != "Approved"
+    if field(&decision, "statusId") != "RcdApproved"
         || ["monitorIncidentId", "action", "target", "recoveryAdapterId"]
             .iter()
             .any(|name| field(&decision, name) != field(&row, name))

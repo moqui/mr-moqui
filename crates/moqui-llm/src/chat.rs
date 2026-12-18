@@ -41,7 +41,7 @@
 //! header login, an agent's own context or internal code; an agent member, or the chat or run-as user of any agent,
 //! never decides. A member who is not the requester approves only a write they may make themselves (the screen path or
 //! the service for that member, SEC-AI-01); another system's tool or a change set only its requester approves. The
-//! write still runs as the requester, and the approval keeps both (`userId`, `decisionUserId`). Edit in screen (a hand-off to the deciding user's own page)
+//! write still runs as the requester, and the approval keeps both (`userId`, `decidedByUserId`). Edit in screen (a hand-off to the deciding user's own page)
 //! and a question's answer stay the requester's. This reconciles plan section 1 ("the approval card … appears in the
 //! room for the sender only"): the card is a room message every member sees, which names the requester; it is the
 //! decision that question 12 opens to the room.

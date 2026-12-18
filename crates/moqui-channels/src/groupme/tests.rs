@@ -755,7 +755,7 @@ impl Bed {
             .unwrap_or_else(|| panic!("no delivery of {seq}"));
         let get = |name: &str| row.get(name).cloned().unwrap_or_default();
         (
-            get("statusEnumId"),
+            get("statusId"),
             get("reasonCode"),
             get("remoteEventId"),
             get("lastError"),

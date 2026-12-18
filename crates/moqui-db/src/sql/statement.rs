@@ -23,7 +23,9 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
 use crate::dialect::Dialect;
-use crate::model::{EntityDefinition, EntityModel, FieldDefinition, IndexDefinition, Relationship};
+use crate::model::{
+    EntityDefinition, EntityModel, FieldDefinition, IndexDefinition, IndexMethod, IndexOperator, Relationship,
+};
 
 use super::condition::{fts_config, Column, Condition, FieldRef, LimitOffset, OrderBy, Writer};
 use super::ident::{
@@ -908,14 +910,68 @@ pub fn fts_column_name(field: &FieldDefinition, dialect: &Dialect) -> String {
     format!("{}_tsv", physical_column_name(dialect, &field.column_name))
 }
 
+/// Whether the database is Postgres, under any profile named for it.
+fn is_postgres(dialect: &Dialect) -> bool {
+    dialect.name.to_ascii_lowercase().starts_with("postgres")
+}
+
+/// Whether `dialect` makes a partial index: Postgres and SQLite.
+fn has_partial_indexes(dialect: &Dialect) -> bool {
+    is_postgres(dialect) || is_sqlite(dialect)
+}
+
+/// Whether `index` is unique as `dialect` makes it. `use-indexes-unique="false"` makes a unique index a plain one, as
+/// Java's `createIndexes`. So does a condition where there are no partial indexes: over every row it would refuse rows
+/// the condition leaves out.
+#[must_use]
+pub fn index_is_unique(index: &IndexDefinition, dialect: &Dialect) -> bool {
+    index.unique && dialect.use_indexes_unique && (index.conditions.is_empty() || has_partial_indexes(dialect))
+}
+
+/// Whether `dialect` makes `index` with its condition, over part of the rows.
+#[must_use]
+pub fn index_is_partial(index: &IndexDefinition, dialect: &Dialect) -> bool {
+    !index.conditions.is_empty() && has_partial_indexes(dialect)
+}
+
+/// What [`create_index`] gives `index` on `dialect` besides its key, as the catalog query of the schema comparison
+/// writes it after the key columns: the included columns, the method, `nulls-equal` and that it is partial. The
+/// condition itself is not compared, since the database rewrites its text.
+#[must_use]
+pub fn index_marks(entity: &EntityDefinition, index: &IndexDefinition, dialect: &Dialect) -> Vec<String> {
+    let mut marks = Vec::new();
+    if !is_postgres(dialect) {
+        return marks;
+    }
+    for name in &index.include {
+        let column = physical_column_name(dialect, column_name(entity, name));
+        marks.push(format!("<include {column}>"));
+    }
+    if index.method == IndexMethod::Brin {
+        marks.push("<brin>".to_string());
+    }
+    if index.nulls_equal && index_is_unique(index, dialect) {
+        marks.push("<nulls equal>".to_string());
+    }
+    if index_is_partial(index, dialect) {
+        marks.push("<partial>".to_string());
+    }
+    marks
+}
+
 /// `CREATE [UNIQUE] INDEX name ON table (fields)`. The name is written as defined, as Java does.
+///
+/// On Postgres also its `method`, `include-field`, `nulls-equal` (`NULLS NOT DISTINCT`, Postgres 15 and later) and
+/// conditions; SQLite takes the conditions. Elsewhere the index is made without what the database lacks
+/// ([`index_is_unique`]). `DESC` is written for Postgres, MySQL and SQLite.
 pub fn create_index(entity: &EntityDefinition, index: &IndexDefinition, dialect: &Dialect) -> Result<String, Error> {
     if index.fields.is_empty() {
         return Err(Error::new(format!("index {} has no fields", index.name)));
     }
+    let postgres = is_postgres(dialect);
     let mut sql = String::from("CREATE ");
-    // As Java's `createIndexes`: `use-indexes-unique="false"` makes a unique index a plain one.
-    if index.unique && dialect.use_indexes_unique {
+    let unique = index_is_unique(index, dialect);
+    if unique {
         sql.push_str("UNIQUE ");
         if dialect.use_indexes_unique_where_not_null {
             sql.push_str("WHERE NOT NULL ");
@@ -925,11 +981,147 @@ pub fn create_index(entity: &EntityDefinition, index: &IndexDefinition, dialect:
     sql.push_str(&quote_ident(dialect, &index.name));
     sql.push_str(" ON ");
     sql.push_str(&quote_ident(dialect, &entity.table_name));
+    if postgres && index.method == IndexMethod::Brin {
+        sql.push_str(" USING brin");
+    }
     sql.push_str(" (");
-    let columns: Vec<&str> = index.fields.iter().map(|name| column_name(entity, name)).collect();
-    sql.push_str(&quote_list(dialect, &columns));
+    let orders = postgres || is_mysql(dialect) || is_sqlite(dialect);
+    for (at, name) in index.fields.iter().enumerate() {
+        if at > 0 {
+            sql.push_str(", ");
+        }
+        sql.push_str(&quote_column(dialect, column_name(entity, name)));
+        if orders && index.descending.contains(name) {
+            sql.push_str(" DESC");
+        }
+    }
     sql.push(')');
+    if postgres && !index.include.is_empty() {
+        let columns: Vec<&str> = index.include.iter().map(|name| column_name(entity, name)).collect();
+        sql.push_str(" INCLUDE (");
+        sql.push_str(&quote_list(dialect, &columns));
+        sql.push(')');
+    }
+    if postgres && unique && index.nulls_equal {
+        sql.push_str(" NULLS NOT DISTINCT");
+    }
+    if index_is_partial(index, dialect) {
+        for (at, condition) in index.conditions.iter().enumerate() {
+            sql.push_str(if at == 0 { " WHERE " } else { " AND " });
+            sql.push_str(&quote_column(dialect, column_name(entity, &condition.field_name)));
+            match condition.operator {
+                IndexOperator::IsNull => sql.push_str(" IS NULL"),
+                IndexOperator::IsNotNull => sql.push_str(" IS NOT NULL"),
+                IndexOperator::Equals => push_literal(&mut sql, " = ", &condition.value),
+                IndexOperator::NotEquals => push_literal(&mut sql, " <> ", &condition.value),
+            }
+        }
+    }
     Ok(sql)
+}
+
+/// A literal of an index condition, quoted: the column's type reads it. The model refuses a value with a backslash or a
+/// control character.
+fn push_literal(sql: &mut String, operator: &str, value: &str) {
+    sql.push_str(operator);
+    sql.push('\'');
+    sql.push_str(&value.replace('\'', "''"));
+    sql.push('\'');
+}
+
+/// The relationships of `entity` whose foreign key gets an index of its own on `dialect`. One is left out when the
+/// primary key, a declared index or another foreign key's index already starts with the key's columns in their order:
+/// that index answers the same finds. A partial, brin or descending index does not count.
+#[must_use]
+pub fn foreign_key_indexes<'a>(entity: &'a EntityDefinition, dialect: &Dialect) -> Vec<&'a Relationship> {
+    if !dialect.use_indexes || !dialect.use_foreign_key_indexes {
+        return Vec::new();
+    }
+    let keys: Vec<(&Relationship, Vec<&str>)> = entity
+        .relationships
+        .iter()
+        .filter(|relationship| require_foreign_key(entity, relationship).is_ok())
+        .map(|relationship| {
+            let columns = relationship
+                .key_pairs
+                .iter()
+                .map(|(source, _)| source.as_str())
+                .collect();
+            (relationship, columns)
+        })
+        .collect();
+    let mut leading: Vec<Vec<&str>> = vec![entity.pk_field_names()];
+    leading.extend(
+        entity
+            .indexes
+            .iter()
+            .filter(|index| {
+                index.conditions.is_empty() && index.descending.is_empty() && index.method == IndexMethod::Btree
+            })
+            .map(|index| index.fields.iter().map(String::as_str).collect()),
+    );
+    keys.iter()
+        .enumerate()
+        .filter(|(at, (_, columns))| {
+            let covered = leading.iter().any(|fields| fields.starts_with(columns))
+                || keys.iter().enumerate().any(|(other, (_, fields))| {
+                    fields.starts_with(columns) && (fields.len() > columns.len() || other < *at)
+                });
+            !covered
+        })
+        .map(|(_, (relationship, _))| *relationship)
+        .collect()
+}
+
+/// The online form of a `CREATE [UNIQUE] INDEX` of [`create_index`] or [`create_fk_index`]: on Postgres `CREATE INDEX
+/// CONCURRENTLY IF NOT EXISTS`, which does not block writes and cannot run in a transaction; on MySQL
+/// `ALGORITHM=INPLACE LOCK=NONE`. A statement of another form is as it is.
+#[must_use]
+pub fn online_create_index(sql: &str, postgres: bool) -> String {
+    if !postgres {
+        let head = sql.trim_start().to_ascii_uppercase();
+        if head.starts_with("CREATE INDEX ") || head.starts_with("CREATE UNIQUE INDEX ") {
+            return format!("{} ALGORITHM=INPLACE LOCK=NONE", sql.trim_end());
+        }
+        return sql.to_string();
+    }
+    for head in ["CREATE INDEX ", "CREATE UNIQUE INDEX "] {
+        if let Some(rest) = sql.strip_prefix(head) {
+            let rest = rest.strip_prefix("IF NOT EXISTS ").unwrap_or(rest);
+            return format!("{head}CONCURRENTLY IF NOT EXISTS {rest}");
+        }
+    }
+    sql.to_string()
+}
+
+/// The online drop of an index, by the names the database has them under: on Postgres `DROP INDEX CONCURRENTLY IF
+/// EXISTS`, which cannot run in a transaction, on MySQL `ALGORITHM=INPLACE LOCK=NONE`.
+#[must_use]
+pub fn online_drop_index(dialect: &Dialect, postgres: bool, table: &str, index: &str) -> String {
+    let index = quote_alias(dialect, index);
+    if postgres {
+        format!("DROP INDEX CONCURRENTLY IF EXISTS {index}")
+    } else {
+        format!(
+            "DROP INDEX {index} ON {} ALGORITHM=INPLACE LOCK=NONE",
+            quote_alias(dialect, table)
+        )
+    }
+}
+
+/// The online form of a [`create_foreign_key`] statement on Postgres: the key added `NOT VALID`, whose lock is brief,
+/// then validated, which reads the rows under a lock that blocks no write. `table` and `key` are the names the database
+/// has them under.
+#[must_use]
+pub fn online_foreign_key(sql: &str, dialect: &Dialect, table: &str, key: &str) -> [String; 2] {
+    [
+        format!("{sql} NOT VALID"),
+        format!(
+            "ALTER TABLE {} VALIDATE CONSTRAINT {}",
+            quote_alias(dialect, table),
+            quote_alias(dialect, key)
+        ),
+    ]
 }
 
 fn require_foreign_key(entity: &EntityDefinition, relationship: &Relationship) -> Result<(), Error> {
@@ -1121,6 +1313,15 @@ fn write_column(
             sql.push_str(" COLLATE ");
             sql.push_str(collate);
         }
+    }
+    // not part of the SQL type, which is also written in casts; after the database-wide one, so only one is given
+    if let Some(collate) = dialect
+        .type_collates
+        .get(&field.field_type)
+        .filter(|_| dialect.collate.is_none())
+    {
+        sql.push_str(" COLLATE ");
+        sql.push_str(collate);
     }
     if in_create && (field.is_pk || field.not_null) {
         if dialect.always_use_constraint_keyword {

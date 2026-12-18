@@ -19,7 +19,7 @@
         <field name="definitionId" type="id-long" is-pk="true"/>
         <field name="versionNumber" type="number-integer" is-pk="true"/>
         <field name="bodyJson" type="text-very-long"/>
-        <field name="note" type="text-long"/>
+        <field name="comments" type="text-long"/>
         <field name="createdByUserId" type="id"><description>The version's author</description></field>
         <field name="createdDate" type="date-time"/>
         <relationship type="one" related="moqui.report.ReportDefinition"/>
@@ -47,17 +47,24 @@
         <field name="lastIndexedCount" type="number-integer"/>
         <field name="lastIndexedByUserId" type="id"/>
         <field name="fieldsChangedDate" type="date-time"/>
-        <!-- the fields and conditions of its document this dataset added (fieldSeqId, conditionSeqId, comma separated): the
-            only ones its steward changes or removes (crates/moqui-report/src/business.rs, SEC-TLS-92) -->
-        <!-- text-long: these lists decide what a steward may change and once stopped at 255 characters
-            (plans/archive/Data-Model-Review.md, fault S4) -->
-        <field name="fieldSeqIds" type="text-long"/>
-        <field name="conditionSeqIds" type="text-long"/>
         <field name="versionNumber" type="number-integer"/>
         <!-- an extension of the dataset's definition, keyed by its id (plans/archive/data-model-review/Framework-Content.md 2.6, K5);
             no foreign key: deleting a definition (crates/moqui-report/src/definitions.rs, delete) does not know this row -->
         <relationship type="one-nofk" related="moqui.report.ReportDefinition" short-alias="definition">
             <key-map field-name="datasetId" related="definitionId"/></relationship>
+    </entity>
+    <entity entity-name="BusinessDatasetField" package="moqui.report" use="configuration" cache="never">
+        <description>A field of its document a dataset added: the only ones its steward changes or removes
+            (crates/moqui-report/src/business.rs, SEC-TLS-92)</description>
+        <field name="datasetId" type="id-long" is-pk="true"/>
+        <field name="fieldSeqId" type="id" is-pk="true"/>
+        <relationship type="one" related="moqui.report.BusinessDataset" short-alias="dataset"/>
+    </entity>
+    <entity entity-name="BusinessDatasetCondition" package="moqui.report" use="configuration" cache="never">
+        <description>A condition of its document a dataset added: the only ones its steward changes or removes</description>
+        <field name="datasetId" type="id-long" is-pk="true"/>
+        <field name="conditionSeqId" type="id" is-pk="true"/>
+        <relationship type="one" related="moqui.report.BusinessDataset" short-alias="dataset"/>
     </entity>
     <!-- A definition folder (body.folder) kept in a directory of a git repository, one JSON file per definition: a save
         pushes its file, and a push or fetch to the repository pulls (report/git_sync.rs). Runs as userId. -->

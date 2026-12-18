@@ -32,7 +32,11 @@ impl Default for RuleTool {
         let mut spec = ToolSpec::new(
             "rule",
             "Read one rule of the Constitution in full: its text and its notes for your kind of work, by its id (C03).",
-            object(&[Property::required("id", "string", "The rule's id, as the Constitution lists it")]),
+            object(&[Property::required(
+                "id",
+                "string",
+                "The rule's id, as the Constitution lists it",
+            )]),
             Classification::Read,
         );
         spec.lazy = true;

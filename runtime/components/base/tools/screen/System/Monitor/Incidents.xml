@@ -24,7 +24,6 @@
             incidentList = (result.incidents || []).map(row => Object.assign({}, row, {detectedText: displayTime(row.detectedDate)}))
         }
         statusOptions = [{value: 'open', label: ec.l10n.localize('Open (not resolved)')}, {value: 'all', label: ec.l10n.localize('All')}]
-            .concat(['Open', 'Mitigating', 'Monitoring', 'Reopened', 'Resolved'].map(value => ({value, label: ec.l10n.localize(value)})))
     ]]></script></actions>
     <widgets>
         <label text="Incidents" type="h4"/>
@@ -56,6 +55,8 @@
                     <form-single name="IncidentFilter" transition=".">
                         <field name="statusId"><default-field title="Status"><drop-down no-current-selected-key="open">
                             <list-options list="statusOptions" key="${value}" text="${label}"/>
+                            <entity-options key="${statusId}" text="${description}"><entity-find entity-name="moqui.basic.StatusItem" cache="true">
+                                <econdition field-name="statusTypeId" value="MonitorIncident"/><order-by field-name="sequenceNum"/></entity-find></entity-options>
                         </drop-down></default-field></field>
                         <field name="serviceName"><default-field title="Service"><text-line/></default-field></field>
                         <field name="find"><default-field><submit text="Find"/></default-field></field>
@@ -76,7 +77,8 @@
                         <field name="detectedDate"><default-field title="Detected"><display text="${detectedText}"/></default-field></field>
                         <field name="title"><default-field title="Incident"><link url="incidentDetail" text="${title || incidentId}" style="m-wrap-anywhere" parameter-map="{incidentId:incidentId}" link-type="anchor"/></default-field></field>
                         <field name="severity"><default-field title="Severity"><display/></default-field></field>
-                        <field name="statusId"><default-field title="Status"><display/></default-field></field>
+                        <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" key-field-name="statusId"
+                                text="${description}"/></default-field></field>
                         <field name="serviceName"><default-field title="Service"><display style="m-wrap-anywhere"/></default-field></field>
                         <field name="version"><default-field title="Version"><display style="m-wrap-anywhere"/></default-field></field>
                         <field name="causeStatus"><default-field title="Cause"><display/></default-field></field>

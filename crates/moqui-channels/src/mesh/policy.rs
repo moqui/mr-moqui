@@ -547,7 +547,7 @@ fn lower_waits(facade: &EntityFacade, bridge_id: &str, delivery_id: &str, priori
     }
     let count = facade.find(DELIVERY).and_then(|find| {
         find.eq("chatBridgeId", Value::string(bridge_id))
-            .eq("statusEnumId", Value::string("CdsPending"))
+            .eq("statusId", Value::string("CdsPending"))
             .condition(Condition::not_equals(
                 "chatBridgeDeliveryId",
                 Value::string(delivery_id),
@@ -569,7 +569,7 @@ fn lower_waits(facade: &EntityFacade, bridge_id: &str, delivery_id: &str, priori
 pub fn queue_depth(facade: &EntityFacade, bridge_id: &str) -> Option<i64> {
     let count = facade.find(DELIVERY).and_then(|find| {
         find.eq("chatBridgeId", Value::string(bridge_id))
-            .eq("statusEnumId", Value::string("CdsPending"))
+            .eq("statusId", Value::string("CdsPending"))
             .disable_authz()
             .count()
     });

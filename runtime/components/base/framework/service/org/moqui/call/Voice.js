@@ -86,7 +86,7 @@ const ms = (value) => {
 const nowMs = () => ms(ec.user.nowTimestamp)
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
+const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).orderByKey().list())
 const {yes, blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const flag = (value) => (yes(value) ? 'Y' : 'N')
 const list = (text) => String(text || '').split(',').map((x) => x.trim()).filter((x) => x)
@@ -566,7 +566,7 @@ function forwardCheck(p) {
 /** The user's forwarded legs since sinceMs (open ones only when sinceMs is null). */
 function forwardLegCount(userId, sinceMs) {
   const participants = Array.from(find(PARTICIPANT).condition('userId', userId).selectField('callParticipantId')
-    .orderBy('-callParticipantId').limit(500).list()).map((x) => x.callParticipantId)
+    .orderBy('-lastUpdatedStamp,-callParticipantId').limit(500).list()).map((x) => x.callParticipantId)
   if (!participants.length) return 0
   let f = find(LEG).condition('callParticipantId', 'in', participants).condition('legTypeEnumId', 'CltPstn')
   f = sinceMs != null ? f.condition('offeredDate', '>=', new Date(sinceMs)).condition(notRefused())

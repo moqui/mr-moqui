@@ -106,7 +106,7 @@ const find = (entity, conditions) =>
         .useCache(true)
         .disableAuthz()
 const one = (entity, conditions) => find(entity, conditions).one()
-const rows = (entity, conditions) => Array.from(find(entity, conditions).list())
+const rows = (entity, conditions) => Array.from(find(entity, conditions).orderByKey().list())
 const offline = () => text(ec.factory.getConfValue("maps@external-requests")) === "false"
 // Per call (a service loads this module once a call): whether the caller may open Configuration, and each provider's test
 // state, read once. The caller's own grants (isPermittedOwn): an app root's inheritable grant over the screen a map is shown

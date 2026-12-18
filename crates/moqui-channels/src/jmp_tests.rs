@@ -322,7 +322,7 @@ impl Bed {
         let key = [("chatRoomId", text(room)), ("eventSeq", Value::I64(seq))];
         let get = |name: &str| self.field("moqui.chat.ChatBridgeDelivery", &key, name);
         (
-            get("statusEnumId"),
+            get("statusId"),
             get("reasonCode"),
             get("remoteEventId"),
             get("receiptStatus"),

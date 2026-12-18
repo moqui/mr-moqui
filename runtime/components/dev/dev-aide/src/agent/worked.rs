@@ -316,7 +316,9 @@ impl TaskAdds for Reviewed {
         };
         let context = super::context(Tier::View)?;
         match super::tree_gone(&context, &run.conversation_id, worker)? {
-            Some(gone) => Err(gone.hint("Start a new task with delegate_task: a new worker reads the tree there is now.")),
+            Some(gone) => {
+                Err(gone.hint("Start a new task with delegate_task: a new worker reads the tree there is now."))
+            }
             None => Ok(()),
         }
     }

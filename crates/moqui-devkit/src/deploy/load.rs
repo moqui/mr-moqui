@@ -543,7 +543,7 @@ pub fn load_pending(factory: &Arc<ExecutionContextFactory>) {
         facade
             .find(DEPLOYED)
             .and_then(|find| {
-                find.condition(Condition::equals("status", Value::string("pending-restart")))
+                find.condition(Condition::equals("statusId", status_id("pending-restart")))
                     .disable_authz()
                     .list()
             })
@@ -707,6 +707,23 @@ fn deployed(factory: &Arc<ExecutionContextFactory>, name: &str) -> bool {
         })
     })
     .is_ok_and(|row| row.is_some())
+}
+
+/// The `statusId` of a deployed component for the word a report says it by: `pending-restart` is `DcpPendingRestart`.
+pub(crate) fn status_id(word: &str) -> Value {
+    let name: String = word
+        .split('-')
+        .map(|part| {
+            let mut letters = part.chars();
+            let first: String = letters
+                .next()
+                .map(|letter| letter.to_ascii_uppercase())
+                .into_iter()
+                .collect();
+            first + letters.as_str()
+        })
+        .collect();
+    Value::string(format!("Dcp{name}"))
 }
 
 /// The changes of the working clone at `location` that a remove would set aside: `git status --porcelain` lines and
@@ -920,7 +937,7 @@ fn record(factory: &Arc<ExecutionContextFactory>, report: &LoadReport, action: &
         if action != "data" && action != "remove" {
             row.set("dataTypes", Value::string(data_types.join(",")));
         }
-        row.set("status", Value::string(report.status.as_str()));
+        row.set("statusId", status_id(&report.status));
         row.set("lastReport", Value::string(text.as_str()));
         row.set("changedDate", now.clone());
         row.set("changedByUserId", Value::string(user.as_str()));
@@ -929,7 +946,7 @@ fn record(factory: &Arc<ExecutionContextFactory>, report: &LoadReport, action: &
         history.set("componentName", Value::string(report.component.as_str()));
         history.set("historyDate", now.clone());
         history.set("action", Value::string(action));
-        history.set("status", Value::string(report.status.as_str()));
+        history.set("statusId", status_id(&report.status));
         history.set("userId", Value::string(user.as_str()));
         history.set("report", Value::string(text.as_str()));
         history.create(&facade)?;

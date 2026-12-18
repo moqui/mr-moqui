@@ -1766,3 +1766,32 @@ fn no_script_starts_a_process() {
     }
     clear_context_stack();
 }
+
+/// A reference's `tryExists()` is true or false where that is known, and an error where the file cannot be looked at
+/// (its folder listed but not searched), where `exists` says false.
+#[cfg(unix)]
+#[test]
+fn try_exists_is_an_error_where_a_file_cannot_be_looked_at() {
+    use std::os::unix::fs::PermissionsExt;
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    clear_context_stack();
+    let dir = std::env::temp_dir().join(format!("moqui-gaps-try-exists-{}", std::process::id()));
+    let folder = dir.join("locked");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("page.md"), "x").unwrap();
+    set_dir(&dir);
+    holds(
+        r#"ec.resource.getLocationReference(dir + "/locked/page.md").tryExists() === true
+            && ec.resource.getLocationReference(dir + "/locked/gone.md").tryExists() === false"#,
+    );
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let thrown = r#"(function () {
+            const ref = ec.resource.getLocationReference(dir + "/locked/page.md");
+            try { ref.tryExists(); return false; } catch (e) { return ref.exists === false; }
+        })()"#;
+    let result = std::panic::catch_unwind(|| holds(thrown));
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(result.is_ok(), "tryExists throws where exists says false");
+}

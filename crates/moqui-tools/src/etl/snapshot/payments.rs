@@ -17,7 +17,7 @@
 use super::{
     db, encode,
     owners::index,
-    shared::{field, java_id, project_columns, table},
+    shared::{calendar_day, field, java_id, project_columns, table},
     Journal, Mapper, Mapping, Outcome, SnapshotSource, Table,
 };
 use moqui_lib::{
@@ -36,7 +36,10 @@ pub(super) const CAPTURE_IN: &str = "capture_leg_in";
 const POST: &str = "mantle.ledger.transaction.AcctgTrans";
 const OUT: &str = "outgoing";
 const IN: &str = "incoming";
-struct Payments;
+#[derive(Default)]
+struct Payments {
+    zone: Option<jiff::tz::TimeZone>,
+}
 
 pub(super) fn prepare() -> (Vec<Mapping>, impl Mapper) {
     let payment=table("payment","payment_id",
@@ -89,7 +92,7 @@ pub(super) fn prepare() -> (Vec<Mapping>, impl Mapper) {
         table,
     })
     .collect();
-    (mappings, Payments)
+    (mappings, Payments::default())
 }
 
 pub(super) fn evidence() -> Vec<Table> {
@@ -492,6 +495,7 @@ impl Mapper for Payments {
         j: &mut Journal,
         limit: usize,
     ) -> Result<(), Error> {
+        self.zone = Some(source.zones().database);
         index(evidence(), source, j, limit)?;
         j.conn
             .execute_batch("CREATE INDEX d1_payment_post ON d1_acctg_trans(payment_id)")
@@ -499,7 +503,11 @@ impl Mapper for Payments {
     }
     fn project(&mut self, m: &Mapping, source: &ValueMap, _: Option<&[Value]>, j: &Journal) -> Result<Outcome, Error> {
         if m.table.name == "payment" {
-            return project_payment(m, source, j);
+            let mut out = project_payment(m, source, j)?;
+            if let (HEADER, Outcome::Write { row, .. }) = (m.entity.as_str(), &mut out) {
+                calendar_day(row, "dueDate", self.zone.as_ref());
+            }
+            return Ok(out);
         }
         // a payment of one seller, or of none, moves once: its legs are those of the payment
         if matches!(m.name.as_str(), CAPTURE_OUT | CAPTURE_IN) {

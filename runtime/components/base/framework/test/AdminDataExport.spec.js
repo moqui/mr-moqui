@@ -281,7 +281,7 @@ feature(
             const record = out.records[0]
             assert(
                 record.userId === users.full &&
-                    record.state === "exported" &&
+                    record.statusId === "TbsExported" &&
                     Number(record.rowCount) === 2 &&
                     record.fileHash.length === 64
             )

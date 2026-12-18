@@ -595,7 +595,7 @@ fn an_attestation_is_claimed_once_and_never_for_an_older_one() {
     assert!(claim_attestation(&factory, &attestation(now)).is_err());
     // the component's row discarded (a staged deploy dropped): the record stays, and so does the refusal
     let _entered = context.enter();
-    deployed(&entity, &[("status", "staged")]);
+    deployed(&entity, &[("statusId", "DcpStaged")]);
     {
         let _authz = context.disable_authz();
         let row = entity
@@ -650,7 +650,7 @@ fn an_attested_deploy_takes_only_its_components_repository_url_branch_and_staged
         &entity,
         &[
             ("source", "git"),
-            ("status", "deployed"),
+            ("statusId", "DcpDeployed"),
             ("storage", "database"),
             ("remoteUrl", "https://elsewhere.example.com/site.git"),
             ("branch", "main"),
@@ -694,7 +694,7 @@ fn deploy_and_update_check_the_attested_component_and_commit() {
         &entity,
         &[
             ("source", "git"),
-            ("status", "staged"),
+            ("statusId", "DcpStaged"),
             ("storage", "database"),
             ("commitId", COMMIT),
             // a deployed component's own directory under a components directory (SEC-TLS-104)
@@ -818,7 +818,7 @@ fn an_attested_update_puts_in_place_only_the_attested_head() {
         &entity,
         &[
             ("source", "git"),
-            ("status", "deployed"),
+            ("statusId", "DcpDeployed"),
             ("storage", "database"),
             ("gitRepositoryId", "component-site"),
             ("commitId", &first),

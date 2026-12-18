@@ -310,6 +310,18 @@ impl EntityFind {
         self
     }
 
+    /// Order by the primary key, ascending, after the orders given before. So a read with no order of its own has the same
+    /// rows in the same order each time, whatever index the database reads. A view has no key of its own: no change.
+    pub fn order_by_key(mut self) -> Self {
+        let (facade, name) = (&self.facade, &self.entity_name);
+        let keys: Vec<OrderBy> = facade.with_model(|model| match model.entity(name) {
+            Ok(entity) if !entity.is_view => pk_names(entity).map(OrderBy::asc).collect(),
+            _ => Vec::new(),
+        });
+        self.order.extend(keys);
+        self
+    }
+
     pub fn order_by_entry(mut self, entry: OrderBy) -> Self {
         self.order.push(entry);
         self

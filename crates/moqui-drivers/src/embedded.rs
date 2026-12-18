@@ -54,6 +54,11 @@ mod cluster {
     /// 1); so does the image a restart's exec starts in the same process.
     const OWNER_FILE: &str = "moqui-owner.pid";
 
+    /// A file in the cluster directory of a throwaway database (the scratch runtime of `moqui test`, which writes it
+    /// before the first start): no crash of the machine is recovered from, so nothing waits for the disk. A server's
+    /// own directory never has one.
+    pub const SCRATCH_MARK: &str = "scratch-cluster";
+
     struct PostmasterLock {
         pid: u32,
         port: u16,
@@ -1166,8 +1171,12 @@ mod cluster {
                 settings.configuration.insert(name.to_string(), value.to_string());
             }
         }
-        settings.configuration.insert("fsync".to_string(), "on".to_string());
-        if role == ClusterRole::Sim {
+        let scratch = dir.join(SCRATCH_MARK).is_file();
+        let durable = if scratch { "off" } else { "on" };
+        for name in ["fsync", "full_page_writes"] {
+            settings.configuration.insert(name.to_string(), durable.to_string());
+        }
+        if role == ClusterRole::Sim || scratch {
             settings
                 .configuration
                 .insert("synchronous_commit".to_string(), "off".to_string());
@@ -1822,7 +1831,7 @@ pub use cluster::{archive, process_live, stop_own_postmaster, stop_postmaster, u
 #[cfg(feature = "embedded-postgres")]
 pub use cluster::{
     database_dump_path, load_save, load_save_with, save_db, save_db_to, shared_install_dir, sibling_dumps, ClusterRole,
-    EmbeddedCluster, StartOptions, SuperuserPassword, ToolTarget,
+    EmbeddedCluster, StartOptions, SuperuserPassword, ToolTarget, SCRATCH_MARK,
 };
 
 /// Without embedded Postgres there is no archive.

@@ -990,7 +990,15 @@ impl EntityFacade {
     /// another transaction deleted it first. A delete the transaction cache holds counts as 1.
     pub fn delete_value_counted(&self, value: &EntityValue) -> Result<u64, Error> {
         self.with_rule_transaction(&value.entity_name, &["delete"], || {
-            self.write_delete(&value.entity_name, value.fields())
+            self.write_delete(&value.entity_name, value.fields(), false)
+        })
+    }
+
+    /// [`Self::delete_value`] of a row past its retention, the one delete a create-only entity takes
+    /// ([`crate::entity::EntityFind::purge_create_only`]).
+    pub(crate) fn delete_retained(&self, value: &EntityValue) -> Result<(), Error> {
+        self.with_rule_transaction(&value.entity_name, &["delete"], || {
+            self.write_delete(&value.entity_name, value.fields(), true).map(|_| ())
         })
     }
 
@@ -1572,11 +1580,11 @@ impl EntityFacade {
         })
     }
 
-    fn write_delete(&self, entity_name: &str, values: &FieldMap) -> Result<u64, Error> {
+    fn write_delete(&self, entity_name: &str, values: &FieldMap, retained: bool) -> Result<u64, Error> {
         let plain = self.delete_fields(entity_name, values.clone())?;
         self.reject_view(entity_name, "delete")?;
         self.with_entity(entity_name, |entity, _, _| {
-            if entity.create_only {
+            if entity.create_only && !retained {
                 return Err(Error::new(format!(
                     "Entity {} is create-only (immutable), cannot be deleted.",
                     entity.full_name
@@ -1599,13 +1607,21 @@ impl EntityFacade {
     /// counts 0 then. `None`, with nothing deleted, when a sim or a transaction cache would hold the deletes: the caller
     /// deletes row by row. The caller makes sure no ECA rule runs and the data feed keeps no values for the deletes
     /// (the rows hold only their keys), and that the entity does not refer to itself.
-    pub(crate) fn delete_keys(&self, entity_name: &str, rows: &[EntityValue]) -> Result<Option<u64>, Error> {
+    ///
+    /// `retained` is a purge of rows past their retention, the one delete a create-only entity takes
+    /// ([`crate::entity::EntityFind::purge_create_only`]).
+    pub(crate) fn delete_keys(
+        &self,
+        entity_name: &str,
+        rows: &[EntityValue],
+        retained: bool,
+    ) -> Result<Option<u64>, Error> {
         if rows.is_empty() {
             return Ok(Some(0));
         }
         self.reject_view(entity_name, "delete")?;
         self.with_entity(entity_name, |entity, _, _| {
-            if entity.create_only {
+            if entity.create_only && !retained {
                 return Err(Error::new(format!(
                     "Entity {} is create-only (immutable), cannot be deleted.",
                     entity.full_name

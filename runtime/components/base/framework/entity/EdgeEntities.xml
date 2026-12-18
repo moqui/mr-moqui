@@ -160,7 +160,7 @@ along with this software (see the LICENSE.md file). If not, see
             delivered one at a time in that order: a head that failed holds the ones after it until it is delivered or
             fails for good. idempotencyKey is unique per node and direction: enqueuing it again returns the item there
             is. kind names the receiver's handler service (the edge queue-kind conf). The payload is text (JSON), or
-            contentLocation names a large body. statusEnumId: EqsPending, EqsDelivered (the receiver applied it, or had
+            contentLocation names a large body. statusId: EqsPending, EqsDelivered (the receiver applied it, or had
             already), EqsFailed (the receiver refused it maxAttempts times, or it waited past the retention period or
             the size cap; kept for inspection the retention period from failedDate). A delivery holds the row
             (leaseOwner until leaseExpireDate) while it waits for the answer.</description>
@@ -174,7 +174,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="payload" type="text-very-long"/>
         <field name="contentLocation" type="text-medium"/>
         <field name="payloadSize" type="number-integer"/>
-        <field name="statusEnumId" type="id" not-null="true"/>
+        <field name="statusId" type="id" not-null="true"/>
         <field name="attemptCount" type="number-integer"/>
         <!-- uncounted "unavailable" answers in a row (a handler's retryLater); each doubles the wait to the cap -->
         <field name="waitCount" type="number-integer"/>
@@ -188,13 +188,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="failedDate" type="date-time"/>
         <relationship type="one" title="EdgeQueueDirection" related="moqui.basic.Enumeration" short-alias="direction">
             <key-map field-name="directionEnumId"/></relationship>
-        <relationship type="one" title="EdgeQueueStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
+        <relationship type="one" title="EdgeQueueStatus" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="EDGE_QUEUE_IDEM" unique="true">
             <index-field name="pairedNodeId"/><index-field name="directionEnumId"/><index-field name="idempotencyKey"/>
         </index>
         <index name="EDGE_QUEUE_DUE">
-            <index-field name="pairedNodeId"/><index-field name="directionEnumId"/><index-field name="statusEnumId"/>
+            <index-field name="pairedNodeId"/><index-field name="directionEnumId"/><index-field name="statusId"/>
             <index-field name="sequenceNum"/>
         </index>
         <seed-data>
@@ -203,35 +202,35 @@ along with this software (see the LICENSE.md file). If not, see
                     enumCode="toLocal" enumTypeId="EdgeQueueDirection" sequenceNum="1"/>
             <moqui.basic.Enumeration description="To the edge node" enumId="EqdToEdge"
                     enumCode="toEdge" enumTypeId="EdgeQueueDirection" sequenceNum="2"/>
-            <moqui.basic.EnumerationType description="Edge Queue Status" enumTypeId="EdgeQueueStatus"/>
-            <moqui.basic.Enumeration description="Pending" enumId="EqsPending"
-                    enumCode="pending" enumTypeId="EdgeQueueStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Delivered" enumId="EqsDelivered"
-                    enumCode="delivered" enumTypeId="EdgeQueueStatus" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Failed" enumId="EqsFailed"
-                    enumCode="failed" enumTypeId="EdgeQueueStatus" sequenceNum="3"/>
+            <moqui.basic.StatusType statusTypeId="EdgeQueueStatus" description="Edge Queue Status"/>
+            <moqui.basic.StatusItem statusId="EqsPending" statusTypeId="EdgeQueueStatus" statusCode="pending" sequenceNum="1" description="Pending"/>
+            <moqui.basic.StatusItem statusId="EqsDelivered" statusTypeId="EdgeQueueStatus" statusCode="delivered" sequenceNum="2" description="Delivered"/>
+            <moqui.basic.StatusItem statusId="EqsFailed" statusTypeId="EdgeQueueStatus" statusCode="failed" sequenceNum="3" description="Failed"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="EqsPending" toStatusId="EqsDelivered" transitionName="Deliver"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="EqsPending" toStatusId="EqsFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="EqsFailed" toStatusId="EqsPending" transitionName="Try Again"/>
         </seed-data>
     </entity>
 
     <view-entity entity-name="EdgeQueueHead" package="moqui.edge">
         <description>The head of each conversation key's items: select conversationKey and sequenceNum (the lowest),
-            finding by pairedNodeId, directionEnumId and statusEnumId EqsPending.</description>
+            finding by pairedNodeId, directionEnumId and statusId EqsPending.</description>
         <member-entity entity-alias="EQI" entity-name="moqui.edge.EdgeQueueItem"/>
         <alias entity-alias="EQI" name="pairedNodeId"/>
         <alias entity-alias="EQI" name="directionEnumId"/>
-        <alias entity-alias="EQI" name="statusEnumId"/>
+        <alias entity-alias="EQI" name="statusId"/>
         <alias entity-alias="EQI" name="conversationKey"/>
         <alias entity-alias="EQI" name="sequenceNum" function="min"/>
     </view-entity>
 
     <view-entity entity-name="EdgeQueueCount" package="moqui.edge">
         <description>The queue's items counted by the fields selected with them (pairedNodeId, directionEnumId, kind,
-            statusEnumId): how many, the oldest queued, and their payloads' bytes.</description>
+            statusId): how many, the oldest queued, and their payloads' bytes.</description>
         <member-entity entity-alias="EQI" entity-name="moqui.edge.EdgeQueueItem"/>
         <alias entity-alias="EQI" name="pairedNodeId"/>
         <alias entity-alias="EQI" name="directionEnumId"/>
         <alias entity-alias="EQI" name="kind"/>
-        <alias entity-alias="EQI" name="statusEnumId"/>
+        <alias entity-alias="EQI" name="statusId"/>
         <alias entity-alias="EQI" name="itemCount" field="queueItemId" function="count"/>
         <alias entity-alias="EQI" name="oldestCreatedDate" field="createdDate" function="min"/>
         <alias entity-alias="EQI" name="payloadBytes" field="payloadSize" function="sum"/>
@@ -260,7 +259,7 @@ along with this software (see the LICENSE.md file). If not, see
             the transaction that applies the mailOut item, so the item is delivered once these rows are there.
             recipientsJson is the addresses still to deliver; mailFrom the envelope sender (the VERP address when
             mail-delivery@bounce-domain is set); contentLocation the signed message, shared by the rows of one message and
-            removed with its last report. statusEnumId: EmdPending (nextAttemptDate is the next try), EmdSent, EmdBounced
+            removed with its last report. statusId: EmdPending (nextAttemptDate is the next try), EmdSent, EmdBounced
             (bouncedCount refused for good, or not delivered within mail-delivery@days). sentCount and refusedText (each
             refused address with the answer) are what the report says; reportPending is Y while the report (the
             mailStatus back) is not queued yet, which each round tries again without delivering again. lastReplyText is
@@ -277,7 +276,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="failedJson" type="text-very-long"/>
         <field name="mailFrom" type="text-medium"/>
         <field name="contentLocation" type="text-medium"/>
-        <field name="statusEnumId" type="id" not-null="true"/>
+        <field name="statusId" type="id" not-null="true"/>
         <field name="attemptCount" type="number-integer"/>
         <field name="bouncedCount" type="number-integer"/>
         <field name="sentCount" type="number-integer"/>
@@ -288,18 +287,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastReplyText" type="text-long"/>
         <field name="createdDate" type="date-time"/>
         <field name="finishedDate" type="date-time"/>
-        <relationship type="one" title="EdgeMailDeliveryStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
-        <index name="EDGE_MAIL_DUE"><index-field name="statusEnumId"/><index-field name="nextAttemptDate"/></index>
+        <relationship type="one" title="EdgeMailDeliveryStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <index name="EDGE_MAIL_DUE"><index-field name="statusId"/><index-field name="nextAttemptDate"/></index>
         <index name="EDGE_MAIL_ITEM"><index-field name="pairedNodeId"/><index-field name="queueItemId"/></index>
         <seed-data>
-            <moqui.basic.EnumerationType description="Edge Mail Delivery Status" enumTypeId="EdgeMailDeliveryStatus"/>
-            <moqui.basic.Enumeration description="Pending" enumId="EmdPending"
-                    enumCode="pending" enumTypeId="EdgeMailDeliveryStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Sent" enumId="EmdSent"
-                    enumCode="sent" enumTypeId="EdgeMailDeliveryStatus" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Bounced" enumId="EmdBounced"
-                    enumCode="bounced" enumTypeId="EdgeMailDeliveryStatus" sequenceNum="3"/>
+            <moqui.basic.StatusType statusTypeId="EdgeMailDeliveryStatus" description="Edge Mail Delivery Status"/>
+            <moqui.basic.StatusItem statusId="EmdPending" statusTypeId="EdgeMailDeliveryStatus" statusCode="pending" sequenceNum="1" description="Pending"/>
+            <moqui.basic.StatusItem statusId="EmdSent" statusTypeId="EdgeMailDeliveryStatus" statusCode="sent" sequenceNum="2" description="Sent"/>
+            <moqui.basic.StatusItem statusId="EmdBounced" statusTypeId="EdgeMailDeliveryStatus" statusCode="bounced" sequenceNum="3" description="Bounced"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="EmdPending" toStatusId="EmdSent" transitionName="Send"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="EmdPending" toStatusId="EmdBounced" transitionName="Bounce"/>
         </seed-data>
     </entity>
 

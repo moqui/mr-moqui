@@ -149,11 +149,47 @@ pub struct Relationship {
     pub key_values: Vec<KeyValue>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IndexDefinition {
     pub name: String,
     pub unique: bool,
+    /// The key fields, in order.
     pub fields: Vec<String>,
+    /// The fields of `fields` kept in descending order (`index-field@descending`).
+    pub descending: Vec<String>,
+    /// `include-field`: fields stored in the index but not part of its key.
+    pub include: Vec<String>,
+    /// `nulls-equal` on a unique index: two rows with the same values and an empty field are the same key.
+    pub nulls_equal: bool,
+    pub method: IndexMethod,
+    /// `econdition` elements, all of which a row in the index meets: a partial index.
+    pub conditions: Vec<IndexCondition>,
+}
+
+/// How an index is kept (`index@method`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IndexMethod {
+    #[default]
+    Btree,
+    /// A small summary of each range of pages, for a column whose values follow the order rows are written in.
+    Brin,
+}
+
+/// One condition of a partial index: a field against nothing or a literal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexCondition {
+    pub field_name: String,
+    pub operator: IndexOperator,
+    /// Empty for the null tests.
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexOperator {
+    IsNull,
+    IsNotNull,
+    Equals,
+    NotEquals,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1166,7 +1202,10 @@ fn parse_fields(
         }
         let audit_identity = is_true(&child, "audit-identity");
         if audit_identity && is_true(&child, "encrypt") {
-            return Err(located(&child, format!("encrypted field {name} cannot be an audit-identity")));
+            return Err(located(
+                &child,
+                format!("encrypted field {name} cannot be an audit-identity"),
+            ));
         }
         fields.push(FieldDefinition {
             column_name: optional_attr(&child, "column-name").unwrap_or_else(|| default_sql_name(&name, legacy_names)),
@@ -1273,20 +1312,97 @@ fn parse_key_values(node: &MNode) -> Result<Vec<KeyValue>, Error> {
     Ok(values)
 }
 
-fn parse_index(node: &MNode) -> Result<IndexDefinition, Error> {
+pub(crate) fn parse_index(node: &MNode) -> Result<IndexDefinition, Error> {
     let name = require_attr(node, "name")?;
     let mut fields = Vec::new();
+    let mut descending = Vec::new();
     for child in node.named_iter("index-field") {
-        fields.push(require_attr(&child, "name")?);
+        let field = require_attr(&child, "name")?;
+        if is_true(&child, "descending") {
+            descending.push(field.clone());
+        }
+        fields.push(field);
     }
     if fields.is_empty() {
         return Err(located(node, format!("index {name} has no index-field")));
     }
+    let include = node
+        .named_iter("include-field")
+        .map(|child| require_attr(&child, "name"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let method = match optional_attr(node, "method").as_deref() {
+        None | Some("btree") => IndexMethod::Btree,
+        Some("brin") => IndexMethod::Brin,
+        Some(other) => {
+            return Err(located(
+                node,
+                format!("index {name} method must be btree or brin, found {other}"),
+            ))
+        }
+    };
+    let unique = is_true(node, "unique");
+    let nulls_equal = is_true(node, "nulls-equal");
+    if nulls_equal && !unique {
+        return Err(located(node, format!("index {name} has nulls-equal and is not unique")));
+    }
+    if method == IndexMethod::Brin && (unique || !include.is_empty() || !descending.is_empty()) {
+        return Err(located(
+            node,
+            format!("index {name} is brin, which has no unique, descending or include-field"),
+        ));
+    }
     Ok(IndexDefinition {
+        conditions: parse_index_conditions(node, &name)?,
         name,
-        unique: is_true(node, "unique"),
+        unique,
         fields,
+        descending,
+        include,
+        nulls_equal,
+        method,
     })
+}
+
+fn parse_index_conditions(node: &MNode, index: &str) -> Result<Vec<IndexCondition>, Error> {
+    let mut conditions = Vec::new();
+    for child in node.named_iter("econdition") {
+        let field_name = require_attr(&child, "field-name")?;
+        let value = child.attribute("value").unwrap_or_default();
+        let operator = match optional_attr(&child, "operator").as_deref() {
+            Some("is-null") => IndexOperator::IsNull,
+            Some("is-not-null") => IndexOperator::IsNotNull,
+            None | Some("equals") => IndexOperator::Equals,
+            Some("not-equals") => IndexOperator::NotEquals,
+            Some(other) => {
+                return Err(located(
+                    &child,
+                    format!(
+                        "index {index} condition operator must be is-null, is-not-null, equals or not-equals, found {other}"
+                    ),
+                ))
+            }
+        };
+        let null_test = matches!(operator, IndexOperator::IsNull | IndexOperator::IsNotNull);
+        if null_test != value.is_empty() {
+            return Err(located(
+                &child,
+                format!("index {index} condition on {field_name} needs a value for equals or not-equals only"),
+            ));
+        }
+        // the value is written into the statement, which takes no parameters
+        if value.chars().any(|ch| ch.is_control() || ch == '\\') || value.contains("${") {
+            return Err(located(
+                &child,
+                format!("index {index} condition on {field_name} has a value that is not a plain literal"),
+            ));
+        }
+        conditions.push(IndexCondition {
+            field_name,
+            operator,
+            value,
+        });
+    }
+    Ok(conditions)
 }
 
 fn parse_master(node: &MNode) -> Result<MasterDefinition, Error> {

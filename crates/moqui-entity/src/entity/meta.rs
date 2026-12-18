@@ -21,12 +21,14 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
+use std::time::Duration;
 
 use moqui_db::dialect::Dialect;
 use moqui_db::sql::{
     add_column, create_fk_index, create_foreign_key, create_index, create_table, drop_fts_index, field_sql_type,
-    foreign_key_index_name, foreign_key_name, fts_index_name, fts_index_sql, fts_old_index_name, is_mysql, is_sqlite,
-    legacy_name, physical_column_name, physical_name, quote_ident,
+    foreign_key_index_name, foreign_key_indexes, foreign_key_name, fts_index_name, fts_index_sql, fts_old_index_name,
+    index_is_unique, is_mysql, is_sqlite, legacy_name, online_create_index, online_drop_index, online_foreign_key,
+    physical_column_name, physical_name, quote_ident,
 };
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -583,7 +585,7 @@ impl EntityDbMeta<'_> {
             // The outer error is the connection; the inner one is the legacy-name check, which stops the run.
             let counts = match batch
                 .tx
-                .with_reserve(|conn| Ok(apply(facade, conn, &group, &names, skip_fk, fks_for_existing)))
+                .with_reserve(|conn| Ok(apply(facade, conn, &group, &names, skip_fk, fks_for_existing, startup)))
             {
                 Ok(counts) => counts?,
                 Err(err) => {
@@ -709,14 +711,27 @@ fn apply(
     names: &[String],
     skip_fk: bool,
     fks_for_existing: bool,
+    startup: bool,
 ) -> Result<Counts, Error> {
     let dialect = names
         .first()
         .and_then(|name| facade.with_entity(name, |_, dialect, _| Ok(dialect.clone())).ok());
+    // One member of a cluster checks at a time: two would make the same index, and one would take the other's
+    // unfinished build for a failed one.
+    if startup && dialect.as_ref().is_some_and(is_postgres) {
+        let locked = lock_startup_check(conn);
+        let result = apply_steps(facade, conn, group, names, skip_fk, fks_for_existing, locked);
+        if locked {
+            if let Err(err) = execute_conn(conn, &format!("SELECT pg_advisory_unlock({STARTUP_LOCK})"), &[]) {
+                tracing::warn!(error = %err, "Could not release the table check's lock");
+            }
+        }
+        return result;
+    }
     let Some(dialect) = dialect.filter(|dialect| set_lock_timeout(conn, dialect)) else {
-        return apply_steps(facade, conn, group, names, skip_fk, fks_for_existing);
+        return apply_steps(facade, conn, group, names, skip_fk, fks_for_existing, false);
     };
-    let result = apply_steps(facade, conn, group, names, skip_fk, fks_for_existing);
+    let result = apply_steps(facade, conn, group, names, skip_fk, fks_for_existing, false);
     if let Err(err) = execute_conn(conn, "RESET lock_timeout", &[]) {
         tracing::warn!(error = %err, dialect = %dialect.name, "Could not reset the lock timeout after the table check");
     }
@@ -739,7 +754,151 @@ fn set_lock_timeout(conn: &mut dyn DbConnection, dialect: &Dialect) -> bool {
     }
 }
 
-/// The steps of [`apply`].
+fn is_postgres(dialect: &Dialect) -> bool {
+    dialect.name.starts_with("postgres")
+}
+
+/// The session advisory lock of the startup check, per schema.
+const STARTUP_LOCK: &str = "hashtextextended('moqui.table_check.' || current_schema(), 0)";
+/// How long a member waits for another's startup check before it goes on without the online forms.
+const STARTUP_LOCK_WAIT: Duration = Duration::from_secs(600);
+/// A table at least this size that was already there gets its indexes and foreign keys in the online forms. The plain
+/// ones lock a smaller one only briefly, and wait for no other transaction of the database.
+const ONLINE_TABLE_BYTES: i64 = 16 * 1024 * 1024;
+/// How long one wait of an online statement may take: a concurrent build waits for every older transaction.
+const ONLINE_LOCK_TIMEOUT: &str = "60s";
+
+/// Take the startup check's lock, waiting for the member that has it. It is asked for again and again rather than
+/// waited on: a waiting statement is a transaction the other member's concurrent build would wait for in turn. False
+/// when it was not to be had.
+fn lock_startup_check(conn: &mut dyn DbConnection) -> bool {
+    let started = std::time::Instant::now();
+    let sql = format!("SELECT pg_try_advisory_lock({STARTUP_LOCK}) AS locked");
+    loop {
+        match query_conn(conn, &sql, &[]) {
+            Ok(rows) => match rows.first().and_then(|row| row.columns.first()).map(|(_, value)| value) {
+                Some(Value::Bool(true)) => return true,
+                Some(Value::Bool(false)) => {}
+                // only a lock that is held is waited for, not a database that has no answer
+                _ => {
+                    tracing::warn!("The database gave no answer for the table check's lock, checking without it");
+                    return false;
+                }
+            },
+            Err(err) => {
+                tracing::warn!(error = %err, "Could not take the table check's lock, checking without it");
+                return false;
+            }
+        }
+        if started.elapsed() > STARTUP_LOCK_WAIT {
+            tracing::warn!(
+                "Another server is still checking the tables after {} seconds, checking without its lock",
+                STARTUP_LOCK_WAIT.as_secs()
+            );
+            return false;
+        }
+        if started.elapsed() < Duration::from_secs(1) {
+            tracing::info!("Another server is checking the tables, waiting for it");
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// What the startup check does in the online forms on Postgres. Empty for any other check, whose caller may have a
+/// transaction open that a concurrent build would wait for.
+#[derive(Default)]
+struct Online {
+    /// The lower-case tables that were there before and are at least [`ONLINE_TABLE_BYTES`].
+    tables: HashSet<String>,
+    /// The lower-case foreign keys added `NOT VALID` and not validated yet.
+    unvalidated: HashSet<String>,
+}
+
+impl Online {
+    /// Read the large tables and the keys to validate, and drop the indexes a failed concurrent build left invalid, so
+    /// that the check makes them again. One still being built is left.
+    fn read(conn: &mut dyn DbConnection, dialect: &Dialect) -> Self {
+        let names = |conn: &mut dyn DbConnection, sql: &str| -> Vec<Vec<String>> {
+            match query_conn(conn, sql, &[]) {
+                Ok(rows) => rows
+                    .iter()
+                    .map(|row| {
+                        row.columns
+                            .iter()
+                            .filter_map(|(_, value)| value.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .collect(),
+                Err(err) => {
+                    tracing::warn!(error = %err, "Could not read the catalog for the online table check");
+                    Vec::new()
+                }
+            }
+        };
+        let invalid = names(
+            conn,
+            "SELECT t.relname, i.relname FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid \
+             JOIN pg_class t ON t.oid = x.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace \
+             WHERE NOT x.indisvalid AND t.relkind = 'r' AND n.nspname = current_schema() \
+             AND NOT EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = x.indexrelid)",
+        );
+        for row in &invalid {
+            if let [table, index] = row.as_slice() {
+                tracing::warn!("Index {index} of table {table} is invalid, from a build that failed; dropping it");
+                run_online(conn, &[online_drop_index(dialect, true, table, index)], index);
+            }
+        }
+        let first = |rows: Vec<Vec<String>>| {
+            rows.into_iter()
+                .flatten()
+                .map(|name| name.to_ascii_lowercase())
+                .collect()
+        };
+        Self {
+            tables: first(names(
+                conn,
+                &format!(
+                    "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+                     WHERE n.nspname = current_schema() AND c.relkind = 'r' \
+                     AND pg_relation_size(c.oid) >= {ONLINE_TABLE_BYTES}"
+                ),
+            )),
+            unvalidated: first(names(
+                conn,
+                "SELECT c.conname FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace \
+                 WHERE c.contype = 'f' AND NOT c.convalidated AND n.nspname = current_schema()",
+            )),
+        }
+    }
+
+    fn has(&self, dialect: &Dialect, table: &str) -> bool {
+        self.tables
+            .contains(&physical_name(dialect, table).to_ascii_lowercase())
+    }
+}
+
+/// Run online statements in order, each waiting at most [`ONLINE_LOCK_TIMEOUT`] for a lock. A failure is logged with
+/// its statement, for an operator to run, and stops the rest.
+fn run_online(conn: &mut dyn DbConnection, statements: &[String], what: &str) -> bool {
+    if let Err(err) = execute_conn(conn, &format!("SET lock_timeout = '{ONLINE_LOCK_TIMEOUT}'"), &[]) {
+        tracing::warn!(error = %err, "Could not set a lock timeout for {what}");
+    }
+    let mut done = true;
+    for sql in statements {
+        if let Err(err) = execute_conn(conn, sql, &[]) {
+            tracing::error!(error = %err, sql = %sql, "Could not run the online statement for {what}; it is tried again at the next start, or can be run by hand");
+            done = false;
+            break;
+        }
+    }
+    if let Err(err) = execute_conn(conn, "RESET lock_timeout", &[]) {
+        tracing::warn!(error = %err, "Could not reset the lock timeout after {what}");
+    }
+    done
+}
+
+/// The steps of [`apply`]. `online` is the startup check's on Postgres, with its lock held: the large tables get their
+/// indexes and foreign keys in the online forms.
 fn apply_steps(
     facade: &EntityFacade,
     conn: &mut dyn DbConnection,
@@ -747,6 +906,7 @@ fn apply_steps(
     names: &[String],
     skip_fk: bool,
     fks_for_existing: bool,
+    online: bool,
 ) -> Result<Counts, Error> {
     // One read of the schema's tables and columns for every probe below.
     let _catalog = names
@@ -839,13 +999,18 @@ fn apply_steps(
     let dialect = names
         .first()
         .and_then(|name| facade.with_entity(name, |_, dialect, _| Ok(dialect.clone())).ok());
+    // before the names are read, so an index it drops is made again
+    let online = match dialect.as_ref().filter(|_| online && created.len() < names.len()) {
+        Some(dialect) => Online::read(conn, dialect),
+        None => Online::default(),
+    };
     let existing = dialect
         .as_ref()
         .map(|dialect| existing_constraints(conn, dialect))
         .unwrap_or_default();
     for name in names.iter().filter(|name| !missing.contains(name.as_str())) {
         ensure_columns(facade, conn, name, &mut counts);
-        ensure_indexes(facade, conn, name, &existing, &mut counts);
+        ensure_indexes(facade, conn, name, &existing, &online, &mut counts);
         ensure_fts(facade, conn, name, &existing, &mut counts);
     }
     if !skip_fk {
@@ -861,7 +1026,7 @@ fn apply_steps(
             .filter(|name| !missing.contains(name.as_str()))
             .filter(|name| fks_for_existing || created.contains(name.as_str()))
         {
-            ensure_fks(facade, conn, name, &existing, &fk_columns, &mut counts);
+            ensure_fks(facade, conn, name, &existing, &fk_columns, &online, &mut counts);
         }
     } else {
         tracing::info!("Not checking foreign keys for group {group}, disable-fk-create is set");
@@ -884,7 +1049,9 @@ fn existing_constraints(conn: &mut dyn DbConnection, dialect: &Dialect) -> HashS
         ]
     } else if dialect.name.starts_with("postgres") {
         vec![
-            "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()".to_string(),
+            "SELECT i.relname FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid \
+             JOIN pg_namespace n ON n.oid = i.relnamespace WHERE n.nspname = current_schema()"
+                .to_string(),
             "SELECT constraint_name FROM information_schema.table_constraints WHERE constraint_schema = \
              current_schema() AND constraint_type = 'FOREIGN KEY'"
                 .to_string(),
@@ -1008,9 +1175,14 @@ fn ensure_indexes(
     conn: &mut dyn DbConnection,
     name: &str,
     existing: &HashSet<String>,
+    online: &Online,
     counts: &mut Counts,
 ) {
+    let mut large = None;
     let statements = facade.with_entity(name, |entity, dialect, _| {
+        if online.has(dialect, &entity.table_name) {
+            large = Some((dialect.clone(), physical_name(dialect, &entity.table_name)));
+        }
         let mut statements = Vec::new();
         // As Java's `createIndexes`: `use-indexes="false"` creates none, declared or for foreign keys.
         if !dialect.use_indexes {
@@ -1025,33 +1197,38 @@ fn ensure_indexes(
                 continue;
             }
             match create_index(entity, index, dialect) {
-                Ok(sql) => statements.push((sql, index.name.clone())),
+                Ok(sql) => {
+                    if index.unique && dialect.use_indexes_unique && !index_is_unique(index, dialect) {
+                        tracing::warn!(
+                            "Index {} of entity {name} is made without unique: database {} has no partial indexes, so only the services keep its rule",
+                            index.name,
+                            dialect.name
+                        );
+                    }
+                    statements.push((sql, index.name.clone(), index.name.clone()));
+                }
                 Err(err) => {
                     tracing::error!(error = %err, "Could not build index {} for entity {name}", index.name);
                     counts.errors += 1;
                 }
             }
         }
-        // Java creates an index on the keys of each foreign key; Postgres does not index them itself.
-        if dialect.use_foreign_key_indexes {
-            for relationship in &entity.relationships {
-                if relationship.is_auto_reverse
-                    || relationship.relationship_type != "one"
-                    || relationship.key_pairs.is_empty()
-                    || existing.contains(&foreign_key_index_name(entity, relationship, dialect).to_ascii_lowercase())
-                {
-                    continue;
-                }
-                match create_fk_index(entity, relationship, dialect) {
-                    Ok(sql) => statements.push((sql, format!("foreign key to {}", relationship.related))),
-                    Err(err) => {
-                        tracing::error!(
-                            error = %err,
-                            "Could not build the foreign key index to {} for entity {name}",
-                            relationship.related
-                        );
-                        counts.errors += 1;
-                    }
+        // Java creates an index on the keys of each foreign key; Postgres does not index them itself. Unlike Java's,
+        // one that another index already covers is not made.
+        for relationship in foreign_key_indexes(entity, dialect) {
+            let index = foreign_key_index_name(entity, relationship, dialect);
+            if existing.contains(&index.to_ascii_lowercase()) {
+                continue;
+            }
+            match create_fk_index(entity, relationship, dialect) {
+                Ok(sql) => statements.push((sql, index, format!("foreign key to {}", relationship.related))),
+                Err(err) => {
+                    tracing::error!(
+                        error = %err,
+                        "Could not build the foreign key index to {} for entity {name}",
+                        relationship.related
+                    );
+                    counts.errors += 1;
                 }
             }
         }
@@ -1060,8 +1237,21 @@ fn ensure_indexes(
     let Some(statements) = planned(statements, "indexes", name, counts) else {
         return;
     };
-    for (sql, label) in statements {
-        if run_statement(conn, &sql, &format!("index {label} of entity {name}"), counts) {
+    for (sql, index, label) in statements {
+        let what = format!("index {label} of entity {name}");
+        let made = if let Some((dialect, table)) = &large {
+            tracing::info!("Building {what} concurrently, table {table} is large");
+            let made = run_online(conn, &[online_create_index(&sql, true)], &what);
+            if !made {
+                counts.errors += 1;
+                // what a failed build leaves is invalid: kept up by every write and used by no find
+                run_online(conn, &[online_drop_index(dialect, true, table, &index)], &what);
+            }
+            made
+        } else {
+            run_statement(conn, &sql, &what, counts)
+        };
+        if made {
             counts.indexes += 1;
             tracing::info!("Created index {label} for entity {name}");
         }
@@ -1124,10 +1314,13 @@ fn ensure_fks(
     name: &str,
     existing: &HashSet<String>,
     fk_columns: &FkColumns,
+    online: &Online,
     counts: &mut Counts,
 ) {
     let statements = facade.with_entity(name, |entity, dialect, model| {
         let mut statements = Vec::new();
+        let table = physical_name(dialect, &entity.table_name);
+        let large = online.has(dialect, &entity.table_name);
         // SQLite cannot add a foreign key to an existing table, and the browser copy is not the authority.
         // `use-foreign-keys="false"` creates none, as Java.
         if is_sqlite(dialect) || !dialect.use_foreign_keys {
@@ -1137,9 +1330,12 @@ fn ensure_fks(
             if relationship.is_auto_reverse || relationship.relationship_type != "one" {
                 continue;
             }
-            if !relationship.key_pairs.is_empty()
-                && existing.contains(&foreign_key_name(entity, relationship, dialect).to_ascii_lowercase())
-            {
+            let key = physical_name(dialect, &foreign_key_name(entity, relationship, dialect));
+            if !relationship.key_pairs.is_empty() && existing.contains(&key.to_ascii_lowercase()) {
+                if online.unvalidated.contains(&key.to_ascii_lowercase()) {
+                    let [_, validate] = online_foreign_key("", dialect, &table, &key);
+                    statements.push((vec![validate], relationship.related.clone(), true));
+                }
                 continue;
             }
             if relationship.key_pairs.is_empty() {
@@ -1176,7 +1372,11 @@ fn ensure_fks(
                 }
             }
             match create_foreign_key(entity, relationship, related, dialect) {
-                Ok(sql) => statements.push((sql, relationship.related.clone())),
+                Ok(sql) if large => {
+                    let sql = online_foreign_key(&sql, dialect, &table, &key).to_vec();
+                    statements.push((sql, relationship.related.clone(), true));
+                }
+                Ok(sql) => statements.push((vec![sql], relationship.related.clone(), false)),
                 Err(err) => {
                     tracing::error!(error = %err, "Could not build the foreign key to {} for entity {name}", relationship.related);
                     counts.errors += 1;
@@ -1189,15 +1389,16 @@ fn ensure_fks(
         return;
     };
     let mut created = 0;
-    for (sql, related) in statements {
-        if run_statement(
-            conn,
-            &sql,
-            &format!("foreign key to {related} for entity {name}"),
-            counts,
-        ) {
-            created += 1;
-        }
+    for (sql, related, online) in statements {
+        let what = format!("foreign key to {related} for entity {name}");
+        let made = if online {
+            let made = run_online(conn, &sql, &what);
+            counts.errors += usize::from(!made);
+            made
+        } else {
+            sql.iter().all(|sql| run_statement(conn, sql, &what, counts))
+        };
+        created += usize::from(made);
     }
     if created > 0 {
         tracing::info!("Created {created} FKs for entity {name}");

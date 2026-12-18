@@ -217,12 +217,12 @@ function finished(id, pick, timeout) {
         () => {
             const row = actions(id).find(pick)
             if (!row) return null
-            if (row.statusEnumId == "IasWaiting" && row.leaseId && !approved.has(row.leaseId)) {
+            if (row.statusId == "IasWaiting" && row.leaseId && !approved.has(row.leaseId)) {
                 approved.add(row.leaseId)
                 approve(row.leaseId)
                 return null
             }
-            return row.statusEnumId == "IasRunning" || row.statusEnumId == "IasWaiting" ? null : row
+            return row.statusId == "IasRunning" || row.statusId == "IasWaiting" ? null : row
         },
         { timeout, interval: 5000 },
     )
@@ -305,7 +305,7 @@ feature("Postgres and MR Moqui are provisioned on the Podman host, and the insta
         return { provisioned, up, pg: instance(state.pg) }
     },
     then({ provisioned, up, pg }) {
-        provisioned.statusEnumId == "IasDone"
+        provisioned.statusId == "IasDone"
         pg.observedState == "running"
         up.observedState == "running"
         up.sealState == "unsealed"
@@ -329,11 +329,11 @@ feature("a component's commit is deployed over the link, gated by its passed run
         return { taken, done, row: instance(state.app), backups: actions(state.pg) }
     },
     then({ done, row, backups }) {
-        done.statusEnumId == "IasDone"
+        done.statusId == "IasDone"
         done.componentCommitsAfter.includes(state.commit)
         row.componentCommits.includes(state.commit)
         // its database was backed up before the change
-        backups.some((action) => action.actionEnumId == "IatBackup" && action.statusEnumId == "IasDone")
+        backups.some((action) => action.actionEnumId == "IatBackup" && action.statusId == "IasDone")
     },
 })
 
@@ -347,7 +347,7 @@ feature("a new image replaces the container, keeping its volume and its seal, an
         return { done, row: instance(state.app) }
     },
     then({ done, row }) {
-        done.statusEnumId == "IasDone"
+        done.statusId == "IasDone"
         done.versionBefore == state.firstDigest
         row.imageHash != state.firstDigest
         row.sealState == "unsealed"
@@ -367,7 +367,7 @@ feature("rolling the image deploy back returns to the recorded digest, unless it
     },
     then({ done, schemaChanged, row }) {
         // a schema change is not rolled back; else the digest recorded before the deploy is the instance's again
-        schemaChanged || done.statusEnumId == "IasDone"
+        schemaChanged || done.statusId == "IasDone"
         schemaChanged || row.imageHash == state.firstDigest
         row.sealState == "unsealed"
     },

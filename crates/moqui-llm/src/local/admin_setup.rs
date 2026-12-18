@@ -32,9 +32,7 @@ use serde_json::Value as Json;
 
 use super::engine_side::Here;
 use super::{add_error, EntityFacade, LocalModelRow, Value};
-use super::{
-    current_user, disable_authz, forget, local_endpoint, map, opt, out, registry, size_text, text, Out, Parameters,
-};
+use super::{disable_authz, forget, local_endpoint, map, opt, out, registry, size_text, text, Out, Parameters};
 use crate::local::{remote, rows};
 
 /// What the page says of when settings take effect.
@@ -532,7 +530,6 @@ pub(super) fn store(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let current = LocalModelRow::of_value(&row);
     let settings = with_setting(current.settings.as_ref(), &name, value.clone());
     row.set("settingsJson", opt(settings.as_ref().map(Json::to_string)));
-    row.set("lastUpdatedByUserId", opt(current_user()));
     row.create_or_update(facade)?;
     forget(&entry.id);
     Ok(out([(
@@ -605,7 +602,6 @@ pub(super) fn create_agent_model(parameters: &Parameters, facade: &EntityFacade)
         let reasoning: serde_json::Map<String, Json> = defaults.reasoning.into_iter().collect();
         row.set("reasoningJson", Value::string(Json::Object(reasoning).to_string()));
     }
-    row.set("lastUpdatedByUserId", opt(current_user()));
     row.create(facade)?;
     Ok(out([("modelId", Value::string(model_id))]))
 }

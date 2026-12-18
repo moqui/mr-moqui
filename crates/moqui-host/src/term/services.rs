@@ -110,11 +110,7 @@ pub(crate) fn user_id_of(facade: &EntityFacade, username: &str) -> Option<String
 /// The usernames of `user_ids` now, by id, read with authorization off: for a list to show who a row names.
 #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
 pub(super) fn usernames_of(facade: &EntityFacade, user_ids: &[String]) -> BTreeMap<String, String> {
-    let ids: Vec<Value> = user_ids
-        .iter()
-        .filter(|id| !id.is_empty())
-        .map(Value::string)
-        .collect();
+    let ids: Vec<Value> = user_ids.iter().filter(|id| !id.is_empty()).map(Value::string).collect();
     if ids.is_empty() {
         return BTreeMap::new();
     }

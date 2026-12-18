@@ -92,7 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="newLicenses" type="text-medium"><description>The licenses found that the theme's acknowledgement
             did not cover: the run waits for review</description></field>
         <field name="rejectionsJson" type="text-very-long"><description>The first rows rejected, each with why</description></field>
-        <field name="countryCodes" type="text-short"><description>Addresses: the countries of its rows (ISO alpha-2, comma
+        <field name="countryCodes" type="text-long"><description>Addresses: the countries of its rows (ISO alpha-2, comma
             separated), which the local geocoder reads a text as when no country is given</description></field>
         <field name="changesJson" type="text-very-long"><description>Addresses: what it changed against the run active when it was
             read, by address (country, street, number, unit and postal code; never by GERS ID, which Overture does not keep

@@ -108,7 +108,7 @@
         <field name="meanScore" type="number-decimal"/>
         <field name="passRate" type="number-decimal"/>
         <field name="cost" type="number-decimal"/>
-        <field name="notes" type="text-long"/>
+        <field name="comments" type="text-long"/>
         <field name="skillId" type="id"><description>The skill that ran</description></field>
         <field name="skillVersion" type="number-integer"><description>The skill version that ran (as datasetVersion)</description></field>
         <field name="skillContentHash" type="text-medium"><description>The SHA-256 of the body that ran. It names a candidate, which has no version yet</description></field>

@@ -199,6 +199,27 @@ impl ResourceRef {
         }
     }
 
+    /// [`Self::exists`], or the error when it cannot be told: a file that cannot be looked at, a store that did not
+    /// answer, a request that failed, which [`Self::exists`] takes for not there.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot say whether the resource is there.
+    pub fn try_exists(&self) -> Result<bool, Error> {
+        match &self.stored {
+            Stored::Native(provider) => provider.stat(&self.location).map(|stat| stat.is_some()),
+            Stored::File(file) => {
+                moqui_lib::resource::Resource::try_exists(file).map_err(|err| Error::new(err.to_string()))
+            }
+            Stored::Db(snap) => Ok(snap.exists),
+            Stored::Http(http) => http
+                .fetch()
+                .as_ref()
+                .map(|_| true)
+                .map_err(|err| Error::new(err.clone())),
+        }
+    }
+
     pub fn is_file(&self) -> bool {
         match &self.stored {
             Stored::Native(provider) => provider

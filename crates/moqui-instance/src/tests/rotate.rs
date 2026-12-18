@@ -298,7 +298,7 @@ fn actions(facade: &EntityFacade, instance_id: &str) -> Vec<(String, String, Str
             .iter()
             .map(|row| {
                 (
-                    crate::common::field(row, "statusEnumId"),
+                    crate::common::field(row, "statusId"),
                     crate::common::field(row, "report"),
                     crate::common::field(row, "leaseId"),
                 )
@@ -719,7 +719,7 @@ fn an_item_past_its_age_shows_on_the_fleet_screen() {
     create(
         &facade,
         "moqui.server.instance.InstanceRotation",
-        json!({ "vaultId": fleet.vault.vault_id, "bindingKey": db_password, "lastStatusEnumId": "IasFailed",
+        json!({ "vaultId": fleet.vault.vault_id, "bindingKey": db_password, "lastStatusId": "IasFailed",
                 "lastEndDate": moqui_core::user::now_millis(), "lastActionId": "an-earlier-try" }),
     );
     let (errors, ran) = sys(|| call("rotate#DueCredentials", &[]));
@@ -771,7 +771,7 @@ fn an_item_past_its_age_shows_on_the_fleet_screen() {
         &[("environmentId", &fleet.environment), ("bindingKey", &db_password)],
     );
     assert!(errors.is_empty(), "{errors}");
-    assert_eq!(asked["statusEnumId"], Value::string("IasWaiting"));
+    assert_eq!(asked["statusId"], Value::string("IasWaiting"));
     assert!(!moqui_lib::object::is_empty(&asked["leaseId"]));
     let waiting = to_plain_string(&asked["instanceActionId"]);
     assert_eq!(actions(&facade, &app).len(), 1);
@@ -850,7 +850,7 @@ fn a_rotation_is_one_at_a_time_and_keeps_a_value_it_cannot_take_back() {
             .find(ACTION)
             .unwrap()
             .eq("appInstanceId", Value::string(&app))
-            .eq("statusEnumId", Value::string("IasWaiting"))
+            .eq("statusId", Value::string("IasWaiting"))
             .one()
             .unwrap()
             .map(|row| crate::common::field(&row, "instanceActionId"))

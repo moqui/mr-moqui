@@ -557,13 +557,13 @@ pub fn record_click(
         "statusId",
         Value::string(crate::approval::ApprovalStatus::Executing.status_id()),
     );
-    row.set("decisionUserId", Value::string(user_id));
+    row.set("decidedByUserId", Value::string(user_id));
     row.set("decisionDate", crate::run::stamp(now));
     row.set(
         "decisionChannel",
         Value::string(crate::approval::Channel::Canvas.as_str()),
     );
-    row.set("createdDate", crate::run::stamp(now));
+    row.set("requestedDate", crate::run::stamp(now));
     row.set("expireDate", crate::run::stamp(now));
     row.create(facade)?;
     Ok(approval_id)

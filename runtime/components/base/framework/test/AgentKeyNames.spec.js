@@ -59,7 +59,7 @@ spec({
                 messageSeq: 1, role: "user", createdDate: now})
             put("moqui.agent.AgentMessagePart", {agentMessageId: MESSAGE, partSeq: 1, partKindEnumId: "AgpkText", textValue: "Hello"})
             put("moqui.agent.AgentApproval", {agentApprovalId: APPROVAL, agentRunId: RUN, userId: ec.user.userId, agentId: "assist",
-                statusId: "AgaPending", targetKind: "service", targetName: "org.moqui.impl.BasicServices.noop", createdDate: now})
+                statusId: "AgaPending", targetKind: "service", targetName: "org.moqui.impl.BasicServices.noop", requestedDate: now})
             put("moqui.agent.AgentDefinition", {agentId: AGENT, agentName: "K3 spec agent", surfaces: "job"})
             put("moqui.agent.AgentDefinition", {agentId: REMOTE_AGENT, agentName: "K3 spec remote member", surfaces: "chat",
                 chatUserId: "EX_JOHN_DOE"})
