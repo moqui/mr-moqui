@@ -278,7 +278,7 @@ impl Task {
             unsettled_tree: text_of(row, "worktreeText").is_some_and(|text| !text.is_empty())
                 && ["landedDate", "droppedDate"]
                     .iter()
-                    .all(|field| row.get(*field).is_none_or(moqui_lib::object::is_empty)),
+                    .all(|field| row.get(field).is_none_or(moqui_lib::object::is_empty)),
             row: row.clone(),
         }
     }
