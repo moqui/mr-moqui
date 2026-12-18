@@ -3,7 +3,7 @@ name: eca-rules
 title: ECA rules
 description: Use when you add a rule that runs on a service call (SECA) or an entity write (EECA).
 kind: reference
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer, chat, tui]
 aliases: [seca, eeca, rule, trigger, post-service]
 sections:

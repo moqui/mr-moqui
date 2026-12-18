@@ -426,6 +426,10 @@ is the page.
 - The **roots** are the repositories and directories of the loaded components, and any directory added in Settings ›
   Add a directory. A root that is not a git repository has the same layout with version control off and a "Not a git
   repository" chip. A root may be read only (Settings › Roots).
+- A root's **AGENTS.md** at its top is followed by the agents of Dev Assist as the repository owner's instructions when
+  Settings › Roots says AGENTS.md Followed. An administrator sets it: Followed, Information, or As found, the default,
+  which follows a repository of the loaded components (the instance found it itself) and not a root added in Settings,
+  whether it is developed here or not. A worktree has its main tree's. See [Dev Assist](#dev-assist).
 - The rail switches the side panel: **Files** (the tree with each file's git status), **Search**, **Tasks** and
   **Reloads** (the reload log: what each save or outside edit reloaded, and its problems).
 - **Tabs**: a file opens in Text (CodeMirror, with schema completion, artifact completion and checks) or in its file
@@ -679,6 +683,19 @@ in the context meter ([Assist, Turns and the window](../ai/Assist.md#turns-and-t
 far more than 128k. An agent administrator finds the models under Settings › Dev Assist's models: the bindings of the
 features, and Dev Assist's page with the model it would run on now.
 
+**A repository's AGENTS.md** (`src/agent/agents_file.rs`). Dev Assist and its workers, each agent that is offered
+`source`, `check` or `propose_edit`, are told the `AGENTS.md` at the top of each root their session reads, once in a
+conversation, in a note after its first message that stays in the history. A root whose AGENTS.md is followed (Settings ›
+Roots, [the Workspace](#the-guided-tools-and-the-workspace)) is told as "Instructions of repository <root>": its text as
+committed at the head of the root's main tree (never a working tree's, which an agent may have written), in a
+`<repository-instructions root="…">` block that no text of the file can close, cut at `agents-file-max-chars` (16,000,
+for all followed roots together, shared out alike) with where to read on; or, when the model's window is under
+`agents-file-min-window` (100,000 tokens), a line naming it to read before changing files; a later step on a model of the
+other kind is told it again its way. Another root's is a line that
+it is information by the repository's authors, which `source` then answers marked untrusted, each page and grep of it.
+An `AGENTS.md` of a folder below a root's top is named in the answer of the first `source` read of a file under it in a
+conversation, by the same rule, and in what `propose_edit` wrote in such a folder.
+
 **The role skills** (`skill/hemp-*.md`, [plans/Dev-HEMP.md §10](../../plans/Dev-HEMP.md#10-agents)) do or draft the
 HEMP steps, each citing the sections of the [book](../../runtime/components/dev/dev-aide/book/README.md) it works from,
 which the agent reads with `source`, and each writing only through `propose_edit` change sets:
@@ -752,7 +769,9 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   - What a run prints is the model's as untrusted text. Stop ends it with its server, database and browser, as it ends when
     this server does; the server's `moqui_conf__` settings never reach it.
   - Each run in which a feature ran to its end is kept for 30 days with the hash of the tree it tested (`moqui.dev.DevAideSpecRun`), but not one on
-    the server's own tree.
+    the server's own tree. The hash is of the files' content, committed or not, and leaves out the spec files (`*.spec.js`) of the other
+    components, which the run never runs; their libraries and fixtures stay in it, as a spec may load them. A run before a commit of
+    exactly what it tested, or before an edit of another component's spec, counts on the landing's card.
 - **`container`** runs one command line of the agent's (`bash -c`) in [a container](#the-container-for-agents): a search, a formatter, a
   script, `moqui check`, or a server started in the background and asked with `curl` in the same line. `terminal` stays for your
   own sessions and for what must run on this machine.
@@ -820,22 +839,23 @@ coding-agent skill (`runtime/components/base/framework/skill/moqui-coding-agent.
 
 ### Workers
 
-Dev Assist may give work to two other agents, up to three tasks at once, and goes on meanwhile ([Assist, Workers](../ai/Assist.md#workers)). Each
+Dev Assist may give work to three other agents, up to three tasks at once, and goes on meanwhile ([Assist, Workers](../ai/Assist.md#workers)). Each
 has a card under its answer, with its state and what it spent.
 
 | Agent | For | Uses |
 | --- | --- | --- |
 | `dev-explore` | One question each: where a thing is, how it works, what uses it | `artifact`, `source`, `check`, `vcs` (status, log, diff), and `data` for the rest of a long result alone |
 | `dev-review` | Finished work, read with fresh eyes: its faults, the worst first | Those, with `run_specs`, and `container` with no `keep` |
+| `dev-implement` | One piece of work, in a worktree of its own, up to a commit | `artifact`, `source`, `check`, `propose_edit`, `try_service`, `run_specs`, `container`, `vcs` and `skill`; no `terminal`, `hosting`, push, `page`, `screen` or `browser` |
 
-- **They only read.** The rules of their tool policies say so, and not their prompts: the last rule offers nothing but the tools above, also of tools
-  that are added later. So they work in Plan too, where an exploration belongs.
+- **Two only read.** The rules of their tool policies say so, and not their prompts: the last rule offers nothing but the tools above, also of tools
+  that are added later. So they work in Plan too, where an exploration belongs. `dev-implement`'s last rule is the same; it writes, so Plan gives it
+  nothing, and in Manual each of its writes asks.
 - **A worker's task ends with the roots** it reads, each with the folders at its top, so that it names a file as the tools do
   (`mr-moqui-base:crates/…`). A name that leads nowhere is answered with the roots that have its whole path (a root or a component
   that is not there, or a path alone), or, in a root that has no such file, with the others that have a file at that path;
   an unknown root or component with those there are.
-- **They read your conversation's tree**: its worktree where it has one, with what is not committed, else the main tree. They write nothing there, and
-  an agent of your own that Dev Assist gives work to, whose rules let it write, is refused in that worktree as well. A worktree that is removed while
+- **They read your conversation's tree**: its worktree where it has one, with what is not committed, else the main tree. They write nothing there. A worktree that is removed while
   a worker reads it is gone for that worker: it says so, and reads no other tree in its place.
 - **The reviewer gets your request and the change**, and nothing that the agent which made it thinks of it. The server adds the change to its task from the
   tree: the lines themselves, or only the files where they come to more than 24,000 characters, which it then reads one at a time. With no
@@ -844,7 +864,7 @@ has a card under its answer, with its state and what it spent.
   like a secret in another is `[redacted]`. With nothing changed no reviewer starts. Leave the files alone until the review is in.
 - **An answer has a form**: what was found, each fact with `file:line`, and what was not looked at. The specs that a reviewer ran count on the card
   of a landing as your conversation's, and it says that the reviewer ran them.
-- **When**: separate questions, a wide search, a review of finished work; not for one file. Ask for it in words ("have it reviewed") or leave it to the agent; its
+- **When**: separate questions, a wide search, separate pieces of work, a review of finished work; not for one file. Ask for it in words ("have it reviewed") or leave it to the agent; its
   skill `dev-delegate` has the practice.
 - **Their models**: with none set they run on the model of your conversation. System › LLM › Models has a feature for each (`dev-explore`,
   `dev-review`), so a local or a small model may do the searching and a strong one the review: `<bind feature="dev-explore" model="qwen4"
@@ -854,7 +874,30 @@ has a card under its answer, with its state and what it spent.
   seed-initial, so an instance that had Dev AIDE before them loads them once, `./moq load -l
   runtime/components/dev/dev-aide/data/DevAideWorkerData.xml`; until then the two have no tool.
 
-Their evaluations (`test/agent/workers.agent.js`, `review.agent.js`, `explorers.agent.js`; [Build-Test](../Build-Test.md#agent-evaluation)) plant a change in a
+**Workers that write** (`dev-implement`, or an agent of your own whose rules let it write; `src/agent/workers.rs`):
+
+1. `delegate_task` takes `paths`, the files or components the worker changes; it needs them. A task holds them, each as its
+   repository and its path there whatever name it was given by, until its work is taken or dropped; another with one of them,
+   or one inside or around it, is refused: a check against a bad split, not a lock.
+2. Your worktree of each repository they are in is made if you have none, and must have nothing uncommitted. The worker's own
+   worktree begins at its last commit, on the branch `agent/<conversation>-<task>`, before its run begins. Making them asks
+   nobody, so where git would run a program of this machine as it fills a worktree of that repository (a hook, a filter or a
+   monitor, by its settings, read in the main tree as `vcs worktree` reads them) the task is refused (`runs_here`); make your
+   worktree with `vcs worktree`, which asks, and do that work yourself.
+3. The worker edits, runs specs and commits there alone, as you do in yours: in Auto-approve that runs unjudged. Any other
+   tree, a push, `land`, `worktree`, `take` and `drop` are refused it; its `merge_main` merges your head. Its answer names its
+   commits and the specs it ran, with the tree they ran on.
+4. You read a task's change with `vcs` `diff` and `task`, then `take` it: one merge commit in your worktree, which asks
+   nobody in Auto-approve. Tasks are taken one after another; one that conflicts is refused with nothing changed: send it back
+   (`task_send`, to merge your head) or make that part yourself and `drop` it. When all are in, run the specs of the whole and
+   have it reviewed; you are asked once, when your worktree lands in the main tree. That card names each task taken and the
+   specs its worker ran on its own tree, which is not what lands.
+5. A taken task's worktree is removed with its branch; `drop` removes one and keeps its branch. One with changes in no commit is
+   kept and named. A worker's worktree is ended by its task, or with your conversation (then as a session's), never by the
+   sweep of its own conversation, which is never archived.
+6. One that keeps to local models under a Dev Assist elsewhere gets no such task, as it would write nothing.
+
+Their evaluations (`test/agent/workers.agent.js`, `review.agent.js`, `explorers.agent.js`, `implement.agent.js`; [Build-Test](../Build-Test.md#agent-evaluation)) plant a change in a
 worktree of this repository. One that is killed (`kill -9`) leaves its scratch runtime under `runtime/tmp/mt-<pid>-...` with that worktree and a running
 Postgres, and the branch `agent/scratch-<pid>-...` in this repository. The next `moqui test` of any component removes all four.
 
@@ -1215,6 +1258,8 @@ The `dev-aide` conf element (the component's `MoquiConf.xml`; Settings stores so
 | `agent-build-slots` | 2 | Builds at once on the server, and the volumes kept for their `target`; 0 for none |
 | `agent-build-target-mb` | 40960 | The most one of those volumes may take |
 | `hosted-max-deleted` | 2000 | The most files a delete of a hosted root's folder removes in its one commit; a folder with more is refused |
+| `agents-file-max-chars` | 16000 | The most characters of the followed roots' [AGENTS.md](#dev-assist) in an agent's conversation, all together, shared out alike; each is cut at its share, with where to read on |
+| `agents-file-min-window` | 100000 | Below this model window, in tokens, a followed AGENTS.md is only named |
 
 The framework's `dev-reload` element (`MoquiDefaultConf.xml`) has the dev tools' own: `index-writers` (3), the
 connections the artifact index writes a build's rows on at once, a hundred files to a transaction, at most one more

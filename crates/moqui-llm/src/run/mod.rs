@@ -28,6 +28,7 @@
 
 pub(crate) mod answers;
 pub mod context;
+pub mod conversation_note;
 pub mod events;
 pub mod external;
 pub mod hub;

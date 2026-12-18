@@ -4181,6 +4181,12 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="hosted-max-deleted" type="xs:string" default="2000"><xs:annotation><xs:documentation>The
                 most files a delete of a folder of a hosted root removes in its one commit; a folder with more is
                 refused, never deleted in part.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="agents-file-max-chars" type="xs:string" default="16000"><xs:annotation><xs:documentation>
+                The most characters of the followed roots' AGENTS.md that the agents of Dev Assist are told in a
+                conversation, all of them together, shared out alike; each is cut at its share, with where to read on.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="agents-file-min-window" type="xs:string" default="100000"><xs:annotation><xs:documentation>
+                The model context window, in tokens, below which a root's AGENTS.md that is followed is only named for the
+                agent to read, not told whole.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 

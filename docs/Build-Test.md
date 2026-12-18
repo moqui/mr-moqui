@@ -1752,6 +1752,13 @@ change and remove both ([what a killed run leaves](tools/Dev-AIDE.md#workers)). 
 explorers on the built-in model and has no recording. With several models:
 `moqui test dev-aide --agents --spec workers --runs 3 --mix-name sonnet-qwen-opus --llm-profile
 assist=claude-sonnet,dev-explore=qwen4-iq3-128k:low,dev-review=claude-opus:medium` (`assist` is Dev Assist's own feature).
+`implement.agent.js` is the main test of mixed models: two pieces in two components (a field with its form in `example`, a list
+column with a filter in `tools`), each with a spec, given to two `dev-implement` workers, taken, run, reviewed and landed, and the
+same by one agent. It needs the agents' container. With workers it passes by five checks: each step by the model its agent is
+bound to, with no fallback; the implementers at work at the same time; nothing of the main tree changed; the user asked once, for
+the landing, which is declined as the main tree is this checkout, with both specs passing on the worktree that would land; and the
+usage by model adding up to the manager's totals, with no cost for a local model. `--llm-profile
+assist=claude-sonnet,dev-explore=qwen4-iq3-128k:low,dev-implement=qwen4-iq3-128k:low,dev-review=claude-opus:medium`.
 `container.agent.js` beside it runs real commands in [the container for agents](tools/Dev-AIDE.md#the-container-for-agents), a
 formatter whose file comes back, what never comes back, and a server asked with `curl`; it needs Podman or Docker with
 that image, so without one name the other set alone (`--spec dev`).

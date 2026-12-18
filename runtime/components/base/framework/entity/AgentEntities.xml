@@ -408,6 +408,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="shareCost" type="currency-precise"/>
         <field name="settledDate" type="date-time"><description>When what this turn spent was charged to its manager and the
             rest of its share given back</description></field>
+        <field name="pathsJson" type="text-very-long"><description>The files or components the worker changes, as delegate_task
+            named them: another open task of the same manager with one of them is refused</description></field>
+        <field name="worktreeText" type="text-long"><description>Where a worker that writes works: the worktrees made for it,
+            one a line, which its task ends (dev-aide)</description></field>
+        <field name="treeHeld" type="text-indicator"><description>Y while the run of a worker that writes waits for what it works
+            in: the recovery sweep leaves it alone, and the delegate_task call made again after a crash makes that and hands the
+            run on</description></field>
+        <field name="landedDate" type="date-time"><description>When its manager took its commits into its own worktree</description></field>
+        <field name="droppedDate" type="date-time"><description>When its manager dropped its work: with landedDate, it holds its
+            paths no more</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="endedDate" type="date-time"/>
         <relationship type="one-nofk" title="Parent" related="moqui.agent.AgentRun" short-alias="parentRun">

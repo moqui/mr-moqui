@@ -41,6 +41,8 @@ fn rooted(id: &str, path: &str, worktree_of: Option<&str>, conversation: Option<
         worktree_of: worktree_of.map(str::to_string),
         conversation_id: conversation.map(str::to_string),
         worktree_user_id: worktree_of.and(user).map(str::to_string),
+        discovered: false,
+        instructions_trusted: None,
         hosted_branch: None,
     }
 }
@@ -225,4 +227,28 @@ fn a_worktree_of_an_ended_session_goes_only_when_clean() {
     assert_eq!(ending(None, true), Ending::Remove);
     assert_eq!(ending(Some("changes"), false), Ending::Keep { tell: true });
     assert_eq!(ending(Some("changes"), true), Ending::Keep { tell: false });
+}
+
+/// A worker's worktree begins at its manager's commit by its whole hash, and at nothing git would read as a name or an option.
+#[test]
+fn a_start_point_is_a_whole_commit_hash_for_a_new_branch() {
+    let sha1 = "0123456789abcdef0123456789abcdef01234567";
+    let sha256 = "a".repeat(64);
+    assert_eq!(super::start_point("", false).unwrap(), None);
+    assert_eq!(super::start_point(&format!(" {sha1} "), false).unwrap(), Some(sha1));
+    assert_eq!(super::start_point(&sha256, false).unwrap(), Some(sha256.as_str()));
+    for bad in [
+        "HEAD",
+        "main",
+        "--orphan",
+        "0123456",
+        &format!("{sha1}0"),
+        &sha1.replace('0', "g"),
+    ] {
+        assert!(super::start_point(bad, false).is_err(), "{bad}");
+    }
+    assert!(
+        super::start_point(sha1, true).is_err(),
+        "an existing branch is where it is"
+    );
 }

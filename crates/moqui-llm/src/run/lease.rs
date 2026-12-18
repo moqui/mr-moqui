@@ -328,6 +328,20 @@ pub fn sweep(factory: &Arc<ExecutionContextFactory>) -> Result<usize, Error> {
         if engine.is_local(&run.run_id) {
             continue;
         }
+        // a worker's that waits for its tree is handed on by the call that makes it, made again after a crash
+        if !run.cancel_requested {
+            match quietly(|| super::tasks::held_run(&facade, &run.run_id)) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::error!(
+                        "whether agent run {} waits for its tree could not be read: {error}",
+                        run.run_id
+                    );
+                    continue;
+                }
+            }
+        }
         match quietly(|| take_over(factory, &facade, &run)) {
             Ok(true) => taken += 1,
             Ok(false) => {}

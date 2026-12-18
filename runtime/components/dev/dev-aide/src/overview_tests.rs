@@ -277,6 +277,8 @@ fn the_own_components_are_the_sites_and_the_developed_roots() {
         worktree_of: None,
         conversation_id: None,
         worktree_user_id: None,
+        discovered: false,
+        instructions_trusted: None,
         hosted_branch: None,
     };
     let roots = [

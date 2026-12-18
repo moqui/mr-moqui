@@ -176,8 +176,10 @@ no-store` and a `Content-Security-Policy` of this server, the public basemap's o
 it, nothing the page needs refused, and the fragment cleared). The link starts with `getWebappRootUrl`'s web root: the
 conf's host, or a request's host only where a `root-screen` pattern names it as one of the configured sites; with none
 configured Browse answers the path alone and says so. tools adds `shared-location-read` on
-`POST /location/*/read`, 60 requests in 60 seconds, burst 10, applied when per-client web protection is on; no spec
-runs it.
+`POST /location/*/read`, 60 requests in 60 seconds, burst 10, applied when per-client web protection is on: a reader
+past it is refused at the edge (429 with `Retry-After`) before the read runs, another client reads on, and the reader
+reads again after the wait (`crates/moqui-host/tests/it/web_protection.rs`,
+`a_guest_links_reads_are_limited_per_client_and_read_again_after_the_wait`).
 
 mr-boss also adds per-client rate limits: `request-form` on `POST /r/*/submit`, 5 requests in 60 seconds, burst 5; and
 `invitation-accept` on `POST /i/*/*` (an invitation's account and factor steps), 10 requests in 60 seconds, burst 5.

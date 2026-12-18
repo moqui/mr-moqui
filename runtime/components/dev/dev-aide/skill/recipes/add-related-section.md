@@ -5,7 +5,7 @@ description: Use when the user wants the related records of this record shown on
 kind: procedure
 screens: [/apps]
 requires: [site-customizing, moqui-dev]
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer]
 aliases: [related list, section, tab, related records]
 risk: confirm

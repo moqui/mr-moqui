@@ -209,10 +209,7 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json, approved: Option<&str>) -> Result
     let tree_of = super::tree_conversation(ctx, &context);
     let mut job = Job {
         tree_of: &tree_of,
-        worker: ctx
-            .run
-            .is_some_and(|run| run.conversation_id != tree_of)
-            .then_some(ctx.agent.agent_id.as_str()),
+        worker: context.worker.then_some(ctx.agent.agent_id.as_str()),
         context: &context,
         session: session.as_ref(),
         component,
@@ -643,7 +640,7 @@ fn in_container(
         },
         took: outcome.took,
         place: format!("in a container, on {}", run.image.engine.name()),
-        tree: Some((tree.hash(), run.made.clone())),
+        tree: Some((session.spec_hash(tree, job.component), run.made.clone())),
         own_moqui: run.has_own_moqui(),
         unbuilt: run.unbuilt,
     })
@@ -706,7 +703,11 @@ fn on_host(
             (Some(copy), Some(session)) => copy.unbuilt(session),
             _ => Unbuilt::default(),
         },
-        tree: copy.map(|copy| (copy.tree().hash(), copy.made.clone())),
+        tree: match (copy, job.session) {
+            (Some(copy), Some(session)) => Some((session.spec_hash(copy.tree(), job.component), copy.made.clone())),
+            (Some(copy), None) => Some((copy.tree().hash(), copy.made.clone())),
+            (None, _) => None,
+        },
         own_moqui: false,
     })
 }

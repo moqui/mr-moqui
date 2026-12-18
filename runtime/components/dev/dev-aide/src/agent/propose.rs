@@ -827,6 +827,15 @@ pub(super) fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, b
         said.push_str(" It stopped part way.");
         named = format!("Stopped: {why}. {named}");
     }
+    // an AGENTS.md of a folder of the files written that the conversation was not told of
+    let kept = prepared.iter().filter(|file| !file.deleted);
+    let files = kept.map(|file| (file.named.root, file.named.relative.as_str()));
+    if let Some(nested) = ctx
+        .run
+        .and_then(|run| super::agents_file::nested_of(&context, &run.conversation_id, files))
+    {
+        named = format!("{named}\n{nested}");
+    }
     Came::Told { said, named }
 }
 

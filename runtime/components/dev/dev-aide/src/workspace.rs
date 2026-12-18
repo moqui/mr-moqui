@@ -83,6 +83,10 @@ pub(crate) struct Context {
     /// Those worktree roots of `redirect` that are the manager's of a worker's session, which the worker reads and never
     /// writes.
     pub borrowed: Vec<String>,
+    /// A worker's session: it writes in its own worktrees alone.
+    pub worker: bool,
+    /// The worktrees of a worker's manager, each as `redirect` has them: those of its own roots too, whose branch it merges.
+    pub manager: Vec<(String, String)>,
 }
 
 #[cfg(test)]
@@ -101,8 +105,47 @@ impl Context {
             tier: Tier::View,
             redirect: Vec::new(),
             borrowed: Vec::new(),
+            worker: false,
+            manager: Vec::new(),
         };
         (ec, context)
+    }
+
+    /// A repository at `dir` with `files` committed at its head, made when it is not there.
+    pub(crate) fn committed(dir: &Path, files: &[(&str, &str)]) {
+        std::fs::create_dir_all(dir).unwrap();
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@example.com",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .current_dir(dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(
+                done.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&done.stderr)
+            );
+        };
+        if !dir.join(".git").exists() {
+            git(&["init", "-q", "-b", "main"]);
+        }
+        for (file, text) in files {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "Files"]);
     }
 
     /// A git root `id` at `path`, which exists.
@@ -122,6 +165,8 @@ impl Context {
             worktree_of: None,
             conversation_id: None,
             worktree_user_id: None,
+            discovered: false,
+            instructions_trusted: None,
             hosted_branch: None,
         }
     }
@@ -147,6 +192,8 @@ impl Context {
             tier,
             redirect: Vec::new(),
             borrowed: Vec::new(),
+            worker: false,
+            manager: Vec::new(),
         })
     }
 
@@ -167,6 +214,8 @@ impl Context {
             tier: Tier::View,
             redirect: Vec::new(),
             borrowed: Vec::new(),
+            worker: false,
+            manager: Vec::new(),
         })
     }
 
@@ -1786,6 +1835,22 @@ fn store_root(
             row.set(field, Value::string(if flag(parameters, field) { "Y" } else { "N" }));
         }
     }
+    // whose instructions the agents follow is an administrator's to say; the same value sent again changes nothing
+    if parameters.contains_key("instructionsTrusted") {
+        let trusted = match text(parameters, "instructionsTrusted").trim() {
+            "Y" | "true" => "Y",
+            "N" | "false" => "N",
+            _ => "",
+        };
+        let stored = row
+            .get("instructionsTrusted")
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default();
+        if trusted != stored {
+            require_admin("Whether a root's AGENTS.md is followed")?;
+            row.set("instructionsTrusted", Value::string(trusted));
+        }
+    }
     row.create_or_update(&context.facade)?;
     let mut out = Parameters::new();
     out.insert("rootId".into(), row.get("rootId").cloned().unwrap_or(Value::Null));
@@ -2108,6 +2173,8 @@ mod tests {
             worktree_of: None,
             conversation_id: None,
             worktree_user_id: None,
+            discovered: false,
+            instructions_trusted: None,
             hosted_branch: None,
         };
         let roots = vec![
@@ -2168,6 +2235,8 @@ mod tests {
             worktree_of: None,
             conversation_id: None,
             worktree_user_id: None,
+            discovered: false,
+            instructions_trusted: None,
             hosted_branch: None,
         };
         let git = Git {

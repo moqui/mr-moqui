@@ -5,7 +5,7 @@ description: Use when the user wants a new field on a record and on its screens:
 kind: procedure
 screens: [/apps]
 requires: [site-customizing, moqui-dev]
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer]
 aliases: [add field, new field, custom field, show field]
 risk: confirm

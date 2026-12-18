@@ -278,6 +278,12 @@ choice. Only the drawer's and the terminal's conversations have modes.
   role `system` (`run/mode_note.rs`), sent as a user message; nothing sent before is changed, so the prompt cache and
   Claude's preserved thinking stay valid. The conversation's `items` and an export leave it out. A compaction that
   summarizes the note says the mode again.
+- **A component's note** (`run/conversation_note.rs`). A linked crate submits a `ConversationNote` with
+  `submit_conversation_note!`: a step that finds the conversation without it asks for its text (with the run's agent,
+  user, capabilities and the model's context window) and stores it as the mode's note is, so it is told once, after the
+  conversation's first message, and stays in the history the prompt cache holds; a compaction that summarizes it away
+  has it told again, and so does a step whose note is of another variant (a model with a smaller window, told less). One
+  that cannot be made, read or stored is logged and left out, and the step goes on. Dev AIDE tells a repository's `AGENTS.md` so ([Dev AIDE, Dev Assist](../tools/Dev-AIDE.md#dev-assist)).
 - **Plans.** An agent with Plan has the tool `present_plan` (`tools/plan.rs`) in every mode, so its tool list does not
   change with the mode. `present` (title, summary, steps, and the plan's Markdown as `text` or the `file` Plan wrote)
   ends planning: the plan is kept as an artifact of the conversation, of kind `plan`, and its approval is asked, of
@@ -2898,7 +2904,8 @@ receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HT
 
 ### Workers
 
-Dev Assist ships with two, `dev-explore` and `dev-review`, which only read ([Dev-AIDE, Workers](../tools/Dev-AIDE.md#workers)).
+Dev Assist ships with three: `dev-explore` and `dev-review`, which only read, and `dev-implement`, which writes in a worktree of
+its own that its manager takes into its own ([Dev-AIDE, Workers](../tools/Dev-AIDE.md#workers)).
 
 A manager agent may give tasks to the agents its `allowedWorkers` names (System › LLM › Agents, Workers), several at
 once, and goes on while they work. Such an agent's runs have five tools (`crates/moqui-llm/src/tools/tasks.rs`), on every
@@ -2906,7 +2913,7 @@ surface but MCP; a worker's run has none of them.
 
 | Tool | Does |
 | --- | --- |
-| `delegate_task` | Starts a worker: `agent`, `title`, `task` (all it needs; it sees nothing else), `mode` `async` (the default) or `wait`. Answers with the task's id at once; with `wait` the call goes on when the task ended |
+| `delegate_task` | Starts a worker: `agent`, `title`, `task` (all it needs; it sees nothing else), `mode` `async` (the default) or `wait`, and `paths`, the files or components a worker that writes changes. Answers with the task's id at once; with `wait` the call goes on when the task ended |
 | `task_status` | The state of the conversation's tasks, what each worker does now, its steps, tokens and cost |
 | `task_wait` | Pauses the manager until all its tasks ended (`until` `any`: the next one; `task`: that one) |
 | `task_send` | One more message to a worker: read at its next step while it works, and a new turn of the same task, in the same conversation, once it ended |
@@ -2922,11 +2929,16 @@ surface but MCP; a worker's run has none of them.
   worker's role group and policy as any of its runs is. Its mode is never wider than its manager's.
 - **What a component adds to a task.** A linked crate may add to the tasks of some workers what they are to have from the server and not in their
   manager's words (`TaskAdds`, `submit_task_adds!` in `tools/tasks.rs`): Dev AIDE gives a reviewer the change it reviews. Where there is nothing to add
-  it may refuse the task, with why, and no worker starts. A few words of what was added are on the call's line. An `@name` of a skill in a task, or in
+  it may refuse the task, with why, and no worker starts. A few words of what was added are on the call's line. For a worker that writes it also makes
+  ready before the task is given (`prepares`) and makes what the worker works in once its conversation is there and before its run is handed to the
+  pool (`begun`); that failing cancels the task, and what was made stays, which the failure says. A component may give the paths as they
+  are compared (`resolves`). The run is held (`treeHeld`) until then: the recovery sweep leaves it alone, and the
+  call made again after a crash makes it and hands the run on. A task holds its `paths` while it works, and one that was given a worktree until its work is taken or dropped: another with one of
+  them, or one inside or around it, is refused. An `@name` of a skill in a task, or in
   what was added to it, loads nothing: it is none of the user's.
-- **A short prompt.** An agent that has none of the tools the core prompt tells of (`search`, `screen`, `discover`, `ask`, `skill` and the like) is sent
-  `framework/prompt/short.md` in place of that prompt and the surface's addendum, and no skill catalog: a worker that reads code, whose prompt is
-  then its own instructions, the Constitution and its tools. A policy rule for `data:artifact` gives an agent the `data` tool for the rest of a
+- **A short prompt.** An agent that has none of the tools the core prompt tells of (`search`, `screen`, `discover`, `ask` and the like) is sent
+  `framework/prompt/short.md` in place of that prompt and the surface's addendum: a worker that reads code, whose prompt is then its own
+  instructions, the Constitution and its tools. With `skill` it has the catalog too, which begins by saying how to load one; without, none. A policy rule for `data:artifact` gives an agent the `data` tool for the rest of a
   long result alone, and no screen or table.
 - **What is the conversation's own** (a worktree) a worker finds by the conversation that gave it its task (`run::managed_by`), in a later turn of the
   user's too.

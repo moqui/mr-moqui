@@ -219,6 +219,14 @@ pub(crate) struct Task {
     pub reminded: Option<i64>,
     /// Their time to decide ran out: it went on as [`SentAs::Done`] with no decision of theirs.
     pub timed_out: bool,
+    /// The files or components that a worker that writes was given: another open task of its manager with one of them is
+    /// refused.
+    pub paths: Vec<String>,
+    /// Its run waits for what it works in to be made, and is not handed on before ([`made`]).
+    pub held: bool,
+    /// Something was made for it to work in (`worktreeText`), whose work was not yet taken (`landedDate`) or dropped
+    /// (`droppedDate`): it holds its paths until then.
+    pub unsettled_tree: bool,
     row: EntityValue,
 }
 
@@ -263,6 +271,14 @@ impl Task {
             asked: row.get("askedDate").and_then(crate::millis_of),
             reminded: row.get("remindedDate").and_then(crate::millis_of),
             timed_out: text_of(row, "decisionChannel").as_deref() == Some(TIME),
+            paths: text_of(row, "pathsJson")
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default(),
+            held: text_of(row, "treeHeld").as_deref() == Some("Y"),
+            unsettled_tree: text_of(row, "worktreeText").is_some_and(|text| !text.is_empty())
+                && ["landedDate", "droppedDate"]
+                    .iter()
+                    .all(|field| row.get(field).is_none_or(moqui_lib::object::is_empty)),
             row: row.clone(),
         }
     }
@@ -398,6 +414,10 @@ pub struct TaskStart {
     pub waits: bool,
     /// The task this is another turn of, which ended before.
     pub again: Option<String>,
+    /// The files or components the worker changes ([`Task::paths`]).
+    pub paths: Vec<String>,
+    /// The caller hands the run to the pool ([`super::submit_started`]) once what it works in is made.
+    pub held: bool,
 }
 
 /// A part of a manager's budget.
@@ -605,7 +625,88 @@ pub(super) fn begin(
     ] {
         row.set(field, value);
     }
+    if !start.paths.is_empty() {
+        row.set("pathsJson", Value::string(json!(start.paths).to_string()));
+    }
+    if start.held {
+        row.set("treeHeld", Value::string("Y"));
+    }
     row.create(facade)
+}
+
+/// What the worker of `task_id` works in is made: keep where (`worktreeText`, when something was made), and its run is held
+/// no more.
+///
+/// # Errors
+///
+/// Returns an error when the row cannot be written.
+pub(crate) fn made(facade: &EntityFacade, task_id: &str, text: Option<&str>) -> Result<(), Error> {
+    let mut task = load(facade, task_id)?.ok_or_else(|| Error::new(format!("there is no task {task_id}")))?;
+    let mut fields = vec![("treeHeld", Value::Null)];
+    if let Some(text) = text {
+        fields.push(("worktreeText", Value::string(text)));
+    }
+    task.set(facade, fields)
+}
+
+/// Whether the run `run_id` is a worker's that waits for what it works in ([`Task::held`]), its task at work or not: one that
+/// was canceled before its run was told to stop is stopped by the sweep of workers, never resumed with no tree.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub(crate) fn held_run(facade: &EntityFacade, run_id: &str) -> Result<bool, Error> {
+    Ok(tasks(facade, "childRunId", run_id)?.iter().any(|task| task.held))
+}
+
+/// The tasks of the conversation `conversation_id` that hold one of `paths`, or a path inside one or around one, each with the
+/// path it shares: one at work, or one whose worktree's work was neither taken nor dropped.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub(crate) fn sharing(
+    facade: &EntityFacade,
+    conversation_id: &str,
+    paths: &[String],
+) -> Result<Vec<(Task, String)>, Error> {
+    let mut found = Vec::new();
+    for task in of_conversation(facade, conversation_id)? {
+        if task.state != TaskState::Working && !task.unsettled_tree {
+            continue;
+        }
+        let shared = task
+            .paths
+            .iter()
+            .find(|own| paths.iter().any(|path| meets(&path_key(own), &path_key(path))));
+        if let Some(shared) = shared.cloned() {
+            found.push((task, shared));
+        }
+    }
+    Ok(found)
+}
+
+/// A path as it is compared: `component://site/entity` and `site:entity` alike, with no `./` before or `/` after it.
+pub(crate) fn path_key(path: &str) -> String {
+    let path = path.trim().replace('\\', "/");
+    let path = path.strip_prefix("component://").map_or_else(
+        || match path.split_once(':') {
+            Some((root, rest)) if !root.contains('/') => format!("{root}/{}", rest.trim_start_matches('/')),
+            _ => path.clone(),
+        },
+        str::to_string,
+    );
+    path.trim_start_matches("./").trim_end_matches('/').to_string()
+}
+
+/// Whether two paths are one, or one of them is in the other.
+fn meets(one: &str, other: &str) -> bool {
+    let within = |inner: &str, outer: &str| {
+        inner
+            .strip_prefix(outer)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    !one.is_empty() && !other.is_empty() && (within(one, other) || within(other, one))
 }
 
 /// What a worker's run left: its last answer, and the pictures of its tools' results that the answer names.

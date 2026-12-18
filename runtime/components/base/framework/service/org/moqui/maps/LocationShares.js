@@ -1707,20 +1707,12 @@ function eachShare(makeFind, orderField, counts, countName, work) {
 
 /**
  * A removed share's chat links (moqui.chat.ChatLiveShare, plans/archive/Location-Sharing.md §3.5: a live location message's room),
- * in a transaction of their own: chat housekeeping never fails the clean, a failure is logged and the clean goes on. An
- * ended share keeps its links until it is removed here; Chat's revoke skips a share that is not on. False when they were
- * not deleted: the share is then kept for the next clean, so no link is left naming a share that is gone.
+ * in the share's own transaction with the rest of it: an ended share keeps its links until it is removed here (Chat's
+ * revoke skips a share that is not on), and a share whose links cannot be deleted is not removed either. It is kept with
+ * its links, tried again after the rest and counted as failed, and waits for the next clean, so no link is left naming
+ * a share that is gone.
  */
-function dropChatLinks(shareId) {
-    try {
-        ec.transaction.runRequireNew(30, "Could not delete the chat links of location share " + shareId, () =>
-            find("moqui.chat.ChatLiveShare").condition("locationShareId", shareId).deleteAll())
-        return true
-    } catch (err) {
-        ec.logger.error(`The chat links of location share ${shareId} were not deleted: ${err && err.message ? err.message : err}`)
-        return false
-    }
-}
+const dropChatLinks = shareId => find("moqui.chat.ChatLiveShare").condition("locationShareId", shareId).deleteAll()
 
 /** clean#LocationShares, hourly: the shares past their end ended, the trails past their days deleted, old shares removed. */
 function clean() {
@@ -1779,8 +1771,9 @@ function clean() {
         "removedCount",
         shareId => {
             if (find(TRAIL).condition("locationShareId", shareId).count() > 0) return 0
-            // the links first: a share whose links could not go waits for the next clean
-            if (!dropChatLinks(shareId)) return 0
+            // the links with the rest, in the share's transaction: a share whose links could not go is kept with them
+            // (tried again after the rest, then counted as failed) and waits for the next clean
+            dropChatLinks(shareId)
             find(LATEST).condition("locationShareId", shareId).deleteAll()
             find(XMPP_LATEST).condition("locationShareId", shareId).deleteAll()
             find(AUDIENCE_MEMBER).condition("locationShareId", shareId).deleteAll()
