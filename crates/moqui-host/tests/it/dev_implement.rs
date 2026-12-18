@@ -315,6 +315,12 @@ fn two_implementers_work_apart_and_land_once() {
         results.iter().any(|result| result.contains("paths_taken")),
         "{results:?}"
     );
+    // the manager is told how it takes the work, vcs being in the catalog of some
+    let started = results.iter().find(|result| result.contains(": Field.")).unwrap();
+    assert!(
+        started.contains("action diff then take") && started.contains("run_tool, name vcs"),
+        "{started}"
+    );
     let all = tasks(factory, &session.conversation);
     let (one, other) = (task(&all, "Field"), task(&all, "Column"));
     let worker_sent: Vec<Json> = fake::requests(ENDPOINT)
