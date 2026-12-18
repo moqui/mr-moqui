@@ -949,6 +949,51 @@ fn a_worker_that_fails_is_news_too() {
     assert_eq!(tasks_of(&bed, &run_id)[0].cause.as_deref(), Some("failed"));
 }
 
+/// A worker that ends without an answer, at its step cap, at its share of the budget or on a model that takes no call,
+/// wakes the manager that waits for it, which goes on with what it left; nobody is asked to let the worker go on.
+#[test]
+fn a_worker_that_ends_without_an_answer_wakes_its_waiting_manager() {
+    let looks = || calls(&[("dates", json!({}))]);
+    for (name, left) in [
+        ("capped", "the worker reached its limit of 2 turns"),
+        ("spent", "the worker used its share of the tokens"),
+        ("broken", "It failed:"),
+    ] {
+        let bed = bed(name, BINDS);
+        let _entered = bed.ctx.enter();
+        fake::script(
+            &format!("{name}-a"),
+            vec![
+                calls(&[give("explore")]),
+                calls(&[("task_wait", json!({}))]),
+                fake::Reply::text("Done"),
+            ],
+        );
+        match name {
+            "capped" => set(&bed, AGENT, ("agentId", "explore"), "maxSteps", "2"),
+            "spent" => set(&bed, AGENT, ("agentId", "assist"), "maxTokens", "30000"),
+            _ => fake::script(&format!("{name}-near"), down()),
+        }
+        let worker = if name == "broken" { down() } else { vec![looks(); 40] };
+        fake::script(&format!("{name}-b"), worker);
+        let run_id = start(&bed);
+        assert_eq!(ended(&bed, &run_id), RunState::Completed, "{name}");
+        let sent = last_sent(&format!("{name}-a"));
+        assert!(
+            sent.contains("The worker failed") && sent.contains(left),
+            "{name}: {sent}"
+        );
+        let task = &tasks_of(&bed, &run_id)[0];
+        assert_eq!(task.cause.as_deref(), Some("failed"), "{name}");
+        let worker = run_of(&bed, &task.child_run_id);
+        assert_eq!((worker.state, worker.pause_kind), (RunState::Failed, None), "{name}");
+        assert!(
+            rows(&bed, "moqui.agent.AgentQuestion", "agentRunId", &task.child_run_id).is_empty(),
+            "{name}: nobody is asked"
+        );
+    }
+}
+
 /// Two workers end at the same moment, as their manager answers: both are read, once, and nothing is lost or left waiting.
 #[test]
 fn ends_at_the_same_moment_are_each_read_once() {

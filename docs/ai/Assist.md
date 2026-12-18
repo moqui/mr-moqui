@@ -220,7 +220,8 @@ leave room for both.
   ceiling). The bootstrap's `limits.maxSteps` is the value in effect. `crates/moqui-llm/src/turns.rs`.
 - **Continue.** A drawer or terminal run that reaches its turns (or its tool calls, tokens, cost or time) asks "This run
   reached its limit of N turns. Continue?"; Continue adds the run's turns again (the user's, else the agent's) and goes
-  on, Stop ends it. A job, A2A, MCP or presenter run fails with `budget_exhausted` instead. A run's time is
+  on, Stop ends it. A job, A2A, MCP or presenter run fails with `budget_exhausted` instead, and so does a worker's run
+  at any cap, which its manager waits for ([Workers](#workers)). A run's time is
   `limits@max-run-seconds` (1800; Dev Assist's row sets 3600), and a user's tokens and cost a day
   `limits@user-daily-tokens` (10,000,000) and `limits@user-daily-cost` (20; the dev conf sets 100), unless an `LlmQuota`
   row applies. A run on any surface whose next call may pass the quota fails with `budget_exhausted`, and its error says
@@ -2942,7 +2943,8 @@ surface but MCP; a worker's run has none of them.
   to the manager's totals and the rest is the manager's again. A model call of a worker, and of a manager with open tasks, is held to
   what is left: its output is cut to that, and with no room for its prompt it is not made. So all together stay within the
   manager's caps, as well as a prompt's tokens can be estimated. A worker that used its share fails, saying so, and its
-  manager may send it more (`task_send`, with a new share) or do the rest; nobody is asked. A manager with no room beside
+  manager may send it more (`task_send`, with a new share) or do the rest; nobody is asked. So does one at its step cap
+  (its agent's `maxSteps`) or out of time: its manager is woken with what it left. A manager with no room beside
   the shares waits for the next task to end. The seconds a worker may work are those its manager has left. The token cap counts every model's alike, so a local worker that costs
   nothing still spends it.
 - **The most at once** is `llm-facade/limits@run-workers` (3) for a run; one more is refused until one ended. Workers do not

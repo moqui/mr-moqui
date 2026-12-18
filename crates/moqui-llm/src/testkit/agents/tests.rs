@@ -26,6 +26,7 @@ use super::spec;
 use super::transcript::{drift, normalize, reply_of, unread, Recording};
 use crate::conf::{EndpointConf, ProtocolId};
 use crate::provider::fake::Step;
+use crate::tools::PauseKind;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_devkit::testkit::SpecFile;
 
@@ -291,6 +292,17 @@ fn a_recording_has_the_replies_of_each_worker() {
     assert_eq!(says("What the user says").as_deref(), Some("Done."));
     assert_eq!(says("Find A, in all of it").as_deref(), Some("It is a"));
     crate::provider::fake::clear(endpoint);
+}
+
+/// A run that waits for what goes on by itself and outlives the deadline did not end in time; one that waits for an answer
+/// the harness does not give says so.
+#[test]
+fn a_pause_past_the_deadline_says_why_it_was_not_answered() {
+    let hour = std::time::Duration::from_secs(3600);
+    for kind in [PauseKind::Worker, PauseKind::Wait, PauseKind::Page] {
+        assert_eq!(super::unanswered(Some(kind), hour), "the run did not end within 3600s");
+    }
+    assert!(super::unanswered(Some(PauseKind::Budget), hour).contains("which the harness does not answer"));
 }
 
 #[test]

@@ -1643,22 +1643,29 @@ impl Turn {
         }
     }
 
-    /// A cap is reached: an interactive run asks whether to go on, a background one fails, and so does a worker that used
-    /// its share of its manager's budget, which its manager may give it more of.
+    /// A cap is reached: an interactive run asks whether to go on, a background one fails, and so does a worker at any
+    /// cap, as its manager waits for its end and may give it more.
     fn budget_stop(&mut self, exhausted: Exhausted) -> Result<Next, Error> {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
-        if self.run.parent_run_id.is_some() && matches!(exhausted, Exhausted::Tokens | Exhausted::Cost) {
-            let text = format!("the worker used its share of the {}", exhausted.as_str());
+        // steps, and a standard model's tool calls that follow them, are the user's turns
+        let turns = exhausted == Exhausted::Steps
+            || (exhausted == Exhausted::ToolCalls && self.budget.turn_tool_calls.is_some());
+        if self.run.parent_run_id.is_some() {
+            let text = match (exhausted, self.budget.caps.max_steps) {
+                (Exhausted::Tokens | Exhausted::Cost, _) => {
+                    format!("the worker used its share of the {}", exhausted.as_str())
+                }
+                (Exhausted::Time, _) => "the worker used the time its manager had left".to_string(),
+                (_, Some(max)) if turns => format!("the worker reached its limit of {max} turns"),
+                _ => format!("the worker reached its limit of {}", exhausted.as_str()),
+            };
             return fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
         }
         if !self.run.caps.interactive() {
             let text = format!("the run reached its {} limit", exhausted.as_str());
             return fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
         }
-        // steps, and a standard model's tool calls that follow them, are the user's turns
-        let turns = exhausted == Exhausted::Steps
-            || (exhausted == Exhausted::ToolCalls && self.budget.turn_tool_calls.is_some());
         let text = match self.budget.caps.max_steps {
             Some(max) if turns => format!("This run reached its limit of {max} turns. Continue?"),
             _ => format!("This run reached its limit of {}. Continue?", exhausted.as_str()),
