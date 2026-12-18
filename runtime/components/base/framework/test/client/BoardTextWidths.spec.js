@@ -23,7 +23,9 @@ feature("the server's measure of a board's text is the browser's, within 2%", {
             for (const [family, name] of Object.entries({1: "Virgil", 2: "Helvetica", 3: "Cascadia", 5: "Excalifont", 6: "Nunito", 7: "Lilita One", 8: "Comic Shanns"})) for (const text of texts) {
                 // a script the font has no letters of is drawn by the system's
                 if (["Lilita One", "Comic Shanns"].includes(name) && /[а-я]/.test(text)) continue
-                await document.fonts.load('20px "' + name + '"', text)
+                const faces = await document.fonts.load('20px "' + name + '"', text)
+                // A system fallback may happen to measure like Arimo on one machine and differ on another.
+                if (name === "Helvetica" && !faces.length) throw new Error("No bundled face for legacy Helvetica text: " + text)
                 const [shown] = E.convertToExcalidrawElements([{type: "text", x: 0, y: 0, text, fontSize: 20, fontFamily: Number(family)}])
                 const {width, height} = draw.measure(text, 20, Number(family))
                 if (Math.abs(width - shown.width) > shown.width * 0.02 || Math.abs(height - shown.height) > 0.5) off.push([name, text, Math.round(width), Math.round(shown.width), height, shown.height])
