@@ -44,7 +44,8 @@ pub const GATE_REFUSAL: &str = "this server deploys a commit only with an attest
 pub(crate) use moqui_core::context::{Error, ErrorKind};
 
 /// A refusal of `kind`, made where it is decided: a service that records it by its kind (`services::add_caught`)
-/// answers 400, which a client does not retry (MD5-5). What failed rather than was refused is `Error::new`, a fault.
+/// answers 400, which a client does not retry (MD5-5), or 403 for `Unauthorized`. What failed rather than was refused
+/// is `Error::new`, a fault.
 #[track_caller]
 pub(crate) fn refused(kind: ErrorKind, text: impl Into<String>) -> Error {
     Error::of_kind(kind, text)

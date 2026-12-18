@@ -171,8 +171,8 @@ fn attested() -> Option<Attested> {
 }
 
 /// Whether the current user may deploy here: the `COMPONENT_DEPLOY` permission (or an attested deploy, which the
-/// secret this server issued stands for), and on a production instance `component-deploy` `enabled="true"` too, refused
-/// there with no more said.
+/// secret this server issued stands for), refused without it as an authorization refusal (`Unauthorized`, a 403), and
+/// on a production instance `component-deploy` `enabled="true"` too, refused there with no more said.
 fn gate() -> Result<(), Error> {
     if attested().is_some_and(|attested| attested.managed) {
         return Ok(());
@@ -189,7 +189,7 @@ fn gate() -> Result<(), Error> {
     }
     if !moqui_core::user::has_permission("COMPONENT_DEPLOY").unwrap_or(false) {
         return Err(refused(
-            ErrorKind::Conflict,
+            ErrorKind::Unauthorized,
             "Deploying a component needs the COMPONENT_DEPLOY permission",
         ));
     }
@@ -720,10 +720,10 @@ fn update_from(
     } else {
         data_types.to_vec()
     };
-    let row = match deployed_row(factory, name) {
-        Ok(Some(row)) => row,
-        _ => {
-            report.fail(ErrorKind::NotFound, format!("{name} is not deployed"));
+    let row = match deployed(name, deployed_row(factory, name)) {
+        Ok(row) => row,
+        Err(err) => {
+            report.fail(err.kind(), err.to_string());
             return report;
         }
     };
@@ -2109,6 +2109,15 @@ fn deployed_row(
         })
     })
     .map_err(caught)
+}
+
+/// The `DeployedComponent` row of `name` that [`deployed_row`] found: none is the refusal "not deployed" (`NotFound`),
+/// and an error reading it (the database) stays what it was, a fault.
+fn deployed(
+    name: &str,
+    found: Result<Option<moqui_core::entity::EntityValue>, Error>,
+) -> Result<moqui_core::entity::EntityValue, Error> {
+    found?.ok_or_else(|| refused(ErrorKind::NotFound, format!("{name} is not deployed")))
 }
 
 fn in_context<R>(factory: &Arc<ExecutionContextFactory>, body: impl FnOnce() -> R) -> R {

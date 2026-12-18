@@ -481,7 +481,10 @@ fn the_gate_refuses_an_unattested_stale_forged_misaddressed_or_unallowed_deploy_
         assert!(gate_commit(factory, "other", COMMIT).is_err());
     }
     assert!(gate_commit(factory, "site", COMMIT).is_err(), "only for its own deploy");
-    assert!(gate().is_err(), "no attestation, no permission: COMPONENT_DEPLOY again");
+    // no attestation, no permission: COMPONENT_DEPLOY again, an authorization refusal (a 403), not a conflict
+    let err = gate().unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unauthorized, "{err}");
+    assert!(err.message().contains("COMPONENT_DEPLOY"), "{err}");
 
     // stale
     let (old, old_signature) = attested(SECRET, now - 301_000);
@@ -988,4 +991,22 @@ fn a_one_time_fetch_token_is_kept_nowhere() {
         kept("component-kept", false),
         ("deploy".to_string(), "mqcd_0123".to_string())
     );
+}
+
+/// An update of a component with no `DeployedComponent` row is the refusal "not deployed"; an error reading the row
+/// (the database) stays a fault, not that refusal.
+#[test]
+fn an_update_of_no_row_is_not_deployed_and_a_database_error_stays_a_fault() {
+    let absent = super::deployed("site", Ok(None)).unwrap_err();
+    assert_eq!(
+        (absent.kind(), absent.message()),
+        (ErrorKind::NotFound, "site is not deployed")
+    );
+    let failed = super::deployed("site", Err(Error::new("the database did not answer"))).unwrap_err();
+    assert!(
+        !moqui_core::context::is_refusal_kind(failed.kind()),
+        "{:?}",
+        failed.kind()
+    );
+    assert_eq!(failed.message(), "the database did not answer");
 }
