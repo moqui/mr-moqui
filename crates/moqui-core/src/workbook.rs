@@ -286,7 +286,8 @@ pub fn open_xlsx_checked(
     checked: &crate::service::spreadsheet::CheckedBook<'_>,
     name: &str,
 ) -> Result<Model<'static>, Error> {
-    let workbook = ironcalc::import::load_from_xlsx_bytes(checked.bytes(), name, "en", "UTC")
+    // the workbook as the file has it, its values those the file holds: the caller calculates it
+    let (workbook, _) = ironcalc::import::load_from_xlsx_bytes_with_notes(checked.bytes(), name, "en", "UTC")
         .map_err(|err| Error::new(format!("Error reading xlsx: {err}")))?;
     Model::from_workbook(workbook, "en").map_err(engine_error)
 }
