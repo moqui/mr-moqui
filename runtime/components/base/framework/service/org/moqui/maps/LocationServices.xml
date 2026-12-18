@@ -439,7 +439,9 @@ along with this software (see the LICENSE.md file). If not, see
             share whose trailPurgeDate has come (its end and trailKeepDays, at most location@trail-max-days), and
             removes the shares ended more than location@trail-max-days ago with no trail left, with their audience (the
             audit log keeps who shared with whom and when). Each share is on its own, in its own transaction: one that
-            fails is logged by its id and the rest go on. Each stage takes batches until one comes back short, for at
+            fails is logged by its id and the rest go on; one whose chat links (moqui.chat.ChatLiveShare) could not be
+            deleted is kept for the next run with its audience and links, and counted as failed. Each stage takes
+            batches until one comes back short, for at
             most two minutes a run. First, while location@allow-ongoing is true, it moves forward the end of each ongoing
             share with less than half of location@max-share-hours left (one whose device did not report), to now + that
             window; turned off, none moves, so each ends at its current end. Out: movedCount, endedCount,

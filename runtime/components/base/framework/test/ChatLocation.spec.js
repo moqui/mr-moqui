@@ -1,14 +1,16 @@
 // Location messages (plans/archive/Comms-Messaging.md §18.3 phase 20; ChatLocation.js, ChatLocationServices): a place with its
 // coordinates or an address, its words and an OpenStreetMap link (what bridges and texts get), refused when it is not a
 // place or in an encrypted room. The inbound RCS location (Sms.js) is the providers' tests (moqui-channels). A live
-// location (plans/archive/Location-Sharing.md §3.5) is a share with the room's members and a message carrying its id only.
+// location (plans/archive/Location-Sharing.md §3.5) is a share with the room's members and a message carrying its id only;
+// its link to the room (ChatLiveShare) outlives the message, and the clean removes a share only with its links.
 // Run: ./moq test framework --spec ChatLocation
 const A = "CHAT_LOC_A"
 const B = "CHAT_LOC_B"
 // C: added to a room after its live location started
 const C = "CHAT_LOC_C"
 // left out of a live location when it starts: D an agent, E who put the room out of sight, F who blocked A, G whom A
-// blocked, H a disabled account; I taken out of the room by A, J blocked by A after it started
+// blocked, H a disabled account; I taken out of the room by A, J blocked by A after it started (C and D again, in the
+// room whose message disappeared)
 const D = "CHAT_LOC_D"
 const E = "CHAT_LOC_E"
 const F = "CHAT_LOC_F"
@@ -21,6 +23,10 @@ const CHAT = "org.moqui.chat.ChatServices."
 const LOC = "org.moqui.chat.ChatLocationServices."
 const MAPS = "org.moqui.maps.LocationServices."
 const GROUP = "CHAT_LOC_SPEC"
+const EXPIRY = "org.moqui.chat.ChatExpiryServices."
+const DAY = 86400000
+// the spec's database fault on the chat links (a trigger on ChatLiveShare's table)
+const FAULT = "chat_loc_spec_fault"
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -47,6 +53,28 @@ function as(userId, name, parameters) {
 const make = (entity, fields) => sys(() => ec.entity.makeValue(entity).setFields(fields, true, null, null).createOrUpdate())
 const row = (entity, fields) => sys(() => ec.entity.find(entity).condition(fields).one())
 const room = (userId, fields) => as(userId, CHAT + "create#Room", Object.assign({roomTypeEnumId: "CrtPrivate"}, fields)).chatRoomId
+const count = (entity, fields) => sys(() => ec.entity.find(entity).condition(fields).count())
+// ChatLiveShare's table, by its definition
+const LINKS = ec.entity.getEntityDefinition("moqui.chat.ChatLiveShare")
+const sql = (text) => sys(() => ec.entity.runSqlStatement(LINKS.groupName || "transactional", text, 1))
+// the hourly clean, as its job runs it: its counts, and its errors as text
+function clean() {
+    return sys(() => {
+        let out = {}
+        let thrown = ""
+        try {
+            out = ec.service.sync().name(MAPS + "clean#LocationShares").call() || {}
+        } catch (err) {
+            thrown = String(err.message || err)
+        }
+        const errors = thrown + (ec.message.hasError() ? ec.message.errorsString : "")
+        ec.message.clearErrors()
+        return Object.assign({errors}, out)
+    })
+}
+// a stopped share aged past location@trail-max-days, so that the next clean removes it
+const age = (shareId) => sys(() => ec.entity.find("moqui.maps.LocationShare").condition("locationShareId", shareId)
+    .updateAll({endedDate: new Date(Date.now() - 40 * DAY), trailPurgeDate: null}))
 const shared = {}
 
 spec({
@@ -78,6 +106,9 @@ spec({
             ec.entity.find("moqui.chat.ChatUserBlock").condition("userId", "in", USERS).deleteAll()
             ec.entity.find("moqui.security.UserAccount").condition("userId", H).updateAll({disabled: "N"})
         })
+        // the fault on the chat links, should a failed run have left it
+        sql(`DROP TRIGGER IF EXISTS ${FAULT} ON ${LINKS.tableName}`)
+        sql(`DROP FUNCTION IF EXISTS ${FAULT}()`)
         ec.user.logoutUser()
     }
 })
@@ -311,5 +342,106 @@ feature("live location's audience: those left out when it starts; one taken out 
         wrongOwnerKept.errors == ""
         linkAfterStop.locationShareId == sent.shareId
         linkAfterClean == null
+    }
+})
+
+// A disappearing live location message (plans/archive/Location-Sharing.md §3.5, the LL4 review): the message goes long before its
+// share ends, and its link to the room (ChatLiveShare) stays, so a member taken out of the room by another, or blocked
+// by the owner, after the message has gone still loses the share; the clean removes the link with the ended share.
+feature("live location after its message has disappeared: a member taken out of the room or blocked still loses it, and the clean removes its link", {
+    when() {
+        const gone = room(A, {roomName: "Loc live disappearing", memberUserIdList: [B, C, D]})
+        const timer = as(A, EXPIRY + "set#RoomTimer", {chatRoomId: gone, seconds: 30})
+        const sent = as(A, LOC + "send#LiveLocation", {chatRoomId: gone, thruDate: new Date(Date.now() + 3600000)})
+        const key = {chatRoomId: gone, eventSeq: sent.eventSeq}
+        const message = row("moqui.chat.ChatEvent", key)
+        // the expiry worker's round for the room, at a clock past the message's time
+        const expired = sys(() => ec.service.sync().name(EXPIRY + "expire#RoomMessages").parameters({chatRoomId: gone, nowMillis: Date.now() + 120000})
+            .call() || {})
+        const messageAfter = row("moqui.chat.ChatEvent", key)
+        const linkAfterExpiry = row("moqui.chat.ChatLiveShare", key)
+        const audience = () => sys(() => Array.from(ec.entity.find("moqui.maps.LocationShareAudience").condition("locationShareId", sent.shareId)
+            .condition("revokedDate", null).list()).map((one) => one.userId).sort())
+        const started = audience()
+        // C taken out by A, D blocked by A
+        const removed = as(A, CHAT + "remove#Member", {chatRoomId: gone, userId: C})
+        const blocked = as(A, "org.moqui.chat.ChatBlockServices.block#ChatUser", {blockedUserId: D})
+        // the revokes run once the removal and the block commit, on another thread (registerOnCommit)
+        let after = audience()
+        for (let tries = 0; tries < 100 && after.length > 1; tries++) {
+            sleep(20)
+            after = audience()
+        }
+        const removedSees = as(C, MAPS + "get#Share", {shareId: sent.shareId}).reasonCode
+        const blockedSees = as(D, MAPS + "get#Share", {shareId: sent.shareId}).reasonCode
+        const memberSees = as(B, MAPS + "get#Share", {shareId: sent.shareId})
+        as(A, MAPS + "stop#Share", {shareId: sent.shareId})
+        age(sent.shareId)
+        const cleaned = clean()
+        return {timer, sent, message, expired, messageAfter, linkAfterExpiry, started, removed, blocked, after, removedSees, blockedSees, memberSees, cleaned,
+            linkAfterClean: row("moqui.chat.ChatLiveShare", key), shareAfterClean: count("moqui.maps.LocationShare", {locationShareId: sent.shareId})}
+    },
+    then({timer, sent, message, expired, messageAfter, linkAfterExpiry, started, removed, blocked, after, removedSees, blockedSees, memberSees, cleaned,
+            linkAfterClean, shareAfterClean}) {
+        timer.errors == ""
+        sent.errors == ""
+        message.expireDate != null
+        expired.deletedCount >= 1
+        messageAfter == null
+        linkAfterExpiry.locationShareId == sent.shareId
+        started == [B, C, D]
+        removed.errors == ""
+        blocked.errors == ""
+        after == [B]
+        removedSees == "SHARE_NOT_FOUND"
+        blockedSees == "SHARE_NOT_FOUND"
+        memberSees.errors == ""
+        cleaned.errors == ""
+        cleaned.removedCount >= 1
+        linkAfterClean == null
+        shareAfterClean == 0
+    }
+})
+
+// The clean removes an old share with its chat links, in the share's own transaction (LocationShares.js dropChatLinks): when
+// they cannot be deleted (a database fault on this share's links alone, PostgreSQL's as the regression workers run) the
+// clean goes on without error, counts the share as failed and keeps it, its audience and its links for the next clean,
+// so no link is left naming a share that is gone.
+feature("a share whose chat links could not be deleted is kept, with its links, for the next clean", {
+    when() {
+        const linked = room(A, {roomName: "Loc live clean fault", memberUserIdList: [B]})
+        const sent = as(A, LOC + "send#LiveLocation", {chatRoomId: linked, thruDate: new Date(Date.now() + 3600000)})
+        const key = {chatRoomId: linked, eventSeq: sent.eventSeq}
+        as(A, MAPS + "stop#Share", {shareId: sent.shareId})
+        age(sent.shareId)
+        const kept = () => ({share: count("moqui.maps.LocationShare", {locationShareId: sent.shareId}),
+            audience: count("moqui.maps.LocationShareAudience", {locationShareId: sent.shareId}), link: count("moqui.chat.ChatLiveShare", key)})
+        sql(`CREATE OR REPLACE FUNCTION ${FAULT}() RETURNS trigger AS $$ BEGIN IF OLD.location_share_id = '${sent.shareId}' ` +
+            `THEN RAISE EXCEPTION 'chat location spec fault'; END IF; RETURN OLD; END $$ LANGUAGE plpgsql`)
+        sql(`CREATE TRIGGER ${FAULT} BEFORE DELETE ON ${LINKS.tableName} FOR EACH ROW EXECUTE FUNCTION ${FAULT}()`)
+        let failed
+        let afterFailed
+        try {
+            failed = clean()
+            afterFailed = kept()
+        } finally {
+            sql(`DROP TRIGGER IF EXISTS ${FAULT} ON ${LINKS.tableName}`)
+            sql(`DROP FUNCTION IF EXISTS ${FAULT}()`)
+        }
+        const next = clean()
+        return {sent, failed, afterFailed, next, afterNext: kept()}
+    },
+    then({sent, failed, afterFailed, next, afterNext}) {
+        sent.errors == ""
+        failed.errors == ""
+        failed.failedCount >= 1
+        afterFailed.share == 1
+        afterFailed.audience == 1
+        afterFailed.link == 1
+        next.errors == ""
+        next.removedCount >= 1
+        afterNext.share == 0
+        afterNext.audience == 0
+        afterNext.link == 0
     }
 })
