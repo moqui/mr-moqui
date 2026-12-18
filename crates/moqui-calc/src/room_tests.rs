@@ -834,14 +834,15 @@ fn ops_after_a_sheet_moves_in_one_edit_are_not_named_against_the_sheets_before_i
     assert_eq!(named[0]["value"], "=SUM(Orders[amount])");
 }
 
-/// `calc@max-ms`: a slow calculation holds the room no longer than the limit. Another editor of the same room waits for
+/// `calc@max-ms` (here the room's own limit): a slow calculation holds the room no longer than the limit. Another editor of the same room waits for
 /// it no longer than that, the formulas done in time keep their values, and only those not done hold `#CALC!`, named
 /// by the room; a later edit of other cells calculates none of them again.
 #[test]
 fn a_slow_calculation_holds_another_editor_no_longer_than_its_limit() {
-    moqui_lib::env::set_property("moqui_conf__calc__max_ms", "300");
     let rooms = Rooms::default();
     let room = rooms.open(opening("alice", 20_000)).unwrap();
+    // its own limit, as calc@max-ms="300" would be
+    lock(&room).hold_to(Duration::from_millis(300));
     lock(&room)
         .edit(
             "alice",
@@ -883,7 +884,6 @@ fn a_slow_calculation_holds_another_editor_no_longer_than_its_limit() {
         )
         .unwrap();
     let took = slow.join().unwrap();
-    moqui_lib::env::clear_property("moqui_conf__calc__max_ms");
     assert!(took < Duration::from_secs(3), "the slow edit took {took:?}");
     assert!(waited < Duration::from_secs(3), "the other editor waited {waited:?}");
     let cell = |row, column| other.model().get_formatted_cell_value(1, row, column).unwrap();

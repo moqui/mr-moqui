@@ -1069,14 +1069,17 @@ cancel, table maintenance or entity sources.
   room's state carries it (`slowMs`, beside `evaluateMs`), an author sees a warning with the time, and the server logs
   each slow calculation once, at warn, with the document and the time. Read at each calculation; a value that is not a
   positive number keeps 250. The environment sets it as `moqui_conf__calc__slow_ms`.
-- **`calc@max-ms`** (default `2000`, `0` for no limit): how long a calculation of an open document, a save, a refresh or
-  an export may take. Past it the formulas not done yet, the one at work and those after it, hold `#CALC!` with the note
-  "Not calculated in time", and the others keep their values, so one slow formula holds up the others who have the
-  sheet open no longer than that. The room's state names them (`lateCells`, the first 20, and `lateCount`, with
-  `maxMs`) and the views say so; such a formula is calculated again when its formula or what it reads changes, or when
-  everything is (inserting rows, a refresh with another number of rows). Read at each calculation; the environment
-  sets it as `moqui_conf__calc__max_ms`. An agent's edit is tried apart in its own process with its own limits, not
-  this one.
+- **`calc@max-ms`** (default `2000`, `0` for no limit): how long a calculation of an open document, a save or a refresh
+  may take; a refresh's stored form and its new rows share the one limit. Past it the formulas not done yet, the one at
+  work and those after it, hold `#CALC!` with the note "Not calculated in time", and so does a formula that reads one
+  (IFERROR and COUNT do not make a value of it); the others keep their values, so one slow formula holds up the others
+  who have the sheet open no longer than that. The room's state names them (`lateCells`, the first 20, and
+  `lateCount`, with `maxMs`) and the views say so. Such a formula is calculated again when its formula is written,
+  when anything its formula names changes (the cells and ranges it refers to, those its names stand for, every sheet
+  for INDIRECT, OFFSET, a table or a named function), or when everything is (inserting rows, a refresh with another
+  number of rows). Read at each calculation; the environment sets it as `moqui_conf__calc__max_ms`. An export holds
+  nobody up and has no limit, and an agent's edit is tried apart in its own process with its own bounds, not this
+  one.
 
 ```xml
 <entity-facade query-stats="true">

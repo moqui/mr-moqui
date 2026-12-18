@@ -273,6 +273,8 @@ pub struct Room {
     skipped: BTreeMap<i64, Vec<usize>>,
     /// A copy to try edits on ([`Room::of_copy`]), which nobody has open.
     tried: bool,
+    /// A limit of its own in place of `calc@max-ms` ([`Room::hold_to`]).
+    own_limit: Option<Duration>,
 }
 
 /// An open workbook copied ([`Room::copied`]), with what the edits of it go by.
@@ -356,6 +358,7 @@ impl Room {
             steps_skipped: 0,
             skipped: BTreeMap::new(),
             tried: false,
+            own_limit: None,
         };
         room.assign_rule_ids();
         room.timed(took, true);
@@ -425,6 +428,7 @@ impl Room {
             steps_skipped: 0,
             skipped: BTreeMap::new(),
             tried: true,
+            own_limit: None,
         };
         copy.assign_rule_ids();
         Ok(copy)
@@ -490,7 +494,22 @@ impl Room {
     ///
     /// Returns the engine's error.
     pub fn stored_form(&self) -> Result<Vec<u8>, Error> {
-        fill::stored_form(&self.model.to_bytes(), &self.data_rows)
+        fill::stored_form_within(&self.model.to_bytes(), &self.data_rows, self.limit())
+    }
+
+    /// How long a calculation of this room may take: its own limit, else `calc@max-ms`. A copy an agent's edit is tried
+    /// on has none: the process it is tried in has its own bounds ([`crate::apart`]).
+    fn limit(&self) -> Option<Duration> {
+        if self.tried {
+            None
+        } else {
+            self.own_limit.or_else(max_ms)
+        }
+    }
+
+    /// Hold the room's calculations to `limit` in place of `calc@max-ms` (a test's).
+    pub fn hold_to(&mut self, limit: Duration) {
+        self.own_limit = Some(limit);
     }
 
     /// The formulas that hold `#CALC!` because a calculation ran out of time ([`max_ms`]), as `Sheet!A1`, in order.
@@ -567,7 +586,14 @@ impl Room {
                 }
             }
         }
-        let base = fill::open_stored(&self.stored_form()?)?;
+        // the stored form and the calculation of the new rows share one deadline
+        let until = self.limit().map(|limit| Instant::now() + limit);
+        let left = || until.map(|until| until.saturating_duration_since(Instant::now()));
+        let base = fill::open_stored(&fill::stored_form_within(
+            &self.model.to_bytes(),
+            &self.data_rows,
+            left(),
+        )?)?;
         let data_rows: Vec<(String, usize)> = rows
             .iter()
             .map(|sheet| (sheet.name.clone(), sheet.rows.len()))
@@ -578,9 +604,11 @@ impl Room {
             .map(|sheet| sheet.name.clone())
             .collect();
         let mut model = fill::fill(base, &rows)?;
-        model.set_evaluation_time_limit(max_ms());
+        model.set_evaluation_time_limit(left());
         let started = Instant::now();
         model.evaluate();
+        // and the room's calculations after it have their whole time again
+        model.set_evaluation_time_limit(self.limit());
         self.timed(elapsed_ms(started), true);
         self.model = user_model(model);
         // the same sheets and rules, in the same order: the ids stay
@@ -894,9 +922,7 @@ impl Room {
     pub fn evaluate(&mut self) {
         self.model.resume_evaluation();
         // read each time, as calc@slow-ms is: a conf reload applies at the next calculation
-        if !self.tried {
-            self.model.set_evaluation_time_limit(max_ms());
-        }
+        self.model.set_evaluation_time_limit(self.limit());
         let started = Instant::now();
         self.model.evaluate();
         let full = self.model.last_changes().full;

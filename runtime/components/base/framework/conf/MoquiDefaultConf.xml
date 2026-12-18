@@ -668,9 +668,10 @@
     <report week-start="1" fiscal-start-month="1" fiscal-start-day="1" save-roots="dbresource://report/"/>
     <!-- CalcGrid (docs/tools/Database.md, Calc mode): slow-ms is the evaluation time, in milliseconds, past which an
         author of the open document is shown a warning with the time and the server logs one line naming the document
-        and the time; read at each evaluation. max-ms is how long a calculation of an open document, a save, a refresh
-        or an export may take (0: no limit): past it the formulas not done hold #CALC!, "not calculated in time", and
-        the others keep their values, so one slow formula holds up the others in the sheet no longer than that. -->
+        and the time; read at each evaluation. max-ms is how long a calculation of an open document, a save or a refresh
+        may take (0: no limit): past it the formulas not done hold #CALC!, "not calculated in time", and the others keep
+        their values, so one slow formula holds up the others in the sheet no longer than that. An export, which holds
+        nobody up, has no limit. -->
     <calc slow-ms="250" max-ms="2000"/>
     <!-- Resource watch: when a reading of the machine or the process is a warning or critical, in percent (the status
          map's Resources, the System home and its attention list). A filesystem is also critical with less than

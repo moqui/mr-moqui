@@ -2016,8 +2016,7 @@ fn render_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
         Ok(model) => model,
         Err(err) => return refused(err.message()),
     };
-    // an export is held to the time an open document is (calc@max-ms)
-    model.set_evaluation_time_limit(crate::room::max_ms());
+    // an export holds nobody up: it calculates for as long as it takes
     model.evaluate();
     let charts = body["charts"].as_array().map(Vec::as_slice).unwrap_or_default();
     if let Err(err) = add_charts(&mut model, charts) {
