@@ -279,3 +279,63 @@ fn recovery_cannot_settle_after_another_worker_claims() {
         Some("node-b")
     );
 }
+
+#[test]
+fn an_expired_snapshot_cannot_take_a_renewed_lease_even_at_the_same_generation() {
+    let facade = facade();
+    setup(&facade, "node-a", false, 1);
+    let generation = super::super::lease::claim(&facade, "R1", "node-a", 60_000, 100)
+        .unwrap()
+        .unwrap();
+    let stale = one(&facade, RUN, "agentRunId", "R1");
+    assert!(super::super::lease::renew(&facade, "R1", "node-a", generation, 60_000, 50_000).unwrap());
+    let mut report = Report::default();
+    recover_run(&facade, &stale, true, 60_100, &mut report).unwrap();
+    assert_eq!(report, Report::default());
+    assert!(super::super::lease::held(&facade, "R1", "node-a", generation, 60_100).unwrap());
+    assert_eq!(recover_expired(&facade, "node-b", true, 110_000).unwrap().restarted, 1);
+    // A second worker saw the same stale page. Only the first creates a start effect.
+    recover_run(&facade, &stale, true, 110_000, &mut report).unwrap();
+    assert_eq!(report, Report::default());
+    assert_eq!(
+        facade
+            .find("moqui.agent.code.AgentCodeEffect")
+            .unwrap()
+            .disable_authz()
+            .count()
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn a_canceled_expired_harness_run_is_interrupted_without_dispatch() {
+    let facade = facade();
+    setup(&facade, "node-a", true, 1);
+    super::super::lease::claim(&facade, "R1", "node-a", 60_000, 100)
+        .unwrap()
+        .unwrap();
+    let mut row = one(&facade, RUN, "agentRunId", "R1");
+    row.set("cancelRequested", Value::string("Y"));
+    row.update(&facade).unwrap();
+    let report = recover_expired(&facade, "node-b", true, 60_100).unwrap();
+    assert_eq!(report.interrupted, 1);
+    assert_eq!(report.restarted, 0);
+    assert_eq!(
+        text_of(&one(&facade, RUN, "agentRunId", "R1"), "statusReason").as_deref(),
+        Some("canceled")
+    );
+    assert_eq!(
+        facade
+            .find("moqui.agent.code.AgentCodeEffect")
+            .unwrap()
+            .disable_authz()
+            .count()
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        recover_expired(&facade, "node-c", true, 60_101).unwrap(),
+        Report::default()
+    );
+}

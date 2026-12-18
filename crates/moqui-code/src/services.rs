@@ -242,7 +242,8 @@ fn recover_harness_sessions(_parameters: &Parameters, facade: &EntityFacade) -> 
         .as_bool()
         .unwrap_or(true);
     let report = crate::run::recovery::recover(facade, &node, continue_after)?;
-    let expired = crate::run::recovery::recover_expired(facade, &node, continue_after, now_millis())?;
+    let expired =
+        crate::run::recovery::recover_expired(facade, &node, continue_after, moqui_core::cluster::db_now(facade))?;
     let count = |n: usize| Value::I64(i64::try_from(n).unwrap_or_default());
     Ok(out([
         ("sessions", count(report.sessions + expired.sessions)),

@@ -67,8 +67,14 @@ pub fn session_state(https: bool, signed_in: bool) -> Value {
 
 // Expose an allowlist of public model descriptors from provider checks. Credentials,
 // launch settings, host paths, account labels and raw diagnostics stay on the server.
-fn providers(facade: &EntityFacade) -> Result<Vec<Value>, Error> {
+fn providers(facade: &EntityFacade, user: &str) -> Result<Vec<Value>, Error> {
     let mut providers = Vec::new();
+    if crate::native::available(facade, user) {
+        providers.push(json!({"instanceId":"native","driver":"native","displayName":"Moqui Assist",
+            "enabled":true,"installed":true,"version":null,"status":"ready","auth":{"status":"unknown"},
+            "checkedAt":iso(now_millis()),"models":[{"slug":crate::native::AGENT,"name":"Assist","isCustom":false,"capabilities":null}],
+            "slashCommands":[],"skills":[]}));
+    }
     for row in facade
         .find(crate::run::PROVIDER)?
         .order_by("sequenceNum", false)
@@ -79,7 +85,8 @@ fn providers(facade: &EntityFacade) -> Result<Vec<Value>, Error> {
         let Some(id) = text_of(row, "providerInstanceId") else {
             continue;
         };
-        if !id.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        if id == "native"
+            || !id.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
             || id.len() > 64
             || !id
                 .bytes()
@@ -136,12 +143,12 @@ fn providers(facade: &EntityFacade) -> Result<Vec<Value>, Error> {
     Ok(providers)
 }
 
-fn config(env: &Env<'_>, https: bool) -> Result<Value, Error> {
+fn config(env: &Env<'_>, user: &str, https: bool) -> Result<Value, Error> {
     Ok(
         json!({"environment":descriptor(env.facade,env.runtime,true)?,"auth":auth(https),
-        "cwd":"/","keybindingsConfigPath":"/keybindings","keybindings":[],"issues":[],"providers":providers(env.facade)?,"availableEditors":[],
+        "cwd":"/","scratchWorkspaceRoot":crate::command::project::scratch_root(env,user)?,"keybindingsConfigPath":"/keybindings","keybindings":[],"issues":[],"providers":providers(env.facade,user)?,"availableEditors":[],
         "observability":{"logsDirectoryPath":"/logs","localTracingEnabled":false,"otlpTracesEnabled":false,"otlpMetricsEnabled":false},
-        "settings":{},"shellResumeCompletionMarker":true}),
+        "settings":{"defaultRuntimeMode":"approval-required"},"shellResumeCompletionMarker":true}),
     )
 }
 
@@ -347,6 +354,10 @@ pub(crate) struct Connection {
 
 fn rejected(id: &Value, tag: &str, input: &Value, reason: &str) -> String {
     let error = match tag {
+        "projects.mutate" => json!({"_tag":"ProjectMutationError","commandId":input["commandId"],"message":reason}),
+        "projects.ensureScratch" | "projects.createNew" => {
+            json!({"_tag":"OrchestrationDispatchCommandError","message":reason})
+        }
         "orchestration.dispatchCommand" => {
             json!({"_tag":"OrchestrationV2DispatchCommandError","commandId":input["commandId"],"commandType":input["type"],"message":reason})
         }
@@ -374,7 +385,7 @@ fn failure(id: &Value, reason: &str) -> String {
 impl Subscription {
     fn chunk(&mut self, env: &Env<'_>, user: &str, https: bool) -> Result<String, Error> {
         let values = match &self.feed {
-            Feed::Config => json!([{"version":1,"type":"snapshot","config":config(env,https)?}]),
+            Feed::Config => json!([{"version":1,"type":"snapshot","config":config(env,user,https)?}]),
             Feed::Lifecycle => {
                 let descriptor = descriptor(env.facade, env.runtime, true)?;
                 json!([{"version":1,"sequence":0,"type":"welcome","payload":{"environment":descriptor,"cwd":"/","projectName":"Moqui"}},
@@ -467,7 +478,10 @@ impl Connection {
             }
             _ => {
                 let result = match tag {
-                    "server.getConfig" => config(env, self.https),
+                    "server.getConfig" => config(env, user, self.https),
+                    "projects.ensureScratch" | "projects.createNew" | "projects.mutate" => {
+                        crate::command::project::open(env, user, tag, params)
+                    }
                     "orchestration.getThreadProjection" => projection(env, user, thread_id).map(|(_, value)| value),
                     "orchestration.launchThread" => launch(env, user, params),
                     "orchestration.getTurnDiff" | "orchestration.getFullThreadDiff" => {

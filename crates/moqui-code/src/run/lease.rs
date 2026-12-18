@@ -179,7 +179,7 @@ pub fn release(facade: &EntityFacade, run_id: &str, owner: &str, generation: i64
     })
 }
 
-/// Active harness runs whose lease has expired at `now` (`leaseExpireDate <= now`).
+/// Up to 200 active harness runs whose lease has expired at `now`, oldest first.
 ///
 /// # Errors
 ///
@@ -193,14 +193,13 @@ pub fn expired_runs(facade: &EntityFacade, now: i64) -> Result<Vec<EntityValue>,
         ))
         .condition(Condition::is_not_null("harnessThreadId"))
         .condition(Condition::is_null("durableJobRunId"))
-        .condition(Condition::is_not_null("leaseExpireDate"))
+        .condition(Condition::less_equal("leaseExpireDate", stamp(now)))
+        .order_by("leaseExpireDate", false)
+        .order_by("agentRunId", false)
+        .limit(200)
         .disable_authz()
         .list()?;
-    Ok(rows
-        .iter()
-        .filter(|row| millis_of(row, "leaseExpireDate").is_some_and(|exp| exp <= now))
-        .cloned()
-        .collect())
+    Ok(rows.values().to_vec())
 }
 
 #[cfg(test)]

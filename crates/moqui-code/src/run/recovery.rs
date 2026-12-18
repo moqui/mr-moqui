@@ -41,7 +41,7 @@ use super::{
 };
 use crate::change::{self, ChangeSpec};
 use crate::effect::{self, EffectSpec};
-use crate::support::{in_tx, now_millis, stamp, text_of};
+use crate::support::{in_tx, millis_of, stamp, text_of};
 
 static NODE: OnceLock<String> = OnceLock::new();
 
@@ -100,7 +100,7 @@ pub fn recover(facade: &EntityFacade, node_id: &str, continue_after: bool) -> Re
         ))
         .disable_authz()
         .list()?;
-    let now = now_millis();
+    let now = moqui_core::cluster::db_now(facade);
     for row in sessions.iter() {
         let host = text_of(row, "hostInstanceId").unwrap_or_default();
         if !host.is_empty() && host != node_id {
@@ -180,25 +180,28 @@ pub fn recover(facade: &EntityFacade, node_id: &str, continue_after: bool) -> Re
 /// A database error.
 pub fn recover_expired(facade: &EntityFacade, node_id: &str, continue_after: bool, now: i64) -> Result<Report, Error> {
     let mut report = Report::default();
-    let owner = if node_id.is_empty() { "local" } else { node_id };
+    // The run lock fences the takeover and its start effect in one transaction. A separate
+    // claim could lapse before settlement, or renew a worker that already renewed on this node.
+    let mut failed = None;
     for run in super::lease::expired_runs(facade, now)? {
         let run_id = text_of(&run, "agentRunId").unwrap_or_default();
         let conversation_id = text_of(&run, "conversationId").unwrap_or_default();
-        if live(&conversation_id) || start_waits(facade, &run)? {
+        if live(&conversation_id) {
             continue;
         }
-        let Some(gen) = super::lease::claim(facade, &run_id, owner, super::lease::DEFAULT_LEASE_MS, now)? else {
-            continue;
-        };
-        let fresh = facade
-            .find(RUN)?
-            .eq("agentRunId", Value::string(&run_id))
-            .disable_authz()
-            .one()?;
-        if let Some(fresh) = fresh {
-            recover_run(facade, &fresh, continue_after, now, &mut report)?;
+        let result = start_waits(facade, &run).and_then(|pending| {
+            if pending {
+                return Ok(());
+            }
+            recover_run(facade, &run, continue_after, now, &mut report)
+        });
+        if let Err(error) = result {
+            tracing::error!(node = node_id, run = %run_id, "could not recover expired harness run: {error}");
+            failed = Some(error);
         }
-        let _ = super::lease::release(facade, &run_id, owner, gen)?;
+    }
+    if let Some(error) = failed {
+        return Err(error);
     }
     Ok(report)
 }
@@ -325,16 +328,18 @@ fn recover_run(
             .disable_authz()
             .one()?
         else {
-            return Ok(false);
+            return Ok(None);
         };
         if text_of(&row, "durableJobRunId").is_some()
             || text_of(&row, "statusId") != text_of(run, "statusId")
             || crate::support::int_of(&row, "leaseGeneration") != crate::support::int_of(run, "leaseGeneration")
             || text_of(&row, "leaseOwner") != text_of(run, "leaseOwner")
-            || text_of(&row, "cancelRequested").as_deref() == Some("Y")
+            || millis_of(&row, "leaseExpireDate").is_some_and(|expiry| expiry > now)
         {
-            return Ok(false);
+            return Ok(None);
         }
+        let canceled = text_of(&row, "cancelRequested").as_deref() == Some("Y");
+        let next = if canceled { INTERRUPTED } else { next };
         let open = facade
             .find(APPROVAL)?
             .eq("agentRunId", Value::string(&run_id))
@@ -363,7 +368,10 @@ fn recover_run(
         row.set("leaseGeneration", Value::I64(next_gen));
         if next == INTERRUPTED {
             row.set("endedDate", stamp(now));
-            row.set("statusReason", Value::string("restart"));
+            row.set(
+                "statusReason",
+                Value::string(if canceled { "canceled" } else { "restart" }),
+            );
             if count >= MAX_ATTEMPTS {
                 row.set("errorCode", Value::string("restart_loop"));
             }
@@ -389,11 +397,11 @@ fn recover_run(
                 },
             )?;
         }
-        Ok(true)
+        Ok(Some(next))
     })?;
-    if !settled {
+    let Some(next) = settled else {
         return Ok(());
-    }
+    };
     if next == SUBMITTED {
         report.restarted += 1;
     } else {

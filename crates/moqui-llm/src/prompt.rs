@@ -102,23 +102,26 @@ pub enum Surface {
     Mcp,
     Job,
     Tui,
+    /// Agent Code on the browser protocol, with no screen or terminal capabilities.
+    Code,
     /// A call's presenter (plans/archive/Assist-Presenter.md §2.6): a room request run as chat is, with the browser
     /// tool.
     Presenter,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 7] = [
+    pub const ALL: [Surface; 8] = [
         Surface::Drawer,
         Surface::Chat,
         Surface::A2a,
         Surface::Mcp,
         Surface::Job,
         Surface::Tui,
+        Surface::Code,
         Surface::Presenter,
     ];
 
-    /// The `enumCode`: drawer, chat, a2a, mcp, job, tui, presenter.
+    /// The `enumCode`: drawer, chat, a2a, mcp, job, tui, code, presenter.
     pub fn as_str(self) -> &'static str {
         match self {
             Surface::Drawer => "drawer",
@@ -127,6 +130,7 @@ impl Surface {
             Surface::Mcp => "mcp",
             Surface::Job => "job",
             Surface::Tui => "tui",
+            Surface::Code => "code",
             Surface::Presenter => "presenter",
         }
     }
@@ -139,6 +143,7 @@ impl Surface {
             Surface::Mcp => "AgsfMcp",
             Surface::Job => "AgsfJob",
             Surface::Tui => "AgsfTui",
+            Surface::Code => "AgsfCode",
             Surface::Presenter => "AgsfPresenter",
         }
     }
@@ -248,7 +253,7 @@ impl PromptTexts {
     pub fn addenda(&self, surface: Surface) -> Vec<&str> {
         match surface {
             Surface::Drawer | Surface::Tui => vec![&self.drawer],
-            Surface::A2a | Surface::Mcp => vec![&self.headless],
+            Surface::A2a | Surface::Mcp | Surface::Code => vec![&self.headless],
             Surface::Chat => vec![&self.headless, &self.chat],
             Surface::Presenter => vec![&self.headless, &self.presenter],
             Surface::Job => vec![&self.headless, &self.job],

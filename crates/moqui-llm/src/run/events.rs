@@ -47,6 +47,10 @@ use moqui_core::transaction::TransactionAttribute;
 pub(crate) const RUN: &str = "moqui.agent.AgentRun";
 pub(crate) const RUN_EVENT: &str = "moqui.agent.AgentRunEvent";
 
+/// A host projection of a Code run. It joins the transaction writing the events, so another
+/// node can catch up from the persisted change cursor even when no socket was open at commit.
+pub struct CodeProjection(pub fn(&EntityFacade, &EntityValue) -> Result<(), Error>);
+
 /// The notification topic of the run signals.
 pub const SIGNAL_TOPIC: &str = "AgentRun";
 
@@ -362,7 +366,7 @@ impl EventSink {
         // the engine's own bookkeeping, whoever's thread flushes: a request as its user (an answer, a turn) too
         let written = super::quietly(|| {
             tx.run(TransactionAttribute::UseOrBegin, None, || {
-                write_events(&facade, &self.run_id, &self.holder, &pending)
+                write_events(&facade, &self.run_id, &self.holder, &pending, &self.factory)
             })
         });
         let stored = match written {
@@ -414,6 +418,7 @@ fn write_events(
     run_id: &str,
     holder: &super::Holder,
     events: &[(String, Json)],
+    factory: &Weak<ExecutionContextFactory>,
 ) -> Result<Vec<(i64, String, Json)>, Error> {
     if events.is_empty() {
         return Ok(Vec::new());
@@ -444,6 +449,14 @@ fn write_events(
     }
     run.set("lastEventSeq", Value::I64(seq));
     run.update(facade)?;
+    if crate::text_of(&run, "surfaceEnumId").as_deref() == Some(crate::prompt::Surface::Code.enum_id()) {
+        if let Some(project) = factory
+            .upgrade()
+            .and_then(|f| f.extension_if_present::<CodeProjection>())
+        {
+            (project.0)(facade, &run)?;
+        }
+    }
     Ok(stored)
 }
 

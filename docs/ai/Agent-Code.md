@@ -79,8 +79,40 @@ A reconnect reads a fresh snapshot. The browser must acknowledge stream chunks t
 
 The adapter currently sends full snapshots. Each socket allows 64 streams. A stream snapshot must fit in 1 MiB.
 Each browser asset must fit in 64 MiB. The server rejects symbolic links, source maps and hidden files.
-Use the native Moqui interface for Assist turns. Remote pairing, desktop integrations, attachments,
-structured output and the complete T3 RPC catalog remain outside this browser interface.
+Remote pairing, desktop integrations, attachments and structured output remain outside this browser interface.
+
+## Use Assist from MR Code
+
+1. Enable the Agent Code endpoint. Sign in with both `AgentCodeUse` and `AgentUse`.
+2. Configure a model in System → LLM. Bind the `assist` feature to it.
+3. Add `code` to the `assist` agent’s surfaces. Keep the other surfaces that you use.
+4. Start a scratch thread in the browser. Select **Moqui Assist**, manual approval and the default interaction mode.
+5. Send a text message. Reconnect to read the persisted messages and run state.
+
+The browser uses Orchestration V2. The native provider selects the configured Assist agent.
+It cannot set a different model endpoint, caller, tool grant or approval policy.
+Code has no drawer context. Use an idle root thread. Native turns support cancellation.
+The browser does not yet queue a second native turn or present interactive native tool approvals.
+Harness threads keep their own queue, steering and approval commands.
+
+`projects.ensureScratch` and `projects.createNew` store each user's projects below the runtime's `agent-projects` directory.
+Opening an existing directory through `projects.mutate` requires `AgentCodeHost`. Only project creation is supported there.
+
+## Delegated tasks
+
+The framework owns `moqui.agent.AgentDelegatedTask`. Agent Code adds only `handoffJson` for checkpoint and path metadata.
+Code channels use `mode=code`. Native Assist handles its own tasks, including older rows with no mode.
+Only the owning executor can settle its task. The first terminal cause wins.
+This development package starts with an empty database. It does not migrate older draft task records.
+
+## Package a local installation
+
+Use a Linux server with the code, LLM, embedded Postgres and HTTP features.
+Build the framework browser libraries. Run `scripts/vault-wasm.sh`. Build a separately branded MR Code client. Preserve the browser license files.
+Run [the packaging helper](../../scripts/package-agent-code.sh) with the server binary, browser directory and a new archive path.
+The helper includes tracked runtime files and compiled browser assets. It omits live data and credentials.
+Extract into a writable directory and run `./start`. Open `http://127.0.0.1:8181/Login` and create the first administrator.
+The local package enables the code surface and binds HTTP to loopback. Keep its database and workspace directories private.
 Unsupported calls fail. They do not route to a second server.
 
 ## Commands

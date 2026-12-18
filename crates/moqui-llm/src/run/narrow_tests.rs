@@ -270,7 +270,7 @@ fn turn(bed: &Bed, request: &StartRequest, names: &[(&str, &str)]) -> (String, V
 }
 
 #[test]
-fn only_the_drawer_and_the_terminal_are_narrowed() {
+fn the_drawer_terminal_and_code_apply_the_users_restrictions() {
     let bed = bed("surfaces", "", "");
     let _entered = bed.ctx.enter();
     for surface in Surface::ALL {
@@ -281,7 +281,7 @@ fn only_the_drawer_and_the_terminal_are_narrowed() {
         let narrowing = for_surface(surface, USER).unwrap();
         assert_eq!(
             narrowing.is_some(),
-            matches!(surface, Surface::Drawer | Surface::Tui),
+            matches!(surface, Surface::Drawer | Surface::Tui | Surface::Code),
             "{surface:?}"
         );
     }
@@ -804,4 +804,16 @@ fn a_run_started_under_a_narrow_credential_keeps_its_scope() {
         .values()
         .len();
     assert_eq!(scoped, 1, "the run records the scope it was started under");
+}
+
+#[test]
+fn code_is_headless_and_needs_an_explicit_opt_in() {
+    let code = Surface::parse("AgsfCode").unwrap();
+    assert_eq!(code.as_str(), "code");
+    assert!(code.is_headless());
+    assert_eq!(ClientCaps::for_surface(code), ClientCaps::default());
+    let mut agent = crate::run::AgentDef::default();
+    assert!(!agent.serves(code));
+    agent.surfaces.push(code);
+    assert!(agent.serves(code));
 }

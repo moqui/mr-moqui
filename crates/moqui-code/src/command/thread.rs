@@ -224,7 +224,20 @@ fn model_fields(selection: &serde_json::Value) -> Result<Vec<(&'static str, Valu
         fields.push(("engineEnumId", Value::string("AgengNative")));
         fields.push(("providerInstanceId", Value::Null));
         fields.push(("harnessModel", Value::Null));
-        fields.push(("modelId", text("model").map_or(Value::Null, Value::string)));
+        if text("model") == Some(crate::native::AGENT) {
+            if text("effort").is_some()
+                || object.get("options").is_some_and(|value| {
+                    !value.is_null() && value.as_object().is_none_or(|options| !options.is_empty())
+                })
+            {
+                return Err(CommandError::invalid("Assist uses the configured model options"));
+            }
+            // The agent owns model routing. Keep modelId for the actual model, not this profile.
+            fields.push(("agentId", Value::string(crate::native::AGENT)));
+            fields.push(("modelId", Value::Null));
+        } else {
+            fields.push(("modelId", text("model").map_or(Value::Null, Value::string)));
+        }
     } else {
         fields.push(("engineEnumId", Value::string("AgengHarness")));
         fields.push(("providerInstanceId", Value::string(instance)));
@@ -386,6 +399,11 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         }
         None => row.set("engineEnumId", Value::string("AgengNative")),
     }
+    if crate::native::is_assist(&row) && (mode_name != "approval-required" || interaction != "default") {
+        return Err(CommandError::invalid(
+            "Assist requires approval-required and default modes",
+        ));
+    }
     if let Some(branch) = call.text("branch") {
         row.set("branch", Value::string(branch));
     }
@@ -417,6 +435,10 @@ fn launch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         || !workspace["repositories"].is_null()
         || !workspace["plainProjectBaseRef"].is_null()
         || command["initialMessage"].get("context").is_some()
+        || command["initialMessage"]
+            .get("freshContext")
+            .is_some_and(|v| v != &json!(false))
+        || !command["initialMessage"]["outputSchema"].is_null()
         || !command["modelSelection"]["model"].is_string()
         || !command["modelSelection"]["instanceId"].is_string()
         || call.text("projectId").is_none()
@@ -482,7 +504,7 @@ fn launch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
                     .one()
             })
             .map_err(|err| failed(&err))?;
-        let input = json!({"text":message["text"],"messageId":message["messageId"],"attachments":message["attachments"],
+        let input = json!({"commandId":command["commandId"],"text":message["text"],"messageId":message["messageId"],"attachments":message["attachments"],
             "dispatchMode":{"type":"start_immediately"}});
         let mut child = Call {
             facade: call.facade,
@@ -500,7 +522,7 @@ fn launch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
 
 /// Whether the user may start threads in the project: an `AgentProjectMember` row as owner or member (not viewer)
 /// that has not ended (agent-code 02 section 1.1: projects one is a member of).
-fn may_work_in(call: &Call<'_>, project_id: &str) -> Result<bool, CommandError> {
+pub(super) fn may_work_in(call: &Call<'_>, project_id: &str) -> Result<bool, CommandError> {
     let member = call
         .facade
         .find("moqui.agent.code.AgentProjectMember")
@@ -840,6 +862,9 @@ fn runtime_mode_set(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         .text("runtimeMode")
         .ok_or_else(|| CommandError::invalid("runtimeMode is missing"))?;
     let mode = runtime_mode(call, &name)?;
+    if crate::native::is_assist(call.thread()?) && mode != "AgrmApproval" {
+        return Err(CommandError::invalid("Assist requires approval-required mode"));
+    }
     set_thread(call, vec![("runtimeModeEnumId", Value::string(mode))])
 }
 
@@ -847,6 +872,9 @@ fn interaction_mode_set(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let name = call.text("interactionMode").unwrap_or_default();
     let mode = interaction_mode_enum(&name)
         .ok_or_else(|| CommandError::invalid(format!("{name} is not an interaction mode")))?;
+    if crate::native::is_assist(call.thread()?) && mode != "AgimDefault" {
+        return Err(CommandError::invalid("Assist requires default interaction mode"));
+    }
     set_thread(call, vec![("interactionModeEnumId", Value::string(mode))])
 }
 
@@ -856,6 +884,12 @@ fn model_selection_set(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         .get("modelSelection")
         .ok_or_else(|| CommandError::invalid("modelSelection is missing"))?;
     let fields = model_fields(selection)?;
+    let profile = fields.iter().any(|(name, _)| *name == "agentId");
+    if crate::native::is_assist(call.thread()?) != profile {
+        return Err(CommandError::invalid(
+            "start a new thread to change the Assist execution engine",
+        ));
+    }
     set_thread(call, fields)
 }
 

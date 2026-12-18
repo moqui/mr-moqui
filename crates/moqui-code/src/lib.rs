@@ -74,6 +74,7 @@ pub mod shell;
 pub mod spec_ledger;
 pub mod state_lease;
 pub(crate) mod support;
+pub mod native;
 pub mod t3;
 pub mod t3import;
 pub mod taint;
@@ -143,6 +144,31 @@ fn after_cluster_start(factory: &moqui_core::context::ExecutionContextFactory) {
     let Some(facade) = factory.entity() else {
         return;
     };
+    if !moqui_core::entity::info::is_entity_defined(&facade, run::SESSION) {
+        return;
+    }
+    // Only boot may reconcile this node's abandoned sessions. Later ticks must prove
+    // lease expiry before recovery, even for a session that belongs to another node.
+    factory.service_pools().add_workflow_recovery("agent-code", |factory| {
+        if !enabled_on(factory) {
+            return;
+        }
+        let Some(facade) = factory.entity() else {
+            return;
+        };
+        let continue_after = settings::server_value(&facade, "continueThreadsAfterServerUpdate")
+            .as_bool()
+            .unwrap_or(true);
+        let now = moqui_core::cluster::db_now(&facade);
+        match run::recovery::recover_expired(&facade, run::recovery::node(), continue_after, now) {
+            Ok(report) if report == run::recovery::Report::default() => {}
+            Ok(report) => tracing::info!("agent code: expired harness runs recovered: {report:?}"),
+            Err(err) => tracing::error!("agent code: expired harness runs could not be recovered: {err}"),
+        }
+    });
+    if !enabled_on(factory) {
+        return;
+    }
     let continue_after = settings::server_value(&facade, "continueThreadsAfterServerUpdate")
         .as_bool()
         .unwrap_or(true);

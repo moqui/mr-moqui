@@ -203,6 +203,7 @@ pub(crate) struct Shared {
     pub(crate) state: Mutex<State>,
     pub(crate) wake: Condvar,
     pub(crate) tick_hook: Mutex<Vec<TickHook>>,
+    pub(super) recovery: Mutex<super::workflow_recovery::Recovery>,
     pub(crate) workers: usize,
     pub(crate) queue_cap: usize,
     /// Jobs allowed to wait beyond the workers, from `service-facade/@job-queue-max`.
@@ -287,10 +288,14 @@ pub(crate) struct State {
 
 /// What a job worker runs.
 pub(crate) enum JobWork {
+    /// A prompt handoff for an already committed workflow. The owner keeps the durable row.
+    Wake(Box<dyn FnOnce() + Send>),
     Run(Box<super::jobs::JobRun>),
     /// Tx rules the scheduler found waiting in the outbox (HL-025): on a job worker, so a full service queue, which may
     /// be why they wait, does not hold them.
     Rules(Box<RulesJob>),
+    /// One bounded pass over the registered executors. No durable row is claimed until the worker runs.
+    Recovery,
 }
 
 pub(crate) enum Work {
@@ -682,6 +687,47 @@ impl ServicePools {
         }
     }
 
+    /// Offer a short handoff after committing a durable operation. Never queue a second copy.
+    /// False means the operation must remain eligible for the next recovery pass.
+    pub fn wake_workflow(&self, wake: impl FnOnce() + Send + 'static) -> bool {
+        let Some(shared) = &self.shared else {
+            // Idle and inline factories have no scheduler to recover a missed handoff.
+            wake();
+            return true;
+        };
+        shared
+            .reserve_job_slot()
+            .is_some_and(|slot| slot.submit(JobWork::Wake(Box::new(wake))))
+    }
+
+    /// Run a parameterless workflow consumer under the actor that requested it.
+    /// The source already persists the work, so saturation never creates a second service job.
+    ///
+    /// # Errors
+    /// The call was refused, or recovery must pick it up because the pool is full.
+    pub fn wake_workflow_service(&self, name: &str) -> Result<(), Error> {
+        let factory = capture_factory()?;
+        let name = super::call::canonical(name);
+        let AsyncCall::Run(parameters) = super::call::prepare_async(&name, &BTreeMap::new())? else {
+            return Ok(());
+        };
+        let call = CheckedCall::new(name, parameters);
+        if self.inline.is_some() {
+            return self.submit_checked(&factory, call);
+        }
+        let Some(slot) = self.running()?.reserve_job_slot() else {
+            return Err(Error::new("workflow pool is full"));
+        };
+        super::call::note_pending(&call.name);
+        let Work::Call(job) = Work::service(call, factory) else {
+            unreachable!()
+        };
+        if !slot.submit(JobWork::Wake(Box::new(move || run_call(job)))) {
+            return Err(Error::new("workflow pool is stopping"));
+        }
+        Ok(())
+    }
+
     /// Start the call and return its pending result. See [`Shared::submit_future`].
     pub(crate) fn submit_future(
         &self,
@@ -784,15 +830,7 @@ impl ServicePools {
     /// One scheduler pass now, as the scheduler thread runs it on its interval. With no job runner only the hooks run.
     pub fn tick(&self) -> super::jobs::PassReport {
         match &self.shared {
-            Some(shared) => {
-                let report = if shared.job_runner {
-                    super::jobs::run_scheduled(shared)
-                } else {
-                    super::jobs::PassReport::default()
-                };
-                run_tick_hook(shared);
-                report
-            }
+            Some(shared) => super::schedule::pass(shared, shared.job_runner, true),
             None => super::jobs::PassReport::default(),
         }
     }
@@ -1033,6 +1071,7 @@ fn start(settings: Settings) -> Result<ServicePools, Error> {
         state: Mutex::new(State::default()),
         wake: Condvar::new(),
         tick_hook: Mutex::new(Vec::new()),
+        recovery: Mutex::default(),
         workers: settings.workers,
         queue_cap: settings.queue,
         job_queue_max: settings.job_queue_max,
@@ -1112,8 +1151,18 @@ fn job_loop(shared: Arc<Shared>) {
             }
         };
         match run {
+            JobWork::Wake(wake) => {
+                let _flag = WorkerFlag::enter();
+                if catch_unwind(AssertUnwindSafe(wake)).is_err() {
+                    tracing::error!("workflow wake panicked; the committed operation remains recoverable");
+                }
+            }
             JobWork::Run(run) => run_job_work(run),
             JobWork::Rules(job) => run_rules(*job, true),
+            JobWork::Recovery => {
+                let _flag = WorkerFlag::enter();
+                super::workflow_recovery::run(&shared);
+            }
         }
         lock(&shared.state).jobs_active -= 1;
     }
@@ -1457,6 +1506,7 @@ fn fail_pending(shared: &Shared) {
         match work {
             JobWork::Run(run) => super::jobs::abandon(*run),
             JobWork::Rules(job) => left_in_outbox(&job, "the service worker pool stopped before they ran"),
+            JobWork::Recovery | JobWork::Wake(_) => {} // The next boot still sees the original due rows.
         }
     }
 }
@@ -2036,6 +2086,15 @@ mod tests {
         let outcome = queued.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(outcome.is_err(), "the work left after the wait fails");
         releaser.join().unwrap();
+    }
+
+    #[test]
+    fn workflow_wakes_once_without_a_scheduler() {
+        for pools in [ServicePools::idle(), ServicePools::inline()] {
+            let (sent, received) = std::sync::mpsc::channel();
+            assert!(pools.wake_workflow(move || sent.send(()).unwrap()));
+            assert_eq!(received.try_recv(), Ok(()));
+        }
     }
 
     #[test]

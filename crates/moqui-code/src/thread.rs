@@ -42,13 +42,13 @@ pub fn run_status(status: &str) -> &'static str {
     match status {
         "AgrCompleted" => "completed",
         "AgrInterrupted" => "interrupted",
-        "AgrFailed" => "failed",
+        "AgrFailed" | "AgrRejected" => "failed",
         "AgrCanceled" => "cancelled",
         "AgrRolledBack" => "rolled_back",
         "AgrQueued" => "queued",
         "AgrLimited" => "limited",
         "AgrPrepared" => "prepared",
-        "AgrInputRequired" => "waiting",
+        "AgrInputRequired" | "AgrAuthRequired" => "waiting",
         _ => "running",
     }
 }

@@ -1513,6 +1513,10 @@ fn start_agent_run(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         },
         None => super::prompt::Surface::Drawer,
     };
+    if surface == super::prompt::Surface::Code {
+        add_error("start Code turns through Agent Code");
+        return Ok(BTreeMap::new());
+    }
     // a job, A2A and MCP run through their own adapters; from this service only an admin may start one
     if !matches!(
         surface,

@@ -117,12 +117,14 @@ pub fn enqueue(facade: &EntityFacade, spec: &EffectSpec) -> Result<String, Error
 /// The service that runs one pass of the worker.
 pub const RUN_SERVICE: &str = "org.moqui.code.EffectServices.run#Effects";
 
-/// Start a worker pass on a service worker once the queuing transaction commits, so a command's effect does not wait
+/// Start a worker pass on a workflow worker once the queuing transaction commits, so a command's effect does not wait
 /// for the minute job. A pass that finds the row claimed by another pass does nothing; the job still runs each minute
 /// and picks up what a failed wake left.
 fn wake_after_commit(facade: &EntityFacade) {
     let start = || {
-        if let Err(err) = moqui_core::service::call::async_call(RUN_SERVICE, &BTreeMap::new()) {
+        if let Some(Err(err)) = moqui_core::context::ExecutionContext::with_current(|ctx| {
+            ctx.factory().service_pools().wake_workflow_service(RUN_SERVICE)
+        }) {
             tracing::debug!("agent code: no effect pass after the commit, the job runs it: {err}");
         }
     };

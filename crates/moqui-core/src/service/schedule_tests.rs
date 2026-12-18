@@ -2079,3 +2079,70 @@ fn a_run_that_lost_its_lock_is_cut_short() {
     );
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }
+
+#[test]
+fn workflow_recovery_reserves_capacity_and_runs_once_off_the_scheduler() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
+    let world = jobs_world(1, 1);
+    let pools = world.ctx.factory().service_pools();
+    let shared = pools.shared_handle();
+    let slots: Vec<_> = (0..shared.job_workers)
+        .map(|_| shared.reserve_job_slot().unwrap())
+        .collect();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let hits = Arc::clone(&starts);
+    let (began, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    pools.add_workflow_recovery("a", move |_| {
+        hits.fetch_add(1, Ordering::SeqCst);
+        began.send(std::thread::current().id()).unwrap();
+        moqui_lib::sync::lock(&wait)
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+    });
+    pools.add_workflow_recovery("a", |_| panic!("duplicate replaced the original source"));
+    pools.add_workflow_recovery("b", |_| panic!("a broken source"));
+    let (finish, done) = mpsc::channel();
+    pools.add_workflow_recovery("c", move |factory| {
+        let entered = ExecutionContext::with_current(|ctx| Arc::ptr_eq(ctx.factory(), factory));
+        finish.send(entered).unwrap();
+    });
+
+    pools.tick();
+    assert!(moqui_lib::sync::lock(&shared.recovery).deferred);
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    drop(slots);
+    // A catch-up job pass cannot start recovery. A regular hook can, even with cron disabled.
+    super::pass(&shared, true, false);
+    assert!(moqui_lib::sync::lock(&shared.recovery).deferred);
+    super::pass(&shared, false, true);
+    let worker = started.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_ne!(worker, std::thread::current().id());
+    assert_eq!(shared.job_slots(), 1);
+    pools.tick();
+    assert_eq!(shared.job_slots(), 1, "a second sweep did not take the remaining slot");
+    release.send(()).unwrap();
+    assert_eq!(done.recv_timeout(Duration::from_secs(5)).unwrap(), Some(true));
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn workflow_wakes_use_the_same_slots_as_scheduled_jobs() {
+    use std::sync::mpsc;
+    let world = jobs_world(1, 1);
+    let pools = world.ctx.factory().service_pools();
+    let shared = pools.shared_handle();
+    let slots: Vec<_> = (0..shared.job_workers)
+        .map(|_| shared.reserve_job_slot().unwrap())
+        .collect();
+    let (sent, received) = mpsc::channel();
+    let refused = sent.clone();
+    assert!(!pools.wake_workflow(move || refused.send(None).unwrap()));
+    drop(slots);
+    assert!(pools.wake_workflow(move || sent.send(Some(std::thread::current().id())).unwrap()));
+    let worker = received.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    assert_ne!(worker, std::thread::current().id());
+}

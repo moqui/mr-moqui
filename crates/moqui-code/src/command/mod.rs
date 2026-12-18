@@ -23,6 +23,7 @@
 //! Each command type is a handler in a file of its group ([`thread`]). The dispatcher checks the type, the
 //! internal-only flag and the thread's owner; the handler checks its fields and any further permission.
 
+pub(crate) mod project;
 pub mod run;
 pub mod thread;
 
@@ -169,7 +170,7 @@ pub struct CommandType {
 
 /// Every command type this server runs.
 pub fn command_types() -> impl Iterator<Item = &'static CommandType> {
-    thread::TYPES.iter().chain(run::TYPES)
+    thread::TYPES.iter().chain(run::TYPES).chain(project::TYPES)
 }
 
 fn command_type(name: &str) -> Option<&'static CommandType> {
@@ -395,6 +396,12 @@ fn run(
         now: now_millis(),
         thread,
     };
+    if call.thread.as_ref().is_some_and(crate::native::is_assist)
+        && run::TYPES.iter().any(|candidate| candidate.name == kind.name)
+        && !matches!(kind.name, "message.dispatch" | "run.interrupt")
+    {
+        return Err(CommandError::invalid("this command needs a harness thread"));
+    }
     let outcome = (kind.handler)(&mut call)?;
     let mut sequence = None;
     for spec in &outcome.changes {

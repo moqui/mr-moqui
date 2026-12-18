@@ -301,12 +301,9 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
     }
     lease::report_bindings(factory);
     lease::start_keeper(factory);
-    let weak = Arc::downgrade(factory);
-    factory.service_pools().add_tick_hook(move || {
-        if let Some(factory) = weak.upgrade() {
-            lease::sweep_logged(&factory);
-        }
-    });
+    factory
+        .service_pools()
+        .add_workflow_recovery("assist", lease::sweep_logged);
     lease::sweep_logged(factory);
 }
 
@@ -672,7 +669,8 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
         }
         // the screen tools need the host's screen sessions; a client may lower this as any other
         let screen_cap = crate::tools::caps::SCREEN;
-        if crate::screen::installed()
+        if request.surface != Surface::Code
+            && crate::screen::installed()
             && request
                 .client_caps
                 .as_ref()
@@ -691,7 +689,10 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
                 })
                 .unwrap_or(false)
         };
-        if moqui_core::devtools::dev_aide_user(factory, &request.user_id) && dev_agent() {
+        if request.surface != Surface::Code
+            && moqui_core::devtools::dev_aide_user(factory, &request.user_id)
+            && dev_agent()
+        {
             caps = caps.with([crate::tools::caps::DEV]);
             if caps.has(crate::tools::caps::UI_OPENUI) {
                 caps = caps.with([crate::tools::caps::UI_SCREEN_XML, crate::tools::caps::UI_QVUE_SCREEN]);
@@ -706,7 +707,10 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
             caps = caps.with([crate::tools::caps::PLAN]);
         }
         // an agent that names workers may give them tasks, unless it is one itself, by its run or its conversation
-        if !agent.allowed_workers.is_empty() && request.parent_run_id.is_none() && request.surface != Surface::Mcp {
+        if !agent.allowed_workers.is_empty()
+            && request.parent_run_id.is_none()
+            && !matches!(request.surface, Surface::Mcp | Surface::Code)
+        {
             let a_workers = match &request.conversation_id {
                 Some(id) => model::manager_of(&facade, id)?.is_some(),
                 None => false,
@@ -718,18 +722,19 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
         // the canvas dialects the agent does not write are off whatever the surface offers (Vue SFC is off by default);
         // Vue SFC is off too for an agent that reads content other people wrote, whatever seed data or a later remote
         // row made it (AS27), with an error naming it once
-        let vue_sfc_refused = agent.allows_dialect("vue-sfc") && agent.row.as_ref().is_some_and(|row| {
-            let sources = quietly(|| crate::agent_admin::untrusted_sources(&facade, row)).unwrap_or_default();
-            if !sources.is_empty() && first_refusal(&agent.agent_id) {
-                tracing::error!(
+        let vue_sfc_refused = agent.allows_dialect("vue-sfc")
+            && agent.row.as_ref().is_some_and(|row| {
+                let sources = quietly(|| crate::agent_admin::untrusted_sources(&facade, row)).unwrap_or_default();
+                if !sources.is_empty() && first_refusal(&agent.agent_id) {
+                    tracing::error!(
                     agent = agent.agent_id.as_str(),
                     "agent {} names vue-sfc but reads content other people wrote ({}): its Vue SFC canvases are off",
                     agent.agent_id,
                     sources.join("; ")
                 );
-            }
-            !sources.is_empty()
-        });
+                }
+                !sources.is_empty()
+            });
         let caps =
             caps.dialects_only(|dialect| agent.allows_dialect(dialect) && !(vue_sfc_refused && dialect == "vue-sfc"));
         let caps = caps.with(request.extra_caps.iter().map(String::as_str));
@@ -878,12 +883,26 @@ fn submit_when_committed(
         let facade = facade.clone();
         let run_id = run_id.to_string();
         move || -> Result<(), Error> {
-            let engine = engine(&factory);
-            engine.local(&run_id);
-            if let Err(error) = pool::submit(&factory, &run_id) {
-                tracing::error!("agent run {run_id} could not be queued, so the recovery sweep will start it: {error}");
-                quietly(|| lease::release_generation(&facade, &run_id, engine.node(), Some(generation)))?;
-                engine.forget(&run_id);
+            // Admit only the handoff here. Assist retains the run lease and its bounded model pool.
+            let worker = Arc::clone(&factory);
+            let id = run_id.clone();
+            if !factory.service_pools().wake_workflow(move || {
+                let context = worker.new_context();
+                let _entered = context.enter();
+                let engine = engine(&worker);
+                let local = engine.local(&id);
+                if let Err(error) = pool::submit(&worker, &id) {
+                    tracing::error!("agent run {id} could not be queued: {error}");
+                    engine.forget_if(&id, &local);
+                    if let Err(err) = quietly(|| {
+                        lease::release_generation(&facade_of(&worker)?, &id, engine.node(), Some(generation))
+                    }) {
+                        tracing::error!("agent run {id} must await lease expiry: {err}");
+                    }
+                }
+            }) {
+                tracing::warn!("workflow capacity full; releasing agent run {run_id} for recovery");
+                quietly(|| lease::release_generation(&facade, &run_id, engine(&factory).node(), Some(generation)))?;
             }
             Ok(())
         }
@@ -937,6 +956,11 @@ fn begin_run(
                 .one()?
                 .filter(|row| text_of(row, "userId").as_deref() == Some(request.user_id.as_str()))
                 .ok_or_else(|| Error::new(format!("there is no agent conversation {conversation_id}")))?;
+            // Neither the drawer nor another adapter can add capabilities to a Code conversation.
+            let code = text_of(&row, "surfaceEnumId").as_deref() == Some(Surface::Code.enum_id());
+            if code != (request.surface == Surface::Code) {
+                return Err(Error::new("use the conversation's own surface"));
+            }
             if !crate::conversation::uses_native(&row) {
                 return Err(Error::new("use ConversationServices.start#Run for this conversation"));
             }

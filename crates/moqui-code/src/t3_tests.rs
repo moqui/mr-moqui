@@ -65,6 +65,10 @@ fn browser_uses_one_environment_and_owner_scoped_snapshot() {
         assert_eq!(session_state(false, false)["authenticated"], false);
         let config = request(&mut session, env, 0, "server.getConfig", &json!({}));
         assert_eq!(
+            config["exit"]["value"]["settings"]["defaultRuntimeMode"],
+            "approval-required"
+        );
+        assert_eq!(
             config["exit"]["value"]["environment"]["environmentId"],
             public["environmentId"]
         );
@@ -271,7 +275,7 @@ fn provider_config_only_exposes_checked_driver_and_public_model_fields() {
         provider.set("homePath", Field::string("sensitive"));
         provider.set("statusJson",Field::string(json!({"installed":true,"status":"ready","token":"sensitive","models":[{"slug":"checked","key":"sensitive"}]}).to_string()));
         provider.create(env.facade).unwrap();
-        let config = super::config(env, true).unwrap();
+        let config = super::config(env, "one", true).unwrap();
         assert_eq!(config["providers"][0]["models"][0]["slug"], "checked");
         assert_eq!(config["providers"][0]["auth"]["status"], "unknown");
         assert!(!config.to_string().contains("sensitive"));
@@ -405,5 +409,54 @@ fn a_large_browser_message_preserves_every_byte() {
             projection["visibleTurnItems"][0]["item"]["text"].as_str(),
             Some(body.as_str())
         );
+    });
+}
+
+#[test]
+fn fresh_install_can_start_in_a_private_project_and_replay_its_creation() {
+    with_env(|env| {
+        let mut one = Session::browser("one".into(), false);
+        let mut two = Session::browser("two".into(), false);
+        let first = request(&mut one, env, 1, "projects.ensureScratch", &json!({}));
+        let id = &first["exit"]["value"]["projectId"];
+        assert!(id.is_string(), "{first}");
+        assert_eq!(first, request(&mut one, env, 1, "projects.ensureScratch", &json!({})));
+        let other = request(&mut two, env, 2, "projects.ensureScratch", &json!({}));
+        assert_ne!(id, &other["exit"]["value"]["projectId"]);
+        let create = json!({"type":"thread.create","title":"First run","threadId":"first","projectId":id,
+            "commandId":"first-run","modelSelection":{"instanceId":"codex","model":"m"}});
+        assert_eq!(
+            request(&mut two, env, 3, "orchestration.dispatchCommand", &create)["exit"]["_tag"],
+            "Failure"
+        );
+        assert_eq!(
+            request(&mut one, env, 4, "orchestration.dispatchCommand", &create)["exit"]["_tag"],
+            "Success"
+        );
+        let shell = snapshot(env.facade, "one").unwrap();
+        assert_eq!(shell["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(shell["projects"][0]["id"], *id);
+        let named = request(&mut one, env, 5, "projects.createNew", &json!({"name":"../../outside"}));
+        let root = Path::new(named["exit"]["value"]["workspaceRoot"].as_str().unwrap());
+        assert_eq!(
+            root.parent().unwrap(),
+            env.runtime.canonicalize().unwrap().join("agent-projects")
+        );
+        assert!(root.is_dir());
+        let register =
+            json!({"type":"project.register","projectId":"bad","commandId":"bad","title":"x","workspaceRoot":"/"});
+        assert!(crate::command::dispatch(env.facade, "one", &register, false).is_err());
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn managed_project_rejects_a_link_to_another_directory() {
+    with_env(|env| {
+        std::os::unix::fs::symlink(env.runtime, env.runtime.join("agent-projects")).unwrap();
+        let mut session = Session::browser("one".into(), false);
+        let rejected = request(&mut session, env, 1, "projects.ensureScratch", &json!({}));
+        assert_eq!(rejected["exit"]["_tag"], "Failure");
+        assert_eq!(snapshot(env.facade, "one").unwrap()["projects"], json!([]));
     });
 }

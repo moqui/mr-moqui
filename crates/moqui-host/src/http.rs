@@ -349,6 +349,8 @@ pub(crate) async fn listen(
         Carried::Termws,
         Router::new().route("/termws", get(crate::termws::upgrade).connect(crate::termws::upgrade)),
     ));
+    #[cfg(all(feature = "code", feature = "llm"))]
+    crate::agentws_native::install(&state.factory);
     // The Agent Code socket and its descriptor, while the `/agentws` endpoint is on (agentws.rs: on a dev instance by
     // default).
     #[cfg(feature = "code")]

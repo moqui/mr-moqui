@@ -43,6 +43,19 @@ Cancel one queued item and one running item. Confirm that each surface reports t
 
 ## Current implementation
 
+### Agent work
+
+Assist and Agent Code share the framework job pool for dispatch after commit and recovery.
+The Assist worker still owns model execution. Its AgentRun generation fences the result.
+When the job pool is full, Assist releases the exact lease generation for recovery.
+Agent Code commits the harness effect with the client command. A missed wake leaves the effect due for its ServiceJob.
+The wake preserves the original service caller and does not store another one-shot job.
+The regular scheduler admits at most one recovery pass per factory. A full pool gives the next pass priority.
+Each source runs in a fresh context. The lease keeper still renews active runs independently.
+The scheduler does not create a second ServiceJobRun for an AgentRun.
+
+### Local database actions
+
 A workflow runs one short database action. The commit hook can dispatch it immediately.
 ServiceOutbox recovers missed delivery. The job runner reserves capacity before dispatching a replay or a scheduled call.
 The runner rotates the first slot among schedules, outbox recovery and queued calls.

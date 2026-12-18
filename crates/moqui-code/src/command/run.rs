@@ -324,11 +324,6 @@ pub(super) fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     if text_of(&thread, "statusId").as_deref() != Some("AgcActive") {
         return Err(CommandError::conflict("the thread is archived"));
     }
-    if text_of(&thread, "engineEnumId").as_deref() != Some("AgengHarness") {
-        return Err(CommandError::invalid(
-            "message.dispatch runs harness threads; the native engine takes messages through its run service",
-        ));
-    }
     let text = call
         .command
         .get("text")
@@ -357,6 +352,23 @@ pub(super) fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         }
     }
     let plan = plan(mode, active_id.as_deref(), target.as_deref(), !queued.is_empty(), held);
+    match text_of(&thread, "engineEnumId").as_deref() {
+        Some("AgengNative") => {
+            if !matches!(plan, Plan::Start)
+                || !active.is_empty()
+                || !queued.is_empty()
+                || target.is_some()
+                || matches!(mode, Mode::Restart | Mode::Defer)
+            {
+                return Err(CommandError::conflict(
+                    "Assist needs an idle conversation and an immediate start",
+                ));
+            }
+            return start_native(call, &text);
+        }
+        Some("AgengHarness") => {}
+        _ => return Err(CommandError::invalid("unknown execution engine")),
+    }
     let facade = call.facade;
     let thread_id = call.thread_id();
 
@@ -473,12 +485,88 @@ pub(super) fn dispatch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     })
 }
 
+fn start_native(call: &Call<'_>, text: &str) -> Result<Outcome, CommandError> {
+    let thread = call.thread()?;
+    let field = |name| text_of(thread, name);
+    if field("agentId").as_deref() != Some(crate::native::AGENT)
+        || field("runtimeModeEnumId").as_deref() != Some("AgrmApproval")
+        || field("interactionModeEnumId").as_deref() != Some("AgimDefault")
+        || field("workRootId").is_some()
+        || field("parentRunId").is_some()
+        || field("providerInstanceId").is_some()
+        || field("activeRunId").is_some()
+        || field("reasoningLevel").is_some()
+        || field("modelOptionsJson").is_some_and(|v| v != "{}")
+    {
+        return Err(CommandError::invalid(
+            "Assist requires a root workspace, manual approval and the configured model",
+        ));
+    }
+    let project = field("projectId").ok_or_else(|| CommandError::invalid("Assist requires a project"))?;
+    if !super::thread::may_work_in(call, &project)? {
+        return Err(CommandError::not_found("unknown project"));
+    }
+    let command = call
+        .text("commandId")
+        .ok_or_else(|| CommandError::invalid("missing commandId"))?;
+    let message = call
+        .text("messageId")
+        .ok_or_else(|| CommandError::invalid("missing messageId"))?;
+    let thread_id = call.thread_id();
+    let turn = crate::native::Turn {
+        user: call.user_id,
+        thread: &thread_id,
+        request: &command,
+        message: &message,
+        text,
+    };
+    let (run_id, status) = crate::native::start(call.facade, &turn).map_err(|err| failed(&err))?;
+    // The caller holds the conversation lock. Assign the same ordinal used by the browser's history.
+    let ordinal = call
+        .facade
+        .find(RUN)
+        .and_then(|find| {
+            find.eq("conversationId", Value::string(&thread_id))
+                .disable_authz()
+                .count()
+        })
+        .map_err(|err| failed(&err))?;
+    let mut run = run_of_thread(call, &run_id)?;
+    run.set("runOrdinal", Value::I64(ordinal));
+    run.set("dispatchModeEnumId", Value::string(Mode::Start.enum_id()));
+    run.update(call.facade).map_err(|err| failed(&err))?;
+    Ok(Outcome {
+        result: json!({"threadId":thread_id,"runId":run_id,"messageId":message,"status":status,"dispatchMode":Mode::Start.name()}),
+        changes: vec![run_changed(call, &run_id, status)],
+        effects: Vec::new(),
+    })
+}
+
 fn interrupt(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let run_id = call
         .text("runId")
         .ok_or_else(|| CommandError::invalid("run.interrupt needs a runId"))?;
     let mut run = run_of_thread(call, &run_id)?;
     let status = text_of(&run, "statusId").unwrap_or_default();
+    if text_of(call.thread()?, "engineEnumId").as_deref() == Some("AgengNative") {
+        if text_of(&run, "userId").as_deref() != Some(call.user_id)
+            || text_of(&run, "surfaceEnumId").as_deref() != Some(crate::shell::SURFACE)
+            || text_of(&run, "externalHarnessId").is_some()
+            || text_of(&run, "parentRunId").is_some()
+        {
+            return Err(CommandError::not_found("unknown native run"));
+        }
+        let cancel = !crate::run::is_terminal(&status);
+        if cancel {
+            crate::native::notify_cancel(call.facade, call.user_id, &run_id).map_err(|err| failed(&err))?;
+            run.set("cancelRequested", Value::string("Y"));
+            run.update(call.facade).map_err(|err| failed(&err))?;
+        }
+        return Ok(Outcome {
+            result: json!({"threadId":call.thread_id(),"runId":run_id,"status":status,"cancelRequested":cancel}),
+            ..Outcome::default()
+        });
+    }
     let hold = call.flag("holdQueue").unwrap_or(false);
     let mut changes = Vec::new();
     if hold {
