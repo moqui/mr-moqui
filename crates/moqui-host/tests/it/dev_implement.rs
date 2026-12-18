@@ -640,4 +640,25 @@ fn a_hook_is_never_run_unasked_for_a_worker() {
         .contains("post-merge"));
     assert!(!marker.exists() && !session.worktree.join("w/a.txt").exists());
     session.decide(factory, &run_id, "reject");
+
+    // a take in Auto-approve is nobody's word, so the owner's key does not sign it
+    let signer = gate.runtime.join("sign.sh");
+    let signed = gate.runtime.join("signed");
+    std::fs::write(&signer, format!("#!/bin/sh\ntouch '{}'\nexit 1\n", signed.display())).unwrap();
+    std::fs::set_permissions(&signer, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    git(site, &["config", "commit.gpgsign", "true"]);
+    git(site, &["config", "gpg.format", "openpgp"]);
+    git(site, &["config", "gpg.program", &signer.display().to_string()]);
+    let task_text = "Write the v file";
+    let replies = vec![
+        calls(&[give("V", task_text, &["my-site:v"])]),
+        call("task_wait", json!({})),
+        call("run_tool", lazy("vcs", json!({"action": "take", "task": "V"}))),
+        Reply::text("Done."),
+    ];
+    let run_id = start(factory, &session, replies, vec![(task_text, writes("v/b.txt", "b\n"))]);
+    let (state, results) = ended(factory, &run_id, false);
+    assert_eq!(state, run::RunState::Completed, "{results:?}");
+    assert!(session.worktree.join("v/b.txt").exists(), "{results:?}");
+    assert!(!signed.exists());
 }

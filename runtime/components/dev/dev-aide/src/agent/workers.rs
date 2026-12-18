@@ -506,7 +506,8 @@ pub(super) fn taken(ctx: &TurnContext<'_>, approval_id: &str, args: &Json) -> Re
     let env = crate::vcs::author_env(&context);
     let mut made = Vec::new();
     for one in landings.iter().filter(|one| one.lands()) {
-        let result = one.make(&git, &env, &message);
+        // signed only for a person's approval: an Auto-approve take is nobody's word
+        let result = one.make(&git, &env, &message, moqui_llm::approval::decided_by_person(approval_id));
         if let Ok(into) = context.root(&one.pair.into.id) {
             audit_git(
                 &context,

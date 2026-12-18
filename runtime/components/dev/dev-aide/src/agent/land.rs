@@ -525,7 +525,7 @@ fn merge_all(context: &Context, approval_id: &str, landings: &Landings) -> Json 
     let mut made: Vec<(&Landing, String)> = Vec::new();
     let mut failed: Option<(&Landing, NotMade)> = None;
     for (one, message) in &lands {
-        let result = one.make(&git, &env, message);
+        let result = one.make(&git, &env, message, approval::decided_by_person(approval_id));
         if let Ok(main) = context.root(&one.pair.into.id) {
             let mut detail = one.held(message);
             detail["approvalId"] = json!(approval_id);
