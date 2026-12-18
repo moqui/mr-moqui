@@ -209,10 +209,7 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json, approved: Option<&str>) -> Result
     let tree_of = super::tree_conversation(ctx, &context);
     let mut job = Job {
         tree_of: &tree_of,
-        worker: ctx
-            .run
-            .is_some_and(|run| run.conversation_id != tree_of)
-            .then_some(ctx.agent.agent_id.as_str()),
+        worker: context.worker.then_some(ctx.agent.agent_id.as_str()),
         context: &context,
         session: session.as_ref(),
         component,

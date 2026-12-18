@@ -35,6 +35,18 @@ use crate::spec_runs::{git, Session};
 
 const EXPLORES: [&str; 5] = ["artifact", "check", "data", "source", "vcs"];
 const REVIEWS: [&str; 7] = ["artifact", "check", "container", "data", "run_specs", "source", "vcs"];
+const IMPLEMENTS: [&str; 10] = [
+    "artifact",
+    "check",
+    "container",
+    "data",
+    "propose_edit",
+    "run_specs",
+    "skill",
+    "source",
+    "try_service",
+    "vcs",
+];
 
 /// One call of `name`.
 fn call(name: &str, arguments: Json) -> Reply {
@@ -155,12 +167,27 @@ fn the_dev_workers_have_their_reads_and_no_other_tool() {
         assert!(row.allowed_workers.is_empty());
     }
     let dev = run::AgentDef::load(&facade, "dev").unwrap().unwrap();
-    assert_eq!(dev.allowed_workers, ["dev-explore", "dev-review"]);
+    assert_eq!(dev.allowed_workers, ["dev-explore", "dev-review", "dev-implement"]);
+    // the one that writes, in its own worktree: nothing that leaves it, nor the user's tab
+    let policy = ToolPolicy::load(&facade, "dev-implement").unwrap();
+    assert!(!policy.only_reads());
+    for variant in [PromptVariant::Standard, PromptVariant::Small] {
+        let offered: Vec<String> = tools::offered(&caps, variant, &policy, &[], &[])
+            .iter()
+            .map(|offered| offered.tool.spec().name.clone())
+            .collect();
+        assert_eq!(offered, IMPLEMENTS);
+    }
+    for name in ["terminal", "hosting", "page", "screen", "browser", "a_tool_of_tomorrow"] {
+        assert!(!policy.rule_as(name, Classification::Read).offered, "{name}");
+    }
+    let row = run::AgentDef::load(&facade, "dev-implement").unwrap().unwrap();
+    assert!(!moqui_llm::approval::mode::offered(&row).contains(&Mode::Plan));
 }
 
-/// A worker reads the worktree of the conversation that gave it its task, not the main tree, and writes nothing in it, also
-/// one whose own rules let it write, in a mode that asks nobody. A reviewer gets the request and the change that the server
-/// reads from the tree, committed or not, and is not started where nothing is changed.
+/// A worker reads the worktree of the conversation that gave it its task, not the main tree, and writes nothing in it; one whose
+/// own rules let it write is not started with no paths to make its own worktree of. A reviewer gets the request and the change
+/// that the server reads from the tree, committed or not, and is not started where nothing is changed.
 #[test]
 fn workers_read_their_managers_worktree_and_write_nothing_there() {
     if !crate::common::own_process() {
@@ -300,13 +327,9 @@ fn workers_read_their_managers_worktree_and_write_nothing_there() {
         call("run_tool", lazy("vcs", json!({"action": "land", "summary": "x"}))),
         Reply::text("Nothing."),
     ];
-    let (_, worker) = gives(factory, &session, Mode::Auto, "writer", "Write it", acts.to_vec());
-    assert_eq!(
-        worker.matches("you read it, and change nothing there").count(),
-        3,
-        "{:?}",
-        serde_json::from_str::<Json>(&worker).unwrap()["messages"]
-    );
+    // one that may write works in a worktree of its own, of the repositories its paths name: with none it does not start
+    let (manager, worker) = gives(factory, &session, Mode::Auto, "writer", "Write it", acts.to_vec());
+    assert!(manager.contains("no_paths") && worker.is_empty(), "{manager}");
     assert_eq!(read(&session.worktree), before);
     assert!(!session.worktree.join("build.rs").exists());
     assert_eq!(read(site), "spec({})\n", "nor in the main tree");

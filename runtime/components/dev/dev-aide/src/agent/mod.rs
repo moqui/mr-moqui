@@ -40,6 +40,7 @@ pub mod try_service;
 mod unjudged;
 pub mod vcs;
 mod worked;
+pub(crate) mod workers;
 
 use std::path::{Path, PathBuf};
 
@@ -89,7 +90,9 @@ fn context_in(conversation_id: &str, user_id: &str, least: Tier) -> Result<Conte
                 gone.hint("Answer with what you found before, and say that its tree is gone; the rest needs a new task.")
             );
         }
-        for (main, worktree) in of(&context, &manager.conversation_id)? {
+        context.worker = true;
+        context.manager = of(&context, &manager.conversation_id)?;
+        for (main, worktree) in context.manager.clone() {
             if !context.redirect.iter().any(|(own, _)| *own == main) {
                 context.borrowed.push(worktree.clone());
                 context.redirect.push((main, worktree));
@@ -115,11 +118,20 @@ pub(crate) fn tree_gone(context: &Context, manager: &str, worker: &str) -> Resul
     }))
 }
 
-/// The conversation whose tree a run's tools work on, for what is kept of that tree: the worker's manager's.
+/// The conversation whose tree a run's tools work on, for what is kept of that tree: the worker's manager's, or its own for a
+/// worker with a worktree of its own.
 pub(crate) fn tree_conversation(ctx: &TurnContext<'_>, context: &Context) -> String {
     let Some(run) = ctx.run else {
         return String::new();
     };
+    if context.worker
+        && context
+            .redirect
+            .iter()
+            .any(|(_, tree)| !context.borrowed.contains(tree))
+    {
+        return run.conversation_id.clone();
+    }
     moqui_llm::run::managed_by(&context.facade, &run.conversation_id)
         .ok()
         .flatten()
@@ -127,8 +139,20 @@ pub(crate) fn tree_conversation(ctx: &TurnContext<'_>, context: &Context) -> Str
         .map_or_else(|| run.conversation_id.clone(), |manager| manager.conversation_id)
 }
 
-/// Refuse a write in `root` by a session that only reads it: a worktree of its manager's.
+/// Refuse a write in `root` by a session that only reads it: a worktree of its manager's, or for a worker any tree but its own
+/// worktrees.
 pub(crate) fn owned(context: &Context, root: &Root) -> Result<(), ToolError> {
+    let own = context.redirect.iter().any(|(_, tree)| *tree == root.id);
+    if context.worker && !own {
+        return Err(ToolError::new(
+            "not_yours",
+            format!(
+                "{} is not a worktree of yours: you change files only in the worktree made for your task. Say in your answer \
+                 what else should change.",
+                root.label
+            ),
+        ));
+    }
     if !context.borrowed.contains(&root.id) {
         return Ok(());
     }
