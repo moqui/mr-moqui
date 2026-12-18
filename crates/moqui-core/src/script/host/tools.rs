@@ -2958,6 +2958,7 @@ fn rest_send_held(
         timeout,
         follow_redirects: false,
         deny_internal,
+        connect_timeout: None,
     })
     .map_err(|err| failed(err.message()))?;
     let mut bytes = Vec::new();

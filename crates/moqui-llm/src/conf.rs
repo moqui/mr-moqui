@@ -222,7 +222,7 @@ pub struct EndpointConf {
     pub auth_header: Option<String>,
     pub auth_scheme: Option<String>,
     pub headers: Vec<(String, String)>,
-    /// Seconds.
+    /// Seconds a connection to the endpoint has to open, within a call's whole time ([`Self::connect_duration`]).
     pub connect_timeout: u64,
     /// Seconds without a byte of the response before a call fails as retryable.
     pub idle_timeout: u64,
@@ -251,6 +251,11 @@ impl EndpointConf {
             local: false,
             disabled: false,
         }
+    }
+
+    /// How long a connection to the endpoint may take to open: `connect_timeout`, at least a second.
+    pub fn connect_duration(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.connect_timeout.max(1))
     }
 
     /// The URL of a request: the base URL and the path (the protocol's own when none is given), with one `/` between.

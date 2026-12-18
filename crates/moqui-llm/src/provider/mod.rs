@@ -62,7 +62,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as Json};
 
-use super::conf::{ProtocolId, ReasoningLevel, ReasoningReplay};
+use super::conf::{EndpointConf, ProtocolId, ReasoningLevel, ReasoningReplay};
 use super::images::send::{self, Picture, Pictures, Sight};
 use super::images::tokens::ImageRule;
 use super::images::ImageRef;
@@ -538,11 +538,11 @@ pub trait Protocol: Send + Sync {
     fn open(
         &self,
         call: &HttpCall,
-        _target: &Target,
+        target: &Target,
         timeout: Duration,
         abort: &pump::Abort,
     ) -> Result<OpenResponse, Error> {
-        open_http(call, timeout, abort)
+        open_http(call, target, timeout, abort)
     }
 }
 
@@ -584,26 +584,28 @@ pub(crate) fn http_headers(target: &Target) -> Vec<(String, String)> {
     headers
 }
 
-fn open_http(call: &HttpCall, timeout: Duration, abort: &pump::Abort) -> Result<OpenResponse, Error> {
+fn open_http(call: &HttpCall, target: &Target, timeout: Duration, abort: &pump::Abort) -> Result<OpenResponse, Error> {
     let body = serde_json::to_vec(&call.body).map_err(|error| Error::new(format!("the request body: {error}")))?;
-    open_post(
+    let request = post_request(
+        &target.endpoint,
         call.url.clone(),
         call.headers.clone(),
         bytes::Bytes::from(body),
         timeout,
-        abort,
-    )
+    );
+    moqui_core::outbound::open_with_abort(request, Some(abort))
 }
 
-/// A POST of `body` to a model endpoint's `url`, abortable.
-fn open_post(
+/// A POST of `body` to `endpoint`'s `url`: the call has `timeout` in all, and its connection the endpoint's
+/// `connect-timeout-seconds` to open.
+fn post_request(
+    endpoint: &EndpointConf,
     url: String,
     headers: Vec<(String, String)>,
     body: bytes::Bytes,
     timeout: Duration,
-    abort: &pump::Abort,
-) -> Result<OpenResponse, Error> {
-    let request = moqui_core::outbound::OpenRequest {
+) -> moqui_core::outbound::OpenRequest {
+    moqui_core::outbound::OpenRequest {
         method: moqui_core::outbound::Method::Post,
         url,
         headers,
@@ -612,8 +614,8 @@ fn open_post(
         follow_redirects: false,
         // a model endpoint is the configuration's, often on this machine (a local model server)
         deny_internal: false,
-    };
-    moqui_core::outbound::open_with_abort(request, Some(abort))
+        connect_timeout: Some(endpoint.connect_duration()),
+    }
 }
 
 /// The keys of a body a patch cannot change.
@@ -1977,9 +1979,9 @@ pub(crate) fn open_body(
     let limit = limits.deadline.map_or(DEFAULT_CALL_LIMIT, |deadline| {
         deadline.saturating_duration_since(Instant::now())
     });
-    let url = url.to_string();
+    let request = post_request(&target.endpoint, url.to_string(), headers, body, limit);
     let opener: pump::Opener = Box::new(move |abort| {
-        open_post(url, headers, body, limit, &abort)
+        moqui_core::outbound::open_with_abort(request, Some(&abort))
             .map(|opened| (opened.status, opened.headers, opened.reader))
             .map_err(|error| error.to_string())
     });
