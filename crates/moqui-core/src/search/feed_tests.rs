@@ -381,3 +381,118 @@ fn a_record_with_a_timestamp_key_is_indexed_not_deleted() {
         "{report:?}"
     );
 }
+
+/// A document whose manual data service answers `deleted: true` is left out of the documents assembled, and its feed
+/// calls the delete service for it as for a record that is gone; the others are received as before.
+#[test]
+fn a_document_its_manual_data_service_says_is_gone_is_deleted_from_the_feed() {
+    let services = std::env::temp_dir().join(format!("moqui-feed-gone-{}.xml", std::process::id()));
+    std::fs::write(
+        &services,
+        r#"<services>
+            <service verb="assemble" noun="GoneDocument">
+                <in-parameters><parameter name="dataDocumentId"/><parameter name="document" type="Map"/></in-parameters>
+                <out-parameters><parameter name="document" type="Map"/><parameter name="deleted" type="Boolean"/></out-parameters>
+                <actions><script>deleted = document.description === 'gone'</script></actions>
+            </service>
+            <service verb="receive" noun="GoneDocuments">
+                <in-parameters><parameter name="documentList" type="List"/><parameter name="dataFeedId"/><parameter name="feedStamp"/></in-parameters>
+                <actions><script>for (const doc of documentList) ec.service.sync().name('create#moqui.test.TestEntity')
+                    .parameters({ testId: 'received-' + doc._id, testMedium: 'received' }).call()</script></actions>
+            </service>
+            <service verb="delete" noun="GoneDocument">
+                <in-parameters><parameter name="documentId"/><parameter name="dataDocumentId"/><parameter name="dataFeedId"/>
+                    <parameter name="feedStamp"/><parameter name="originAgentId"/></in-parameters>
+                <actions><script>ec.service.sync().name('create#moqui.test.TestEntity')
+                    .parameters({ testId: 'deleted-' + documentId, testMedium: 'deleted' }).call()</script></actions>
+            </service>
+        </services>"#,
+    )
+    .unwrap();
+    let facade = crate::testing::open_with(
+        &crate::testing::framework_dir(),
+        crate::testing::Options {
+            entity_eca: false,
+            data_feed: true,
+            tape: None,
+        },
+    );
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    crate::service::lint(std::slice::from_ref(&services)).unwrap();
+    let _ = std::fs::remove_file(&services);
+    create_row(
+        &facade,
+        "moqui.entity.document.DataDocument",
+        &[
+            ("dataDocumentId", "GONE"),
+            ("primaryEntityName", "moqui.basic.Enumeration"),
+            ("manualDataServiceName", "assemble#GoneDocument"),
+        ],
+    );
+    for (seq, path) in [("01", "enumId"), ("02", "description")] {
+        create_row(
+            &facade,
+            "moqui.entity.document.DataDocumentField",
+            &[("dataDocumentId", "GONE"), ("fieldSeqId", seq), ("fieldPath", path)],
+        );
+    }
+    create_row(
+        &facade,
+        "moqui.entity.feed.DataFeed",
+        &[
+            ("dataFeedId", "GONE_FEED"),
+            ("dataFeedTypeEnumId", REALTIME_PUSH),
+            ("feedReceiveServiceName", "receive#GoneDocuments"),
+            ("feedDeleteServiceName", "delete#GoneDocument"),
+        ],
+    );
+    create_row(
+        &facade,
+        "moqui.entity.feed.DataFeedDocument",
+        &[("dataFeedId", "GONE_FEED"), ("dataDocumentId", "GONE")],
+    );
+    facade.begin("moqui.basic.Enumeration", None).unwrap();
+    create_row(
+        &facade,
+        "moqui.basic.Enumeration",
+        &[("enumId", "GoneKept"), ("description", "kept")],
+    );
+    create_row(
+        &facade,
+        "moqui.basic.Enumeration",
+        &[("enumId", "GoneGone"), ("description", "gone")],
+    );
+    facade.commit("moqui.basic.Enumeration").unwrap();
+
+    let ids = ["GoneKept".to_string(), "GoneGone".to_string()];
+    let assembled: Vec<String> = document::documents_by_ids(&facade, "GONE", &ids)
+        .unwrap()
+        .iter()
+        .filter_map(|doc| doc.get("_id").map(to_plain_string))
+        .collect();
+    assert_eq!(assembled, vec!["GoneKept".to_string()], "the gone one is left out");
+
+    let report = process_pending(None, DEFAULT_STUCK_AFTER).unwrap();
+    assert_eq!(
+        (report.documents_indexed, report.documents_deleted),
+        (1, 1),
+        "{report:?}"
+    );
+    let mut seen: Vec<String> = facade
+        .find("moqui.test.TestEntity")
+        .unwrap()
+        .list()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row.get("testId").map(to_plain_string))
+        .filter(|id| id.ends_with("GoneKept") || id.ends_with("GoneGone"))
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        vec!["deleted-GoneGone".to_string(), "received-GoneKept".to_string()]
+    );
+}
