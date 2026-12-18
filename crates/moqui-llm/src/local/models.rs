@@ -65,7 +65,7 @@ pub const DEFAULT_MODELS_LOCATION: &str = "models";
 /// Where the scripts of a component with no files on disk are copied to, in the runtime directory.
 pub const SCRIPTS_SCRATCH: &str = "tmp/ml-scripts";
 /// The default of `ml@helper-idle-exit-minutes` (MoquiDefaultConf.xml has the same).
-pub const DEFAULT_HELPER_IDLE_EXIT_MINUTES: u64 = 30;
+pub const DEFAULT_HELPER_IDLE_EXIT_MINUTES: u64 = 120;
 /// The directory samples past a frame's payload limit cross to and from the helper through, in the runtime directory.
 pub const HELPER_SPILL: &str = "tmp/ml-helper";
 
@@ -92,7 +92,8 @@ pub struct MlSettings {
     /// `ml@helper`: `auto` (a GPU helper whose GPU works, else the CPU helper), or a program's name or path
     /// (plans/archive/ML-Helper.md §2.1).
     pub helper: String,
-    /// `ml@helper-idle-exit-minutes`: the helper is stopped this long after its last session and call; 0 never.
+    /// `ml@helper-idle-exit-minutes`: the helper is stopped this long after its last session and call, once it holds
+    /// no loaded model; 0 never.
     pub helper_idle_exit_minutes: u64,
     /// `ml@map-weights`: a GGUF's CPU tensors mapped from the file rather than copied (on Unix); off for model files on
     /// a network filesystem.

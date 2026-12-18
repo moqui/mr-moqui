@@ -78,7 +78,7 @@ fn settings_read_their_defaults_paths_and_bad_values() {
     assert_eq!(defaults.helper, "auto");
     assert_eq!(
         defaults.helper_idle_exit(),
-        Some(std::time::Duration::from_secs(30 * 60))
+        Some(std::time::Duration::from_secs(120 * 60))
     );
     assert_eq!(defaults.spill, runtime.join("tmp/ml-helper"));
 

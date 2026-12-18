@@ -2234,9 +2234,10 @@ along with this software (see the LICENSE.md file). If not, see
                 binary, else on the PATH) and its hello reports a working CUDA GPU, else moqui-ml-helper (the CPU; Metal
                 on a Mac; candle's Vulkan where it was built with glslc). Any other value is a program's name on the
                 PATH or a path (a program alone, no arguments).</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="helper-idle-exit-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>How
-                long the helper runs with no session open and no call before it is stopped, giving its memory back; it is
-                started again at the next use. 0 never stops it.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="helper-idle-exit-minutes" type="xs:string" default="120"><xs:annotation><xs:documentation>How
+                long the helper runs with no session open and no call before it is stopped, once it holds no loaded
+                model (each goes at its idle-unload-minutes), giving its memory back; it is started again at the next
+                use. 0 never stops it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="map-weights" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Whether
                 a GGUF's tensors held on the CPU, or on a Mac's GPU, are mapped from their file (its pages in the page
                 cache, read at their first use) rather than copied into the helper's memory; Unix only. false for model

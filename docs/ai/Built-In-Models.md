@@ -569,7 +569,7 @@ environment name, `moqui_conf__ml__download=auto`):
 ```xml
 <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
     max-memory-mb="0" idle-unload-minutes="120" parked-mb="8192" device="auto" isolation="in-process"
-    helper="auto" helper-idle-exit-minutes="30" map-weights="true"/>
+    helper="auto" helper-idle-exit-minutes="120" map-weights="true"/>
 ```
 
 | Setting | |
@@ -585,7 +585,7 @@ environment name, `moqui_conf__ml__download=auto`):
 | `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best the helper's build has), the default ([Devices and `auto`](#devices-and-auto)): CUDA in the CUDA helper ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else a discrete Vulkan GPU in the default helper built with `glslc`, else an integrated Vulkan GPU that won its probe against the CPU, else the CPU; set `cpu` to keep the models off a GPU. `vulkan` is candle's in the default helper ([Candle-Vulkan](../../plans/Candle-Vulkan.md); its GPUs numbered discrete first, then integrated); `cuda:1` and `vulkan:1` name another GPU. This is how a GPU is picked: the helper's scrubbed environment passes no `CUDA_VISIBLE_DEVICES`, and the helper numbers CUDA's GPUs in the PCI bus's order (it sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` itself), so `cuda:1` is nvidia-smi's GPU 1, as the Built-in page and `moqui models hardware` list them. |
 | `isolation` | `in-process` (within the helper's process); `worker` (a child process of the helper) is later. |
 | `helper` | The helper program the engine runs in ([The helper process](#the-helper-process)): `auto`, the default, or a program's name (beside the server's binary, else on the `PATH`) or its path. |
-| `helper-idle-exit-minutes` | How long the helper runs with no session open and no call before it is stopped, giving back all it holds (its CUDA context too); it starts again at the next use. 0 never stops it. |
+| `helper-idle-exit-minutes` | How long the helper runs with no session open and no call before it is stopped, giving back all it holds (its CUDA context too); it starts again at the next use. A loaded model keeps it running until the model's own idle unload (`idle-unload-minutes`), so the conversations the model keeps last that long. 0 never stops it. |
 | `map-weights` | Whether a GGUF's quantized tensors held on the CPU, or on a Mac's GPU, are mapped from their file (its pages in the page cache, read at their first use) rather than copied into the helper's memory; Unix only ([A GGUF's weights on the CPU](#the-engine-and-its-settings), below). `false` for model files on a network filesystem. Each engine in a process carries its own (the desktop app's speech engine, which reads no conf, maps). |
 
 - **Queues.** When every session thread is busy, or the caller already holds its share of them (all but one), a
@@ -775,7 +775,7 @@ conversation's cache kept there ([Ml-Helper, A server on a remote helper](../int
   used, and the log warns of it once, with how to rebuild it. The server then configures it once:
   the engine's settings, the components' script directories and the spill directory (the runtime's `tmp/ml-helper`,
   which a sample payload past 64 MiB crosses through). After `ml@helper-idle-exit-minutes` with no session open and no
-  call it is told to shut down and stopped, and the next call starts it again; the Built-in page's and the readiness
+  call, once it holds no loaded model, it is told to shut down and stopped, and the next call starts it again; the Built-in page's and the readiness
   check's status asks do not keep it. The helper runs its own idle unload (`ml@idle-unload-minutes`).
 - **Supervised** as the media helper is: a scrubbed environment (`PATH`, `HOME`, `LANG`, `LC_*`, `RUST_LOG`; the
   helper sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` itself, so `ml@device` `cuda:N` is nvidia-smi's GPU N), a

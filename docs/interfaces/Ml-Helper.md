@@ -217,8 +217,9 @@ model's fit, what is loaded and waiting, unload, shut down).
   run before its welcome or a session there of the same number. An `opened` whose caller gave up is closed at once.
 - **Stop**: a session's stop is a cancel of its last call, which the helper takes for every call of the session up to
   it: the one running is stopped and those queued behind it stop as they start, as the engine's `Session::stop` does.
-- **Idle exit**: `ml@helper-idle-exit-minutes` after the last session was let go and the last call answered, the
-  helper is told to shut down and stopped; the next open starts another. A status, a fit or an unload asked meanwhile
+- **Idle exit**: `ml@helper-idle-exit-minutes` after the last session was let go and the last call answered, once
+  its status lists no loaded model (each goes at its own `ml@idle-unload-minutes`), the helper is told to shut down
+  and stopped; the next open starts another. A status, a fit or an unload asked meanwhile
   holds the stop off while it waits for its answer, but does not start the idle time again.
 - **The Built-in page and `moqui models hardware`** read the helper's hello (`hardware_of`); `moqui models hardware`
   starts the chosen helper to read it (`probe`).

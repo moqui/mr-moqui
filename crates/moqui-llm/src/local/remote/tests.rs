@@ -135,7 +135,12 @@ fn an_idle_helper_is_stopped_and_started_again_at_the_next_need() {
     assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
     assert!(engine.helper().1, "started at the first open");
     assert_eq!(engine.loaded().len(), 1, "its status: the model loaded");
-    // with no session or call, it is stopped after its idle time
+    // past its idle time it runs on while it holds the model, which stays to its own idle unload
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(engine.helper().1, "a loaded model keeps it");
+    assert_eq!(engine.loaded().len(), 1);
+    // with no model, session or call, it is stopped
+    assert_eq!(engine.unload(&scratch.spec().id), 1);
     until("stopped idle", || !engine.helper().1 && engine.spawns() == 0);
     assert!(engine.loaded().is_empty());
     // and started again at the next need
