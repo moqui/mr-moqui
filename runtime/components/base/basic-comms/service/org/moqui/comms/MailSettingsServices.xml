@@ -471,7 +471,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>One account for its page (MailAccounts/Account): the list's view of it (get#MailAccountList), its folders
             with their kind (folderKindEnumId, kindByUser when the user chose it), the server's path, counts and whether the
             sync reads it (subscribed; the Inbox always), and for a manager the servers in the wizard's terms (storeKind,
-            storeSecurity, storeHost, storePort, smtpHost, smtpPort, smtpSecurity, mailUsername and hasPassword; smtpUsername
+            storeSecurity, storeHost, storePort, smtpHost, smtpPort, smtpSecurity, mailUsername, hasPassword and storeAllowPlain; smtpUsername
             and hasSmtpPassword, the outgoing server's own sign-in when it has one; never a password), the members of a shared
             account, the options and the provider's help. signIn says how a manager's
             account signs in (get#OAuthStatus: isOAuth, signedIn, needsSignIn, signInDate) and oauth whether it may sign in
@@ -529,6 +529,7 @@ along with this software (see the LICENSE.md file). If not, see
                         storeHost: row.storeHost || '', storePort: row.storePort != null ? String(row.storePort) : '', smtpHost: row.smtpHost || '',
                         smtpPort: row.smtpPort != null ? String(row.smtpPort) : '', smtpSecurity: row.smtpSsl === 'Y' ? 'ssl' : (row.smtpStartTls === 'Y' ? 'starttls' : 'none'),
                         mailUsername: row.mailUsername || '', hasPassword: !!row.mailPassword, hasStore: !!row.storeHost,
+                        storeAllowPlain: row.storeAllowPlain === 'Y' ? 'Y' : 'N',
                         smtpUsername: row.smtpUsername || '', hasSmtpPassword: !!row.smtpPassword,
                         authTypeEnumId: row.authTypeEnumId || 'EatPassword', oauthProviderEnumId: row.oauthProviderEnumId || null}
                     // the sign-in with a provider (get#OAuthStatus answers no token); a host without the mail client has none

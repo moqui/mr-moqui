@@ -3048,6 +3048,10 @@ surface but MCP; a worker's run has none of them.
   failure goes to its user, and so does an approval it waits for (the drawer's tasks pane lists it, and the user decides
   it there). A background agent's policy rule approves by itself; a trigger with `approvalHold` Y lets a write its
   policy does not approve wait for its run-as user's decision, else that write is an error the model reads.
+- **An example to copy.** No trigger is seeded on or for production. BOSS's demo data has one, paused
+  (`mr-boss/data/demo/90AgentDigest.xml`): a weekly digest of overdue receivables and late purchase orders for the demo
+  administrator's inbox, by an agent of the job surface whose one tool rule caps it at Read, so it proposes in its digest and
+  a person acts; `approvalHold` Y, one run a day, and no cron job until an administrator turns it on.
 
 ### AI tasks and AI fields
 
