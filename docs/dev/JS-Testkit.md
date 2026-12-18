@@ -91,6 +91,14 @@ Once per file, and it may be left out. A second call, or a field not listed here
 `setupSpec`, `cleanupSpec`, `setup` and `cleanup` get no argument. A failed `setupSpec` fails the spec and skips
 every feature. `ec.message` is cleared after `setupSpec`.
 
+For an isolated domain fixture, sign in and call `ec.artifactExecution.disableAuthz()` in the server spec itself,
+outside an artifact. Nested synchronous work by that user can inherit a fixture ALLOW when no ordinary grant or
+denial applies. Logging in as another user in the spec rebinds the fixture while the root disable is active.
+Enabling authorization ends it. For one operation, use `ec.service.sync().name(...).disableAuthz().call()`
+in the spec itself. Permission checks, narrowed credentials and queued calls require their own access.
+For a test of authorization,
+enable it before the operation and exercise the real user's roles and filters.
+
 ### `feature(name, {...})`
 
 A statement at the top level of the file; features run in the order they are written. A field not listed here is

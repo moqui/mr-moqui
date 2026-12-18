@@ -138,6 +138,8 @@ pub(crate) struct AuthzCheck {
 /// What was authorized for an artifact frame, and whether a child frame may inherit it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AuthInfo {
+    /// Inherited only during the synchronous work of a disabled server JS spec. Never serialized.
+    pub(crate) spec_fixture: bool,
     pub(crate) user_id: String,
     pub(crate) authz_type: Option<String>,
     pub(crate) action: Option<String>,
@@ -238,6 +240,7 @@ fn frame_json(info: &AuthInfo) -> serde_json::Value {
 fn frame_from_json(frame: &serde_json::Value, outer: bool) -> AuthInfo {
     let text = |name: &str| frame.get(name).and_then(serde_json::Value::as_str).map(str::to_string);
     AuthInfo {
+        spec_fixture: false,
         user_id: text("userId").unwrap_or_default(),
         authz_type: text("authzType"),
         action: text("action"),
@@ -257,10 +260,14 @@ fn frame_from_json(frame: &serde_json::Value, outer: bool) -> AuthInfo {
 }
 
 impl AuthInfo {
-    fn from_check(check: &Arc<AuthzCheck>, user_id: &str, granted: bool, name: &str, action: &str) -> Self {
+    fn from_check(check: &Arc<AuthzCheck>, user_id: &str, decision: &str, name: &str, action: &str) -> Self {
+        // An authorization service can replace the row's type. Children inherit the decision,
+        // including a denial recorded while the outer call itself bypassed authorization.
+        let granted = decision != AUTHZT_DENY;
         Self {
+            spec_fixture: false,
             user_id: user_id.to_string(),
-            authz_type: Some(check.authz_type.clone()),
+            authz_type: Some(decision.to_string()),
             action: Some(check.authz_action.clone()),
             inheritable: check.inherit_authz,
             granted: Some(granted),
@@ -759,13 +766,13 @@ fn decide(
             }
             match authz_type.as_str() {
                 AUTHZT_DENY => deny = Some(Arc::clone(check)),
-                AUTHZT_ALWAYS => return Ok((true, AuthInfo::from_check(check, &user_id, true, name, action))),
+                AUTHZT_ALWAYS => return Ok((true, AuthInfo::from_check(check, &user_id, AUTHZT_ALWAYS, name, action))),
                 AUTHZT_ALLOW if deny.is_none() && !ancestor_deny => allow = Some(Arc::clone(check)),
                 _ => {}
             }
         }
         if let Some(check) = deny {
-            info = AuthInfo::from_check(&check, &user_id, false, name, action);
+            info = AuthInfo::from_check(&check, &user_id, AUTHZT_DENY, name, action);
             if !permit.requires_authz || permit.authz_disabled {
                 return Ok((true, info));
             }
@@ -775,7 +782,7 @@ fn decide(
             return Ok((false, info));
         }
         if let Some(check) = allow {
-            return Ok((true, AuthInfo::from_check(&check, &user_id, true, name, action)));
+            return Ok((true, AuthInfo::from_check(&check, &user_id, AUTHZT_ALLOW, name, action)));
         }
         if let Some(last) = last {
             if last.inheritable

@@ -510,6 +510,11 @@ fn a_transition_multi_call_takes_rows_only_for_form_fields_and_never_for_a_pinne
 }
 
 const AUTHZ_SERVICES: &str = r#"<services>
+    <service verb="check" noun="Register">
+        <in-parameters><parameter name="authzActionEnumId"/></in-parameters>
+        <out-parameters><parameter name="authzTypeEnumId"/></out-parameters>
+        <actions><set field="authzTypeEnumId" from="authzActionEnumId === 'AUTHZA_VIEW' ? 'AUTHZT_ALLOW' : 'AUTHZT_DENY'"/></actions>
+    </service>
     <service verb="authz" noun="Whoami">
         <in-parameters>
             <parameter name="id" required="true"/>
@@ -667,6 +672,147 @@ fn an_async_call_the_caller_may_not_run_is_refused_before_it_is_queued() {
     let _authz = ctx.disable_authz();
     assert_eq!(medium(&facade, "NO1"), None);
     assert_eq!(medium(&facade, "NO2"), None);
+}
+
+#[test]
+fn nested_authorization_uses_the_service_answer_even_under_a_disabled_parent() {
+    for (row_type, action, answer) in [
+        ("AUTHZT_ALWAYS", "all", "AUTHZT_DENY"),
+        ("AUTHZT_DENY", "view", "AUTHZT_ALLOW"),
+    ] {
+        let (facade, ctx) = authz_context();
+        let _entered = ctx.enter();
+        let _disabled = ctx.disable_authz();
+        let mut grant = facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+        grant.set("artifactAuthzId", Value::string("REGISTER_ALLOW"));
+        grant.set("authzTypeEnumId", Value::string(row_type));
+        grant.set("authzServiceName", Value::string("check#Register"));
+        grant.update(&facade).unwrap();
+        crate::user::internal_login_user("asyncinherit").unwrap();
+        ctx.push_sync_service("authz#Register", action, crate::context::Authz::Required, &whoami("TEST"))
+            .unwrap();
+        assert_eq!(ctx.top_authz_info().unwrap().authz_type.as_deref(), Some(answer));
+        let _checked = ctx.require_authz();
+        let child = crate::user::authorize_unrecorded("AT_SERVICE", "authz#Whoami", "view");
+        assert_eq!(child.is_ok(), answer == "AUTHZT_ALLOW");
+        ctx.pop().unwrap();
+    }
+}
+
+#[test]
+fn a_spec_fixture_allows_nested_work_only_for_its_actor_and_never_a_probe_or_queue() {
+    let (facade, runtime) = authz_context();
+    let ctx = runtime.factory().new_spec_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    assert!(!ctx.script_disable_authz());
+    super::sync("call#Whoami", &BTreeMap::new()).unwrap();
+    assert!(medium(&facade, "NESTED").is_some());
+    {
+        let _checked = ctx.require_authz();
+        ctx.push("AT_SERVICE", "outer", "all");
+        ctx.push_sync_service("authz#Whoami", "all", crate::context::Authz::Required, &whoami("NO"))
+            .unwrap();
+        assert!(ctx.top_authz_info().unwrap().spec_fixture);
+        assert!(crate::user::authorize_unrecorded("AT_SERVICE", "authz#Whoami", "all").is_err());
+        assert!(super::async_call("authz#Whoami", &whoami("NO")).is_err());
+        assert!(super::register_on_end("authz#Whoami", &whoami("NO"), true).is_err());
+        ctx.pop().unwrap();
+        ctx.pop().unwrap();
+    }
+    ctx.script_enable_authz();
+    assert!(super::sync("call#Whoami", &BTreeMap::new()).is_err());
+    ctx.message().clear();
+    ctx.script_disable_authz();
+    crate::user::internal_login_user("asyncinherit").unwrap();
+    ctx.push("AT_SERVICE", "outer", "all");
+    ctx.push_sync_service("authz#Whoami", "all", crate::context::Authz::Required, &whoami("OK"))
+        .unwrap();
+    let frame = ctx.top_authz_info().unwrap();
+    assert!(frame.spec_fixture);
+    assert_eq!(frame.user_id, "asyncinherit");
+    ctx.pop().unwrap();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    ctx.pop().unwrap();
+    assert!(super::sync("call#Whoami", &BTreeMap::new()).is_err());
+    ctx.message().clear();
+    assert!(ctx.script_disable_authz(), "the spec's root guard is still held");
+    ctx.push("AT_SERVICE", "outer", "all");
+    ctx.push_sync_service("authz#Whoami", "all", crate::context::Authz::Required, &whoami("OK"))
+        .unwrap();
+    assert!(ctx.top_authz_info().unwrap().spec_fixture);
+    ctx.pop().unwrap();
+    ctx.pop().unwrap();
+}
+
+#[test]
+fn a_same_user_device_cannot_take_a_spec_fixture() {
+    let (_, runtime) = authz_context();
+    let ctx = runtime.factory().new_spec_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    ctx.script_disable_authz();
+    let device = crate::user::device::DeviceScope {
+        device_id: "display".into(),
+        route_group_id: "route".into(),
+        artifact_group_id: "kiosk".into(),
+        parameter: None,
+    };
+    crate::user::session::enter_device("asyncplain", "asyncplain", std::sync::Arc::new(device));
+    assert!(super::sync("call#Whoami", &BTreeMap::new()).is_err());
+    ctx.message().clear();
+    crate::user::session::leave_device();
+    assert!(super::sync("call#Whoami", &BTreeMap::new()).is_err());
+}
+
+#[test]
+fn only_an_explicit_root_spec_builder_can_start_a_one_call_fixture() {
+    let (facade, runtime) = authz_context();
+    let ctx = runtime.factory().new_spec_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    let script = r#"ec.service.sync().name("call#Whoami").disableAuthz().call()"#;
+    ctx.push("AT_SERVICE", "outer", "all");
+    assert!(crate::script::run_script(script).is_err());
+    ctx.pop().unwrap();
+    ctx.message().clear();
+    let nested = || {
+        let _disabled = ctx.disable_authz();
+        medium(&facade, "NESTED")
+    };
+    assert_eq!(nested(), None);
+    crate::script::run_script(script).unwrap();
+    assert!(nested().is_some());
+    let error = super::sync("call#Whoami", &BTreeMap::new()).unwrap_err();
+    assert_eq!(error.kind(), crate::context::ErrorKind::Unauthorized);
+}
+
+#[test]
+fn a_spec_fixture_never_overrides_a_deny_or_grants_a_rust_bypass() {
+    let (facade, runtime) = authz_context();
+    let ctx = runtime.factory().new_spec_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    let options = super::call::CallOptions {
+        disable_authz: true,
+        ..Default::default()
+    };
+    let error = super::call::sync_with("call#Whoami", &BTreeMap::new(), &options).unwrap_err();
+    assert_eq!(error.kind(), crate::context::ErrorKind::Unauthorized);
+    ctx.message().clear();
+    {
+        let _disabled = ctx.disable_authz();
+        let mut grant = facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+        grant.set("artifactAuthzId", Value::string("ASYNC_ALLOW"));
+        grant.set("authzTypeEnumId", Value::string("AUTHZT_DENY"));
+        grant.update(&facade).unwrap();
+    }
+    crate::user::internal_login_user("asyncok").unwrap();
+    ctx.script_disable_authz();
+    let error = super::sync("call#Whoami", &BTreeMap::new()).unwrap_err();
+    assert_eq!(error.kind(), crate::context::ErrorKind::Unauthorized, "{error}");
+    assert!(error.message().contains("authz#Whoami"), "{error}");
+    assert_eq!(medium(&facade, "NESTED"), None);
 }
 
 #[test]

@@ -1865,6 +1865,9 @@ pub fn set_user(user_id: &str, username: &str) {
         } else {
             (None, None, None, std::collections::BTreeSet::new())
         };
+        if session.user_id.as_deref() != Some(user_id) {
+            ExecutionContext::with_current(|ctx| ctx.spec_login(user_id));
+        }
         session.user_id = Some(user_id.to_string());
         session.username = Some(username.to_string());
         session.anonymous = false;
@@ -1981,6 +1984,7 @@ pub(crate) fn set_visit(visit_id: &str, visitor_id: &str) {
 /// Clears the user and the anonymous flag. Visit ids and screen state stay. The CSRF token and
 /// cached authorization data go, so a later login cannot reuse them.
 pub fn clear_login() {
+    ExecutionContext::with_current(ExecutionContext::end_spec_fixture);
     with_session(|session| {
         // under a device's request the web session's own user signs out; the request stays a device's, with no user
         if let Some(hold) = session.device.as_mut() {
@@ -2024,6 +2028,7 @@ pub(crate) fn enter_device(user_id: &str, username: &str, scope: Arc<super::devi
             },
         };
         session.device = Some(hold);
+        ExecutionContext::with_current(ExecutionContext::end_spec_fixture);
         session.user_id = Some(user_id.to_string());
         session.username = Some(username.to_string());
         session.anonymous = false;

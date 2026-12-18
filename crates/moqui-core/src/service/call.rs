@@ -1168,14 +1168,7 @@ impl ServiceFrame {
         }
         let authz = Authz::required_if(def.authenticate == Authenticate::Required);
         let outcome = crate::context::ExecutionContext::with_current(|ctx| {
-            ctx.push_checked(
-                "AT_SERVICE",
-                &def.name,
-                auth_action(def),
-                authz,
-                Tarpit::Count,
-                Some(parameters),
-            )?;
+            ctx.push_sync_service(&def.name, auth_action(def), authz, parameters)?;
             let remembered = (!def.no_remember_parameters && !no_remember).then_some(parameters);
             ctx.set_hit_detail(Some(&def.service_type), remembered);
             Ok(())
@@ -1300,7 +1293,10 @@ fn register_tx_rules(
     let caller = ExecutionContext::with_current(|ctx| {
         // Even a service explicitly run with authorization off cannot enqueue its rules as an ungranted user.
         // An ordinary checked service already has its authorized frame on the stack.
-        if ctx.authz_disabled() && !Caller::trusted_load(ctx) && crate::user::current_user_id()?.is_some() {
+        if (ctx.authz_disabled() || ctx.top_authz_info().is_some_and(|frame| frame.spec_fixture))
+            && !Caller::trusted_load(ctx)
+            && crate::user::current_user_id()?.is_some()
+        {
             let _checked = ctx.require_authz();
             let def = resolve(service, current_facade().as_ref())?;
             check_queued(&def, parameters, Tarpit::Skip, |ctx| {
