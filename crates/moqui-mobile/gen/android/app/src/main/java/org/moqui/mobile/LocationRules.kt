@@ -15,9 +15,48 @@ import kotlin.math.sqrt
  */
 object LocationRules {
     /** Moving: a fix every few seconds, at least the share's own interval (location@min-interval-seconds). */
-    const val MOVING_MS = 5_000L
-    /** Still: a fix every half minute, so a still phone spends little battery and the audience still sees it is fresh. */
-    const val STILL_MS = 30_000L
+    const val MOVING_MS = 10_000L
+    /**
+     * Still: a fix every five minutes at balanced accuracy, so a still phone spends little battery (the significant
+     * motion sensor, where the phone has one, says at once when it moves again) and the audience still sees it is fresh.
+     */
+    const val STILL_MS = 300_000L
+    /** Still is only after this long with no movement, so a stop at a light does not slow the fixes. */
+    const val STILL_AFTER_MS = 120_000L
+    /** The most fixes a share keeps with no network; past it the oldest go. */
+    const val QUEUE_MAX = 100_000
+    /** The longest a fix is kept with no network: a week. */
+    const val QUEUE_KEEP_MS = 7L * 24 * 3_600_000
+
+    /**
+     * How many of the oldest fixes of a share's queue go when one is added at `nowMs`: past [QUEUE_MAX], and those older
+     * than [QUEUE_KEEP_MS]. `timeAt(i)` is the time of the i-th oldest; `size` how many there are.
+     */
+    fun queueDrop(size: Int, oldestMs: Long, nowMs: Long, timeAt: (Int) -> Long): Int {
+        var drop = maxOf(0, size - QUEUE_MAX)
+        if (oldestMs >= nowMs - QUEUE_KEEP_MS) return drop
+        while (drop < size - 1 && timeAt(drop) < nowMs - QUEUE_KEEP_MS) drop++
+        return drop
+    }
+
+    /**
+     * Whether the phone counts as still: it did not move for [STILL_AFTER_MS] (`lastMovedMs`, when a fix last showed it
+     * moving, or the motion sensor did).
+     */
+    fun still(lastMovedMs: Long, nowMs: Long): Boolean = nowMs - lastMovedMs >= STILL_AFTER_MS
+
+    /** The notification's line for the fixes that wait for a network: none when no fix waits. */
+    fun waitingText(waiting: Int): String? = when {
+        waiting <= 0 -> null
+        waiting == 1 -> "1 position waiting to send"
+        else -> "$waiting positions waiting to send"
+    }
+
+    /**
+     * Whether a share stops at its end on the phone: an ongoing one runs until a report says it ended (its server
+     * moves the end forward, also while the phone has no network).
+     */
+    fun endsHere(ongoing: Boolean, thruMs: Long, nowMs: Long): Boolean = !ongoing && nowMs >= thruMs
     /** Faster than this (metres a second) is moving: a walk is about 1.4. */
     const val MOVING_SPEED = 0.8
     /** Farther than this from the last fix (metres) is moving, for a fix with no speed. */

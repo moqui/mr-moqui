@@ -15,8 +15,8 @@ class LocationRulesTest {
         assertEquals(LocationRules.MOVING_MS, LocationRules.intervalMs(false, 5_000L, true))
         assertEquals(LocationRules.STILL_MS, LocationRules.intervalMs(false, 5_000L, false))
         // never under the share's own interval (a server whose min-interval-seconds is longer)
-        assertEquals(10_000L, LocationRules.intervalMs(false, 10_000L, true))
-        assertEquals(45_000L, LocationRules.intervalMs(false, 45_000L, false))
+        assertEquals(20_000L, LocationRules.intervalMs(false, 20_000L, true))
+        assertEquals(400_000L, LocationRules.intervalMs(false, 400_000L, false))
     }
 
     @Test
@@ -24,8 +24,8 @@ class LocationRulesTest {
         assertEquals(60_000L, LocationRules.intervalMs(true, 60_000L, true))
         assertEquals(60_000L, LocationRules.intervalMs(true, 60_000L, false))
         // the shortest of the shares sent: an exact one with an approximate one
-        assertEquals(5_000L, LocationRules.serviceIntervalMs(listOf(true to 60_000L, false to 5_000L), true))
-        assertEquals(30_000L, LocationRules.serviceIntervalMs(listOf(true to 60_000L, false to 5_000L), false))
+        assertEquals(LocationRules.MOVING_MS, LocationRules.serviceIntervalMs(listOf(true to 60_000L, false to 5_000L), true))
+        assertEquals(60_000L, LocationRules.serviceIntervalMs(listOf(true to 60_000L, false to 5_000L), false))
         assertEquals(LocationRules.STILL_MS, LocationRules.serviceIntervalMs(emptyList(), true))
     }
 
@@ -200,5 +200,32 @@ class LocationRulesTest {
         assertEquals("15:00", LocationRules.untilFallback(today, now, utc))
         val next = LocationRules.untilFallback(tomorrow, now, utc)
         assertTrue(next, next.endsWith("09:05") && next.length > 5)
+    }
+
+    @Test
+    fun aQueueKeepsAWeekAndAtMostItsMaximumTheOldestGoingFirst() {
+        val day = 24 * 3_600_000L
+        val now = 30 * day
+        // within a week and the maximum: nothing goes
+        assertEquals(0, LocationRules.queueDrop(3, now - day, now) { now - day + it })
+        // past the maximum: the excess goes
+        assertEquals(5, LocationRules.queueDrop(LocationRules.QUEUE_MAX + 5, now - day, now) { now - day + it })
+        // older than a week: those go, never the newest
+        val times = longArrayOf(now - 9 * day, now - 8 * day, now - day, now)
+        assertEquals(2, LocationRules.queueDrop(times.size, times[0], now) { times[it] })
+        val old = longArrayOf(now - 9 * day, now - 8 * day)
+        assertEquals(1, LocationRules.queueDrop(old.size, old[0], now) { old[it] })
+    }
+
+    @Test
+    fun theFixesSlowDownOnlyAfterTwoStillMinutesAndAnOngoingShareHasNoEndHere() {
+        assertFalse(LocationRules.still(0L, LocationRules.STILL_AFTER_MS - 1))
+        assertTrue(LocationRules.still(0L, LocationRules.STILL_AFTER_MS))
+        assertTrue(LocationRules.endsHere(false, 1_000L, 1_000L))
+        assertFalse(LocationRules.endsHere(false, 1_000L, 999L))
+        assertFalse(LocationRules.endsHere(true, 1_000L, 5_000L))
+        assertNull(LocationRules.waitingText(0))
+        assertEquals("1 position waiting to send", LocationRules.waitingText(1))
+        assertEquals("12 positions waiting to send", LocationRules.waitingText(12))
     }
 }
