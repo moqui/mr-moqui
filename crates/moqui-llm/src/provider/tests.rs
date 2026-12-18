@@ -1845,6 +1845,25 @@ fn a_calls_reserve_counts_its_cached_prompt_at_the_caches_price() {
     assert_eq!(held.finish, Finish::Stop);
 }
 
+/// The cache is counted on for the model's own lifetime less a margin: Anthropic's `cache-ttl`, OpenAI's
+/// `prompt-cache-ttl`, and 4 minutes where none is set.
+#[test]
+fn a_cached_prompt_is_counted_on_for_the_models_cache_lifetime() {
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+    let mut claude = target("claude", ProtocolId::AnthropicMessages, "https://api.anthropic.com");
+    assert_eq!(cache_held(&claude), minutes(55));
+    claude.model.behavior.cache_ttl = CacheTtl::FiveMinutes;
+    assert_eq!(cache_held(&claude), minutes(4));
+    for protocol in [ProtocolId::ChatCompletions, ProtocolId::Responses] {
+        let mut gpt = target("gpt", protocol, "https://api.openai.com");
+        assert_eq!(cache_held(&gpt), CACHE_HELD);
+        gpt.model.behavior.prompt_cache_ttl = Some("30m".to_string());
+        assert_eq!(cache_held(&gpt), minutes(25));
+        gpt.model.behavior.prompt_cache_ttl = Some("12h".to_string());
+        assert_eq!(cache_held(&gpt), minutes(11 * 60));
+    }
+}
+
 /// The content log of an agent or API call keeps at most 1 MiB of a streamed reply, as the gateway's does.
 #[test]
 fn the_content_log_of_a_stream_is_capped() {

@@ -1156,8 +1156,30 @@ impl<'a> CallOptions<'a> {
     }
 }
 
-/// How long after a call a provider's prompt cache is counted on: Anthropic's 5 minutes, less a margin.
+/// How long after a call a provider's prompt cache is counted on where the model sets no lifetime: 5 minutes (the
+/// shortest a provider keeps one), less a margin.
 pub const CACHE_HELD: Duration = Duration::from_secs(240);
+
+/// How long after a call `target`'s prompt cache is counted on, less a margin: an Anthropic model's `cache-ttl` (an hour
+/// gives 55 minutes, 5 minutes 4), an OpenAI model's `prompt-cache-ttl` (30 minutes gives 25, 12 hours 11), else
+/// [`CACHE_HELD`].
+pub fn cache_held(target: &Target) -> Duration {
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+    match target.endpoint.protocol {
+        crate::conf::ProtocolId::AnthropicMessages => match target.model.behavior.cache_ttl {
+            crate::conf::CacheTtl::Hour => minutes(55),
+            crate::conf::CacheTtl::FiveMinutes => minutes(4),
+        },
+        crate::conf::ProtocolId::ChatCompletions | crate::conf::ProtocolId::Responses => {
+            match target.model.behavior.prompt_cache_ttl.as_deref() {
+                Some("30m") => minutes(25),
+                Some("12h") => minutes(11 * 60),
+                _ => CACHE_HELD,
+            }
+        }
+        _ => CACHE_HELD,
+    }
+}
 
 /// The prompt tokens an earlier call of the same conversation and model left in the provider's cache, and until when
 /// they are counted on.
