@@ -149,9 +149,23 @@ along with this software (see the LICENSE.md file). If not, see
                 // and never a business dataset's document, whose rows its readers read through that dataset only, admitted and
                 // filtered to their organizations: this download is the whole document, unfiltered, as the report engine
                 // refuses it to any but the document's administrator (business.rs check_governed; Big-Reviews1 D-1). A
-                // group's grant of the document is for the dataset.
-                const governed = readable && !!ec.service.sync().name("org.moqui.report.ReportServices.check#DocumentGoverned")
-                    .parameters({dataDocumentId: String(dataDocumentId)}).disableAuthz().call()?.governed
+                // group's grant of the document is for the dataset. A check that fails or answers nothing counts as governed.
+                let governed = true
+                if (readable) {
+                    ec.message.pushErrors()
+                    try {
+                        const checked = ec.service.sync().name("org.moqui.report.ReportServices.check#DocumentGoverned")
+                            .parameters({dataDocumentId: String(dataDocumentId)}).disableAuthz().call()
+                        governed = ec.message.hasError() || checked?.governed == null || checked.governed !== false
+                        if (governed && checked?.governed !== true)
+                            ec.logger.error("DocumentExport " + dataDocumentId + ": check#DocumentGoverned gave no answer, taken as governed")
+                    } catch (error) {
+                        ec.logger.error("DocumentExport " + dataDocumentId + ": check#DocumentGoverned failed, taken as governed: " + error.message)
+                    } finally {
+                        ec.message.clearErrors()
+                        ec.message.popErrors()
+                    }
+                }
                 if (!readable || governed) {
                     ec.message.addError(ec.resource.expand("RECORD_UNAVAILABLE: Report ${dataDocumentId} is not available", ""))
                     return
