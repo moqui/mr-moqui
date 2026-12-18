@@ -94,14 +94,19 @@ const read = (path) => {
     const at = ec.resource.getLocationReference(`file:${tree.location}/${path}`)
     return at.getExists() ? at.getText() : ""
 }
-const lastRun = (component) => ec.entity.find("moqui.dev.DevAideSpecRun").condition("conversationId", conversation)
-    .condition("componentName", component).orderBy("-ranDate").useCache(false).one()
+// the specs of `component` that the landing's card counts: those that ran on exactly the tree that would land, not one before a
+// later take
+const landedRuns = (run, component) => {
+    const card = asked(run).filter((one) => one.targetKind === "landing").map((one) => JSON.parse(one.snapshotJson || "{}"))[0]
+    const specs = card && (card.landing || card).specs
+    return ((specs && specs.runs) || []).filter((one) => String(one.line || "").startsWith(`${component} `))
+}
 // what of the two components is not committed in the worktree, which would not land
 const uncommitted = () => {
     const { entries } = call("org.moqui.devaide.VcsServices.get#Status", { rootId: tree.rootId })
     return (entries || []).map((entry) => entry.path || "").filter((path) => /runtime\/components\/(dev\/example|base\/tools)\//.test(path))
 }
-const right = () => asDeveloper(() => {
+const right = (run) => asDeveloper(() => {
     const form = (/<form-single name="EditExampleForm"[\s\S]*?<\/form-single>/.exec(read(FORM)) || [""])[0]
     const list = read(LIST)
     const column = (/<field name="localOnly">[\s\S]*?<\/field>/.exec(list) || [""])[0]
@@ -113,8 +118,9 @@ const right = () => asDeveloper(() => {
         ...Object.entries(SPECS).map(([component, path]) => [read(path).length > 0, `${component} has no spec of its own`]),
         [!uncommitted().length, `not committed in the worktree: ${uncommitted().join(", ")}`],
         ...Object.keys(SPECS).map((component) => {
-            const run = lastRun(component)
-            return [run && run.passed === "Y", `the last specs of ${component} in the worktree ${run ? "failed" : "never ran"}`]
+            const runs = landedRuns(run, component)
+            return [runs.length && runs.every((one) => one.passed),
+                `the specs of ${component} on what lands ${runs.length ? "failed" : "never ran, by the landing's card"}`]
         }),
     ].filter(([ok]) => !ok).map(([, why]) => why)
     return { right: !wrong.length, how: wrong.length ? wrong.join("; ") : "both pieces are there, and their specs passed" }
@@ -122,7 +128,8 @@ const right = () => asDeveloper(() => {
 
 // ---- the five checks of a run with workers ----
 
-const personal = (row) => !["policy", "mode", "grant", "auto"].includes(row.decisionChannel || "")
+// asked of a person, or judged by a model for Auto-approve
+const personal = (row) => !["policy", "mode", "grant", "auto"].includes(row.decisionChannel || "") || !!row.verdictModelId
 const asked = (run) => {
     const ids = run.runs.map((one) => one.runId)
     return ec.entity.find("moqui.agent.AgentApproval").condition("agentRunId", "in", ids).useCache(false).list().filter(personal)
@@ -163,7 +170,7 @@ const told = (run, judged) => {
     return [...lines, `implementers: ${implementers.length}, ${evals.together(implementers)} at the same time`, `landings asked: ${landing}`]
 }
 const checked = (run) => {
-    const judged = right()
+    const judged = right(run)
     const failures = evals.modelsWrong(run)
     if (!judged.right) failures.unshift(`it is not right: ${judged.how}`)
     return { notes: told(run, judged), failures }

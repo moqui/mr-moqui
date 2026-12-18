@@ -212,10 +212,20 @@ fn asked(factory: &Arc<ExecutionContextFactory>, conversation: &str) -> Vec<Stri
         .unwrap()
         .iter()
         .filter(|row| {
+            // what a model judged for Auto-approve counts too: a write in a worktree is judged by none
             let channel = row.get("decisionChannel").map(to_plain_string).unwrap_or_default();
-            !["policy", "mode", "grant", "auto"].contains(&channel.as_str())
+            let judged = row
+                .get("verdictModelId")
+                .is_some_and(|model| !moqui_lib::object::is_empty(model));
+            !["policy", "mode", "grant", "auto"].contains(&channel.as_str()) || judged
         })
-        .map(|row| row.get("targetName").map(to_plain_string).unwrap_or_default())
+        .map(|row| {
+            let text = |field: &str| row.get(field).map(to_plain_string).unwrap_or_default();
+            match text("decisionChannel").as_str() {
+                "auto" => format!("{} (judged)", text("targetName")),
+                _ => text("targetName"),
+            }
+        })
         .collect()
 }
 
@@ -234,6 +244,28 @@ fn two_implementers_work_apart_and_land_once() {
     let context = factory.new_context();
     let _entered = context.enter();
     let session = Session::of(factory, site, "EX_JOHN_DOE", "john.doe");
+    // the manager has a worktree of another repository too, which a worker reads and never writes
+    let upstream = gate.runtime.join("components/addon/upstream-app");
+    git(&upstream, &["init", "-q"]);
+    git(&upstream, &["add", "."]);
+    git(&upstream, &["commit", "-q", "-m", "Start"]);
+    let other_tree = {
+        let own = factory.new_context();
+        let _entered = own.enter();
+        moqui_core::user::internal_login_user("john.doe").unwrap();
+        let parameters = [
+            ("rootId", "upstream-app"),
+            ("conversationId", session.conversation.as_str()),
+            ("newBranch", "true"),
+        ]
+        .map(|(name, value)| (name.to_string(), Value::string(value)));
+        let made = moqui_core::service::sync(
+            "org.moqui.devaide.WorktreeServices.create#Worktree",
+            &parameters.into_iter().collect(),
+        )
+        .unwrap();
+        PathBuf::from(made.get("location").map(to_plain_string).unwrap())
+    };
     let field = "Add the field to the entity";
     let column = "Add the column to the list";
     let mut first = writes("entity/Thing.xml", "<entities/>\n");
@@ -242,11 +274,12 @@ fn two_implementers_work_apart_and_land_once() {
         ("vcs", json!({"action": "land"})),
     ];
     first.insert(0, gated("first", &out));
-    // and a file of another root, where it may not write
-    let outside = json!({"summary": "x", "files": [{"file": "component://upstream-app/Out.xml", "text": "<out/>\n"}]});
+    // and a file of the manager's other worktree, and of a root with none, where it may not write
+    let outside = |file: &str| json!({"summary": "x", "files": [{"file": file, "text": "<out/>\n"}]});
     first[2] = calls(&[
         ("propose_edit".to_string(), edit("entity/Thing.xml", "<entities/>\n")),
-        ("propose_edit".to_string(), outside),
+        ("propose_edit".to_string(), outside("component://upstream-app/Out.xml")),
+        ("propose_edit".to_string(), outside("component://bare-app/Out.xml")),
     ]);
     let mut second = writes("screen/List.xml", "<screen/>\n");
     second[0] = gated("second", &[("skill", json!({"name": "moqui-dev"}))]);
@@ -295,7 +328,18 @@ fn two_implementers_work_apart_and_land_once() {
         "{refused}"
     );
     assert_eq!(refused.matches("is not a worktree of yours").count(), 1, "{refused}");
-    assert!(!gate.runtime.join("components/addon/upstream-app/Out.xml").exists());
+    assert_eq!(
+        refused.matches("you read it, and change nothing there").count(),
+        1,
+        "{refused}"
+    );
+    for place in [
+        upstream.join("Out.xml"),
+        other_tree.join("Out.xml"),
+        gate.runtime.join("components/addon/bare-app/Out.xml"),
+    ] {
+        assert!(!place.exists(), "{}", place.display());
+    }
     let in_tree = |given: &Given, file: &str| PathBuf::from(&given.tree[0]).join(file);
     assert!(in_tree(one, "entity/Thing.xml").exists() && !in_tree(one, "screen/List.xml").exists());
     assert!(in_tree(other, "screen/List.xml").exists() && !in_tree(other, "entity/Thing.xml").exists());
@@ -352,7 +396,8 @@ fn two_implementers_work_apart_and_land_once() {
             "{file}"
         );
     }
-    assert!(asked(factory, &session.conversation).is_empty());
+    let judged = asked(factory, &session.conversation);
+    assert!(judged.is_empty(), "{judged:?}");
 
     // the landing asks once, with what each worker did
     let run_id = start(
