@@ -28,7 +28,7 @@ use super::chat_completions::ChatCompletions;
 use super::fake::{self, Step};
 use super::responses::Responses;
 use super::*;
-use crate::conf::{EndpointConf, LlmConf, ModelConf, ProtocolId, ReasoningLevel, ReasoningReplay};
+use crate::conf::{CacheTtl, EndpointConf, LlmConf, ModelConf, ProtocolId, ReasoningLevel, ReasoningReplay};
 use crate::registry::Target;
 use crate::usage::CallSource;
 use moqui_core::outbound::{self, HttpSender, Request, Response};
@@ -87,7 +87,7 @@ fn simple_request() -> ModelRequest {
 }
 
 fn reply_summary(reply: &Reply) -> Json {
-    json!({
+    let mut summary = json!({
         "model": reply.model,
         "response_id": reply.response_id,
         "text": reply.text,
@@ -100,7 +100,11 @@ fn reply_summary(reply: &Reply) -> Json {
             "output": reply.usage.output, "reasoning": reply.usage.reasoning},
         "finish": ProviderEvent::Finish(reply.finish.clone()).to_json(),
         "text_deltas": reply.text_deltas,
-    })
+    });
+    if reply.usage.cache_write_1h > 0 {
+        summary["usage"]["cache_write_1h"] = json!(reply.usage.cache_write_1h);
+    }
+    summary
 }
 
 fn check_golden(name: &str, actual: &Json) {
@@ -411,7 +415,7 @@ fn every_wire_carries_images_in_messages_and_tool_results() {
         json!([
             {"type": "tool_result", "tool_use_id": "call_1", "content": [block("Rjg="), {"type": "text", "text": SCREEN}]},
             {"type": "tool_result", "tool_use_id": "call_2", "content": [block("Rjk="), {"type": "text", "text": CHART}],
-                "cache_control": {"type": "ephemeral"}},
+                "cache_control": {"type": "ephemeral", "ttl": "1h"}},
         ])
     );
 
@@ -690,11 +694,14 @@ fn anthropic_encodes_cache_marks_thinking_first_and_merged_tool_results() {
     assert_eq!(body["max_tokens"], 16000);
     assert_eq!(
         body["system"],
-        json!([{"type": "text", "text": "Core."}, {"type": "text", "text": "Agent.", "cache_control": {"type": "ephemeral"}}])
+        json!([{"type": "text", "text": "Core."}, {"type": "text", "text": "Agent.", "cache_control": {"type": "ephemeral", "ttl": "1h"}}])
     );
     assert_eq!(body["tools"][0]["name"], "data");
     assert!(body["tools"][0].get("cache_control").is_none());
-    assert_eq!(body["tools"][1]["cache_control"], json!({"type": "ephemeral"}));
+    assert_eq!(
+        body["tools"][1]["cache_control"],
+        json!({"type": "ephemeral", "ttl": "1h"})
+    );
     // effort and the schema share output_config
     assert_eq!(
         body["output_config"],
@@ -721,10 +728,18 @@ fn anthropic_encodes_cache_marks_thinking_first_and_merged_tool_results() {
         messages[4]["content"],
         json!([
             {"type": "tool_result", "tool_use_id": "call_1", "content": "3 rows"},
-            {"type": "text", "text": "Thanks\n\n<context>now Mon</context>", "cache_control": {"type": "ephemeral"}}
+            {"type": "text", "text": "Thanks\n\n<context>now Mon</context>", "cache_control": {"type": "ephemeral", "ttl": "1h"}}
         ])
     );
     assert_eq!(messages[2]["content"][0]["text"], "Find the open orders");
+
+    // a model set to 5m marks all three for five minutes, the API's default
+    target.model.behavior.cache_ttl = CacheTtl::FiveMinutes;
+    let body = AnthropicMessages.encode(&request, &target).unwrap().body;
+    let five = json!({"type": "ephemeral"});
+    assert_eq!(body["system"][1]["cache_control"], five);
+    assert_eq!(body["tools"][1]["cache_control"], five);
+    assert_eq!(body["messages"][4]["content"][1]["cache_control"], five);
 }
 
 #[test]

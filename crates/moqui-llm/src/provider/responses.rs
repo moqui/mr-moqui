@@ -377,6 +377,7 @@ pub fn usage_of(usage: &Json) -> Usage {
         input: count(usage.get("input_tokens")),
         cached_input: count(usage.pointer("/input_tokens_details/cached_tokens")),
         cache_write: 0,
+        cache_write_1h: 0,
         output: count(usage.get("output_tokens")),
         reasoning: count(usage.pointer("/output_tokens_details/reasoning_tokens")),
     }

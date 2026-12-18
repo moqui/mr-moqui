@@ -3356,6 +3356,12 @@ not older than images ([Built-In-Models, Images](Built-In-Models.md#images)); wh
 probe says why, and only a verdict of no changes anything. `image-max-side` is the long side of an image sent to the
 model, in pixels: 1568 unless set, 2576 at most.
 
+`cache-ttl` (`LlmModel.cacheTtl`) is how long an Anthropic model's prompt cache keeps a call's prefix (the tools, the
+instructions and the conversation up to its newest message): `1h` unless set to `5m`. An hour keeps the cache over a
+long tool call, such as a container build, and over a user's pause. A 1-hour write costs twice the input price, a
+5-minute one 1.25 times (`price-cache-write`), and a call's cost counts each at its own; a read costs the same either
+way and starts the time again.
+
 System › LLM › **Models** › a model: Test (one small call), Probe Capabilities (a tiny live request for each
 capability, each verdict kept with its evidence unless an admin set one) and, after a probe, the context the model's
 server reports it runs the model with, for an OpenAI-compatible endpoint (`crates/moqui-llm/src/provider/reported.rs`):

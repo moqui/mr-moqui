@@ -22,7 +22,7 @@ use moqui_lib::node::MNode;
 use moqui_lib::object::{to_plain_string, Value};
 use rust_decimal::Decimal;
 
-use super::conf::{LlmConf, Prices, ProtocolId, ReasoningLevel, Tier, ToolMode};
+use super::conf::{CacheTtl, LlmConf, Prices, ProtocolId, ReasoningLevel, Tier, ToolMode};
 use super::registry::{self, Registry, Source, Verdict, VerdictSource, Want};
 use super::run::state::{RunState, TRANSITIONS};
 use super::usage::{self, CallRecord, CallSource, Usage};
@@ -46,8 +46,8 @@ const CONF: &str = r#"<moqui-conf><llm-facade>
         <reasoning level="medium">not json</reasoning>
     </model>
     <model id="hosted-sonnet" endpoint="hosted" name="claude-sonnet-5" tier="thorough" price-input="3" price-cached-input="0.3"
-            price-cache-write="3.75" price-output="15"/>
-    <model id="unnamed" endpoint="local" tier="fast"/>
+            price-cache-write="3.75" price-output="15" cache-ttl="5m"/>
+    <model id="unnamed" endpoint="local" tier="fast" cache-ttl="2h"/>
     <model id="orphan" endpoint="nowhere" name="x"/>
     <bind feature="assist" model="local-qwen" fallback="hosted-sonnet" reasoning="medium"/>
     <bind feature="title" model="unnamed" reasoning="none"/>
@@ -99,6 +99,10 @@ fn the_conf_reads_its_entries_and_names_the_bad_ones() {
     assert_eq!(sonnet.tier, Tier::Thorough);
     assert_eq!(sonnet.prices.cached_input, Some(dec("0.3")));
     assert_eq!(sonnet.prices.currency, "USD");
+    // the prompt cache is kept an hour unless 5m is set
+    assert_eq!(sonnet.behavior.cache_ttl, CacheTtl::FiveMinutes);
+    assert_eq!(qwen.behavior.cache_ttl, CacheTtl::Hour);
+    assert_eq!(conf.model("unnamed").unwrap().behavior.cache_ttl, CacheTtl::Hour);
 
     assert_eq!(conf.bind("assist").unwrap().reasoning, ReasoningLevel::Medium);
     assert_eq!(conf.limits.user_daily_tokens, 1000);
@@ -113,7 +117,11 @@ fn the_conf_reads_its_entries_and_names_the_bad_ones() {
     assert!(problems.contains("endpoint bad protocol smoke-signals"), "{problems}");
     assert!(problems.contains("model local-qwen reasoning medium"), "{problems}");
     assert!(problems.contains("model orphan names endpoint nowhere"), "{problems}");
-    assert_eq!(conf.problems.len(), 3, "{problems}");
+    assert!(
+        problems.contains("model unnamed cache-ttl 2h is not 1h or 5m"),
+        "{problems}"
+    );
+    assert_eq!(conf.problems.len(), 4, "{problems}");
 }
 
 /// A key sent over plain http off this machine is a problem of the conf (logged at boot), naming the scheme, host and
@@ -308,6 +316,7 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
         &[
             ("modelId", "local-qwen"),
             ("priceInput", "0.1"),
+            ("cacheTtl", "5m"),
             ("reasoningJson", r#"{"high":{"reasoning_effort":"high"}}"#),
         ],
     );
@@ -324,7 +333,7 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
     row(
         &facade,
         "moqui.llm.LlmModel",
-        &[("modelId", "hosted-sonnet"), ("disabled", "Y")],
+        &[("modelId", "hosted-sonnet"), ("disabled", "Y"), ("cacheTtl", "1h")],
     );
     row(
         &facade,
@@ -353,6 +362,9 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
 
     let qwen = &registry.models["local-qwen"].conf;
     assert_eq!(qwen.prices.input, Some(dec("0.1")));
+    // a row's cache TTL overrides the conf's, either way
+    assert_eq!(qwen.behavior.cache_ttl, CacheTtl::FiveMinutes);
+    assert_eq!(registry.models["hosted-sonnet"].conf.behavior.cache_ttl, CacheTtl::Hour);
     assert_eq!(qwen.name, "qwen3.8-27b");
     assert_eq!(
         qwen.reasoning.keys().copied().collect::<Vec<_>>(),
@@ -552,11 +564,18 @@ fn cost_counts_cached_input_and_cache_writes_at_their_prices() {
         input: 100_000,
         cached_input: 80_000,
         cache_write: 10_000,
+        cache_write_1h: 0,
         output: 2_000,
         reasoning: 500,
     };
     // 10k plain at 3, 80k cached at 0.3, 10k written at 3.75, 2k out at 15, per million
     assert_eq!(usage::cost(&prices, &usage), Some(dec("0.1215")));
+    // 6k of the writes kept an hour cost twice the input price: 4k at 3.75 and 6k at 6
+    let hour = Usage {
+        cache_write_1h: 6_000,
+        ..usage
+    };
+    assert_eq!(usage::cost(&prices, &hour), Some(dec("0.135")));
     // no cache prices: the input price
     let plain = Prices {
         cached_input: None,

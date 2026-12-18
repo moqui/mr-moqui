@@ -1314,7 +1314,8 @@
         </model>
         -->
         <!-- Anthropic, native Messages: output_config.effort (low, medium, high; some models also xhigh and max). Its
-            OpenAI-compatible endpoint ignores reasoning_effort, so use this protocol.
+            OpenAI-compatible endpoint ignores reasoning_effort, so use this protocol. The prompt cache keeps a call's
+            prefix an hour (cache-ttl="5m" for five minutes, whose writes cost less).
         <endpoint id="anthropic" protocol="anthropic-messages" url="https://api.anthropic.com" api-key="">
             <header name="anthropic-version" value="2023-06-01"/></endpoint>
         <model id="anthropic-sonnet" endpoint="anthropic" name="claude-sonnet-5" tier="balanced" context-window="200000" max-output="16000">

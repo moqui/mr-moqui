@@ -1630,6 +1630,7 @@ fn record_agent_run_usage(parameters: &Parameters, facade: &EntityFacade) -> Out
                     input: tokens(step, "inputTokens"),
                     cached_input: tokens(step, "cachedInputTokens"),
                     cache_write: tokens(step, "cacheWriteTokens"),
+                    cache_write_1h: 0,
                     output: tokens(step, "outputTokens"),
                     reasoning: tokens(step, "reasoningTokens"),
                 },

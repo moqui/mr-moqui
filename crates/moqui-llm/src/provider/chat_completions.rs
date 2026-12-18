@@ -522,6 +522,7 @@ pub fn usage_of(usage: &Json, timings: Option<&Json>) -> Usage {
         cached_input: count(usage.pointer("/prompt_tokens_details/cached_tokens"))
             .max(count(usage.get("prompt_cache_hit_tokens"))),
         cache_write: 0,
+        cache_write_1h: 0,
         reasoning: count(usage.pointer("/completion_tokens_details/reasoning_tokens")),
     };
     let total = count(usage.get("total_tokens"));

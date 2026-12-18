@@ -187,6 +187,27 @@ pub enum ReasoningReplay {
     All,
 }
 
+/// How long an Anthropic model's prompt cache keeps a call's prefix (`cache-ttl`): an hour, the default, or five
+/// minutes. A 1-hour write costs twice the input price, a 5-minute one 1.25 times; a read costs the same and starts the
+/// time again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CacheTtl {
+    #[default]
+    Hour,
+    FiveMinutes,
+}
+
+impl CacheTtl {
+    /// `1h` or `5m`.
+    pub fn parse(text: &str) -> Option<CacheTtl> {
+        match text {
+            "1h" => Some(CacheTtl::Hour),
+            "5m" => Some(CacheTtl::FiveMinutes),
+            _ => None,
+        }
+    }
+}
+
 /// A secret that does not show in `Debug` output.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Secret(pub String);
@@ -369,6 +390,8 @@ pub struct ModelBehavior {
     /// prompt cache by (a `moqui-ml-helper serve`, OpenAI); `None` is the protocol's own: Responses sends it, Chat
     /// Completions does not (some servers of it refuse a field they do not know).
     pub prompt_cache_key: Option<bool>,
+    /// `cache-ttl`: how long the prompt cache of an Anthropic model keeps a call's prefix, an hour unless 5m is set.
+    pub cache_ttl: CacheTtl,
     /// `image-max-side`: the long side of an image as sent, in pixels; `None` is 1568 ([`crate::images::DEFAULT_SIDE`]),
     /// and 2576 the most ([`crate::images::STORED_SIDE`]).
     pub image_max_side: Option<u32>,
@@ -1312,6 +1335,15 @@ fn model_from(element: &MNode, problems: &mut Vec<String>) -> Result<ModelConf, 
             None
         }
     };
+    match attr(element, "cache-ttl") {
+        None => {}
+        Some(text) => match CacheTtl::parse(&text) {
+            Some(ttl) => behavior.cache_ttl = ttl,
+            None => problems.push(format!(
+                "llm-facade model {id} cache-ttl {text} is not 1h or 5m; 1h is used"
+            )),
+        },
+    }
     behavior.image_max_side = number(element, "image-max-side");
     model.chars_per_token = number(element, "chars-per-token");
     model.disabled = flag(element, "disabled", false);

@@ -473,14 +473,21 @@ impl ProviderEvent {
             }
             ProviderEvent::ToolArgs { index, delta } => json!({"type": "tool_args", "index": index, "delta": delta}),
             ProviderEvent::ToolEnd { index } => json!({"type": "tool_end", "index": index}),
-            ProviderEvent::Usage(usage) => json!({
-                "type": "usage",
-                "input": usage.input,
-                "cached_input": usage.cached_input,
-                "cache_write": usage.cache_write,
-                "output": usage.output,
-                "reasoning": usage.reasoning,
-            }),
+            ProviderEvent::Usage(usage) => {
+                let mut event = json!({
+                    "type": "usage",
+                    "input": usage.input,
+                    "cached_input": usage.cached_input,
+                    "cache_write": usage.cache_write,
+                    "output": usage.output,
+                    "reasoning": usage.reasoning,
+                });
+                // only Anthropic's 1-hour cache has it
+                if usage.cache_write_1h > 0 {
+                    event["cache_write_1h"] = json!(usage.cache_write_1h);
+                }
+                event
+            }
             ProviderEvent::UsageEstimated => json!({"type": "usage_estimated"}),
             ProviderEvent::Declined(why) => {
                 json!({"type": "declined", "category": why.category, "explanation": why.explanation})

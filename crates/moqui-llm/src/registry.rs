@@ -29,7 +29,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
 use super::conf::{
-    json_object, parse_screen_size, BindConf, EndpointConf, LlmConf, ModelConf, PromptVariant, ProtocolId,
+    json_object, parse_screen_size, BindConf, CacheTtl, EndpointConf, LlmConf, ModelConf, PromptVariant, ProtocolId,
     ReasoningLevel, ReasoningReplay, Secret, Tier, ToolMode,
 };
 use super::{decimal_of, flag_of, int_of, text_of};
@@ -427,6 +427,14 @@ impl Registry {
                 behavior.no_side_calls = !on;
             }
             set_some(&mut behavior.prompt_cache_key, flag_of(row, "promptCacheKey"));
+            if let Some(text) = text_of(row, "cacheTtl") {
+                match CacheTtl::parse(&text) {
+                    Some(ttl) => behavior.cache_ttl = ttl,
+                    None => self
+                        .problems
+                        .push(format!("LlmModel {id} cacheTtl {text} is not 1h or 5m")),
+                }
+            }
             set_some(&mut behavior.image_max_side, positive(row, "imageMaxSide"));
             set_some(
                 &mut model.chars_per_token,
