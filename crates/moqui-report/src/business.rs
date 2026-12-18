@@ -529,6 +529,21 @@ fn business_definition(ec: &ExecutionContext, id: &str) -> Result<Json, Error> {
     Ok(definition)
 }
 
+/// `check#DocumentGoverned` (`dataDocumentId`): `governed`, whether a business dataset (shipped or saved, whoever may read
+/// it) reads the document, so that a reader of it outside the report engine, such as Tools' `DocumentExport.json` included
+/// by another component's screen, refuses it as the engine does in [`check_governed`]: the document's rows are read
+/// through that dataset only, admitted and filtered (Big-Reviews1 D-1). Changes nothing and answers only the flag.
+pub fn check_document_governed(
+    ec: &ExecutionContext,
+    _service: &ServiceInfo<'_>,
+    params: &Parameters,
+) -> Result<Parameters, Error> {
+    let params = input(params);
+    let document = text(&params, "dataDocumentId", "");
+    let governed = !document.is_empty() && definitions::business_documents(ec)?.contains(document);
+    Ok(output(json!({"governed": governed})))
+}
+
 /// `find#BusinessDatasets`: the business datasets the viewer may read, each with its admission state, and for a steward
 /// (the dataset-save artifact `org.moqui.report.dataset` update) also those waiting for review that they steward.
 pub fn find_business_datasets(
