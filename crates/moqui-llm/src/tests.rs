@@ -104,7 +104,8 @@ fn the_conf_reads_its_entries_and_names_the_bad_ones() {
     assert_eq!(qwen.behavior.cache_ttl, CacheTtl::Hour);
     assert_eq!(conf.model("unnamed").unwrap().behavior.cache_ttl, CacheTtl::Hour);
     // OpenAI's is sent only where set, and as 30m or 12h
-    assert_eq!(qwen.behavior.prompt_cache_ttl.as_deref(), Some("12h"));
+    // 12h on a Chat Completions endpoint is a problem, and none is sent
+    assert_eq!(qwen.behavior.prompt_cache_ttl, None);
     assert_eq!(sonnet.behavior.prompt_cache_ttl, None);
     assert_eq!(conf.model("unnamed").unwrap().behavior.prompt_cache_ttl, None);
 
@@ -129,7 +130,11 @@ fn the_conf_reads_its_entries_and_names_the_bad_ones() {
         problems.contains("model unnamed prompt-cache-ttl 1d is not 30m or 12h"),
         "{problems}"
     );
-    assert_eq!(conf.problems.len(), 5, "{problems}");
+    assert!(
+        problems.contains("model local-qwen prompt-cache-ttl 12h is for Responses"),
+        "{problems}"
+    );
+    assert_eq!(conf.problems.len(), 6, "{problems}");
 }
 
 /// A key sent over plain http off this machine is a problem of the conf (logged at boot), naming the scheme, host and
@@ -374,11 +379,7 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
     // a row's cache TTL overrides the conf's, either way
     assert_eq!(qwen.behavior.cache_ttl, CacheTtl::FiveMinutes);
     assert_eq!(registry.models["hosted-sonnet"].conf.behavior.cache_ttl, CacheTtl::Hour);
-    assert_eq!(
-        qwen.behavior.prompt_cache_ttl.as_deref(),
-        Some("30m"),
-        "the row's over the conf's 12h"
-    );
+    assert_eq!(qwen.behavior.prompt_cache_ttl.as_deref(), Some("30m"), "the row's");
     assert_eq!(qwen.name, "qwen3.8-27b");
     assert_eq!(
         qwen.reasoning.keys().copied().collect::<Vec<_>>(),

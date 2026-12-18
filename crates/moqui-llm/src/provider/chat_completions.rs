@@ -30,7 +30,7 @@
 //! A server that keys its prompt cache by conversation (a `moqui-ml-helper serve`, OpenAI) is sent the conversation's
 //! id as `prompt_cache_key` when the model says `prompt-cache-key="true"` ([`cache_key_of`]); it is not sent otherwise,
 //! since some servers refuse a field they do not know. Its `prompt-cache-ttl` goes as `prompt_cache_options.ttl` (OpenAI's,
-//! GPT-5.6 and later), only when set.
+//! GPT-5.6 and later) only when set, and only `30m`, the one value OpenAI's reference gives Chat Completions.
 
 use std::collections::BTreeMap;
 
@@ -90,7 +90,14 @@ impl Protocol for ChatCompletions {
                 body.insert("prompt_cache_key".to_string(), json!(cache_key_of(key)));
             }
         }
-        if let Some(ttl) = &target.model.behavior.prompt_cache_ttl {
+        // Chat Completions takes 30m only; 12h is Responses' (a row may set it, past the conf's check)
+        if let Some(ttl) = target
+            .model
+            .behavior
+            .prompt_cache_ttl
+            .as_deref()
+            .filter(|ttl| *ttl == "30m")
+        {
             body.insert("prompt_cache_options".to_string(), json!({"ttl": ttl}));
         }
         let mut body = Json::Object(body);

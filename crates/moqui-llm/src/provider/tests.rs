@@ -613,10 +613,18 @@ fn openai_prompt_cache_ttl_is_sent_only_when_set_and_cache_writes_are_read() {
             _ => Responses.encode(&request, target).unwrap().body,
         };
         assert!(encode(&target).get("prompt_cache_options").is_none(), "{protocol:?}");
-        target.model.behavior.prompt_cache_ttl = Some("12h".to_string());
+        target.model.behavior.prompt_cache_ttl = Some("30m".to_string());
         assert_eq!(
             encode(&target)["prompt_cache_options"],
-            json!({"ttl": "12h"}),
+            json!({"ttl": "30m"}),
+            "{protocol:?}"
+        );
+        // 12h is Responses' alone
+        target.model.behavior.prompt_cache_ttl = Some("12h".to_string());
+        let twelve = (protocol == ProtocolId::Responses).then(|| json!({"ttl": "12h"}));
+        assert_eq!(
+            encode(&target).get("prompt_cache_options").cloned(),
+            twelve,
             "{protocol:?}"
         );
     }
@@ -1860,7 +1868,16 @@ fn a_cached_prompt_is_counted_on_for_the_models_cache_lifetime() {
         gpt.model.behavior.prompt_cache_ttl = Some("30m".to_string());
         assert_eq!(cache_held(&gpt), minutes(25));
         gpt.model.behavior.prompt_cache_ttl = Some("12h".to_string());
-        assert_eq!(cache_held(&gpt), minutes(11 * 60));
+        let twelve = if protocol == ProtocolId::Responses {
+            minutes(11 * 60)
+        } else {
+            CACHE_HELD
+        };
+        assert_eq!(
+            cache_held(&gpt),
+            twelve,
+            "{protocol:?}: Chat Completions does not send 12h"
+        );
     }
 }
 

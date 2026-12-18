@@ -1170,10 +1170,11 @@ pub fn cache_held(target: &Target) -> Duration {
             crate::conf::CacheTtl::Hour => minutes(55),
             crate::conf::CacheTtl::FiveMinutes => minutes(4),
         },
-        crate::conf::ProtocolId::ChatCompletions | crate::conf::ProtocolId::Responses => {
+        protocol @ (crate::conf::ProtocolId::ChatCompletions | crate::conf::ProtocolId::Responses) => {
             match target.model.behavior.prompt_cache_ttl.as_deref() {
                 Some("30m") => minutes(25),
-                Some("12h") => minutes(11 * 60),
+                // Chat Completions does not send 12h
+                Some("12h") if protocol == crate::conf::ProtocolId::Responses => minutes(11 * 60),
                 _ => CACHE_HELD,
             }
         }

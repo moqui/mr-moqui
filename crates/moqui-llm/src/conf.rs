@@ -909,12 +909,23 @@ impl LlmConf {
                     local_only: flag(&element, "local-only", false),
                 });
             }
-            for model in &models {
-                if !endpoints.iter().any(|endpoint| endpoint.id == model.endpoint) {
+            for model in &mut models {
+                let Some(endpoint) = endpoints.iter().find(|endpoint| endpoint.id == model.endpoint) else {
                     problems.push(format!(
                         "llm-facade model {} names endpoint {}, which the conf does not have (a LlmEndpoint row may)",
                         model.id, model.endpoint
                     ));
+                    continue;
+                };
+                if endpoint.protocol == ProtocolId::ChatCompletions
+                    && model.behavior.prompt_cache_ttl.as_deref() == Some("12h")
+                {
+                    problems.push(format!(
+                        "llm-facade model {} prompt-cache-ttl 12h is for Responses: Chat Completions takes 30m; none is \
+                         sent",
+                        model.id
+                    ));
+                    model.behavior.prompt_cache_ttl = None;
                 }
             }
         }
