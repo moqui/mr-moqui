@@ -59,18 +59,18 @@ use moqui_core::context::ExecutionContextFactory;
 /// The default of `ml@max-concurrent` (MoquiDefaultConf.xml has the same).
 pub const DEFAULT_MAX_CONCURRENT: usize = 4;
 /// The default of `ml@idle-unload-minutes` (MoquiDefaultConf.xml has the same).
-pub const DEFAULT_IDLE_UNLOAD_MINUTES: u64 = 30;
+pub const DEFAULT_IDLE_UNLOAD_MINUTES: u64 = 120;
 /// The default of `ml@models-location`, relative to the runtime directory.
 pub const DEFAULT_MODELS_LOCATION: &str = "models";
 /// Where the scripts of a component with no files on disk are copied to, in the runtime directory.
 pub const SCRIPTS_SCRATCH: &str = "tmp/ml-scripts";
 /// The default of `ml@helper-idle-exit-minutes` (MoquiDefaultConf.xml has the same).
-pub const DEFAULT_HELPER_IDLE_EXIT_MINUTES: u64 = 30;
+pub const DEFAULT_HELPER_IDLE_EXIT_MINUTES: u64 = 120;
 /// The directory samples past a frame's payload limit cross to and from the helper through, in the runtime directory.
 pub const HELPER_SPILL: &str = "tmp/ml-helper";
 
 /// The `ml` conf element: `<ml enabled models-location model-roots download threads max-concurrent max-memory-mb
-/// idle-unload-minutes device isolation helper helper-idle-exit-minutes map-weights/>`.
+/// idle-unload-minutes parked-mb device isolation helper helper-idle-exit-minutes map-weights/>`.
 #[derive(Debug, Clone)]
 pub struct MlSettings {
     pub enabled: bool,
@@ -84,12 +84,16 @@ pub struct MlSettings {
     pub max_concurrent: usize,
     pub max_memory_mb: u64,
     pub idle_unload_minutes: u64,
+    /// `ml@parked-mb`: the `parked_mb` of a catalog model that offers it and whose entry sets none (Qwen4's RAM for
+    /// conversations parked off its GPUs); a model's row sets its own over it.
+    pub parked_mb: u64,
     pub device: DeviceKind,
     pub isolation: Isolation,
     /// `ml@helper`: `auto` (a GPU helper whose GPU works, else the CPU helper), or a program's name or path
     /// (plans/archive/ML-Helper.md §2.1).
     pub helper: String,
-    /// `ml@helper-idle-exit-minutes`: the helper is stopped this long after its last session and call; 0 never.
+    /// `ml@helper-idle-exit-minutes`: the helper is stopped this long after its last session and call, once it holds
+    /// no loaded model; 0 never.
     pub helper_idle_exit_minutes: u64,
     /// `ml@map-weights`: a GGUF's CPU tensors mapped from the file rather than copied (on Unix); off for model files on
     /// a network filesystem.
@@ -205,6 +209,7 @@ impl MlSettings {
             },
             max_memory_mb: number("max-memory-mb", 0),
             idle_unload_minutes: number("idle-unload-minutes", DEFAULT_IDLE_UNLOAD_MINUTES),
+            parked_mb: number("parked-mb", moqui_ml_meta::catalog::DEFAULT_PARKED_MB),
             device,
             isolation,
             helper: match text("helper") {
@@ -396,9 +401,10 @@ impl Sources {
         &self.components
     }
 
-    /// Every component's `ml/catalog.json`, merged in order. A file that does not read is logged and skipped; an entry
-    /// that does not check, or repeats an id, is logged and skipped by the catalog.
-    pub fn catalog(&self) -> Catalog {
+    /// Every component's `ml/catalog.json`, merged in order, with the defaults of `ml`'s settings (`parked-mb`) for
+    /// the entries that set none. A file that does not read is logged and skipped; an entry that does not check, or
+    /// repeats an id, is logged and skipped by the catalog.
+    pub fn catalog(&self, ml: &MlSettings) -> Catalog {
         let mut catalog = Catalog::default();
         for (name, dir) in &self.components {
             let file = dir.join("ml").join("catalog.json");
@@ -413,6 +419,7 @@ impl Sources {
                 tracing::error!("the model catalog {source} was not read, and its models are left out: {message}");
             }
         }
+        catalog.default_setting("parked_mb", &serde_json::json!(ml.parked_mb));
         catalog
     }
 
@@ -600,6 +607,7 @@ impl Transport for Outbound {
                 timeout: Some(get.timeout),
                 follow_redirects: false,
                 deny_internal: outbound::deny_private_network(""),
+                connect_timeout: None,
             },
             Some(&Abort::new(move || abort())),
         )

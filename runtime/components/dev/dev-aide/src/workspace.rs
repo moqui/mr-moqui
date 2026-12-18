@@ -89,6 +89,48 @@ pub(crate) struct Context {
     pub manager: Vec<(String, String)>,
 }
 
+#[cfg(test)]
+impl Context {
+    /// A context of the roots `roots` alone at the View tier, with the conf's settings and an empty database; the
+    /// execution context it gives keeps its factory.
+    pub(crate) fn of_roots(roots: Vec<Root>) -> (ExecutionContext, Self) {
+        let ec = ExecutionContextFactory::test_context();
+        let factory = Arc::clone(ec.factory());
+        let settings = Settings::of(&factory, None);
+        let context = Self {
+            factory,
+            facade: moqui_core::testing::open(),
+            settings,
+            roots,
+            tier: Tier::View,
+            redirect: Vec::new(),
+            borrowed: Vec::new(),
+        };
+        (ec, context)
+    }
+
+    /// A git root `id` at `path`, which exists.
+    pub(crate) fn root_at(id: &str, path: &Path) -> Root {
+        Root {
+            id: id.into(),
+            label: id.into(),
+            path: std::fs::canonicalize(path).unwrap(),
+            kind: RootKind::Git,
+            components: Vec::new(),
+            upstream: false,
+            read_only: false,
+            developed: false,
+            publish_branch: None,
+            publish_branch_required: false,
+            hosted: None,
+            worktree_of: None,
+            conversation_id: None,
+            worktree_user_id: None,
+            hosted_branch: None,
+        }
+    }
+}
+
 impl Context {
     /// The context of a call that needs `least`.
     pub(crate) fn of(ec: &ExecutionContext, least: Tier) -> Result<Self, LibError> {

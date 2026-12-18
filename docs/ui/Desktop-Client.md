@@ -539,8 +539,11 @@ verifies and is set up there.
 
 ## Web tabs
 
-A link from the app to another site opens in a tab of the app's window, beside the app's own first tab (a setting in
-the tabs' menu, ⋯, sends links to the system browser instead). The strip over the tabs is the app's own: the tabs, ＋
+A link from the app to another site opens in the system browser. A setting in the tabs' menu, ⋯, opens links in a tab
+of the app's window instead, beside the app's own first tab; it is off by default, and the warning beside it says why:
+the tabs' Chromium is the one the app was built with and can fall behind Chromium's security releases, so the built-in
+browser is for your MR Moqui servers and sites you trust, and your regular browser for the public internet. A new tab
+(＋) is always there. The strip over the tabs is the app's own: the tabs, ＋
 for a new one, the address line (an address, never a search), back, forward, reload, a bookmark, ◧ to show the app
 beside the page as a column, the counts of the app (each opens the column on its tray tab) and the call you are in, with
 its microphone and Leave. The menu has a new or private tab (one that keeps nothing after it closes), the bookmarks,
@@ -850,6 +853,18 @@ shared device's hint of what is kept, and the sign-out's list of what is unsent.
   copy once on the server (kept here only for its files) is a draft, no longer a copy. A
   queued send of a server draft carries `baseStamp`, the `draftStamp` Compose last saw, so the conflict is found. An
   internal message offline waits in the outbox when `kinds().internalSend` is true, else it is kept as a draft as in MD4.
+
+## The release check
+
+The app compares its version with the latest `v*` tag of the release repository (`moqui_client::release_check`,
+[Release-Checks §2.3](../../plans/Release-Checks.md#23-in-the-apps)): once a day while it runs and at a start after a
+day away, unless the tray's "Check for updates daily" is off, and whenever the tray's "Check for updates…" is chosen. It
+is git's own `ls-refs` request for `refs/tags/v`, carrying nothing of the user ([Privacy](../Privacy.md)). A newer
+release is notified once, and the tray item becomes "MR Moqui <version> is available…", which opens the release's page;
+with an update feed, the feed is asked next and the item installs the update (`src/updates.rs`). As a client, the
+account menu's Updates (`moquiDesktop.release`, the command `client_release`) shows the app's version, the latest
+release and the last check, with the daily switch, Check now and the release page. A build of another's names its own
+repository with `MOQUI_RELEASE_REPO` at build time, or turns the check off with an empty value.
 
 ## Notifications
 

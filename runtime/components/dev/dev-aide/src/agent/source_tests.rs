@@ -83,3 +83,77 @@ fn grep_numbers_the_lines_and_marks_the_matches_among_those_around() {
         ]
     );
 }
+
+/// A worker's first message names the roots it reads with the folders at the top of each that the tools open, and how a
+/// file there is named.
+#[test]
+fn a_workers_task_names_the_roots_and_their_folders() {
+    let dir = std::env::temp_dir().join(format!("placed-{}", std::process::id()));
+    let made = |root: &str, folders: &[&str]| {
+        for folder in folders {
+            std::fs::create_dir_all(dir.join(root).join(folder)).unwrap();
+        }
+        crate::workspace::Context::root_at(root, &dir.join(root))
+    };
+    let repository = made("repo", &["crates", "docs", ".git", "runtime", "target"]);
+    std::fs::write(dir.join("repo/README.md"), "").unwrap();
+    // a runtime as a root: its database, logs, certificates and SFTP root are no tool's, and its conf the full tier's
+    let runtime = made("runtime", &["components", "conf", "db", "log", "cert", "sftp", "lib"]);
+    let many: Vec<String> = (0..20).map(|at| format!("d{at:02}")).collect();
+    let wide = made("wide", &many.iter().map(String::as_str).collect::<Vec<_>>());
+    let (_ec, context) = crate::workspace::Context::of_roots(vec![repository, runtime, wide]);
+    let folders = top_folders(&context, &context.roots[0]);
+    assert_eq!(
+        folders,
+        ["crates", "docs", "runtime"],
+        "folders, not files, hidden ones or build output"
+    );
+    assert_eq!(top_folders(&context, &context.roots[1]), ["components", "lib"]);
+    let most = top_folders(&context, &context.roots[2]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        (most.len(), most[0].as_str(), most[TOP_FOLDERS].as_str()),
+        (TOP_FOLDERS + 1, "d00", "…")
+    );
+    let roots = [
+        RootTold {
+            id: "mr-moqui-base".to_string(),
+            folders,
+            components: vec!["framework".to_string(), "tools".to_string()],
+        },
+        RootTold {
+            id: "mr-mantle".to_string(),
+            folders: vec!["entity".to_string(), "…".to_string()],
+            components: vec![],
+        },
+    ];
+    let text = told(&roots);
+    assert!(text.contains("as root:path (mr-moqui-base:crates/…)"), "{text}");
+    assert!(
+        text.ends_with(
+            "\n- mr-moqui-base: crates/ docs/ runtime/ (components framework, tools)\n- mr-mantle: entity/ …"
+        ),
+        "{text}"
+    );
+}
+
+/// The roots go to a worker that is offered a tool that names a file by its root, and to no other.
+#[test]
+fn the_roots_go_to_a_worker_that_reads_files() {
+    use moqui_llm::tools::{ApprovalMode, PolicyRule};
+    let rule = |pattern: &str, mode: ApprovalMode| PolicyRule {
+        sequence: 10,
+        pattern: pattern.to_string(),
+        ceiling: None,
+        mode,
+        allow_destructive: false,
+        calls_per_run: None,
+    };
+    let policy = |rules: Vec<PolicyRule>| ToolPolicy { rules };
+    // dev-explore's: its tools, then nothing else
+    let explorer = policy(vec![rule("source", ApprovalMode::Ask), rule("*", ApprovalMode::Never)]);
+    assert!(reads_files(&explorer));
+    let none = policy(vec![rule("dates", ApprovalMode::Ask), rule("*", ApprovalMode::Never)]);
+    assert!(!reads_files(&none), "a worker with none of them");
+    assert!(reads_files(&policy(Vec::new())), "with no rule every tool is offered");
+}

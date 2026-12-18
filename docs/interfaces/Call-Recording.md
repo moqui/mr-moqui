@@ -299,7 +299,8 @@ A call's transcript goes to Knowledge or Files, private to the one who saves it
   decisions and action items, then the turns as `hh:mm:ss Name: text`, each its own paragraph
   (`get#TranscriptDocument`). The summary is the host's choice in the save dialog, off by default, by the `summarize`
   binding; when that model is not local, `save#Transcript` refuses it (`summaryNotLocal`) until the dialog has told the
-  host where the transcript goes (`summaryNoticeSeen`).
+  host where the transcript goes (`summaryNoticeSeen`). `get#TranscriptDocument` with `summary` gives the summary alone
+  (`summaryText`) under the same rules, for an app that files a call's summary on a record (mr-boss Sales' Log call).
 - **Saved** where the host picks (`save#Transcript`): a page in a Knowledge space by `update#WikiPage` (by default
   their private notes space, `ensure#UserNotesSpace`, made by the first save into it; the dialog's
   `get#TranscriptOptions` only names it), or a Markdown file by `save#Text` (by default `Calls/<date> <room>.md` of

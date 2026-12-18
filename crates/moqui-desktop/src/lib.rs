@@ -408,10 +408,9 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
             "node-ports" => switch_ports(app),
             "node-devtools" => switch_dev_tools(app),
             "client-mode" => switch_client_mode(app),
-            updates::ITEM => updates::chosen(app),
             "quit" => app.exit(0),
             id => {
-                let _ = os::on_menu_event(app, id) || backup::on_menu_event(app, id);
+                let _ = os::on_menu_event(app, id) || backup::on_menu_event(app, id) || updates::on_menu_event(app, id);
             }
         });
     if let Some(icon) = app.default_window_icon() {

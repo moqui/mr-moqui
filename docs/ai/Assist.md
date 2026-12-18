@@ -220,7 +220,8 @@ leave room for both.
   ceiling). The bootstrap's `limits.maxSteps` is the value in effect. `crates/moqui-llm/src/turns.rs`.
 - **Continue.** A drawer or terminal run that reaches its turns (or its tool calls, tokens, cost or time) asks "This run
   reached its limit of N turns. Continue?"; Continue adds the run's turns again (the user's, else the agent's) and goes
-  on, Stop ends it. A job, A2A, MCP or presenter run fails with `budget_exhausted` instead. A run's time is
+  on, Stop ends it. A job, A2A, MCP or presenter run fails with `budget_exhausted` instead, and so does a worker's run
+  at any cap, which its manager waits for ([Workers](#workers)). A run's time is
   `limits@max-run-seconds` (1800; Dev Assist's row sets 3600), and a user's tokens and cost a day
   `limits@user-daily-tokens` (10,000,000) and `limits@user-daily-cost` (20; the dev conf sets 100), unless an `LlmQuota`
   row applies. A run on any surface whose next call may pass the quota fails with `budget_exhausted`, and its error says
@@ -2948,7 +2949,10 @@ surface but MCP; a worker's run has none of them.
   to the manager's totals and the rest is the manager's again. A model call of a worker, and of a manager with open tasks, is held to
   what is left: its output is cut to that, and with no room for its prompt it is not made. So all together stay within the
   manager's caps, as well as a prompt's tokens can be estimated. A worker that used its share fails, saying so, and its
-  manager may send it more (`task_send`, with a new share) or do the rest; nobody is asked. A manager with no room beside
+  manager may send it more (`task_send`, with a new share) or do the rest; nobody is asked. So does one at its step cap
+  (its agent's `maxSteps`) or out of time: its manager is woken with what it left. At the step cap it has one step more,
+  with no tool, to say what it found so far, which its manager reads as its answer; when that says nothing, its manager is
+  told that `task_send` lets it go on with all it read. A manager with no room beside
   the shares waits for the next task to end. The seconds a worker may work are those its manager has left. The token cap counts every model's alike, so a local worker that costs
   nothing still spends it.
 - **The most at once** is `llm-facade/limits@run-workers` (3) for a run; one more is refused until one ended. Workers do not
@@ -3054,6 +3058,10 @@ surface but MCP; a worker's run has none of them.
   failure goes to its user, and so does an approval it waits for (the drawer's tasks pane lists it, and the user decides
   it there). A background agent's policy rule approves by itself; a trigger with `approvalHold` Y lets a write its
   policy does not approve wait for its run-as user's decision, else that write is an error the model reads.
+- **An example to copy.** No trigger is seeded on or for production. BOSS's demo data has one, paused
+  (`mr-boss/data/demo/90AgentDigest.xml`): a weekly digest of overdue receivables and late purchase orders for the demo
+  administrator's inbox, by an agent of the job surface whose one tool rule caps it at Read, so it proposes in its digest and
+  a person acts; `approvalHold` Y, one run a day, and no cron job until an administrator turns it on.
 
 ### AI tasks and AI fields
 
@@ -3068,7 +3076,10 @@ surface but MCP; a worker's run has none of them.
   not found, or an uploaded file; never a location. 20 MB and five pages at most. A PDF gives its text, and a picture of
   each page that has none, or of each page that `pages` names. The picture is kept nowhere: the content log has its type,
   size and hash. A model that reads no images gives an error that says so. With `async=true` only a file of Files is taken.
-  The example is in [JS-Core-API](../dev/JS-Core-API.md#ecllm).
+  The example is in [JS-Core-API](../dev/JS-Core-API.md#ecllm). What the `extract` feature is bound to is where outsiders'
+  documents go: Mantle's Read the bill (`read#Bill`, BOSS's bill uploads) sends a supplier's bill file to that model and to
+  nothing else, so binding `extract` to a remote provider sends suppliers' bills to that provider; mark the binding Local
+  Only to keep them on the site. With `extract` unbound the bill reader is off and says so.
 - **Transactions**: a model call is never made inside a transaction. The task services take none of their own
   (`transaction="ignore"`), and a synchronous task (and `propose#AiFieldValue`, `ec.llm.complete`, `ec.llm.summarize`
   and the rest) called while the caller has one open is refused, unless `allowInTransaction=true`: the transaction is
@@ -3361,6 +3372,26 @@ model on the built-in engine sees when its vision file is downloaded, its `visio
 not older than images ([Built-In-Models, Images](Built-In-Models.md#images)); while it does not, it is not asked, the
 probe says why, and only a verdict of no changes anything. `image-max-side` is the long side of an image sent to the
 model, in pixels: 1568 unless set, 2576 at most.
+
+`cache-ttl` (`LlmModel.cacheTtl`) is how long an Anthropic model's prompt cache keeps a call's prefix (the tools, the
+instructions and the conversation up to its newest message): `1h` unless set to `5m`. An hour keeps the cache over a
+long tool call, such as a container build, and over a user's pause. It holds for the calls of a conversation (an agent
+run's steps, the auto-approve judge's, the prompt-caching probe's); a call of none (a title, a summary, a Test, a run's
+side call) writes for five minutes, as it is read again soon or never. A 1-hour write costs twice the input price, a
+5-minute one 1.25 times (`price-cache-write`), and a call's cost counts each at its own; a read costs the same either
+way and starts the time again.
+
+`prompt-cache-ttl` (`LlmModel.promptCacheTtl`) is OpenAI's prompt cache lifetime, sent as `prompt_cache_options.ttl` on
+Chat Completions and Responses: `30m` or `12h`, for GPT-5.6 and later. `12h` is for Responses only: on a Chat
+Completions endpoint it is a conf problem and not sent. Unset, nothing is sent, as a model that does not take it
+refuses the call. OpenAI's guide documents the option and the cache-write counts for Responses; for Chat Completions
+they are only in its API reference (`30m` alone, `prompt_tokens_details.cache_write_tokens`) and not checked against a
+live call. OpenAI reports its cache writes within the
+input (`cache_write_tokens`), and a call's cost counts them at `price-cache-write`; a 12-hour write costs 2.5 times the
+input price where the usage counts it apart (`cache_write_tokens_details.ttl_12h_tokens`), else it is costed at
+`price-cache-write` too. Earlier models (GPT-5.5 and before) keep their cache up to 24 hours with the deprecated
+`prompt_cache_retention`, which is no attribute: an `<api-config>` sends it (`{"prompt_cache_retention": "24h"}`), and
+for an organization without zero data retention 24 hours is already their default where they take it.
 
 System › LLM › **Models** › a model: Test (one small call), Probe Capabilities (a tiny live request for each
 capability, each verdict kept with its evidence unless an admin set one) and, after a probe, the context the model's

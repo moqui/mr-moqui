@@ -651,7 +651,7 @@ impl BuiltIn {
         spawn: Option<Arc<dyn Spawn>>,
     ) -> BuiltIn {
         let config = settings.engine_config();
-        let catalog = sources.catalog();
+        let catalog = sources.catalog(settings);
         let lib_roots = sources.lib_roots();
         let conf = HelperConf {
             helper: settings.helper.clone(),

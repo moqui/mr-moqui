@@ -279,6 +279,7 @@ fn speak_endpoint(
         follow_redirects: false,
         // a model endpoint is the configuration's, often on this machine (a local model server)
         deny_internal: false,
+        connect_timeout: Some(target.endpoint.connect_duration()),
     });
     let timed_out = |started: Instant| started.elapsed() + Duration::from_millis(50) >= timeout;
     let mut response = match opened {

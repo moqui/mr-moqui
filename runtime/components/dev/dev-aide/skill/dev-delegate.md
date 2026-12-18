@@ -23,8 +23,10 @@ writes, in a worktree of its own. Each sees only the task you write.
   more than it saves there. Do not do a task's search yourself as well.
 
 ## Explore
-Write one question each, with what you know already: names, the component, where to begin. Say what the answer is for and how
-long it may be. Divide by place or by question, so that no two read the same files.
+Write one question each, with what you know already: names, the component, where to begin. Name a file as the tools do,
+`root:path` (`<root>:crates/…`, the root's id being its checkout folder's name) or `component://<component>/<path>`: a
+path alone may be in any root. Say what the answer is for and how long it may be. Divide by place or by question, so that
+no two read the same files.
 
 What they find comes to you by itself. Go on with what does not need it, else `task_wait`. An answer has **Found**, with
 `file:line`, and **Not looked at**: read a place yourself before you change it, and ask again (`task_send`, same task) for what is

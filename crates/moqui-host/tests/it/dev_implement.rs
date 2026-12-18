@@ -327,6 +327,15 @@ fn two_implementers_work_apart_and_land_once() {
         2,
         "{refused}"
     );
+    // it was told the roots it names files by, which are its own worktree's where it has one
+    let first: Json = serde_json::from_str(&refused).unwrap();
+    let first = first["messages"][0]["text"].as_str().unwrap().to_string();
+    assert!(
+        first.starts_with(field)
+            && first.contains("Where you read: the Workspace's roots")
+            && first.contains("my-site"),
+        "{first}"
+    );
     assert_eq!(refused.matches("is not a worktree of yours").count(), 1, "{refused}");
     assert_eq!(
         refused.matches("you read it, and change nothing there").count(),

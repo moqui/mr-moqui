@@ -64,8 +64,10 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="runId" required="true"/>
             <parameter name="stepList" type="List" required="true"><description>Maps of stepSeq (from 1), modelId,
-                inputTokens (the whole prompt), cachedInputTokens, cacheWriteTokens, outputTokens, reasoningTokens,
-                finishReason, startedDate and endedDate</description></parameter>
+                inputTokens (the whole prompt), cachedInputTokens, cacheWriteTokens, cacheWrite1hTokens (the part of the
+                writes kept an hour, Anthropic's ephemeral_1h_input_tokens, costed at twice the input price; without it
+                every write is costed at the model's price-cache-write), outputTokens, reasoningTokens, finishReason,
+                startedDate and endedDate</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="stepCount" type="Integer"/>

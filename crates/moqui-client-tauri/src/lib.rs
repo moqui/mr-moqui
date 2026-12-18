@@ -41,6 +41,7 @@ pub mod lan;
 pub mod mesh;
 pub mod outbox;
 pub mod packages;
+pub mod release;
 pub mod scheme;
 pub mod shell_load;
 pub mod sockets;
@@ -66,6 +67,7 @@ pub use commands::{
     client_sso_cancel, client_sso_providers, client_sso_start, client_state, client_switch_account, client_take_open,
 };
 pub use lan::client_lan;
+pub use release::client_release;
 pub use mesh::{client_mesh, outbox_mesh};
 pub use outbox::{
     draft_get, draft_list, draft_put, draft_remove, file_save, outbox_add, outbox_discard, outbox_kinds, outbox_list,

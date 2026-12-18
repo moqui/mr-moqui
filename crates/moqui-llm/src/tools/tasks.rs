@@ -57,6 +57,16 @@ pub trait TaskAdds: Send + Sync {
     /// Why the worker could not do the task without it, for the model: it is not started then.
     fn adds(&self, ctx: &TurnContext<'_>, worker_id: &str) -> Result<Option<Added>, ToolError>;
 
+    /// What goes after the task that starts the worker `worker_id`'s conversation, and after no later message: what it
+    /// needs to know of where it works.
+    ///
+    /// # Errors
+    ///
+    /// Why the worker could not do the task without it, for the model: it is not started then.
+    fn starts(&self, _ctx: &TurnContext<'_>, _worker_id: &str) -> Result<Option<Added>, ToolError> {
+        Ok(None)
+    }
+
     /// Whether the worker in the conversation `worker` can go on with one more message.
     ///
     /// # Errors
@@ -142,15 +152,24 @@ macro_rules! submit_task_adds {
     };
 }
 
-/// `text` with what the server adds to it for the worker `worker_id`, and that in a few words.
-fn with_added(ctx: &TurnContext<'_>, worker_id: &str, text: String) -> Result<Added, ToolOutcome> {
+/// `text` with what the server adds to it for the worker `worker_id`, the task that `starts` its conversation with more, and
+/// that in a few words.
+fn with_added(ctx: &TurnContext<'_>, worker_id: &str, text: String, starts: bool) -> Result<Added, ToolOutcome> {
     let (mut text, mut said) = (text, String::new());
     for registered in inventory::iter::<TaskAddsRegistration> {
-        let added = registered.adds.adds(ctx, worker_id).map_err(|error| error.outcome())?;
-        if let Some(added) = added {
+        let mut added = vec![registered.adds.adds(ctx, worker_id)];
+        if starts {
+            added.push(registered.adds.starts(ctx, worker_id));
+        }
+        for added in added {
+            let Some(added) = added.map_err(|error| error.outcome())? else {
+                continue;
+            };
             text.push_str("\n\n");
             text.push_str(&added.text);
-            said.push_str(&format!(", {}", added.said));
+            if !added.said.is_empty() {
+                said.push_str(&format!(", {}", added.said));
+            }
         }
     }
     Ok(Added { text, said })
@@ -496,7 +515,7 @@ impl AgentTool for DelegateTask {
                 for note in &notes {
                     said.push_str(&format!(". {note}"));
                 }
-                let task = match with_added(ctx, &worker.agent_id, task) {
+                let task = match with_added(ctx, &worker.agent_id, task, true) {
                     Ok(added) => {
                         said.push_str(&added.said);
                         added.text
@@ -868,7 +887,7 @@ impl AgentTool for TaskSend {
                 return error.outcome();
             }
         }
-        let message = match with_added(ctx, &task.agent_id, message) {
+        let message = match with_added(ctx, &task.agent_id, message, false) {
             Ok(added) => added.text,
             Err(outcome) => return outcome,
         };

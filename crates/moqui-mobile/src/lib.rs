@@ -148,6 +148,7 @@ pub fn run() {
             moqui_client_tauri::outbox_mesh,
             moqui_client_tauri::client_mesh,
             moqui_client_tauri::client_lan,
+            moqui_client_tauri::client_release,
             moqui_client_tauri::draft_get,
             moqui_client_tauri::draft_list,
             moqui_client_tauri::draft_put,
@@ -226,6 +227,7 @@ pub fn run() {
         .setup(move |app| {
             let embedded = files.take().ok_or("the app was set up twice")?;
             start(app.handle(), embedded)?;
+            check_release(app.handle());
             Ok(())
         })
         .build(context);
@@ -678,6 +680,42 @@ fn resumed(app: &AppHandle) {
         moqui_client::sync::mirror::start(&state.core, &state.host, &id);
     }
     log::info!("moqui-mobile: resumed");
+    check_release(app);
+}
+
+/// The daily release check (plans/Release-Checks.md §2.3, `moqui_client_tauri::release`), when it is due, on a thread
+/// of its own: a newer release is said once in a notification, and the account menu's Updates shows it with its page.
+/// Without the notification permission nothing is shown, and nothing asks for it.
+fn check_release(app: &AppHandle) {
+    let app = app.clone();
+    let spawned = std::thread::Builder::new().name("release-check".to_string()).spawn(move || {
+        let Some(report) = moqui_client_tauri::release::check_if_due(&app) else {
+            return;
+        };
+        let Some(latest) = report.latest.filter(|_| report.notify) else {
+            return;
+        };
+        use tauri_plugin_notification::{NotificationExt, PermissionState};
+        let notification = app.notification();
+        if notification
+            .permission_state()
+            .is_ok_and(|state| state != PermissionState::Granted)
+        {
+            log::info!("MR Moqui {latest} is available; notifications are off, so the account menu says it");
+            return;
+        }
+        let shown = notification
+            .builder()
+            .title(format!("MR Moqui {latest} is available"))
+            .body("See Updates in the account menu for its release page.")
+            .show();
+        if let Err(err) = shown {
+            log::info!("The release notice was not shown: {err}");
+        }
+    });
+    if let Err(err) = spawned {
+        log::error!("The release check did not start: {err}");
+    }
 }
 
 /// Open `url` outside the app (the system browser, a mail or phone app).

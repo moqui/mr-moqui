@@ -24,6 +24,8 @@
 //! the room's other nodes too (kind `roomFrame`), and the origin passes a leg node's on to the other leg nodes. A link
 //! that is lost puts the leg node's legs on the reconnect path (`mediaLost`); one the origin refused sends them back to
 //! the call's node (`note#MediaEvent` `relayRefused`) the same way; one the origin closed (the call ended) ends them.
+//! Each node keeps which legs of a room are connected, from the `participant` frames, and tells a leg that joins; a
+//! leg node asks the origin too (`participantQuery`), as a leg connected there before the room was linked.
 //!
 //! The direct path (plans/archive/Comms-Messaging.md §8.3 item 15): a leg bound for it has a route here and no SFU peer; its
 //! `peer` frames go to the room's other direct leg only ([`peer_frame`]), and the room's frames (`mute`, notices) reach it
@@ -145,6 +147,9 @@ struct Driver<'a> {
     media: Media,
     /// The frames each leg gets when it joins: the rooms' recording and captions notices.
     notices: RoomNotices,
+    /// The legs of each room whose media is connected, here and on the room's other nodes as their `participant`
+    /// frames told: a leg that joins later is told of each.
+    connected: HashMap<String, std::collections::BTreeSet<String>>,
     stages: HashMap<String, Json>,
     follows: HashMap<String, Json>,
     /// The rooms whose host let guests watch the Assist presenter.
@@ -248,6 +253,7 @@ pub(super) fn run(
         revoke,
         media: Media::default(),
         notices: RoomNotices::default(),
+        connected: HashMap::new(),
         stages: HashMap::new(),
         follows: HashMap::new(),
         presenter_guests: std::collections::HashSet::new(),
@@ -361,6 +367,29 @@ impl Driver<'_> {
                 frame,
                 notice,
             } => {
+                if frame["rtc"] == "participantQuery" {
+                    // a leg node's leg joined: the legs connected here and on the other leg nodes
+                    let answer = json!({"rtc":"participantState","leg":frame["leg"],
+                        "connected":self.connected.get(&room).into_iter().flatten().collect::<Vec<_>>()});
+                    self.send_node(&from, room_frame_body(&self.own, &from, &room, None, &answer, None));
+                    return;
+                }
+                if frame["rtc"] == "participantState" {
+                    let leg = frame["leg"].as_str().unwrap_or_default();
+                    let legs: Vec<String> = frame["connected"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Json::as_str)
+                        .map(str::to_string)
+                        .collect();
+                    self.connected.entry(room.clone()).or_default().extend(legs);
+                    let key = LegKey::new(&room, leg);
+                    if let Some(generation) = self.routes.get(&key).map(|r| r.generation) {
+                        self.connected_to(&key, generation);
+                    }
+                    return;
+                }
                 if frame["rtc"] == "followQuery" {
                     if let Some(latest) = self.follows.get(&room) {
                         let answer = json!({"rtc":"followState","leg":frame["leg"],"latest":latest});
@@ -427,6 +456,7 @@ impl Driver<'_> {
                 if let Some((kind, keep)) = notice {
                     self.notices.set(&room, kind, keep.then(|| frame.clone()));
                 }
+                self.note_participant(&room, &frame);
                 self.spread(&room, except.as_deref(), frame, notice, Some(&from));
             }
             Command::TcpIn { from, data } => {
@@ -455,19 +485,16 @@ impl Driver<'_> {
                         json!({"rtc": "ended", "callLegId": leg, "reason": "left"}),
                     );
                 }
-                self.spread(
-                    &room,
-                    None,
-                    json!({"rtc": "participant", "callLegId": leg, "connected": false}),
-                    None,
-                    None,
-                );
+                let gone = json!({"rtc": "participant", "callLegId": leg, "connected": false});
+                self.note_participant(&room, &gone);
+                self.spread(&room, None, gone, None, None);
             }
             Command::Keyframes { room } => self.sfu.request_keyframes(Instant::now(), &room),
             Command::CloseRoom { room } => {
                 self.sfu.close_room(Instant::now(), &room);
                 self.media.room_closed(&room);
                 self.notices.room_closed(&room);
+                self.connected.remove(&room);
                 self.stages.remove(&room);
                 self.follows.remove(&room);
                 self.ink.remove(&room);
@@ -795,6 +822,47 @@ impl Driver<'_> {
             for notice in self.notices.of(room) {
                 self.to_leg(&key, generation, notice);
             }
+            // the legs already connected: those this node knows, and on a leg node those the call's media node knows
+            // (a leg that connected before this node linked the room was told only to the nodes it had then)
+            self.connected_to(&key, generation);
+            if let Some(origin) = self.origins.get(room) {
+                let frame = json!({"rtc":"participantQuery","leg":leg});
+                self.send_node(origin, room_frame_body(&self.own, origin, room, None, &frame, None));
+            }
+        }
+    }
+
+    /// The `participant` frame of each other leg of the room connected now, to the leg `key`.
+    fn connected_to(&self, key: &LegKey, generation: u64) {
+        let Some(route) = self.routes.get(key).filter(|r| r.generation == generation) else {
+            return;
+        };
+        for other in self.connected.get(&*key.room).into_iter().flatten() {
+            if other.as_str() != &*key.leg {
+                let frame = json!({"rtc": "participant", "callLegId": other, "connected": true, "to": &*key.leg});
+                self.reply(&route.route, &key.room, frame);
+            }
+        }
+    }
+
+    /// A `participant` frame's leg is connected, or no longer, in the room's [`Self::connected`].
+    fn note_participant(&mut self, room: &str, frame: &Json) {
+        if frame["rtc"] != "participant" {
+            return;
+        }
+        let Some(leg) = frame["callLegId"].as_str() else {
+            return;
+        };
+        if frame["connected"] == true {
+            self.connected
+                .entry(room.to_string())
+                .or_default()
+                .insert(leg.to_string());
+        } else if let Some(legs) = self.connected.get_mut(room) {
+            legs.remove(leg);
+            if legs.is_empty() {
+                self.connected.remove(room);
+            }
         }
     }
 
@@ -967,13 +1035,9 @@ impl Driver<'_> {
             }
             SfuEvent::Connected { key, generation } => {
                 self.to_leg(&key, generation, json!({"rtc": "connected"}));
-                self.spread(
-                    &key.room,
-                    Some(&key.leg),
-                    json!({"rtc": "participant", "callLegId": &*key.leg, "connected": true}),
-                    None,
-                    None,
-                );
+                let connected = json!({"rtc": "participant", "callLegId": &*key.leg, "connected": true});
+                self.note_participant(&key.room, &connected);
+                self.spread(&key.room, Some(&key.leg), connected, None, None);
                 super::note(
                     self.factory,
                     &key.room,
@@ -989,13 +1053,9 @@ impl Driver<'_> {
                 let current = self.routes.get(&key).is_some_and(|r| r.generation == generation);
                 if current {
                     self.to_leg(&key, generation, json!({"rtc": "mediaLost"}));
-                    self.spread(
-                        &key.room,
-                        Some(&key.leg),
-                        json!({"rtc": "participant", "callLegId": &*key.leg, "connected": false}),
-                        None,
-                        None,
-                    );
+                    let lost = json!({"rtc": "participant", "callLegId": &*key.leg, "connected": false});
+                    self.note_participant(&key.room, &lost);
+                    self.spread(&key.room, Some(&key.leg), lost, None, None);
                 }
             }
             SfuEvent::Track {

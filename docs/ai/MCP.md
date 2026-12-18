@@ -204,6 +204,11 @@ Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`.
   `describe_tools` and `run_tool` are listed instead, as the drawer has them;
 - `annotations` (`readOnlyHint`, `destructiveHint`, `openWorldHint`) from the class, and `_meta["org.moqui/classification"]`.
 
+The framework seeds one such service for both surfaces, `screen_help` (`org.moqui.ui.ShellServices.get#ScreenHelp`): the help
+pages people read on a screen, by its path, as this server's own text, for a screen the caller may open. Each page is rendered
+through the screen's own `screenDoc` transition as the caller, fenced, and its grant does not pass on to that render, so a screen
+the caller may not open answers `found` false.
+
 `artifact` and `check` take a `project`: the absolute directory, on the server's machine, of another Moqui project,
 whose artifacts they answer about instead of the server's own runtime (the same parameter is on the `DevToolsServices`
 artifact services, and `moqui check`, `refs` and `lsp` send it with `--server URL --project DIR`). Its layout is told
@@ -358,7 +363,8 @@ panel beside a tool's answer: an HTML page it frames in a sandbox and talks to o
   `{ok, tool, result}` with `tool` its MCP name, when it is within `max-result-bytes`; `screen`'s page, below). Every
   result keeps its text, for the model and for every other client.
 - Which tool has a panel is its exposure's `uiResourceUri` (System › LLM › Tools, **MCP App Panel**). The seed gives
-  `report_run_query` the report chart. A panel goes only on a tool that reads (its Refresh calls the tool again), and
+  `report_run_query` the report chart, and BOSS its `insights_operations_query`, whose answer carries its rows again as one
+  frame. A panel goes only on a tool that reads (its Refresh calls the tool again), and
   only one this server serves: either refused when saved, and a row that names one anyway is listed without it.
   `screen` has the record card of its own.
 - A panel is a `ui://moqui/<name>` resource of `text/html;profile=mcp-app`, read by `resources/read` (`ttlMs` of

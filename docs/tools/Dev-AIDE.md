@@ -832,6 +832,10 @@ has a card under its answer, with its state and what it spent.
 - **Two only read.** The rules of their tool policies say so, and not their prompts: the last rule offers nothing but the tools above, also of tools
   that are added later. So they work in Plan too, where an exploration belongs. `dev-implement`'s last rule is the same; it writes, so Plan gives it
   nothing, and in Manual each of its writes asks.
+- **A worker's task ends with the roots** it reads, each with the folders at its top, so that it names a file as the tools do
+  (`mr-moqui-base:crates/…`). A name that leads nowhere is answered with the roots that have its whole path (a root or a component
+  that is not there, or a path alone), or, in a root that has no such file, with the others that have a file at that path;
+  an unknown root or component with those there are.
 - **They read your conversation's tree**: its worktree where it has one, with what is not committed, else the main tree. They write nothing there. A worktree that is removed while
   a worker reads it is gone for that worker: it says so, and reads no other tree in its place.
 - **The reviewer gets your request and the change**, and nothing that the agent which made it thinks of it. The server adds the change to its task from the
@@ -1218,7 +1222,7 @@ The `dev-aide` conf element (the component's `MoquiConf.xml`; Settings stores so
 | `allow-upstream-edits` | false | The default of Allow editing upstream components (`DEV_AIDE_UPSTREAM_EDITS`) |
 | `shared` | false | A shared dev server |
 | `git-command` | git | The git command |
-| `git-read-timeout`, `git-network-timeout-seconds`, `git-write-timeout` | 15, 300, 120 | Seconds |
+| `git-read-timeout-seconds`, `git-network-timeout-seconds`, `git-write-timeout-seconds` | 15, 300, 120 | Seconds |
 | `max-edit-bytes` | 2097152 | The largest file the editor and Replace write |
 | `local-run-memory-mb`, `local-run-pids` | 4096, 1024 | Each run in a job's image |
 | `local-run-timeout-minutes` | 60 | After which a run in the image is stopped |

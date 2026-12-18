@@ -928,7 +928,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `ml@enabled`, `ml@device`, `ml@isolation` | `true`, `auto`, `in-process` | The built-in engine ([Built-in models](ai/Built-In-Models.md#the-engine-and-its-settings)), read at boot: `false` answers `notBuiltIn` for every local model; the device is `cpu`, `metal`, `cuda`, `vulkan` or `auto` (the best GPU the helper has, else the CPU); `worker` isolation is later |
 | `ml@models-location`, `ml@model-roots` | `models`, empty | The model store (relative to the runtime: `runtime/models/<id>/`, as `hf download --local-dir` lays it out) and a comma list of other directories a model may be added from by hand. Writable by the server's account alone, as `runtime/db` is, and on no volume another machine or user writes: the weights decide the models' answers, and its `.kernels` holds candle's Vulkan pipelines, which the GPU runs, and the probe record that decides whether an integrated GPU is used ([Built-in models, The store](ai/Built-In-Models.md#the-store)); several servers do not share one |
 | `ml@download` | `ask` | How catalog models arrive: `ask` (an administrator runs `moqui models fetch <id>`), `auto` (fetched in the background at first use; calls answer `notDownloaded` until done) or `never` (air-gapped: copy the files in) |
-| `ml@threads`, `ml@max-concurrent`, `ml@max-memory-mb`, `ml@idle-unload-minutes` | `0`, `4`, `0`, `30` | Compute threads (0: candle's own count, `RAYON_NUM_THREADS` else the physical or performance cores, when that leaves at least two logical cores free, else half the logical cores; a number set here works best at candle's count or a divisor of it; candle's element-wise operations run on threads of its own, sized by `CANDLE_NUM_THREADS` else `RAYON_NUM_THREADS` else the physical cores, so to leave cores free set both in the server's environment), session threads, what loaded models may hold in all (0: no cap beyond the free memory, against which every load is checked) and how long a model with no caller stays loaded |
+| `ml@threads`, `ml@max-concurrent`, `ml@max-memory-mb`, `ml@idle-unload-minutes`, `ml@parked-mb` | `0`, `4`, `0`, `120`, `8192` | Compute threads (0: candle's own count, `RAYON_NUM_THREADS` else the physical or performance cores, when that leaves at least two logical cores free, else half the logical cores; a number set here works best at candle's count or a divisor of it; candle's element-wise operations run on threads of its own, sized by `CANDLE_NUM_THREADS` else `RAYON_NUM_THREADS` else the physical cores, so to leave cores free set both in the server's environment), session threads, what loaded models may hold in all (0: no cap beyond the free memory, against which every load is checked), how long a model with no caller stays loaded, and the RAM in MiB a Qwen4 model may park conversations in when neither its catalog entry nor its Set up page sets one ([Built-in models](ai/Built-In-Models.md#the-engine-and-its-settings)) |
 | `media@enabled`, `media@helper-command` | `true`, `moqui-gpl-helper` | Media processing ([Media-Helper](interfaces/Media-Helper.md#the-servers-side)): video and audio probed, thumbnailed and transcoded by `moqui-gpl-helper media`, a separate GPL-3.0 program that links FFmpeg ([optional services](#optional-services)). Read at each job. The program is found as `chat/mesh@helper-command`'s is: beside the server's own executable, else on the `PATH`; any other value is used as it is (a program alone). With `enabled` on and no helper answering, the readiness check `media.helper` names it under Needs attention; without the `media` build feature (Lite), without a helper, or with `enabled` false, `org.moqui.media.MediaServices` answers `notAvailable` |
 | `media@workers`, `media@threads`, `media@queue` | `2`, `0`, `32` | The helpers (each a long-running process, one job at a time), the threads a job may use (0: FFmpeg's own count), and the jobs that may wait for a helper (past it a job is refused `busy`) |
 | `media@job-timeout-seconds`, `media@memory-limit-mb`, `media@max-input-mb` | `1800`, `4096`, `4096` | A job's time limit (also its longest wait in the queue; a job with no progress for a minute is stuck), a helper's memory limit (set on itself where the system enforces one, Linux; elsewhere the server reads its resident memory and ends it past the limit), and the most a source may be (every source is copied into `runtime/tmp/media/<job>` first, the one directory the helper may reach). Past a limit, or on a crash, the helper is ended, its job failed, and it starts again |
@@ -2120,10 +2120,11 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    Since Big-Reviews1 4.1 (December 2026) the times MR Moqui added to the conf name their unit, with no alias:
    `web-protection/ban@seconds` is `window-seconds` and `ban@duration` is `duration-seconds`; under `llm-facade`,
    `endpoint@connect-timeout`, `a2a/push@timeout`, `a2a@blocking-wait`, `mcp@call-timeout`, `mcp@approval-wait` and
-   `gateway@timeout` each end in `-seconds`; and `dev-aide@git-network-timeout` is `git-network-timeout-seconds`. The
-   values carry over. A conf file or an environment name (`moqui_conf__llm_facade__mcp__approval_wait`) that still sets
-   an old name is refused at boot, naming the new one: rename it in a component's `MoquiConf.xml`, `runtime/conf` and
-   `.env`.
+   `gateway@timeout` each end in `-seconds`; and `dev-aide@git-network-timeout` is `git-network-timeout-seconds`. Later
+   in December `dev-aide@git-read-timeout` became `git-read-timeout-seconds` and `git-write-timeout` became
+   `git-write-timeout-seconds` in the same way. The values carry over. A conf file or an environment name
+   (`moqui_conf__llm_facade__mcp__approval_wait`) that still sets an old name is refused at boot, naming the new one:
+   rename it in a component's `MoquiConf.xml`, `runtime/conf` and `.env`.
 
    Since Big-Reviews1 4.2 (mid December 2026) `AgentConversation.searchText` and `AgentSkill.body` are `text-very-long`,
    no longer `text-fts`, and a `like` on any field is SQL `LIKE`. On Postgres the generated full-text columns and their
@@ -2158,6 +2159,25 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    its central server, and a mail edge node and the server it reports to, are upgraded in lockstep: the replicated
    `voiceTrunks` and `voiceFallbacks` sets and the full-mailbox mark (`EmailAccountSync.quotaFullDate`) carry the new
    names.
+
+   Since late December 2026 the statuses of an agent evaluation's results (`AgentExperimentResult`) are `AerPending`,
+   `AerRunning`, `AerScored` and `AerFailed`, no longer `Evr*`: Mantle's event registrations have `EvrPending` too, and
+   whichever data loaded last took the row. There is no conversion. On a database made before, the old rows stay; an
+   evaluation's past results keep their old status. To move them, load the seed data first (so the `Aer*` status items
+   exist), then:
+
+   ```sql
+   UPDATE agent_experiment_result SET status_id = 'Aer' || substr(status_id, 4)
+       WHERE status_id IN ('EvrPending', 'EvrRunning', 'EvrScored', 'EvrFailed');
+   DELETE FROM status_flow_transition WHERE status_id IN ('EvrRunning', 'EvrScored', 'EvrFailed')
+       OR to_status_id IN ('EvrRunning', 'EvrScored', 'EvrFailed');
+   DELETE FROM status_item WHERE status_type_id = 'AgentExperimentResult'
+       AND status_id IN ('EvrRunning', 'EvrScored', 'EvrFailed');
+   UPDATE status_item SET status_type_id = 'EventRegistration' WHERE status_id = 'EvrPending';
+   ```
+
+   `EvrPending` is kept, not deleted, since event registrations may refer to it; with Mantle, loading its seed data
+   again gives the row its own description back.
 
 A deploy marker for the dashboards can be posted from the upgrade script ([Monitoring](tools/Monitoring.md#deploy-markers-and-annotations)).
 

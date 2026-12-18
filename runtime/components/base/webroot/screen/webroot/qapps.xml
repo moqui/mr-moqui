@@ -654,6 +654,8 @@ along with this software (see the LICENSE.md file). If not, see
         if (ec.user.userId) footer_scripts.add('/js/WebrootCallKeys.js')
         // the browser terminal's store and views (moqui.terminal), when this server serves its socket
         if (ec.user.userId && System.getProperty('webapp_terminal_endpoint')) footer_scripts.add('/js/WebrootTerminal.js')
+        // the find by meaning (moqui.find, Ctrl+F), where an embedding model is set up; a page attaches it to its text
+        if (qvtLib.findByMeaning(ec)) footer_scripts.add('/js/MoquiFind.js')
         // the render functions of the components, precompiled from their templates; WebrootVue.qvt.js applies them when it starts
         footer_scripts.add('/js/WebrootVue.qvt.render.js')
         footer_scripts.add('/js/WebrootVue.qvt.js')

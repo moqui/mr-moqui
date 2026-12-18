@@ -32,7 +32,7 @@
     "linux": {
       "deb": {
         "desktopTemplate": "linux/main.desktop",
-        "depends": ["xdg-desktop-portal | zenity | kdialog"]
+        "depends": ["libgtk-4-1", "libnss3", "xdg-desktop-portal | zenity | kdialog"]
       }
     }
   },

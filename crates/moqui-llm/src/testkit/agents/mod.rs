@@ -240,7 +240,8 @@ fn run_spec(
     // a replay of a spec with no recording at all does not ask its setup, which may need what only a live run has
     let unrecorded = match &options.mode {
         Mode::Replay { dir } => {
-            let recorded = |task: &spec::TaskPlan| dir.join(&file.name).join(format!("{}-1.jsonl", task.slug)).is_file();
+            let recorded =
+                |task: &spec::TaskPlan| dir.join(&file.name).join(format!("{}-1.jsonl", task.slug)).is_file();
             (!plan.tasks.iter().any(recorded)).then(|| format!("{} has no recording of it", dir.display()))
         }
         Mode::Live { .. } => None,
@@ -342,6 +343,16 @@ fn run_spec(
     }
     reset_context();
     Ok(())
+}
+
+/// Why a run that paused for `pause` at the deadline was not answered: one that goes on by itself did not end in time.
+fn unanswered(pause: Option<PauseKind>, timeout: Duration) -> String {
+    match pause {
+        Some(PauseKind::Wait | PauseKind::Page | PauseKind::Worker) => {
+            format!("the run did not end within {}s", timeout.as_secs())
+        }
+        other => format!("the run paused for {other:?}, which the harness does not answer"),
+    }
 }
 
 /// Whether the file at `location` is an image, by its name.
@@ -711,9 +722,7 @@ impl TaskJob<'_> {
                         std::thread::sleep(Duration::from_millis(200));
                         Ok(())
                     }
-                    other => Err(format!(
-                        "the run paused for {other:?}, which the harness does not answer"
-                    )),
+                    other => Err(unanswered(other, timeout)),
                 };
                 if let Err(why) = answered {
                     notes.push(why.clone());

@@ -158,6 +158,18 @@ function build(ec, sri, options) {
     }
 }
 
+// Whether the page finds by meaning (js/MoquiFind.js, docs/ui/Semantic-Find.md): a signed-in user on a server with an
+// embedding model; otherwise the script is not loaded and Ctrl+F stays the browser's own find (mr-moqui plans/Big-Reviews1.md
+// B-12). A page that turns it on attaches it to its text (BOSS's Knowledge reader).
+function findByMeaning(ec) {
+    try {
+        return !!(ec.user.userId && ec.search && ec.search.hasEmbedder())
+    } catch (e) {
+        ec.logger.warn('Whether an embedding model is set up was not read: ' + e)
+        return false
+    }
+}
+
 // The Quasar language pack of the user's locale, one of those vendored, else the first of the language, else en-US.
 function quasarLangOf(localeTag) {
     const quasarLangs = ['en-US', 'de', 'es', 'fr', 'it', 'pt-BR', 'ja', 'zh-CN', 'ru', 'nl']
@@ -165,4 +177,4 @@ function quasarLangOf(localeTag) {
     return quasarLangs.includes(localeTag) ? localeTag : quasarLangs.find((tag) => tag.split('-')[0] === language) || 'en-US'
 }
 
-;({ build: build, quasarLangOf: quasarLangOf })
+;({ build: build, quasarLangOf: quasarLangOf, findByMeaning: findByMeaning })

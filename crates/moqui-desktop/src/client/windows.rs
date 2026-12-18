@@ -42,7 +42,7 @@ use super::{Client, APP_ORIGIN, SHELL_ORIGIN};
 /// The shell's commands, as `allow-<command>` (build.rs), the sockets, the node page bridge's, the offline map
 /// packages' (plans/archive/Maps-Offline.md §2.4), speech on the device (plans/archive/Machine-Learning.md §2.10), and
 /// the notification plugin's check its `window.Notification` makes.
-const SHELL_PERMISSIONS: [&str; 57] = [
+const SHELL_PERMISSIONS: [&str; 58] = [
     "allow-client-state",
     "allow-client-sign-in",
     "allow-client-send-code",
@@ -67,6 +67,7 @@ const SHELL_PERMISSIONS: [&str; 57] = [
     "allow-outbox-mesh",
     "allow-client-mesh",
     "allow-client-lan",
+    "allow-client-release",
     "allow-draft-get",
     "allow-draft-list",
     "allow-draft-put",
