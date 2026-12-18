@@ -2233,7 +2233,7 @@
     <q-space></q-space>
     <q-btn dense flat no-caps icon="sym_o_code" label="Open in Workspace" :href="workspaceLink" type="a" id="DevOpenInWorkspace"></q-btn>
   </div>
-  <div v-else class="m-dev-repo-bar row items-center no-wrap q-gutter-x-sm q-px-sm q-py-xs">
+  <div v-else class="m-dev-repo-bar row items-center q-gutter-x-sm q-px-sm q-py-xs">
     <q-select dense outlined emit-value map-options options-dense style="min-width: 14rem" :model-value="rootId" @update:model-value="selectRoot"
         :options="roots.map(r => ({ label: r.label + (r.upstream ? '' : ' (site)'), value: r.id, upstream: r.upstream }))" id="DevRootSelect">
       <template v-slot:prepend><q-icon :name="root && root.upstream ? 'sym_o_lock' : 'sym_o_folder'" size="18px"><q-tooltip v-if="root && root.upstream" max-width="24rem">{{upstreamHint}}</q-tooltip></q-icon></template>
@@ -2309,14 +2309,15 @@
   <q-separator></q-separator>
   <div class="col row no-wrap m-dev-body" v-show="tab === 'code'">
     <div class="m-dev-side column no-wrap" v-if="!guided">
-      <div class="row no-wrap items-center q-px-xs">
+      <div class="row items-center q-px-xs">
         <q-btn-toggle dense flat no-caps v-model="rail" :options="[{ label: 'Files', value: 'files' }, { label: 'Search', value: 'search' }, { label: 'Tasks', value: 'tasks' }, { label: 'Reloads', value: 'reloads' }]"
             @update:model-value="$event === 'tasks' && loadTasks(); $event === 'reloads' && loadReloads()" id="DevRail"></q-btn-toggle>
-        <q-space></q-space>
-        <q-btn dense flat round size="sm" icon="sym_o_note_add" aria-label="New file" :disable="!canWrite" @click="newFile(null)"><q-tooltip>New file</q-tooltip></q-btn>
-        <q-btn dense flat round size="sm" icon="sym_o_create_new_folder" aria-label="New folder" :disable="!canWrite" @click="newFolder(null)"><q-tooltip>New folder</q-tooltip></q-btn>
-        <q-btn dense flat round size="sm" icon="sym_o_search" :aria-label="t('Go to file')" @click="openGoto"><q-tooltip>Go to file (Ctrl+P)</q-tooltip></q-btn>
-        <q-btn dense flat round size="sm" icon="sym_o_data_object" aria-label="Go to artifact" @click="openArtifactGoto" id="DevGotoArtifact"><q-tooltip>Go to artifact (Ctrl+Shift+O)</q-tooltip></q-btn>
+        <div class="row q-ml-auto">
+          <q-btn dense flat round icon="sym_o_note_add" aria-label="New file" :disable="!canWrite" @click="newFile(null)"><q-tooltip>New file</q-tooltip></q-btn>
+          <q-btn dense flat round icon="sym_o_create_new_folder" aria-label="New folder" :disable="!canWrite" @click="newFolder(null)"><q-tooltip>New folder</q-tooltip></q-btn>
+          <q-btn dense flat round icon="sym_o_search" :aria-label="t('Go to file')" @click="openGoto"><q-tooltip>Go to file (Ctrl+P)</q-tooltip></q-btn>
+          <q-btn dense flat round icon="sym_o_data_object" aria-label="Go to artifact" @click="openArtifactGoto" id="DevGotoArtifact"><q-tooltip>Go to artifact (Ctrl+Shift+O)</q-tooltip></q-btn>
+        </div>
       </div>
       <div v-show="rail === 'files'" class="col scroll">
         <m-file-tree v-if="rootId" :key="rootId" :load="loadDir" :reload-key="treeKey" v-model:selected="selected" @open="openFile" @menu="treeMenu"></m-file-tree>
@@ -2868,7 +2869,8 @@
                     ".q-page :has(.m-dev-workspace){display:flex;flex-direction:column;flex:1 1 auto;min-height:0}" +
                     ".q-page :has(.m-dev-workspace)>:not(.m-dev-workspace):not(:has(.m-dev-workspace)){flex-shrink:0}" +
                     ".m-dev-workspace{flex:1 1 auto}}" +
-                    ".m-dev-side{width:280px;min-width:200px;border-right:1px solid var(--m-border,rgba(0,0,0,.12))}" +
+                    ".m-dev-repo-bar{row-gap:4px}.m-dev-side{width:280px;min-width:200px;border-right:1px solid var(--m-border,rgba(0,0,0,.12))}" +
+                    "#DevRail{flex:auto;flex-wrap:wrap}#DevRail .q-btn{flex:auto}" +
                     ".m-dev-editor-tabs{overflow-x:auto;border-bottom:1px solid var(--m-border,rgba(0,0,0,.12))}" +
                     ".m-dev-editor-tab{padding:2px 4px 2px 10px;cursor:pointer;max-width:14rem;border-right:1px solid var(--m-border,rgba(0,0,0,.08))}" +
                     ".m-dev-editor-tab.active{background:var(--m-surface-2,rgba(127,127,127,.12))}.m-dev-dirty{margin-left:4px;color:#e2a400}" +
@@ -2881,7 +2883,7 @@
                     // below 1024 px it reads only: the tree above the file, the bar wrapping
                     "@media (max-width:1023px){.m-dev-body.row{flex-direction:column}.m-dev-workspace{height:auto}" +
                     ".m-dev-side{width:auto;max-height:40vh;border-right:none;border-bottom:1px solid var(--m-border,rgba(0,0,0,.12))}" +
-                    ".m-dev-main{min-height:60vh}.m-dev-repo-bar{flex-wrap:wrap;row-gap:4px}.m-dev-repo-bar .q-select{min-width:0!important;flex:1 1 12rem}}";
+                    ".m-dev-main{min-height:60vh}.m-dev-repo-bar .q-select{min-width:0!important;flex:1 1 12rem}}";
                 root.document.head.appendChild(style);
             }
         });

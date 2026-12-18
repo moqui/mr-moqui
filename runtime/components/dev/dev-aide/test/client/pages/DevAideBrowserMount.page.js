@@ -9,6 +9,32 @@ const settle = async () => {
     for (let i = 0; i < 6; i++) { await Vue.nextTick(); await new Promise((resolve) => setTimeout(resolve, 0)); }
 };
 
+test("the Workspace rail keeps the file commands together inside the tree pane", async () => {
+    // Install the Workspace styles, then mount just the pane header without opening a repository.
+    await moqui.devAide.start();
+    const source = moqui.devAide.components["m-dev-workspace"].template;
+    const start = source.indexOf('<div class="m-dev-side ');
+    const end = source.indexOf('<div v-show="rail', start);
+    const host = document.createElement("div");
+    host.style.width = "280px";
+    document.body.appendChild(host);
+    const app = Vue.createApp({ template: source.slice(start, end) + "</div>",
+        data: () => ({ guided: false, rail: "files", canWrite: true }), methods: { t: text => text } });
+    app.use(Quasar);
+    try {
+        app.mount(host);
+        await document.fonts.ready;
+        const pane = host.querySelector(".m-dev-side");
+        const commands = Array.from(pane.querySelectorAll("button[aria-label]")).filter(button => !button.closest("#DevRail"));
+        assert.equal(commands.length, 4);
+        assert.ok(commands.every(button => button.offsetTop === commands[0].offsetTop));
+        assert.ok(pane.scrollWidth <= pane.clientWidth);
+    } finally {
+        app.unmount();
+        host.remove();
+    }
+});
+
 test("a center drawn on a board renders its sides by flow and the boards' card under it", async () => {
     const id = "outline-element:example:outline/GroupTasksByMilestone#e0go7";
     const other = (kind, key, shortName) => ({ id: kind + ":" + key, kind, shortName, name: key, component: "example" });
