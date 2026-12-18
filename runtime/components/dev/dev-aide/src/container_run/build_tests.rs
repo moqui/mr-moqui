@@ -192,10 +192,15 @@ fn what_cannot_be_built_says_what_to_do() {
         ..image(&engine)
     };
     let no_rust = why(prepared_by(ANN, without, &scratch, &mut a_tree));
-    assert!(
-        no_rust.contains("has no Rust") && no_rust.contains("build.sh --agent-image --chromium --engine docker --rust"),
-        "{no_rust}"
-    );
+    if cfg!(target_os = "linux") {
+        assert!(
+            no_rust.contains("has no Rust")
+                && no_rust.contains("build.sh --agent-image --chromium --engine docker --rust"),
+            "{no_rust}"
+        );
+    } else {
+        assert!(no_rust.contains("only where the server is on Linux"), "{no_rust}");
+    }
     let other = why(prepared_by(ANN, image(&engine), &scratch, &mut |tree| {
         tree.put("rust-toolchain.toml", b"[toolchain]\nchannel = \"1.101.0\"\n")
             .map(|()| Made::default())
