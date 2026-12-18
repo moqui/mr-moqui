@@ -269,7 +269,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
-    <service verb="check" noun="RecordVisible" type="rust" location="moqui_core::service::chat::check_record_visible" transaction="ignore">
+    <service verb="check" noun="RecordVisible" authz-action="view" type="rust" location="moqui_core::service::chat::check_record_visible" transaction="ignore">
         <description>Whether the current user may see a record, so they may read and join the room bound to it: the
             service the user's qapps theme names in STRT_RECORD_VISIBLE_SERVICE (found as the shell counts service is) is
             called as the user, with the caller's authorization and entity filters, with recordEntityName, recordId and
