@@ -99,7 +99,13 @@ impl Context {
         let settings = Settings::of(&factory, None);
         let context = Self {
             factory,
-            facade: moqui_core::testing::open(),
+            facade: {
+                // with dev-aide's own entities
+                let entities = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("entity");
+                let facade = moqui_core::testing::open_groups_with_components("nosql", &[entities]);
+                facade.assume_db_tables();
+                facade
+            },
             settings,
             roots,
             tier: Tier::View,

@@ -714,9 +714,12 @@ fn sweep_conversation_worktrees(
     Ok(out)
 }
 
-/// Delete what is kept of removed worktrees ([`GONE`]) whose conversation is gone.
+/// Delete what is kept of removed worktrees ([`GONE`]), and of the AGENTS.md files a conversation was told of
+/// (`DevAideAgentsFileNamed`), whose conversation is gone.
 fn sweep_gone(context: &Context) -> Result<(), LibError> {
-    for row in context.facade.find(GONE)?.list()?.iter() {
+    let kept = context.facade.find(GONE)?.list()?;
+    let named = context.facade.find("moqui.dev.DevAideAgentsFileNamed")?.list()?;
+    for row in kept.iter().chain(named.iter()) {
         let conversation = row.get("conversationId").cloned().unwrap_or(Value::Null);
         let there = context
             .facade

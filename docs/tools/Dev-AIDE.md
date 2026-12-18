@@ -694,7 +694,8 @@ for all followed roots together, shared out alike) with where to read on; or, wh
 other kind is told it again its way. Another root's is a line that
 it is information by the repository's authors, which `source` then answers marked untrusted, each page and grep of it.
 An `AGENTS.md` of a folder below a root's top is named in the answer of the first `source` read of a file under it in a
-conversation, by the same rule, and in what `propose_edit` wrote in such a folder.
+conversation, by the same rule, and in what `propose_edit` wrote in such a folder; that it was named is kept in a row
+(`DevAideAgentsFileNamed`), so it holds after a restart and on any node, and is swept with its conversation.
 
 **The role skills** (`skill/hemp-*.md`, [plans/Dev-HEMP.md §10](../../plans/Dev-HEMP.md#10-agents)) do or draft the
 HEMP steps, each citing the sections of the [book](../../runtime/components/dev/dev-aide/book/README.md) it works from,
