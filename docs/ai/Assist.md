@@ -665,8 +665,10 @@ defined in `Commons/Calendar.xml`, work by the functions that the screens' trans
 
 - **The card** says in words what is made or moved, from when to when, and right after it who is told: each person by name, and whether by a
   notice in the app or by email, with the address, and whom nothing can reach. It says what they get (an email's calendar file
-  names everyone on the event), who is busy then and where the user is not the organizer. What people typed comes last and whole: a
-  call with more than a card can show is refused. The answer names only those who were in fact invited or told. What would be refused (a room that is taken, an event that the user may not change) is told to the agent, and nobody
+  names everyone on the event), who is busy then and where the user is not the organizer. What people typed comes last and whole,
+  except that a new event too large for its card is told in short: the card says so, names the first five people of each kind
+  with how many there are, and shows the description's start with how many characters and lines it has in all; its Details
+  have the whole call. A call that does not fit even so is refused. The answer names only those who were in fact invited or told. What would be refused (a room that is taken, an event that the user may not change) is told to the agent, and nobody
   is asked. A change of it between the card and the approval, such as another booking of the room, stops the call.
 - **People** are named by name or by party id, among those the user may reach. A name that fits several is not guessed: the
   agent is told who they are, to ask.
