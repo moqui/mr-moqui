@@ -1757,6 +1757,26 @@ fn status_line(view: &View, props: &Value, lines: &mut Vec<Line>) {
             Span::new(format!("calculated in {millis:.0} ms"), Role::Muted)
         });
     }
+    // the formulas the last calculation had no time for (`calc@max-ms`): they show #CALC!
+    if let Some(late) = view.room["lateCount"].as_i64().filter(|late| *late > 0) {
+        let named: Vec<&str> = view.room["lateCells"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .take(3)
+            .collect();
+        let more = if usize::try_from(late).unwrap_or(usize::MAX) > named.len() {
+            ", ..."
+        } else {
+            ""
+        };
+        line.push(Span::new(" · ", Role::Muted));
+        line.push(Span::new(
+            format!("{late} not calculated in time: {}{more}", named.join(", ")),
+            Role::Warning,
+        ));
+    }
     if !view.message.is_empty() {
         if line.iter().any(|span| !span.text.is_empty()) {
             line.push(Span::new(" · ", Role::Muted));

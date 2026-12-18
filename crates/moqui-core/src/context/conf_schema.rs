@@ -699,7 +699,7 @@ pub static CATALOG: &[Unit] = &[
     )
     .attrs(&[("request-log", Class::Restart("read once"))]),
     single("report", Class::Live),
-    // CalcGrid: slow-ms is read at each evaluation (plans/archive/IronCalc-DB2.md CG1.4)
+    // CalcGrid: slow-ms and max-ms are read at each evaluation (plans/archive/IronCalc-DB2.md CG1.4)
     single("calc", Class::Live),
     single("resource-watch", Class::Live),
     // the artifact index reads index-writers at each write

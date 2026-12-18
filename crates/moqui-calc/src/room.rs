@@ -110,6 +110,20 @@ pub fn slow_ms() -> f64 {
         .unwrap_or(DEFAULT_SLOW_MS)
 }
 
+/// How long a calculation may take, in milliseconds, when the conf does not say.
+const DEFAULT_MAX_MS: u64 = 2000;
+
+/// How long a calculation of an open document, a save or a refresh may take: the conf setting `calc@max-ms`, read each
+/// time, 2,000 ms when it is not a number, and no limit for 0. Past it the formulas not done hold `#CALC!`, "not
+/// calculated in time", and the others keep their values ([`Room::late_cells`]), so a slow formula holds up the others
+/// who have the sheet open no longer than that.
+#[must_use]
+pub fn max_ms() -> Option<Duration> {
+    let set = moqui_core::context::conf_env::setting("calc@max-ms");
+    let ms = set.trim().parse::<u64>().unwrap_or(DEFAULT_MAX_MS);
+    (ms > 0).then(|| Duration::from_millis(ms))
+}
+
 /// The engine's model for a room. The room keeps its own history and log ([`Room::apply_ops`], [`crate::log`]), so the
 /// engine keeps neither: they would grow for as long as the room is open.
 fn user_model(model: Model<'static>) -> UserModel<'static> {
@@ -308,6 +322,7 @@ impl Room {
         formats::trim_merges(&mut model, &id);
         let data_names: Vec<String> = data_rows.iter().map(|(name, _)| name.clone()).collect();
         rules::trim_rules(&mut model, &id, &data_names);
+        model.set_evaluation_time_limit(max_ms());
         let started = Instant::now();
         model.evaluate();
         let took = elapsed_ms(started);
@@ -478,6 +493,26 @@ impl Room {
         fill::stored_form(&self.model.to_bytes(), &self.data_rows)
     }
 
+    /// The formulas that hold `#CALC!` because a calculation ran out of time ([`max_ms`]), as `Sheet!A1`, in order.
+    #[must_use]
+    pub fn late_cells(&self) -> Vec<String> {
+        let model = self.model();
+        model
+            .late_cells()
+            .iter()
+            .map(|cell| {
+                let sheet = model
+                    .workbook
+                    .worksheets
+                    .get(cell.sheet as usize)
+                    .map_or("", |worksheet| worksheet.name.as_str());
+                let column = moqui_core::workbook::ironcalc::base::expressions::utils::number_to_column(cell.column)
+                    .unwrap_or_default();
+                format!("{sheet}!{column}{}", cell.row)
+            })
+            .collect()
+    }
+
     /// What the open workbook takes in memory, in bytes: the engine's estimate of its cells, texts and dependencies.
     #[must_use]
     pub fn memory_bytes(&self) -> usize {
@@ -543,6 +578,7 @@ impl Room {
             .map(|sheet| sheet.name.clone())
             .collect();
         let mut model = fill::fill(base, &rows)?;
+        model.set_evaluation_time_limit(max_ms());
         let started = Instant::now();
         model.evaluate();
         self.timed(elapsed_ms(started), true);
@@ -857,6 +893,10 @@ impl Room {
     /// Evaluate the workbook, and time it.
     pub fn evaluate(&mut self) {
         self.model.resume_evaluation();
+        // read each time, as calc@slow-ms is: a conf reload applies at the next calculation
+        if !self.tried {
+            self.model.set_evaluation_time_limit(max_ms());
+        }
         let started = Instant::now();
         self.model.evaluate();
         let full = self.model.last_changes().full;

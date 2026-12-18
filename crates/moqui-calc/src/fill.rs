@@ -605,6 +605,8 @@ pub fn stored_form(bytes: &[u8], data: &[(String, usize)]) -> Result<Vec<u8>, Er
     }
     workbook.shared_strings = kept;
     let mut model = Model::from_workbook(workbook, "en").map_err(engine)?;
+    // a save is held to the time an open document is (calc@max-ms)
+    model.set_evaluation_time_limit(crate::room::max_ms());
     model.evaluate();
     Ok(model.to_bytes())
 }
