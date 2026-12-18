@@ -423,6 +423,28 @@ pub fn locate<'a>(roots: &'a [Root], path: &Path) -> Option<(&'a Root, String)> 
         })
 }
 
+/// Record that the AGENTS.md of the root at `location` is not followed by itself (`instructionsTrusted` N), as for a
+/// repository cloned here, which would else be followed once it loads as a component: its row, made when there is none.
+///
+/// # Errors
+///
+/// When the row cannot be read or written.
+pub fn not_followed(facade: &EntityFacade, location: &Path) -> Result<(), Error> {
+    let location = location.canonicalize().unwrap_or_else(|_| location.to_path_buf());
+    let mut row = match root_row(facade, &location) {
+        Some(row) => row,
+        None => {
+            let mut row = facade.make_value(ROOT_ENTITY)?;
+            row.set_sequenced_id_primary(facade)?;
+            row.set("location", Value::string(location.display().to_string()));
+            row
+        }
+    };
+    row.set("instructionsTrusted", Value::string("N"));
+    row.create_or_update(facade)?;
+    Ok(())
+}
+
 /// The `DevAideRoot` row of a root's location, when Settings has one.
 pub fn root_row(facade: &EntityFacade, location: &Path) -> Option<moqui_core::entity::EntityValue> {
     facade

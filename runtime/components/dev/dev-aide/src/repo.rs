@@ -1003,6 +1003,9 @@ fn clone_repository(
         },
     );
     let output = output.checked("clone")?;
+    // a clone is another's repository: its AGENTS.md is not followed by itself once it loads as a component, until an
+    // administrator says so
+    crate::roots::not_followed(&context.facade, &parent.join(&name))?;
     let mut out = answer(&output);
     out.insert(
         "location".into(),

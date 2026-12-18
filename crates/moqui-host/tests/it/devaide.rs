@@ -3626,6 +3626,19 @@ fn the_git_depth_writes_on_scratch_repositories() {
         "{cloned:?} {}",
         gate.runtime.display()
     );
+    // another's repository: its AGENTS.md is not followed when it loads, as the instance would else follow a component's
+    let roots = call(&factory, "john.doe", &format!("{WS}get#Roots"), &[]).unwrap();
+    let roots = moqui_lib::json::to_json(&roots["roots"]);
+    let clone = roots
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|root| root["id"] == "cloned-site");
+    assert_eq!(
+        clone.map(|root| &root["instructionsTrusted"]),
+        Some(&serde_json::json!(false)),
+        "{roots}"
+    );
     assert!(call(
         &factory,
         "john.doe",
