@@ -83,6 +83,7 @@ pub(crate) fn start(manager_id: &str, ask: &Ask<'_>, limits: RunLimits) -> Resul
         parent_run_id: Some(manager_id.to_string()),
         mode,
         task: Some(ask.task.clone()),
+        defer_submit: ask.task.held,
         ..StartRequest::default()
     };
     super::start_run(&factory, &request).map_err(|error| format!("The worker could not start: {error}"))

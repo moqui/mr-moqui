@@ -219,6 +219,11 @@ pub(crate) struct Task {
     pub reminded: Option<i64>,
     /// Their time to decide ran out: it went on as [`SentAs::Done`] with no decision of theirs.
     pub timed_out: bool,
+    /// The files or components that a worker that writes was given: another open task of its manager with one of them is
+    /// refused.
+    pub paths: Vec<String>,
+    /// Where such a worker works, as what made it there said (`worktreeText`); empty for one that works in its manager's tree.
+    pub worktree: String,
     row: EntityValue,
 }
 
@@ -263,6 +268,10 @@ impl Task {
             asked: row.get("askedDate").and_then(crate::millis_of),
             reminded: row.get("remindedDate").and_then(crate::millis_of),
             timed_out: text_of(row, "decisionChannel").as_deref() == Some(TIME),
+            paths: text_of(row, "pathsJson")
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default(),
+            worktree: text("worktreeText"),
             row: row.clone(),
         }
     }
@@ -398,6 +407,10 @@ pub struct TaskStart {
     pub waits: bool,
     /// The task this is another turn of, which ended before.
     pub again: Option<String>,
+    /// The files or components the worker changes ([`Task::paths`]).
+    pub paths: Vec<String>,
+    /// The caller hands the run to the pool ([`super::submit_started`]) once what it works in is made.
+    pub held: bool,
 }
 
 /// A part of a manager's budget.
@@ -605,7 +618,70 @@ pub(super) fn begin(
     ] {
         row.set(field, value);
     }
+    if !start.paths.is_empty() {
+        row.set("pathsJson", Value::string(json!(start.paths).to_string()));
+    }
     row.create(facade)
+}
+
+/// Keep where the worker of `task_id` works (`worktreeText`), as what made it there says.
+///
+/// # Errors
+///
+/// Returns an error when the row cannot be written.
+pub(crate) fn set_worktree(facade: &EntityFacade, task_id: &str, text: &str) -> Result<(), Error> {
+    let mut task = load(facade, task_id)?.ok_or_else(|| Error::new(format!("there is no task {task_id}")))?;
+    task.set(facade, vec![("worktreeText", Value::string(text))])
+}
+
+/// The open tasks of the conversation `conversation_id` that were given one of `paths`, or a path inside one or around one,
+/// each with the path it shares.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub(crate) fn sharing(
+    facade: &EntityFacade,
+    conversation_id: &str,
+    paths: &[String],
+) -> Result<Vec<(Task, String)>, Error> {
+    let mut found = Vec::new();
+    for task in of_conversation(facade, conversation_id)? {
+        if task.state != TaskState::Working {
+            continue;
+        }
+        let shared = task
+            .paths
+            .iter()
+            .find(|own| paths.iter().any(|path| meets(&path_key(own), &path_key(path))));
+        if let Some(shared) = shared.cloned() {
+            found.push((task, shared));
+        }
+    }
+    Ok(found)
+}
+
+/// A path as it is compared: `component://site/entity` and `site:entity` alike, with no `./` before or `/` after it.
+pub(crate) fn path_key(path: &str) -> String {
+    let path = path.trim().replace('\\', "/");
+    let path = path.strip_prefix("component://").map_or_else(
+        || match path.split_once(':') {
+            Some((root, rest)) if !root.contains('/') => format!("{root}/{}", rest.trim_start_matches('/')),
+            _ => path.clone(),
+        },
+        str::to_string,
+    );
+    path.trim_start_matches("./").trim_end_matches('/').to_string()
+}
+
+/// Whether two paths are one, or one of them is in the other.
+fn meets(one: &str, other: &str) -> bool {
+    let within = |inner: &str, outer: &str| {
+        inner
+            .strip_prefix(outer)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    !one.is_empty() && !other.is_empty() && (within(one, other) || within(other, one))
 }
 
 /// What a worker's run left: its last answer, and the pictures of its tools' results that the answer names.
