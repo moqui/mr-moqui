@@ -107,6 +107,7 @@ fn after(scratch: &Scratch, session: &Session, roots: &[Root], keep: &[&str], ru
             found.map(|found| found.path).map_err(|err| err.to_string())
         },
         max_bytes: 10_000,
+        generated_max_bytes: 100_000,
     };
     sort(&source, &changes, &Keep::of(&globs(keep), "").unwrap())
 }
@@ -263,4 +264,29 @@ fn too_many_files_do_not_come_back() {
     assert!(sorted.refused[0].1.contains("keep fewer"), "{:?}", sorted.refused[0]);
     let told = sorted.told();
     assert_eq!(told["notBroughtBackMore"], MAX_FILES + 1 - super::MAX_REFUSED);
+}
+
+/// A file that git marks generated comes back past the editor's size, as its generator wrote it whole, and is not counted
+/// in what a call brings back; another of that size does not.
+#[test]
+fn a_generated_file_comes_back_past_the_editors_size() {
+    let scratch = Scratch::new("files-generated");
+    let session = session(&scratch, &["stock"]);
+    let roots = [root("stock-wt", &scratch.0.join("wt-stock"))];
+    std::fs::write(
+        scratch.0.join("wt-stock/.gitattributes"),
+        "service/bundle.js linguist-generated=true\n",
+    )
+    .unwrap();
+    let big = "x".repeat(20_000);
+    let sorted = after(&scratch, &session, &roots, &["**/*.js"], |tree| {
+        let service = tree.join(ADDON).join("stock/service");
+        std::fs::create_dir_all(&service).unwrap();
+        std::fs::write(service.join("bundle.js"), &big).unwrap();
+        std::fs::write(service.join("by-hand.js"), &big).unwrap();
+    });
+    assert_eq!(back(&sorted), ["stock-wt:service/bundle.js"], "{:?}", sorted.refused);
+    assert_eq!(sorted.back[0].text.as_deref().map(str::len), Some(20_000));
+    let hand = format!("{ADDON}/stock/service/by-hand.js");
+    assert!(!why(&sorted, &hand).is_empty(), "{:?}", sorted.refused);
 }

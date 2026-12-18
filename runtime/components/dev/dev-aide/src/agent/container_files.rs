@@ -135,6 +135,9 @@ pub(super) struct Source<'a> {
     pub resolve: &'a dyn Fn(&str) -> Result<PathBuf, String>,
     /// The most bytes of a file that the editor writes.
     pub max_bytes: u64,
+    /// The most of one that git marks generated, which its generator wrote whole in the run, and which is not counted in
+    /// what one call brings back.
+    pub generated_max_bytes: u64,
 }
 
 /// What became of the files a command changed.
@@ -239,9 +242,14 @@ pub(super) fn sort(source: &Source<'_>, changes: &[Change], keep: &Keep) -> Sort
             sorted.others.push((change.path.clone(), word(change.what)));
             continue;
         }
-        match bring(source, change, origin.as_ref()) {
+        let generated = origin
+            .as_ref()
+            .is_some_and(|at| source.git.is_generated(&at.top, &at.relative));
+        match bring(source, change, origin.as_ref(), generated) {
             Ok(file) => {
-                bytes += file.text.as_ref().map_or(0, String::len);
+                if !generated {
+                    bytes += file.text.as_ref().map_or(0, String::len);
+                }
                 if change.mode_changed {
                     sorted.text_alone.push(change.path.clone());
                 }
@@ -267,7 +275,7 @@ pub(super) fn sort(source: &Source<'_>, changes: &[Change], keep: &Keep) -> Sort
 }
 
 /// The change of the file at `change`, for the change set, or why it does not come back.
-fn bring(source: &Source<'_>, change: &Change, origin: Option<&Origin>) -> Result<FileChange, String> {
+fn bring(source: &Source<'_>, change: &Change, origin: Option<&Origin>, generated: bool) -> Result<FileChange, String> {
     match change.what {
         What::Link => return Err("a link never comes back".into()),
         What::Special => {
@@ -313,7 +321,12 @@ fn bring(source: &Source<'_>, change: &Change, origin: Option<&Origin>) -> Resul
     if change.what == What::Deleted {
         return Ok(FileChange { delete: true, ..file });
     }
-    let bytes = source.tree.read(&change.path, source.max_bytes)?;
+    let most = if generated {
+        source.generated_max_bytes.max(source.max_bytes)
+    } else {
+        source.max_bytes
+    };
+    let bytes = source.tree.read(&change.path, most)?;
     let (text, _) = decode(&bytes).ok_or("it is not a text")?;
     Ok(FileChange {
         base_hash: source

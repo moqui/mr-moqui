@@ -1244,6 +1244,7 @@ The `dev-aide` conf element (the component's `MoquiConf.xml`; Settings stores so
 | `git-command` | git | The git command |
 | `git-read-timeout-seconds`, `git-network-timeout-seconds`, `git-write-timeout-seconds` | 15, 300, 120 | Seconds |
 | `max-edit-bytes` | 2097152 | The largest file the editor and Replace write |
+| `generated-max-bytes` | 16777216 | The largest file that git marks generated (`linguist-generated`), which its generator writes whole: a command in an agent's container brings it back, and a change set writes it |
 | `local-run-memory-mb`, `local-run-pids` | 4096, 1024 | Each run in a job's image |
 | `local-run-timeout-minutes` | 60 | After which a run in the image is stopped |
 | `local-run-limit` | 2 | Runs in the image a user may have going |

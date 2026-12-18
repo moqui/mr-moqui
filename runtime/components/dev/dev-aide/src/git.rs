@@ -399,6 +399,17 @@ impl Git {
         Ok(left)
     }
 
+    /// Whether git marks `relative` of the repository at `repo` generated (its `linguist-generated` attribute set or true):
+    /// a file its generator writes whole, never edited. False when git does not say.
+    #[must_use]
+    pub fn is_generated(&self, repo: &Path, relative: &str) -> bool {
+        self.read(repo, &["check-attr", "linguist-generated", "--", relative])
+            .is_ok_and(|out| {
+                let value = out.trim().rsplit(": ").next().unwrap_or_default();
+                value == "set" || value == "true"
+            })
+    }
+
     /// A read whose failure is an error.
     ///
     /// # Errors

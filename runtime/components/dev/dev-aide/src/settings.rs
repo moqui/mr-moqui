@@ -47,6 +47,9 @@ pub struct Settings {
     pub git_write_timeout: Duration,
     /// Text over this opens read only.
     pub max_edit_bytes: u64,
+    /// The most bytes of a file that git marks generated (`linguist-generated`), which its generator writes whole: a
+    /// command in a container brings it back, and a change set writes it.
+    pub generated_max_bytes: u64,
     /// Roots the conf adds: (location, label).
     pub roots: Vec<(PathBuf, String)>,
     /// Paths left out of every root, as written (`runtime/db/**`).
@@ -94,6 +97,7 @@ impl Settings {
             git_network_timeout: seconds("git-network-timeout-seconds", 300),
             git_write_timeout: seconds("git-write-timeout-seconds", 120),
             max_edit_bytes: attr("max-edit-bytes").parse().unwrap_or(2_097_152),
+            generated_max_bytes: attr("generated-max-bytes").parse().unwrap_or(16_777_216),
             roots: Vec::new(),
             excludes: Vec::new(),
             local_run_memory_mb: attr("local-run-memory-mb").parse().unwrap_or(4096),

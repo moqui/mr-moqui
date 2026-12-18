@@ -4121,6 +4121,10 @@ along with this software (see the LICENSE.md file). If not, see
                 Seconds a write (which may run hooks) may take (was git-write-timeout).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-edit-bytes" type="xs:string" default="2097152"><xs:annotation><xs:documentation>A
                 text over this many bytes opens read only.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="generated-max-bytes" type="xs:string" default="16777216"><xs:annotation><xs:documentation>
+                The most bytes of a file that git marks generated (linguist-generated), which its generator writes whole:
+                a command in an agent's container brings it back and a change set writes it, where another file is held
+                to max-edit-bytes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="local-run-memory-mb" type="xs:string" default="4096"><xs:annotation><xs:documentation>Run
                 locally in a job's image: the memory of its container, in MB.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="local-run-pids" type="xs:string" default="1024"><xs:annotation><xs:documentation>The
