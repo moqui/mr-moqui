@@ -497,13 +497,14 @@ impl Landing {
     }
 
     /// Make the merge commit, with the author `env` says, and bring the tree it lands in forward to it. The commit is made of the
-    /// very tree that was shown, beside the working tree: until it is there, signed where git is set up so, nothing of that
-    /// changes, and git then brings in its files or, where one is in the way, none of them.
+    /// very tree that was shown, beside the working tree: until it is there, signed where git is set up so and `sign` (a person
+    /// approved it: a signature is its owner's word), nothing of that changes, and git then brings in its files or, where one is
+    /// in the way, none of them.
     ///
     /// # Errors
     ///
     /// Why it has not landed.
-    pub(super) fn make(&self, git: &Git, env: &[(&str, String)], message: &str) -> Result<String, NotMade> {
+    pub(super) fn make(&self, git: &Git, env: &[(&str, String)], message: &str, sign: bool) -> Result<String, NotMade> {
         let dir = &self.pair.into.dir;
         let not = |why: String| NotMade {
             why,
@@ -514,7 +515,7 @@ impl Landing {
                 .and_then(|out| out.checked(if args[0] == "-c" { args[2] } else { args[0] }))
                 .map_err(|why| not(why.to_string()))
         };
-        let sign = if self.signed { "-S" } else { "--no-gpg-sign" };
+        let sign = if self.signed && sign { "-S" } else { "--no-gpg-sign" };
         let made = run(&[
             "commit-tree",
             &self.tree,

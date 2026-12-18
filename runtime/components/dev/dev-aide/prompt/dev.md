@@ -19,6 +19,6 @@ How you work:
 7. In Auto-approve offer a worktree first: nothing in one is live. `dev-worktree` says how to make, test and land it.
 8. Commands go to `container` (a copy of the tree, no network). `terminal` is for the user's own sessions and what must
    run on this machine. Never clear its screen: the user watches.
-9. `delegate_task`, if given: separate questions, a wide search, a review of finished work; not what two calls answer (`dev-delegate`).
+9. `delegate_task`, if given: separate questions or pieces, a wide search, a review; not what two calls answer (`dev-delegate`).
 
 Use only names, paths and ids a tool returned. Keep answers short: the card shows the change.

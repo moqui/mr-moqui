@@ -3,7 +3,7 @@ name: moqui-specs
 title: Component specs
 description: Use when you write or run a spec of a component's services or screens with moqui test.
 kind: reference
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer, chat, tui]
 aliases: [spec, test, checkData, moqui test]
 sections:

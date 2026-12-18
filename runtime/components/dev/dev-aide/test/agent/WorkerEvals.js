@@ -140,6 +140,27 @@ const longestPrompt = (runId) => Math.max(0, ...callsOf(runId).map((row) => numb
 const together = (runs) => Math.max(0, ...runs.map((one) => runs.filter((other) => other.started <= one.started && other.ended > one.started).length))
 const runsOf = (run, agentId) => run.runs.filter((one) => one.agentId === agentId)
 
+// What is wrong with the models of a run: each step is by the model its agent is bound to, the manager's where a worker is bound
+// to none, with no fallback; and what each model spent adds up to what the manager was charged.
+const modelsWrong = (run) => {
+    const wrong = []
+    for (const one of run.runs) {
+        const expected = (one.agentId !== "dev" && binding(one.agentId)) || binding("assist")
+        for (const step of one.steps) {
+            if (step.fellBackFrom) wrong.push(`${one.agentId} answered with ${step.modelId} in place of ${step.fellBackFrom}`)
+            else if (expected && step.modelId !== expected) wrong.push(`${one.agentId} answered with ${step.modelId}, not ${expected}`)
+        }
+    }
+    for (const turn of run.turns) {
+        const tokens = Object.values(turn.models).reduce((sum, one) => sum + one.tokens, 0)
+        const row = ec.entity.find("moqui.agent.AgentRun").condition("agentRunId", turn.runId).useCache(false).one()
+        const charged = number(row.inputTokens) + number(row.outputTokens)
+        // the manager's totals have no side calls (a title, a summary)
+        if (tokens < charged || tokens - charged > tokens * 0.05) wrong.push(`the models used ${tokens} tokens, and the run was charged ${charged}`)
+    }
+    return [...new Set(wrong)]
+}
+
 // The report of one run, the same for a run with workers and one by one agent: whether it is right and how it was delegated
 // apart, then what it took.
 const told = (run, judged) => {
@@ -191,7 +212,7 @@ let before = []
 // A context of 131,072 tokens and `contexts` of them for each local model that is bound to one of these agents, so that each agent
 // at work at once has its own; restoreLocal puts back what was there.
 const setLocal = (contexts) => {
-    const bound = new Set(["assist", "dev-explore", "dev-review"].map(binding).map((model) => LOCAL[model]).filter(Boolean))
+    const bound = new Set(["assist", "dev-explore", "dev-review", "dev-implement"].map(binding).map((model) => LOCAL[model]).filter(Boolean))
     for (const localModelId of bound) {
         const row = ec.entity.find(LOCAL_MODEL).condition("localModelId", localModelId).useCache(false).one()
         const had = row ? row.getMap() : null
@@ -215,4 +236,4 @@ const restoreLocal = () => {
 }
 
 ;({ planted, finishedChange, dropChange, changeRight, named, faultIn, hoursIn, factsIn, number, callsOf, longestPrompt, together, runsOf, told, setWorkers, binding,
-    setLocal, restoreLocal })
+    setLocal, restoreLocal, modelsWrong })

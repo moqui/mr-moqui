@@ -122,7 +122,6 @@ fn written(context: &Context, conversation: &str) -> Result<BTreeSet<PathBuf>, m
 pub(super) fn of(context: &Context, conversation: &str, root: Option<&str>) -> Result<Vec<Tree>, ToolError> {
     let fault = |why: String| ToolError::new("git", why);
     let git = context.git();
-    let most = Limits::of(&context.settings).disk_bytes();
     let path = |id: &str| {
         context
             .root(id)
@@ -158,16 +157,36 @@ pub(super) fn of(context: &Context, conversation: &str, root: Option<&str>) -> R
             trees.push((main.id.clone(), format!("main tree of {}", main.id), swap));
         }
     }
+    let trees = trees.into_iter().filter(|(id, ..)| root.is_none_or(|root| root == id));
+    looked(context, trees.collect(), own.as_ref())
+}
+
+/// What the worktrees of a worker's task change from where they left their manager's: each as the root to name, its label, and
+/// the manager's worktree with the worker's.
+///
+/// # Errors
+///
+/// When git does not say.
+pub(super) fn of_task(context: &Context, trees: Vec<(String, String, Swap)>) -> Result<Vec<Tree>, ToolError> {
+    looked(context, trees, None)
+}
+
+/// What differs in each of `trees`; with the files that `own` names alone, where it names them, and the others by name.
+fn looked(
+    context: &Context,
+    trees: Vec<(String, String, Swap)>,
+    own: Option<&BTreeSet<PathBuf>>,
+) -> Result<Vec<Tree>, ToolError> {
+    let fault = |why: String| ToolError::new("git", why);
+    let git = context.git();
+    let most = Limits::of(&context.settings).disk_bytes();
     let swaps: Vec<Swap> = trees.iter().map(|(_, _, swap)| swap.clone()).collect();
     let mut found = Vec::new();
     for (id, label, swap) in trees {
-        if root.is_some_and(|root| root != id) {
-            continue;
-        }
         let seen = tree::look(&git, &swaps, &swap.worktree, most).map_err(fault)?;
         let mut files = seen.changed.map_err(fault)?;
         let mut others = Vec::new();
-        if let Some(own) = &own {
+        if let Some(own) = own {
             let others_files;
             (files, others_files) = files
                 .into_iter()

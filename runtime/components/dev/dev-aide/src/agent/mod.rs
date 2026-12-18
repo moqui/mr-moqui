@@ -40,6 +40,7 @@ pub mod try_service;
 mod unjudged;
 pub mod vcs;
 mod worked;
+pub(crate) mod workers;
 
 use std::path::{Path, PathBuf};
 
@@ -88,7 +89,9 @@ fn context_in(conversation_id: &str, user_id: &str, least: Tier) -> Result<Conte
             return Err(gone
                 .hint("Answer with what you found before, and say that its tree is gone; the rest needs a new task."));
         }
-        for (main, worktree) in of(&context, &manager.conversation_id)? {
+        context.worker = true;
+        context.manager = of(&context, &manager.conversation_id)?;
+        for (main, worktree) in context.manager.clone() {
             if !context.redirect.iter().any(|(own, _)| *own == main) {
                 context.borrowed.push(worktree.clone());
                 context.redirect.push((main, worktree));
@@ -114,11 +117,20 @@ pub(crate) fn tree_gone(context: &Context, manager: &str, worker: &str) -> Resul
     }))
 }
 
-/// The conversation whose tree a run's tools work on, for what is kept of that tree: the worker's manager's.
+/// The conversation whose tree a run's tools work on, for what is kept of that tree: the worker's manager's, or its own for a
+/// worker with a worktree of its own.
 pub(crate) fn tree_conversation(ctx: &TurnContext<'_>, context: &Context) -> String {
     let Some(run) = ctx.run else {
         return String::new();
     };
+    if context.worker
+        && context
+            .redirect
+            .iter()
+            .any(|(_, tree)| !context.borrowed.contains(tree))
+    {
+        return run.conversation_id.clone();
+    }
     moqui_llm::run::managed_by(&context.facade, &run.conversation_id)
         .ok()
         .flatten()
@@ -126,8 +138,20 @@ pub(crate) fn tree_conversation(ctx: &TurnContext<'_>, context: &Context) -> Str
         .map_or_else(|| run.conversation_id.clone(), |manager| manager.conversation_id)
 }
 
-/// Refuse a write in `root` by a session that only reads it: a worktree of its manager's.
+/// Refuse a write in `root` by a session that only reads it: a worktree of its manager's, or for a worker any tree but its own
+/// worktrees.
 pub(crate) fn owned(context: &Context, root: &Root) -> Result<(), ToolError> {
+    let own = context.redirect.iter().any(|(_, tree)| *tree == root.id);
+    if context.worker && !own {
+        return Err(ToolError::new(
+            "not_yours",
+            format!(
+                "{} is not a worktree of yours: you change files only in the worktree made for your task. Say in your answer \
+                 what else should change.",
+                root.label
+            ),
+        ));
+    }
     if !context.borrowed.contains(&root.id) {
         return Ok(());
     }
@@ -163,12 +187,22 @@ pub(crate) fn session_root(context: &Context, id: &str) -> Result<String, ToolEr
     if id.is_empty() {
         return Err(ToolError::new("no_root", "Name the root."));
     }
-    let root = context
-        .root(id)
-        .map_err(|err| ToolError::new("no_root", err.to_string()))?;
+    // a loaded component's name stands for the root that holds it, where no root has that id
+    let root = match context.root(id) {
+        Ok(root) => root,
+        Err(err) => component_root(context, id).ok_or_else(|| ToolError::new("no_root", err.to_string()))?,
+    };
     let root = redirected(context, root);
     session_allows(context, root)?;
     Ok(root.id.clone())
+}
+
+/// The root that holds the loaded component `name`.
+fn component_root<'a>(context: &'a Context, name: &str) -> Option<&'a Root> {
+    let components = context.factory.components();
+    let dir = &components.iter().find(|info| info.name == name)?.location;
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
+    roots::locate(&context.roots, &dir).map(|(root, _)| root)
 }
 
 /// Refuse a root a session with worktrees may not reach (`crate::worktree::session_refusal`).
@@ -446,7 +480,7 @@ mod tests {
     /// line, and the dev agent lost its last rules so (an eval run logged the cut on every task).
     #[test]
     fn the_dev_agents_instructions_fit_their_cap() {
-        for name in ["dev", "dev-explore", "dev-review"] {
+        for name in ["dev", "dev-explore", "dev-review", "dev-implement"] {
             let file = format!("{}/prompt/{name}.md", env!("CARGO_MANIFEST_DIR"));
             let text = std::fs::read_to_string(file).unwrap();
             let length = format!("## Instructions for this agent\n{}", text.trim())

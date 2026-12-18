@@ -532,7 +532,7 @@ when the file loads.
 | `start` | The page the user is on: a path, or `{ path, parameters, title }` |
 | `user` | The user this task runs as, over the spec's |
 | `role` | The task's role, over the spec's |
-| `mode` | The mode its conversation starts in: `manual` (the default) or `plan` ([Assist, Modes](../ai/Assist.md#modes)) |
+| `mode` | The mode its conversation starts in: `manual` (the default), `plan` or `auto` ([Assist, Modes](../ai/Assist.md#modes)). In `auto` a write that Auto-approve judges calls the judge's bound model, in a replay too |
 | `say` | One message, or an array of messages, each a turn |
 | `attach` | The files the user attaches to the first message: a resource location (`component://tools/test/agent/images/delivery-note.png`) or a list, stored as the drawer stores them. On a live model not known to see images a task that attaches one is skipped |
 | `turns` | `[{ say, attach, expect }]`, with files and checks per turn, in place of `say` |

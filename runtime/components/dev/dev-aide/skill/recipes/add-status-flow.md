@@ -5,7 +5,7 @@ description: Use when the user wants records to move through statuses: a status 
 kind: procedure
 screens: [/apps, /apps/dev]
 requires: [site-customizing, moqui-dev]
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer]
 aliases: [status, workflow, state machine]
 risk: confirm

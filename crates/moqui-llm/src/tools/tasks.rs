@@ -43,6 +43,8 @@ use crate::text_of;
 /// The longest task or message a manager gives a worker, and the longest title.
 const TEXT_MAX: usize = 64_000;
 const TITLE_MAX: usize = 200;
+/// The most paths of a task.
+const PATHS_MAX: usize = 50;
 
 /// What a component adds to the tasks of some workers, so that they get it from the server and not in their manager's words: a
 /// reviewer's change, which the development tools (dev-aide) read from the tree. This crate knows nothing of what it is.
@@ -73,6 +75,55 @@ pub trait TaskAdds: Send + Sync {
     fn goes_on(&self, _ctx: &TurnContext<'_>, _worker: &str) -> Result<(), ToolError> {
         Ok(())
     }
+
+    /// Make ready for `giving` before it is given: for a worker that writes, the manager's own tree that its work begins from.
+    /// Out: what the manager is told of it, if anything.
+    ///
+    /// # Errors
+    ///
+    /// Why the task is not given, for the model.
+    fn prepares(&self, _ctx: &TurnContext<'_>, _giving: &Giving<'_>) -> Result<Option<String>, ToolError> {
+        Ok(None)
+    }
+
+    /// The paths of a task as they are compared with those of others: each as the repository it is in and its path there,
+    /// so that two names of one file meet. `None` from a component that does not know them.
+    ///
+    /// # Errors
+    ///
+    /// Why a path names nothing, for the model.
+    fn resolves(&self, _ctx: &TurnContext<'_>, _giving: &Giving<'_>) -> Result<Option<Vec<String>>, ToolError> {
+        Ok(None)
+    }
+
+    /// `giving` was given as the task `task_id` to the worker in the conversation `worker`, whose run has not begun: make
+    /// what it works in. Called again for a call made again, where what was made before is kept. Out: `text`, where it
+    /// works, for the task's record; `said`, that for the manager.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot work: the task is canceled then.
+    fn begun(
+        &self,
+        _ctx: &TurnContext<'_>,
+        _giving: &Giving<'_>,
+        _task_id: &str,
+        _worker: &str,
+    ) -> Result<Option<Added>, ToolError> {
+        Ok(None)
+    }
+}
+
+/// A task as `delegate_task` gives it, for [`TaskAdds::prepares`] and [`TaskAdds::begun`].
+#[derive(Clone, Copy, Debug)]
+pub struct Giving<'a> {
+    pub worker_id: &'a str,
+    /// The worker's rules let it change something.
+    pub writes: bool,
+    /// It keeps to local models and its manager does not: it writes nothing then ([`crate::run::wall`]).
+    pub walled: bool,
+    /// The files or components it changes, as the manager named them.
+    pub paths: &'a [String],
 }
 
 /// What is added to a task.
@@ -253,8 +304,9 @@ fn refused_to_read(class: Classification, facade: &EntityFacade, worker_id: &str
     })
 }
 
-/// `delegate_task`: start a worker.
-pub struct DelegateTask(ToolSpec);
+/// `delegate_task`: start a worker. With the workers that keep to local models where their manager does not
+/// ([`crate::run::wall`]).
+pub struct DelegateTask(ToolSpec, Vec<String>);
 
 impl DelegateTask {
     fn naming(workers: &[(AgentDef, bool)], class: Classification) -> Self {
@@ -284,6 +336,11 @@ impl DelegateTask {
                 about.push_str(" (keeps to local models)");
             }
         }
+        let walled = workers
+            .iter()
+            .filter(|(_, walled)| *walled)
+            .map(|(worker, _)| worker.agent_id.clone())
+            .collect();
         if workers.iter().any(|(_, walled)| *walled) {
             about.push_str(WALLED);
         }
@@ -304,12 +361,18 @@ impl DelegateTask {
                     "string",
                     "async (default): you go on at once. wait: you go on when it ended",
                 ),
+                Property::optional(
+                    "paths",
+                    "array",
+                    "For a worker that changes files: the files or components it changes (component://... or root:path), \
+                     its own; another open task with one of them is refused",
+                ),
             ]),
             class,
         );
         spec.title = "Give a task".to_string();
         spec.may_pause = true;
-        Self(spec)
+        Self(spec, walled)
     }
 }
 
@@ -317,6 +380,25 @@ impl Default for DelegateTask {
     fn default() -> Self {
         Self::naming(&[], Classification::Write)
     }
+}
+
+/// The `paths` of a call: at most [`PATHS_MAX`], each trimmed and not empty.
+fn paths_of(args: &Json) -> Result<Vec<String>, ToolOutcome> {
+    let given = args.get("paths").and_then(Json::as_array).cloned().unwrap_or_default();
+    let paths: Vec<String> = given
+        .iter()
+        .filter_map(Json::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+        .collect();
+    if paths.len() > PATHS_MAX || paths.iter().any(|path| path.chars().count() > TITLE_MAX * 2) {
+        return Err(fails(
+            "arguments",
+            format!("Name at most {PATHS_MAX} paths, a component or a folder for many files."),
+        ));
+    }
+    Ok(paths)
 }
 
 impl AgentTool for DelegateTask {
@@ -340,11 +422,15 @@ impl AgentTool for DelegateTask {
     }
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
-        let (manager_id, _, facade) = match place(ctx) {
+        let (manager_id, conversation_id, facade) = match place(ctx) {
             Ok(place) => place,
             Err(outcome) => return outcome,
         };
         let (agent_id, title, task) = (text(&args, "agent"), text(&args, "title"), text(&args, "task"));
+        let paths = match paths_of(&args) {
+            Ok(paths) => paths,
+            Err(outcome) => return outcome,
+        };
         if title.is_empty() || task.is_empty() || task.chars().count() > TEXT_MAX {
             return fails(
                 "arguments",
@@ -366,20 +452,75 @@ impl AgentTool for DelegateTask {
             Err(error) => return unread(&error),
         };
         let mut said = String::new();
+        let giving = Giving {
+            worker_id: &worker.agent_id,
+            writes: !only_reads(&facade, &worker.agent_id),
+            walled: self.1.contains(&worker.agent_id),
+            paths: &paths,
+        };
         let found = match known {
-            Some(task) => task,
+            Some(task) => {
+                // a call made again after a crash between the start and what the worker works in, whose run nobody handed on
+                if task.held && task.state == TaskState::Working {
+                    match made_for(ctx, &facade, &giving, &task) {
+                        Ok(made) => said.push_str(&made),
+                        // as the first call ends it: held with no tree, nothing would ever run it or let its paths go
+                        Err(outcome) => {
+                            ended_unmade(&facade, &manager_id, &task);
+                            return outcome;
+                        }
+                    }
+                    hand_on(&facade, &task);
+                }
+                task
+            }
             None => {
                 let refused = refused_in_plan(ctx, &facade, &worker.agent_id);
                 let class = self.0.classification;
                 if let Some(refused) = refused.or_else(|| refused_to_read(class, &facade, &worker.agent_id)) {
                     return refused;
                 }
+                let mut keys = paths.clone();
+                for registered in inventory::iter::<TaskAddsRegistration> {
+                    match registered.adds.resolves(ctx, &giving) {
+                        Ok(Some(resolved)) => keys = resolved,
+                        Ok(None) => {}
+                        Err(error) => return error.outcome(),
+                    }
+                }
+                match quietly(|| tasks::sharing(&facade, &conversation_id, &keys)) {
+                    Ok(shared) => {
+                        if let Some((other, path)) = shared.first() {
+                            return fails(
+                                "paths_taken",
+                                format!(
+                                    "Task {} ({}) has {path}: give each worker files or a component of its own, or wait \
+                                     until that task ended and its work was taken (vcs take) or dropped (vcs drop).",
+                                    other.task_id, other.title
+                                ),
+                            );
+                        }
+                    }
+                    Err(error) => return unread(&error),
+                }
+                let mut notes = Vec::new();
+                for registered in inventory::iter::<TaskAddsRegistration> {
+                    match registered.adds.prepares(ctx, &giving) {
+                        Ok(note) => notes.extend(note),
+                        Err(error) => return error.outcome(),
+                    }
+                }
+                // what was made stays if the task is not given after all, and the manager is told so then too
+                let made = notes.join(". ");
+                for note in &notes {
+                    said.push_str(&format!(". {note}"));
+                }
                 let task = match with_added(ctx, &worker.agent_id, task, true) {
                     Ok(added) => {
-                        said = added.said;
+                        said.push_str(&added.said);
                         added.text
                     }
-                    Err(outcome) => return outcome,
+                    Err(outcome) => return with_notes(outcome, &made),
                 };
                 // the run of the worker is the runtime's own record, also where the tool is a read
                 let _lifted = fence::lift();
@@ -392,20 +533,36 @@ impl AgentTool for DelegateTask {
                         title: crate::prompt::one_line(&title, TITLE_MAX),
                         waits,
                         again: None,
+                        paths: keys.clone(),
+                        held: giving.writes,
                     },
                 };
-                if let Err(why) = workers::start(&manager_id, &ask, limits_of(ctx)) {
-                    return fails("worker", why);
-                }
-                match quietly(|| tasks::of_call(&facade, &call_id)) {
-                    Ok(Some(task)) => {
-                        ctx.events
-                            .emit("worker.started", started(&manager_id, &task, &worker.name));
-                        task
+                let begun = match workers::start(&manager_id, &ask, limits_of(ctx)) {
+                    Ok(begun) => begun,
+                    Err(why) => return with_notes(fails("worker", why), &made),
+                };
+                let task = match quietly(|| tasks::of_call(&facade, &call_id)) {
+                    Ok(Some(task)) => task,
+                    Ok(None) => return with_notes(fails("worker", "The worker could not start."), &made),
+                    Err(error) => return with_notes(unread(&error), &made),
+                };
+                if giving.writes {
+                    match made_for(ctx, &facade, &giving, &task) {
+                        Ok(tree) => said.push_str(&tree),
+                        Err(outcome) => {
+                            ended_unmade(&facade, &manager_id, &task);
+                            return with_notes(outcome, &made);
+                        }
                     }
-                    Ok(None) => return fails("worker", "The worker could not start."),
-                    Err(error) => return unread(&error),
+                    if let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) {
+                        if let Err(error) = crate::run::submit_started(&factory, &begun) {
+                            tracing::error!("the run of task {} was not handed on: {error}", task.task_id);
+                        }
+                    }
                 }
+                ctx.events
+                    .emit("worker.started", started(&manager_id, &task, &worker.name));
+                task
             }
         };
         if waits {
@@ -420,6 +577,86 @@ impl AgentTool for DelegateTask {
 
     fn resume(&self, _ctx: &mut TurnContext<'_>, _args: Json, input: &ToolInput) -> ToolOutcome {
         waited(input)
+    }
+}
+
+/// Make what the worker of `task` works in ([`TaskAdds::begun`]), and keep it on the task. Out: what the manager is told of it.
+fn made_for(
+    ctx: &TurnContext<'_>,
+    facade: &EntityFacade,
+    giving: &Giving<'_>,
+    task: &Task,
+) -> Result<String, ToolOutcome> {
+    let (mut text, mut said) = (Vec::new(), String::new());
+    for registered in inventory::iter::<TaskAddsRegistration> {
+        let made = registered
+            .adds
+            .begun(ctx, giving, &task.task_id, &task.child_conversation_id)
+            .map_err(|error| error.outcome())?;
+        if let Some(made) = made {
+            text.push(made.text);
+            said.push_str(&format!(", {}", made.said));
+        }
+    }
+    let _lifted = fence::lift();
+    let text = (!text.is_empty()).then(|| text.join("\n"));
+    quietly(|| tasks::made(facade, &task.task_id, text.as_deref())).map_err(|error| unread(&error))?;
+    Ok(said)
+}
+
+/// `outcome`, a failure, with `made`: what was made for the task before, which stays.
+pub(crate) fn with_notes(outcome: ToolOutcome, made: &str) -> ToolOutcome {
+    if made.is_empty() {
+        return outcome;
+    }
+    let ToolOutcome::Failed(text) = outcome else {
+        return outcome;
+    };
+    let told = format!("The task was not given; what was made for it stays: {made}.");
+    match serde_json::from_str::<Json>(&text) {
+        Ok(mut error) if error.get("instruction").is_some_and(Json::is_string) => {
+            let instruction = error["instruction"].as_str().unwrap_or_default().to_string();
+            error["instruction"] = json!(format!("{instruction} {told}"));
+            ToolOutcome::Failed(error.to_string())
+        }
+        _ => ToolOutcome::Failed(format!("{text} {told}")),
+    }
+}
+
+/// Hand the held run of `task` to the pool, once what its worker works in is made. A failure is logged: the sweep takes it over.
+fn hand_on(facade: &EntityFacade, task: &Task) {
+    let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
+        return;
+    };
+    let run = match quietly(|| crate::run::load_run(facade, &task.child_run_id)) {
+        Ok(Some(run)) => run,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::error!("the run of task {} was not read: {error}", task.task_id);
+            return;
+        }
+    };
+    let started = crate::run::Started {
+        run_id: run.run_id,
+        conversation_id: run.conversation_id,
+        state: run.state,
+        queued: false,
+        existing: false,
+    };
+    if let Err(error) = crate::run::submit_started(&factory, &started) {
+        tracing::error!("the run of task {} was not handed on: {error}", task.task_id);
+    }
+}
+
+/// End the task whose worker had nothing made to work in, before its run began. A failure is logged: its run is stopped by the
+/// sweep then.
+fn ended_unmade(facade: &EntityFacade, manager_id: &str, task: &Task) {
+    let _lifted = fence::lift();
+    if let Err(error) = quietly(|| tasks::cancel(facade, manager_id, &task.task_id)) {
+        tracing::error!("task {} was not ended: {error}", task.task_id);
+    }
+    if let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) {
+        workers::stop(&factory, &task.child_run_id);
     }
 }
 

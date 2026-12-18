@@ -1,17 +1,19 @@
 ---
 name: dev-delegate
 title: Giving work to other agents
-description: Use when you would give a task to a worker (delegate_task): separate questions, a wide search, a review of finished work.
+description: Use when you would give a task to a worker (delegate_task): separate questions, a wide search, pieces of work to implement, a review of finished work.
 kind: procedure
 agents: [dev]
 surfaces: [drawer, chat, tui]
-aliases: [delegate, delegate_task, worker, workers, explore, review, subagent]
+aliases: [delegate, delegate_task, worker, workers, explore, implement, review, subagent]
 sections:
   when: When, and when not
   explore: Separate questions and wide searches
+  implement: Pieces of work
   review: A review of finished work
 ---
-Workers read this conversation's tree, its worktree where it has one, and change nothing. Each sees only the task you write.
+`dev-explore` and `dev-review` read this conversation's tree, its worktree where it has one, and change nothing. `dev-implement`
+writes, in a worktree of its own. Each sees only the task you write.
 
 ## When
 - **Several questions that do not need each other**, or one that takes reading in many places: a `dev-explore` for each, all in one
@@ -29,6 +31,17 @@ no two read the same files.
 What they find comes to you by itself. Go on with what does not need it, else `task_wait`. An answer has **Found**, with
 `file:line`, and **Not looked at**: read a place yourself before you change it, and ask again (`task_send`, same task) for what is
 missing.
+
+## Implement
+For a change with separate pieces, such as one per component. A small piece, or one that needs the others, you do yourself.
+- **Small tasks**: one piece each, which its own specs can check.
+- **The task** has the goal, the files or component (also in `paths`: no two open tasks share one), the specs to run, and what
+  not to touch. It begins at your worktree's last commit: commit yours first (`delegate_task` makes you a worktree if you have
+  none).
+- **Its answer** names its commits and the specs it ran. Read the change (`vcs` diff with `task`), then `vcs` take. One that
+  conflicts: `task_send` it your new head to merge (`vcs` merge_main), or make that part yourself and `vcs` drop it.
+- When all are in, run the specs of the whole, and give the whole to a fresh `dev-review` for each batch. Merge the latest
+  main (`vcs` merge_main) before you land; the user approves the landing once.
 
 ## Review
 Write the request in the user's own words, with what they decided since. Nothing of how you made it, what you think of it or

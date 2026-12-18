@@ -39,6 +39,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="conversationId"/>
             <parameter name="branch"/>
             <parameter name="newBranch" type="Boolean" default="false"/>
+            <parameter name="startPoint"><description>The commit a new branch begins at, by its whole hash: a worker's
+                manager's; HEAD of rootId by default</description></parameter>
             <parameter name="label"/>
         </in-parameters>
         <out-parameters>

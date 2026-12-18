@@ -45,23 +45,25 @@ impl Default for VcsTool {
              that this conversation's work changes, committed or not); commit named files with a summary (the user \
              approves); push the current branch (the user approves; for a site extender this is Publish, which commits \
              the site's changes and may name the activities they deliver). For work that is not live: worktree makes one of a \
-             root for this conversation, merge_main merges the main tree's branch into it, and land merges all of the \
-             conversation's worktrees into their main trees (the user approves each time; nothing is pushed). The skill \
-             dev-worktree has the steps.",
+             root for this conversation, merge_main merges the main tree's branch into it (a worker's: its manager's), and \
+             land merges all of the conversation's worktrees into their main trees (the user approves each time; nothing is \
+             pushed). The skill dev-worktree has the steps. A worker's task that changes files: diff with task reads its \
+             change, take merges what it committed into your worktree, drop removes its worktree (dev-delegate).",
             object(&[
                 Property::required(
                     "action",
                     "string",
-                    "status, diff, log, commit, push, worktree, merge_main or land",
+                    "status, diff, log, commit, push, worktree, merge_main, land, take or drop",
                 ),
                 Property::optional(
                     "root",
                     "string",
-                    "The root's id (a repository: my-site, mr-mantle ...), for all but land and a diff with no path",
+                    "The root's id (a repository: my-site, mr-mantle ...) or a loaded component's name, for all but land and a diff with no path",
                 ),
                 Property::optional("branch", "string", "worktree: the new branch's name, agent/... when none is given"),
                 Property::optional("path", "string", "diff, log: a path in the root"),
                 Property::optional("against", "string", "diff: main, where the conversation's worktree left its main tree"),
+                Property::optional("task", "string", "diff, take, drop: a worker's task, by its id or title"),
                 Property::optional("files", "array", "commit: the paths to commit"),
                 Property::optional("summary", "string", "commit, land: the message's first line"),
                 Property::optional("body", "string", "commit, land: the message's body"),
@@ -91,6 +93,9 @@ impl AgentTool for VcsTool {
         if action == "land" {
             return Some("land the conversation's worktrees".to_string());
         }
+        if let (Some("take" | "drop"), Some(task)) = (Some(action), arg(args, "task")) {
+            return Some(format!("{action} the work of task {task}"));
+        }
         let root = arg(args, "root")?;
         Some(match (action, arg(args, "path")) {
             ("commit", _) => {
@@ -108,7 +113,7 @@ impl AgentTool for VcsTool {
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
         if matches!(
             arg(&args, "action"),
-            Some("commit" | "push" | "worktree" | "merge_main" | "land")
+            Some("commit" | "push" | "worktree" | "merge_main" | "land" | "take" | "drop")
         ) {
             if let Some(refused) = approval::mode::refuse(ctx) {
                 return refused;
@@ -160,13 +165,25 @@ pub(super) fn call(name: &str, parameters: &[(&str, String)]) -> Result<Json, To
 }
 
 fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
-    match arg(args, "action") {
+    let context = session_context(ctx, Tier::View)?;
+    let action = arg(args, "action");
+    // what leaves a worker's own worktree is its manager's
+    if context.worker && matches!(action, Some("push" | "worktree" | "land" | "take" | "drop")) {
+        return Err(ToolError::new(
+            "not_yours",
+            "That is for the agent that gave you this task: commit your work in your worktree and say in your answer what you \
+             committed.",
+        ));
+    }
+    match action {
         Some("worktree") => return super::land::worktree(ctx, args),
         Some("merge_main") => return super::land::merge_main(ctx, args),
         Some("land") => return super::land::land(ctx, args),
+        Some("take") => return super::workers::take(ctx, args),
+        Some("drop") => return super::workers::drop_task(ctx, args),
+        Some("diff") if arg(args, "task").is_some() => return super::workers::diff(ctx, args),
         _ => {}
     }
-    let context = session_context(ctx, Tier::View)?;
     if arg(args, "action") == Some("diff") && (arg(args, "path").is_none() || arg(args, "against").is_some()) {
         let root = arg(args, "root").map(|id| main_of(&context, id)).transpose()?;
         let trees = super::worked::of(&context, &super::tree_conversation(ctx, &context), root.as_deref())?;
@@ -397,6 +414,7 @@ pub(super) fn approved(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json
         "push" => service("push#Remote", &[("rootId", root.clone())]),
         "worktree" => super::land::make_worktree(ctx, args),
         "merge_main" => super::land::make_merge_main(ctx, approval_id, args),
+        "take" => super::workers::taken(ctx, approval_id, args),
         other => Err(ToolError::new("bad_action", format!("{other} is not run"))),
     };
     match outcome {

@@ -482,11 +482,24 @@ fn an_agent_without_the_tools_of_the_core_prompt_has_a_short_base() {
         ] {
             assert!(!prefix.system_text.contains(told), "{told}: {base}");
         }
-        // one such tool, and it is the core prompt
+        // skills alone, for a worker that writes code: the catalog, which says how to load one
         let mut more = own.clone();
         more.push(ToolSpec::new("skill", "Load a skill.", serde_json::Value::Null));
         let prefix = build_prefix(&texts, &spec(Surface::Drawer, variant, &vars, &catalog, &[], &more));
+        let text = &prefix.system_text;
+        assert!(
+            !text.contains("## How you work") && text.contains("You are an agent in"),
+            "{text}"
+        );
+        assert!(
+            text.contains("## Skill catalog\nA skill is a guide") && text.contains("- screen-use:"),
+            "{text}"
+        );
+        // one such tool, and it is the core prompt
+        more.push(ToolSpec::new("search", "Search.", serde_json::Value::Null));
+        let prefix = build_prefix(&texts, &spec(Surface::Drawer, variant, &vars, &catalog, &[], &more));
         assert!(prefix.system_text.contains("## How you work") && prefix.system_text.contains("- screen-use:"));
+        assert!(!prefix.system_text.contains("A skill is a guide"));
     }
 }
 
