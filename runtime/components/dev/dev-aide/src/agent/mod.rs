@@ -262,13 +262,15 @@ pub(crate) fn not_read(context: &Context, named: &NamedFile<'_>, error: &std::io
     ToolError::new("not_read", text)
 }
 
-/// The roots a session may name, as `source` lists them: not a hosted one, which has no files, or one its worktrees keep
-/// it from.
+/// The roots a session may name, as `source` lists them: not a hosted one, which has no files, one its worktrees keep it
+/// from, or the worktree of another session or user.
 pub(crate) fn named_roots(context: &Context) -> impl Iterator<Item = &Root> {
-    context
-        .roots
-        .iter()
-        .filter(|root| root.hosted_branch.is_none() && session_allows(context, root).is_ok())
+    let own = |root: &Root| context.redirect.iter().any(|(_, worktree)| *worktree == root.id);
+    context.roots.iter().filter(move |root| {
+        root.hosted_branch.is_none()
+            && session_allows(context, root).is_ok()
+            && (root.worktree_of.is_none() || own(root))
+    })
 }
 
 /// `text`, and the roots that have a file or folder at `path` (after the root or component that was named): one that
@@ -280,16 +282,17 @@ pub(crate) fn meant(context: &Context, path: &str, named: Option<&Root>, text: S
         return text;
     }
     let named = named.map(|root| redirected(context, root).id.as_str());
-    let found: Vec<&str> = named_roots(context)
-        .filter(|root| {
-            let root = redirected(context, root);
-            named != Some(root.id.as_str())
-                && context
-                    .resolve(root, &relative)
-                    .is_ok_and(|resolved| resolved.path.exists())
-        })
-        .map(|root| root.id.as_str())
-        .collect();
+    let mut found: Vec<&str> = Vec::new();
+    for root in named_roots(context).map(|root| redirected(context, root)) {
+        let there = || {
+            context
+                .resolve(root, &relative)
+                .is_ok_and(|resolved| resolved.path.exists())
+        };
+        if named != Some(root.id.as_str()) && !found.contains(&root.id.as_str()) && there() {
+            found.push(&root.id);
+        }
+    }
     match (found.as_slice(), named.is_some()) {
         ([], _) => text,
         (found, true) => format!("{text} A file at {relative} is in {}.", found.join(", ")),
@@ -541,6 +544,33 @@ mod tests {
             let text = super::meant(&context, hidden, None, "No.".to_string());
             assert_eq!(text, "No.", "{hidden}");
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The roots a session names, and those a hint searches, have no worktree but its own: not another session's or
+    /// user's, with a worktree of its own or with none.
+    #[test]
+    fn the_roots_named_have_no_other_sessions_worktree() {
+        let (dir, mut roots) = three_roots("worktrees");
+        for (id, of) in [("base-1", "base"), ("base-2", "base")] {
+            std::fs::create_dir_all(dir.join(id).join("crates/moqui-llm/src/run")).unwrap();
+            std::fs::write(dir.join(id).join("crates/moqui-llm/src/run/gone.rs"), "x").unwrap();
+            let mut worktree = crate::workspace::Context::root_at(id, &dir.join(id));
+            worktree.worktree_of = Some(of.to_string());
+            roots.push(worktree);
+        }
+        let (_ec, mut context) = crate::workspace::Context::of_roots(roots);
+        let ids = |context: &crate::workspace::Context| -> Vec<String> {
+            super::named_roots(context).map(|root| root.id.clone()).collect()
+        };
+        let gone = "crates/moqui-llm/src/run/gone.rs";
+        assert_eq!(ids(&context), ["base", "home", "mantle"]);
+        assert_eq!(super::meant(&context, gone, None, "No.".to_string()), "No.");
+        context.redirect = vec![("base".to_string(), "base-1".to_string())];
+        // its worktree stands for the main tree, which it no longer reaches
+        assert_eq!(ids(&context), ["home", "mantle", "base-1"]);
+        let text = super::meant(&context, gone, None, "No.".to_string());
+        assert!(text.contains("base-1:") && !text.contains("base-2"), "{text}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
