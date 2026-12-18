@@ -81,3 +81,36 @@ fn a_roots_instructions_are_followed_as_set_else_when_found_and_a_worktree_as_it
     assert!(followed(&all[4]), "a worktree of the root found");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The roots the instance finds itself are those of its loaded components (their repository, or their directory in
+/// none), and no root the conf or Settings adds: only the first are discovered.
+#[test]
+fn only_the_roots_of_the_loaded_components_are_discovered() {
+    let dir = std::env::temp_dir().join(format!("discovered-{}", std::process::id()));
+    crate::workspace::Context::committed(&dir.join("app"), &[("component.xml", "<component name=\"app\"/>")]);
+    crate::workspace::Context::committed(&dir.join("added"), &[("AGENTS.md", "Theirs.\n")]);
+    let app = std::fs::canonicalize(dir.join("app")).unwrap();
+    let component = moqui_core::context::ComponentInfo {
+        name: "app".into(),
+        version: String::new(),
+        location: app.clone(),
+        depends_on: Vec::new(),
+        purposes: Vec::new(),
+    };
+    let ec = moqui_core::context::ExecutionContextFactory::test_context_with_components(
+        "",
+        moqui_core::service::ServicePools::idle(),
+        std::path::PathBuf::from("."),
+        vec![component],
+    );
+    let mut settings = crate::settings::Settings::of(ec.factory(), None);
+    settings.roots = vec![(dir.join("added"), "added".into())];
+    let all = roots(ec.factory(), &settings, None).unwrap();
+    let discovered = |path: &Path| {
+        let path = std::fs::canonicalize(path).unwrap();
+        all.iter().find(|root| root.path == path).map(|root| root.discovered)
+    };
+    assert_eq!(discovered(&app), Some(true), "{all:?}");
+    assert_eq!(discovered(&dir.join("added")), Some(false), "{all:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -85,8 +85,16 @@ fn what_an_administrator_set_is_followed_and_a_worktree_has_its_main_trees() {
             ("on", false, &[(FILE, "On text.\n")]),
         ],
     );
-    std::fs::create_dir_all(dir.join("on-1")).unwrap();
-    std::fs::write(dir.join("on-1").join(FILE), "Worktree text, written by an agent.\n").unwrap();
+    // a real worktree of it, whose own branch has another AGENTS.md committed, as an agent may have done there
+    let added = std::process::Command::new("git")
+        .args(["worktree", "add", "-q", "-b", "agent/wt", "../on-1"])
+        .current_dir(dir.join("on"))
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    Workspace::committed(&dir.join("on-1"), &[(FILE, "Worktree text, committed by an agent.\n")]);
     let mut worktree = Workspace::root_at("on-1", &dir.join("on-1"));
     made[0].instructions_trusted = Some(false);
     made[1].instructions_trusted = Some(true);
