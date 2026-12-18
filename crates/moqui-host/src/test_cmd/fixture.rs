@@ -341,26 +341,39 @@ fn prepare_database(runtime: &Path, framework: &Path, scratch: &Path, mode: DbMo
             failed_files: report.failed_files,
         });
     }
-    if let Some(dump) = dump {
-        if let Some(dir) = dump.parent() {
-            std::fs::create_dir_all(dir).map_err(io("could not create the snapshot directory"))?;
-            keep_runtime_env(scratch, dir)?;
+    if let Some(dir) = dump.as_deref().and_then(Path::parent) {
+        // in a directory of this run's own, put in place once whole: a run that stops in the save leaves no snapshot,
+        // and two runs that load at once never mix one's dump with the other's seal
+        let making = dir.with_extension(format!("{}.making", std::process::id()));
+        let _ = std::fs::remove_dir_all(&making);
+        std::fs::create_dir_all(&making).map_err(io("could not create the snapshot directory"))?;
+        mark_used(&making);
+        let saved = keep_runtime_env(scratch, &making)
+            .and_then(|()| crate::db::embedded::save_db(scratch, &cluster, &making.join("moqui.dump")).map(drop))
+            .and_then(|()| place_snapshot(&making, dir));
+        if saved.is_err() {
+            let _ = std::fs::remove_dir_all(&making);
         }
-        // the dump under a part name, put in place once whole: a run that stops in the save leaves no snapshot
-        let partial = dump.with_file_name("moqui.dump.partial");
-        crate::db::embedded::save_db(scratch, &cluster, &partial)?;
-        std::fs::rename(&partial, &dump).map_err(io("could not put the test snapshot in place"))?;
-        tracing::warn!("Saved the test database to {}", dump.display());
-        let dir = dump.parent().map(Path::to_path_buf);
-        if let Some(dir) = &dir {
-            mark_used(dir);
-        }
+        saved?;
+        tracing::warn!("Saved the test database to {}", dir.display());
         return Ok(Prepared {
-            snapshot: dir,
+            snapshot: Some(dir.to_path_buf()),
             ..Prepared::default()
         });
     }
     Ok(Prepared::default())
+}
+
+/// Put the whole snapshot at `making` in place at `dir`. Where another run put its own there first, that one stays, as a
+/// run may be restoring it, and this one goes: the two are loads of the same files.
+fn place_snapshot(making: &Path, dir: &Path) -> Result<(), Error> {
+    match std::fs::rename(making, dir) {
+        Ok(()) => Ok(()),
+        Err(_) if dir.join("moqui.dump").is_file() => {
+            std::fs::remove_dir_all(making).map_err(io("could not remove a test snapshot another run had made"))
+        }
+        Err(err) => Err(io("could not put the test snapshot in place")(err)),
+    }
 }
 
 /// The loader's `runtime/.env`, kept beside a snapshot's dump: the settings the load ran with.
