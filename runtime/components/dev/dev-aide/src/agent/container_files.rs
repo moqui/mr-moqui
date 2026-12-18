@@ -135,8 +135,8 @@ pub(super) struct Source<'a> {
     pub resolve: &'a dyn Fn(&str) -> Result<PathBuf, String>,
     /// The most bytes of a file that the editor writes.
     pub max_bytes: u64,
-    /// The most of one that git marks generated, which its generator wrote whole in the run, and which is not counted in
-    /// what one call brings back.
+    /// The most of one that the main tree marks generated, which its generator wrote whole in the run, and of all of them
+    /// that one call brings back; they are not counted in its other files' bytes.
     pub generated_max_bytes: u64,
 }
 
@@ -229,7 +229,8 @@ pub(super) fn sort(source: &Source<'_>, changes: &[Change], keep: &Keep) -> Sort
         }
     }
     let ignored = ignored(source.git, &rest);
-    let mut bytes = 0;
+    let generated = generated(source.git, &rest);
+    let (mut bytes, mut generated_bytes) = (0, 0);
     for (change, origin) in rest {
         if origin
             .as_ref()
@@ -244,11 +245,14 @@ pub(super) fn sort(source: &Source<'_>, changes: &[Change], keep: &Keep) -> Sort
         }
         let generated = origin
             .as_ref()
-            .is_some_and(|at| source.git.is_generated(&at.top, &at.relative));
+            .is_some_and(|at| generated.contains(&(at.top.clone(), at.relative.clone())));
         match bring(source, change, origin.as_ref(), generated) {
             Ok(file) => {
-                if !generated {
-                    bytes += file.text.as_ref().map_or(0, String::len);
+                let size = file.text.as_ref().map_or(0, String::len);
+                if generated {
+                    generated_bytes += size;
+                } else {
+                    bytes += size;
                 }
                 if change.mode_changed {
                     sorted.text_alone.push(change.path.clone());
@@ -258,12 +262,16 @@ pub(super) fn sort(source: &Source<'_>, changes: &[Change], keep: &Keep) -> Sort
             Err(why) => sorted.refused.push((change.path.clone(), why)),
         }
     }
-    if sorted.back.len() > MAX_FILES || bytes > MAX_BYTES {
+    let most_generated = usize::try_from(source.generated_max_bytes.max(source.max_bytes)).unwrap_or(usize::MAX);
+    if sorted.back.len() > MAX_FILES || bytes > MAX_BYTES || generated_bytes > most_generated {
         let why = format!(
-            "keep names {} changed files of {} KB in all, more than come back at once ({MAX_FILES} files, {} KB): keep fewer",
+            "keep names {} changed files of {} KB in all, and {} KB of generated files, more than come back at once \
+             ({MAX_FILES} files, {} KB, and {} KB of generated files): keep fewer",
             sorted.back.len(),
             bytes / 1024,
-            MAX_BYTES / 1024
+            generated_bytes / 1024,
+            MAX_BYTES / 1024,
+            most_generated / 1024
         );
         let back = std::mem::take(&mut sorted.back);
         sorted
@@ -337,6 +345,24 @@ fn bring(source: &Source<'_>, change: &Change, origin: Option<&Origin>, generate
         text: Some(text),
         ..file
     })
+}
+
+/// Those of `changes` that the head of their repository's main tree marks generated ([`Git::generated`]), each by its
+/// repository and its path there, asked once a repository.
+fn generated(git: &Git, changes: &[(&Change, Option<Origin>)]) -> HashSet<(PathBuf, String)> {
+    let mut by_top: BTreeMap<&Path, Vec<&str>> = BTreeMap::new();
+    for origin in changes.iter().filter_map(|(_, origin)| origin.as_ref()) {
+        by_top
+            .entry(origin.top.as_path())
+            .or_default()
+            .push(origin.relative.as_str());
+    }
+    let mut found = HashSet::new();
+    for (top, paths) in by_top {
+        let marked = git.generated(top, &paths);
+        found.extend(marked.into_iter().map(|path| (top.to_path_buf(), path)));
+    }
+    found
 }
 
 /// Those of `changes` that git ignores where they are from, each by its repository and its path there. Where git does not
