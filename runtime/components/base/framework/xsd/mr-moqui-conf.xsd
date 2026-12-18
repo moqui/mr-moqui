@@ -1744,8 +1744,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="auth-scheme" type="xs:string"><xs:annotation><xs:documentation>The prefix of the key,
                     Bearer by default; none for anthropic-messages</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="connect-timeout-seconds" type="xs:string" default="10"><xs:annotation><xs:documentation>
-                    Seconds a connection may take to open (was connect-timeout). Not applied yet: a call's connection
-                    opens within the call's own time.</xs:documentation></xs:annotation></xs:attribute>
+                    Seconds a connection to the endpoint may take to open, at least 1 (was connect-timeout), within the
+                    call's whole time: model calls, speech, transcription and the server's reported limits.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="idle-timeout" type="xs:string" default="120"><xs:annotation><xs:documentation>
                     Seconds without a byte of the response before the call fails as retryable.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="max-concurrent" type="xs:string"/>
@@ -1817,6 +1817,19 @@ along with this software (see the LICENSE.md file). If not, see
                     true: a call sends its conversation's id as prompt_cache_key, which a server keys its prompt cache
                     by (a moqui-ml-helper serve, OpenAI); false: never. Unset is the protocol's own: responses sends
                     it, chat-completions does not.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="cache-ttl" default="1h"><xs:annotation><xs:documentation>How long the prompt cache
+                    of an anthropic-messages model keeps a call's prefix: 1h or 5m. A 1-hour write costs twice the input
+                    price, a 5-minute one 1.25 times; a read costs the same either way and starts the time again.
+                    </xs:documentation></xs:annotation><xs:simpleType><xs:restriction base="xs:token">
+                    <xs:enumeration value="1h"/><xs:enumeration value="5m"/>
+                </xs:restriction></xs:simpleType></xs:attribute>
+                <xs:attribute name="prompt-cache-ttl"><xs:annotation><xs:documentation>OpenAI's prompt cache lifetime,
+                    sent as prompt_cache_options.ttl by chat-completions and responses: 30m or 12h (Responses only: on
+                    chat-completions it is a conf problem and not sent). Unset sends none: a model that does not take it (before GPT-5.6) refuses the
+                    call. A 12-hour write costs 2.5 times the input price where the usage counts it apart, else it is
+                    costed at price-cache-write.</xs:documentation></xs:annotation><xs:simpleType><xs:restriction
+                    base="xs:token"><xs:enumeration value="30m"/><xs:enumeration value="12h"/>
+                </xs:restriction></xs:simpleType></xs:attribute>
                 <xs:attribute name="image-max-side" type="xs:string" default="1568"><xs:annotation><xs:documentation>The
                     long side of an image sent to the model, in pixels: a larger image is scaled down to it. 256 to
                     2576, what Claude 4.7 and later take.</xs:documentation></xs:annotation></xs:attribute>
@@ -2201,8 +2214,12 @@ along with this software (see the LICENSE.md file). If not, see
                 and two more, at least 4; 4 on a CPU.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-memory-mb" type="xs:string" default="0"><xs:annotation><xs:documentation>What loaded
                 models may hold in all in the host's memory (a GPU's weights are the GPU's, not counted here); 0 is no cap beyond the free memory, against which every load is checked.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="idle-unload-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>How
+            <xs:attribute name="idle-unload-minutes" type="xs:string" default="120"><xs:annotation><xs:documentation>How
                 long a model with no caller stays loaded; 0 unloads it at once.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="parked-mb" type="xs:string" default="8192"><xs:annotation><xs:documentation>The RAM, in
+                MiB, a model that parks conversations off its GPUs (Qwen4) may park them in, past which the one used
+                longest ago goes: the parked_mb of a catalog model whose entry sets none. A model's Set up page sets
+                its own over it; 0 parks none.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="device" type="xs:string" default="auto"><xs:annotation><xs:documentation>cpu, metal, cuda,
                 vulkan (metal:1, cuda:1, vulkan:1 for another; Vulkan's discrete GPUs are numbered first) or auto (the
                 best GPU the helper has: CUDA, then Metal, which every macOS build has, then a discrete Vulkan GPU, then
@@ -2217,9 +2234,10 @@ along with this software (see the LICENSE.md file). If not, see
                 binary, else on the PATH) and its hello reports a working CUDA GPU, else moqui-ml-helper (the CPU; Metal
                 on a Mac; candle's Vulkan where it was built with glslc). Any other value is a program's name on the
                 PATH or a path (a program alone, no arguments).</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="helper-idle-exit-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>How
-                long the helper runs with no session open and no call before it is stopped, giving its memory back; it is
-                started again at the next use. 0 never stops it.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="helper-idle-exit-minutes" type="xs:string" default="120"><xs:annotation><xs:documentation>How
+                long the helper runs with no session open and no call before it is stopped, once it holds no loaded
+                model (each goes at its idle-unload-minutes), giving its memory back; it is started again at the next
+                use. 0 never stops it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="map-weights" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Whether
                 a GGUF's tensors held on the CPU, or on a Mac's GPU, are mapped from their file (its pages in the page
                 cache, read at their first use) rather than copied into the helper's memory; Unix only. false for model
@@ -4095,11 +4113,12 @@ along with this software (see the LICENSE.md file). If not, see
                 server: network git commands are off until an admin enables them.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="allow-upstream-edits" type="xs:string" default="false"/>
             <xs:attribute name="git-command" type="xs:string" default="git"/>
-            <xs:attribute name="git-read-timeout" type="xs:string" default="15"><xs:annotation><xs:documentation>Seconds
-                a git read may run.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="git-read-timeout-seconds" type="xs:string" default="15"><xs:annotation><xs:documentation>
+                Seconds a git read may run (was git-read-timeout).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="git-network-timeout-seconds" type="xs:string" default="300"><xs:annotation><xs:documentation>
                 Seconds a git command over the network (a fetch, pull or push) may run (was git-network-timeout).</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="git-write-timeout" type="xs:string" default="120"><xs:annotation><xs:documentation>Seconds a write (which may run hooks) may take.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="git-write-timeout-seconds" type="xs:string" default="120"><xs:annotation><xs:documentation>
+                Seconds a write (which may run hooks) may take (was git-write-timeout).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-edit-bytes" type="xs:string" default="2097152"><xs:annotation><xs:documentation>A
                 text over this many bytes opens read only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="local-run-memory-mb" type="xs:string" default="4096"><xs:annotation><xs:documentation>Run

@@ -3689,11 +3689,16 @@ along with this software (see the LICENSE.md file). If not, see
             page the user may not view (get#WikiViewScope; the R28 rule): through the search documents on WikiPage
             (any DataDocument whose primary entity is moqui.resource.wiki.WikiPage, such as Mantle's MantleWikiPage, with
             the content, title and last change get#WikiPageManualDocumentData adds) when search is available, else the
-            page paths. Each with its space, path, name, title, updatedDate (milliseconds) and updatedByUserId.</description>
+            page paths. Each with its space, path, name, title, updatedDate (milliseconds) and updatedByUserId. retrieval
+            hybrid also finds pages by meaning, fused with the words, when the install has an embedding model (the search's
+            semantic and hybrid capabilities; usedMeaning says so), else by the words alone; the view scope is the search's
+            filter on every branch and is checked again on each hit.</description>
         <in-parameters>
             <parameter name="text" required="true"/>
             <parameter name="wikiSpaceId"/>
             <parameter name="limit" type="Integer" default="20"/>
+            <parameter name="retrieval" default-value="lexical"><description>lexical (the words), or hybrid (by meaning too,
+                where an embedding model is set up)</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="pageList" type="List"><parameter name="page" type="Map">
@@ -3701,10 +3706,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <parameter name="pageName"/><parameter name="title"/><parameter name="updatedDate"/><parameter name="updatedByUserId"/>
             </parameter></parameter>
             <parameter name="usedIndex" type="Boolean"/>
+            <parameter name="usedMeaning" type="Boolean"/>
         </out-parameters>
         <actions><script><![CDATA[
             pageList = []
             usedIndex = false
+            usedMeaning = false
             const needle = String(text || '').trim()
             if (!needle) return
             const scope = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiViewScope').call()
@@ -3733,11 +3740,18 @@ along with this software (see the LICENSE.md file). If not, see
             }
             if (documentTypes.length) {
                 try {
-                    const all = [{field: {name: 'wikiSpaceId', op: 'in', values: spaceIds}}, {text: {terms: needle, match: 'prefix'}}]
-                    if (hidden.length) all.push({field: {name: 'wikiPageId', op: 'in', values: hidden, negate: true}})
+                    // the view scope as the filter, which every branch of a hybrid search takes (and each hit is checked again)
+                    const scoped = [{field: {name: 'wikiSpaceId', op: 'in', values: spaceIds}}]
+                    if (hidden.length) scoped.push({field: {name: 'wikiPageId', op: 'in', values: hidden, negate: true}})
+                    const words = {text: {terms: needle, match: 'prefix'}}
+                    const capabilities = retrieval === 'hybrid' ? Array.from(ec.search.capabilities() || []).map(String) : []
+                    const meaning = capabilities.includes('hybrid') && capabilities.includes('semantic')
+                    const request = (documentType) => meaning
+                        ? {documentType: documentType, query: words, filter: {bool: {all: scoped}}, retrieval: 'hybrid', text: needle, limit: limit}
+                        : {documentType: documentType, query: {bool: {all: scoped.concat([words])}}, limit: limit}
                     const seen = new Set()
                     for (const documentType of documentTypes) {
-                        const found = ec.search.search({documentType: documentType, query: {bool: {all: all}}, limit: limit})
+                        const found = ec.search.search(request(documentType))
                         for (const hit of found.hits || []) {
                             const body = hit.body || {}
                             if (!body.wikiPageId || seen.has(body.wikiPageId) || hiddenSet.has(body.wikiPageId) || !spaceIds.includes(body.wikiSpaceId)) continue
@@ -3746,6 +3760,7 @@ along with this software (see the LICENSE.md file). If not, see
                         }
                     }
                     usedIndex = true
+                    usedMeaning = meaning
                     if (pageList.length > limit) pageList = pageList.slice(0, limit)
                     return
                 } catch (e) {

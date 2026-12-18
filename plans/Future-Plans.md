@@ -234,6 +234,23 @@ release is in [Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps), and t
   (Jetpack Core-Telecom); move with the native audio client (`CallManager.kt`). A small Kotlin adapter for Bluetooth and
   speaker routing (`CallEndpoint`) if Telecom's default proves not enough on a phone.
 - **https App Links** for the Android app (tauri-plugin-deep-link), beside the custom-scheme intent filters.
+- **Chromium patch releases as app updates** (tentative, pending a decision on the project's release cycle in
+  general): a pipeline that carries RC1's watch ([Release-Checks §2.2](Release-Checks.md#22-who-watches-chromium)) on
+  from opening an issue to making the update. When CEF publishes a build on the branch the app pins (154.0.34 to a
+  later 154.0.x), it builds the desktop app against that distribution (`CEF_PATH`), records its hash in
+  `cef-archives.sha256`, runs the desktop tests and a check of the installed app, signs the bundles and publishes them
+  to the updater's feed, which the app's periodic check finds. A new Chromium major (every four weeks) stays an app
+  release: a new `cef` crate and `tauri-runtime-cef`, with the app's patches carried forward.
+  - Why a whole-app update, not CEF swapped in place: the app is built on CEF's stable API (`cef-dll-sys` compiles its
+    wrapper with `CEF_API_VERSION` 15400, which CEF's [API versioning](https://chromiumembedded.github.io/cef/api_versioning)
+    meant for updating CEF apart from the app), so a later libcef could run under it. But the .deb's CEF is
+    root-owned, and a copy in the user's home has no setuid `chrome-sandbox`, so Ubuntu 23.10 and later would run it
+    unsandboxed and the app turns web tabs off; the AppImage is read-only; replacing the framework in the macOS app
+    breaks its signature. An unattended download from CEF's builds index has SHA-1 hashes and no signature, so the
+    project picks, tests and signs each build either way, and the CEF files are not much of the download beside the
+    `moqui` sidecar.
+  - To check first: that the stable API holds (the `cef` crate's bindings and `tauri-runtime-cef` use no experimental
+    API), and that a build against a later distribution of the same branch needs no new `cef` crate.
 - **Capacitor** (MT4) is not run: MT3 found no gap that favors it ([Android
   track](archive/Mobile-Desktop.md#android-track-md6)). Reopen it only if the phone's checks find one.
 - **Left by Autofill-Tools** ([archived 2026-12-04](archive/Autofill-Tools.md), AT0 to AT8 built):

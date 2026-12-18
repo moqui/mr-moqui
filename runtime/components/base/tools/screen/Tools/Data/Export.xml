@@ -138,14 +138,35 @@ along with this software (see the LICENSE.md file). If not, see
             // The document query reads with authorization off, and a report screen that includes this (Marble's
             // QuickViewReport, granted to every Marble group) is no administrator's: a document no group of the user
             // reads (DataDocumentUserGroup, as the report screens show the list) is refused, unless the user may use Tools
-            // (its root, which this screen inherits from, or this screen) by their own grant (Big-Reviews1 NEW-5)
+            // (its root, which this screen inherits from, or this screen) by their own grant (Big-Reviews1 NEW-5); a business
+            // dataset's document is refused to such a reader even with the group's grant (below)
             const toolsUser = ["component://tools/screen/Tools.xml", "component://tools/screen/Tools/Data/Export.xml"]
                 .some((location) => ec.artifactExecution.isPermittedOwn(location, "AT_XML_SCREEN", "view"))
             if (!toolsUser) {
                 const groupIds = Array.from(ec.user.getUserGroupIdSet() || [])
                 const readable = groupIds.length > 0 && ec.entity.find("moqui.entity.document.DataDocumentUserGroup")
                     .condition("dataDocumentId", String(dataDocumentId)).condition("userGroupId", "in", groupIds).useCache(false).count() > 0
-                if (!readable) {
+                // and never a business dataset's document, whose rows its readers read through that dataset only, admitted and
+                // filtered to their organizations: this download is the whole document, unfiltered, as the report engine
+                // refuses it to any but the document's administrator (business.rs check_governed; Big-Reviews1 D-1). A
+                // group's grant of the document is for the dataset. A check that fails or answers nothing counts as governed.
+                let governed = true
+                if (readable) {
+                    ec.message.pushErrors()
+                    try {
+                        const checked = ec.service.sync().name("org.moqui.report.ReportServices.check#DocumentGoverned")
+                            .parameters({dataDocumentId: String(dataDocumentId)}).disableAuthz().call()
+                        governed = ec.message.hasError() || checked?.governed == null || checked.governed !== false
+                        if (governed && checked?.governed !== true)
+                            ec.logger.error("DocumentExport " + dataDocumentId + ": check#DocumentGoverned gave no answer, taken as governed")
+                    } catch (error) {
+                        ec.logger.error("DocumentExport " + dataDocumentId + ": check#DocumentGoverned failed, taken as governed: " + error.message)
+                    } finally {
+                        ec.message.clearErrors()
+                        ec.message.popErrors()
+                    }
+                }
+                if (!readable || governed) {
                     ec.message.addError(ec.resource.expand("RECORD_UNAVAILABLE: Report ${dataDocumentId} is not available", ""))
                     return
                 }

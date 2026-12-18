@@ -62,7 +62,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as Json};
 
-use super::conf::{ProtocolId, ReasoningLevel, ReasoningReplay};
+use super::conf::{EndpointConf, ProtocolId, ReasoningLevel, ReasoningReplay};
 use super::images::send::{self, Picture, Pictures, Sight};
 use super::images::tokens::ImageRule;
 use super::images::ImageRef;
@@ -473,14 +473,24 @@ impl ProviderEvent {
             }
             ProviderEvent::ToolArgs { index, delta } => json!({"type": "tool_args", "index": index, "delta": delta}),
             ProviderEvent::ToolEnd { index } => json!({"type": "tool_end", "index": index}),
-            ProviderEvent::Usage(usage) => json!({
-                "type": "usage",
-                "input": usage.input,
-                "cached_input": usage.cached_input,
-                "cache_write": usage.cache_write,
-                "output": usage.output,
-                "reasoning": usage.reasoning,
-            }),
+            ProviderEvent::Usage(usage) => {
+                let mut event = json!({
+                    "type": "usage",
+                    "input": usage.input,
+                    "cached_input": usage.cached_input,
+                    "cache_write": usage.cache_write,
+                    "output": usage.output,
+                    "reasoning": usage.reasoning,
+                });
+                // only Anthropic's 1-hour cache and OpenAI's 12-hour one have them
+                if usage.cache_write_1h > 0 {
+                    event["cache_write_1h"] = json!(usage.cache_write_1h);
+                }
+                if usage.cache_write_12h > 0 {
+                    event["cache_write_12h"] = json!(usage.cache_write_12h);
+                }
+                event
+            }
             ProviderEvent::UsageEstimated => json!({"type": "usage_estimated"}),
             ProviderEvent::Declined(why) => {
                 json!({"type": "declined", "category": why.category, "explanation": why.explanation})
@@ -538,11 +548,11 @@ pub trait Protocol: Send + Sync {
     fn open(
         &self,
         call: &HttpCall,
-        _target: &Target,
+        target: &Target,
         timeout: Duration,
         abort: &pump::Abort,
     ) -> Result<OpenResponse, Error> {
-        open_http(call, timeout, abort)
+        open_http(call, target, timeout, abort)
     }
 }
 
@@ -584,26 +594,28 @@ pub(crate) fn http_headers(target: &Target) -> Vec<(String, String)> {
     headers
 }
 
-fn open_http(call: &HttpCall, timeout: Duration, abort: &pump::Abort) -> Result<OpenResponse, Error> {
+fn open_http(call: &HttpCall, target: &Target, timeout: Duration, abort: &pump::Abort) -> Result<OpenResponse, Error> {
     let body = serde_json::to_vec(&call.body).map_err(|error| Error::new(format!("the request body: {error}")))?;
-    open_post(
+    let request = post_request(
+        &target.endpoint,
         call.url.clone(),
         call.headers.clone(),
         bytes::Bytes::from(body),
         timeout,
-        abort,
-    )
+    );
+    moqui_core::outbound::open_with_abort(request, Some(abort))
 }
 
-/// A POST of `body` to a model endpoint's `url`, abortable.
-fn open_post(
+/// A POST of `body` to `endpoint`'s `url`: the call has `timeout` in all, and its connection the endpoint's
+/// `connect-timeout-seconds` to open.
+fn post_request(
+    endpoint: &EndpointConf,
     url: String,
     headers: Vec<(String, String)>,
     body: bytes::Bytes,
     timeout: Duration,
-    abort: &pump::Abort,
-) -> Result<OpenResponse, Error> {
-    let request = moqui_core::outbound::OpenRequest {
+) -> moqui_core::outbound::OpenRequest {
+    moqui_core::outbound::OpenRequest {
         method: moqui_core::outbound::Method::Post,
         url,
         headers,
@@ -612,8 +624,8 @@ fn open_post(
         follow_redirects: false,
         // a model endpoint is the configuration's, often on this machine (a local model server)
         deny_internal: false,
-    };
-    moqui_core::outbound::open_with_abort(request, Some(abort))
+        connect_timeout: Some(endpoint.connect_duration()),
+    }
 }
 
 /// The keys of a body a patch cannot change.
@@ -1146,8 +1158,31 @@ impl<'a> CallOptions<'a> {
     }
 }
 
-/// How long after a call a provider's prompt cache is counted on: Anthropic's 5 minutes, less a margin.
+/// How long after a call a provider's prompt cache is counted on where the model sets no lifetime: 5 minutes (the
+/// shortest a provider keeps one), less a margin.
 pub const CACHE_HELD: Duration = Duration::from_secs(240);
+
+/// How long after a call `target`'s prompt cache is counted on, less a margin: an Anthropic model's `cache-ttl` (an hour
+/// gives 55 minutes, 5 minutes 4), an OpenAI model's `prompt-cache-ttl` (30 minutes gives 25, 12 hours 11), else
+/// [`CACHE_HELD`].
+pub fn cache_held(target: &Target) -> Duration {
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+    match target.endpoint.protocol {
+        crate::conf::ProtocolId::AnthropicMessages => match target.model.behavior.cache_ttl {
+            crate::conf::CacheTtl::Hour => minutes(55),
+            crate::conf::CacheTtl::FiveMinutes => minutes(4),
+        },
+        protocol @ (crate::conf::ProtocolId::ChatCompletions | crate::conf::ProtocolId::Responses) => {
+            match target.model.behavior.prompt_cache_ttl.as_deref() {
+                Some("30m") => minutes(25),
+                // Chat Completions does not send 12h
+                Some("12h") if protocol == crate::conf::ProtocolId::Responses => minutes(11 * 60),
+                _ => CACHE_HELD,
+            }
+        }
+        _ => CACHE_HELD,
+    }
+}
 
 /// The prompt tokens an earlier call of the same conversation and model left in the provider's cache, and until when
 /// they are counted on.
@@ -1977,9 +2012,9 @@ pub(crate) fn open_body(
     let limit = limits.deadline.map_or(DEFAULT_CALL_LIMIT, |deadline| {
         deadline.saturating_duration_since(Instant::now())
     });
-    let url = url.to_string();
+    let request = post_request(&target.endpoint, url.to_string(), headers, body, limit);
     let opener: pump::Opener = Box::new(move |abort| {
-        open_post(url, headers, body, limit, &abort)
+        moqui_core::outbound::open_with_abort(request, Some(&abort))
             .map(|opened| (opened.status, opened.headers, opened.reader))
             .map_err(|error| error.to_string())
     });

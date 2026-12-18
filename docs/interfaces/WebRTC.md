@@ -425,7 +425,10 @@ With `media-server@cascade-enabled` (off by default; set it on every node) a cal
   across.
 - **Room frames.** The notices (recording, captions), `participant`, the relayed `mute`, `hand` and `reaction`, and the
   captions' lines go to the room's other nodes too (kind `roomFrame`); the origin passes a leg node's on to the others.
-  Each node works out the active speaker itself, since it hears every leg.
+  Each node keeps which legs are connected and tells a leg that joins later of each (`participant`, `connected: true`);
+  a leg node also asks the origin (`participantQuery`, answered by `participantState`), since a leg that connected
+  there before the room was linked was told only to the nodes the room had then. Each node works out the active speaker
+  itself, since it hears every leg.
 - **Limits.** At most 8 links a room and 64 a node (`SfuConfig`). Past them the origin refuses the link explicitly
   (`tooManyRelays`): the leg node's legs get `mediaLost` and, as they reconnect, bind to the call's node
   (`CallLeg.mediaNodePinned`).

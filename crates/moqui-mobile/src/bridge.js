@@ -477,6 +477,8 @@
         // the current account's local addresses for a routed network (plans/archive/Chat-Mesh.md §4.8): action status,
         // or set with addresses (host:port or host); answers {entered, announced, remembered, pinned}
         lan: (action, addresses) => shellAsk("client_lan", { action: String(action || "status"), addresses: Array.isArray(addresses) ? addresses.map(String) : null }),
+        // the account menu's Updates (moqui_client_tauri::release): status, check, on or off
+        release: (action) => shellAsk("client_release", { action: String(action || "status") }),
         addAccount: () => shellAsk("client_add_account"),
         removeAccount: (id) => shellAsk("client_remove_account", { id: String(id) }),
         openRemote: (path) => shellAsk("client_open_remote", { path: String(path || "") }),

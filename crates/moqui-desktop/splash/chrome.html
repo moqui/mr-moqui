@@ -185,6 +185,7 @@
     <ul id="history"></ul>
     <h2>Settings</h2>
     <label class="row"><input id="linksInTabs" type="checkbox"> Open links to other sites in a tab (else in the system browser)</label>
+    <p class="about" id="linksWarning"></p>
     <label class="row"><input id="tabsOff" type="checkbox"> Turn web tabs off</label>
     <p class="about" id="tabsWhy"></p>
     <h2>The app's keys</h2>
@@ -318,7 +319,7 @@
 
     function renderMenu() {
         $("menu").classList.toggle("open", !!state.expanded);
-        $("linksInTabs").checked = state.settings.linksInTabs !== false;
+        $("linksInTabs").checked = state.settings.linksInTabs === true;
         $("tabsOff").checked = state.settings.tabsOff === true;
         const keys = state.settings.keys || {};
         for (const [id, name] of [["keyQuickAccess", "quickAccess"], ["keyCall", "call"], ["keyFill", "fill"]]) {
@@ -331,6 +332,10 @@
             : state.settings.tabsOff ? "Web tabs are off: links open in the system browser." : "";
         $("pageActions").style.display = front() ? "" : "none";
         $("keepBox").style.display = front() ? "" : "none";
+        // the warning beside the switch that sends links to tabs, which is off by default
+        $("linksWarning").textContent = "The built-in browser runs on Chromium " + (state.chromium || "") +
+            ", the version this app was built with, and can fall behind Chromium's security releases. Use it for your " +
+            "MR Moqui servers and sites you trust; use your regular browser for the public internet.";
         $("about").textContent = "Web tabs are a companion browser on Chromium " + (state.chromium || "") +
             ", the version this app was built with: update the app to update it. A site that does not work here opens in " +
             "the system browser from ⋯, This page. What you browse stays on this computer.";

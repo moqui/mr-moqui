@@ -84,7 +84,7 @@ mod built_in {
             .map(|info| (info.name.clone(), info.location.clone()))
             .collect();
         let sources = Sources::new(&framework, &named, runtime.join(SCRIPTS_SCRATCH));
-        let catalog = sources.catalog();
+        let catalog = sources.catalog(&settings);
         for problem in &catalog.problems {
             eprintln!("skipped: {problem}");
         }

@@ -375,7 +375,7 @@ impl Default for EngineConfig {
             threads: 0,
             max_concurrent: 4,
             max_memory_mb: 0,
-            idle_unload_minutes: 15,
+            idle_unload_minutes: 120,
             engine: EngineName::Candle,
             device: DeviceKind::Auto,
             isolation: Isolation::InProcess,

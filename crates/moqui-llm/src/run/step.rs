@@ -1644,7 +1644,7 @@ impl Turn {
         let count = |field: &str| int_of(&row, field).and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
         let tokens = count("cachedInputTokens") + count("cacheWriteTokens");
         let age = now_millis().saturating_sub(row.get("endedDate").and_then(crate::millis_of)?);
-        let left = provider::CACHE_HELD.checked_sub(Duration::from_millis(u64::try_from(age).unwrap_or(0)))?;
+        let left = provider::cache_held(target).checked_sub(Duration::from_millis(u64::try_from(age).unwrap_or(0)))?;
         (tokens > 0).then(|| provider::CachedPrompt {
             tokens,
             until: Instant::now() + left,

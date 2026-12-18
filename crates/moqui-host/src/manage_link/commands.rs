@@ -494,7 +494,8 @@ impl Managed for ServerManaged {
                 .factory()
                 .ok_or_else(|| "the server is not running yet".to_string())?;
             return self.in_context(|_| {
-                let done = moqui_devkit::deploy::git::deploy_managed(&factory, &deploy.attestation)?;
+                let done = moqui_devkit::deploy::git::deploy_managed(&factory, &deploy.attestation)
+                    .map_err(|err| err.to_string())?;
                 Ok(serde_json::json!({
                     "deployStatus": done.status,
                     "componentName": done.component,

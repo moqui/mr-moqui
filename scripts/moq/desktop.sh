@@ -82,7 +82,7 @@ need_cef_build_tools() {
 }
 
 task_desktop() {
-    local command=dev release= no_gpl_helper=
+    local command=dev release= no_gpl_helper= bundles=
     local -a cargo_args
     cargo_args=()
     while [ $# -gt 0 ]; do
@@ -90,6 +90,12 @@ task_desktop() {
             dev | build) command=$1 ;;
             --release) release=1 ;;
             --no-gpl-helper) no_gpl_helper=0 ;;
+            --bundles)
+                bundles=${2:-}
+                [ -n "$bundles" ] || die "--bundles names the bundles: deb, appimage, rpm, app or dmg, separated by commas"
+                shift
+                ;;
+            --bundles=*) bundles=${1#--bundles=} ;;
             --)
                 shift
                 cargo_args+=("$@")
@@ -115,8 +121,12 @@ task_desktop() {
         # notices from the cef crate the lock names before cargo tauri runs.
         (cd "$app" && run_cmd cargo metadata --format-version 1 >/dev/null) || die "could not resolve $(rel "$app")/Cargo.lock"
     fi
-    local -a tauri_args
+    [ -z "$bundles" ] || [ "$command" = build ] || die "--bundles is for build"
+    local -a tauri_args bundle_args
     tauri_args=()
+    # the bundles made: the config's targets (tauri.conf.json), or those --bundles names (./moq release-archives: deb, dmg)
+    bundle_args=()
+    [ -z "$bundles" ] || bundle_args=(--bundles "$bundles")
     if [ "$command" = dev ] && [ -n "$release" ]; then
         tauri_args+=(--release)
     fi
@@ -164,7 +174,7 @@ task_desktop() {
         (cd "$app" && CEF_PATH=$cef_path STRACE_MODE=0 \
             ANYLINUX_LIB_SOURCE=$ANYLINUX_APPIMAGES_LIB/anylinux.c \
             GTK_CLASS_FIX_SOURCE=$ANYLINUX_APPIMAGES_LIB/gtk-class-fix.c \
-            run_cmd cargo tauri bundle ${tauri_args[@]+"${tauri_args[@]}"}) \
+            run_cmd cargo tauri bundle ${tauri_args[@]+"${tauri_args[@]}"} ${bundle_args[@]+"${bundle_args[@]}"}) \
             || die "cargo tauri bundle failed"
         remake_appimage_without_namespaces_hook "$ROOT/target/release/bundle/appimage"
         check_cef_archives "$app/Cargo.lock"
@@ -178,7 +188,8 @@ task_desktop() {
         # node looks for it to run local models: a cargo no-op when it is fresh (MOQ_ML_HELPER=0 skips it)
         build_ml_helper "$([ -n "$release" ] && echo release || echo debug)" ${cargo_args[@]+"${cargo_args[@]}"}
     fi
-    (cd "$app" && tauri_cli "$command" ${tauri_args[@]+"${tauri_args[@]}"} -- ${cargo_args[@]+"${cargo_args[@]}"}) \
+    (cd "$app" && tauri_cli "$command" ${tauri_args[@]+"${tauri_args[@]}"} ${bundle_args[@]+"${bundle_args[@]}"} \
+        -- ${cargo_args[@]+"${cargo_args[@]}"}) \
         || die "cargo tauri $command failed"
     if [ "$command" = build ] && [ "$(uname -s)" = Darwin ]; then
         check_desktop_cef_helpers "$(desktop_bundle_dir ${cargo_args[@]+"${cargo_args[@]}"})/macos"
@@ -1020,6 +1031,8 @@ Options:
       --no-gpl-helper  build: leave out the GPL helper, which the bundle otherwise carries beside the
                        sidecar (target/release/moqui-gpl-helper, built with its media subcommand) with
                        its source offer in the notices; also MOQ_PACKAGE_GPL_HELPER=0
+      --bundles LIST   build: only these bundles, separated by commas (deb, appimage, rpm on Linux;
+                       app, dmg on macOS), not all of tauri.conf.json's targets
 EOF
 }
 

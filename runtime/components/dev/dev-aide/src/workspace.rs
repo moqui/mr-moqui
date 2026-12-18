@@ -83,6 +83,10 @@ pub(crate) struct Context {
     /// Those worktree roots of `redirect` that are the manager's of a worker's session, which the worker reads and never
     /// writes.
     pub borrowed: Vec<String>,
+    /// A worker's session: it writes in its own worktrees alone.
+    pub worker: bool,
+    /// The worktrees of a worker's manager, each as `redirect` has them: those of its own roots too, whose branch it merges.
+    pub manager: Vec<(String, String)>,
 }
 
 #[cfg(test)]
@@ -101,6 +105,8 @@ impl Context {
             tier: Tier::View,
             redirect: Vec::new(),
             borrowed: Vec::new(),
+            worker: false,
+            manager: Vec::new(),
         };
         (ec, context)
     }
@@ -186,6 +192,8 @@ impl Context {
             tier,
             redirect: Vec::new(),
             borrowed: Vec::new(),
+            worker: false,
+            manager: Vec::new(),
         })
     }
 
@@ -206,6 +214,8 @@ impl Context {
             tier: Tier::View,
             redirect: Vec::new(),
             borrowed: Vec::new(),
+            worker: false,
+            manager: Vec::new(),
         })
     }
 

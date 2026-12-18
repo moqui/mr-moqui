@@ -23,7 +23,8 @@ Sections: [1 what is there](#1-what-is-there) · [2 design](#2-design) ([2.1 the
 
 | Area | Now | Where |
 |---|---|---|
-| App updates | The desktop app asks its signed update feed only when the user picks the tray's "Check for updates…", and installs only a package signed by the project's key. A build without a feed has no updater | `crates/moqui-desktop/src/updates.rs`, [Privacy](../docs/Privacy.md) |
+| App release check | Built (RC3's first part): the desktop and Android apps ask the release repository for its latest `v*` tag once a day (and at a start after a day away), on by default with a switch (the desktop tray's "Check for updates daily", the account menu's Updates in both), and compare it with the app's own version; a newer release is notified once, with its release page. Any build checks, one with no download of its own too; a build of another's names its repository with `MOQUI_RELEASE_REPO` (empty: no check) | `crates/moqui-client/src/release_check.rs`, `crates/moqui-client-tauri/src/release.rs`, `crates/moqui-desktop/src/updates.rs`, [Privacy](../docs/Privacy.md) |
+| App updates | The desktop app's signed update feed, asked when the release check finds a newer release, installs only a package signed by the project's key. A build without a feed (the project's builds of 0.1.0) has no updater: the check's notice links to the release page | `crates/moqui-desktop/src/updates.rs` |
 | The app's Chromium | The CEF build `tauri-runtime-cef` pins, its archives' hashes in the repository. Nothing compares it with Chromium's releases | `crates/moqui-desktop/Cargo.toml`, `cef-archives.sha256` |
 | Server notices | System › Home "Needs attention" lists the checks of the registered readiness providers (`moqui.server.ReadinessProvider`; states `ready`, `warning`, `failed`, `unavailable`), which Health reads too. A failed check is critical there, a warning or unavailable one a warning | `tools/service/moqui/tools/SystemHomeServices.xml`, `org.moqui.admin.ReadinessServices`, [Practices-App-Dev](../docs/dev/Practices-App-Dev.md) |
 | The running version | The framework's version and build package | `crates/moqui-core/src/build_info.rs`, `startup.rs` |
@@ -67,9 +68,13 @@ The project does, with a scheduled pipeline of the mr-moqui repository:
 
 ### 2.3 In the apps
 
-- **The check.** The desktop app asks its feed once a day, and at a start after a day away, as well as when the user
-  picks the tray item. It is on by default in a build with a feed (D7), and the tray turns it off and on. A newer
-  version is a notification and the tray's "Install update …" as today; a `security` release says so.
+- **The check** (built): the app asks the release repository for its latest `v*` tag (D4's mechanism: git's own
+  `ls-refs` over smart HTTP, no API, no token), not the update feed, so a build with no feed and one for a system with
+  no download learn of a release too. Once a day while it runs, and at a start after a day away, as well as when the
+  user picks the tray item or the account menu's Updates; on by default (D7), with the tray's switch and the Updates
+  dialog's. A newer release is a notification once, and the tray's "MR Moqui <version> is available…" (the account
+  menu's Updates on the phone) opens its release page; with an update feed, the feed is then asked and the tray's
+  "Install update …" is as before. The `security` mark of a release needs the notice feed (§2.1), not built.
 - **Said exactly.** The tray's "About updates…" and [Privacy](../docs/Privacy.md) describe the check in full, for
   those who look into such things:
   - the feed's URL or URLs, written out as this build has them (`MOQUI_DESKTOP_UPDATER_ENDPOINT`), with the request
@@ -167,9 +172,11 @@ hand. Each is checked on its own: one that fails is logged by name and shown as 
 |---|---|---|
 | RC1 | **The project's watch and the feed:** the scheduled pipeline for Chromium and CEF; the release feed written by the release process, with `security` and the app's Chromium version | A behind pin opens an issue; a release updates the feed |
 | RC2 | **Servers and components:** the `release-check` conf (off), the check by hand, the job, `ReleaseStatus`, the readiness provider, the notification, the component sources with `source-url` and `release-feed`, the columns on System › Components, a manager's Instances | With the check on, a newer framework or component release is in "Needs attention" and notified once; with it off, the server makes no request |
-| RC3 | **Apps:** the daily feed check, its switch and its description ("About updates…", Privacy), the age notice, the warning on web tabs and the setting that turns them off, the direct-download APK, the client older than its server | An app behind a security release says so in the tray and on every web tab |
+| RC3 | **Apps:** the daily check, its switch and its description (Privacy), built as the release tag check (§2.3); left: the `security` mark from the notice feed, the age notice, the warning on web tabs when behind and the setting that turns them off, the client older than its server | An app behind a security release says so in the tray and on every web tab |
 
-RC2 depends on nothing else. RC1 and RC3 are done before Autofill-Tools' web tabs (AT3) are in a release, and RC1's
+RC2 depends on nothing else. RC1 and RC3 were to be done before Autofill-Tools' web tabs (AT3) are in a release; for
+0.1.0 the web tabs ship with links to the system browser by default and a warning by the setting that sends them to
+tabs (D8), and the rest of RC1 and RC3 follows. RC1's
 server Chromium watch before Assist-Presenter's external web (AP5).
 
 ## 4. Tests
@@ -183,7 +190,7 @@ server Chromium watch before Assist-Presenter's external web (AP5).
 
 ## 5. Decisions
 
-D2, D3 and D7 are the user's of 2026-11-30; the rest are proposed.
+D2, D3 and D7 are the user's of 2026-11-30, D8 and D9 of 2026-12-17; the rest are proposed.
 
 | | Decision | Why |
 |---|---|---|
@@ -194,6 +201,8 @@ D2, D3 and D7 are the user's of 2026-11-30; the rest are proposed.
 | D5 | Results are readiness checks, shown in "Needs attention" and Health, with one notification per release | No new screen; the places administrators already read |
 | D6 | The app also warns by its own build's age, with no request | A notice that needs no network and tells nobody |
 | D7 | The desktop app's daily check is on by default, with the tray's switch, and the app and Privacy say exactly what it asks: the URLs, what a request carries, when, and what is done with the answer | It is a browser, so it should learn of a security release; those who check on such things can see and verify it |
+| D8 | For 0.1.0, links from the desktop app open in the system browser by default; the setting that sends them to web tabs carries the warning that the tabs' Chromium can fall behind its security releases | The public internet goes to the user's own browser until the project watches Chromium (RC1) |
+| D9 | The apps' daily check compares the app's version with the release repository's latest version tag, whether or not the release has a download of the app's kind | A build from source, or for a system with no download, learns of a release too |
 
 ## 6. Open points
 

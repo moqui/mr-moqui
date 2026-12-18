@@ -62,6 +62,7 @@ fn request(
         follow_redirects: true,
         // a public catalog and its files: never an internal address
         deny_internal: true,
+        connect_timeout: None,
     })
     .map_err(|err| Error::new(format!("could not read {}: {}", outbound::redacted(url), err.message())))
 }

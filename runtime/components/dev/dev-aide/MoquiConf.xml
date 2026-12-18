@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
         </screen>
     </screen-facade>
     <dev-aide site-component="" shared="false"
-            allow-upstream-edits="false" git-command="git" git-read-timeout="15" git-network-timeout-seconds="300" git-write-timeout="120"
+            allow-upstream-edits="false" git-command="git" git-read-timeout-seconds="15" git-network-timeout-seconds="300" git-write-timeout-seconds="120"
             max-edit-bytes="2097152" local-run-memory-mb="4096" local-run-pids="1024" local-run-timeout-minutes="60"
             local-run-limit="2" local-run-copy-mb="1024"
             agent-container="" agent-image="localhost/moqui-agent:latest" agent-run-memory-mb="4096" agent-run-cpus="4"

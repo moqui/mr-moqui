@@ -12,6 +12,11 @@
 #   podman/build.sh --only-build-image   the moqui-build image and not the server's
 #   podman/build.sh --chromium --java    with --build-image: Chromium (PDF, the browser tests) and a Java runtime
 #                                        (OpenSearch, which ./moq opensearch-download gets) in moqui-build
+#   podman/build.sh --desktop            with --build-image: what ./moq desktop build needs on Linux (GTK 4's headers,
+#                                        patchelf, the Tauri CLI) in moqui-build, for ./moq release-archives
+#   podman/build.sh --run-in-build-image CMD...   run CMD (./moq build --release, ...) in localhost/moqui-build on this
+#                                   tree, as --in-build-image builds: target/build-image its target directory, the
+#                                   host's cargo registry, Postgres archives, CEF and embed caches shared
 #   podman/build.sh --agent-image [--chromium] [--rust] [--engine docker]   only localhost/moqui-agent:latest, the image
 #                                   the Dev AIDE runs an agent's specs and commands in (Containerfile.agent), on this
 #                                   host's own release, with Chromium for the browser specs and with the Rust toolchain
@@ -23,6 +28,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 nobuild=0
 in_build_image=0
+run_in_image=0
+desktop=0
 server_image=1
 build_image=0
 chromium=0
@@ -36,6 +43,11 @@ while [ $# -gt 0 ]; do
     case "$arg" in
         --nobuild) nobuild=1 ;;
         --in-build-image) in_build_image=1 ;;
+        --run-in-build-image)
+            run_in_image=1
+            break
+            ;;
+        --desktop) desktop=1 ;;
         --build-image) build_image=1 ;;
         --only-build-image) build_image=1; server_image=0 ;;
         --chromium) chromium=1 ;;
@@ -48,7 +60,8 @@ while [ $# -gt 0 ]; do
             ;;
         *)
             echo "Unknown argument: $arg" >&2
-            echo "Usage: podman/build.sh [--nobuild | --in-build-image] [--build-image | --only-build-image] [--chromium] [--java] [--engine podman|docker]" >&2
+            echo "Usage: podman/build.sh [--nobuild | --in-build-image] [--build-image | --only-build-image] [--chromium] [--java] [--desktop] [--engine podman|docker]" >&2
+            echo "       podman/build.sh [--engine podman|docker] --run-in-build-image CMD..." >&2
             echo "       podman/build.sh --agent-image [--chromium] [--rust] [--engine podman|docker]" >&2
             exit 1
             ;;
@@ -70,6 +83,28 @@ elif [ "$engine" = docker ] && command -v docker >/dev/null 2>&1; then
 else
     echo "${engine:-neither podman nor docker} is not on PATH" >&2
     exit 1
+fi
+
+# Run "$@" in localhost/moqui-build on this tree, with a target directory of its own (the host's target/ stays the
+# host's: target/build-image), the host's cargo registry, Postgres archives, CEF distributions (tauri-cef) and embed
+# cache shared; as the container's root, which rootless Podman maps to this user, so what it writes is this user's.
+run_in_build_image() {
+    "$engine" image inspect localhost/moqui-build:latest >/dev/null 2>&1 || {
+        echo "no localhost/moqui-build:latest: podman/build.sh --only-build-image first (on a host it runs on), or pull one" >&2
+        exit 1
+    }
+    local cache=${XDG_CACHE_HOME:-$HOME/.cache}
+    mkdir -p "$root/target/build-image" "$HOME/.cargo/registry" "$HOME/.theseus" "$cache/tauri-cef" "$cache/moqui"
+    "$engine" run --rm -u 0 -v "$root:/src" -v "$root/target/build-image:/src/target" \
+        -v "$HOME/.cargo/registry:/workspace/.cargo/registry" -v "$HOME/.theseus:/workspace/home/.theseus" \
+        -v "$cache/tauri-cef:/workspace/home/.cache/tauri-cef" -v "$cache/moqui:/workspace/home/.cache/moqui" \
+        -w /src localhost/moqui-build:latest "$@"
+}
+
+if [ "$run_in_image" -eq 1 ]; then
+    [ $# -gt 0 ] || { echo "--run-in-build-image needs the command to run" >&2; exit 1; }
+    run_in_build_image "$@"
+    exit $?
 fi
 
 if [ "$agent_image" -eq 1 ]; then
@@ -143,17 +178,8 @@ fi
 binary=$root/target/release/moqui
 # --no-gpl-helper: the images carry moqui alone, never the GPL helper (docs/Build-Test.md, The GPL helper)
 if [ "$in_build_image" -eq 1 ]; then
-    # ./moq build --release in the build image, on this tree, with a target directory of its own (the host's target/
-    # stays the host's), the host's cargo registry and Postgres archive cache shared; as the container's root, which
-    # rootless Podman maps to this user, so what it writes is this user's
-    "$engine" image inspect localhost/moqui-build:latest >/dev/null 2>&1 || {
-        echo "no localhost/moqui-build:latest: podman/build.sh --only-build-image first (on a host it runs on), or pull one" >&2
-        exit 1
-    }
-    mkdir -p "$root/target/build-image" "$HOME/.cargo/registry" "$HOME/.theseus"
-    "$engine" run --rm -u 0 -v "$root:/src" -v "$root/target/build-image:/src/target" \
-        -v "$HOME/.cargo/registry:/workspace/.cargo/registry" -v "$HOME/.theseus:/workspace/home/.theseus" \
-        -w /src localhost/moqui-build:latest ./moq build --release --no-gpl-helper
+    # ./moq build --release in the build image, on this tree (run_in_build_image)
+    run_in_build_image ./moq build --release --no-gpl-helper
     binary=$root/target/build-image/release/moqui
 elif [ "$nobuild" -eq 0 ]; then
     (cd "$root" && ./moq build --release --no-gpl-helper)
@@ -251,10 +277,18 @@ if [ "$build_image" -eq 1 ]; then
         exit 1
     fi
     version=$("$binary" version | sed -n 's/^moqui \([^ ]*\).*/\1/p')
+    # the Tauri CLI of ./moq desktop (scripts/moq/desktop.sh), with --desktop
+    tauri_cli=
+    if [ "$desktop" -eq 1 ]; then
+        tauri_cli=$(sed -n 's/^TAURI_CLI_VERSION=\(.*\)$/\1/p' "$root/scripts/moq/desktop.sh")
+        [ -n "$tauri_cli" ] || { echo "scripts/moq/desktop.sh names no TAURI_CLI_VERSION" >&2; exit 1; }
+    fi
     "$engine" build "${format[@]}" -f "$root/podman/Containerfile.build" \
         --build-arg "RUST_VERSION=$rust_version" \
         --build-arg "WITH_CHROMIUM=$chromium" \
         --build-arg "WITH_JAVA=$java" \
+        --build-arg "WITH_DESKTOP=$desktop" \
+        --build-arg "TAURI_CLI_VERSION=$tauri_cli" \
         -t localhost/moqui-build:latest ${version:+-t "localhost/moqui-build:$version"} "$build"
     echo "Built localhost/moqui-build:latest${version:+ and localhost/moqui-build:$version} (Rust $rust_version)"
 fi

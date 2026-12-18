@@ -3,7 +3,7 @@ name: qvue-screens
 title: Vue screens (.qvue)
 description: Use when you read or change a .qvue screen: an XML screen whose page is a Vue single-file component.
 kind: reference
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer, chat, tui]
 aliases: [qvue, vue screen, sfc]
 sections:

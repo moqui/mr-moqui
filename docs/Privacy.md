@@ -2,8 +2,9 @@
 
 What the MR Moqui desktop and mobile apps keep, and what they send where. The apps are clients of an MR Moqui server
 that you, or your organization, choose and sign in to: what that server keeps and does is its operator's, under their
-own policy. The apps send nothing to the project that makes them, and they have no analytics or crash reporting of
-their own.
+own policy. The apps send nothing about you to the project that makes them, and they have no analytics or crash
+reporting of their own; the one request they make of the project's side is the release check below, which carries
+nothing of you.
 
 ## Both apps
 
@@ -60,6 +61,20 @@ their own.
   can see what the server holds, and its audit history keeps who you shared with and until when, never where you were.
 - **Photos and videos.** Only those you take or pick to send, sent to your server; a photo or video taken in the app
   is kept in the app's cache, not in your gallery, and cleared at its next start.
+- **The release check.** Once a day while the app runs, and at a start after a day away, the app asks the project's
+  code repository for its release tags, to tell you when a release newer than this app is out:
+  - **The request:** an HTTPS `POST` to `https://github.com/moqui/mr-moqui.git/git-upload-pack` (a build of another's
+    names its own repository there, which Updates shows), the request git itself makes to list tags (protocol v2
+    `ls-refs` for `refs/tags/v`), with the user agent `moqui-release-check`. It carries no cookie, no account, no
+    server name, no device name, no version of the app and no id of this installation; the repository's host (GitHub)
+    sees this device's network address, as any web server sees a visitor's.
+  - **The answer:** the tags' names, compared here with this app's version. A newer release is said once in a
+    notification (on the desktop, the tray's "MR Moqui <version> is available…" opens its page; on the phone, the account
+    menu's Updates does). Nothing is downloaded or installed.
+  - **Kept:** when it last asked, the latest release it found and the one it told you of, in the app's config folder.
+    The app's log has a line for each check that fails.
+  - **Turning it off:** the switch in the account menu's Updates (on the desktop also the tray's "Check for updates
+    daily"). "Check now" there, or the tray's "Check for updates…", asks once whatever the switch says.
 - **Logs.** The apps log what they do on this device (the phone's system log, the desktop's log files); a failed
   request's line names its server, not the address.
 
@@ -96,8 +111,9 @@ their own.
 - **Chromium**, which shows the pages, reaches Google for two things: its component updater, which keeps the
   certificate revocation and Certificate Transparency lists current, and a spelling dictionary the first time a
   language is checked. Its Safe Browsing is off.
-- **Updates**, where a build has an update feed: the app asks that feed for a newer version when you check, and
-  installs only one signed by the project's key.
+- **Updates**, where a build has an update feed (the project's builds have none yet): when the release check finds a
+  newer release, the app asks that feed for its update, and installs only one signed by the project's key, after you
+  choose "Install update …".
 
 ## Removing your data
 

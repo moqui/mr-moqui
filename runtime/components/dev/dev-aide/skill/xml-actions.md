@@ -3,7 +3,7 @@ name: xml-actions
 title: XML Actions
 description: Use when you write actions: service actions, screen actions, transition actions or ECA rule actions.
 kind: reference
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer, chat, tui]
 aliases: [actions, entity-find, service-call, set, iterate, if, script]
 sections:

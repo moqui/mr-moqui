@@ -13,7 +13,9 @@
  */
 
 //! Anthropic Messages, native (`/v1/messages`). `cache_control` marks the end of the tools, of the system blocks and of
-//! the last history message, so the prefix is cached up to the newest turn. Tool results are `tool_result` blocks in a
+//! the last history message, so the prefix is cached up to the newest turn, all three for the model's `cache-ttl` (an
+//! hour unless 5m is set: a request's 1-hour entries must come before its 5-minute ones), or for five minutes in a
+//! call of no conversation. Tool results are `tool_result` blocks in a
 //! user message, consecutive ones together. An image is an inline `image` block before the text, in a user message or
 //! in a tool result's content. A `thinking` block (its text may be empty when the thinking is omitted; the
 //! `signature` carries it) and a `redacted_thinking` block are kept in the reply's replay bag and sent back unchanged,
@@ -31,6 +33,7 @@ use super::{
     apply_patches, count, http_headers, text, Declined, Decoder, HttpCall, ModelRequest, Protocol, ProviderEvent,
     ReplayItem, Role,
 };
+use crate::conf::CacheTtl;
 use crate::registry::Target;
 use crate::usage::Usage;
 
@@ -60,7 +63,7 @@ impl Protocol for AnthropicMessages {
             .map(|block| json!({"type": "text", "text": block}))
             .collect();
         if let Some(Json::Object(last)) = system.last_mut() {
-            last.insert("cache_control".to_string(), json!({"type": "ephemeral"}));
+            last.insert("cache_control".to_string(), cache_control(request, target));
         }
         if !system.is_empty() {
             body.insert("system".to_string(), Json::Array(system));
@@ -71,7 +74,7 @@ impl Protocol for AnthropicMessages {
             .map(|tool| json!({"name": tool.name, "description": tool.description, "input_schema": tool.schema()}))
             .collect();
         if let Some(Json::Object(last)) = tools.last_mut() {
-            last.insert("cache_control".to_string(), json!({"type": "ephemeral"}));
+            last.insert("cache_control".to_string(), cache_control(request, target));
         }
         if !tools.is_empty() {
             body.insert("tools".to_string(), Json::Array(tools));
@@ -102,6 +105,16 @@ impl Protocol for AnthropicMessages {
 
     fn decoder(&self) -> Box<dyn Decoder> {
         Box::new(AnthropicDecoder::default())
+    }
+}
+
+/// The `cache_control` of a breakpoint: `ephemeral` is five minutes, with a `ttl` of `1h` an hour. A call of no
+/// conversation (no cache key: a title, a Test, a side call of a run) is read again soon or never, so it writes for
+/// five minutes, which cost less; a conversation's (an agent run's, a judge's, a probe's) for the model's `cache-ttl`.
+fn cache_control(request: &ModelRequest, target: &Target) -> Json {
+    match target.model.behavior.cache_ttl {
+        CacheTtl::Hour if request.cache_key.is_some() => json!({"type": "ephemeral", "ttl": "1h"}),
+        _ => json!({"type": "ephemeral"}),
     }
 }
 
@@ -188,7 +201,7 @@ fn messages(request: &ModelRequest, target: &Target) -> Vec<Json> {
                         last.get("type").and_then(Json::as_str),
                         Some("thinking" | "redacted_thinking")
                     ) {
-                        last.insert("cache_control".to_string(), json!({"type": "ephemeral"}));
+                        last.insert("cache_control".to_string(), cache_control(request, target));
                     }
                 }
             }
@@ -246,6 +259,9 @@ impl AnthropicDecoder {
         }
         if let Some(write) = cache_write {
             self.usage.cache_write = write;
+        }
+        if let Some(hour) = usage.pointer("/cache_creation/ephemeral_1h_input_tokens") {
+            self.usage.cache_write_1h = count(Some(hour));
         }
         if usage.get("input_tokens").is_some() {
             self.usage.input = count(usage.get("input_tokens")) + self.usage.cached_input + self.usage.cache_write;

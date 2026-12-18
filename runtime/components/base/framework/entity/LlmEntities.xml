@@ -93,6 +93,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="promptCacheKey" type="text-indicator"><description>Y: a call sends its conversation's id as
             prompt_cache_key (a moqui-ml-helper serve, OpenAI); N: never; empty: the protocol's own (Responses sends
             it, Chat Completions does not)</description></field>
+        <field name="cacheTtl" type="text-short"><description>1h or 5m: how long an Anthropic model's prompt cache
+            keeps a call's prefix; empty is 1h</description></field>
+        <field name="promptCacheTtl" type="text-short"><description>30m or 12h: OpenAI's prompt_cache_options.ttl
+            (GPT-5.6 and later; 12h on Responses only); empty sends none</description></field>
         <field name="imageMaxSide" type="number-integer"><description>The long side of an image sent to the model, in
             pixels; empty is 1568, and 2576 is the most (Claude 4.7 and later)</description></field>
         <field name="charsPerToken" type="number-decimal"/>

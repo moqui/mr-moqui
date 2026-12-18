@@ -40,16 +40,19 @@ provider, the full run → stream → decide → resume flow, and the audit log)
 
   | Status | `code` | When |
   | --- | --- | --- |
-  | 400 | `invalid` | A parameter is missing or does not read (also a form answer that does not fit its form) |
+  | 400 | `invalid` | A parameter is missing or does not read (also a form answer that does not fit its form); a refusal an operation made by its kind ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)) that is not one of the two below |
   | 401 | `unauthorized` | No user (or the session token, from the render, with no `code`) |
   | 403 | `refused` | No `AgentUse`; a decision not from a browser session with its token; a call from inside a run |
-  | 404 | `not_found` | Not the user's, or none |
-  | 409 | `conflict` | The thing is not in a state that takes this: decided already, expired, the run ended or is active |
+  | 404 | `not_found` | Not the user's, or none (also a refusal of the kind not found: a model the caller named that is not configured) |
+  | 409 | `conflict` | The thing is not in a state that takes this: decided already, expired, the run ended or is active (also a refusal of the kind conflict: a model the caller named that is turned off) |
   | 409 | `mode_changed` | The conversation is in another mode than the `shownMode` sent ([Modes](#modes)): read it, then send again |
   | 429 | `tarpit` | The AT_LLM tarpit (too many runs); `Retry-After` has the seconds |
-  | 500 | `failed` | Anything else (logged on the server) |
+  | 500 | `failed` | Anything else, a fault (logged on the server) |
   | 501 | `not_available` | `transcribe` with no model bound to the `transcribe` feature |
   | 503 | `disabled`, `unavailable` | The agents are turned off (`llm-facade enabled="false"`; `bootstrap` still answers), or the database is down |
+
+  The `errors` text of any of these is the message alone: a script's stack and the other indented diagnostic lines
+  below it stay in the server log, as a service's do.
 
 - **Ids the client makes.** `clientId` is the tab's id: made once per tab (random, kept in `sessionStorage`), sent
   with every turn and follow call. `clientMessageId` is the message's id: made per message and kept with the draft
@@ -2901,7 +2904,8 @@ receiver on loopback) and `crates/moqui-host/tests/it/remote_member.rs` (over HT
 
 ### Workers
 
-Dev Assist ships with two, `dev-explore` and `dev-review`, which only read ([Dev-AIDE, Workers](../tools/Dev-AIDE.md#workers)).
+Dev Assist ships with three: `dev-explore` and `dev-review`, which only read, and `dev-implement`, which writes in a worktree of
+its own that its manager takes into its own ([Dev-AIDE, Workers](../tools/Dev-AIDE.md#workers)).
 
 A manager agent may give tasks to the agents its `allowedWorkers` names (System › LLM › Agents, Workers), several at
 once, and goes on while they work. Such an agent's runs have five tools (`crates/moqui-llm/src/tools/tasks.rs`), on every
@@ -2909,7 +2913,7 @@ surface but MCP; a worker's run has none of them.
 
 | Tool | Does |
 | --- | --- |
-| `delegate_task` | Starts a worker: `agent`, `title`, `task` (all it needs; it sees nothing else), `mode` `async` (the default) or `wait`. Answers with the task's id at once; with `wait` the call goes on when the task ended |
+| `delegate_task` | Starts a worker: `agent`, `title`, `task` (all it needs; it sees nothing else), `mode` `async` (the default) or `wait`, and `paths`, the files or components a worker that writes changes. Answers with the task's id at once; with `wait` the call goes on when the task ended |
 | `task_status` | The state of the conversation's tasks, what each worker does now, its steps, tokens and cost |
 | `task_wait` | Pauses the manager until all its tasks ended (`until` `any`: the next one; `task`: that one) |
 | `task_send` | One more message to a worker: read at its next step while it works, and a new turn of the same task, in the same conversation, once it ended |
@@ -2925,11 +2929,16 @@ surface but MCP; a worker's run has none of them.
   worker's role group and policy as any of its runs is. Its mode is never wider than its manager's.
 - **What a component adds to a task.** A linked crate may add to the tasks of some workers what they are to have from the server and not in their
   manager's words (`TaskAdds`, `submit_task_adds!` in `tools/tasks.rs`): Dev AIDE gives a reviewer the change it reviews. Where there is nothing to add
-  it may refuse the task, with why, and no worker starts. A few words of what was added are on the call's line. An `@name` of a skill in a task, or in
+  it may refuse the task, with why, and no worker starts. A few words of what was added are on the call's line. For a worker that writes it also makes
+  ready before the task is given (`prepares`) and makes what the worker works in once its conversation is there and before its run is handed to the
+  pool (`begun`); that failing cancels the task, and what was made stays, which the failure says. A component may give the paths as they
+  are compared (`resolves`). The run is held (`treeHeld`) until then: the recovery sweep leaves it alone, and the
+  call made again after a crash makes it and hands the run on. A task holds its `paths` while it works, and one that was given a worktree until its work is taken or dropped: another with one of
+  them, or one inside or around it, is refused. An `@name` of a skill in a task, or in
   what was added to it, loads nothing: it is none of the user's.
-- **A short prompt.** An agent that has none of the tools the core prompt tells of (`search`, `screen`, `discover`, `ask`, `skill` and the like) is sent
-  `framework/prompt/short.md` in place of that prompt and the surface's addendum, and no skill catalog: a worker that reads code, whose prompt is
-  then its own instructions, the Constitution and its tools. A policy rule for `data:artifact` gives an agent the `data` tool for the rest of a
+- **A short prompt.** An agent that has none of the tools the core prompt tells of (`search`, `screen`, `discover`, `ask` and the like) is sent
+  `framework/prompt/short.md` in place of that prompt and the surface's addendum: a worker that reads code, whose prompt is then its own
+  instructions, the Constitution and its tools. With `skill` it has the catalog too, which begins by saying how to load one; without, none. A policy rule for `data:artifact` gives an agent the `data` tool for the rest of a
   long result alone, and no screen or table.
 - **What is the conversation's own** (a worktree) a worker finds by the conversation that gave it its task (`run::managed_by`), in a later turn of the
   user's too.
@@ -3058,6 +3067,10 @@ surface but MCP; a worker's run has none of them.
   failure goes to its user, and so does an approval it waits for (the drawer's tasks pane lists it, and the user decides
   it there). A background agent's policy rule approves by itself; a trigger with `approvalHold` Y lets a write its
   policy does not approve wait for its run-as user's decision, else that write is an error the model reads.
+- **An example to copy.** No trigger is seeded on or for production. BOSS's demo data has one, paused
+  (`mr-boss/data/demo/90AgentDigest.xml`): a weekly digest of overdue receivables and late purchase orders for the demo
+  administrator's inbox, by an agent of the job surface whose one tool rule caps it at Read, so it proposes in its digest and
+  a person acts; `approvalHold` Y, one run a day, and no cron job until an administrator turns it on.
 
 ### AI tasks and AI fields
 
@@ -3072,7 +3085,10 @@ surface but MCP; a worker's run has none of them.
   not found, or an uploaded file; never a location. 20 MB and five pages at most. A PDF gives its text, and a picture of
   each page that has none, or of each page that `pages` names. The picture is kept nowhere: the content log has its type,
   size and hash. A model that reads no images gives an error that says so. With `async=true` only a file of Files is taken.
-  The example is in [JS-Core-API](../dev/JS-Core-API.md#ecllm).
+  The example is in [JS-Core-API](../dev/JS-Core-API.md#ecllm). What the `extract` feature is bound to is where outsiders'
+  documents go: Mantle's Read the bill (`read#Bill`, BOSS's bill uploads) sends a supplier's bill file to that model and to
+  nothing else, so binding `extract` to a remote provider sends suppliers' bills to that provider; mark the binding Local
+  Only to keep them on the site. With `extract` unbound the bill reader is off and says so.
 - **Transactions**: a model call is never made inside a transaction. The task services take none of their own
   (`transaction="ignore"`), and a synchronous task (and `propose#AiFieldValue`, `ec.llm.complete`, `ec.llm.summarize`
   and the rest) called while the caller has one open is refused, unless `allowInTransaction=true`: the transaction is
@@ -3365,6 +3381,26 @@ model on the built-in engine sees when its vision file is downloaded, its `visio
 not older than images ([Built-In-Models, Images](Built-In-Models.md#images)); while it does not, it is not asked, the
 probe says why, and only a verdict of no changes anything. `image-max-side` is the long side of an image sent to the
 model, in pixels: 1568 unless set, 2576 at most.
+
+`cache-ttl` (`LlmModel.cacheTtl`) is how long an Anthropic model's prompt cache keeps a call's prefix (the tools, the
+instructions and the conversation up to its newest message): `1h` unless set to `5m`. An hour keeps the cache over a
+long tool call, such as a container build, and over a user's pause. It holds for the calls of a conversation (an agent
+run's steps, the auto-approve judge's, the prompt-caching probe's); a call of none (a title, a summary, a Test, a run's
+side call) writes for five minutes, as it is read again soon or never. A 1-hour write costs twice the input price, a
+5-minute one 1.25 times (`price-cache-write`), and a call's cost counts each at its own; a read costs the same either
+way and starts the time again.
+
+`prompt-cache-ttl` (`LlmModel.promptCacheTtl`) is OpenAI's prompt cache lifetime, sent as `prompt_cache_options.ttl` on
+Chat Completions and Responses: `30m` or `12h`, for GPT-5.6 and later. `12h` is for Responses only: on a Chat
+Completions endpoint it is a conf problem and not sent. Unset, nothing is sent, as a model that does not take it
+refuses the call. OpenAI's guide documents the option and the cache-write counts for Responses; for Chat Completions
+they are only in its API reference (`30m` alone, `prompt_tokens_details.cache_write_tokens`) and not checked against a
+live call. OpenAI reports its cache writes within the
+input (`cache_write_tokens`), and a call's cost counts them at `price-cache-write`; a 12-hour write costs 2.5 times the
+input price where the usage counts it apart (`cache_write_tokens_details.ttl_12h_tokens`), else it is costed at
+`price-cache-write` too. Earlier models (GPT-5.5 and before) keep their cache up to 24 hours with the deprecated
+`prompt_cache_retention`, which is no attribute: an `<api-config>` sends it (`{"prompt_cache_retention": "24h"}`), and
+for an organization without zero data retention 24 hours is already their default where they take it.
 
 System › LLM › **Models** › a model: Test (one small call), Probe Capabilities (a tiny live request for each
 capability, each verdict kept with its evidence unless an admin set one) and, after a probe, the context the model's

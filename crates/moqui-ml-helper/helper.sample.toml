@@ -15,7 +15,8 @@ device = "auto"
 # threads = 0                         # compute threads; 0 is the engine's own count
 # max-concurrent = 4                  # calls at once, or "auto" (from the device)
 # max-memory-mb = 0                   # what loaded models may hold in the host's memory; 0: no limit but what is free
-# idle-unload-minutes = 30            # a model not used this long is unloaded
+# idle-unload-minutes = 120           # a model not used this long is unloaded
+# parked-mb = 8192                    # a Qwen4 model's RAM for conversations parked off its GPUs
 
 # Where serve listens (--listen over it). Off loopback it needs keys, and TLS here or a reverse proxy in front of it.
 listen = "127.0.0.1:8090"

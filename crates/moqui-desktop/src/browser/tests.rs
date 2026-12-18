@@ -204,9 +204,9 @@ fn what_the_tabs_keep_stays_small_and_on_the_computer() {
         moqui_client::vault::now_ms()
     ));
     assert_eq!(store::settings(&dir), store::Settings::default());
-    assert!(store::Settings::default().links_in_tabs && !store::Settings::default().tabs_off);
+    assert!(!store::Settings::default().links_in_tabs && !store::Settings::default().tabs_off);
     let off = store::Settings {
-        links_in_tabs: false,
+        links_in_tabs: true,
         tabs_off: true,
         keys: store::Keys {
             fill: "Ctrl+Alt+P".to_string(),

@@ -28,7 +28,7 @@ use super::chat_completions::ChatCompletions;
 use super::fake::{self, Step};
 use super::responses::Responses;
 use super::*;
-use crate::conf::{EndpointConf, LlmConf, ModelConf, ProtocolId, ReasoningLevel, ReasoningReplay};
+use crate::conf::{CacheTtl, EndpointConf, LlmConf, ModelConf, ProtocolId, ReasoningLevel, ReasoningReplay};
 use crate::registry::Target;
 use crate::usage::CallSource;
 use moqui_core::outbound::{self, HttpSender, Request, Response};
@@ -87,7 +87,7 @@ fn simple_request() -> ModelRequest {
 }
 
 fn reply_summary(reply: &Reply) -> Json {
-    json!({
+    let mut summary = json!({
         "model": reply.model,
         "response_id": reply.response_id,
         "text": reply.text,
@@ -100,7 +100,14 @@ fn reply_summary(reply: &Reply) -> Json {
             "output": reply.usage.output, "reasoning": reply.usage.reasoning},
         "finish": ProviderEvent::Finish(reply.finish.clone()).to_json(),
         "text_deltas": reply.text_deltas,
-    })
+    });
+    if reply.usage.cache_write_1h > 0 {
+        summary["usage"]["cache_write_1h"] = json!(reply.usage.cache_write_1h);
+    }
+    if reply.usage.cache_write_12h > 0 {
+        summary["usage"]["cache_write_12h"] = json!(reply.usage.cache_write_12h);
+    }
+    summary
 }
 
 fn check_golden(name: &str, actual: &Json) {
@@ -411,7 +418,7 @@ fn every_wire_carries_images_in_messages_and_tool_results() {
         json!([
             {"type": "tool_result", "tool_use_id": "call_1", "content": [block("Rjg="), {"type": "text", "text": SCREEN}]},
             {"type": "tool_result", "tool_use_id": "call_2", "content": [block("Rjk="), {"type": "text", "text": CHART}],
-                "cache_control": {"type": "ephemeral"}},
+                "cache_control": {"type": "ephemeral", "ttl": "1h"}},
         ])
     );
 
@@ -594,6 +601,62 @@ fn the_cache_key_is_sent_by_the_models_prompt_cache_key() {
     assert!(body(&responses).get("prompt_cache_key").is_none());
 }
 
+/// OpenAI's `prompt_cache_options.ttl` goes on Chat Completions and Responses only when the model sets
+/// `prompt-cache-ttl`; the usage reads the cache writes within the input, and Responses' 12-hour ones apart.
+#[test]
+fn openai_prompt_cache_ttl_is_sent_only_when_set_and_cache_writes_are_read() {
+    for protocol in [ProtocolId::ChatCompletions, ProtocolId::Responses] {
+        let mut target = target("gpt", protocol, "https://api.openai.com");
+        let request = full_request(&target, Vec::new());
+        let encode = |target: &Target| match protocol {
+            ProtocolId::ChatCompletions => ChatCompletions.encode(&request, target).unwrap().body,
+            _ => Responses.encode(&request, target).unwrap().body,
+        };
+        assert!(encode(&target).get("prompt_cache_options").is_none(), "{protocol:?}");
+        target.model.behavior.prompt_cache_ttl = Some("30m".to_string());
+        assert_eq!(
+            encode(&target)["prompt_cache_options"],
+            json!({"ttl": "30m"}),
+            "{protocol:?}"
+        );
+        // 12h is Responses' alone
+        target.model.behavior.prompt_cache_ttl = Some("12h".to_string());
+        let twelve = (protocol == ProtocolId::Responses).then(|| json!({"ttl": "12h"}));
+        assert_eq!(
+            encode(&target).get("prompt_cache_options").cloned(),
+            twelve,
+            "{protocol:?}"
+        );
+    }
+
+    let usage = super::responses::usage_of(&json!({"input_tokens": 9000, "output_tokens": 50,
+        "input_tokens_details": {"cached_tokens": 4000, "cache_write_tokens": 3000,
+            "cache_write_tokens_details": {"ttl_30m_tokens": 1000, "ttl_12h_tokens": 2000}}}));
+    assert_eq!(
+        (
+            usage.input,
+            usage.cached_input,
+            usage.cache_write,
+            usage.cache_write_12h
+        ),
+        (9000, 4000, 3000, 2000)
+    );
+    let usage = super::chat_completions::usage_of(
+        &json!({"prompt_tokens": 9000, "completion_tokens": 50,
+            "prompt_tokens_details": {"cached_tokens": 4000, "cache_write_tokens": 3000}}),
+        None,
+    );
+    assert_eq!(
+        (
+            usage.input,
+            usage.cached_input,
+            usage.cache_write,
+            usage.cache_write_12h
+        ),
+        (9000, 4000, 3000, 0)
+    );
+}
+
 #[test]
 fn responses_encodes_stateless_with_reasoning_items_and_no_temperature_with_effort() {
     let mut target = target("resp", ProtocolId::Responses, "https://api.openai.com");
@@ -690,11 +753,14 @@ fn anthropic_encodes_cache_marks_thinking_first_and_merged_tool_results() {
     assert_eq!(body["max_tokens"], 16000);
     assert_eq!(
         body["system"],
-        json!([{"type": "text", "text": "Core."}, {"type": "text", "text": "Agent.", "cache_control": {"type": "ephemeral"}}])
+        json!([{"type": "text", "text": "Core."}, {"type": "text", "text": "Agent.", "cache_control": {"type": "ephemeral", "ttl": "1h"}}])
     );
     assert_eq!(body["tools"][0]["name"], "data");
     assert!(body["tools"][0].get("cache_control").is_none());
-    assert_eq!(body["tools"][1]["cache_control"], json!({"type": "ephemeral"}));
+    assert_eq!(
+        body["tools"][1]["cache_control"],
+        json!({"type": "ephemeral", "ttl": "1h"})
+    );
     // effort and the schema share output_config
     assert_eq!(
         body["output_config"],
@@ -721,10 +787,26 @@ fn anthropic_encodes_cache_marks_thinking_first_and_merged_tool_results() {
         messages[4]["content"],
         json!([
             {"type": "tool_result", "tool_use_id": "call_1", "content": "3 rows"},
-            {"type": "text", "text": "Thanks\n\n<context>now Mon</context>", "cache_control": {"type": "ephemeral"}}
+            {"type": "text", "text": "Thanks\n\n<context>now Mon</context>", "cache_control": {"type": "ephemeral", "ttl": "1h"}}
         ])
     );
     assert_eq!(messages[2]["content"][0]["text"], "Find the open orders");
+
+    // a model set to 5m marks all three for five minutes, the API's default
+    target.model.behavior.cache_ttl = CacheTtl::FiveMinutes;
+    let body = AnthropicMessages.encode(&request, &target).unwrap().body;
+    let five = json!({"type": "ephemeral"});
+    assert_eq!(body["system"][1]["cache_control"], five);
+    assert_eq!(body["tools"][1]["cache_control"], five);
+    assert_eq!(body["messages"][4]["content"][1]["cache_control"], five);
+
+    // a call of no conversation (a title, a Test, a side call) writes for five minutes whatever the model's
+    target.model.behavior.cache_ttl = CacheTtl::Hour;
+    request.cache_key = None;
+    let body = AnthropicMessages.encode(&request, &target).unwrap().body;
+    assert_eq!(body["system"][1]["cache_control"], five);
+    assert_eq!(body["tools"][1]["cache_control"], five);
+    assert_eq!(body["messages"][4]["content"][1]["cache_control"], five);
 }
 
 #[test]
@@ -1543,6 +1625,25 @@ fn a_canceled_call_frees_its_slot_for_the_next_call() {
     );
 }
 
+/// An endpoint's `connect-timeout-seconds` bounds the opening of its connection, within the call's whole time: a call
+/// to an address that drops what is sent to it fails at the connect timeout, not at the call's limit or the client's.
+#[test]
+fn a_connection_that_does_not_open_ends_at_the_endpoints_connect_timeout() {
+    let _turn = moqui_core::user::session::cookie_property_lock();
+    outbound::clear_http_sender();
+    let mut target = target("connect-slow", ProtocolId::ChatCompletions, "http://10.255.255.1:81");
+    target.endpoint.allow_private_network = true;
+    target.endpoint.connect_timeout = 1;
+    let mut options = fast(CallSource::Test);
+    options.idle = Some(Duration::from_secs(30));
+    options.deadline = Some(Instant::now() + Duration::from_secs(30));
+    options.max_attempts = 1;
+    let started = Instant::now();
+    let reply = call(&target, &simple_request(), &mut options);
+    assert!(matches!(reply.finish, Finish::Error(_)), "{reply:?}");
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+}
+
 #[test]
 fn a_completion_keeps_its_usage_when_the_callers_transaction_rolls_back() {
     let facade = moqui_core::testing::open();
@@ -1777,6 +1878,34 @@ fn a_calls_reserve_counts_its_cached_prompt_at_the_caches_price() {
         until: Instant::now() + CACHE_HELD,
     }));
     assert_eq!(held.finish, Finish::Stop);
+}
+
+/// The cache is counted on for the model's own lifetime less a margin: Anthropic's `cache-ttl`, OpenAI's
+/// `prompt-cache-ttl`, and 4 minutes where none is set.
+#[test]
+fn a_cached_prompt_is_counted_on_for_the_models_cache_lifetime() {
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+    let mut claude = target("claude", ProtocolId::AnthropicMessages, "https://api.anthropic.com");
+    assert_eq!(cache_held(&claude), minutes(55));
+    claude.model.behavior.cache_ttl = CacheTtl::FiveMinutes;
+    assert_eq!(cache_held(&claude), minutes(4));
+    for protocol in [ProtocolId::ChatCompletions, ProtocolId::Responses] {
+        let mut gpt = target("gpt", protocol, "https://api.openai.com");
+        assert_eq!(cache_held(&gpt), CACHE_HELD);
+        gpt.model.behavior.prompt_cache_ttl = Some("30m".to_string());
+        assert_eq!(cache_held(&gpt), minutes(25));
+        gpt.model.behavior.prompt_cache_ttl = Some("12h".to_string());
+        let twelve = if protocol == ProtocolId::Responses {
+            minutes(11 * 60)
+        } else {
+            CACHE_HELD
+        };
+        assert_eq!(
+            cache_held(&gpt),
+            twelve,
+            "{protocol:?}: Chat Completions does not send 12h"
+        );
+    }
 }
 
 /// The content log of an agent or API call keeps at most 1 MiB of a streamed reply, as the gateway's does.

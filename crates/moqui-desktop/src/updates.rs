@@ -12,11 +12,19 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Updates of the app from the update feed it was built with (`plugins.updater` in the config, which `./moq desktop
-//! build` adds when `MOQUI_DESKTOP_UPDATER_PUBKEY` and `MOQUI_DESKTOP_UPDATER_ENDPOINT` are set). A build without a
-//! feed has no updater and no tray item: the plugin fails to start on a config with no `pubkey`.
+//! The release check and updates of the app (plans/Release-Checks.md §2.3, D7; docs/Privacy.md).
 //!
-//! The tray's "Check for updates…" asks the feed: the app reads it itself, over HTTPS and to [`MAX_FEED_BYTES`] at
+//! **The release check**, in every build whose release repository is set (`moqui_client::release_check`): the tray's
+//! "Check for updates…", and once a day while the app runs (and at a start after a day away) unless the tray's "Check
+//! for updates daily" is off, ask the repository for its latest `v*` tag and compare it with this app's version. A
+//! newer release is said once in a notification, and the item becomes "MR Moqui <version> is available…", which opens
+//! its release page in the system browser. A check by hand always answers, up to date or not.
+//!
+//! **Updates** from the update feed the app was built with (`plugins.updater` in the config, which `./moq desktop
+//! build` adds when `MOQUI_DESKTOP_UPDATER_PUBKEY` and `MOQUI_DESKTOP_UPDATER_ENDPOINT` are set), when the check found a
+//! newer release. A build without a feed has no updater: the plugin fails to start on a config with no `pubkey`.
+//!
+//! With a feed, a newer release asks the feed: the app reads it itself, over HTTPS and to [`MAX_FEED_BYTES`] at
 //! most ([`fetch_feed`]), as the plugin would read one whole whatever its size, and hands it to the plugin
 //! (`restore_update`), which takes only a package whose signature binds the version the feed names
 //! (plans/archive/Security-Review.md SEC-CLI-118). A newer version is said in a notification, and the item becomes
@@ -30,14 +38,24 @@ use std::io::Read;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use moqui_client::release_check;
 use moqui_lib::sync::lock;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// The tray item's id.
 pub(crate) const ITEM: &str = "check-updates";
+
+/// The id of the tray's switch of the daily check.
+const DAILY_ITEM: &str = "check-updates-daily";
+
+/// How often the app looks whether the daily check is due.
+const DUE_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// How long after the start the app first looks, so the check does not compete with the node's start.
+const FIRST_LOOK: Duration = Duration::from_secs(2 * 60);
 
 /// The largest update the app takes: the plugin collects the artifact in memory before it checks the signature, so
 /// whoever answers for the feed's host could make the app allocate without end; a bundle with Chromium is a few hundred
@@ -222,9 +240,10 @@ async fn check_feed(app: &AppHandle) -> Result<Option<Update>, String> {
 /// The app was built with an update feed: the updater plugin is registered.
 struct Feed;
 
-/// The tray item and where the update is.
+/// The tray items and where the update is.
 struct Updates {
     item: MenuItem<tauri::DynRuntime>,
+    daily: CheckMenuItem<tauri::DynRuntime>,
     phase: Mutex<Phase>,
     /// The update found, until it is installed or fails.
     pending: Mutex<Option<Update>>,
@@ -235,7 +254,9 @@ struct Updates {
 enum Phase {
     Idle,
     Checking,
-    /// This version was found; choosing the item installs it.
+    /// This release was found with no update feed; choosing the item opens its page.
+    Released(String),
+    /// This version was found in the feed; choosing the item installs it.
     Available(String),
     Installing(String),
 }
@@ -245,13 +266,14 @@ impl Phase {
         match self {
             Self::Idle => "Check for updates…".to_string(),
             Self::Checking => "Checking for updates…".to_string(),
+            Self::Released(version) => format!("MR Moqui {version} is available…"),
             Self::Available(version) => format!("Install update {version}…"),
             Self::Installing(version) => format!("Installing update {version}…"),
         }
     }
 
     fn enabled(&self) -> bool {
-        matches!(self, Self::Idle | Self::Available(_))
+        matches!(self, Self::Idle | Self::Released(_) | Self::Available(_))
     }
 }
 
@@ -285,33 +307,107 @@ fn has_feed(updater: Option<&serde_json::Value>) -> bool {
             .all(|endpoint| endpoint.as_str().is_some_and(|url| url.starts_with("https://")))
 }
 
-/// Add "Check for updates…" before the menu's last item (Quit), when the app has an update feed.
+/// Add "Check for updates…" and its daily switch before the menu's last item (Quit), and start the daily check, when
+/// the build has a release repository.
 pub(crate) fn add_tray_item(app: &AppHandle, menu: &Menu<tauri::DynRuntime>) -> tauri::Result<()> {
-    if app.try_state::<Feed>().is_none() {
+    if release_check::repository().is_none() {
         return Ok(());
     }
     let phase = Phase::Idle;
     let item = MenuItem::with_id(app, ITEM, phase.text(), phase.enabled(), None::<&str>)?;
+    let on = config_dir(app).is_some_and(|dir| release_check::State::load(&dir).enabled);
+    let daily = CheckMenuItem::with_id(app, DAILY_ITEM, "Check for updates daily", true, on, None::<&str>)?;
     let position = menu.items()?.len().saturating_sub(1);
     menu.insert(&item, position)?;
+    menu.insert(&daily, position + 1)?;
     app.manage(Updates {
         item,
+        daily,
         phase: Mutex::new(phase),
         pending: Mutex::new(None),
     });
+    start_daily(app);
     Ok(())
 }
 
-/// The tray item was chosen: check, or install the update found.
-pub(crate) fn chosen(app: &AppHandle) {
+/// The tray's menu events of this module; false for another's.
+pub(crate) fn on_menu_event(app: &AppHandle, id: &str) -> bool {
+    match id {
+        ITEM => chosen(app),
+        DAILY_ITEM => switch_daily(app),
+        _ => return false,
+    }
+    true
+}
+
+/// The tray item was chosen: check, open the release found, or install the update found.
+fn chosen(app: &AppHandle) {
     let Some(updates) = app.try_state::<Updates>() else {
         return;
     };
     let phase = lock(&updates.phase).clone();
     match phase {
-        Phase::Idle => check(app),
+        Phase::Idle => check(app, true),
+        Phase::Released(version) => open_release(&version),
         Phase::Available(version) => install(app, version),
         Phase::Checking | Phase::Installing(_) => {}
+    }
+}
+
+/// The app's config directory, where the check keeps its state.
+fn config_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_config_dir().ok()
+}
+
+/// The daily check turned on or off, as the tray's switch now shows it.
+fn switch_daily(app: &AppHandle) {
+    let (Some(updates), Some(dir)) = (app.try_state::<Updates>(), config_dir(app)) else {
+        return;
+    };
+    let mut state = release_check::State::load(&dir);
+    state.enabled = updates.daily.is_checked().unwrap_or(!state.enabled);
+    tracing::info!(
+        "The daily release check is {}",
+        if state.enabled { "on" } else { "off" }
+    );
+    if let Err(err) = state.save(&dir) {
+        tracing::error!("Could not keep the daily release check's switch: {err}");
+    }
+}
+
+/// Look every [`DUE_EVERY`] (first after [`FIRST_LOOK`]) whether the daily check is due, and check when it is.
+fn start_daily(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(FIRST_LOOK).await;
+        loop {
+            // a release found with no feed is asked again, for a later one
+            let idle = app
+                .try_state::<Updates>()
+                .is_some_and(|updates| matches!(*lock(&updates.phase), Phase::Idle | Phase::Released(_)));
+            let due =
+                config_dir(&app).is_some_and(|dir| release_check::State::load(&dir).due(moqui_client::vault::now_ms()));
+            if idle && due {
+                check(&app, false);
+            }
+            tokio::time::sleep(DUE_EVERY).await;
+        }
+    });
+}
+
+/// This app's version.
+fn current_version() -> release_check::Version {
+    release_check::Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_else(|_| release_check::Version::new(0, 0, 0))
+}
+
+/// Open release `version`'s page in the system browser.
+fn open_release(version: &str) {
+    let (Some(repository), Ok(version)) = (release_check::repository(), release_check::Version::parse(version)) else {
+        return;
+    };
+    match Url::parse(&release_check::release_page(repository, &version)) {
+        Ok(url) => crate::open_externally(&url),
+        Err(err) => tracing::warn!("The release page of {version} is not a URL: {err}"),
     }
 }
 
@@ -324,33 +420,87 @@ fn set_phase(app: &AppHandle, phase: Phase) {
     *lock(&updates.phase) = phase;
 }
 
-fn check(app: &AppHandle) {
+/// Ask the release repository (on a plain thread: reqwest's blocking client), then the feed when there is one and the
+/// release is newer. `by_hand`: the user chose the item, so the answer is said whatever it is.
+fn check(app: &AppHandle, by_hand: bool) {
+    let (Some(repository), Some(dir)) = (release_check::repository(), config_dir(app)) else {
+        return;
+    };
+    // what the item showed, kept when the repository does not answer (a release found stays offered)
+    let before = app
+        .try_state::<Updates>()
+        .map_or(Phase::Idle, |updates| lock(&updates.phase).clone());
     set_phase(app, Phase::Checking);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let checked = check_feed(&app).await;
-        match checked {
-            Ok(Some(update)) => {
-                let version = update.version.clone();
-                tracing::info!("Update {version} is available (this is {})", update.current_version);
-                if let Some(updates) = app.try_state::<Updates>() {
-                    *lock(&updates.pending) = Some(update);
-                }
-                set_phase(&app, Phase::Available(version.clone()));
-                notify(&app, &available_title(&version), &available_body(&version));
-            }
-            Ok(None) => {
-                set_phase(&app, Phase::Idle);
-                let version = app.package_info().version.to_string();
-                notify(&app, "MR Moqui is up to date", &format!("Version {version}"));
-            }
+        let current = current_version();
+        let asked = current.clone();
+        let checked = tauri::async_runtime::spawn_blocking(move || {
+            release_check::check(&dir, repository, &asked, moqui_client::vault::now_ms(), by_hand)
+                .map_err(|err| err.to_string())
+        })
+        .await
+        .unwrap_or_else(|err| Err(err.to_string()));
+        let report = match checked {
+            Ok(report) => report,
             Err(err) => {
                 tracing::error!("Could not check for updates: {err}");
+                set_phase(&app, before);
+                if by_hand {
+                    notify(&app, "Could not check for updates", &err);
+                }
+                return;
+            }
+        };
+        let latest = match report.latest {
+            Some(latest) if report.newer => latest.to_string(),
+            _ => {
                 set_phase(&app, Phase::Idle);
-                notify(&app, "Could not check for updates", &err);
+                if by_hand {
+                    notify(&app, "MR Moqui is up to date", &format!("Version {current}"));
+                }
+                return;
+            }
+        };
+        tracing::info!("MR Moqui {latest} is released (this is {current})");
+        if app.try_state::<Feed>().is_some() {
+            check_update(&app, report.notify).await;
+        } else {
+            set_phase(&app, Phase::Released(latest.clone()));
+            if report.notify {
+                notify(&app, &available_title(&latest), &released_body(&latest));
             }
         }
     });
+}
+
+/// Ask the update feed for the update of a newer release, and say it when `tell`.
+async fn check_update(app: &AppHandle, tell: bool) {
+    match check_feed(app).await {
+        Ok(Some(update)) => {
+            let version = update.version.clone();
+            tracing::info!("Update {version} is available (this is {})", update.current_version);
+            if let Some(updates) = app.try_state::<Updates>() {
+                *lock(&updates.pending) = Some(update);
+            }
+            set_phase(app, Phase::Available(version.clone()));
+            if tell {
+                notify(app, &available_title(&version), &available_body(&version));
+            }
+        }
+        Ok(None) => {
+            // the feed has no update for this platform yet: the release's page says what there is
+            tracing::info!("The update feed has no update for this app yet");
+            set_phase(app, Phase::Idle);
+        }
+        Err(err) => {
+            tracing::error!("Could not read the update feed: {err}");
+            set_phase(app, Phase::Idle);
+            if tell {
+                notify(app, "Could not check for updates", &err);
+            }
+        }
+    }
 }
 
 /// Download the update and check its signature, then stop the node, install it and restart the app. A failure before
@@ -438,6 +588,13 @@ fn stop_node(app: &AppHandle) {
 
 fn available_title(version: &str) -> String {
     format!("MR Moqui {version} is available")
+}
+
+fn released_body(version: &str) -> String {
+    format!(
+        "Choose \"{}\" in the tray menu to open its release page.",
+        Phase::Released(version.to_string()).text()
+    )
 }
 
 fn available_body(version: &str) -> String {

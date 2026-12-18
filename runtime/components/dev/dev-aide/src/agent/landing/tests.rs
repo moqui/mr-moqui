@@ -136,7 +136,7 @@ fn two_worktrees_land_with_the_trees_that_were_shown() {
     );
     for one in &found {
         let name = &one.pair.into.label;
-        let made = one.make(&git(), &[], "Land it\n\nAll of it").unwrap();
+        let made = one.make(&git(), &[], "Land it\n\nAll of it", true).unwrap();
         assert_eq!(
             land.run(name, &["log", "-1", "--format=%H %P %T %s"]),
             format!("{made} {} {} {} Land it", one.head, one.branch_head, one.tree)
@@ -228,7 +228,7 @@ fn the_users_files_are_never_in_the_way_unseen() {
     assert_eq!(shown.files.len(), 6);
     // the same file made once the landing was worked out, which git finds in its way then
     let late = |path: &str, text: &str| {
-        let not = shown.make(&git(), &[], "Land").unwrap_err();
+        let not = shown.make(&git(), &[], "Land", true).unwrap_err();
         assert!(not.why.contains(path), "{not:?}");
         assert_eq!(land.read(&format!("shop/{path}")), text);
         assert_eq!(land.run("shop", &["rev-parse", "HEAD"]), shown.head);
@@ -263,7 +263,7 @@ fn the_users_files_are_never_in_the_way_unseen() {
     land.write("shop/component.xml", "mine\n");
     let found = land.look(&["shop"]).remove(0);
     assert_eq!(found.others, ["component.xml", "docs/b.md", "docs/new.md"]);
-    found.make(&git(), &[], "Land").unwrap();
+    found.make(&git(), &[], "Land", true).unwrap();
     assert_eq!(
         land.run("shop", &["status", "--porcelain"]),
         "M component.xml\nM  docs/b.md\nA  docs/new.md"
@@ -308,7 +308,7 @@ fn a_merge_is_the_one_that_was_shown_or_none() {
         signed: true,
         ..found.clone()
     };
-    let not = signed.make(&git(), &[], "Land").unwrap_err();
+    let not = signed.make(&git(), &[], "Land", true).unwrap_err();
     assert!(not.why.contains("sign") && not.left == Some(Vec::new()), "{not:?}");
     assert_eq!(land.read("shop/seen.txt"), "one\ntwo\nthree\n");
     assert_eq!(head(), start);
@@ -326,7 +326,7 @@ fn a_merge_is_the_one_that_was_shown_or_none() {
         &["-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "Theirs"],
     );
     let theirs = head();
-    assert!(found.make(&git(), &[], "Land").is_err());
+    assert!(found.make(&git(), &[], "Land", true).is_err());
     assert_eq!(
         (head(), land.read("shop/docs/a.md")),
         (theirs, "one\ntwo\nthree\n".to_string())
@@ -334,13 +334,13 @@ fn a_merge_is_the_one_that_was_shown_or_none() {
     let found = land.look(&["shop"]).remove(0);
     // a commit that the person takes back meanwhile does not come again with the landing
     land.run("shop", &["reset", "-q", "--hard", &start]);
-    let not = found.make(&git(), &[], "Land").unwrap_err();
+    let not = found.make(&git(), &[], "Land", true).unwrap_err();
     assert!(
         not.why.contains("at the commit that was shown") && head() == start,
         "{not:?}"
     );
     let found = land.look(&["shop"]).remove(0);
-    let made = found.make(&git(), &[], "Land").unwrap();
+    let made = found.make(&git(), &[], "Land", true).unwrap();
     assert_eq!((head(), land.read("shop/docs/a.md")), (made, "new\n".to_string()));
     assert!(land.0 .0.join("shop/ran.txt").is_file());
 }
@@ -522,7 +522,7 @@ fn a_long_change_says_what_is_cut() {
     assert!(of("q\t\"\u{fc} b.md").diff.contains("+odd"));
     assert!(of("service").diff.contains("+a file now") && of("service/Things.xml").after.is_none());
     assert!(
-        found.make(&git(), &[], "Land").is_ok(),
+        found.make(&git(), &[], "Land", true).is_ok(),
         "a folder that a file takes the place of"
     );
 }
@@ -539,7 +539,7 @@ fn files_that_git_has_left_are_named() {
     let mode = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
     mode(0o555);
     let written = std::fs::write(folder.join("as-root"), "").is_ok();
-    let made = found.make(&git(), &[], "Land");
+    let made = found.make(&git(), &[], "Land", true);
     mode(0o755);
     if written {
         return; // a user whom no permission holds
