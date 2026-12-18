@@ -15,8 +15,8 @@ change.
 | 2. Framework model | Built December 18 |
 | 3. Extensions (K5) | Built December 18 |
 | 4. Mantle fields | Built December 18 |
-| 5. The sweep: shapes, lifecycles, the listed names | Lifecycles and the listed names built December 18; the shapes are open |
-| 6. Finds and locking | Open |
+| 5. The sweep: shapes, lifecycles, the listed names | Built December 18 |
+| 6. Finds and locking | Finds built and the locking convention written December 18; the [edits with no check](#edits-with-no-check) wait for the user's choice |
 | 7. Close | Open |
 
 ## Decisions
@@ -72,11 +72,50 @@ behind by step 3. A `date` field reads in a script as midnight UTC, so formattin
 before: due days go through `calendarDateText`. A due day is due all day, and "due within N days" counts days.
 `SupplierPortalResponse` needed no state at all. The import takes a due time's day in the zone of the source's database.
 
+Step 5: a delivery is written in its own transaction, so a foreign key to a consent its caller has not committed fails:
+its consent references are `one-nofk`. The same holds for any row written apart from what it names. An empty list of
+agents means every agent, so a client limited to agents keeps that limit as a flag (`limitAgents`) beside its rows: one
+limited to no agent was let in to all of them before. A deployment and a run keep one decision
+(`decidedByUserId`, `decidedDate`, `decisionNote`); who approved or refused is read from the status. The forum's and the
+public site's rows name their target by entity and id; the words the services take and answer are mapped in one place
+(`ForumRecords.js`). A grant that an import made is a kind of its own, unique beside staff's own grant, and answers as
+staff's. An id whose record is not in the model gets no relationship: `billingAccountId`, `productParameterSetId`,
+`paymentFraudEvidenceId`, and codes typed `id`. The relationships were added where the sweep listed them (accounting, order
+and party, and the framework entities named there); about 1,300 ids elsewhere have none, which the lint lists for review.
+Adding a `one-nofk` to one of those later is safe; a foreign key is not.
+
+Step 6: most finds of the newest row already sorted by a date. About 40 did not and do now. Two still sort by the id alone
+on purpose: the asset whose cost a found one takes (a moved asset keeps its received date), and secondary sequences. The
+first row of an unordered find is now the first by key: `rows` and `rowsIn` of the script library order by the primary key
+through a new `orderByKey()` of a find, which costs about a microsecond (reading the entity's definition from a script for
+it cost over a millisecond). That showed a fault: a case took any of its mails as the one it came by; it takes the
+earliest now.
+
 **What the check corrected in the review.** Item 5: a subscription request writes one row per topic with the same
 `requestKey`, a file can be staged again under the same `importKey`, a suppression has a row per period, and a repeated
 `CampaignCost` is answered by its operation receipt. Item 7: the engine creates only missing tables, so an operator may be
 able to partition one whose key in the database is wider than the model's (step 2 tests it). Item 14: the shipped user of the
 `moqui.test` entities is the Speed Test screen, not the load tool. Item 25: four fields of the shipped model are deprecated, not 15.
+
+## Edits with no check
+
+Item 24's audit of December 18: of 976 services that update, store, save or set a record, 283 compare a revision or a
+stamp. Most of the others do not need to: they write one field, replace a dated row, or set a preference of the caller's
+own. What is left is the forms that save many fields of a record two people may have open. None of this freezes: the
+parameter is an addition, at any time.
+
+| Group | Edit services | What a lost edit costs |
+|---|---|---|
+| 1. Orders, shipments and returns | `update#OrderPart`, `update#PurchaseOrder`, `store#PurchaseOrderItem`, `update#ShipmentAndRouteSegment`, `update#ReturnItem`, `store#QuoteRequest`, `store#SupplierQuote`, `store#PurchaseAgreement`, `store#AgreementItem` | A price, date, address or quantity goes back to the older one, and is bought, shipped or paid |
+| 2. Books not yet posted | `update#AcctgTrans`, `update#GlJournal`, `store#BudgetItem`, `update#RateAmount`, `update#PaymentMethodMutable` | A wrong entry, found at the review or not |
+| 3. People and parties | `update#PartyDetail`, `update#Account`, `update#Contact`, `update#Employment`, `store#SupplierProfile` | A name, term or identifier goes back; the audit log has it |
+| 4. Work and requests | `update#Task`, `update#Project`, `save#ProjectGeneral`, `update#Milestone`, `update#Request`, `update#MyRequest`, `update#ProjectRequest` | A description or an estimate goes back |
+| 5. Assets and places | `update#Asset`, `update#Facility`, `update#FacilityCertification`, `store#WorkCenter` | As 3 |
+| 6. Service settings | `save#ServiceQueue`, `save#CaseTemplate`, `save#AssignmentRule`, `store#CallQueue`, `store#VoiceTrunk`, `store#IvrMenu`, `save#Definition` (reports), `update#DataDocument`, `update#GitRepository` | Few people edit these; the audit log has most |
+
+Proposed: groups 1 and 2, by an optional `lastUpdatedStamp` that the form sends and the service compares under a lock (the
+convention in [Practices-App-Dev](../docs/dev/Practices-App-Dev.md#failure-tolerance-and-errors)), not by
+`optimistic-lock` on the entities, which status changes, totals and jobs write too.
 
 ## Order of work
 

@@ -338,10 +338,21 @@ to Rust:
 - A call whose failure the caller expects and gets past runs as a probe, in its own transaction, with
   `ec.message.pushErrors()`/`popErrors()` around it ([Services](../logic/Services.md) "A probe call"). Clearing the errors
   does not clear the transaction's rollback mark.
-- Check concurrency: pass `lastUpdatedStamp` or the service's `expectedRevision` back on update so a stale write is
-  refused. Compare it under a lock, or two people saving at once both pass: for one row, after the caller's right to it
-  is checked, Mantle's `EntityLib.lockRevision(entity, key, expected, label)` reads it for update and refuses a changed
-  revision with `REVISION_CHANGED`.
+- Two people may have the same record open. What a save does about it depends on what it writes:
+  - **A form that saves many fields** sends back what it read: the row's `lastUpdatedStamp`, or the service's
+    `expectedRevision` where the record has a revision. A changed row is refused with `REVISION_CHANGED` and a message to
+    open it again. Compare under a lock, or two people saving at once both pass: for one row, after the caller's right to
+    it is checked, Mantle's `EntityLib.lockRevision(entity, key, expected, label)` reads it for update and compares.
+  - **An edit of one field** (a board, a grid cell, a quick action) writes that field only, with no check: the last one
+    wins, and nothing else on the row is lost.
+  - **A decision on what was reviewed** (an approval, an acceptance, an issue, a release) names the revision it is of, and
+    the row keeps it (`decidedRevision`, `acknowledgedRevision`). It is no edit check: it says what was decided on.
+  - **A dated row** (a policy, a price, a rate) is ended and another made, so an older edit is still there to read.
+- `optimistic-lock="true"` on an entity makes the check for every writer: an update of the row that does not carry the
+  `lastUpdatedStamp` it read is refused ([Services](../logic/Services.md)). Use it where each writer reads the row first
+  and losing an edit costs money (`Invoice`, `Payment`, `BankReconciliation`); a service, a job and an import that
+  update the row by its key alone must then read it first. On an entity that many services write a field of, leave it out
+  and check in the edit's service.
 
 ### Conf settings
 
