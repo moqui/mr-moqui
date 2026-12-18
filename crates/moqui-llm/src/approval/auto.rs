@@ -112,7 +112,7 @@ const FILES: &[(&[&str], &[&str], &str)] = &[
             "/.cursor/",
             "/moqui-llm/src/approval/",
         ],
-        "what steers an agent or its approvals",
+        STEERS,
     ),
     (
         &["/moq", "/build.rs"],
@@ -250,10 +250,14 @@ const MOVES: &[&str] = &[
 
 /// What is done with `request` of `tool` (the tool itself, not `run_tool`). A tool's own acts are in [`ACTS`]; what any
 /// tool does by a service, a screen or a file goes by that one, whichever tool it is. Where it takes effect comes first: in the
-/// session's own worktree nothing is live, whatever file it is, and the code of a changed worktree that this machine would run
-/// is judged, unless its tool knows why the user decides.
+/// session's own worktree nothing is live, whatever file it is but one that steers an agent, which later agents of the
+/// conversation read there; and the code of a changed worktree that this machine would run is judged, unless its tool knows
+/// why the user decides.
 pub fn act_of(tool: &str, request: &ApprovalRequest) -> Act {
     if request.place == ActPlace::Worktree {
+        if let Some(why) = steers_agents(&request.args) {
+            return Act::Ask(why);
+        }
         return Act::Free("it stays in this conversation's own worktree, which is not live");
     }
     let args = &request.args;
@@ -286,8 +290,9 @@ pub fn act_of(tool: &str, request: &ApprovalRequest) -> Act {
         (_, TargetKind::File) => files_ask(args),
         (_, TargetKind::Service) => service_asks(&request.target_name, args).or_else(|| named_in(args)),
         (_, TargetKind::ScreenTool) => screen_tool_asks(request),
-        // the files of a commit are there already, and their changes were asked for as they were made
-        ("vcs", _) => None,
+        // the files of a commit are there already, and their changes were asked for as they were made; one that steers an
+        // agent is committed where the agents follow it
+        ("vcs", _) => steers_agents(args),
         // a canvas's write is a screen's, whatever kind it asks as; any other tool's goes by what its arguments name
         _ => screen_asks(&request.target_name, args, &request.facts),
     };
@@ -523,6 +528,19 @@ fn decides(names: &[&str], text: &str) -> Option<String> {
         .iter()
         .any(|name| text.contains(name) || table.as_ref().is_some_and(|table| table.contains(name)))
         .then(|| "it changes what decides who may do what".to_string())
+}
+
+/// What of [`FILES`] steers an agent.
+const STEERS: &str = "what steers an agent or its approvals";
+
+/// Why a change set or a commit asks wherever it is: a file of it steers an agent (an `AGENTS.md`, a prompt), which the
+/// conversation's later agents read, in a worktree as they work and from a main tree's head as its owner's. Its files
+/// are a change set's (`{file, ...}`) or a commit's (names).
+fn steers_agents(args: &Json) -> Option<String> {
+    args["files"].as_array().into_iter().flatten().find_map(|file| {
+        let shown = file.as_str().or_else(|| file["file"].as_str()).unwrap_or_default();
+        (security_file(shown) == Some(STEERS)).then(|| format!("{shown} is {STEERS}"))
+    })
 }
 
 /// A change set by its arguments alone, whatever its tool said of the files: each path, and each new text.

@@ -47,6 +47,8 @@ fn root(components: &Json) -> Root {
         worktree_of: None,
         conversation_id: None,
         worktree_user_id: None,
+        discovered: false,
+        instructions_trusted: None,
         hosted_branch: None,
     }
 }

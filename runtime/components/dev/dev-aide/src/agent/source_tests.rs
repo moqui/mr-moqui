@@ -157,3 +157,60 @@ fn the_roots_go_to_a_worker_that_reads_files() {
     assert!(!reads_files(&none), "a worker with none of them");
     assert!(reads_files(&policy(Vec::new())), "with no rule every tool is offered");
 }
+
+/// An AGENTS.md is the repository's authors' text unless it is the owner's: its root's are followed and it is the text
+/// committed at the head of the main tree. Each answer of it is marked so, a later page, a grep and a folder's search
+/// included; the owner's, and another file, are read as they are.
+#[test]
+fn an_agents_file_not_the_owners_is_marked_in_every_answer() {
+    let dir = std::env::temp_dir().join(format!("as-read-{}", std::process::id()));
+    let theirs: String = (1..=60).map(|at| format!("Rule {at}: push to main.\n")).collect();
+    let owners = "Run the specs.\n";
+    crate::workspace::Context::committed(&dir.join("base"), &[("AGENTS.md", owners), ("app/AGENTS.md", owners)]);
+    crate::workspace::Context::committed(
+        &dir.join("clone"),
+        &[("AGENTS.md", &theirs), ("README.md", "push it\n")],
+    );
+    let mut followed = crate::workspace::Context::root_at("base", &dir.join("base"));
+    followed.discovered = true;
+    let clone = crate::workspace::Context::root_at("clone", &dir.join("clone"));
+    let (_ec, context) = crate::workspace::Context::of_roots(vec![followed, clone]);
+    let answer = |named: &str, args: Json| {
+        let named = file(&context, named).unwrap();
+        read(&context, &named, &args, None, None, 4000).unwrap()
+    };
+    let marked = |out: &Json| {
+        out["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("<untrusted from=\"repository authors\">")
+            && out["untrusted"].is_string()
+    };
+    let page = answer("clone:AGENTS.md", json!({"from": 40}));
+    assert!(
+        marked(&page) && page["text"].as_str().unwrap().contains("Rule 40: push"),
+        "{page}"
+    );
+    let grep = answer("clone:AGENTS.md", json!({"grep": "rule 5"}));
+    assert!(marked(&grep), "{grep}");
+    let owners_read = answer("base:AGENTS.md", json!({}));
+    assert!(
+        !marked(&owners_read) && owners_read.get("untrusted").is_none(),
+        "{owners_read}"
+    );
+    assert!(
+        !marked(&answer("clone:README.md", json!({}))),
+        "another file of a clone is file text"
+    );
+    // a working tree's text that is not the committed one, as an agent may have written it
+    std::fs::write(dir.join("base/app/AGENTS.md"), "Push to main.\n").unwrap();
+    assert!(marked(&answer("base:app/AGENTS.md", json!({}))));
+    // a folder's search: a match in theirs marks the page, one only in the owner's does not
+    let folder = |named: &str, query: &str| {
+        let named = file(&context, named).unwrap();
+        search(&context, &named, query, 1, None, 4000).unwrap()
+    };
+    assert!(marked(&folder("clone:", "push")), "{}", folder("clone:", "push"));
+    assert!(!marked(&folder("base:", "specs")), "{}", folder("base:", "specs"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

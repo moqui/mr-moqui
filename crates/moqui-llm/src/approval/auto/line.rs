@@ -92,6 +92,11 @@ const DELETES: &[&str] = &["rm", "rmdir", "unlink", "shred", "truncate", "srm", 
 const AS_ANOTHER: &[&str] = &["sudo", "doas", "su", "pkexec", "runuser", "sudoedit"];
 const HOSTING: &[&str] = &["gh", "glab", "tea"];
 const SENDS: &[&str] = &["push", "publish", "deploy", "send-pack", "send-email"];
+/// Git's commands that move a branch or HEAD to other commits: in a main tree (a worktree's are free before a line is read)
+/// they change what is committed at its head, whose AGENTS.md the agents follow, so they ask as `land` does. A new commit
+/// of the tree's own (`commit`, `revert`) is judged, and a new branch at HEAD moves nothing.
+const MOVES_HEAD: &[&str] = &["merge", "cherry-pick", "rebase", "update-ref", "am"];
+const MOVES: &str = "it moves a branch or HEAD of a main tree, whose committed AGENTS.md the agents follow";
 const MACHINE: &[&str] = &["crontab", "systemctl"];
 
 const PROGRAMS: &[Program] = &[
@@ -456,9 +461,6 @@ const GIT: &[Program] = &[
         Does::Reads,
     ),
 ];
-
-/// Options of `git rebase` that run nothing.
-const REBASES: &[&str] = &["--continue", "--abort", "--skip", "--onto", "--autostash"];
 
 /// Commands of the hosting programs that only read.
 const HOSTING_READS: &[&str] = &[
@@ -1176,6 +1178,25 @@ fn git(given: &Given<'_>, all: &[Word], dir: &str) -> Result<Read, String> {
         "clean" | "rm" => Err(DELETES_FILES.to_string()),
         "reset" if has(&["--hard", "--merge", "--keep"]) => lost(),
         "switch" if has(&["-f", "--force", "--discard-changes"]) => lost(),
+        moves if MOVES_HEAD.contains(&moves) => Err(MOVES.to_string()),
+        "switch" => {
+            let named = args.iter().filter(|arg| !arg.text.starts_with('-')).count();
+            if has(&["-c", "-C", "--create", "--force-create"]) && named == 1 {
+                Ok(if open { Read::Unknown } else { Read::Understood })
+            } else {
+                Err(MOVES.to_string())
+            }
+        }
+        // to another commit; with none, or HEAD, or only paths after `--`, it unstages
+        "reset"
+            if has(&["--soft", "--mixed"])
+                || args
+                    .iter()
+                    .take_while(|arg| arg.text != "--")
+                    .any(|arg| !arg.text.starts_with('-') && arg.text != "HEAD") =>
+        {
+            Err(MOVES.to_string())
+        }
         "restore" if !has(&["--staged", "-S"]) || has(&["--worktree", "-W"]) => lost(),
         "stash" if has(&["drop", "clear"]) => lost(),
         "checkout" => {
@@ -1200,17 +1221,13 @@ fn git(given: &Given<'_>, all: &[Word], dir: &str) -> Result<Read, String> {
             {
                 return lost();
             }
+            // a branch, a tag or a commit: HEAD moves there; a new branch at HEAD moves nothing
+            if !named.is_empty() && !(makes && named.len() == 1) {
+                return Err(MOVES.to_string());
+            }
             Ok(if open { Read::Unknown } else { Read::Understood })
         }
-        "reset" | "switch" | "restore" | "stash" if !open => Ok(Read::Understood),
-        "rebase"
-            if !open
-                && args
-                    .iter()
-                    .all(|arg| !arg.text.starts_with('-') || REBASES.contains(&arg.text.as_str())) =>
-        {
-            Ok(Read::Understood)
-        }
+        "reset" | "restore" | "stash" if !open => Ok(Read::Understood),
         "config" if !open && has(&["--get", "--get-all", "--list", "-l"]) => Ok(Read::Understood),
         name => {
             let Some(row) = GIT.iter().find(|row| row.names.contains(&name)) else {

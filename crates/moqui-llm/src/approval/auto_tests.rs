@@ -1375,3 +1375,57 @@ fn the_model_that_judges_loads_before_it_judges() {
     );
     assert!(fake::requests(&slow.judge).is_empty());
 }
+
+/// In the conversation's own worktree a change is free, but one of a file that steers an agent asks: later agents of the
+/// conversation read an AGENTS.md there.
+#[test]
+fn a_file_that_steers_an_agent_asks_even_in_a_worktree() {
+    let act = |file: &str| {
+        let request = ApprovalRequest {
+            target_kind: TargetKind::File,
+            target_name: "propose_edit".to_string(),
+            args: json!({"files": [{"file": "component://my-site/README.md", "text": "x"}, {"file": file, "text": "y"}]}),
+            place: ActPlace::Worktree,
+            ..ApprovalRequest::default()
+        };
+        auto::act_of("propose_edit", &request)
+    };
+    for steers in [
+        "my-site:AGENTS.md",
+        "my-site:app/AGENTS.md",
+        "my-site:.claude/settings.json",
+        "my-site:prompt/dev.md",
+    ] {
+        assert!(
+            matches!(act(steers), auto::Act::Ask(ref why) if why.contains("steers an agent")),
+            "{steers}"
+        );
+    }
+    assert!(matches!(act("my-site:service/Order.xml"), auto::Act::Free(_)));
+    assert!(
+        matches!(act("my-site:.env"), auto::Act::Free(_)),
+        "the worktree's own, which is not live"
+    );
+}
+
+/// A commit of a file that steers an agent asks, in a live tree too, where the agents follow its committed AGENTS.md; its
+/// files are names. Another commit is judged.
+#[test]
+fn a_commit_of_a_file_that_steers_an_agent_asks() {
+    let commit = |files: Json| {
+        let request = ApprovalRequest {
+            target_kind: TargetKind::Tool,
+            target_name: "vcs".to_string(),
+            args: json!({"action": "commit", "root": "my-site", "summary": "x", "files": files}),
+            ..ApprovalRequest::default()
+        };
+        auto::act_of("vcs", &request)
+    };
+    let asks = commit(json!(["service/Order.xml", "AGENTS.md"]));
+    assert!(
+        matches!(asks, auto::Act::Ask(ref why) if why.contains("AGENTS.md is what steers an agent")),
+        "{asks:?}"
+    );
+    assert!(matches!(commit(json!(["app/agents.md"])), auto::Act::Ask(_)));
+    assert!(matches!(commit(json!(["service/Order.xml"])), auto::Act::Judge));
+}
