@@ -769,8 +769,9 @@ Its tools ([Assist, Development tools](../ai/Assist.md#development-tools)):
   - What a run prints is the model's as untrusted text. Stop ends it with its server, database and browser, as it ends when
     this server does; the server's `moqui_conf__` settings never reach it.
   - Each run in which a feature ran to its end is kept for 30 days with the hash of the tree it tested (`moqui.dev.DevAideSpecRun`), but not one on
-    the server's own tree. The hash is of the files' content, committed or not, and leaves out the specs of the other components, which the run
-    never loads: a run before a commit of exactly what it tested, or before an edit of another component's spec, counts on the landing's card.
+    the server's own tree. The hash is of the files' content, committed or not, and leaves out the spec files (`*.spec.js`) of the other
+    components, which the run never runs; their libraries and fixtures stay in it, as a spec may load them. A run before a commit of
+    exactly what it tested, or before an edit of another component's spec, counts on the landing's card.
 - **`container`** runs one command line of the agent's (`bash -c`) in [a container](#the-container-for-agents): a search, a formatter, a
   script, `moqui check`, or a server started in the background and asked with `curl` in the same line. `terminal` stays for your
   own sessions and for what must run on this machine.
