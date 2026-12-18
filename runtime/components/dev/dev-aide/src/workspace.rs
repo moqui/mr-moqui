@@ -122,6 +122,7 @@ impl Context {
             worktree_of: None,
             conversation_id: None,
             worktree_user_id: None,
+            instructions_trusted: None,
             hosted_branch: None,
         }
     }
@@ -1786,6 +1787,22 @@ fn store_root(
             row.set(field, Value::string(if flag(parameters, field) { "Y" } else { "N" }));
         }
     }
+    // whose instructions the agents follow is an administrator's to say; the same value sent again changes nothing
+    if parameters.contains_key("instructionsTrusted") {
+        let trusted = match text(parameters, "instructionsTrusted").trim() {
+            "Y" | "true" => "Y",
+            "N" | "false" => "N",
+            _ => "",
+        };
+        let stored = row
+            .get("instructionsTrusted")
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default();
+        if trusted != stored {
+            require_admin("Whether a root's AGENTS.md is followed")?;
+            row.set("instructionsTrusted", Value::string(trusted));
+        }
+    }
     row.create_or_update(&context.facade)?;
     let mut out = Parameters::new();
     out.insert("rootId".into(), row.get("rootId").cloned().unwrap_or(Value::Null));
@@ -2108,6 +2125,7 @@ mod tests {
             worktree_of: None,
             conversation_id: None,
             worktree_user_id: None,
+            instructions_trusted: None,
             hosted_branch: None,
         };
         let roots = vec![
@@ -2168,6 +2186,7 @@ mod tests {
             worktree_of: None,
             conversation_id: None,
             worktree_user_id: None,
+            instructions_trusted: None,
             hosted_branch: None,
         };
         let git = Git {

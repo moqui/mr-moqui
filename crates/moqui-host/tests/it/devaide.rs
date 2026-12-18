@@ -139,6 +139,8 @@ fn the_workspace_saves_checks_commits_and_publishes() {
     let users = r#"
     <moqui.security.UserAccount userId="DEV_EXT" username="ext.user" userFullName="Ext User" emailAddress="ext@example.com"/>
     <moqui.security.UserGroupMember userGroupId="DEV_AIDE_EXTENDERS" userId="DEV_EXT" fromDate="0"/>
+    <moqui.security.UserAccount userId="DEV_FULL" username="full.user" userFullName="Full User" emailAddress="full@example.com"/>
+    <moqui.security.UserGroupMember userGroupId="DEV_AIDE_USERS" userId="DEV_FULL" fromDate="0"/>
 </entity-facade-xml>"#;
     let security = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml")
         .replace("</entity-facade-xml>", users);
@@ -393,6 +395,23 @@ fn the_workspace_saves_checks_commits_and_publishes() {
     assert_eq!(listed_root()["developed"], false);
     assert_eq!(listed_root()["upstream"], true);
     assert_eq!(up_read_only(), "true");
+
+    // whether its AGENTS.md is followed is an administrator's to set: the full tier is refused, and its row form sends
+    // the value back unchanged
+    let as_full = |trusted: &str| {
+        let location = upstream_location.to_str().unwrap();
+        let parameters = [("location", location), ("label", "upstream-app"), ("instructionsTrusted", trusted)];
+        call(&factory, "full.user", &format!("{WS}store#Root"), &parameters)
+    };
+    let refused = as_full("true").unwrap_err();
+    assert!(refused.contains("is set by an admin"), "{refused}");
+    assert_eq!(listed_root()["instructionsTrusted"], serde_json::Value::Null);
+    as_full("").unwrap();
+    store_root(&[("instructionsTrusted", "true")]);
+    assert_eq!(listed_root()["instructionsTrusted"], true);
+    as_full("true").unwrap();
+    assert!(as_full("").unwrap_err().contains("is set by an admin"));
+    assert_eq!(listed_root()["instructionsTrusted"], true);
 
     // the extend tier: writes the site component, not upstream, and cannot turn the lock off
     let ext_file = call(

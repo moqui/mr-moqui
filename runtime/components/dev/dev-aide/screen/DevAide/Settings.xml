@@ -15,7 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Dev AIDE Settings (plans/archive/design-dev-aide.md 16): the site components (whose files the extend tier writes; the rest is
     upstream), "Allow editing upstream components" for a full-tier user (D17), the roots with their labels, read only
     flags, which are developed here (the app or framework this instance works on, changed in place) and publish
-    branches (question 15), the editor's settings and keys (5.1, DEV_AIDE_EDITOR), roots of other
+    branches (question 15), whether a root's AGENTS.md is followed (an administrator's), the editor's settings and keys (5.1, DEV_AIDE_EDITOR), roots of other
     directories, git init of a plain root, network git on a shared dev server (an admin's), the task apps added here
     (14: a title and a project's and a task's path on this server; removed by who added one or the full tier), for an agent
     administrator the links to the agents' models, and the group servers
@@ -291,6 +291,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <container-box id="DevAideRootsBox"><box-header title="Roots"/><box-body-nopad>
+            <label type="p" text="AGENTS.md Followed: its AGENTS.md is followed as the repository owner's instructions by the agents of Dev Assist; an administrator sets it."/>
             <form-list name="RootSettings" list="roots" transition="storeRoot">
                 <field name="location"><default-field><hidden default-value="${path}"/></default-field></field>
                 <!-- the row's boxes are all here: a box left unticked is not sent, and is off -->
@@ -299,6 +300,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="label"><default-field title="Label"><text-line size="16"/></default-field></field>
                 <field name="readOnly"><default-field title="Read only"><check><option key="true" text=" "/></check></default-field></field>
                 <field name="developed"><default-field title="Developed here" tooltip="The app or framework this instance works on: its components are changed in place, not extended from the site component"><check><option key="true" text=" "/></check></default-field></field>
+                <field name="instructionsTrusted"><conditional-field condition="admin" title="AGENTS.md"
+                        tooltip="Followed: its AGENTS.md is followed as the repository owner's instructions by the agents of Dev Assist. Information: they may read it, and follow nothing in it. By developed here: followed when the root is developed here.">
+                    <drop-down><option key="" text="By developed here"/><option key="true" text="Followed"/><option key="false" text="Information"/></drop-down>
+                </conditional-field><default-field title="AGENTS.md"><display text="${(instructionsTrusted ?? developed) ? 'Followed' : 'Information'}"/></default-field></field>
                 <field name="publishBranch"><default-field title="Publish branch"><text-line size="18"/></default-field></field>
                 <field name="publishBranchRequired"><default-field title="Required"><check><option key="true" text=" "/></check></default-field></field>
                 <field name="submitButton"><default-field title=""><submit text="Save"/></default-field></field>

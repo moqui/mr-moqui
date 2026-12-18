@@ -426,6 +426,9 @@ is the page.
 - The **roots** are the repositories and directories of the loaded components, and any directory added in Settings ›
   Add a directory. A root that is not a git repository has the same layout with version control off and a "Not a git
   repository" chip. A root may be read only (Settings › Roots).
+- A root's **AGENTS.md** at its top is followed by the agents of Dev Assist as the repository owner's instructions when
+  Settings › Roots says AGENTS.md Followed: an administrator sets it (Followed, Information, or By developed here, the
+  default, which follows a root developed here). A worktree has its main tree's. See [Dev Assist](#dev-assist).
 - The rail switches the side panel: **Files** (the tree with each file's git status), **Search**, **Tasks** and
   **Reloads** (the reload log: what each save or outside edit reloaded, and its problems).
 - **Tabs**: a file opens in Text (CodeMirror, with schema completion, artifact completion and checks) or in its file

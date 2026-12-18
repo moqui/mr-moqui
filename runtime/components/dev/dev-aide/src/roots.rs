@@ -87,6 +87,9 @@ pub struct Root {
     /// A hosted root's repository and branch (4.10): read and committed through the hosting services, not loaded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hosted_branch: Option<crate::hosted::HostedBranch>,
+    /// Whether its AGENTS.md is followed as the repository owner's instructions, as an administrator set it: none is
+    /// [`Root::trusts_instructions`]'s rule. A worktree has its main tree's.
+    pub instructions_trusted: Option<bool>,
 }
 
 fn path_string<S: serde::Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
@@ -118,6 +121,14 @@ impl Root {
     #[must_use]
     pub fn is_own_path(&self, relative: &str) -> bool {
         self.developed || self.is_site_path(relative)
+    }
+
+    /// Whether the agents follow its AGENTS.md as the repository owner's instructions: as an administrator set it, else
+    /// when it is developed here; a hosted root never by itself. Another's is information, which they may read.
+    #[must_use]
+    pub fn trusts_instructions(&self) -> bool {
+        self.instructions_trusted
+            .unwrap_or(self.developed && self.hosted_branch.is_none())
     }
 
     /// The side of a path relative to this root: `site`, `developed` or `upstream`.
@@ -210,10 +221,11 @@ pub fn roots(
     let mut labels: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut read_only: BTreeMap<PathBuf, bool> = BTreeMap::new();
     let mut developed: BTreeMap<PathBuf, bool> = BTreeMap::new();
+    let mut trusted: BTreeMap<PathBuf, bool> = BTreeMap::new();
     let mut publish: BTreeMap<PathBuf, (Option<String>, bool)> = BTreeMap::new();
     let mut hosted: BTreeMap<PathBuf, serde_json::Value> = BTreeMap::new();
     // a worktree root's main tree and conversation (21.8)
-    let mut worktrees: BTreeMap<PathBuf, (PathBuf, Option<String>, Option<String>)> = BTreeMap::new();
+    let mut worktrees: Worktrees = BTreeMap::new();
     let mut hosted_roots: Vec<Root> = Vec::new();
     for (location, label) in &settings.roots {
         let path = canonical(location);
@@ -257,6 +269,11 @@ pub fn roots(
             }
             read_only.insert(path.clone(), text("readOnly") == "Y");
             developed.insert(path.clone(), text("developed") == "Y");
+            match text("instructionsTrusted").as_str() {
+                "Y" => trusted.insert(path.clone(), true),
+                "N" => trusted.insert(path.clone(), false),
+                _ => None,
+            };
             let branch = Some(text("publishBranch")).filter(|branch| !branch.is_empty());
             if !text("hostedServerId").is_empty() {
                 let repository: serde_json::Value =
@@ -336,12 +353,28 @@ pub fn roots(
                 conversation_id: None,
                 worktree_user_id: None,
                 hosted_branch: None,
+                instructions_trusted: trusted.remove(&path),
                 kind,
                 path,
             }
         })
         .collect();
-    // a worktree has its main tree's components at the same places, and is upstream as that tree is
+    as_worktrees(&mut all, worktrees);
+    for mut root in hosted_roots {
+        while all.iter().any(|have| have.id == root.id) {
+            root.id.push('_');
+        }
+        all.push(root);
+    }
+    Ok(all)
+}
+
+/// A worktree's main tree, conversation and user, by its location.
+type Worktrees = BTreeMap<PathBuf, (PathBuf, Option<String>, Option<String>)>;
+
+/// The roots of `worktrees` as worktrees of their main trees: each has its main tree's components at the same places, is
+/// upstream and developed as that tree is, and has its instructions followed as that tree's are.
+fn as_worktrees(all: &mut [Root], worktrees: Worktrees) {
     for (path, (main_path, conversation, user)) in worktrees {
         let Some(main) = all.iter().find(|root| root.path == main_path).cloned() else {
             continue;
@@ -353,16 +386,10 @@ pub fn roots(
             root.components = main.components.clone();
             root.upstream = main.upstream;
             root.developed = main.developed;
+            root.instructions_trusted = main.instructions_trusted;
             root.read_only = root.read_only || main.read_only;
         }
     }
-    for mut root in hosted_roots {
-        while all.iter().any(|have| have.id == root.id) {
-            root.id.push('_');
-        }
-        all.push(root);
-    }
-    Ok(all)
 }
 
 /// The root of id `id`.
