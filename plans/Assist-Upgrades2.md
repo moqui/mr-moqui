@@ -714,6 +714,7 @@ From [Assist-Upgrades](archive/Assist-Upgrades.md), checked against the code on 
 | 2026-12-17 | the same | Inkling 2 Mini, llama.cpp | 0, 1 of 84, 0, 7: not passed; 4.1 s ([Future-Plans](Future-Plans.md#inkling-2-mini-a-usa-based-model)) |
 | 2026-12-17 | `workers.agent.js`, 3 runs: a wide search (13 facts) and a review mended, with workers allowed and by one agent | Sonnet manager, `qwen4-iq3-128k` explorers, Opus reviewer | all right but one fact once by one agent; never delegated to an explorer; with the reviewer 168 to 263 s against 31 to 127 s alone; 3.91 USD (one Sonnet-only run before: 1.29 USD, the same picture) |
 | 2026-12-17 | The first judgment after the model loaded, live | `qwen4-iq3` | 5 s, where it ran out of 20: the driver's kernels are kept and the load ends warm; the load 41 s |
+| 2026-12-18 | `explorers.agent.js`: one, two and three explorers at once, and the same three by one agent | `qwen4-iq3-128k` for all, low reasoning | one explorer 117 s and passed; one agent 397 s and passed; two and three failed: the explorers did not find `crates/` (about 45 calls of guessed paths, the errors misleading), and with two the waiting manager was not woken when its explorers ended and sat until the 3600 s limit. Both are being fixed (lane 1) |
 
 Paid in all so far: about 7.80 USD of the 100 agreed.
 
