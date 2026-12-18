@@ -2327,15 +2327,17 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.clearErrors();
                     ec.message.popErrors();
                 }
-                if (fileOut == null || !fileOut.exists) return;
+                if (fileOut == null) return;
+                // deleted before it was indexed: out of the index, as a deleted page is
+                if (!fileOut.exists) { deleted = true; return; }
                 const pageLocation = fileOut.pageLocation;
                 const there = !fileOut.folderPage || !!fileOut.pageReference?.exists;
                 let text = "";
                 try {
                     if (there) text = ec.resource.getLocationText(pageLocation) || "";
                 } catch (e) {
-                    // deleted since it was found, so there is nothing to index
-                    if (/not a file: |resource not found: /.test(String(e))) return;
+                    // deleted since it was found: out of the index, as a deleted page is
+                    if (/not a file: |resource not found: /.test(String(e))) { deleted = true; return; }
                     throw e;
                 }
                 if (pageLocation.endsWith('.excalidraw')) {

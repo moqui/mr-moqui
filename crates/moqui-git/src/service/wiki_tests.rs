@@ -1605,17 +1605,18 @@ fn search_and_page_lists_leave_out_what_a_user_may_not_view() {
     assert_eq!(field(document, "updatedDate"), BASE_TIME.to_string());
     assert_eq!(field(document, "restrictView"), "N");
     assert!(field(document, "content").contains("How we work."));
-    // deleted after it was found: there is nothing to index, and that is no error
+    // deleted after it was found: it is a deletion, which takes it out of the index, and no error
     moqui_core::service::register_callback(&format!("{WIKI}.get#WikiPageFile"), Arc::new(Deletes(facade.clone())));
     let out = indexed();
-    let Some(Value::Map(document)) = out.get("document") else {
-        panic!("no document: {out:?}");
-    };
-    assert!(!document.contains_key("content"), "{document:?}");
+    assert_eq!(out.get("deleted"), Some(&Value::Bool(true)), "{out:?}");
     assert!(
         !exists(&ctx, "dbresource://WikiSpace/PUB/Welcome Guide.md"),
         "it was there until then"
     );
+    assert_eq!(errors(), "");
+    // and gone before it was found, the same
+    let out = indexed();
+    assert_eq!(out.get("deleted"), Some(&Value::Bool(true)), "{out:?}");
     assert_eq!(errors(), "");
 }
 

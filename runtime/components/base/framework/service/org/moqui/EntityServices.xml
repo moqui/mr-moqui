@@ -80,6 +80,9 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="document" type="Map"><description>For details see document parameter in receive#DataFeed.</description></parameter>
+            <parameter name="deleted" type="Boolean"><description>true when the document's source is gone (a file
+                deleted before it was indexed): the document is left out, and a feed takes it out of the index as it
+                does a record that no longer exists.</description></parameter>
         </out-parameters>
     </service>
     <service verb="transform" noun="DocumentMapping" type="interface">
