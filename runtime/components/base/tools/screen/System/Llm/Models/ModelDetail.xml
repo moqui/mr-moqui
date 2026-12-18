@@ -115,6 +115,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="toolMode"><default-field><drop-down allow-empty="true"><option key="native"/><option key="json"/></drop-down></default-field></field>
                 <field name="promptVariant"><default-field><drop-down allow-empty="true"><option key="standard"/><option key="small"/></drop-down></default-field></field>
                 <field name="intentPrefilter"><default-field><drop-down allow-empty="true"><option key="none"/><option key="hint"/></drop-down></default-field></field>
+                <field name="cacheTtl"><default-field title="Cache TTL"><drop-down allow-empty="true">
+                    <option key="1h"/><option key="5m"/></drop-down></default-field></field>
+                <field name="promptCacheTtl"><default-field title="Prompt Cache TTL"><drop-down allow-empty="true">
+                    <option key="30m"/><option key="12h"/></drop-down></default-field></field>
                 <field name="reasoningReplay"><default-field><drop-down allow-empty="true">
                     <option key="none"/><option key="last"/><option key="all"/></drop-down></default-field></field>
                 <field name="reasoningJson"><default-field tooltip="A JSON patch per level: {&quot;low&quot;: {...}, &quot;high&quot;: {...}}">
@@ -148,6 +152,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field-row><field-ref name="promptVariant"/><field-ref name="reasoningReplay"/></field-row>
                                 <field-row><field-ref name="temperature"/><field-ref name="intentPrefilter"/></field-row>
                                 <field-row><field-ref name="sideCalls"/><field-ref name="promptCacheKey"/></field-row>
+                                <field-row><field-ref name="cacheTtl"/><field-ref name="promptCacheTtl"/></field-row>
                             </field-group>
                         </field-col>
                         <field-col xs="12" md="6">

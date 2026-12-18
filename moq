@@ -200,7 +200,7 @@ component-create|Components|<name> [--kind kind] [opts]|Create an app, data, nat
 component-zip|Components|[name...]|Zip components in runtime/components/addon
 source-archive|Package|[file]|Package clean sources with offline build inputs
 archive|Package|[file] [opts]|Zip (or --tgz) runtime with the binary and MoquiConf.xml, or --binary: the binary alone with the runtime built in
-desktop|Package|[dev or build] [--release] [cargo args...]|Run or bundle the desktop app: the node in a Tauri window (crates/moqui-desktop)
+desktop|Package|[dev or build] [--release] [--bundles list] [cargo args...]|Run or bundle the desktop app: the node in a Tauri window (crates/moqui-desktop)
 android|Package|[emulator, init, dev or build] [--release] [--window] [args...]|Run or build the Android app, or start its emulator (crates/moqui-mobile)
 clean-desktop|Package|[--dry-run]|Remove the build output of the desktop app, keeping the server build
 clean-mobile|Package|[--dry-run]|Remove the build output of the Android app, keeping the server build
@@ -210,6 +210,7 @@ compat-check|Release|[--set framework,apps] [--freeze [version]] [opts]|Compare 
 old-writers|Release|--prior file [--prior-ref ref] [opts]|Run a prior release binary beside this one on one database (scripts/data-model/compatibility.py)
 release-version|Release|<version> [component...]|Set a version in Cargo.toml, the app crates, component.xml, depends-on and addons.xml
 release-tag|Release|[--version X] [--push]|Tag v<version>, and branch release<major>.<minor>, in each repository of the release
+release-archives|Release|[--version X] [--skip parts] [--untagged] [--check dir]|Make the downloads of a release on this machine (Linux x86-64 or macOS arm64), or check a directory of them
 trust-dev-cert|Setup|[--system] [--untrust]|Trust or remove the localhost development CA
 completion|Setup|[bash or zsh] [--install]|Print or install shell completion
 help|Setup|[task]|Show the task list or help for one task'

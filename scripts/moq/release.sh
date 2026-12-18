@@ -569,3 +569,298 @@ release pipeline.
   ./moq release-tag --push
 EOF
 }
+
+# ========== release-archives ==========
+
+# The release's downloads (docs/Downloads.md, docs/Build-Test.md "Release archives"): the files, by the parts that make
+# them and the system each is made on. Every other system, package or option is built from the source archive.
+RELEASE_ARCHIVE_PARTS='source server desktop android'
+
+# The newest glibc symbol version a Linux binary of the release may need: Ubuntu 24.04's. The build image (Debian 13)
+# makes binaries that need 2.39 at most; one built on a newer host (Ubuntu 26.04: 2.43) does not start there.
+RELEASE_GLIBC_MAX=2.39
+
+# release_archive_files <version> [linux|macos]: the release's file names, one a line, all of them or one system's.
+release_archive_files() {
+    local version=$1 system=${2:-}
+    if [ "$system" != macos ]; then
+        printf '%s\n' "mr-moqui-$version-source.tar.gz" "mr-moqui-$version-linux-x86_64.tar.gz" \
+            "moqui-ml-helper-$version-linux-x86_64-vulkan.tar.gz" "mr-moqui-desktop_${version}_amd64.deb" \
+            "mr-moqui-mobile-$version-android.apk"
+    fi
+    if [ "$system" != linux ]; then
+        printf '%s\n' "mr-moqui-$version-macos-aarch64.tar.gz" "mr-moqui-desktop-$version-macos-aarch64.dmg"
+    fi
+}
+
+# release_archives_repos: the repositories of the release, the root's and those of the add-ons addons.xml names that
+# are checked out, one a line.
+release_archives_repos() {
+    local name
+    printf '%s\n' "$ROOT"
+    while IFS= read -r name; do
+        [ -e "$ROOT/runtime/components/addon/$name/.git" ] && printf '%s\n' "$ROOT/runtime/components/addon/$name"
+    done < <(compat_addons)
+}
+
+# release_archives_ready <version> <untagged>: each add-on of addons.xml checked out, and each repository of the release
+# clean and at its tag v<version>; with <untagged> (a rehearsal) a repository not at the tag, or with changes, is a
+# warning.
+release_archives_ready() {
+    local version=$1 untagged=$2 name repo tag
+    while IFS= read -r name; do
+        [ -f "$ROOT/runtime/components/addon/$name/component.xml" ] ||
+            die "addons.xml names $name, which is not in runtime/components/addon: ./moq component-get"
+    done < <(compat_addons)
+    while IFS= read -r repo; do
+        if [ -n "$(git -C "$repo" status --porcelain 2>/dev/null)" ]; then
+            if [ -n "$untagged" ]; then warn "$(rel "$repo") has changes: a rehearsal goes on"; else
+                die "$(rel "$repo") has changes: a release is made from clean repositories (./moq git-status)"
+            fi
+        fi
+        tag=$(git -C "$repo" describe --tags --exact-match HEAD 2>/dev/null || true)
+        if [ "$tag" != "v$version" ]; then
+            if [ -n "$untagged" ]; then warn "$(rel "$repo") is not at v$version${tag:+ (it is at $tag)}: a rehearsal"; else
+                die "$(rel "$repo") is not at its tag v$version${tag:+ (it is at $tag)}: ./moq release-tag first, or --untagged for a rehearsal"
+            fi
+        fi
+    done < <(release_archives_repos)
+}
+
+# release_glibc_needed <file>: the newest GLIBC_ symbol version an ELF file needs, or nothing.
+release_glibc_needed() {
+    readelf --dyn-syms --wide "$1" 2>/dev/null | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1
+}
+
+# release_glibc_check <file or directory>...: each ELF file in them needs no glibc newer than RELEASE_GLIBC_MAX.
+release_glibc_check() {
+    local path file needed checked=0
+    command -v readelf >/dev/null 2>&1 || die "readelf (binutils) checks the Linux binaries' glibc"
+    for path in "$@"; do
+        while IFS= read -r -d '' file; do
+            [ "$(head -c 4 "$file" 2>/dev/null | od -An -c | tr -d ' \n')" = '177ELF' ] || continue
+            needed=$(release_glibc_needed "$file")
+            checked=$((checked + 1))
+            [ -z "$needed" ] || [ "$(printf '%s\n' "$needed" "$RELEASE_GLIBC_MAX" | sort -V | tail -1)" = "$RELEASE_GLIBC_MAX" ] ||
+                die "$(rel "$file") needs glibc $needed, newer than $RELEASE_GLIBC_MAX (Ubuntu 24.04): build it in the build image (podman/build.sh --run-in-build-image)"
+        done < <(find "$path" -type f -print0)
+    done
+    [ "$checked" -gt 0 ] || die "no Linux binary to check in $*"
+    info "glibc: $checked binaries need $RELEASE_GLIBC_MAX or older"
+}
+
+# release_in_image <command...>: run a command in the build image (podman/build.sh --run-in-build-image), whose target
+# directory is target/build-image.
+release_in_image() {
+    run_cmd "$ROOT/podman/build.sh" --run-in-build-image "$@" || die "in the build image: $* failed"
+}
+
+# release_archives_linux_server <version> <dir>: the server archive and the ML helper's download, built and archived in
+# the build image, their binaries' glibc checked, and moqui started on Debian 13.
+release_archives_linux_server() {
+    local version=$1 dir=$2 stage=$ROOT/target/build-image/release-archives name engine
+    run_cmd rm -rf "$stage" && run_cmd mkdir -p "$stage" || die "could not make $(rel "$stage")"
+    release_in_image ./moq build --release
+    release_in_image ./moq archive --nobuild --tgz --no-data --ml-helper-downloads \
+        "/src/target/release-archives/mr-moqui-$version-linux-x86_64.tar.gz"
+    release_glibc_check "$ROOT/target/build-image/release/moqui" "$ROOT/target/build-image/release/moqui-ml-helper" \
+        $([ -f "$ROOT/target/build-image/release/moqui-gpl-helper" ] && echo "$ROOT/target/build-image/release/moqui-gpl-helper")
+    if command -v podman >/dev/null 2>&1; then engine=podman; else engine=docker; fi
+    run_cmd "$engine" run --rm -v "$ROOT/target/build-image/release/moqui:/moqui:ro" docker.io/library/debian:13-slim \
+        /moqui version || die "the release's moqui does not start on Debian 13"
+    for name in "mr-moqui-$version-linux-x86_64.tar.gz" "moqui-ml-helper-$version-linux-x86_64-vulkan.tar.gz"; do
+        [ -f "$stage/$name" ] || die "the build image made no $name (in $(rel "$stage"))"
+        run_cmd mv -f "$stage/$name" "$dir/$name" || die "could not move $name"
+    done
+}
+
+# release_archives_linux_desktop <version> <dir>: the desktop app's .deb, bundled in the build image, the glibc of every
+# binary in it checked (the app's own is in usr/share, linked from usr/bin; CEF's beside it).
+release_archives_linux_desktop() {
+    local version=$1 dir=$2 deb unpacked=$ROOT/target/build-image/release-archives-deb
+    release_in_image ./moq desktop build --bundles deb
+    deb=$(ls -t "$ROOT"/target/build-image/release/bundle/deb/*_"$version"_amd64.deb 2>/dev/null | head -1)
+    [ -n "$deb" ] || die "the build image made no .deb of $version (target/build-image/release/bundle/deb)"
+    command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb unpacks the .deb to check its binaries"
+    run_cmd rm -rf "$unpacked" && run_cmd dpkg-deb -x "$deb" "$unpacked" || die "could not unpack $(rel "$deb")"
+    release_glibc_check "$unpacked"
+    run_cmd rm -rf "$unpacked"
+    run_cmd cp -f "$deb" "$dir/mr-moqui-desktop_${version}_amd64.deb" || die "could not copy $(rel "$deb")"
+}
+
+# release_archives_android <version> <dir>: the Android app's universal APK, signed (an unsigned one does not install).
+release_archives_android() {
+    local version=$1 dir=$2 reason apk
+    reason=$(android_unready)
+    [ -z "$reason" ] || die "the Android app is not built here: $reason (--skip android, and build it where it can be)"
+    [ -n "${MOQUI_ANDROID_KEYSTORE:-}" ] ||
+        die "the release's APK is signed: set MOQUI_ANDROID_KEYSTORE and its passwords (./moq help android), or --skip android"
+    run_cmd "$MOQ" android build --release --apk || die "./moq android build --release --apk failed"
+    apk=$ROOT/crates/moqui-mobile/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+    [ -f "$apk" ] || die "no universal APK at $(rel "$apk")"
+    run_cmd cp -f "$apk" "$dir/mr-moqui-mobile-$version-android.apk" || die "could not copy $(rel "$apk")"
+}
+
+# release_archives_macos <part> <version> <dir>: the server archive, or the desktop app's dmg (not signed unless the
+# APPLE_ variables are set).
+release_archives_macos() {
+    local part=$1 version=$2 dir=$3 dmg
+    case $part in
+        server)
+            run_cmd "$MOQ" build --release || die "./moq build --release failed"
+            run_cmd "$MOQ" archive --nobuild --tgz --no-data "$dir/mr-moqui-$version-macos-aarch64.tar.gz" ||
+                die "./moq archive failed"
+            ;;
+        desktop)
+            run_cmd "$MOQ" desktop build --bundles dmg || die "./moq desktop build failed"
+            dmg=$(ls -t "$ROOT"/target/release/bundle/dmg/*_"$version"_aarch64.dmg 2>/dev/null | head -1)
+            [ -n "$dmg" ] || die "no dmg of $version in target/release/bundle/dmg"
+            run_cmd cp -f "$dmg" "$dir/mr-moqui-desktop-$version-macos-aarch64.dmg" || die "could not copy $(rel "$dmg")"
+            ;;
+    esac
+}
+
+# release_archives_sums <dir> <version>: <file>.sha256 for each file of the release there, and SHA256SUMS of them all.
+release_archives_sums() {
+    local dir=$1 version=$2 name
+    : >"$dir/SHA256SUMS"
+    while IFS= read -r name; do
+        [ -f "$dir/$name" ] || continue
+        sha256_line "$dir/$name" >"$dir/$name.sha256"
+        cat "$dir/$name.sha256" >>"$dir/SHA256SUMS"
+    done < <(release_archive_files "$version")
+}
+
+# release_archives_notes <dir> <version> <untagged>: DOWNLOADS.md, docs/Downloads.md with the version and the commit.
+release_archives_notes() {
+    local dir=$1 version=$2 untagged=$3 commit
+    commit=$(git -C "$ROOT" rev-parse HEAD)
+    {
+        printf '<!-- MR Moqui %s, commit %s -->\n' "$version" "$commit"
+        if [ -n "$untagged" ]; then
+            printf '\n> A rehearsal, not a release: made at commit %s, which is not the tag v%s.\n\n' "$commit" "$version"
+        fi
+        sed -e '/^`<version>` below is/d' -e "s/<version>/$version/g" -e 's|](\([A-Za-z][A-Za-z/-]*\.md\)|](https://github.com/moqui/mr-moqui/blob/v'"$version"'/docs/\1|g' \
+            "$ROOT/docs/Downloads.md"
+    } >"$dir/DOWNLOADS.md"
+}
+
+# release_archives_check <dir> <version>: each file of the release there, matching its .sha256; exit 1 naming what is
+# missing or does not match.
+release_archives_check() {
+    local dir=$1 version=$2 name sum missing=0 bad=0
+    [ -d "$dir" ] || die "no directory $dir"
+    while IFS= read -r name; do
+        if [ ! -f "$dir/$name" ]; then
+            printf '  missing   %s\n' "$name"
+            missing=$((missing + 1))
+            continue
+        fi
+        sum=$(sha256_line "$dir/$name")
+        if [ -f "$dir/$name.sha256" ] && [ "$sum" = "$(cat "$dir/$name.sha256")" ]; then
+            printf '  ok        %s\n' "$name"
+        else
+            printf '  mismatch  %s (no .sha256, or another sum)\n' "$name"
+            bad=$((bad + 1))
+        fi
+    done < <(release_archive_files "$version")
+    [ -f "$dir/DOWNLOADS.md" ] || { printf '  missing   DOWNLOADS.md\n'; missing=$((missing + 1)); }
+    if [ "$missing" -gt 0 ] || [ "$bad" -gt 0 ]; then
+        printf 'release-archives %s: %d missing, %d not matching their sums, in %s\n' "$version" "$missing" "$bad" "$(rel "$dir")"
+        exit 1
+    fi
+    printf 'release-archives %s: all %d files, in %s\n' "$version" "$(release_archive_files "$version" | wc -l | tr -d ' ')" "$(rel "$dir")"
+}
+
+task_release_archives() {
+    local version='' dir='' check='' untagged='' system part
+    RELEASE_SKIP=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --version) version=${2:-} && shift ;;
+            --version=*) version=${1#--version=} ;;
+            --dir) dir=${2:-} && shift ;;
+            --dir=*) dir=${1#--dir=} ;;
+            --skip) RELEASE_SKIP=${2:-} && shift ;;
+            --skip=*) RELEASE_SKIP=${1#--skip=} ;;
+            --check) check=${2:-} && shift ;;
+            --check=*) check=${1#--check=} ;;
+            --untagged) untagged=1 ;;
+            *) die "release-archives: unknown option $1 (./moq help release-archives)" ;;
+        esac
+        shift
+    done
+    version=${version:-$(workspace_version)}
+    [ -n "$version" ] || die "no version: --version X, or the workspace's in Cargo.toml"
+    if [ -n "$check" ]; then
+        release_archives_check "$check" "$version"
+        return
+    fi
+    for part in ${RELEASE_SKIP//,/ }; do
+        case " $RELEASE_ARCHIVE_PARTS " in *" $part "*) ;; *) die "--skip: no part $part ($RELEASE_ARCHIVE_PARTS)" ;; esac
+    done
+    case "$(uname -s)-$(uname -m)" in
+        Linux-x86_64) system=linux ;;
+        Darwin-arm64) system=macos ;;
+        *) die "the release's files are made on Linux x86-64 and macOS on Apple silicon (docs/Downloads.md); here, build from the source archive" ;;
+    esac
+    dir=${dir:-$ROOT/target/release-archives/$version}
+    release_archives_ready "$version" "$untagged"
+    run_cmd mkdir -p "$dir" || die "could not make $(rel "$dir")"
+    dir=$(cd "$dir" && pwd)
+    if [ "$system" = linux ]; then
+        release_skipped source || run_cmd "$MOQ" source-archive "$dir/mr-moqui-$version-source.tar.gz" ||
+            die "./moq source-archive failed"
+        release_skipped server || release_archives_linux_server "$version" "$dir"
+        release_skipped desktop || release_archives_linux_desktop "$version" "$dir"
+        release_skipped android || release_archives_android "$version" "$dir"
+    else
+        for part in server desktop; do
+            release_skipped "$part" || release_archives_macos "$part" "$version" "$dir"
+        done
+    fi
+    release_archives_sums "$dir" "$version"
+    release_archives_notes "$dir" "$version" "$untagged"
+    info "release-archives $version, made here ($system):"
+    while IFS= read -r part; do
+        if [ -f "$dir/$part" ]; then printf '  %s\n' "$part"; else printf '  (not made) %s\n' "$part"; fi
+    done < <(release_archive_files "$version" "$system")
+    info "Copy the other system's files beside them, then: ./moq release-archives --check $(rel "$dir")"
+}
+
+help_release_archives() {
+    cat <<'HELP'
+Makes the release's downloads (docs/Downloads.md) on this machine, into target/release-archives/<version>/:
+
+  on Linux x86-64            mr-moqui-<version>-source.tar.gz         ./moq source-archive
+                             mr-moqui-<version>-linux-x86_64.tar.gz   ./moq build --release and archive --tgz
+                             moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz   --no-data --ml-helper-downloads,
+                                                                      in the build image (Debian 13's glibc)
+                             mr-moqui-desktop_<version>_amd64.deb     ./moq desktop build --bundles deb, in the image
+                             mr-moqui-mobile-<version>-android.apk    ./moq android build --release --apk, signed
+  on macOS (Apple silicon)   mr-moqui-<version>-macos-aarch64.tar.gz  ./moq build --release and archive --tgz --no-data
+                             mr-moqui-desktop-<version>-macos-aarch64.dmg   ./moq desktop build --bundles dmg (unsigned
+                                                                      unless the APPLE_ variables are set)
+
+with <file>.sha256 beside each, SHA256SUMS, and DOWNLOADS.md (docs/Downloads.md with the version and the
+commit). Every other system, package or option is built from the source archive.
+
+Each repository of the release (mr-moqui and the add-ons addons.xml names, which must be checked out) must
+be clean and at its tag v<version> (./moq release-tag), unless --untagged. The Linux binaries are built in
+localhost/moqui-build (podman/build.sh --build-image --desktop), whose target directory is
+target/build-image, and each must need glibc 2.39 (Ubuntu 24.04) or older; the APK needs the Android SDK
+and the signing variables of ./moq help android.
+
+Options:
+      --version X      The release's version (default: the workspace's, Cargo.toml)
+      --dir DIR        Where the files go (default target/release-archives/<version>)
+      --skip PARTS     Leave out parts, separated by commas: source, server, desktop, android
+      --untagged       A rehearsal: repositories not at the tag, or with changes, are warnings
+      --check DIR      Check that DIR has all the release's files and each matches its .sha256 (after
+                       copying the other system's files beside these); exit 1 naming what is missing
+
+Examples:
+  ./moq release-archives --untagged --skip android
+  ./moq release-archives --check target/release-archives/0.1.0
+HELP
+}

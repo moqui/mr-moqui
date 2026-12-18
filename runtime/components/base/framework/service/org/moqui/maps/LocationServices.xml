@@ -373,6 +373,24 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('status', context))</script></actions>
     </service>
 
+    <service verb="get" noun="LiveShareCounts" allow-remote="false">
+        <description>For System › Monitor › Live location (plans/archive/Location-Sharing.md §1, "Monitor shows counts only"):
+            how many shares are on now (liveCount: not stopped, not ended, their end to come), how many of them have a
+            guest link that was not taken out (guestLinkCount), how many a chat link, a live location message's
+            ChatLiveShare (chatLinkCount), and how many end within the hour (endingSoonCount; an ongoing share is not one
+            while location@allow-ongoing is true, since its end is moved forward). A share with both kinds of link is in
+            both counts. Numbers only: no share's id, owner, label, audience, link or position is answered or logged.
+            It is not one of LocationShareServices, so no signed-in user's grant reaches it: it runs under the System
+            app's screens (SYSTEM_APP, inherited) and is refused elsewhere.</description>
+        <out-parameters>
+            <parameter name="liveCount" type="Integer"/>
+            <parameter name="guestLinkCount" type="Integer"/>
+            <parameter name="chatLinkCount" type="Integer"/>
+            <parameter name="endingSoonCount" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('liveCounts', context))</script></actions>
+    </service>
+
     <service verb="revoke" noun="ChatAudience" allow-remote="false" transaction="force-new">
         <description>Internal, for Chat's live location (plans/archive/Location-Sharing.md §3.5): userId's own entry (LsaUser) taken
             out of each active share of shareList [{shareId, ownerUserId}] (the share of that owner only), as revoke#Audience

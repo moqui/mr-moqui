@@ -497,7 +497,7 @@ through `StockPosting.begin`, `WarehouseTaskServices.xml` allocate#InventoryRequ
 |---|---|---|---|---|
 | Notes on a request | `RequestNote`: seven service writers, one screen | A `Comment` event by `RequestCommEvent`: `add#RequestComment` | No. The timeline merges both (`CommSvc:2303`). | Converted by the ETL and commented out (Q3). |
 | A requirement and what covers it | `RequirementOrderItem`: written for the sales lines whose demand a requirement is (`SupplyPlanning.js:1013-1026`), read as that (`SupplyPlanningRoutes.js:73`, `mr-mantle/service/mantle/order/PurchasePegs.js:4-5`), and lowered by a purchase line as "the Requirement allocation" (`mr-mantle/service/mantle/order/PurchaseRemainders.js:80-89`) | `RequirementSupply`, "the one covered-demand link", with `orderId` and `orderItemSeqId` for a purchase order | Yes, both in one module. | Still the record, for demand only. The entity then links a requirement to two kinds of order line, told apart by the order's type; whether a purchase line is ever written to it was not established (`PurchaseRemainders.js` reads by a purchase line). To be read before the migration map is fixed. |
-| A requirement and its work | `WorkRequirementFulfillment` (`WrfDelivers`) | `RequirementSupply` (`RstProductionRun`, `workEffortId`) | Both written in one conversion (`SupplyPlanning.js:1636-1650`). | Retire the duplicate writer and test expectation under R25. Preserve the production link on `RequirementSupply`. |
+| A requirement and its work | `WorkRequirementFulfillment` (`WrfDelivers`) | `RequirementSupply` (`RstProductionRun`, `workEffortId`) | Both written in one conversion (`SupplyPlanning.js:1636-1650`). | Retire the duplicate writer and test expectation under R25. Preserve the production link on `RequirementSupply`. Revised December 17: the entity is restored for `RqTpWork` requirements (Maintenance, Projects, Manufacturing quality); supply planning does not write it. |
 | A requirement and its request line | `RequirementRequestItem`: the requirement an approved request line became (`req/PurchaseRequests.js:514-517`, `req/InventoryRequests.js:125`) | `RequirementSupply` (`RstPurchaseRequest`): the request line that supplies a requirement | Opposite directions; both read (`mr-boss/service/ironstone/purchasing/Requests.js:91-98`). | Both still the record. |
 | A request line and an order line | `RequestItemOrder`: an RFQ line and a quote's line, an order change line and the order's line (27 service files) | none | | Still the record. |
 | A request line and another | `RequestItemAssoc`: an RFQ item and the purchase request line it sources (`mr-mantle/service/mantle/order/Sourcing.js:31`, `:233`; `Awards.js:258`) | none | | Still the record. |
@@ -515,7 +515,7 @@ The first pass named none of this domain. The six the brief asked about, and the
 | `RequestItemAssoc` | In use | `Sourcing.js:31`, `Awards.js:41`, `mr-boss/service/ironstone/purchasing/Sourcing.js:221` |
 | `RequestItemOrder` | In use | 27 service files |
 | `RequirementRequestItem` | In use | 9 service files |
-| `WorkRequirementFulfillment` | Written once, read by nothing but its own existence check | `SupplyPlanning.js:1645-1646`; one test names it |
+| `WorkRequirementFulfillment` | Written once, read by nothing but its own existence check (revised December 17: restored, see R25) | `SupplyPlanning.js:1645-1646`; one test names it |
 | `RequirementOrderItem` | In use | 5 service files |
 
 No other entity of the domain is without a writer. Fields written by nothing or read by nothing, which go with the
@@ -622,7 +622,7 @@ Rows for the legacy entities this read changes. The 35 new entities have no row.
 | `Request [requestId]` | `Request [requestId]`, with `organizationPartyId` | Copied; the organization from the store, facility or project, else empty. |
 | `Requirement [requirementId]` | `Requirement [requirementId]`, with `organizationPartyId` | Copied; the organization from a Java `RequirementParty` in an internal role if any, else the facility's owner. |
 | `RequirementBudgetAllocation` | Retire under R2 | Report excluded rows. |
-| `WorkRequirementFulfillment` | Retired under R25 | Report excluded rows and check for unmatched source facts before cutover. |
+| `WorkRequirementFulfillment` | `WorkRequirementFulfillment` (restored, R25 revised December 17) | Copied. A row of a supply requirement (`RqTpProduct`, `RqTpInventory`) whose production run is already its `RequirementSupply` link is reported as a duplicate. |
 
 ## 8. Size of the work
 
@@ -675,7 +675,8 @@ Not counted: the files that read `RequestParty` through the views `RequestAndPar
 5. Set the organization once except for confidential cases. Retire only redundant roles (#28).
 6. Retire `WorkRequirementFulfillment` with its writer (`SupplyPlanning.js:1640–1657`) and duplicate
    expectation (`test/product/SupplyPlanning.spec.js:380–409`). Keep independent coverage of the
-   `RequirementSupply` link, type, quantity and no duplicate after replay.
+   `RequirementSupply` link, type, quantity and no duplicate after replay. Revised December 17: the entity is restored
+   for work requirements (R25); supply planning's writer stays removed.
 7. Give tag definitions an owner organization (#40).
 8. Use `planScheduleId` with organization as a field (#6).
 

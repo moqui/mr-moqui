@@ -106,7 +106,7 @@ Keep these uses. Preserve the periods of `EmplPositionClassParty` and `WorkEffor
 | Entity | Evidence | Disposition under R25 |
 |---|---|---|
 | `TrackingCodeVisit`, `TrackingCodeOrder` | `MarketingTracking.js:713`, `MarketingAttribution.js:245` | Retain both writes with the new tracking events. |
-| `WorkRequirementFulfillment` | `product/SupplyPlanning.js:1640–1657`, `test/product/SupplyPlanning.spec.js:380–409` | Remove duplicate write and expectation. Assert the production link on `RequirementSupply`. Reconcile any source-only links. |
+| `WorkRequirementFulfillment` | `product/SupplyPlanning.js:1640–1657`, `test/product/SupplyPlanning.spec.js:380–409` | Remove duplicate write and expectation. Assert the production link on `RequirementSupply`. Reconcile any source-only links. Revised December 17 (R25): the entity is restored for work requirements; supply planning still does not write it. |
 | `GlAccountTypePartyDefault` | `mr-mantle/entity/ledger/ConfigEntities.xml:250–266` | Already commented out (B2). Check source exclusions. |
 
 ## F. Whole areas

@@ -28,7 +28,8 @@ const TEXT_MAX: usize = 2048;
 /// The browser's settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Settings {
-    /// Links from the app's pages to the web open in a tab (else in the system browser).
+    /// Links from the app's pages to the web open in a tab (else in the system browser, the default: the tabs' Chromium
+    /// can fall behind its security releases, so the public internet goes to the user's own browser unless they choose).
     pub(crate) links_in_tabs: bool,
     /// The user turned web tabs off (Release-Checks D3: an app behind a security release warns, and this is the
     /// user's choice, off by default).
@@ -80,7 +81,7 @@ impl Keys {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            links_in_tabs: true,
+            links_in_tabs: false,
             tabs_off: false,
             keys: Keys::default(),
         }

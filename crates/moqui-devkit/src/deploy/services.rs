@@ -67,6 +67,12 @@ pub(super) fn add_caught(text: String, err: &(dyn std::error::Error + 'static)) 
     ExecutionContext::with_current(|ec| ec.message().add_failure(text, kind)).unwrap_or_default();
 }
 
+/// The problems of a `report` that failed, recorded by the kind of what failed it (`LoadReport::failure`): a refusal
+/// (it is loaded already, the gate, a refusal of its preview) or a fault (its entities, the conf, a file not moved).
+fn add_failed(text: String, report: &crate::deploy::load::LoadReport) {
+    ExecutionContext::with_current(|ec| ec.message().add_failure(text, report.failure)).unwrap_or_default();
+}
+
 /// The text of the parameter `name`.
 pub(super) fn parameter(parameters: &BTreeMap<String, Value>, name: &str) -> String {
     parameters
@@ -174,7 +180,7 @@ fn scan_components(
         Ok(found) => {
             out.insert("components".to_string(), json_value(&found));
         }
-        Err(err) => add_error(format!("The component directories could not be read: {err}")),
+        Err(err) => add_caught(format!("The component directories could not be read: {err}"), &err),
     }
     Ok(out)
 }
@@ -193,7 +199,7 @@ fn preview_component_load(
         Ok(preview) => {
             out.insert("preview".to_string(), json_value(&preview));
         }
-        Err(err) => add_error(err),
+        Err(err) => add_caught(err.to_string(), &err),
     }
     Ok(out)
 }
@@ -246,7 +252,10 @@ fn load_component(
     };
     let report = crate::deploy::load::load(&factory, &name, mode, &list_parameter(parameters, "dataTypes"));
     if report.status == "failed" {
-        add_error(format!("{name} was not loaded: {}", report.problems.join("; ")));
+        add_failed(
+            format!("{name} was not loaded: {}", report.problems.join("; ")),
+            &report,
+        );
     }
     restart_after(&report, restart, &mut out);
     out.insert("report".to_string(), json_value(&report));
@@ -268,7 +277,7 @@ fn load_component_data(
         Ok(report) => {
             out.insert("report".to_string(), json_value(&report));
         }
-        Err(err) => add_error(err),
+        Err(err) => add_caught(err.to_string(), &err),
     }
     Ok(out)
 }
@@ -292,7 +301,7 @@ fn remove_component(
         Ok(crate::deploy::load::Removed::Dirty(changes)) => {
             out.insert("dirty".to_string(), json_value(&changes));
         }
-        Err(err) => add_error(err),
+        Err(err) => add_caught(err.to_string(), &err),
     }
     Ok(out)
 }
@@ -333,7 +342,7 @@ fn preview_component_deploy(
         Ok(preview) => {
             out.insert("preview".to_string(), json_value(&preview));
         }
-        Err(err) => add_error(err),
+        Err(err) => add_caught(err.to_string(), &err),
     }
     Ok(out)
 }
@@ -354,7 +363,10 @@ fn deploy_component(
     };
     let report = crate::deploy::git::deploy(&factory, &name, mode, &list_parameter(parameters, "dataTypes"));
     if report.status == "failed" {
-        add_error(format!("{name} was not deployed: {}", report.problems.join("; ")));
+        add_failed(
+            format!("{name} was not deployed: {}", report.problems.join("; ")),
+            &report,
+        );
     }
     restart_after(&report, restart, &mut out);
     out.insert("report".to_string(), json_value(&report));
@@ -402,7 +414,7 @@ fn deploy_attested_component(
                 out.insert("report".to_string(), json_value(report));
             }
         }
-        Err(err) => add_error(err),
+        Err(err) => add_caught(err.to_string(), &err),
     }
     Ok(out)
 }
@@ -417,7 +429,7 @@ fn discard_component_deploy(
         return Ok(out);
     };
     if let Err(err) = crate::deploy::git::discard(&factory, &parameter(parameters, "componentName")) {
-        add_error(err);
+        add_caught(err.to_string(), &err);
     }
     Ok(out)
 }
@@ -436,7 +448,7 @@ fn preview_component_update(
         Ok(preview) => {
             out.insert("preview".to_string(), json_value(&preview));
         }
-        Err(err) => add_error(err),
+        Err(err) => add_caught(err.to_string(), &err),
     }
     Ok(out)
 }
@@ -458,7 +470,10 @@ fn update_component(
     };
     let report = crate::deploy::git::update(&factory, &name, &list_parameter(parameters, "dataTypes"));
     if report.status == "failed" {
-        add_error(format!("{name} was not updated: {}", report.problems.join("; ")));
+        add_failed(
+            format!("{name} was not updated: {}", report.problems.join("; ")),
+            &report,
+        );
     }
     restart_after(&report, restart, &mut out);
     out.insert("report".to_string(), json_value(&report));

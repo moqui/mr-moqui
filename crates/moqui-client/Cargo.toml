@@ -45,6 +45,8 @@ reqwest = { workspace = true }
 rusqlite = { workspace = true }
 rustls = { workspace = true }
 rustls-platform-verifier = { workspace = true }
+# The release check's version tags (src/release_check.rs), as the release tools compare them.
+semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

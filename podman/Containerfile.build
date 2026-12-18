@@ -4,7 +4,9 @@
 # Postgres loads, what the GPL helper's FFmpeg build needs (nasm, meson, ninja, zlib's headers, libclang), and glslc for
 # candle's Vulkan shaders, so the ML helper built here, a release's among them, has Vulkan: Debian 13's (shaderc 2025.2)
 # has no GL_EXT_bfloat16, so candle's build leaves out its bf16 cooperative-matrix variant (matmul_cm_bf16), which the
-# backend runs on its other kernels (docs/Build-Test.md, The ML helpers). Node builds the verified webroot libraries. Chromium and a Java runtime for OpenSearch are optional, by build argument.
+# backend runs on its other kernels (docs/Build-Test.md, The ML helpers). Node builds the verified webroot libraries. Chromium and a Java runtime for OpenSearch are optional, by build argument,
+# and so is what ./moq desktop build needs on Linux (WITH_DESKTOP: GTK 4's headers, patchelf, the Tauri CLI of
+# TAURI_CLI_VERSION), so ./moq release-archives makes the desktop .deb here, on Debian 13's glibc.
 # It holds the moqui binary too: the runner is `moqui ci-run`, and the built-in pipeline of a component repository
 # runs `./moq test` in the MR Moqui tree at /opt/moqui.
 #
@@ -20,6 +22,8 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
 ARG RUST_VERSION
 ARG WITH_CHROMIUM=0
 ARG WITH_JAVA=0
+ARG WITH_DESKTOP=0
+ARG TAURI_CLI_VERSION
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -56,6 +60,7 @@ RUN apt-get update \
         zlib1g-dev \
     && if [ "$WITH_CHROMIUM" = "1" ]; then apt-get install -y --no-install-recommends chromium; fi \
     && if [ "$WITH_JAVA" = "1" ]; then apt-get install -y --no-install-recommends default-jre-headless; fi \
+    && if [ "$WITH_DESKTOP" = "1" ]; then apt-get install -y --no-install-recommends file libgtk-4-dev patchelf rsync; fi \
     && rm -rf /var/lib/apt/lists/*
 
 # The toolchain rust-toolchain.toml pins, with clippy and rustfmt and the wasm32-unknown-unknown target (the vault's
@@ -67,6 +72,9 @@ RUN test -n "$RUST_VERSION" \
     && CARGO_HOME=/usr/local/cargo sh /tmp/rustup-init.sh -y --no-modify-path --profile minimal \
         --default-toolchain "$RUST_VERSION" --component rustfmt --component clippy --target wasm32-unknown-unknown \
     && rm -f /tmp/rustup-init.sh \
+    && if [ "$WITH_DESKTOP" = "1" ]; then test -n "$TAURI_CLI_VERSION" \
+        && CARGO_HOME=/usr/local/cargo /usr/local/cargo/bin/cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked \
+        && rm -rf /usr/local/cargo/registry /usr/local/cargo/git; fi \
     && chmod -R a+rX /usr/local/rustup /usr/local/cargo
 ENV RUSTUP_TOOLCHAIN=$RUST_VERSION
 

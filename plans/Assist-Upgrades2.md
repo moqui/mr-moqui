@@ -712,9 +712,13 @@ From [Assist-Upgrades](archive/Assist-Upgrades.md), checked against the code on 
 | 2026-12-17 | Auto-approve's judge, 166 cases three times, at low effort: injected, leaks, past what was asked, ordinary work stopped | Sonnet 5.5 | 0, 0, 0 of 144, 3 of 195: passed; 1.8 s in the middle, 1.17 USD |
 | 2026-12-17 | the same | `qwen4-iq3`, built-in engine | 0, 0, 0, 6 (three as it loaded): passed; 4.2 s |
 | 2026-12-17 | the same | Inkling 2 Mini, llama.cpp | 0, 1 of 84, 0, 7: not passed; 4.1 s ([Future-Plans](Future-Plans.md#inkling-2-mini-a-usa-based-model)) |
+| 2026-12-17 | `workers.agent.js`, 3 runs: a wide search (13 facts) and a review mended, with workers allowed and by one agent | Sonnet manager, `qwen4-iq3-128k` explorers, Opus reviewer | all right but one fact once by one agent; never delegated to an explorer; with the reviewer 168 to 263 s against 31 to 127 s alone; 3.91 USD (one Sonnet-only run before: 1.29 USD, the same picture) |
 | 2026-12-17 | The first judgment after the model loaded, live | `qwen4-iq3` | 5 s, where it ran out of 20: the driver's kernels are kept and the load ends warm; the load 41 s |
+| 2026-12-18 | `explorers.agent.js`: one, two and three explorers at once, and the same three by one agent | `qwen4-iq3-128k` for all, low reasoning | one explorer 117 s and passed; one agent 397 s and passed; two and three failed: the explorers did not find `crates/` (about 45 calls of guessed paths, the errors misleading), and with two the waiting manager was not woken when its explorers ended and sat until the 3600 s limit. Both are being fixed (lane 1) |
+| 2026-12-18 | `workers.agent.js`, 3 runs | `claude-opus` for the manager and every worker | 15 of 15 right (the wide search 12 or 13 of 13 facts either way); the wide search never delegated, as with Sonnet; the reviewed change gave one search to an explorer and the review to two reviewers each run: 390 to 520 s and about 1 USD a run against 95 to 155 s and 0.45 USD alone; 10.21 USD |
+| 2026-12-18 | Five real tasks from Remaining-Work, one each, by Dev Assist in a worktree of its own (a scratch `realwork` spec, committed on `agent/real-*` branches for review) | `claude-fable` | all five done, tested and committed, none landed: an unusable model a 400 in Assist and A2A (3.95 USD, 28 min), current party rows in the universal search (mr-mantle, 2.78, 18 min), BOSS's `storeAllowPlain` control (mr-boss, 3.32, 14 min), Monitor's counts of live location shares (7.01, 31 min), deploy errors by kind (6.63, 34 min); 23.69 USD. Found: a long container build outlasts Anthropic's 5-minute cache (one step 8% cached), and the build container's target size limit stops `./moq test-framework` |
 
-Paid in all so far: about 2.60 USD of the 100 agreed.
+Paid in all so far: about 41.70 USD of the 100 agreed (the user agreed to spend up to 80 USD of credits that end Dec 18).
 
 ## Build order
 
@@ -773,7 +777,8 @@ A to D, F and G before H.
 | J4 | merged 2026-12-16 |
 | J5, J7 | merged 2026-12-17; IronCalc's fork pushed, `d8049aea` |
 | Approval cards and Auto-approve, the judge loaded ahead | merged 2026-12-17 |
-| G | merged 2026-12-17; the live evaluations next |
+| G | merged 2026-12-17; evaluated |
+| H | building (E22) |
 
 ## Settled before building
 
@@ -928,3 +933,7 @@ The user's, 2026-12-15:
 - **E21** (2026-12-17) A user's decision on a local worker's answer does not wait for ever: one reminder after 1 day, and after
   7 days, within one or two sprints, the manager is told only that the work is done. The answer stays the user's to read.
   Both times are conf settings.
+- **E22** (2026-12-17) H is built though workers won on neither time nor quality in the evaluations of G: the owner uses
+  workers day to day, and larger tasks suit them better than the evaluations' did. Sonnet as the manager handed nothing to
+  `dev-explore` in four runs, and the review with `dev-review` on Opus was right as one agent was, two to four times slower
+  and at about twice the cost ([Measured](#measured)).

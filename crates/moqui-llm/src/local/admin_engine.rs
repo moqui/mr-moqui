@@ -62,7 +62,7 @@ impl Here {
                 },
                 Err(why) => {
                     let sources = Sources::of_factory(factory);
-                    let catalog = sources.catalog();
+                    let catalog = sources.catalog(&settings);
                     // the catalog models' own files locations, checked as the engine checks them
                     let store = settings.store();
                     let rows = factory.entity().map(|entity| rows::list(&entity)).transpose();

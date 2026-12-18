@@ -338,6 +338,8 @@ fn every_monitoring_screen_has_a_working_native_view_and_interactions() {
         ("Monitor/Replays", "/apps/system/Monitor/Replays"),
         // the media helper's state and jobs (Media M2c); without the GPL helper it says the helper is not found
         ("Monitor/Media", "/apps/system/Monitor/Media"),
+        // the counts of live location shares (plans/archive/Location-Sharing.md §1): numbers only
+        ("Monitor/Location", "/apps/system/Monitor/Location"),
         (
             "Monitor/ReplayDetail",
             "/apps/system/Monitor/ReplayDetail?replayId=0123abcd-tui-replay-fixture",

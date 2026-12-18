@@ -49,7 +49,7 @@
 //   the bytes of their buffers, the running conversation's included: together at most `cache_bytes` (by default the
 //   model's working memory, `weights.working_bytes`, less 256 MiB for the rest, and never less than one context),
 //   the least recently used dropped first, before a turn makes room for its own and after it; at most
-//   `max_conversations` of them (8), each dropped once idle for `cache_idle_minutes` (30). They go with the session
+//   `max_conversations` of them (8), each dropped once idle for `cache_idle_minutes` (120). They go with the session
 //   (`ml@idle-unload-minutes`); `reset` keeps them. With `cache_whole` (the gateway's, for callers outside), `cache`
 //   names a caller's namespace of several kept caches, and one is taken only by a prompt that starts with all of its
 //   messages as the template renders them (without the generation prompt): then the generation prompt's tokens are
@@ -203,7 +203,7 @@ function cache_budget(model) {
 // Drops the kept caches idle past `cache_idle_minutes`.
 function expire_caches(model) {
     const now = Date.now()
-    const idle = pick("cache_idle_minutes", {}, model.conf, 30) * 60000
+    const idle = pick("cache_idle_minutes", {}, model.conf, 120) * 60000
     for (const [k, entry] of model.conversations) {
         if (now - entry.used > idle) model.conversations.delete(k)
     }

@@ -1,5 +1,5 @@
 event: message_start
-data: {"type":"message_start","message":{"id":"msg_01Xq7Rk2Lm9VbT3nW8cY4dZp","type":"message","role":"assistant","content":[],"model":"claude-sonnet-5","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":214,"cache_creation_input_tokens":1630,"cache_read_input_tokens":4096,"output_tokens":3}}}
+data: {"type":"message_start","message":{"id":"msg_01Xq7Rk2Lm9VbT3nW8cY4dZp","type":"message","role":"assistant","content":[],"model":"claude-sonnet-5","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":214,"cache_creation_input_tokens":1630,"cache_creation":{"ephemeral_5m_input_tokens":630,"ephemeral_1h_input_tokens":1000},"cache_read_input_tokens":4096,"output_tokens":3}}}
 
 event: content_block_start
 data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}

@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 
-use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
+use moqui_core::context::{ErrorClass, ErrorKind, ErrorMark, ExecutionContext, ExecutionContextFactory};
 use moqui_lib::object::Value;
 
 const SECRET: &str = "issued-by-this-target-0123456789";
@@ -31,6 +31,69 @@ fn errors() -> String {
     ExecutionContext::with_current(|ec| ec.message().errors().join("; ")).unwrap_or_default()
 }
 
+/// The class that decides the errors held: a fault before a refusal.
+fn class() -> Option<ErrorClass> {
+    ExecutionContext::with_current(|ec| ec.message().class_since(ErrorMark::default())).flatten()
+}
+
+/// An account in the `ADMIN` group, signed in.
+fn sign_in_admin(context: &ExecutionContext, entity: &moqui_core::entity::EntityFacade) {
+    {
+        let _authz = context.disable_authz();
+        let mut account = entity.make_value("moqui.security.UserAccount").unwrap();
+        account.set("userId", Value::string("GATE_ADMIN"));
+        account.set("username", Value::string("gate.admin"));
+        account.create(entity).unwrap();
+        let mut member = entity.make_value("moqui.security.UserGroupMember").unwrap();
+        member.set("userId", Value::string("GATE_ADMIN"));
+        member.set("userGroupId", Value::string("ADMIN"));
+        member.set("fromDate", moqui_core::user::stamp_value(1_000));
+        member.create(entity).unwrap();
+    }
+    moqui_core::user::internal_login_user("gate.admin").unwrap();
+    assert!(moqui_core::user::is_in_group("ADMIN").unwrap());
+}
+
+/// MD5-5: the services record a caught error by the kind it was made with. A component no deploy loaded is a refusal
+/// (a 400, which a client does not retry); a row that names a directory not the component's own is this server's
+/// record gone wrong, a fault (a 500); and a failed report is recorded by the kind of what failed it.
+#[test]
+fn a_refusal_is_recorded_as_a_refusal_and_a_fault_as_a_fault() {
+    let context = ExecutionContextFactory::test_context_with_conf("<moqui-conf/>");
+    let entity = moqui_core::testing::open();
+    context.factory().set_entity(entity.clone());
+    let _entered = context.enter();
+    sign_in_admin(&context, &entity);
+    let clear = || ExecutionContext::with_current(|ec| ec.message().clear_errors());
+    let parameters = BTreeMap::from([("componentName".to_string(), Value::string("site"))]);
+    super::remove_component(&parameters, &entity).unwrap();
+    assert!(errors().contains("was not loaded by a deploy"), "{}", errors());
+    assert_eq!(class(), Some(ErrorClass::Refusal));
+    clear();
+    {
+        let _authz = context.disable_authz();
+        let mut row = entity.make_value("moqui.server.DeployedComponent").unwrap();
+        row.set("componentName", Value::string("site"));
+        row.set("location", Value::string("/srv/runtime/conf"));
+        row.create(&entity).unwrap();
+    }
+    super::remove_component(&parameters, &entity).unwrap();
+    assert!(errors().contains("which is not its own"), "{}", errors());
+    assert_eq!(class(), Some(ErrorClass::Fault));
+    clear();
+    let mut report = crate::deploy::load::LoadReport::default();
+    report.fail(ErrorKind::Conflict, "site is loaded already");
+    super::add_failed("site was not loaded: site is loaded already".to_string(), &report);
+    assert_eq!(class(), Some(ErrorClass::Refusal));
+    clear();
+    report.fail(ErrorKind::General, "its entities: the database is gone");
+    super::add_failed(
+        "site was not loaded: its entities: the database is gone".to_string(),
+        &report,
+    );
+    assert_eq!(class(), Some(ErrorClass::Fault));
+}
+
 /// `load#Component` loads a directory, which has no commit to attest: under the gate it is refused, even for an
 /// administrator.
 #[test]
@@ -39,20 +102,7 @@ fn load_component_is_refused_under_the_gate() {
     let entity = moqui_core::testing::open();
     context.factory().set_entity(entity.clone());
     let _entered = context.enter();
-    {
-        let _authz = context.disable_authz();
-        let mut account = entity.make_value("moqui.security.UserAccount").unwrap();
-        account.set("userId", Value::string("GATE_ADMIN"));
-        account.set("username", Value::string("gate.admin"));
-        account.create(&entity).unwrap();
-        let mut member = entity.make_value("moqui.security.UserGroupMember").unwrap();
-        member.set("userId", Value::string("GATE_ADMIN"));
-        member.set("userGroupId", Value::string("ADMIN"));
-        member.set("fromDate", moqui_core::user::stamp_value(1_000));
-        member.create(&entity).unwrap();
-    }
-    moqui_core::user::internal_login_user("gate.admin").unwrap();
-    assert!(moqui_core::user::is_in_group("ADMIN").unwrap());
+    sign_in_admin(&context, &entity);
     let parameters = BTreeMap::from([("componentName".to_string(), Value::string("placed"))]);
     let out = super::load_component(&parameters, &entity).unwrap();
     assert!(!out.contains_key("report"), "{out:?}");
