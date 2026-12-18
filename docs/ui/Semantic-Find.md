@@ -4,6 +4,12 @@ Ctrl+F (Cmd+F on a Mac) on a page that turns it on opens a find bar that finds s
 matches only the exact words typed. This find also finds a sentence that means what was typed but has other words, or
 has the same words in other places. It highlights the exact text of each match and scrolls to it.
 
+## Where it is on
+
+The `/qapps` shell loads `MoquiFind.js` for a signed-in user only where an embedding model is set up
+(`ec.search.hasEmbedder()`, `QvtConfig.js` `findByMeaning`); elsewhere Ctrl+F stays the browser's own find. A page that
+turns it on attaches it to its text when `moqui.find` is there: BOSS's Knowledge reader attaches it to the page it shows.
+
 ## Turn it on in an app
 
 Include the script and attach it to the element that holds the text:
