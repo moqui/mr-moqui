@@ -348,8 +348,8 @@ pub(super) fn make_merge_main(ctx: &TurnContext<'_>, approval_id: &str, args: &J
 static LANDING: Mutex<()> = Mutex::new(());
 
 /// What lands, with the message of each merge commit.
-struct Landings {
-    all: Vec<Landing>,
+pub(super) struct Landings {
+    pub all: Vec<Landing>,
     messages: Vec<String>,
 }
 
@@ -370,7 +370,7 @@ impl Landings {
 }
 
 /// Work out the landing of every worktree of the session in its main tree, with `written` as the message of the merges.
-fn look(context: &Context, written: &str) -> Result<Landings, ToolError> {
+pub(super) fn look(context: &Context, written: &str) -> Result<Landings, ToolError> {
     let mut pairs = Vec::new();
     for (main, worktree) in &context.redirect {
         pairs.push(Pair {
@@ -601,7 +601,7 @@ fn reload(context: &Context, made: &[(&Landing, String)]) -> Json {
 
 /// The specs of `conversation` that ran on exactly the tree that `landings` give, by the hash each run was kept with
 /// (`moqui.dev.DevAideSpecRun`), and what is to be said where there are none.
-fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landing]) -> Specs {
+pub(super) fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landing]) -> Specs {
     let mut specs = Specs::default();
     let rows = match spec_rows(context, user, conversation) {
         Ok(rows) => rows,
@@ -750,7 +750,8 @@ pub(super) fn spec_rows(
                 ran: text("ranDate"),
                 // what is not known to be the server's is no evidence
                 worker: text("workerAgentId"),
-                agents_moqui: text("moquiOf") != super::specs::OF_SERVER,
+                agents_moqui: ![super::specs::OF_SERVER, super::specs::OF_CLEAN].contains(&text("moquiOf").as_str()),
+                clean: text("moquiOf") == super::specs::OF_CLEAN,
                 without: Vec::new(),
             },
             tree: text("treeHash"),

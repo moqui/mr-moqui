@@ -30,7 +30,9 @@ use moqui_git::ci::driver::docker::{start_local, DockerHost, Hardening, LocalMou
 use moqui_lib::sync::lock;
 use serde::Serialize;
 
-use super::build::{self, Build, Own, Uses};
+pub(crate) use super::build::CLEAN_MOQUI;
+use super::build::{self, Build, Clean, Own, Uses};
+use super::clean::CleanVolume;
 use super::session::{moqui_hash, Session, Unbuilt};
 use super::slots::{self, Owner, Slot};
 use super::tree::{Change, Made, TreeCopy};
@@ -725,7 +727,7 @@ pub(crate) fn image(context: &Context, canceled: &dyn Fn() -> bool) -> Result<Im
 }
 
 /// Why nothing is built in `image` here, with what to do about it; `None` when agents' builds run.
-pub(super) fn no_builds(settings: &Settings, image: &Image) -> Option<String> {
+pub(crate) fn no_builds(settings: &Settings, image: &Image) -> Option<String> {
     if settings.agent_build.at_once == 0 {
         return Some("Builds are turned off (dev-aide agent-build-slots)".into());
     }
@@ -1112,6 +1114,132 @@ impl AgentRun {
         })
     }
 
+    /// Wait for a build's turn and make the whole tree of `session`, for the server's own build of `moqui` with `volume` as its
+    /// `target` (a clean build): the image's Rust, the host's crates and the limits of agents' builds, as theirs have, and no
+    /// build slot.
+    ///
+    /// # Errors
+    ///
+    /// Why there is no run; that nothing is built here, with what to do about it.
+    pub(crate) fn prepare_clean_build(
+        context: &Context,
+        session: &Session,
+        whose: Whose<'_>,
+        volume: &Arc<CleanVolume>,
+        canceled: &dyn Fn() -> bool,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<Self, Refused> {
+        let image = image(context, canceled)?;
+        if let Some(why) = no_builds(&context.settings, &image) {
+            return Err(Refused::Unavailable(why));
+        }
+        Self::clean_build_on(
+            image,
+            &context.settings.agent_build,
+            &build::Memory::now,
+            context.settings.agent_build_target_bytes(),
+            build::crates(build::cargo_home().as_deref()),
+            context.factory.runtime_dir(),
+            whose,
+            volume,
+            canceled,
+            progress,
+            &mut |tree| session.fill(tree, &context.git(), None),
+        )
+    }
+
+    /// [`Self::prepare_clean_build`] with the image, the limits, the machine's memory and the crates given, and the tree filled by
+    /// `fill`.
+    #[allow(clippy::too_many_arguments)]
+    fn clean_build_on(
+        image: Image,
+        limits: &Limits,
+        memory: &dyn Fn() -> Option<build::Memory>,
+        target_bytes: u64,
+        crates: Result<Vec<LocalMount>, String>,
+        runtime: &Path,
+        whose: Whose<'_>,
+        volume: &Arc<CleanVolume>,
+        canceled: &dyn Fn() -> bool,
+        progress: &mut dyn FnMut(Progress),
+        fill: &mut dyn FnMut(&mut TreeCopy) -> Result<Made, String>,
+    ) -> Result<Self, Refused> {
+        if image.rust.is_none() {
+            return Err(Refused::Unavailable(build::no_rust(&image)));
+        }
+        let crates = crates.map_err(Refused::Unavailable)?;
+        let name = super::run_name(NAME_PREFIX).map_err(|err| Refused::Failed(err.to_string()))?;
+        let (mut other, mut fitted, mut jobs) = (None, *limits, 1);
+        let filled = made_tree(
+            &BUILDS,
+            limits.at_once,
+            limits,
+            runtime,
+            &name,
+            whose,
+            canceled,
+            progress,
+            &mut |tree| {
+                // after the wait for its turn, which another build's memory may end with
+                (fitted, jobs) = build::fitted(limits, memory()).inspect_err(|why| other = Some(why.clone()))?;
+                let made = fill(tree)?;
+                other = build::other_rust(&image, tree);
+                if let Some(why) = &other {
+                    return Err(why.clone());
+                }
+                tree.folder(build::TARGET)?;
+                Ok(made)
+            },
+        );
+        let (kept, made) = match (filled, other) {
+            (Err(Refused::Failed(_)), Some(why)) => return Err(Refused::Unavailable(why)),
+            (filled, _) => filled?,
+        };
+        Ok(Self {
+            uses: Some(Uses::Clean(Clean {
+                volume: Arc::clone(volume),
+                build: Some((crates, jobs)),
+            })),
+            target_bytes,
+            ..Self::new(kept, made, image, name, &fitted, runtime, whose)
+        })
+    }
+
+    /// Wait for a run's turn and make the tree of `session` for a run for `component`, which has the `moqui` of the clean build
+    /// in `volume` ([`build::CLEAN_MOQUI`], read only) and not the server's.
+    ///
+    /// # Errors
+    ///
+    /// Why there is no run.
+    pub(crate) fn prepare_clean(
+        context: &Context,
+        session: &Session,
+        whose: Whose<'_>,
+        component: &str,
+        volume: &Arc<CleanVolume>,
+        canceled: &dyn Fn() -> bool,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<Self, Refused> {
+        let mut run = Self::prepare_on(
+            image(context, canceled)?,
+            &Limits::of(&context.settings),
+            context.factory.runtime_dir(),
+            whose,
+            canceled,
+            progress,
+            &mut |tree| {
+                let made = session.fill(tree, &context.git(), Some(component))?;
+                tree.folder(build::TARGET)?;
+                Ok(made)
+            },
+        )?;
+        run.uses = Some(Uses::Clean(Clean {
+            volume: Arc::clone(volume),
+            build: None,
+        }));
+        Ok(run)
+    }
+
     fn new(
         kept: Kept,
         made: Made,
@@ -1265,17 +1393,22 @@ impl AgentRun {
             return Err(why);
         }
         let (kept, host) = (self.kept.clone(), Arc::clone(&engine.host));
-        let slot = self.uses.as_ref().map(|uses| Arc::clone(uses.slot()));
+        let slot = self.uses.as_ref().map(Uses::holder);
         let build = match &self.uses {
             Some(Uses::Build(build)) => Some(build),
             _ => None,
         };
-        let target = build.map(|build| Target {
-            volume: build.slot.volume.clone(),
+        let target = match &self.uses {
+            Some(Uses::Build(build)) => Some((&build.slot.disk, build.before.files)),
+            Some(Uses::Clean(clean)) if clean.build.is_some() => Some((&clean.volume.disk, 0)),
+            _ => None,
+        };
+        let target = target.map(|(disk, files)| Target {
+            volume: self.uses.as_ref().map(Uses::volume).unwrap_or_default().to_string(),
             most: self.target_bytes,
-            disk: build.slot.disk.clone(),
-            files: build.before.files,
-            free_files: build.slot.disk.as_deref().and_then(super::free_files),
+            disk: disk.clone(),
+            files,
+            free_files: disk.as_deref().and_then(super::free_files),
         });
         let outcome = to_its_end(
             &engine.host,
@@ -1292,7 +1425,7 @@ impl AgentRun {
                 drop(slot);
             },
         )?;
-        if let (Some(build), Some(target)) = (build, target) {
+        if let (Some(build), Some(target)) = (build, &target) {
             let changes = self.changes();
             let left = build::Left {
                 marked: changes.is_ok() && tree.read(build::MARK, 64).is_ok(),

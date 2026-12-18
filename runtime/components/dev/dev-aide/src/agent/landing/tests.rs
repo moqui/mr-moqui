@@ -794,3 +794,47 @@ fn a_pass_on_the_agents_moqui_is_not_counted() {
     }
     assert_eq!(of(&[(true, true)]).old_moqui(Unbuilt::default()), None);
 }
+
+/// A run on a clean build, which the server built itself from the tree, counts as one on the server's `moqui` does and says so;
+/// it is of the Rust that lands too, so the note on Rust code is of the other runs alone, and none when all are clean.
+#[test]
+fn a_run_on_a_clean_build_counts_with_the_rust() {
+    let run = |agents_moqui, clean, passed| SpecRun {
+        component: "shop".into(),
+        specs: "Cart".into(),
+        result: if passed { "3 passed" } else { "1 failed" }.into(),
+        passed,
+        agents_moqui,
+        clean,
+        ..SpecRun::default()
+    };
+    let of = |runs: Vec<SpecRun>| Specs {
+        runs,
+        notes: Vec::new(),
+    };
+    let card = whole(&[], &of(vec![run(false, true, true), run(true, false, true)]));
+    assert_eq!(card["specs"]["counts"], "1 run, none failed");
+    assert_eq!(
+        card["specs"]["runs"],
+        serde_json::json!([{"line": "shop Cart: 3 passed, on a clean build of the server's own", "passed": true, "ran": "",
+            "clean": true}])
+    );
+    assert_eq!(card["cleanBuild"], "/qapps/dev/Workspace");
+    let rust = Unbuilt { changed: 2, later: 0 };
+    assert_eq!(of(vec![run(false, true, true)]).old_moqui(rust), None);
+    assert_eq!(of(vec![run(false, true, false)]).old_moqui(rust), None);
+    let note = of(vec![run(false, true, true), run(false, false, true)])
+        .old_moqui(rust)
+        .unwrap();
+    assert!(
+        note.contains("the specs that are not on a clean build ran on the server's moqui"),
+        "{note}"
+    );
+    let note = of(vec![run(false, true, true), run(true, false, true)])
+        .old_moqui(rust)
+        .unwrap();
+    assert!(
+        note.contains("the specs that are not on a clean build ran on a moqui the agent built"),
+        "{note}"
+    );
+}

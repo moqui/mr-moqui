@@ -76,7 +76,7 @@ See [the two suites](../../../../docs/Build-Test.md#the-two-suites). The regress
 - `cargo test -p moqui-host --test it devaide`: saves, the lock and tiers, git and Publish on scratch repositories, an
   entity save's relink, a docs export; `devaide_group` runs the instance as its own group server (Connect, the scoped
   keys, merge requests, review threads, statuses, the agreement, the `hosting` tool, worktrees, local jobs); `landing`
-  has an agent's worktrees from their making to their landing.
+  has an agent's worktrees from their making to their landing, and a clean build from the card with its containers stood in for.
 
 The Chromium smokes are acceptance tests (`./moq accept-all`), each run alone with
 `cargo test -p moqui-host --test gate3_browser <name>`: `the_workspace`, `the_artifact_browser`, `the_entity_modeler`,

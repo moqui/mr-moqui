@@ -950,6 +950,19 @@ The card shows, what decides first:
   what is cut stands beside its name. The text of a file named as a secret's is not shown, and a character that shows nothing, or hides
   others, is shown by its number.
 
+**A clean build.** A spec run on a `moqui` that the agent built is its word, as its commands could change that binary. **Build
+clean and run the specs**, on the card in the drawer while it waits for you, has the server build `moqui` from what would land,
+itself (`cargo build -p moqui --bin moqui` in a container of the kind and limits of an agent's build, with no network), with a
+volume made for that build alone as its `target`, which no command of an agent's ever had and which is removed when the build
+ends, by a failure or Stop too. Then it runs on that `moqui` the specs that the card names, each group once. A whole build takes
+some minutes and some 17 GB of disk while it runs, so it goes on in the background, one at a time for you, waiting its turn among
+the builds (`agent-build-slots`). The card shows what it does, then what came of it, and its specs read again: each run is kept as
+one of a clean build, which the card counts and marks (`on a clean build of the server's own`) with the Rust that lands, and its
+line on Rust code is then of the other runs alone. Where a file that `moqui` is built from changes meanwhile, that run is not kept
+and nothing more runs; a run whose tree is not what lands is not counted, as any run. Where no container runs for agents (no engine or image, no Rust in
+the image, `agent-container` off) the button says why and does nothing. It is the full tier's, as landing is. The terminal client
+has no such button.
+
 In the terminal client the same stands as lines in the approval's box, whose Approve works once they were scrolled through. The card
 in a chat room names the files with no line of them, as everyone in the room sees it: the person who asked opens the conversation in
 Assist and approves it there. It is never approved over a mesh.
@@ -1017,7 +1030,7 @@ Once a build has left a `moqui` (`cargo build -p moqui`), `run_specs` and `conta
 file it is built from changes: the server knows it by the hash of those files, which it takes itself before the build, and drops it when the
 command changed one of them, put back or not. It runs in a container and never on this machine. **It is no evidence for you**: the agent's
 commands could put anything there, so the card of a landing names a pass on it as not counted, beside the note that the Rust which lands was not
-tested by the server. Build and test that yourself, or with CI.
+tested by the server. A clean build from the landing's card tests it, or build and test it yourself, or with CI.
 
 Builds wait in a line of their own, so a long one does not hold up specs, and have the `agent-build-*` limits of the
 [settings](#settings). Their memory is this machine's: 32 GB with both slots in use, unless you lower it. Where less is free a build has what there is but for 1 GB, with a job of

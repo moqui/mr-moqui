@@ -213,7 +213,7 @@ fn write(file: &Path, record: &Record) -> Result<(), String> {
 }
 
 /// The nearest folder above a volume that says what is free on its disk: Docker's own is shut to this user.
-fn disk_of(mountpoint: &Path) -> Option<PathBuf> {
+pub(super) fn disk_of(mountpoint: &Path) -> Option<PathBuf> {
     let mut folders = mountpoint.ancestors().filter(|dir| dir.is_absolute());
     folders
         .find(|dir| folder::free_bytes(dir).is_some())
@@ -240,7 +240,7 @@ fn slots(host: &DockerHost, runtime: &Path) -> Result<Vec<VolumeInfo>, String> {
 }
 
 /// Whether the server of a slot is no more, as of a checkout or a test's runtime that was deleted: its runtime is not there.
-fn left_behind(volume: &VolumeInfo) -> bool {
+pub(super) fn left_behind(volume: &VolumeInfo) -> bool {
     let dir = volume.labels.get(LABEL_RUNTIME_DIR).map(Path::new);
     dir.is_some_and(|dir| dir.is_absolute() && matches!(dir.try_exists(), Ok(false)))
 }

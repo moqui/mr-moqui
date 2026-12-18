@@ -348,7 +348,7 @@ pub(super) fn is_built(path: &str, has: &dyn Fn(&str) -> bool) -> bool {
 
 /// What tells the `moqui` of a whole tree from another tree's: the hash of the files it is built from. A run of another
 /// component's specs has the same one, whatever its scripts and screens are.
-pub(super) fn moqui_hash(tree: &TreeCopy) -> String {
+pub(crate) fn moqui_hash(tree: &TreeCopy) -> String {
     tree.hash_where(|path| is_built(path, &|other| tree.has(other)))
 }
 

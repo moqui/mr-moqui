@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="DEV_AIDE_AUDIT_DATE"><index-field name="auditDate"/></index>
     </entity>
     <entity entity-name="DevAideSpecRun" package="moqui.dev" use="transactional" cache="never">
-        <description>Specs an agent's run_specs ran to their end, with the hash of the very tree they tested
+        <description>Specs an agent's run_specs or a clean build ran to their end, with the hash of the very tree they tested
             (src/container_run/tree.rs, TreeCopy::hash), so that a landing of the same files can show what passed on them.
             Not a run on the server's own tree, nor one that was stopped. The job sweep_DevAideContainerRuns_frequent
             deletes those older than 30 days.</description>
@@ -43,8 +43,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"/>
         <field name="conversationId" type="id"/>
         <field name="treeHash" type="text-medium"/>
-        <field name="moquiOf" type="text-short"><description>Whose moqui ran them: server, or agent for one that the agent's
-            commands built for that tree and could change, which is evidence of nothing</description></field>
+        <field name="moquiOf" type="text-short"><description>Whose moqui ran them: server; agent for one that the agent's
+            commands built for that tree and could change, which is evidence of nothing; or clean for one that the server built
+            itself from that tree in a volume of its own (src/agent/clean_build.rs)</description></field>
         <field name="componentName" type="text-medium"/>
         <field name="specNames" type="text-long"><description>Comma separated</description></field>
         <field name="featureText" type="text-medium"><description>Only the features whose name contains this ran</description></field>

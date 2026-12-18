@@ -24,6 +24,7 @@ mod agents_file;
 pub mod artifact;
 mod builds;
 pub mod check;
+pub mod clean_build;
 pub mod container;
 mod container_files;
 pub mod hosting;
