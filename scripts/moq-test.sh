@@ -39,7 +39,8 @@ trap 'rm -rf "$FIX"' EXIT
 # it is set (docs/Build-Test.md, The ML helpers). The old one (Debian 13's) compiles a compute shader but not one with
 # GL_EXT_bfloat16; the broken one compiles none.
 mkdir -p "$FIX/glslc/bin" "$FIX/glslc-old" "$FIX/glslc-broken"
-printf '#!/bin/sh\necho "shaderc v2026.1 glslc"\n' >"$FIX/glslc/bin/glslc"
+# it reads the shader, as glslc does: else the printf that pipes it may get a broken pipe, which pipefail takes as a failure
+printf '#!/bin/sh\n[ "$1" != -fshader-stage=compute ] || cat >/dev/null\necho "shaderc v2026.1 glslc"\n' >"$FIX/glslc/bin/glslc"
 printf '#!/bin/sh\nif [ "$1" = -fshader-stage=compute ]; then ! grep -q GL_EXT_bfloat16; exit; fi\necho "shaderc v2025.2"\n' >"$FIX/glslc-old/glslc"
 printf '#!/bin/sh\n[ "$1" != -fshader-stage=compute ] || exit 1\necho "shaderc v1"\n' >"$FIX/glslc-broken/glslc"
 chmod +x "$FIX/glslc/bin/glslc" "$FIX/glslc-old/glslc" "$FIX/glslc-broken/glslc"
