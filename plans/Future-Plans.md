@@ -824,6 +824,12 @@ member working ([Build-Test, Changing the model after 0.1.0](../docs/Build-Test.
   deprecated, not removed.
 - **A seed's deletes in an upgrade.** A reloaded seed only adds rows: removing a filter set from a capability bundle's
   binding (`CapabilityBundleArtifactFilter`), or any seed row, needs a delete the upgrade states.
+- **Two people editing one record, where nothing checks.** The forms of orders, shipments, returns, quotes, agreements and
+  unposted books refuse a save of a record changed since it was read (`EntityLib.asRead`, December 18, 2026). The other
+  forms that save many fields do not: people and parties, tasks, projects and requests, assets and places, and service
+  settings ([the list](archive/Data-Model-Review2.md#edits-with-no-check), groups 3 to 6). The check is an optional parameter,
+  so it can be added at any time. The user has an architecture for entity watching and push notifications, not written up
+  here yet, to add after 0.1.0; look at these forms together with it.
 - **The import's open shape.** An order item's reference to a financial account transaction is not deferred; no real
   source has had one. Defer it when one does ([import](archive/data-model-review/import/README.md)).
 

@@ -328,7 +328,7 @@ feature("scheduled send: a message sent at its time takes the room's timer then,
         expireAt(ec.user.timestampMillis(sent.expireDate) + 60000)
         const dropped = sys(() => ec.entity.find("moqui.chat.ChatMessageReminder").condition("chatMessageReminderId", reminder.chatMessageReminderId).one())
         return {scheduled, body, timer, reminder: reminder.errors, gone: event(room, seq) == null,
-            status: dropped ? String(dropped.statusEnumId) : "", reason: dropped ? String(dropped.reasonCode) : ""}
+            status: dropped ? String(dropped.statusId) : "", reason: dropped ? String(dropped.reasonCode) : ""}
     },
     then({scheduled, body, timer, reminder, gone, status, reason}) {
         scheduled == ""

@@ -514,7 +514,7 @@ feature("a text from the desktop waits for the phone, is in its outbox with its 
         otherBridge.status == 404
         notPending.status == 404
         mapped.reasonCode == "personalBridge"
-        waiting.statusEnumId == "CdsPending"
+        waiting.statusId == "CdsPending"
         waiting.lastError == "Waiting for your phone"
         Number(waiting.attemptCount) == 0
         listed.numbers[0] == ANA
@@ -525,15 +525,15 @@ feature("a text from the desktop waits for the phone, is in its outbox with its 
         String(file.output).includes("spec map")
         noFile.status == 404
         accepted.json.outcome == "accepted"
-        acceptedRow.statusEnumId == "CdsAccepted"
+        acceptedRow.statusId == "CdsAccepted"
         echo.json.outcomeList[0].outcome == "echo"
         delivered.json.outcome == "delivered"
         deliveredRow.receiptStatus == "delivered"
         failed.json.outcome == "failed"
-        failedRow.statusEnumId == "CdsFailed"
+        failedRow.statusId == "CdsFailed"
         failedRow.reasonCode == "simFailed"
         uncertain.json.outcome == "uncertain"
-        unsureRow.statusEnumId == "CdsUncertain"
+        unsureRow.statusId == "CdsUncertain"
     }
 })
 
@@ -576,10 +576,10 @@ feature(
             return {unreachable, late, corrected, signedOut}
         },
         then({unreachable, late, corrected, signedOut}) {
-            unreachable.statusEnumId == "CdsFailed"
+            unreachable.statusId == "CdsFailed"
             unreachable.reasonCode == "phoneUnreachable"
             late.json.outcome == "accepted"
-            corrected.statusEnumId == "CdsAccepted"
+            corrected.statusId == "CdsAccepted"
             signedOut.status == 401
         }
     }

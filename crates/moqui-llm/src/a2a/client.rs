@@ -55,7 +55,6 @@ pub struct Remote {
     pub address: Address,
     pub auth: Auth,
     pub timeout: Duration,
-    pub allowed_agents: Option<String>,
     pub disabled: bool,
     pub card: Option<Json>,
     pub card_read: Option<i64>,
@@ -81,7 +80,6 @@ impl Remote {
             timeout: crate::int_of(row, "timeoutSeconds")
                 .filter(|seconds| *seconds > 0)
                 .map_or(timeout, |seconds| Duration::from_secs(seconds.unsigned_abs())),
-            allowed_agents: text_of(row, "allowedAgents"),
             disabled: text_of(row, "disabled").as_deref() == Some("Y"),
             // a card kept is the card of the URL it was read from (`_cardUrl`): another URL's is no card
             card: text_of(row, "cardJson")

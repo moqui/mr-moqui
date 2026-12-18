@@ -872,21 +872,27 @@ pub fn add_period(value: &Value, amount: f64, unit: PeriodUnit, zone: Option<&Ti
             return Err(Error::new("A date moves by whole days, weeks, months or years"));
         }
         #[allow(clippy::cast_possible_truncation)] // whole, and the span checks its range
-        let span = unit.calendar_span(amount as i64).map_err(|err| Error::new(err.to_string()))?;
+        let span = unit
+            .calendar_span(amount as i64)
+            .map_err(|err| Error::new(err.to_string()))?;
         date.checked_add(span).map_err(|err| Error::new(err.to_string()))
     };
     match value {
         Value::Null => Ok(Value::Null),
         Value::Date(date) => as_date(*date).map(Value::Date),
         Value::String(text) if text.trim().len() == 10 && text.trim().as_bytes()[4] == b'-' => {
-            let date: jiff::civil::Date =
-                text.trim().parse().map_err(|_| Error::new(format!("{text} is not a date (yyyy-MM-dd)")))?;
+            let date: jiff::civil::Date = text
+                .trim()
+                .parse()
+                .map_err(|_| Error::new(format!("{text} is not a date (yyyy-MM-dd)")))?;
             as_date(date).map(|date| Value::String(date.to_string()))
         }
         Value::Timestamp(stamp) => add_to_timestamp(*stamp, amount, unit, zone).map(Value::Timestamp),
         other => {
             let converted = match other {
-                Value::I64(_) | Value::I32(_) | Value::F64(_) => moqui_lib::object::basic_convert(other, "Timestamp").value,
+                Value::I64(_) | Value::I32(_) | Value::F64(_) => {
+                    moqui_lib::object::basic_convert(other, "Timestamp").value
+                }
                 Value::String(text) => match text.trim().parse::<i64>() {
                     Ok(millis) => moqui_lib::object::basic_convert(&Value::I64(millis), "Timestamp").value,
                     Err(_) => basic_convert(other, "Timestamp").value,
@@ -895,7 +901,10 @@ pub fn add_period(value: &Value, amount: f64, unit: PeriodUnit, zone: Option<&Ti
             };
             match converted {
                 Value::Timestamp(stamp) => add_to_timestamp(stamp, amount, unit, zone).map(Value::Timestamp),
-                _ => Err(Error::new(format!("{} is not a date or a time", to_plain_string(other)))),
+                _ => Err(Error::new(format!(
+                    "{} is not a date or a time",
+                    to_plain_string(other)
+                ))),
             }
         }
     }
@@ -923,7 +932,9 @@ fn add_to_timestamp(
         return Err(Error::new("A month or a year moves by whole ones"));
     }
     #[allow(clippy::cast_possible_truncation)] // whole, and the span checks its range
-    let span = unit.calendar_span(whole as i64).map_err(|err| Error::new(err.to_string()))?;
+    let span = unit
+        .calendar_span(whole as i64)
+        .map_err(|err| Error::new(err.to_string()))?;
     let zone = zone.cloned().unwrap_or_else(time_zone);
     let moved = stamp
         .to_zoned_datetime(zone)
@@ -933,7 +944,11 @@ fn add_to_timestamp(
     if fraction == 0.0 {
         return Ok(moved);
     }
-    let length = if unit == PeriodUnit::Week { 604_800_000.0 } else { 86_400_000.0 };
+    let length = if unit == PeriodUnit::Week {
+        604_800_000.0
+    } else {
+        86_400_000.0
+    };
     moved
         .checked_add(exact(fraction * length)?)
         .map_err(|err| Error::new(err.to_string()))

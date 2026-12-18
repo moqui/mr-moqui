@@ -392,11 +392,18 @@ pub(crate) fn protocol_client(
     let mut agents = Vec::new();
     for row in enabled {
         note_use(facade, row);
-        let allowed = list_of(row, "allowedAgents");
-        if allowed.is_empty() {
-            return Ok(Some(Vec::new()));
+        match crate::allowed_agents::of(facade, row) {
+            Ok(Some(allowed)) => agents.extend(allowed),
+            Ok(None) => return Ok(Some(Vec::new())),
+            Err(error) => {
+                tracing::error!("the agents of a {scope} client could not be read: {error}");
+                return Err("the client could not be read".to_string());
+            }
         }
-        agents.extend(allowed);
+    }
+    // limited to no agent (the last one's row gone): refused, for an empty list is every agent to the caller
+    if agents.is_empty() {
+        return Err(format!("the {scope} client of this credential may call no agent"));
     }
     agents.sort();
     agents.dedup();

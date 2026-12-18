@@ -51,7 +51,7 @@ function mayEdit(pack) {
 function mayUse(pack) {
   if (!pack) return false
   if (pack.ownerUserId) return pack.ownerUserId === ec.user.userId
-  return pack.statusEnumId === 'CspActive'
+  return pack.statusId === 'CspActive'
 }
 
 /** A pack the caller may change, or a refusal (not found: another user's is never told). */
@@ -74,8 +74,8 @@ function packs(p) {
   const manage = p.manage === true || p.manage === 'true'
   const own = Array.from(find(PACK).condition('ownerUserId', me).orderBy('sequenceNum').orderBy('createdDate').list())
   let server = find(PACK).condition('ownerUserId', null)
-  if (!(manage && isAdmin())) server = server.condition('statusEnumId', 'CspActive')
-  const rows = own.filter((row) => manage || row.statusEnumId === 'CspActive').concat(Array.from(server.orderBy('sequenceNum').orderBy('createdDate').list()))
+  if (!(manage && isAdmin())) server = server.condition('statusId', 'CspActive')
+  const rows = own.filter((row) => manage || row.statusId === 'CspActive').concat(Array.from(server.orderBy('sequenceNum').orderBy('createdDate').list()))
   const ids = rows.map((row) => row.chatStickerPackId)
   const byPack = {}
   let version = 0
@@ -88,7 +88,7 @@ function packs(p) {
   for (const row of rows) version = Math.max(version, Number(row.lastUpdatedStamp || row.createdDate || 0))
   return {
     packList: rows.map((row) => ({ chatStickerPackId: row.chatStickerPackId, packName: row.packName ?? '', own: row.ownerUserId === me,
-      hidden: row.statusEnumId === 'CspHidden', coverStickerId: row.coverStickerId || ((byPack[row.chatStickerPackId] || [])[0] || {}).chatStickerId || null,
+      hidden: row.statusId === 'CspHidden', coverStickerId: row.coverStickerId || ((byPack[row.chatStickerPackId] || [])[0] || {}).chatStickerId || null,
       stickers: byPack[row.chatStickerPackId] || [] })),
     version, canManageServer: isAdmin()
   }
@@ -105,7 +105,7 @@ function createPack(p) {
   if (count >= (server ? lim.serverPacks : lim.userPacks)) return refuse('tooMany', expand('At most ${max} packs', { max: server ? lim.serverPacks : lim.userPacks }))
   const row = ec.entity.makeValue(PACK)
   row.setSequencedIdPrimary()
-  row.setFields({ packName: name, ownerUserId: server ? null : ec.user.userId, statusEnumId: 'CspActive', sequenceNum: count + 1,
+  row.setFields({ packName: name, ownerUserId: server ? null : ec.user.userId, statusId: 'CspActive', sequenceNum: count + 1,
     createdByUserId: ec.user.userId, createdDate: ec.user.nowTimestamp }, true, null, null)
   row.create()
   return { chatStickerPackId: row.chatStickerPackId }
@@ -121,7 +121,7 @@ function updatePack(p) {
     if (!name) return refuse('badName', localize('A pack needs a name'))
     pack.set('packName', name)
   }
-  if (p.hidden != null) pack.set('statusEnumId', p.hidden === true || p.hidden === 'true' ? 'CspHidden' : 'CspActive')
+  if (p.hidden != null) pack.set('statusId', p.hidden === true || p.hidden === 'true' ? 'CspHidden' : 'CspActive')
   if (p.sequenceNum != null) pack.set('sequenceNum', Number(p.sequenceNum))
   if (p.coverStickerId != null) {
     if (!find(STICKER).condition({ chatStickerId: p.coverStickerId, chatStickerPackId: pack.chatStickerPackId }).count()) return refuse('notFound', localize('That sticker is not in the pack'))

@@ -56,7 +56,7 @@ const ms = (value) => {
 const nowMs = () => ms(ec.user.nowTimestamp)
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
+const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).orderByKey().list())
 const {yes, blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 // a conf attribute by its selector (it has an @, plans/archive/Conf-Paths.md §1), else a property not yet moved to the conf
 const property = (name, fallback) => {

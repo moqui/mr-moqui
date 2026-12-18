@@ -915,20 +915,32 @@ fn exact_units_are_fixed_lengths_across_a_dst_change() {
     assert_eq!(later.as_millisecond() - before.as_millisecond(), 2 * 3_600_000);
     // 01:30 CST and two hours is 04:30 CDT: the hour from 02:00 does not exist
     assert_eq!(wall(later, &zone), "2026-03-08T04:30:00");
-    assert_eq!(moved(before, 90.0, "TF_min", &zone).as_millisecond() - before.as_millisecond(), 5_400_000);
+    assert_eq!(
+        moved(before, 90.0, "TF_min", &zone).as_millisecond() - before.as_millisecond(),
+        5_400_000
+    );
 }
 
 #[test]
 fn months_and_years_keep_the_day_or_take_the_last_of_a_shorter_month() {
     let zone = chicago();
     let end_of_january = stamp_at("2026-01-31T10:00", &zone);
-    assert_eq!(wall(moved(end_of_january, 1.0, "TF_mon", &zone), &zone), "2026-02-28T10:00:00");
-    assert_eq!(wall(moved(end_of_january, 3.0, "month", &zone), &zone), "2026-04-30T10:00:00");
+    assert_eq!(
+        wall(moved(end_of_january, 1.0, "TF_mon", &zone), &zone),
+        "2026-02-28T10:00:00"
+    );
+    assert_eq!(
+        wall(moved(end_of_january, 3.0, "month", &zone), &zone),
+        "2026-04-30T10:00:00"
+    );
     let leap_day = stamp_at("2028-02-29T10:00", &zone);
     assert_eq!(wall(moved(leap_day, 1.0, "TF_yr", &zone), &zone), "2029-02-28T10:00:00");
     // across the March change a month still keeps 10:00
     let february = stamp_at("2026-02-15T10:00", &zone);
-    assert_eq!(wall(moved(february, 1.0, "TF_mon", &zone), &zone), "2026-03-15T10:00:00");
+    assert_eq!(
+        wall(moved(february, 1.0, "TF_mon", &zone), &zone),
+        "2026-03-15T10:00:00"
+    );
 }
 
 #[test]
@@ -947,15 +959,27 @@ fn a_date_moves_as_a_date_with_no_zone() {
         Value::String(text) => text,
         other => panic!("not text: {other:?}"),
     };
-    assert_eq!(text(add_period(&Value::string("2026-12-13"), 12.0, unit("TF_day"), None).expect("date")), "2026-12-25");
-    assert_eq!(text(add_period(&Value::string("2026-01-31"), 1.0, unit("TF_mon"), None).expect("date")), "2026-02-28");
-    assert_eq!(text(add_period(&Value::string("2026-03-02"), -1.0, unit("TF_wk"), None).expect("date")), "2026-02-23");
+    assert_eq!(
+        text(add_period(&Value::string("2026-12-13"), 12.0, unit("TF_day"), None).expect("date")),
+        "2026-12-25"
+    );
+    assert_eq!(
+        text(add_period(&Value::string("2026-01-31"), 1.0, unit("TF_mon"), None).expect("date")),
+        "2026-02-28"
+    );
+    assert_eq!(
+        text(add_period(&Value::string("2026-03-02"), -1.0, unit("TF_wk"), None).expect("date")),
+        "2026-02-23"
+    );
     let date: jiff::civil::Date = "2026-12-31".parse().expect("date");
     match add_period(&Value::Date(date), 1.0, unit("TF_yr"), None).expect("date") {
         Value::Date(date) => assert_eq!(date.to_string(), "2027-12-31"),
         other => panic!("not a date: {other:?}"),
     }
-    assert!(matches!(add_period(&Value::Null, 1.0, unit("TF_day"), None), Ok(Value::Null)));
+    assert!(matches!(
+        add_period(&Value::Null, 1.0, unit("TF_day"), None),
+        Ok(Value::Null)
+    ));
 }
 
 #[test]

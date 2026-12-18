@@ -451,7 +451,7 @@ impl Bed {
             .unwrap_or_else(|| panic!("no delivery of {seq} on {mapping}"));
         let get = |name: &str| row.get(name).map(to_plain_string).unwrap_or_default();
         (
-            get("statusEnumId"),
+            get("statusId"),
             get("reasonCode"),
             get("attemptCount").parse().unwrap_or(0),
             get("remoteEventId"),
@@ -679,7 +679,7 @@ fn old_batches_go_and_keyword_marks_stay() {
                 ("chatBridgeId", text("BA")),
                 ("transactionId", text(id)),
                 ("receivedDate", Value::I64(old)),
-                ("statusEnumId", text("CbiDone")),
+                ("statusId", text("CbiDone")),
             ],
         );
     }
@@ -1294,7 +1294,7 @@ fn a_repeated_transaction_works_nothing_twice_and_a_done_batch_keeps_no_text() {
         .one()
         .unwrap()
         .unwrap();
-    assert_eq!(row.get("statusEnumId").map(to_plain_string).as_deref(), Some("CbiDone"));
+    assert_eq!(row.get("statusId").map(to_plain_string).as_deref(), Some("CbiDone"));
     let stored = row.get("batchJson").map(to_plain_string).unwrap_or_default();
     assert!(!stored.contains("secret"), "a done batch keeps no text: {stored}");
     assert!(stored.contains("i2"), "its items' names: {stored}");
@@ -1413,7 +1413,7 @@ fn a_reply_names_its_targets_id_on_the_network_when_it_has_one() {
             .eq("chatRoomId", text(&bed.room))
             .eq("eventSeq", Value::I64(first))
             .eq("chatRoomBridgeId", text("MA"))
-            .update_all(vec![("statusEnumId".to_string(), text("CdsFailed"))])
+            .update_all(vec![("statusId".to_string(), text("CdsFailed"))])
             .unwrap();
         bed.facade
             .find("moqui.chat.ChatEventExternal")

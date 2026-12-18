@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
     <entity entity-name="ChatScheduledMessage" package="moqui.chat" use="transactional" cache="never">
-        <description>A message its sender scheduled for sendDate. statusEnumId: CsmScheduled (waiting), CsmSent (sentEventSeq is
+        <description>A message its sender scheduled for sendDate. statusId: CsmScheduled (waiting), CsmSent (sentEventSeq is
             the message it made), CsmFailed (not sent: reasonCode and lastError, kept for the sender to see, with Send now and
             Cancel), CsmCancelled. In a plain room the server holds it (body, bodyText, the reply, the thread and the record
             cards, cleared once it is sent or cancelled; a failed row keeps it 7 days so the sender can see and resend it) and
@@ -36,7 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatRoomId" type="id"/>
         <field name="senderUserId" type="id"/>
         <field name="sendDate" type="date-time"/>
-        <field name="statusEnumId" type="id"/>
+        <field name="statusId" type="id"/>
         <field name="body" type="text-very-long"><description>The composer's safe HTML, cleaned as send#Message cleans it;
             empty for an encrypted room's placeholder</description></field>
         <field name="bodyText" type="text-very-long"><description>Its text, for the list</description></field>
@@ -69,16 +69,21 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" title="Sender" related="moqui.security.UserAccount" short-alias="sender">
             <key-map field-name="senderUserId" related="userId"/></relationship>
-        <relationship type="one" title="ChatScheduledMessageStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
-        <index name="CHAT_SCHED_DUE"><index-field name="statusEnumId"/><index-field name="sendDate"/></index>
-        <index name="CHAT_SCHED_SENDER"><index-field name="senderUserId"/><index-field name="statusEnumId"/></index>
+        <relationship type="one" title="ChatScheduledMessageStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <index name="CHAT_SCHED_DUE"><index-field name="statusId"/><index-field name="sendDate"/></index>
+        <index name="CHAT_SCHED_SENDER"><index-field name="senderUserId"/><index-field name="statusId"/></index>
         <seed-data>
-            <moqui.basic.EnumerationType description="Chat Scheduled Message Status" enumTypeId="ChatScheduledMessageStatus"/>
-            <moqui.basic.Enumeration description="Scheduled" enumId="CsmScheduled" enumCode="scheduled" enumTypeId="ChatScheduledMessageStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Sent" enumId="CsmSent" enumCode="sent" enumTypeId="ChatScheduledMessageStatus" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Not sent" enumId="CsmFailed" enumCode="failed" enumTypeId="ChatScheduledMessageStatus" sequenceNum="3"/>
-            <moqui.basic.Enumeration description="Cancelled" enumId="CsmCancelled" enumCode="cancelled" enumTypeId="ChatScheduledMessageStatus" sequenceNum="4"/>
+            <moqui.basic.StatusType statusTypeId="ChatScheduledMessageStatus" description="Chat Scheduled Message Status"/>
+            <moqui.basic.StatusItem statusId="CsmScheduled" statusTypeId="ChatScheduledMessageStatus" statusCode="scheduled" sequenceNum="1" description="Scheduled"/>
+            <moqui.basic.StatusItem statusId="CsmSent" statusTypeId="ChatScheduledMessageStatus" statusCode="sent" sequenceNum="2" description="Sent"/>
+            <moqui.basic.StatusItem statusId="CsmFailed" statusTypeId="ChatScheduledMessageStatus" statusCode="failed" sequenceNum="3" description="Not sent"/>
+            <moqui.basic.StatusItem statusId="CsmCancelled" statusTypeId="ChatScheduledMessageStatus" statusCode="cancelled" sequenceNum="4" description="Cancelled"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CsmScheduled" toStatusId="CsmSent" transitionName="Send"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CsmScheduled" toStatusId="CsmFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CsmScheduled" toStatusId="CsmCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CsmFailed" toStatusId="CsmScheduled" transitionName="Schedule Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CsmFailed" toStatusId="CsmSent" transitionName="Send"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CsmFailed" toStatusId="CsmCancelled" transitionName="Cancel"/>
             <!-- a fired reminder in the user's Activity (ChatUserActivity), and its push (PushOutbox) -->
             <moqui.basic.Enumeration description="Reminder" enumId="CuaReminder" enumCode="reminder" enumTypeId="ChatUserActivityKind" sequenceNum="5"/>
             <moqui.basic.Enumeration description="Reminder" enumId="PokReminder" enumCode="reminder" enumTypeId="PushOutboxKind" sequenceNum="3"/>
@@ -91,7 +96,7 @@ along with this software (see the LICENSE.md file). If not, see
     </extend-entity>
 
     <entity entity-name="ChatMessageReminder" package="moqui.chat" use="transactional" cache="never">
-        <description>A reminder a user set on a message (eventSeq of chatRoomId) for remindDate. statusEnumId: CrmPending,
+        <description>A reminder a user set on a message (eventSeq of chatRoomId) for remindDate. statusId: CrmPending,
             CrmFired (firedDate: its Activity row, notification and push were made), CrmCancelled, CrmDropped (not sent:
             reasonCode messageGone, noAccess or accountDisabled). It keeps no text of the message, in any room. One pending reminder a user
             and message.</description>
@@ -100,7 +105,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatRoomId" type="id"/>
         <field name="eventSeq" type="number-integer"/>
         <field name="remindDate" type="date-time"/>
-        <field name="statusEnumId" type="id"/>
+        <field name="statusId" type="id"/>
         <field name="firedDate" type="date-time"/>
         <field name="reasonCode" type="text-short"/>
         <field name="screenPathJson" type="text-very-long"><description>As ChatScheduledMessage's: the app's screens, checked
@@ -108,17 +113,19 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
-        <relationship type="one" title="ChatMessageReminderStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
-        <index name="CHAT_REMIND_DUE"><index-field name="statusEnumId"/><index-field name="remindDate"/></index>
-        <index name="CHAT_REMIND_USER"><index-field name="userId"/><index-field name="statusEnumId"/></index>
+        <relationship type="one" title="ChatMessageReminderStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <index name="CHAT_REMIND_DUE"><index-field name="statusId"/><index-field name="remindDate"/></index>
+        <index name="CHAT_REMIND_USER"><index-field name="userId"/><index-field name="statusId"/></index>
         <index name="CHAT_REMIND_MESSAGE"><index-field name="userId"/><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
         <seed-data>
-            <moqui.basic.EnumerationType description="Chat Message Reminder Status" enumTypeId="ChatMessageReminderStatus"/>
-            <moqui.basic.Enumeration description="Pending" enumId="CrmPending" enumCode="pending" enumTypeId="ChatMessageReminderStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Fired" enumId="CrmFired" enumCode="fired" enumTypeId="ChatMessageReminderStatus" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Cancelled" enumId="CrmCancelled" enumCode="cancelled" enumTypeId="ChatMessageReminderStatus" sequenceNum="3"/>
-            <moqui.basic.Enumeration description="Not sent" enumId="CrmDropped" enumCode="dropped" enumTypeId="ChatMessageReminderStatus" sequenceNum="4"/>
+            <moqui.basic.StatusType statusTypeId="ChatMessageReminderStatus" description="Chat Message Reminder Status"/>
+            <moqui.basic.StatusItem statusId="CrmPending" statusTypeId="ChatMessageReminderStatus" statusCode="pending" sequenceNum="1" description="Pending"/>
+            <moqui.basic.StatusItem statusId="CrmFired" statusTypeId="ChatMessageReminderStatus" statusCode="fired" sequenceNum="2" description="Fired"/>
+            <moqui.basic.StatusItem statusId="CrmCancelled" statusTypeId="ChatMessageReminderStatus" statusCode="cancelled" sequenceNum="3" description="Cancelled"/>
+            <moqui.basic.StatusItem statusId="CrmDropped" statusTypeId="ChatMessageReminderStatus" statusCode="dropped" sequenceNum="4" description="Not sent"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CrmPending" toStatusId="CrmFired" transitionName="Fire"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CrmPending" toStatusId="CrmCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CrmPending" toStatusId="CrmDropped" transitionName="Drop"/>
         </seed-data>
     </entity>
 </entities>

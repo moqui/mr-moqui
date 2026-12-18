@@ -48,7 +48,7 @@ const ms = (value) => {
 const nowMs = () => ms(ec.user.nowTimestamp)
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
+const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).orderByKey().list())
 const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const isTrue = (value) => value === true || value === 'true' || value === 'Y'
 
@@ -645,7 +645,7 @@ function noteOptSignal(p) {
   if (one('moqui.chat.ChatBridgeInbound', { chatBridgeId: p.chatBridgeId, transactionId })) return { outcome: 'duplicate' }
   const seen = ec.entity.makeValue('moqui.chat.ChatBridgeInbound')
   seen.setFields({ chatBridgeId: p.chatBridgeId, transactionId, receivedDate: ec.user.nowTimestamp, processedDate: ec.user.nowTimestamp,
-    statusEnumId: 'CbiDone', itemCount: 0, waitingCount: 0 }, true, null, null)
+    statusId: 'CbiDone', itemCount: 0, waitingCount: 0 }, true, null, null)
   seen.create()
   return { outcome: noteKeyword({ ourNumber: ours, theirNumber: theirs, keyword, messageMillis: p.originMillis }).outcome || 'noted' }
 }

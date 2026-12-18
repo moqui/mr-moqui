@@ -3374,7 +3374,7 @@ along with this software (see the LICENSE.md file). If not, see
                     review.setSequencedIdPrimary()
                     review.setFields({wikiPageId: pageId, versionName: versionName, baseVersionName: info.publishedVersionName || null,
                         statusId: 'WprRequested', requestedByUserId: me, reviewerUserId: reviewer, requestedDate: now, dueDate: dueDate || null,
-                        note: note || null}, true, null, null)
+                        comments: note || null}, true, null, null)
                     review.create()
                     wikiPageReviewIdList.push(review.wikiPageReviewId)
                     // the reviewer, or for anyone the space's administrators
@@ -3657,7 +3657,7 @@ along with this software (see the LICENSE.md file). If not, see
                     publishedVersionName: page.publishedVersionName, statusId: review.statusId, statusDescription: status?.description || review.statusId,
                     requestedByUserId: review.requestedByUserId, requestedByName: userName(review.requestedByUserId),
                     reviewerUserId: review.reviewerUserId, reviewerName: userName(review.reviewerUserId), requestedDate: review.requestedDate,
-                    dueDate: review.dueDate, note: review.note, decidedByUserId: review.decidedByUserId, decidedByName: userName(review.decidedByUserId),
+                    dueDate: review.dueDate, note: review.comments, decidedByUserId: review.decidedByUserId, decidedByName: userName(review.decidedByUserId),
                     decidedDate: review.decidedDate, decisionNote: review.decisionNote, isMine: isMine,
                     canDecide: open && !!access && (access.canAdmin || (forAnyone ? (access.canUpdate && review.requestedByUserId !== me) : isMine))})
             }

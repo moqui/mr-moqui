@@ -344,7 +344,7 @@ feature("a request's limits: 10 waiting a person, 100 a room, 30 joins and reque
         const others = []
         for (let i = 0; i < 10; i++) others.push(as(A, CHAT + "create#Room", {roomTypeEnumId: "CrtPrivate", roomName: "Invites queue " + i}).chatRoomId)
         const pend = (chatRoomId, userId) => make("moqui.chat.ChatJoinRequest", {chatJoinRequestId: "CJR_" + chatRoomId + "_" + userId, chatRoomId,
-            userId, statusEnumId: "CjrPending", requestedDate: ec.user.nowTimestamp})
+            userId, statusId: "CjrPending", requestedDate: ec.user.nowTimestamp})
         sys(() => others.forEach((chatRoomId) => pend(chatRoomId, D)))
         const tooMany = as(D, INVITES + "join#ByInvite", {token: approval})
         sys(() => { for (let i = 0; i < 100; i++) pend(shared.more, "CHAT_INVITES_Q" + i) })

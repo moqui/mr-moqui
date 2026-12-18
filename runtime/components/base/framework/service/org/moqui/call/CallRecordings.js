@@ -50,7 +50,7 @@ const ms = (value) => {
 const nowMs = () => ms(ec.user.nowTimestamp)
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields).list())
+const rows = (entity, fields) => Array.from(find(entity).condition(fields).orderByKey().list())
 
 function refuse(reasonCode, text) {
   ec.message.addError(ec.l10n.localize(text))
@@ -699,7 +699,7 @@ function find_(p) {
   if (!me) return { recordingList: [], recordingListCount: 0 }
   // the calls the user hosts, by the rule of isHost: an admitted host, or the owner of the call's link
   const hosted = Array.from(find(PARTICIPANT).condition({ userId: me, roleEnumId: 'CprHost', admissionStatusId: 'CasAdmitted' }).selectField('callSessionId')
-    .orderBy('-callParticipantId').limit(500).list()).map((x) => x.callSessionId)
+    .orderBy('-lastUpdatedStamp,-callParticipantId').limit(500).list()).map((x) => x.callSessionId)
   const linked = Array.from(find(LINK).condition('ownerUserId', me).selectField('callLinkId').limit(200).list()).map((l) => l.callLinkId)
   if (linked.length) {
     for (const s of find(SESSION).condition('callLinkId', 'in', linked).selectField('callSessionId').limit(500).list()) hosted.push(s.callSessionId)
@@ -1287,7 +1287,8 @@ function makeExport(id, row, plan) {
   try {
     if (ec.user.userId) {
       const recent = ec.entity.makeValue('moqui.resource.ResourceRecent')
-      recent.setFields({ userId: ec.user.userId, driveId: drive.driveId, path: place.path, lastModifiedDate: ec.user.nowTimestamp }, true, null, null)
+      recent.setFields({ userId: ec.user.userId, driveId: drive.driveId, path: place.path,
+        pathHash: ec.resource.digestText(place.path), lastModifiedDate: ec.user.nowTimestamp }, true, null, null)
       ec.transaction.runUseOrBegin(null, 'The export was not listed as recent', () => recent.createOrUpdate())
     }
     ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({ driveId: drive.driveId, pathList: [place.path] })

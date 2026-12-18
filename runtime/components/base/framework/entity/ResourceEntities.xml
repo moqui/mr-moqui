@@ -299,7 +299,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="repositoryId" type="id"/>
         <field name="commitId" type="text-medium"/>
         <field name="context" type="text-medium"><description>What checked it (ci/build); default when empty</description></field>
-        <field name="state" type="text-short"><description>pending, success, failure or error</description></field>
+        <field name="stateCode" type="text-short"><description>pending, success, failure or error (GitHub's words)</description></field>
         <field name="targetUrl" type="text-medium"><description>The run, on the CI server</description></field>
         <field name="description" type="text-medium"/>
         <field name="createdByUserId" type="id"/>
@@ -317,7 +317,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="repositoryId" type="id"/>
         <field name="url" type="text-medium"><description>http or https; an internal address is refused</description></field>
         <field name="secret" type="text-medium" encrypt="true"/>
-        <field name="events" type="text-medium"><description>Comma separated: push, tag, merge_request; all when empty</description></field>
+        <field name="events" type="text-long"><description>Comma separated: push, tag, merge_request; all when empty</description></field>
         <field name="disabled" type="text-indicator"><description>Y: no deliveries; empty is enabled (the services'
             active, inverted)</description></field>
         <field name="description" type="text-medium"/>
@@ -360,7 +360,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="hostKeyHash" type="text-medium"><description>For ssh: OpenSSH's fingerprint of the server's pinned
             host key, "SHA256:" and the unpadded base64 of the SHA-256 of the key's wire bytes (not hex); the services'
             hostKeyFingerprint</description></field>
-        <field name="refPattern" type="text-medium"><description>Comma separated patterns of branches and tags
+        <field name="refPattern" type="text-long"><description>Comma separated patterns of branches and tags
             (refs/heads/*, main, refs/tags/v*, main:mirror); every branch and tag when empty</description></field>
         <field name="deleteRefs" type="text-indicator"><description>Y: refs of the mirror the patterns cover that are gone
             here are deleted there</description></field>
@@ -404,9 +404,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="requiredApprovals" type="number-integer"/>
         <field name="dismissStaleApprovals" type="text-indicator"><description>A new head of the source sets its
             approvals back to requested</description></field>
-        <field name="requiredStatusContexts" type="text-medium"><description>Comma separated commit status contexts that
+        <field name="requiredStatusContexts" type="text-long"><description>Comma separated commit status contexts that
             must be success on the head before a merge</description></field>
-        <field name="allowedMergeMethods" type="text-medium"><description>Comma separated GitMergeMethod enumIds; any
+        <field name="allowedMergeMethods" type="text-long"><description>Comma separated GitMergeMethod enumIds; any
             when empty</description></field>
         <field name="pushUserGroupId" type="id"><description>Only members of this group may push directly</description></field>
         <relationship type="one" related="moqui.resource.GitRepository"/>
@@ -763,7 +763,7 @@ along with this software (see the LICENSE.md file). If not, see
             its expireDate, revokedDate, or (for an incoming share) declinedDate.</description>
         <field name="resourceShareId" type="id" is-pk="true"/>
         <field name="driveId" type="id"/>
-        <field name="path" type="text-medium"><description>Relative to the drive's root; empty is the whole drive</description></field>
+        <field name="path" type="text-long"><description>Relative to the drive's root; empty is the whole drive</description></field>
         <field name="isDirectory" type="text-indicator"/>
         <!-- who it is shared with: the one share field set (plans/archive/Data-Model-Review.md M8); share#Resource's
             sharedWith* parameters -->
@@ -777,7 +777,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="permissionEnumId" type="id"><description>RspView, RspEdit or RspUpload (a file drop)</description></field>
         <field name="expireDate" type="date-time"/>
         <field name="passwordHash" type="text-medium"/>
-        <field name="note" type="text-long"/>
+        <field name="comments" type="text-long"/>
         <field name="createdByUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <field name="openedCount" type="number-integer"/>
@@ -854,7 +854,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="restoreServiceName" type="text-medium"><description>For a records-drive entry whose owner also removed an
             attachment relation, the owning server service to restore both. Takes trashId and returns driveId and path.
             Only the server removing the attachment sets it. Unset for ordinary drive and root trash.</description></field>
-        <field name="path" type="text-medium"><description>Where it was, relative to the drive's root; with no driveId its
+        <field name="path" type="text-long"><description>Where it was, relative to the drive's root; with no driveId its
             whole dbresource:// location</description></field>
         <field name="isDirectory" type="text-indicator"/>
         <field name="trashedDate" type="date-time"/>
@@ -871,7 +871,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A file a user opened or changed lately, for FileServices.find#Recent</description>
         <field name="userId" type="id" is-pk="true"/>
         <field name="driveId" type="id" is-pk="true"/>
-        <field name="path" type="text-medium" is-pk="true"/>
+        <field name="pathHash" type="text-medium" is-pk="true"><description>The SHA-256 of path in lower-case hex
+            (ec.resource.digestText): a path is longer than a key takes</description></field>
+        <field name="path" type="text-long"><description>Relative to the drive's root</description></field>
         <field name="lastOpenedDate" type="date-time"/>
         <field name="lastModifiedDate" type="date-time"/>
         <relationship type="one" related="moqui.resource.ResourceDrive" short-alias="drive"/>
@@ -1008,7 +1010,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="reviewerUserId" type="id"/>
         <field name="requestedDate" type="date-time"/>
         <field name="dueDate" type="date-time"/>
-        <field name="note" type="text-long"><description>The requester's note</description></field>
+        <field name="comments" type="text-long"><description>The requester's note</description></field>
         <field name="decidedByUserId" type="id"/>
         <field name="decidedDate" type="date-time"/>
         <field name="decisionNote" type="text-long"><description>The reviewer's note with the decision: the changes asked for</description></field>

@@ -736,18 +736,19 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
         // the canvas dialects the agent does not write are off whatever the surface offers (Vue SFC is off by default);
         // Vue SFC is off too for an agent that reads content other people wrote, whatever seed data or a later remote
         // row made it (AS27), with an error naming it once
-        let vue_sfc_refused = agent.allows_dialect("vue-sfc") && agent.row.as_ref().is_some_and(|row| {
-            let sources = quietly(|| crate::agent_admin::untrusted_sources(&facade, row)).unwrap_or_default();
-            if !sources.is_empty() && first_refusal(&agent.agent_id) {
-                tracing::error!(
+        let vue_sfc_refused = agent.allows_dialect("vue-sfc")
+            && agent.row.as_ref().is_some_and(|row| {
+                let sources = quietly(|| crate::agent_admin::untrusted_sources(&facade, row)).unwrap_or_default();
+                if !sources.is_empty() && first_refusal(&agent.agent_id) {
+                    tracing::error!(
                     agent = agent.agent_id.as_str(),
                     "agent {} names vue-sfc but reads content other people wrote ({}): its Vue SFC canvases are off",
                     agent.agent_id,
                     sources.join("; ")
                 );
-            }
-            !sources.is_empty()
-        });
+                }
+                !sources.is_empty()
+            });
         let caps =
             caps.dialects_only(|dialect| agent.allows_dialect(dialect) && !(vue_sfc_refused && dialect == "vue-sfc"));
         let caps = caps.with(request.extra_caps.iter().map(String::as_str));

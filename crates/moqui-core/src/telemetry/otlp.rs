@@ -84,7 +84,12 @@ impl OtlpExporter {
     }
 
     #[cfg(test)]
-    fn with_retry_limits(mut self, max_retries: u32, max_retry_after: Duration, fallback_retry_after: Duration) -> Self {
+    fn with_retry_limits(
+        mut self,
+        max_retries: u32,
+        max_retry_after: Duration,
+        fallback_retry_after: Duration,
+    ) -> Self {
         self.max_retries = max_retries;
         self.max_retry_after = max_retry_after;
         self.fallback_retry_after = fallback_retry_after;

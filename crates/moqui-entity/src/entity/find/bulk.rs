@@ -179,16 +179,28 @@ fn children_first(rows: Vec<EntityValue>, pk: &[String], self_refs: &[Vec<(Strin
 /// transaction cache holds the deletes, one at a time through the value path, in the pager's order. As a row's delete,
 /// a row another transaction deleted first is not an error, and each row read counts as deleted, as Java's
 /// `deleteAll` counts them.
-fn delete_chunk(facade: &EntityFacade, pager: &KeyPager, by_key: bool, list: &EntityList) -> Result<(), Error> {
+fn delete_chunk(
+    facade: &EntityFacade,
+    pager: &KeyPager,
+    by_key: bool,
+    list: &EntityList,
+    retained: bool,
+) -> Result<(), Error> {
     if by_key
         && pager.self_refs.is_empty()
         && !pager.pk.is_empty()
-        && facade.delete_keys(&pager.base.entity_name, list.values())?.is_some()
+        && facade
+            .delete_keys(&pager.base.entity_name, list.values(), retained)?
+            .is_some()
     {
         return Ok(());
     }
     for value in list.values() {
-        value.delete(facade)?;
+        if retained {
+            facade.delete_retained(value)?;
+        } else {
+            value.delete(facade)?;
+        }
     }
     Ok(())
 }
@@ -337,7 +349,7 @@ impl EntityFind {
         let mut pager = self.key_pager(select, true)?;
         let mut deleted = 0_i64;
         while let Some(list) = pager.next()? {
-            delete_chunk(&facade, &pager, by_key, &list)?;
+            delete_chunk(&facade, &pager, by_key, &list, false)?;
             deleted = deleted.saturating_add(i64::try_from(list.len()).unwrap_or(i64::MAX));
         }
         Ok(deleted)
@@ -351,12 +363,22 @@ impl EntityFind {
         self.purge_while(|| deadline.is_none_or(|deadline| Instant::now() < deadline))
     }
 
+    /// [`Self::purge`] of a create-only entity past its retention (the audit log). Scripts have no such call: each use
+    /// is a service of its own in Rust that says who may run it.
+    pub fn purge_create_only(self, deadline: Option<Instant>) -> Result<Purged, Error> {
+        self.purge_chunks(true, || deadline.is_none_or(|deadline| Instant::now() < deadline))
+    }
+
     /// [`Self::purge`], asking `more` before each chunk whether to begin it.
-    pub fn purge_while(self, mut more: impl FnMut() -> bool) -> Result<Purged, Error> {
+    pub fn purge_while(self, more: impl FnMut() -> bool) -> Result<Purged, Error> {
+        self.refuse_create_only("deleted")?;
+        self.purge_chunks(false, more)
+    }
+
+    fn purge_chunks(self, retained: bool, mut more: impl FnMut() -> bool) -> Result<Purged, Error> {
         let _authz = self.authz_guard();
         let facade = self.facade.clone();
         let entity_name = self.entity_name.clone();
-        self.refuse_create_only("deleted")?;
         let tx = facade.transactions_for(&entity_name)?;
         // Each chunk begins a transaction of its own, which holds nothing in a transaction cache.
         let select = (!self.bulk_reads_whole_rows("delete", false)?).then(Vec::new);
@@ -379,7 +401,7 @@ impl EntityFind {
                 let Some(list) = pager.next()? else {
                     return Ok(None);
                 };
-                delete_chunk(&facade, &pager, by_key, &list)?;
+                delete_chunk(&facade, &pager, by_key, &list, retained)?;
                 Ok(Some(i64::try_from(list.len()).unwrap_or(i64::MAX)))
             });
             match chunk {

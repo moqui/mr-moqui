@@ -441,7 +441,7 @@ pub fn deploy(factory: &Arc<ExecutionContextFactory>, name: &str, mode: Mode, da
         return failed(err);
     }
     let row = match deployed_row(factory, name) {
-        Ok(Some(row)) if text(&row, "status") == "staged" => row,
+        Ok(Some(row)) if text(&row, "statusId") == "DcpStaged" => row,
         Ok(_) => {
             return failed(refused(
                 ErrorKind::NotFound,
@@ -510,7 +510,7 @@ pub fn deploy(factory: &Arc<ExecutionContextFactory>, name: &str, mode: Mode, da
 /// When the gate refuses or `name` is not staged.
 pub fn discard(factory: &Arc<ExecutionContextFactory>, name: &str) -> Result<(), Error> {
     gate()?;
-    let row = deployed_row(factory, name)?.filter(|row| text(row, "status") == "staged");
+    let row = deployed_row(factory, name)?.filter(|row| text(row, "statusId") == "DcpStaged");
     let Some(row) = row else {
         return Err(refused(ErrorKind::NotFound, format!("{name} is not staged")));
     };
@@ -562,7 +562,7 @@ fn preview_update_from(
 ) -> Result<UpdatePreview, Error> {
     gate()?;
     let row = deployed_row(factory, name)?
-        .filter(|row| text(row, "source") == "git" && text(row, "status") == "deployed")
+        .filter(|row| text(row, "source") == "git" && text(row, "statusId") == "DcpDeployed")
         .ok_or_else(|| refused(ErrorKind::NotFound, format!("{name} was not deployed from git")))?;
     let storage = Storage::parse(&text(&row, "storage")).unwrap_or_default();
     // only the component's own directory (SEC-TLS-104)
@@ -1184,7 +1184,7 @@ fn deploy_checked(
         ..AttestedDeploy::default()
     };
     let wanted_url = super::gate::same_url(&attestation.repository_url);
-    match row.filter(|row| text(row, "source") == "git" && text(row, "status") == "deployed") {
+    match row.filter(|row| text(row, "source") == "git" && text(row, "statusId") == "DcpDeployed") {
         Some(row) => {
             if super::gate::same_url(&text(&row, "remoteUrl")) != wanted_url {
                 return Err(refused(
@@ -1473,9 +1473,9 @@ pub fn restore(factory: &Arc<ExecutionContextFactory>) -> usize {
             continue;
         }
         let location = factory.runtime_dir().join(DEPLOYED_DIR).join(&name);
-        let status = text(&row, "status");
+        let status = text(&row, "statusId");
         // removed on another member: its files here go aside too, and the factory starts again without it
-        if status == "removed" && location.is_dir() {
+        if status == "DcpRemoved" && location.is_dir() {
             let aside = location
                 .with_file_name(".removed")
                 .join(format!("{name}-{}", moqui_core::service::util::now_millis()));
@@ -1492,7 +1492,7 @@ pub fn restore(factory: &Arc<ExecutionContextFactory>) -> usize {
             }
             continue;
         }
-        if !matches!(status.as_str(), "deployed" | "pending-restart") || location.exists() {
+        if !matches!(status.as_str(), "DcpDeployed" | "DcpPendingRestart") || location.exists() {
             continue;
         }
         let commit = text(&row, "commitId");
@@ -2005,7 +2005,7 @@ fn record_staged(
             .one()?;
         if existing
             .as_ref()
-            .is_some_and(|row| !matches!(text(row, "status").as_str(), "staged" | "removed" | "failed"))
+            .is_some_and(|row| !matches!(text(row, "statusId").as_str(), "DcpStaged" | "DcpRemoved" | "DcpFailed"))
         {
             return Err(refused(
                 ErrorKind::Conflict,
@@ -2041,7 +2041,7 @@ fn record_staged(
         };
         row.set("username", kept(&request.username));
         row.set("accessToken", kept(&request.token));
-        row.set("status", Value::string("staged"));
+        row.set("statusId", Value::string("DcpStaged"));
         row.set("lastReport", Value::string(report.as_str()));
         row.set("changedDate", moqui_core::service::util::now_stamp());
         row.set("changedByUserId", Value::string(user.as_str()));
@@ -2080,7 +2080,7 @@ fn record_update(factory: &Arc<ExecutionContextFactory>, name: &str, commit: &st
         history.set("componentName", Value::string(name));
         history.set("historyDate", now.clone());
         history.set("action", Value::string("update"));
-        history.set("status", Value::string(report.status.as_str()));
+        history.set("statusId", super::load::status_id(&report.status));
         history.set("commitId", Value::string(commit));
         history.set("userId", Value::string(user.as_str()));
         history.set("report", Value::string(text_report.as_str()));

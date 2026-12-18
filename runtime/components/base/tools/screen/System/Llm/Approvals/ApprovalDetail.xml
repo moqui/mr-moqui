@@ -24,8 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <actions>
         <entity-find-one entity-name="moqui.agent.AgentApproval" value-field="approvalRow"><field-map field-name="agentApprovalId" from="approvalId"/></entity-find-one>
-        <!-- the arguments, snapshot, preview, result and feedback are content: they come only through the service -->
-        <script>if (approvalRow) { for (const name of ['argumentsJson', 'argumentsHash', 'snapshotJson', 'recordRefsJson', 'previewJson', 'resultJson', 'feedback', 'verdictRule', 'verdictReason']) approvalRow[name] = null }</script>
+        <!-- the arguments, snapshot, preview, result and reason are content: they come only through the service -->
+        <script>if (approvalRow) { for (const name of ['argumentsJson', 'argumentsHash', 'snapshotJson', 'recordRefsJson', 'previewJson', 'resultJson', 'reason', 'reasonWords', 'verdictRule', 'verdictReason']) approvalRow[name] = null }</script>
         <service-call name="org.moqui.agent.AgentAdminServices.get#AgentAuditView" in-map="{approvalId:approvalId}" out-map="audit"/>
         <set field="content" from="audit?.approval ?? {}"/>
     </actions>
@@ -45,7 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="agentId"><default-field title="Agent"><display/></default-field></field>
                 <field name="agentRunId"><default-field title="Run"><display/></default-field></field>
                 <field name="toolCallId"><default-field title="Tool Call"><display/></default-field></field>
-                <field name="decisionUserId"><default-field title="Decided By"><display/></default-field></field>
+                <field name="decidedByUserId"><default-field title="Decided By"><display/></default-field></field>
                 <field name="decisionChannel"><default-field title="Channel"><display/></default-field></field>
                 <field name="decisionDate"><default-field title="Decided"><display/></default-field></field>
                 <field name="policy"><default-field><display/></default-field></field>
@@ -53,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="verdictModelId"><default-field title="Judged By"><display/></default-field></field>
                 <field name="llmCallId"><default-field title="Model Call"><display/></default-field></field>
                 <field name="allowsApprovalId"><default-field title="Allows Once"><display/></default-field></field>
-                <field name="createdDate"><default-field title="Created"><display/></default-field></field>
+                <field name="requestedDate"><default-field title="Asked"><display/></default-field></field>
                 <field name="expireDate"><default-field title="Expires"><display/></default-field></field>
             </form-single>
         </box-body></container-box>
@@ -66,7 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="editedText"><default-field title="Edited Arguments"><display/></default-field></field>
                     <field name="verdictRule"><default-field title="Auto-approve's Rule"><display/></default-field></field>
                     <field name="verdictReason"><default-field title="Auto-approve's Reason"><display/></default-field></field>
-                    <field name="feedback"><default-field><display/></default-field></field>
+                    <field name="reason"><default-field title="Reason"><display/></default-field></field>
                     <field name="previewJson"><default-field title="Preview"><display/></default-field></field>
                     <field name="resultJson"><default-field title="Outcome"><display/></default-field></field>
                     <field name="snapshotJson"><default-field title="Snapshot"><display/></default-field></field>

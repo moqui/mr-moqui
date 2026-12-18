@@ -54,7 +54,7 @@ const SUMMARY_CHARS = 120000
 
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields).list())
+const rows = (entity, fields) => Array.from(find(entity).condition(fields).orderByKey().list())
 const ms = (value) => {
   if (value == null || value === '') return null
   const number = Number(value)

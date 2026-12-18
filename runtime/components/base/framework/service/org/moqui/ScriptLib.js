@@ -134,11 +134,13 @@ const oneWith = (entity, key, match) => {
     const row = one(entity, key)
     return row && Object.entries(match).every(([name, value]) => value != null && row[name] === value) ? row : null
 }
-const rows = (entity, conditions) => Array.from(find(entity, conditions).list())
+// The rows in the order of their key, so the first of several is the same one each time (an order's first part, a shipment's
+// first segment); a view has no key of its own, and a find that needs another order says it.
+const rows = (entity, conditions) => Array.from(find(entity, conditions).orderByKey().list())
 // The rows whose field is one of values (and that match conditions); none for no values.
 const rowsIn = (entity, field, values, conditions = {}) => {
     const list = Array.from(values || [])
-    return list.length ? Array.from(find(entity, conditions).condition(field, "in", list).list()) : []
+    return list.length ? Array.from(find(entity, conditions).condition(field, "in", list).orderByKey().list()) : []
 }
 // A row as a plain map.
 const map = row => (row?.getMap ? row.getMap() : Object.assign({}, row || {}))

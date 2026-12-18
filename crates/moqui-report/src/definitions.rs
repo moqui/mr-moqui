@@ -486,7 +486,7 @@ pub(super) fn engine_revise(
         ("definitionId", Value::string(id)),
         ("versionNumber", Value::I64(version)),
         ("bodyJson", Value::String(snapshot.to_string())),
-        ("note", Value::string(note)),
+        ("comments", Value::string(note)),
         ("createdByUserId", Value::string(actor)),
         ("createdDate", moqui_core::user::now_value()),
     ] {
@@ -688,7 +688,7 @@ fn save_definition_as(ec: &ExecutionContext, definition: &Json, note: &str, owne
         ("definitionId", Value::string(id)),
         ("versionNumber", Value::I64(version)),
         ("bodyJson", Value::String(snapshot.to_string())),
-        ("note", Value::string(note)),
+        ("comments", Value::string(note)),
         ("createdByUserId", Value::String(current)),
         ("createdDate", moqui_core::user::now_value()),
     ] {
@@ -862,7 +862,7 @@ pub fn versions_definition(
     let rows = internal(ec, || {
         entity(ec)?.find(VERSION)?.eq("definitionId", Value::string(id)).list()
     })?;
-    let versions:Vec<_>=rows.iter().map(|row|json!({"version":row.get("versionNumber").map(moqui_lib::json::to_json),"note":row.get("note").map(moqui_lib::json::to_json),"changedBy":row.get("createdByUserId").map(moqui_lib::json::to_json),"changedDate":row.get("createdDate").map(moqui_lib::json::to_json)})).collect();
+    let versions:Vec<_>=rows.iter().map(|row|json!({"version":row.get("versionNumber").map(moqui_lib::json::to_json),"note":row.get("comments").map(moqui_lib::json::to_json),"changedBy":row.get("createdByUserId").map(moqui_lib::json::to_json),"changedDate":row.get("createdDate").map(moqui_lib::json::to_json)})).collect();
     Ok(output(json!({"versions":versions})))
 }
 pub fn restore_definition(

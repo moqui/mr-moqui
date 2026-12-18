@@ -28,6 +28,7 @@
 pub mod a2a;
 mod agent_admin;
 pub mod ai_task;
+pub mod allowed_agents;
 pub mod approval;
 pub mod assist;
 pub mod browser;

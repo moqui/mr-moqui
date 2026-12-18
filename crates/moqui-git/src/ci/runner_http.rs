@@ -319,7 +319,7 @@ fn post_step(
     else {
         return Err(Refused::new(404, format!("the job has no step {seq}")));
     };
-    step.set("statusId", Value::string(status));
+    step.set("statusCode", Value::string(status));
     if status == "running" {
         step.set("startedDate", moqui_core::user::now_value());
     } else {

@@ -393,7 +393,7 @@ fn run_view(facade: &EntityFacade, run_id: &str, reason: &str, extra: &[String])
         "moqui.agent.AgentApproval",
         "agentRunId",
         run_id,
-        &["createdDate"],
+        &["requestedDate"],
     )?;
     out.insert(
         "approvalList".to_string(),

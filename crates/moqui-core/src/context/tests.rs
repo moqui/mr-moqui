@@ -249,7 +249,14 @@ fn boot_registers_components_and_named_resource_errors() {
     // come after it
     assert_eq!(
         names,
-        vec!["framework", "webroot", "agent-code", "basic-comms", "tools", "unlinked-tool"]
+        vec![
+            "framework",
+            "webroot",
+            "agent-code",
+            "basic-comms",
+            "tools",
+            "unlinked-tool"
+        ]
     );
     for info in components.iter() {
         assert_eq!(info.version, "phase2-test");

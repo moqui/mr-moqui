@@ -49,7 +49,8 @@ Each component is its own git repository. Commit in each repository that a chang
 
 ### Entity lifecycle
 
-- Mark a retired entity or field `deprecated="true"`. Keep existing reads, writes and exports working. For
+- Mark a retired entity or field `deprecated="true"`. It leaves the model in the next release
+  ([Build-Test](../Build-Test.md#changing-the-model-after-010)). Keep existing reads, writes and exports working. For
   discovery, use `ec.entity.getAllEntityNames(null, true)` and `<auto-fields-entity exclude-deprecated="true">`.
   Application forms keep all fields by default. The opt-in exclusion keeps primary keys.
 - Use `runtime="true"` for state that only exists while the system runs, such as leases and sessions. It needs
@@ -61,6 +62,24 @@ Each component is its own git repository. Commit in each repository that a chang
   with the devkit's full index rebuild. Recreate WikiPageLink from page text with `WikiServices.index#WikiPageLinks`
   for each page. Reimport OverturePlace and OvertureAddress with the OvertureImport job for each region, theme
   and source release.
+
+### Indexes
+
+The table check makes an entity's `index` elements and an index for each `one` relationship, except one that the primary
+key, a declared index or another relationship's index already covers by starting with the same fields in the same order.
+Do not declare an index for a foreign key alone. A unique index is settled before a release: one added later fails on
+rows older members write. Besides `index-field`, an index can have:
+
+| | Use it for | Databases |
+|---|---|---|
+| `unique="true"` `nulls-equal="true"` | A unique key with a field that may be empty, where two rows with it empty are the same. By default each empty value is different | Postgres 15 and later; elsewhere the service keeps the rule |
+| `econdition` (`is-null`, `is-not-null`, `equals`, `not-equals` with a literal) | A partial index, for a find or a unique rule over few of the rows. A find uses it only when its own conditions imply it: `date-filter` does not imply `thruDate` `is-null` | Postgres; elsewhere over every row and not unique |
+| `include-field` | A field a frequent find selects beside the key | Postgres |
+| `index-field` `descending="true"` | A list by one field ascending and another descending | All |
+| `method="brin"` | A large table read by a range of the date its rows are written in | Postgres; elsewhere btree |
+
+On Postgres `id` and `id-long` columns have the `C` collation, so they compare and sort by character code whatever the
+database's locale, and a find by a prefix uses their index. Text fields sort as the database's locale does.
 
 ### Languages and render modes
 
@@ -150,6 +169,10 @@ Each component is its own git repository. Commit in each repository that a chang
   milliseconds. It returns null when the requested start is already covered. `moqui lint --entities` reports a data
   row with no id (`grant-period-without-id`). A script that reads a period for update and then writes it calls
   `ec.entity.lockGrantPeriods(entityName, userGroupId, subjectId)` before the read, so it locks in the writers' order.
+- **A seed value fits its field's type**: 40 characters for `id`, 63 for `text-short`, 255 for `text-medium` and `id-long`.
+  PostgreSQL holds the longer texts unbounded, so a longer value loads there and on MySQL stops its file, then every file
+  that names its rows. `moqui lint --entities` refuses one (`seed-text-too-long`). Split a long pattern over two rows, or
+  give the field `text-long`.
 - **Reads come from view permissions.** Do not make an app's read capability "holds any of its permissions": another
   app's group is given an edit permission for its own work (Projects' managers hold `RECEIVABLE_EDIT` to bill), and it
   then opens this app's lists, search and links. Give each kind of record a view permission
@@ -319,10 +342,23 @@ to Rust:
 - A call whose failure the caller expects and gets past runs as a probe, in its own transaction, with
   `ec.message.pushErrors()`/`popErrors()` around it ([Services](../logic/Services.md) "A probe call"). Clearing the errors
   does not clear the transaction's rollback mark.
-- Check concurrency: pass `lastUpdatedStamp` or the service's `expectedRevision` back on update so a stale write is
-  refused. Compare it under a lock, or two people saving at once both pass: for one row, after the caller's right to it
-  is checked, Mantle's `EntityLib.lockRevision(entity, key, expected, label)` reads it for update and refuses a changed
-  revision with `REVISION_CHANGED`.
+- Two people may have the same record open. What a save does about it depends on what it writes:
+  - **A form that saves many fields** sends back what it read: the row's `lastUpdatedStamp`, or the service's
+    `expectedRevision` where the record has a revision. A changed row is refused with `REVISION_CHANGED` and a message to
+    open it again. Compare under a lock, or two people saving at once both pass: for one row, after the caller's right to
+    it is checked, Mantle's `EntityLib.lockRevision(entity, key, expected, label)` reads it for update and compares.
+    An edit service that jobs and other services call too takes the stamp as an optional parameter and calls
+    `EntityLib.asRead(entity, key, lastUpdatedStamp, label)`, which checks nothing when there is none.
+  - **An edit of one field** (a board, a grid cell, a quick action) writes that field only, with no check: the last one
+    wins, and nothing else on the row is lost.
+  - **A decision on what was reviewed** (an approval, an acceptance, an issue, a release) names the revision it is of, and
+    the row keeps it (`decidedRevision`, `acknowledgedRevision`). It is no edit check: it says what was decided on.
+  - **A dated row** (a policy, a price, a rate) is ended and another made, so an older edit is still there to read.
+- `optimistic-lock="true"` on an entity makes the check for every writer: an update of the row that does not carry the
+  `lastUpdatedStamp` it read is refused ([Services](../logic/Services.md)). Use it where each writer reads the row first
+  and losing an edit costs money (`Invoice`, `Payment`, `BankReconciliation`); a service, a job and an import that
+  update the row by its key alone must then read it first. On an entity that many services write a field of, leave it out
+  and check in the edit's service.
 
 ### Conf settings
 

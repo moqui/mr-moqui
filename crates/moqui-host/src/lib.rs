@@ -1571,8 +1571,8 @@ pub struct LoadReport {
     pub empty_db_loaded: bool,
     pub enumeration: i64,
     pub user_group_permission: i64,
-    /// `moqui.test.TestFts` existed after `check_tables` and before any data file.
-    pub test_fts_before_load: bool,
+    /// The tables were made, [`FIRST_TABLE`] among them, after `check_tables` and before any data file.
+    pub tables_before_load: bool,
     /// How many times `UserSecurityChecks` ran during the load. The security ECAs fire on each
     /// `UserGroupMember` and `UserGroupPermission` write, so seed data makes this positive.
     pub security_checks: u64,
@@ -1740,8 +1740,13 @@ fn load_embedded(
         runtime_dir.display(),
         framework_dir.display()
     );
-    let factory = moqui_core::context::ExecutionContextFactory::boot_with_framework(&runtime_dir, &framework_dir)
-        .map_err(|err| moqui_lib::error::Error::new(err.to_string()))?;
+    let options = moqui_core::context::BootOptions {
+        test_confs: TEST_CONFS.load(std::sync::atomic::Ordering::Relaxed),
+        ..moqui_core::context::BootOptions::default()
+    };
+    let factory =
+        moqui_core::context::ExecutionContextFactory::boot_with_options(&runtime_dir, &framework_dir, options)
+            .map_err(|err| moqui_lib::error::Error::new(err.to_string()))?;
     if REFUSE_UNSEALED_LOAD.load(std::sync::atomic::Ordering::SeqCst)
         && moqui_core::seal::secrets::unsealed_without_crypt_pass(&factory)
     {
@@ -2212,9 +2217,10 @@ enum Listeners {
 #[cfg(all(not(unix), feature = "axum", any(feature = "postgres", feature = "mysql")))]
 static NO_SOCKET_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Set by `moqui test`: a server this process boots (`moqui test --serve`) merges each component's `test/MoquiConf.xml`,
-/// as the test factory does ([`moqui_core::context::BootOptions::test_confs`]).
-#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+/// Set by `moqui test`: the load of its database and a server this process boots (`moqui test --serve`) merge each
+/// component's `test/MoquiConf.xml`, as the test factory does ([`moqui_core::context::BootOptions::test_confs`]), so the
+/// tables of the entities a test conf loads are made too.
+#[cfg(any(feature = "postgres", feature = "mysql"))]
 static TEST_CONFS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
@@ -2797,6 +2803,10 @@ fn should_load_data(existing: i64, flags: &LoadFlags, startup: bool) -> bool {
     }
 }
 
+/// A table every data load writes: with it missing the entity files or the database were not the ones meant.
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+const FIRST_TABLE: &str = "moqui.basic.Enumeration";
+
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 fn load_in_context(
     framework_dir: &std::path::Path,
@@ -2823,21 +2833,22 @@ fn load_in_context(
     );
     // As Java, `startup-add-missing` checks every table now; without it a table is made on first use when
     // `runtime-add-missing` is on, or is left to the database.
-    let test_fts_before_load = if startup_add_missing {
-        let entities = entity_names(framework_dir, &facade.entity_dirs(), &factory_served_groups())?;
-        if !entities.iter().any(|name| name == "moqui.test.TestFts") {
-            return Err(moqui_lib::error::Error::new(
-                "framework entity list has no moqui.test.TestFts",
-            ));
+    let tables_before_load = if startup_add_missing {
+        let mut dirs = facade.entity_dirs();
+        dirs.extend(facade.entity_files().iter().cloned());
+        let entities = entity_names(framework_dir, &dirs, &factory_served_groups())?;
+        if !entities.iter().any(|name| name == FIRST_TABLE) {
+            return Err(moqui_lib::error::Error::new(format!(
+                "framework entity list has no {FIRST_TABLE}"
+            )));
         }
         let refs: Vec<&str> = entities.iter().map(String::as_str).collect();
         tracing::info!("Checking tables for {} framework entities", refs.len());
         facade.check_tables(&refs)?;
-        let test_fts_before_load = facade.table_exists("moqui.test.TestFts")?;
-        if !test_fts_before_load {
-            return Err(moqui_lib::error::Error::new(
-                "moqui.test.TestFts was not created before the seed load",
-            ));
+        if !facade.table_exists(FIRST_TABLE)? {
+            return Err(moqui_lib::error::Error::new(format!(
+                "{FIRST_TABLE} was not created before the seed load"
+            )));
         }
         true
     } else {
@@ -2943,7 +2954,7 @@ fn load_in_context(
             && should_load_data(existing, flags, startup),
         enumeration,
         user_group_permission,
-        test_fts_before_load,
+        tables_before_load,
         security_checks: moqui_core::service::security_checks_run().saturating_sub(checks_before),
     })
 }
@@ -3175,8 +3186,8 @@ fn factory_served_groups() -> Vec<String> {
     .unwrap_or_default()
 }
 
-/// The entities of the framework conf's files, then of each component `entity` directory in `entity_dirs` after the
-/// framework's own (the first), but those of the groups `skipped`, whose datasources are not SQL databases
+/// The entities of the framework conf's files, then of each path in `entity_dirs` after the framework's own (the first):
+/// the components' `entity` directories and the conf's other `load-entity` files. Left out are those of the groups `skipped`, whose datasources are not SQL databases
 /// ([`factory_served_groups`]). The other groups have datasources of their own (`content`) or share the transactional
 /// one.
 fn entity_names(
@@ -3189,8 +3200,12 @@ fn entity_names(
     let mut names = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut paths = framework_xml_paths(framework_dir)?;
-    for dir in entity_dirs.iter().skip(1) {
-        paths.extend(moqui_core::entity::entity_definition_paths(dir)?);
+    for path in entity_dirs.iter().skip(1) {
+        if moqui_lib::vfs::is_file(path) {
+            paths.push(path.clone());
+        } else {
+            paths.extend(moqui_core::entity::entity_definition_paths(path)?);
+        }
     }
     for path in paths {
         match MNode::parse_file(&path) {

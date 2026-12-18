@@ -77,7 +77,7 @@ feature("a bridged room that is not connected shows its bridge, its external mem
         const view = json("roomView", {chatRoomId: room})
         // a delivery that failed, for the admin list: the mapping ended, so the worker fails the waiting one
         sys(() => {
-            ec.entity.find("moqui.chat.ChatBridgeDelivery").condition("chatRoomId", room).updateAll({statusEnumId: "CdsFailed",
+            ec.entity.find("moqui.chat.ChatBridgeDelivery").condition("chatRoomId", room).updateAll({statusId: "CdsFailed",
                 reasonCode: "spec", lastError: "Spec refusal", lastAttemptDate: ec.user.nowTimestamp})
         })
         // the neighbor reads it: their read marker is at the message, for its Info

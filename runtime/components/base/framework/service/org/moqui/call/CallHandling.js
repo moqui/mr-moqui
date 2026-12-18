@@ -68,8 +68,8 @@ const ms = (value) => {
 const nowMs = () => ms(ec.user.nowTimestamp)
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
-const {yes, blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).orderByKey().list())
+const {yes, blank, calendarDateText} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high)
 const property = (name, fallback) => {
   const value = String(name).includes('@') ? ec.factory.getConfValue(name) : System.getProperty(name)
@@ -153,9 +153,9 @@ function inHours(rule, minutes) {
 }
 
 function onDates(rule, date) {
-  const from = String(rule.onDate || '')
-  const thru = String(rule.thruDate || rule.onDate || '')
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) return false
+  const from = calendarDateText(rule.onDay)
+  if (!from) return false
+  const thru = calendarDateText(rule.thruDay) || from
   if (yes(rule.repeatYearly)) {
     const [d, f, t] = [date.slice(5), from.slice(5), thru.slice(5)]
     return f <= t ? d >= f && d <= t : d >= f || d <= t
@@ -1147,9 +1147,9 @@ function scheduleView(s) {
     commsScheduleId: s.commsScheduleId, name: s.name || s.commsScheduleId, timeZone: s.timeZone || null, description: s.description || null,
     ownerUserId: s.ownerUserId || null,
     ruleList: Array.from(find(SCHEDULE_RULE).condition('commsScheduleId', s.commsScheduleId).orderBy('ruleTypeEnumId').orderBy('dayOfWeek')
-      .orderBy('onDate').orderBy('fromTime').list()).map((r) => ({
+      .orderBy('onDay').orderBy('fromTime').list()).map((r) => ({
       ruleSeqId: r.ruleSeqId, ruleTypeEnumId: r.ruleTypeEnumId, dayOfWeek: r.dayOfWeek == null ? null : Number(r.dayOfWeek),
-      fromTime: r.fromTime || null, thruTime: r.thruTime || null, onDate: r.onDate || null, thruDate: r.thruDate || null,
+      fromTime: r.fromTime || null, thruTime: r.thruTime || null, onDate: calendarDateText(r.onDay) || null, thruDate: calendarDateText(r.thruDay) || null,
       repeatYearly: r.repeatYearly === 'Y', description: r.description || null,
     })),
   }
@@ -1237,13 +1237,13 @@ function storeScheduleRule(p) {
     const day = Number(p.dayOfWeek)
     if (!(Number.isInteger(day) && day >= 1 && day <= 7)) return refuse('badRule', 'Choose a day of the week')
     if (!fields.fromTime || !fields.thruTime) return refuse('badTime', 'Weekly hours need a start and an end')
-    Object.assign(fields, { dayOfWeek: day, onDate: null, thruDate: null })
+    Object.assign(fields, { dayOfWeek: day, onDay: null, thruDay: null })
   } else {
     const on = dateText(p.onDate)
     if (!on) return refuse('badDate', 'Dates are yyyy-MM-dd')
     const thru = blank(p.thruDate) ? null : dateText(p.thruDate)
     if (!blank(p.thruDate) && !thru) return refuse('badDate', 'Dates are yyyy-MM-dd')
-    Object.assign(fields, { dayOfWeek: null, onDate: on, thruDate: thru })
+    Object.assign(fields, { dayOfWeek: null, onDay: on, thruDay: thru })
     if (type === 'CsrHoliday') Object.assign(fields, { fromTime: null, thruTime: null })
   }
   let rule = blank(p.ruleSeqId) ? null : one(SCHEDULE_RULE, { commsScheduleId: schedule.commsScheduleId, ruleSeqId: p.ruleSeqId })
@@ -1332,7 +1332,7 @@ function dialerData() {
   const ids = voice('myCallerIds', {})
   const recent = []
   const participants = Array.from(find('moqui.call.CallParticipant').condition('userId', me).selectField('callSessionId')
-    .orderBy('-callParticipantId').limit(60).list()).map((x) => x.callSessionId)
+    .orderBy('-lastUpdatedStamp,-callParticipantId').limit(60).list()).map((x) => x.callSessionId)
   if (participants.length) {
     for (const leg of find('moqui.call.CallLeg').condition('callSessionId', 'in', participants).condition('legTypeEnumId', 'CltPstn')
       .orderBy('-offeredDate').limit(60).list()) {

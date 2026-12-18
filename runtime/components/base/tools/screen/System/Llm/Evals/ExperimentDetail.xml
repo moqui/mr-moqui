@@ -47,7 +47,7 @@
     </actions>
     <widgets>
         <label text="${summary || ''}" type="h5"/>
-        <label condition="experiment?.notes" text="${experiment.notes}" type="p"/>
+        <label condition="experiment?.comments" text="${experiment.comments}" type="p"/>
         <container style="q-gutter-sm">
             <link url="compare" text="Compare with another" link-type="anchor"><parameter name="baseId" from="experimentId"/></link>
             <link url="datasetDetail" text="Dataset" link-type="anchor"><parameter name="datasetId" from="experiment?.agentDatasetId"/></link>

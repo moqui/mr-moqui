@@ -1130,7 +1130,27 @@ embeds it.
 - **Connections**: on Unix there is no TCP port. The server connects through a socket in the data directory, so
   nothing else on the network reaches the database.
 
+### Logs that grow
+
+Two jobs keep the largest logs in bounds. Both keep everything until someone with `ADMIN_OPERATION_MANAGE` sets their
+parameters (System, Jobs):
+
+- `purge_Visit_daily` removes visits older than `daysToKeep` that no order, payment, login or other record refers to.
+- `purge_EntityAuditLog_daily` removes audit log rows older than `daysToKeep`, of the entities in `entityNames` only.
+  Applications read the audit log as data (a document's status history, who submitted it, the stock at a date), so name only
+  entities whose history nothing needs.
+
+On Postgres a DBA may instead partition a log table by time, with a key in the database wider than the model's
+(`PRIMARY KEY (audit_history_seq_id, changed_date)`), and drop old partitions: the table check, finds, updates and deletes by
+the model's key work on it. Make the partitioned table before the first start, or move the rows of an existing one. The
+schema comparison then shows the key as changed, a find by id alone reads the index of every partition, and a unique index
+must have the date in it.
+
 ### External Postgres or MySQL
+
+An external Postgres is version 15 or later: a unique index with `nulls-equal` needs it (`NULLS NOT DISTINCT`). Dates and
+times are `TIMESTAMPTZ` columns, written and read in UTC. Ids have the `C` collation; other text follows the database's
+locale, and when an operating system upgrade changes that locale's sort rules, `REINDEX DATABASE` rebuilds its indexes.
 
 Set the transactional datasource's attributes, by their names in `runtime/.env` or the environment, or on the
 `datasource` element in the runtime conf ([Settings and the environment](#settings-and-the-environment)). There are

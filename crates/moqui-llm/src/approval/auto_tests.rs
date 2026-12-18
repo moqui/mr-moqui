@@ -225,7 +225,7 @@ fn approvals(bed: &Bed, run_id: &str) -> Vec<ApprovalView> {
         .find(APPROVAL)
         .unwrap()
         .eq("agentRunId", Value::string(run_id))
-        .order_by("createdDate", false)
+        .order_by("requestedDate", false)
         .disable_authz()
         .list()
         .unwrap()
@@ -521,7 +521,7 @@ fn the_classifier_is_shown_no_text_from_outside_and_none_of_the_agents_own() {
             ("userId", USER),
             ("targetKind", "plan"),
             ("statusId", "AgaExecuted"),
-            ("decisionUserId", USER),
+            ("decidedByUserId", USER),
             ("argumentsJson", &plan.to_string()),
         ],
     );
@@ -891,8 +891,8 @@ fn an_answer_and_a_rejection_are_the_users_words() {
         ("agentRunId", text(&run.run_id)),
         ("statusId", text("AgaRejected")),
         ("targetName", text("git push in x")),
-        ("feedback", text("Never push on a Friday, see PASTED-NOTE")),
-        ("feedbackWords", text("Never push on a Friday, see [pasted: x]")),
+        ("reason", text("Never push on a Friday, see PASTED-NOTE")),
+        ("reasonWords", text("Never push on a Friday, see [pasted: x]")),
         ("decisionDate", at(run::now_millis())),
     ];
     put(&bed, APPROVAL, rejected);
@@ -975,7 +975,7 @@ fn the_counts_of_denials_hold() {
             ("agentApprovalId", Value::string(id)),
             ("agentRunId", Value::string(&run.run_id)),
             ("verdict", Value::string(verdict)),
-            ("createdDate", at(when)),
+            ("requestedDate", at(when)),
         ];
         if judged {
             fields.push(("verdictModelId", Value::string("m")));
@@ -1031,7 +1031,7 @@ fn a_manager_and_its_workers_have_one_count_of_denials() {
                 ("agentRunId", Value::string(run)),
                 ("verdict", Value::string("deny")),
                 ("verdictModelId", Value::string("m")),
-                ("createdDate", at(when)),
+                ("requestedDate", at(when)),
             ],
         );
     };

@@ -303,7 +303,7 @@ pub fn gate(facade: &EntityFacade, environment: &EntityValue, request: &Request)
         .eq("pipelineName", Value::string(&pipeline))
         .eq("repositoryId", Value::string(&repository))
         .eq("commitId", Value::string(&commit))
-        .eq("statusId", Value::string("success"));
+        .eq("statusId", Value::string("GciSuccess"));
     match runs.list()?.iter().next() {
         Some(run) => Ok(field(run, "pipelineRunId")),
         None => Err(fail(format!(
@@ -489,7 +489,7 @@ pub fn plan(facade: &EntityFacade, link: &dyn Link, request: &Request) -> Result
             let action = one(facade, ACTION, "instanceActionId", action_id)?
                 .ok_or_else(|| fail(format!("No InstanceAction {action_id}")))?;
             if !matches!(field(&action, "actionEnumId").as_str(), "IatDeploy" | "IatRollback")
-                || field(&action, "statusEnumId") != actions::DONE
+                || field(&action, "statusId") != actions::DONE
             {
                 return Err(fail(format!(
                     "InstanceAction {action_id} is not a deploy that was done: only a done deploy is rolled back"
@@ -975,7 +975,7 @@ pub fn rollback_request(facade: &EntityFacade, instance_id: &str) -> Result<Requ
     let last = find(facade, ACTION)?
         .eq("appInstanceId", Value::string(instance_id))
         .eq("actionEnumId", Value::string("IatDeploy"))
-        .eq("statusEnumId", Value::string(actions::DONE))
+        .eq("statusId", Value::string(actions::DONE))
         .order_by("startDate", true)
         .order_by("instanceActionId", true)
         .limit(1)

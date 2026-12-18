@@ -700,7 +700,7 @@ function numbersOf(mapping) {
 
 /** The pending deliveries of the bridge that the phone sends, each with its event and mapping. */
 function pendingOf(chatBridgeId, chatBridgeDeliveryId) {
-    let rows = find(DELIVERY).condition("chatBridgeId", chatBridgeId).condition("statusEnumId", "CdsPending")
+    let rows = find(DELIVERY).condition("chatBridgeId", chatBridgeId).condition("statusId", "CdsPending")
     if (chatBridgeDeliveryId) rows = rows.condition("chatBridgeDeliveryId", chatBridgeDeliveryId)
     const out = []
     for (const row of Array.from(rows.orderBy("createdDate").limit(50).list())) {
@@ -787,16 +787,16 @@ function finishSend(p) {
     if (externalEventId && !EVENT_ID.test(externalEventId))
         return Object.assign(deny("badEvent", "The phone names its text by its id"), {httpStatus: 400})
     const now = ec.user.nowTimestamp
-    const pending = row.statusEnumId === "CdsPending"
-    const late = row.statusEnumId === "CdsFailed" && row.reasonCode === "phoneUnreachable"
+    const pending = row.statusId === "CdsPending"
+    const late = row.statusId === "CdsFailed" && row.reasonCode === "phoneUnreachable"
     let outcome = "stale"
     if (status === "sent") {
         if (!externalEventId) return Object.assign(deny("badEvent", "The phone names its text by its id"), {httpStatus: 400})
-        if (row.statusEnumId === "CdsAccepted" && row.remoteEventId === externalEventId) outcome = "duplicate"
+        if (row.statusId === "CdsAccepted" && row.remoteEventId === externalEventId) outcome = "duplicate"
         else if (pending || late) {
             row.setFields(
                 {
-                    statusEnumId: "CdsAccepted",
+                    statusId: "CdsAccepted",
                     remoteEventId: externalEventId,
                     acceptedDate: now,
                     reasonCode: null,
@@ -839,7 +839,7 @@ function finishSend(p) {
         const code = blank(p.errorCode) ? "" : String(p.errorCode).slice(0, 40)
         row.setFields(
             {
-                statusEnumId: "CdsFailed",
+                statusId: "CdsFailed",
                 reasonCode: "simFailed",
                 lastError: code
                     ? ec.resource.expand("The phone did not send it (${code})", "", {code})
@@ -856,7 +856,7 @@ function finishSend(p) {
     } else if (status === "uncertain" && pending) {
         row.setFields(
             {
-                statusEnumId: "CdsUncertain",
+                statusId: "CdsUncertain",
                 reasonCode: "uncertain",
                 lastError: L("The phone may or may not have sent it"),
                 leaseOwner: null,

@@ -82,7 +82,9 @@ pub(super) fn queued(caller: &Caller, params: &Params) -> Answer {
                             .and_then(|text| serde_json::from_str(&text).ok())
                             .filter(Json::is_object)
                             .unwrap_or_else(|| json!({}));
-                        let typed = (data[said] == true).then(|| super::write::said_of(params, text)).flatten();
+                        let typed = (data[said] == true)
+                            .then(|| super::write::said_of(params, text))
+                            .flatten();
                         match (typed, data.as_object_mut()) {
                             (Some(typed), Some(data)) => drop(data.insert(said.to_string(), typed)),
                             (None, Some(data)) => drop(data.remove(said)),

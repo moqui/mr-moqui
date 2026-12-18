@@ -954,3 +954,27 @@ fn a_row_with_no_encrypted_value_writes_with_no_field_key() {
     let err = secret.create(&facade).unwrap_err();
     assert!(err.message().contains("no field key on this boot"), "{err}");
 }
+
+/// A read by key order gives the rows as their key sorts them, not as they were written, after an order it was given.
+#[test]
+fn order_by_key_orders_by_the_primary_key() {
+    let facade = audit_facade();
+    for id in ["KEY_C", "KEY_A", "KEY_B"] {
+        make_account(
+            &facade,
+            id,
+            &format!("{}name", if id == "KEY_A" { "z" } else { "a" }.to_owned() + id),
+        );
+    }
+    let ids = |find: crate::entity::EntityFind| -> Vec<String> {
+        let rows = find.list().unwrap();
+        rows.iter()
+            .filter_map(|row| row.get("userId"))
+            .map(moqui_lib::object::to_plain_string)
+            .filter(|id| id.starts_with("KEY_"))
+            .collect()
+    };
+    let find = || facade.find("moqui.security.UserAccount").unwrap();
+    assert_eq!(ids(find().order_by_key()), ["KEY_A", "KEY_B", "KEY_C"]);
+    assert_eq!(ids(find().order_by("username", true).order_by_key())[0], "KEY_A");
+}

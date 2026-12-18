@@ -1188,7 +1188,7 @@ entities they extend).
   each set on a disposable runtime under `target/compat/` (for `apps.json`, of the add-ons it names, each of which must
   be checked out). It fails on a changed key, type, column, storage or dialect option, a removed entity, field or index,
   a new required field, a new unique index, or a new foreign key on an existing table, and lists a new plain index for
-  review: on a large table its release notes give it as SQL to run beforehand with `CONCURRENTLY`. With no snapshot it
+  review: on a very large table its release notes give it as SQL to run beforehand with `CONCURRENTLY`. With no snapshot it
   says `no snapshot yet` and passes until a release is made: once a `v*` tag exists, or the version is past 0.1.0, it
   fails. It runs in `./moq release-test` and `./moq release-audit`, and in CI: the `check` pipeline's framework job for
   the framework set and the `main` pipeline, which gets the add-ons, for both (`ci.xml`). A version's directory stays
@@ -1228,13 +1228,28 @@ A change is safe when a member on the prior release keeps working beside it (the
 
 Two of the safe changes have a cost while members on two versions run:
 
-- **An index on a large table.** The table check runs a plain `CREATE INDEX` (`create_index` in
-  `crates/moqui-db/src/sql/statement.rs`), which on Postgres blocks every member's writes to the table until it is
-  built. For a large table the release notes give the index as SQL to run beforehand with `CONCURRENTLY`; the check
-  then finds it by name and skips it.
+- **An index on a large table.** On Postgres the startup check builds an index on a table of 16 MB or more with
+  `CREATE INDEX CONCURRENTLY`, and adds a foreign key there `NOT VALID` and then validates it, so the other members keep
+  writing; one member at a time checks. The server starts only when they are done, so for a very large table the release
+  notes still give the index as SQL to run beforehand; the check finds it by name and skips it. A build that fails is
+  logged with its statement, its invalid index dropped, and tried again at the next start. On MySQL the check runs the
+  plain statements.
 - **A new entity that refers to an existing one.** Its foreign key makes an older member's delete of the parent fail
   where a child row exists, since the older services do not know the child. Use `one-nofk`, or show that nothing
   deletes the parent.
+
+**Retiring a field or an entity** takes two releases, so the model can still improve:
+
+1. A release adds the new shape (a nullable field, or an entity with no foreign key to a table whose rows older members
+   delete), writes the old and the new, reads the new and falls back to the old, fills the new from the old (a service job
+   or a data load, by rows still empty), and marks the old `deprecated="true"`. If the old field is `not-null` it keeps
+   being written: the column stays required in every database, so such a field cannot be retired.
+2. The next release, once no member runs the one before the mark, stops writing the old one and takes it out of the
+   model with its indexes and relationships. `./moq compat-check` accepts that only when the prior release's snapshot
+   has the mark, and lists it for review. The table keeps the column or the table itself; a DBA drops it when no member
+   of the prior release runs.
+
+A renamed field is the same two steps. A key, a type or a unique rule changes only as a new entity beside the old one.
 
 So keys, names, types, storage ownership, uniqueness, required values and foreign keys are settled before 0.1.0. For a
 new status or a moved fact, also show what an old reader sees and an old writer supplies: a structural comparison
@@ -1503,7 +1518,7 @@ binary.
 | `--feature text` | Only the features whose names contain the text |
 | `--workers N` | Run the specs in N child processes, each on its own copy of the `--db snapshot` database, which the run makes once first. A component's `suite.js` chain and what a spec's `dependsOn` names stay in one worker; every other spec may run in any worker, on a database without the other specs' writes, so a spec that reads another spec's data names it in `dependsOn`. The summary, JUnit files and feature times are of the whole run; each worker's results and log are under `runtime/tmp/test-workers-<pid>`, kept when the run does not pass (or with `--keep`) and removed when it does. Not with `--serve` |
 | `--acceptance` | The acceptance specs (`test/acceptance/`) in place of the regression specs; `--spec` and `dependsOn` resolve across both ([The two suites](#the-two-suites)) |
-| `--db fresh` | The default: load every data type into a scratch runtime beside the source runtime’s other temporary files on Unix (`$MOQUI_RUNTIME/tmp/mt-*`). Windows uses a short path for embedded Postgres. The runner removes its scratch runtime at exit unless `--keep` is set. Needs `embedded-postgres` |
+| `--db fresh` | The default: load every data type into a scratch runtime beside the source runtime’s other temporary files on Unix (`$MOQUI_RUNTIME/tmp/mt-*`). Windows uses a short path for embedded Postgres. The runner removes its scratch runtime at exit unless `--keep` is set. Needs `embedded-postgres`. Its Postgres does not wait for the disk (`fsync` off), as nothing of it outlives the run |
 | `--db snapshot` | As fresh, but save the load under `runtime/save` and restore it while the components the run loads (which the conf and the instance purpose decide: a dev component loads only on a dev instance), their entity and data files and the crate version are unchanged. On a dev instance the snapshot also holds the artifact index (the Dev AIDE's), built after the data, so a spec's server reads only the files changed since rather than every component's. When a run ends it removes the other snapshots no run has used for an hour (superseded by another day or changed files); the one it used stays for the next run. A relink keeps the snapshots; after a change to how the binary loads data, remove `runtime/save/test-*`. The key leaves out services and entity rules too: where a change to one makes a data file fail, the day's snapshot hides it, and `--db fresh` shows it |
 | `--db existing` | The runtime's embedded database as it is. The specs change its data |
 | `--db none` | Boot the factory and skip Postgres, so `ec.resource` works and the entity facade stays unset. A build without `embedded-postgres` can run this. Every selected spec must set `database: false`; one that does not is named and the run stops before boot. When every selected spec sets it, and the run is not `--serve`, `--agents`, `--skills`, or `--coverage`, this is the default |
@@ -1532,8 +1547,10 @@ order; the other spec files run after it, by name. Each spec runs in its own exe
 database of the run, so a spec sees what the specs before it wrote. No ServiceJob starts on its schedule while specs
 run ([JS-Testkit, Scheduled jobs](dev/JS-Testkit.md#scheduled-jobs)).
 
-A component's `test/MoquiConf.xml` merges after its `MoquiConf.xml` in `moqui test` runs only, for a test-only setting
-or mount, or test services: a `service-file` there under `test/service/` is found by its name as one under `service/`
+A component's `test/MoquiConf.xml` merges after its `MoquiConf.xml` in `moqui test` runs only, for the load of the run's
+database and its servers, for a test-only setting
+or mount, an entity file the specs use (the framework's loads the `moqui.test` entities, `test/entity/TestEntities.xml`,
+for every component's specs; no server has them), or test services: a `service-file` there under `test/service/` is found by its name as one under `service/`
 is (basic-comms' `test/screen/TextNamesApp.xml` and its provider). `test/client/` holds client specs and `test/agent/` agent tasks, which `moqui test` does not read as specs.
 
 ### A spec file

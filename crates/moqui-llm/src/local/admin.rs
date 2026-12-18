@@ -795,7 +795,6 @@ fn ensure_model(
         "description",
         description.map_or_else(|| Value::string(format!("Built-in model {name}")), Value::string),
     );
-    row.set("lastUpdatedByUserId", opt(current_user()));
     row.create(facade)?;
     Ok(Ok(model_id))
 }
@@ -877,7 +876,6 @@ pub(crate) fn store_local_model_settings(parameters: &Parameters, facade: &Entit
     row.set("device", opt(device));
     row.set("dtype", opt(dtype));
     row.set("settingsJson", opt(settings));
-    row.set("lastUpdatedByUserId", opt(current_user()));
     row.create_or_update(facade)?;
     forget(&id);
     Ok(BTreeMap::new())

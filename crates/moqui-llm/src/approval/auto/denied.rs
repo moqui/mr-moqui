@@ -92,7 +92,7 @@ fn judged(facade: &EntityFacade, conversation_id: &str) -> Result<Vec<EntityValu
         .find(APPROVAL)?
         .condition(Condition::is_in("agentRunId", runs))
         .condition(Condition::is_not_null("verdictModelId"))
-        .order_by("createdDate", true)
+        .order_by("requestedDate", true)
         .disable_authz()
         .list()?
         .values()
@@ -229,10 +229,10 @@ pub fn allow_once(
                 row.set("agentApprovalId", Value::string(&id));
                 row.set("allowsApprovalId", Value::string(approval_id));
                 row.set("statusId", Value::string(ApprovalStatus::Approved.status_id()));
-                row.set("decisionUserId", Value::string(decider.user_id()));
+                row.set("decidedByUserId", Value::string(decider.user_id()));
                 row.set("decisionDate", run::stamp(now));
                 row.set("decisionChannel", Value::string(decider.channel().as_str()));
-                row.set("createdDate", run::stamp(now));
+                row.set("requestedDate", run::stamp(now));
                 row.set("expireDate", run::stamp(now + i64::from(minutes) * 60_000));
                 row.create(&facade)?;
                 Ok(Ok(id.clone()))

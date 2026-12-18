@@ -329,7 +329,9 @@ along with this software (see the LICENSE.md file). If not, see
         user; changes ADMIN_CONSTITUTION_GLOBAL); record#ConstitutionChange is internal and not in the group -->
     <moqui.security.ArtifactGroup artifactGroupId="ConstitutionServices" description="Constitution services"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="ConstitutionServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
-            artifactName="org\.moqui\.admin\.ConstitutionServices\.(get#Constitution|validate#Constitution|edit#ConstitutionDocument|preview#ConstitutionPrompt|store#Constitution|create#ConstitutionCustomization|reset#Constitution|get#ConstitutionReferences|get#ConstitutionSnapshot|resolve#ConstitutionReference|get#ReferenceOrigins|store#ReferenceOrigins)"/>
+            artifactName="org\.moqui\.admin\.ConstitutionServices\.(get#Constitution|validate#Constitution|edit#ConstitutionDocument|preview#ConstitutionPrompt|store#Constitution|create#ConstitutionCustomization|reset#Constitution)"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ConstitutionServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
+            artifactName="org\.moqui\.admin\.ConstitutionServices\.(get#ConstitutionReferences|get#ConstitutionSnapshot|resolve#ConstitutionReference|get#ReferenceOrigins|store#ReferenceOrigins)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="ConstitutionServicesALL" userGroupId="ALL_USERS" artifactGroupId="ConstitutionServices"
             authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
 

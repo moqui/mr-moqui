@@ -15,7 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Pipelines (docs/interfaces/Pipelines.md, plans/Dogfood.md §8): the records of the CI engine, beside the hosting rows of
     ResourceEntities.xml. No Java counterpart. Entity filters do not apply to moqui.* entities: these rows are read
     through the services of org.moqui.git.GitCiServices, which check the repository's rights, and written by the
-    engine (crates/moqui-git/src/ci). States are plain codes, as GitCommitStatus.state is. -->
+    engine (crates/moqui-git/src/ci). States are plain codes, as GitCommitStatus.stateCode is. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
     <entity entity-name="GitPipelineRun" package="moqui.resource" use="nontransactional" cache="never">
         <description>One run of a pipeline for a commit of a repository: its jobs are GitJobRun rows.</description>
@@ -43,8 +43,9 @@ along with this software (see the LICENSE.md file). If not, see
             only with authorization disabled, or by the merge request's author</description></field>
         <field name="approvalState" type="text-short"><description>none, waiting, approved, or refused (the
             application's check refused the run: it is not run again)</description></field>
-        <field name="approvedByUserId" type="id"/>
-        <field name="statusId" type="text-short" enable-audit-log="true"><description>waiting (for approval), queued,
+        <field name="decidedByUserId" type="id"><description>Who approved it</description></field>
+        <field name="decidedDate" type="date-time"/>
+        <field name="statusId" type="id" enable-audit-log="true"><description>waiting (for approval), queued,
             running, success, failure, error or cancelled</description></field>
         <field name="statusMessage" type="text-long"><description>Why it is an error, was refused or waits</description></field>
         <field name="gitCiEnvironmentId" type="id"/>
@@ -59,10 +60,41 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="triggeredByUserId" related="userId"/></relationship>
         <relationship type="many" related="moqui.resource.GitJobRun" short-alias="jobs">
             <key-map field-name="pipelineRunId"/></relationship>
+        <relationship type="one" title="GitPipeline" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="GIT_RUN_NUM" unique="true"><index-field name="repositoryId"/><index-field name="runNum"/></index>
         <index name="GIT_RUN_COMMIT"><index-field name="repositoryId"/><index-field name="commitId"/></index>
         <index name="GIT_RUN_STATUS"><index-field name="statusId"/></index>
         <index name="GIT_RUN_MR"><index-field name="mergeRequestId"/></index>
+        <seed-data>
+            <moqui.basic.StatusType statusTypeId="GitPipeline" description="Pipeline run or job"/>
+            <moqui.basic.StatusItem statusId="GciWaiting" statusTypeId="GitPipeline" statusCode="waiting" sequenceNum="1" description="Waiting"/>
+            <moqui.basic.StatusItem statusId="GciQueued" statusTypeId="GitPipeline" statusCode="queued" sequenceNum="2" description="Queued"/>
+            <moqui.basic.StatusItem statusId="GciRunning" statusTypeId="GitPipeline" statusCode="running" sequenceNum="3" description="Running"/>
+            <moqui.basic.StatusItem statusId="GciSuccess" statusTypeId="GitPipeline" statusCode="success" sequenceNum="4" description="Succeeded"/>
+            <moqui.basic.StatusItem statusId="GciFailure" statusTypeId="GitPipeline" statusCode="failure" sequenceNum="5" description="Failed"/>
+            <moqui.basic.StatusItem statusId="GciError" statusTypeId="GitPipeline" statusCode="error" sequenceNum="6" description="Error"/>
+            <moqui.basic.StatusItem statusId="GciCancelled" statusTypeId="GitPipeline" statusCode="cancelled" sequenceNum="7" description="Cancelled"/>
+            <moqui.basic.StatusItem statusId="GciSkipped" statusTypeId="GitPipeline" statusCode="skipped" sequenceNum="8" description="Skipped"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciWaiting" toStatusId="GciQueued" transitionName="Queue"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciWaiting" toStatusId="GciSkipped" transitionName="Skip"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciWaiting" toStatusId="GciCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciWaiting" toStatusId="GciError" transitionName="Refuse"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciQueued" toStatusId="GciRunning" transitionName="Start"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciQueued" toStatusId="GciError" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciQueued" toStatusId="GciCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciQueued" toStatusId="GciSuccess" transitionName="Succeed"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciQueued" toStatusId="GciFailure" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciRunning" toStatusId="GciQueued" transitionName="Queue Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciRunning" toStatusId="GciSuccess" transitionName="Succeed"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciRunning" toStatusId="GciFailure" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciRunning" toStatusId="GciError" transitionName="Break Off"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciRunning" toStatusId="GciCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciSkipped" toStatusId="GciWaiting" transitionName="Wait Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciSuccess" toStatusId="GciQueued" transitionName="Run Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciFailure" toStatusId="GciQueued" transitionName="Run Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciError" toStatusId="GciQueued" transitionName="Run Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciCancelled" toStatusId="GciQueued" transitionName="Run Again"/>
+        </seed-data>
     </entity>
     <entity entity-name="GitPipelineSchedule" package="moqui.resource" rebuilt="true" use="nontransactional" cache="never">
         <description>A pipeline of a repository's default branch that runs on schedule, kept by the engine whenever
@@ -89,7 +121,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="runnerPoolId" type="id"><description>The pool it runs in, once chosen</description></field>
         <field name="runnerId" type="id"><description>The registered runner that took it</description></field>
         <field name="image" type="text-medium"/>
-        <field name="statusId" type="text-short" enable-audit-log="true"><description>waiting (for the jobs it needs,
+        <field name="statusId" type="id" enable-audit-log="true"><description>waiting (for the jobs it needs,
             or for the run's approval), queued, running, success, failure, error, cancelled or skipped (a job it
             needs did not succeed)</description></field>
         <field name="statusMessage" type="text-long"/>
@@ -118,6 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
             keeps the blob from gc#ContentBlobs. -->
         <relationship type="one-nofk" title="Log" related="moqui.resource.ContentBlob">
             <key-map field-name="logBlobId" related="blobId"/></relationship>
+        <relationship type="one" title="GitPipeline" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="GIT_JOB_PIPELINE"><index-field name="pipelineRunId"/></index>
         <index name="GIT_JOB_STATUS"><index-field name="statusId"/><index-field name="runnerPoolId"/></index>
         <index name="GIT_JOB_TOKEN"><index-field name="tokenHash"/></index>
@@ -127,7 +160,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="stepSeq" type="number-integer" is-pk="true"><description>From 1, in the job's order</description></field>
         <field name="stepName" type="text-medium"/>
         <field name="command" type="text-very-long"/>
-        <field name="statusId" type="text-short"><description>pending, running, success, failure or skipped</description></field>
+        <field name="statusCode" type="text-short"><description>pending, running, success, failure or skipped</description></field>
         <field name="exitCode" type="number-integer"/>
         <field name="firstChunkSeq" type="number-integer"><description>The first log chunk of the step</description></field>
         <field name="startedDate" type="date-time"/>
@@ -248,10 +281,10 @@ along with this software (see the LICENSE.md file). If not, see
             approved, and a deployment waits for an approver once its pipeline passed</description></field>
         <field name="approverUserGroupId" type="id"><description>The user group whose members approve (the services' approverGroupId); a maintainer of
             the repository (the delete right) when empty. Never the requester.</description></field>
-        <field name="allowedRefs" type="text-medium"><description>Branch patterns (* is any run of characters; one
+        <field name="allowedRefs" type="text-long"><description>Branch patterns (* is any run of characters; one
             that starts with refs/ is a full ref) whose runs get its secrets besides those of protected refs, and
             which deploy to it besides protected branches, separated by spaces. A merge request's run never does.</description></field>
-        <field name="dataTypes" type="text-medium"><description>The data types the target loads of a deployed component's
+        <field name="dataTypes" type="text-long"><description>The data types the target loads of a deployed component's
             data files, comma separated; signed in the attestation. Empty for the target's defaults.</description></field>
         <field name="lastCommitId" type="text-medium"/>
         <field name="lastDeploymentId" type="id"/>
@@ -304,7 +337,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="name" type="text-medium"/>
         <field name="platform" type="text-medium"><description>What it said it is (macos-arm64)</description></field>
         <field name="tokenHash" type="text-medium"/>
-        <field name="statusId" type="text-short"><description>active or revoked</description></field>
+        <field name="statusCode" type="text-short"><description>active or revoked</description></field>
         <field name="currentJobRunId" type="id"/>
         <field name="registeredDate" type="date-time"/>
         <field name="lastContactDate" type="date-time"/>
@@ -353,15 +386,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="componentName" type="text-medium"><description>The component.xml name at the commit, set by the
             deploy step</description></field>
         <field name="pipelineRunId" type="id"><description>The run of the environment's pipeline with the deploy event</description></field>
-        <field name="statusId" type="text-short" enable-audit-log="true"><description>requested, waiting-pipeline,
+        <field name="statusId" type="id" enable-audit-log="true"><description>requested, waiting-pipeline,
             waiting-approval, deploying, deployed, failed, refused or cancelled</description></field>
         <field name="requestedByUserId" type="id"/>
         <field name="approvalRequired" type="text-indicator"><description>Y: it waits for decide#GitDeployment once
             its pipeline passed, because its environment requires approval or its branch is one no branch rule
             protects (named by allowedRefs only); set when asked for</description></field>
-        <field name="approvedByUserId" type="id"/>
-        <field name="approvedDate" type="date-time"/>
-        <field name="refusedByUserId" type="id"/>
+        <field name="decidedByUserId" type="id"><description>Who approved or refused it (the status says which)</description></field>
+        <field name="decidedDate" type="date-time"/>
+        <field name="decisionNote" type="text-long"><description>The reason given with the decision</description></field>
         <field name="leaseId" type="id"><description>The vault lease its approval opens (plans/archive/Vault-Instances.md §4.6):
             of the managed instances' items, or of the target's token; asked once its pipeline passed, on the cluster
             member that then runs its deploy step</description></field>
@@ -375,11 +408,35 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.GitCiEnvironment"/>
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" related="moqui.resource.GitPipelineRun"/>
+        <relationship type="one" title="GitDeployment" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="GIT_DEPLOY_ENV"><index-field name="gitCiEnvironmentId"/><index-field name="createdDate"/></index>
         <index name="GIT_DEPLOY_REPO"><index-field name="repositoryId"/><index-field name="createdDate"/></index>
         <index name="GIT_DEPLOY_RUN"><index-field name="pipelineRunId"/></index>
         <index name="GIT_DEPLOY_FETCH"><index-field name="fetchTokenHash"/></index>
         <seed-data>
+            <moqui.basic.StatusType statusTypeId="GitDeployment" description="Deployment"/>
+            <moqui.basic.StatusItem statusId="GdpRequested" statusTypeId="GitDeployment" statusCode="requested" sequenceNum="1" description="Requested"/>
+            <moqui.basic.StatusItem statusId="GdpWaitingPipeline" statusTypeId="GitDeployment" statusCode="waiting-pipeline" sequenceNum="2" description="Waiting for its pipeline"/>
+            <moqui.basic.StatusItem statusId="GdpWaitingApproval" statusTypeId="GitDeployment" statusCode="waiting-approval" sequenceNum="3" description="Waiting for approval"/>
+            <moqui.basic.StatusItem statusId="GdpDeploying" statusTypeId="GitDeployment" statusCode="deploying" sequenceNum="4" description="Deploying"/>
+            <moqui.basic.StatusItem statusId="GdpDeployed" statusTypeId="GitDeployment" statusCode="deployed" sequenceNum="5" description="Deployed"/>
+            <moqui.basic.StatusItem statusId="GdpFailed" statusTypeId="GitDeployment" statusCode="failed" sequenceNum="6" description="Failed"/>
+            <moqui.basic.StatusItem statusId="GdpRefused" statusTypeId="GitDeployment" statusCode="refused" sequenceNum="7" description="Refused"/>
+            <moqui.basic.StatusItem statusId="GdpCancelled" statusTypeId="GitDeployment" statusCode="cancelled" sequenceNum="8" description="Cancelled"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpRequested" toStatusId="GdpWaitingPipeline" transitionName="Wait for Pipeline"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpRequested" toStatusId="GdpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpRequested" toStatusId="GdpCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingPipeline" toStatusId="GdpWaitingApproval" transitionName="Ask for Approval"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingPipeline" toStatusId="GdpDeploying" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingPipeline" toStatusId="GdpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingPipeline" toStatusId="GdpCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingApproval" toStatusId="GdpDeploying" transitionName="Approve"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingApproval" toStatusId="GdpRefused" transitionName="Refuse"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingApproval" toStatusId="GdpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingApproval" toStatusId="GdpCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpDeploying" toStatusId="GdpDeployed" transitionName="Finish"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpDeploying" toStatusId="GdpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpDeploying" toStatusId="GdpCancelled" transitionName="Cancel"/>
             <moqui.security.user.NotificationTopic topic="GitDeployment" description="A deployment waits for approval or ended"
                     typeString="info" showAlert="Y" persistOnSend="Y" receiveNotifications="Y"/>
         </seed-data>

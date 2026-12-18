@@ -1679,6 +1679,7 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "ChatCrossSigningKey",
     "ChatKeyBackup",
     "LlmApiClient",
+    "LlmApiClientAgent",
     "AgentMcpOAuthClient",
     "AgentMcpOAuthGrant",
     // links and shares that let someone in, and the bridges that carry chat out (agent-code's AgentGuestShare returns

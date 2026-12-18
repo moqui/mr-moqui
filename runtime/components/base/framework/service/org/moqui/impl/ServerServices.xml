@@ -78,6 +78,54 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <service verb="purge" noun="Visit" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>
+            Delete the visits that started more than daysToKeep days ago and that no other record refers to (an order, a
+            payment, a login), a page at a time, each committed on its own; no page begins after maxSeconds. With daysToKeep
+            0, the default, every visit is kept. The job purge_Visit_daily runs it.
+        </description>
+        <in-parameters>
+            <parameter name="daysToKeep" type="Integer" default="0"/>
+            <parameter name="maxSeconds" type="Integer" default="600"/>
+        </in-parameters>
+        <out-parameters><parameter name="visitsRemoved" type="Long"/></out-parameters>
+        <actions><script>
+            visitsRemoved = 0
+            if (daysToKeep > 0) {
+                const VISIT = "moqui.server.Visit"
+                const pageSize = 1000
+                const started = Date.now()
+                const basisTimestamp = new Date(ec.user.timestampMillis(ec.user.nowTimestamp) - daysToKeep * 86400000)
+                // every entity with a relationship to a visit, in this component or another
+                const referrers = Array.from(ec.entity.getEntityDefinition(VISIT).getRelationshipsInfo(false))
+                    .filter(rel => rel.isAutoReverse).map(rel => ({entityName: rel.relatedEntityName, fieldName: rel.keyMap.visitId}))
+                // the visits passed over are still the first ones of the next page
+                let kept = 0
+                while (Date.now() - started &lt; maxSeconds * 1000) {
+                    const page = Array.from(ec.entity.find(VISIT).selectField("visitId").condition("fromDate", "less", basisTimestamp)
+                        .orderBy("fromDate,visitId").offset(kept).limit(pageSize).useCache(false).disableAuthz().list()).map(row => row.visitId)
+                    if (!page.length) break
+                    const used = new Set()
+                    for (const {entityName, fieldName} of referrers)
+                        for (const row of ec.entity.find(entityName).selectField(fieldName).distinct(true).condition(fieldName, "in", page)
+                                .useCache(false).disableAuthz().list()) used.add(row[fieldName])
+                    const unused = page.filter(visitId => !used.has(visitId))
+                    // a reference made since the page was read keeps its foreign key, so the page rolls back and is passed over
+                    let removed = 0
+                    if (unused.length) try {
+                        removed = ec.transaction.runRequireNew(null, "Error purging visits", () =>
+                            ec.entity.find(VISIT).condition("visitId", "in", unused).disableAuthz().deleteAll())
+                    } catch (e) {
+                        ec.logger.log("warn", "Could not purge a page of visits, left for the next run: " + e)
+                    }
+                    visitsRemoved += removed
+                    kept += page.length - removed
+                    if (page.length &lt; pageSize) break
+                }
+                ec.logger.log("info", `Removed ${visitsRemoved} visits more than ${daysToKeep} days old that nothing refers to`)
+            }
+        </script></actions>
+    </service>
     <service verb="clean" noun="PrintJobData" authenticate="false" transaction="ignore">
         <description>
             Delete print jobs older than daysToKeep, a chunk of rows at a time, each chunk committed on its own; no chunk

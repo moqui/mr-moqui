@@ -49,7 +49,10 @@ use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 
 use super::file::Event;
 use super::queue::{self, RunRequest};
-use super::{field, millis, now_millis, one, opt, set_fields, status, CI_ENVIRONMENT, DEPLOYMENT, PIPELINE_RUN};
+use super::{
+    field, millis, now_millis, one, opt, set_fields, status, status_value, word_of, CI_ENVIRONMENT, DEPLOYMENT,
+    PIPELINE_RUN,
+};
 use crate::GitProvider;
 
 pub const REQUESTED: &str = "requested";
@@ -149,7 +152,7 @@ pub fn request(
     row.set("commitId", Value::string(commit_id));
     row.set("refName", Value::string(ref_name));
     row.set("tagName", along.tag.map_or(Value::Null, Value::string));
-    row.set("statusId", Value::string(REQUESTED));
+    row.set("statusId", status_value(DEPLOYMENT, REQUESTED));
     row.set("requestedByUserId", opt(user_id.clone()));
     row.set("approvalRequired", Value::string(if approval { "Y" } else { "N" }));
     row.set("createdDate", moqui_core::user::now_value());
@@ -234,7 +237,7 @@ pub(crate) fn run_ended(entity: &EntityFacade, pipeline_run_id: &str) {
         let waiting = entity
             .find(DEPLOYMENT)?
             .eq("pipelineRunId", Value::string(pipeline_run_id))
-            .eq("statusId", Value::string(WAITING_PIPELINE))
+            .eq("statusId", status_value(DEPLOYMENT, WAITING_PIPELINE))
             .list()?;
         for deployment in waiting.iter() {
             if let Err(err) = after_run(entity, &run, deployment) {
@@ -253,7 +256,7 @@ pub(crate) fn run_ended(entity: &EntityFacade, pipeline_run_id: &str) {
 
 fn after_run(entity: &EntityFacade, run: &EntityValue, deployment: &EntityValue) -> Result<(), Error> {
     let id = field(deployment, "deploymentId").unwrap_or_default();
-    let run_status = field(run, "statusId").unwrap_or_default();
+    let run_status = word_of(run).unwrap_or_default();
     if run_status != "success" {
         let message = format!(
             "pipeline {} run {} ended {run_status}{}",
@@ -418,7 +421,7 @@ fn call_as_caller(name: &str, parameters: &BTreeMap<String, Value>) -> Result<BT
 fn lease_open(entity: &EntityFacade, lease_id: &str) -> Result<bool, Error> {
     let _rows = crate::rows_guard();
     Ok(one(entity, VAULT_LEASE, "leaseId", lease_id)?
-        .and_then(|row| field(&row, "statusId"))
+        .and_then(|row| word_of(&row))
         .is_some_and(|status| status == "VlsOpen"))
 }
 
@@ -495,7 +498,7 @@ fn lease_waited(entity: &EntityFacade, deployment_id: &str, lease_id: &str, limi
         let Some(deployment) = found else {
             return Ok(());
         };
-        let state = field(&deployment, "statusId").unwrap_or_default();
+        let state = word_of(&deployment).unwrap_or_default();
         if let Err(err) = waited {
             if state == WAITING_APPROVAL {
                 let why = format!(
@@ -526,7 +529,7 @@ fn lease_waited(entity: &EntityFacade, deployment_id: &str, lease_id: &str, limi
     }
     .ok()
     .flatten()
-    .is_some_and(|row| field(&row, "statusId").as_deref() == Some(DEPLOYING));
+    .is_some_and(|row| word_of(&row).as_deref() == Some(DEPLOYING));
     if deploying {
         if let Err(err) = step(entity, deployment_id) {
             tracing::error!(deployment = %deployment_id, "a deploy step failed: {err}");
@@ -676,8 +679,8 @@ pub fn decide(
         one(entity, DEPLOYMENT, "deploymentId", &id)?.unwrap_or_else(|| deployment.clone())
     };
     let deployment = &deployment;
-    let state = field(deployment, "statusId").unwrap_or_default();
-    if approve && field(deployment, "approvedByUserId").is_some() && matches!(state.as_str(), DEPLOYING | DEPLOYED) {
+    let state = word_of(deployment).unwrap_or_default();
+    if approve && field(deployment, "decidedByUserId").is_some() && matches!(state.as_str(), DEPLOYING | DEPLOYED) {
         return Ok(state);
     }
     if state != WAITING_APPROVAL {
@@ -720,8 +723,9 @@ pub fn decide(
             &id,
             WAITING_APPROVAL,
             vec![
-                ("approvedByUserId", opt(user_id)),
-                ("approvedDate", moqui_core::user::now_value()),
+                ("decidedByUserId", opt(user_id)),
+                ("decidedDate", moqui_core::user::now_value()),
+                ("decisionNote", opt(reason.map(str::to_string))),
             ],
         )?;
         return Ok(DEPLOYING.to_string());
@@ -740,7 +744,11 @@ pub fn decide(
         WAITING_APPROVAL,
         REFUSED,
         &message,
-        vec![("refusedByUserId", opt(user_id))],
+        vec![
+            ("decidedByUserId", opt(user_id)),
+            ("decidedDate", moqui_core::user::now_value()),
+            ("decisionNote", opt(reason.map(str::to_string))),
+        ],
     )?;
     Ok(REFUSED.to_string())
 }
@@ -753,7 +761,7 @@ pub fn decide(
 pub fn cancel(entity: &EntityFacade, deployment: &EntityValue, user_id: Option<&str>) -> Result<(), Error> {
     let _rows = crate::rows_guard();
     let id = field(deployment, "deploymentId").unwrap_or_default();
-    let state = field(deployment, "statusId").unwrap_or_default();
+    let state = word_of(deployment).unwrap_or_default();
     let message = format!("Cancelled by {}", user_id.unwrap_or("the application"));
     let cancelled = match state.as_str() {
         REQUESTED | WAITING_PIPELINE | WAITING_APPROVAL => {
@@ -761,7 +769,7 @@ pub fn cancel(entity: &EntityFacade, deployment: &EntityValue, user_id: Option<&
                 one(entity, DEPLOYMENT, "deploymentId", &id)
                     .ok()
                     .flatten()
-                    .is_some_and(|row| field(&row, "statusId").as_deref() == Some(CANCELLED))
+                    .is_some_and(|row| word_of(&row).as_deref() == Some(CANCELLED))
             })?
         }
         // not yet begun: the step's claim and this cancel take the same row by one conditional update each
@@ -770,7 +778,7 @@ pub fn cancel(entity: &EntityFacade, deployment: &EntityValue, user_id: Option<&
                 entity,
                 DEPLOYMENT,
                 &[
-                    ("statusId", Value::string(CANCELLED)),
+                    ("statusId", status_value(DEPLOYMENT, CANCELLED)),
                     ("errorText", Value::string(&message)),
                     ("finishedDate", moqui_core::user::now_value()),
                 ],
@@ -815,7 +823,7 @@ pub fn cancel(entity: &EntityFacade, deployment: &EntityValue, user_id: Option<&
 fn not_started(id: &str) -> Condition {
     Condition::and(vec![
         Condition::equals("deploymentId", Value::string(id)),
-        Condition::equals("statusId", Value::string(DEPLOYING)),
+        Condition::equals("statusId", status_value(DEPLOYMENT, DEPLOYING)),
         Condition::is_null("startedDate"),
     ])
 }
@@ -931,7 +939,7 @@ pub fn resume(entity: &EntityFacade, now: i64) -> Result<(usize, usize), Error> 
         .list()?
         .iter()
     {
-        let state = field(row, "statusId").unwrap_or_default();
+        let state = word_of(row).unwrap_or_default();
         // a step that began ends its lease as it ends: the step's own time limit below covers it
         let begun = millis(row, "startedDate").is_some();
         if !(state == WAITING_APPROVAL || (state == DEPLOYING && !begun)) {
@@ -953,7 +961,7 @@ pub fn resume(entity: &EntityFacade, now: i64) -> Result<(usize, usize), Error> 
     }
     for row in entity
         .find(DEPLOYMENT)?
-        .eq("statusId", Value::string(DEPLOYING))
+        .eq("statusId", status_value(DEPLOYMENT, DEPLOYING))
         .list()?
         .iter()
     {
@@ -1129,7 +1137,7 @@ fn deploy_managed(
     let run = field(deployment, "pipelineRunId")
         .and_then(|id| one(entity, PIPELINE_RUN, "pipelineRunId", &id).ok().flatten())
         .ok_or_else(|| "its pipeline run is gone".to_string())?;
-    if field(&run, "statusId").as_deref() != Some("success") {
+    if word_of(&run).as_deref() != Some("success") {
         return Err("its pipeline run did not pass".to_string());
     }
     let parameters: BTreeMap<String, Value> = [
@@ -1274,7 +1282,7 @@ fn attest_and_post(entity: &EntityFacade, deployment: &EntityValue, component: &
     let run = field(deployment, "pipelineRunId")
         .and_then(|id| one(entity, PIPELINE_RUN, "pipelineRunId", &id).ok().flatten())
         .ok_or_else(|| "its pipeline run is gone".to_string())?;
-    if field(&run, "statusId").as_deref() != Some("success") {
+    if word_of(&run).as_deref() != Some("success") {
         return Err("its pipeline run did not pass".to_string());
     }
     let base = crate::server::public_base_url();
@@ -1474,14 +1482,14 @@ fn write_status(entity: &EntityFacade, deployment: &EntityValue, state: &str, de
 fn notify_end(entity: &EntityFacade, deployment: &EntityValue) {
     let environment = field(deployment, "gitCiEnvironmentId")
         .and_then(|id| one(entity, CI_ENVIRONMENT, "gitCiEnvironmentId", &id).ok().flatten());
-    let state = field(deployment, "statusId").unwrap_or_default();
+    let state = word_of(deployment).unwrap_or_default();
     let what = match state.as_str() {
         DEPLOYED => "was deployed",
         REFUSED => "was refused",
         CANCELLED => "was cancelled",
         _ => "failed",
     };
-    let to_approvers = field(deployment, "approvedByUserId").is_some() || state == REFUSED;
+    let to_approvers = field(deployment, "decidedByUserId").is_some() || state == REFUSED;
     match environment {
         Some(environment) => notify(deployment, &environment, what, to_approvers),
         None => notify_users(deployment, None, what),
@@ -1513,6 +1521,7 @@ fn notify_users(deployment: &EntityValue, approver_group: Option<&str>, what: &s
             message.insert(key.to_string(), Value::string(value));
         }
         message.insert("statusId".to_string(), opt(field(deployment, "statusId")));
+        message.insert("statusCode".to_string(), opt(word_of(deployment)));
         // the lease its approval opens, for the lease dialog
         message.insert("leaseId".to_string(), opt(field(deployment, "leaseId")));
         message

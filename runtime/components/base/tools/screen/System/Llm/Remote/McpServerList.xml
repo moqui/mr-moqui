@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The remote MCP servers: their tools that rows allow are mcp__server__tool for the agents allowedAgents names. -->
+<!-- The remote MCP servers: their tools that rows allow are mcp__server__tool for the agents AgentMcpServerAgent names. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="MCP Servers" default-menu-index="3">
 
@@ -35,7 +35,9 @@ along with this software (see the LICENSE.md file). If not, see
         <form-list name="ServerList" list="serverList" skip-form="true" header-dialog="true">
             <entity-find entity-name="moqui.agent.AgentMcpServer" list="serverList">
                 <search-form-inputs default-order-by="mcpServerId"/>
-                <select-field field-name="mcpServerId,serverName,url,perUserAuth,allowedAgents,allowPrivateNetwork,disabled"/></entity-find>
+                <select-field field-name="mcpServerId,serverName,url,perUserAuth,allAgents,allowPrivateNetwork,disabled"/></entity-find>
+            <row-actions><entity-find entity-name="moqui.agent.AgentMcpServerAgent" list="agentRows"><econdition field-name="mcpServerId"/><order-by field-name="agentId"/></entity-find>
+                <set field="allowedAgents" from="allAgents == 'Y' ? '*' : Array.from(agentRows).map(row =&gt; row.agentId).join(', ')"/></row-actions>
             <field name="mcpServerId"><header-field title="Server" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
                 <default-field><link url="serverDetail" text="${mcpServerId}" link-type="anchor"/></default-field></field>
             <field name="serverName"><header-field title="Name"/><default-field><display/></default-field></field>

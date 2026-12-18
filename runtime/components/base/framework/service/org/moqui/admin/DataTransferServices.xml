@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
             mantle.product.ProductImportServices has them: an owner whose batch a target registers (targetMode steps)
             implements each step with them, and DataTransferServices' own steps carry them with a targetId. operationKey
             is the import; organizationPartyId its scope; mappingRevision the revision a mapping change and a validation
-            name; inputFingerprint the revision of a validation, which an apply names; importRows a page of rows
+            name; inputHash the revision of a validation, which an apply names; importRows a page of rows
             (itemSeqId, rowNumber, sourceValues, values, changes, warnings, result, errorMessage, resultRecordId).</description>
         <in-parameters>
             <parameter name="operationKey"/>
@@ -54,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="numberFormat" type="Map"/>
             <parameter name="dateFormat"/>
             <parameter name="batchOptions" type="Map"/>
-            <parameter name="inputFingerprint"/>
+            <parameter name="inputHash"/>
             <parameter name="selectedRowIds" type="List"/>
             <parameter name="pageIndex" type="Integer"/>
             <parameter name="errorsOnly" type="Boolean"/>
@@ -74,7 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="sourceNote"><description>What to check in a file read from a workbook: the sheet read, and
                 that a code typed there as a number has lost its leading zeros.</description></parameter>
             <parameter name="mappingRevision"/>
-            <parameter name="inputFingerprint"/>
+            <parameter name="inputHash"/>
             <parameter name="dateFormat"/>
             <parameter name="updateMode"/>
             <parameter name="mapping" type="Map"/>
@@ -275,7 +275,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/DataTransferImports.js').execute('configureImport', context))</script></actions>
     </service>
     <service verb="validate" noun="Import" allow-remote="false">
-        <description>Validate an import's rows at the mappingRevision read, changing nothing of the owner's: each row is valid, invalid with its reason, or skipped; the answer's inputFingerprint is the preview an apply must name.</description>
+        <description>Validate an import's rows at the mappingRevision read, changing nothing of the owner's: each row is valid, invalid with its reason, or skipped; the answer's inputHash is the preview an apply must name.</description>
         <implements service="org.moqui.admin.DataTransferServices.define#ImportStep"/>
         <in-parameters>
             <parameter name="targetId" required="true"/>
@@ -283,7 +283,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/DataTransferImports.js').execute('validateImport', context))</script></actions>
     </service>
     <service verb="apply" noun="Import" allow-remote="false" transaction-timeout="1800">
-        <description>Apply the valid rows of the preview its caller reviewed (inputFingerprint; selectedRowIds narrows them): refused (STALE_PREVIEW) when the content, the mapping, the options, the registration or a row's preview changed since. Each row is on its own, under the caller's authority: validated again, then written by the owner's service in a transaction of its own; one that fails is named and the others go on. An applied row is never applied again, so a repeat, or a resumed apply after a stop, takes only what is left.</description>
+        <description>Apply the valid rows of the preview its caller reviewed (inputHash; selectedRowIds narrows them): refused (STALE_PREVIEW) when the content, the mapping, the options, the registration or a row's preview changed since. Each row is on its own, under the caller's authority: validated again, then written by the owner's service in a transaction of its own; one that fails is named and the others go on. An applied row is never applied again, so a repeat, or a resumed apply after a stop, takes only what is left.</description>
         <implements service="org.moqui.admin.DataTransferServices.define#ImportStep"/>
         <in-parameters>
             <parameter name="targetId" required="true"/>
@@ -670,7 +670,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="targetId" required="true"/>
             <parameter name="operationKey" required="true"/>
             <parameter name="itemSeqId" type="Integer" required="true"/>
-            <parameter name="inputFingerprint"/>
+            <parameter name="inputHash"/>
             <parameter name="retry" type="Boolean"/>
         </in-parameters>
         <out-parameters>

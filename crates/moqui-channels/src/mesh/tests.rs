@@ -366,7 +366,7 @@ impl Bed {
         let row = rows.values().first().expect("a delivery to the mesh").clone();
         let get = |field: &str| row.get(field).map(to_plain_string).unwrap_or_default();
         (
-            get("statusEnumId"),
+            get("statusId"),
             get("attemptCount").parse().unwrap_or(0),
             get("lastError"),
         )

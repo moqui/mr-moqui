@@ -641,7 +641,10 @@ impl ScreenLintReport {
                 let _ = writeln!(out, "  {detail}: {count}");
             }
             let contradictions: usize = self.files.iter().map(|file| file.form_contradictions.len()).sum();
-            let _ = writeln!(out, "\nForm-list attributes that contradict each other: {contradictions} (warning)");
+            let _ = writeln!(
+                out,
+                "\nForm-list attributes that contradict each other: {contradictions} (warning)"
+            );
             for file in &self.files {
                 for (line, detail) in &file.form_contradictions {
                     let _ = writeln!(out, "  {}:{line} {detail}", file.path.display());

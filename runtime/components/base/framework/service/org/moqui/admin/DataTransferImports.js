@@ -257,7 +257,7 @@ function retryImportItems(p) {
         if (ec.message.hasError()) return {}
         const applied = lib.step(target, "apply", {
             operationKey,
-            inputFingerprint: validated.inputFingerprint,
+            inputHash: validated.inputHash,
             selectedRowIds: retried
         })
         if (ec.message.hasError()) return {}

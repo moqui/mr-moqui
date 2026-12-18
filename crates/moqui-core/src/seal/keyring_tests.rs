@@ -79,7 +79,7 @@ fn the_field_key_is_a_keyring_row_made_once_and_recorded_in_the_seal() {
     assert_eq!(rows.len(), 1);
     let row = rows.get(0).unwrap();
     assert_eq!(to_plain_string(row.get("secretKeyringId").unwrap()), "field.1");
-    assert_eq!(to_plain_string(row.get("state").unwrap()), ACTIVE);
+    assert_eq!(to_plain_string(row.get("stateCode").unwrap()), ACTIVE);
     let keys = facade.field_keys().unwrap().unwrap();
     assert_eq!(keys.active_id(), "field.1");
     let seal = keeper.seal_file().unwrap();
@@ -135,7 +135,7 @@ fn a_changed_or_dropped_keyring_row_is_refused() {
 
     // the state changed to decrypt-only by a writer: its wrap no longer opens, so no key opens while values remain
     let mut row = field_rows(&facade).get(0).unwrap().clone();
-    row.set("state", Value::string(DECRYPT_ONLY));
+    row.set("stateCode", Value::string(DECRYPT_ONLY));
     row.update(&facade).unwrap();
     facade.clear_field_keys();
     changed();
@@ -299,7 +299,7 @@ fn a_junk_row_at_the_largest_generation_does_not_stop_rotate_or_reset() {
     junk.set("secretKeyringId", Value::string(format!("field.{}", i64::MAX).as_str()));
     junk.set("purpose", Value::string(FIELD));
     junk.set("generation", Value::I64(i64::MAX));
-    junk.set("state", Value::string(ACTIVE));
+    junk.set("stateCode", Value::string(ACTIVE));
     junk.set("wrappedKey", Value::string("AAAA"));
     junk.create(&facade).unwrap();
     // and a junk row at the id the next rotation makes, which is replaced
@@ -307,7 +307,7 @@ fn a_junk_row_at_the_largest_generation_does_not_stop_rotate_or_reset() {
     squat.set("secretKeyringId", Value::string("field.2"));
     squat.set("purpose", Value::string(FIELD));
     squat.set("generation", Value::I64(2));
-    squat.set("state", Value::string(DECRYPT_ONLY));
+    squat.set("stateCode", Value::string(DECRYPT_ONLY));
     squat.set("wrappedKey", Value::string("AAAA"));
     squat.create(&facade).unwrap();
 
@@ -350,7 +350,7 @@ fn a_row_that_does_not_open_does_not_move_the_record() {
     junk.set("secretKeyringId", Value::string("field.999"));
     junk.set("purpose", Value::string(FIELD));
     junk.set("generation", Value::I64(999));
-    junk.set("state", Value::string(ACTIVE));
+    junk.set("stateCode", Value::string(ACTIVE));
     junk.set("wrappedKey", Value::string("AAAA"));
     junk.create(&facade).unwrap();
     facade.clear_field_keys();
@@ -380,7 +380,7 @@ fn the_newest_version_that_opens_must_be_active() {
     newer.set("secretKeyringId", Value::string("field.2"));
     newer.set("purpose", Value::string(FIELD));
     newer.set("generation", Value::I64(2));
-    newer.set("state", Value::string(DECRYPT_ONLY));
+    newer.set("stateCode", Value::string(DECRYPT_ONLY));
     newer.set(
         "wrappedKey",
         Value::string(wrap_row(
@@ -474,7 +474,7 @@ fn a_rotated_field_key_writes_under_the_new_version_and_reads_the_old() {
         .map(|row| {
             (
                 to_plain_string(row.get("secretKeyringId").unwrap()),
-                to_plain_string(row.get("state").unwrap()),
+                to_plain_string(row.get("stateCode").unwrap()),
             )
         })
         .collect();
@@ -959,7 +959,7 @@ fn state_of(facade: &EntityFacade, key_id: &str) -> String {
         .use_cache(false)
         .one()
         .unwrap()
-        .map(|row| to_plain_string(row.get("state").unwrap()))
+        .map(|row| to_plain_string(row.get("stateCode").unwrap()))
         .unwrap_or_default()
 }
 

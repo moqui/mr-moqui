@@ -496,7 +496,10 @@ pub(super) const MOQ_ASKS: &[(&str, &str)] = &[
     ("tidy-cargo", DELETES_FILES),
     ("release-version", "it makes a release"),
     ("release-tag", "it makes a release"),
-    ("release-archives", "it makes a release's downloads, the Android app signed with the release key"),
+    (
+        "release-archives",
+        "it makes a release's downloads, the Android app signed with the release key",
+    ),
     ("trust-dev-cert", "it changes which certificates this machine trusts"),
     (
         "import-rehearsal",

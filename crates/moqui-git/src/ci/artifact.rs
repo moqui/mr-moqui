@@ -29,7 +29,7 @@ use moqui_core::context::Error;
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::resource::blob::{BlobInfo, BlobStore, Expected};
 
-use super::{field, int, is_yes, long, millis, opt, yes_no, JOB_RUN, LOG_CHUNK, RUN_ARTIFACT, TEST_FAILURE};
+use super::{field, int, is_yes, long, millis, opt, word_of, yes_no, JOB_RUN, LOG_CHUNK, RUN_ARTIFACT, TEST_FAILURE};
 
 const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 /// `git-ci` `max-repository-upload-bytes` when the conf does not say: 10 GiB.
@@ -599,7 +599,7 @@ pub fn expire(entity: &EntityFacade, now: i64) -> Result<Expired, Error> {
             continue;
         }
         let ended = super::one(entity, JOB_RUN, "gitJobRunId", &id)?.is_none_or(|job| {
-            field(&job, "statusId").is_some_and(|status| super::ENDED.contains(&status.as_str()))
+            word_of(&job).is_some_and(|status| super::ENDED.contains(&status.as_str()))
                 && millis(&job, "finishedDate").is_none_or(|finished| finished < stale)
         });
         if ended {

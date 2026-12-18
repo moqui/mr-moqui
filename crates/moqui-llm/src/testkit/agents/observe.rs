@@ -522,7 +522,7 @@ fn observe_quietly(facade: &EntityFacade, conversation_id: &str, run_id: &str, s
     let approvals = facade
         .find("moqui.agent.AgentApproval")?
         .eq("agentRunId", Value::string(run_id))
-        .order_by("createdDate", false)
+        .order_by("requestedDate", false)
         .disable_authz()
         .list()?;
     for row in approvals.values() {

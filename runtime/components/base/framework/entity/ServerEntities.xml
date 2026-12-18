@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="NAMED_LOCK_EXPIRE"><index-field name="leaseExpireDate"/></index>
     </entity>
 
-    <entity entity-name="Visit" package="moqui.server" sequence-bank-size="100" use="nontransactional" cache="never">
+    <entity entity-name="Visit" package="moqui.server" sequence-bank-size="100" use="logging" cache="never">
         <field name="visitId" type="id" is-pk="true"/>
         <field name="visitorId" type="id"/>
         <field name="userId" type="id"/>
@@ -65,6 +65,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="ClientIpCountry" related="moqui.basic.Geo">
             <key-map field-name="clientIpCountryGeoId" related="geoId"/></relationship>
         <!-- expensive for updates <index name="VisitThruIndex" unique="false"><index-field name="thruDate"/></index> -->
+        <!-- for the purge: visits are written in the order they start -->
+        <index name="VISIT_FROM" method="brin"><index-field name="fromDate"/></index>
         <index name="VISIT_USER_ACC"><index-field name="userId"/></index>
         <index name="VISIT_VISITOR"><index-field name="visitorId"/></index>
     </entity>
@@ -152,13 +154,41 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="username" type="text-medium"/>
         <field name="accessToken" type="text-medium" encrypt="true"/>
         <field name="dataTypes" type="text-medium"><description>The data types to load, comma separated.</description></field>
-        <field name="status" type="text-short"><description>deployed (loaded, its data loaded), pending-restart (its
+        <field name="statusId" type="id"><description>Staged (a git deploy previewed), deployed (loaded, its data loaded), pending-restart (its
             files in place, loaded and its data loaded at the next start), failed, or removed (left out at the next
             start).</description></field>
         <field name="lastReport" type="text-very-long"/>
         <field name="changedDate" type="date-time"/>
         <field name="changedByUserId" type="id"/>
         <relationship type="one-nofk" related="moqui.resource.GitRepository" short-alias="gitRepository"/>
+        <relationship type="one" title="DeployedComponent" related="moqui.basic.StatusItem" short-alias="status"/>
+        <seed-data>
+            <moqui.basic.StatusType statusTypeId="DeployedComponent" description="Deployed component"/>
+            <moqui.basic.StatusItem statusId="DcpStaged" statusTypeId="DeployedComponent" sequenceNum="1" description="Staged"/>
+            <moqui.basic.StatusItem statusId="DcpPendingRestart" statusTypeId="DeployedComponent" sequenceNum="2" description="Pending restart"/>
+            <moqui.basic.StatusItem statusId="DcpDeployed" statusTypeId="DeployedComponent" sequenceNum="3" description="Deployed"/>
+            <moqui.basic.StatusItem statusId="DcpFailed" statusTypeId="DeployedComponent" sequenceNum="4" description="Failed"/>
+            <moqui.basic.StatusItem statusId="DcpRemoved" statusTypeId="DeployedComponent" sequenceNum="5" description="Removed"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpStaged" toStatusId="DcpDeployed" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpStaged" toStatusId="DcpPendingRestart" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpStaged" toStatusId="DcpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpStaged" toStatusId="DcpRemoved" transitionName="Remove"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpPendingRestart" toStatusId="DcpDeployed" transitionName="Load"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpPendingRestart" toStatusId="DcpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpPendingRestart" toStatusId="DcpRemoved" transitionName="Remove"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpDeployed" toStatusId="DcpPendingRestart" transitionName="Update"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpDeployed" toStatusId="DcpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpDeployed" toStatusId="DcpRemoved" transitionName="Remove"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpDeployed" toStatusId="DcpStaged" transitionName="Stage"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpFailed" toStatusId="DcpStaged" transitionName="Stage"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpFailed" toStatusId="DcpPendingRestart" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpFailed" toStatusId="DcpDeployed" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpFailed" toStatusId="DcpRemoved" transitionName="Remove"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpRemoved" toStatusId="DcpStaged" transitionName="Stage"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpRemoved" toStatusId="DcpPendingRestart" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpRemoved" toStatusId="DcpDeployed" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpRemoved" toStatusId="DcpFailed" transitionName="Fail"/>
+        </seed-data>
     </entity>
     <!-- The last attestation a component took (docs/tools/Component-Deploy.md "The gate"), kept apart from
         DeployedComponent so a discarded or removed component keeps it: an attestation issued at or before issuedDate is
@@ -184,10 +214,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="componentName" type="text-medium" not-null="true" create-only="true"/>
         <field name="historyDate" type="date-time" not-null="true" create-only="true"/>
         <field name="action" type="text-short"><description>load, deploy, update, remove, or data</description></field>
-        <field name="status" type="text-short"/>
+        <field name="statusId" type="id"/>
         <field name="commitId" type="text-medium"/>
         <field name="userId" type="id"/>
         <field name="report" type="text-very-long"/>
+        <relationship type="one" title="DeployedComponent" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="DEPLOY_HIST_COMPONENT"><index-field name="componentName"/><index-field name="historyDate"/></index>
     </entity>
 
@@ -663,7 +694,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="claimToken" type="id"/>
         <field name="claimedUntil" type="date-time"/>
         <field name="instanceActionId" type="id"/>
-        <field name="lastStatusEnumId" type="id"><description>IasDone or IasFailed</description></field>
+        <field name="lastStatusId" type="id"><description>IasDone or IasFailed</description></field>
         <field name="lastEndDate" type="date-time"/>
         <field name="lastActionId" type="id"/>
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
@@ -676,7 +707,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="instanceActionId" type="id" is-pk="true"/>
         <field name="appInstanceId" type="id"/>
         <field name="actionEnumId" type="id"/>
-        <field name="statusEnumId" type="id"/>
+        <field name="statusId" type="id"/>
         <field name="leaseId" type="id"/>
         <field name="machineAccess" type="text-indicator"/>
         <field name="gitDeploymentId" type="id"/>
@@ -705,8 +736,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.server.instance.AppInstance"/>
         <relationship type="one" title="Action" related="moqui.basic.Enumeration">
             <key-map field-name="actionEnumId"/></relationship>
-        <relationship type="one" title="Status" related="moqui.basic.Enumeration">
-            <key-map field-name="statusEnumId"/></relationship>
+        <relationship type="one" title="Status" related="moqui.basic.StatusItem"/>
         <index name="INST_ACTION_INST"><index-field name="appInstanceId"/><index-field name="startDate"/></index>
         <index name="INST_ACTION_DEPLOY"><index-field name="gitDeploymentId"/></index>
     </entity>
@@ -749,7 +779,7 @@ along with this software (see the LICENSE.md file). If not, see
             start; a preference always applies at once</description></field>
         <field name="managePermission" type="id-long"><description>A permission a change needs beside
             ADMIN_SETTINGS_MANAGE, if any</description></field>
-        <field name="operatorNote" type="text-medium"><description>How an operator changes a configuration value</description></field>
+        <field name="operatorNote" type="text-long"><description>How an operator changes a configuration value</description></field>
         <field name="sequenceNum" type="number-integer"/>
         <field name="disabled" type="text-indicator"><description>Y leaves the setting out</description></field>
         <relationship type="one" title="InstanceSettingValueType" related="moqui.basic.Enumeration">
@@ -920,7 +950,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="dataPermission" type="text-medium"/>
         <field name="describeService" type="text-medium"/>
         <field name="recoverService" type="text-medium"/>
-        <field name="idempotencyNote" type="text-medium"><description>What makes a repeat safe, in words, shown before
+        <field name="idempotencyNote" type="text-long"><description>What makes a repeat safe, in words, shown before
             an action is confirmed</description></field>
         <field name="ownerRoute" type="text-medium"><description>The owner's own place for such a record, as a key the
             application showing it resolves (never a URL)</description></field>
@@ -965,7 +995,7 @@ along with this software (see the LICENSE.md file). If not, see
             (RecoveryDescriptor, targetKind ServiceJob). The registration adds no right.</description>
         <field name="jobName" type="text-short" is-pk="true"/>
         <field name="title" type="text-medium"/>
-        <field name="description" type="text-medium"/>
+        <field name="description" type="text-long"/>
         <field name="ownerApp" type="text-short"/>
         <field name="managePermission" type="text-medium"/>
         <field name="scheduleEditable" type="text-indicator"/>
@@ -1059,7 +1089,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="direction" type="text-short"><description>import</description></field>
         <field name="title" type="text-medium"/>
         <field name="description" type="text-medium"/>
-        <field name="effectsNote" type="text-medium"><description>What applying it does, in words, shown before it is confirmed</description></field>
+        <field name="effectsNote" type="text-long"><description>What applying it does, in words, shown before it is confirmed</description></field>
         <field name="ownerApp" type="text-short"/>
         <field name="targetVersion" type="text-short"/>
         <field name="targetMode" type="text-short"><description>steps, rows or wizard</description></field>
@@ -1096,7 +1126,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="disabled" type="text-indicator"/>
     </entity>
     <entity entity-name="TransferBatch" package="moqui.server" cache="never">
-        <description>One export of an export target (state exported: who, the target, scopeKey, the selection and field
+        <description>One export of an export target (status exported: who, the target, scopeKey, the selection and field
             names in requestJson, rowCount, the file's name and the hash of its content, never the content; the record
             of the export, removed after the target's retention), or one import of a target that has no batch of its
             owner's (TransferTarget, targetMode rows), written by
@@ -1105,14 +1135,14 @@ along with this software (see the LICENSE.md file). If not, see
             the same batch. scopeKey is the scope the import is for (an organization), userId who staged it: the batch
             and its rows are read by that user, and by a holder of the target's view permission whom the target's scope
             service admits. requestJson holds the file's headers, the mapping, defaults, value mappings and batch
-            options; inputHash the revision of the last validation, which an apply must name (as its inputFingerprint). state is staged,
+            options; inputHash the revision of the last validation, which an apply must name (as its inputHash). Its status is staged,
             mapped, validated, applying, complete or partial. The staged rows are removed after the target's retention
             (purgedDate), the outcomes kept.</description>
         <field name="transferBatchId" type="id-long" is-pk="true"/>
         <field name="transferTargetId" type="id"/>
         <field name="scopeKey" type="id"/>
         <field name="userId" type="id"/>
-        <field name="state" type="text-short"/>
+        <field name="statusId" type="id"/>
         <field name="filename" type="text-medium"/>
         <field name="fileHash" type="text-medium"/>
         <field name="requestJson" type="text-very-long"/>
@@ -1123,7 +1153,36 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="appliedDate" type="date-time"/>
         <field name="completedDate" type="date-time"/>
         <field name="purgedDate" type="date-time"/>
+        <relationship type="one" title="TransferBatch" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="TRANSFER_BATCH_TARGET"><index-field name="transferTargetId"/><index-field name="stagedDate"/></index>
+        <seed-data>
+            <moqui.basic.StatusType statusTypeId="TransferBatch" description="Transfer batch"/>
+            <moqui.basic.StatusItem statusId="TbsStaged" statusTypeId="TransferBatch" sequenceNum="1" description="Staged"/>
+            <moqui.basic.StatusItem statusId="TbsMapped" statusTypeId="TransferBatch" sequenceNum="2" description="Mapped"/>
+            <moqui.basic.StatusItem statusId="TbsValidated" statusTypeId="TransferBatch" sequenceNum="3" description="Validated"/>
+            <moqui.basic.StatusItem statusId="TbsApplying" statusTypeId="TransferBatch" sequenceNum="4" description="Applying"/>
+            <moqui.basic.StatusItem statusId="TbsPartial" statusTypeId="TransferBatch" sequenceNum="5" description="Partial"/>
+            <moqui.basic.StatusItem statusId="TbsComplete" statusTypeId="TransferBatch" sequenceNum="6" description="Complete"/>
+            <moqui.basic.StatusItem statusId="TbsExported" statusTypeId="TransferBatch" sequenceNum="7" description="Exported"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsStaged" toStatusId="TbsMapped" transitionName="Map"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsStaged" toStatusId="TbsValidated" transitionName="Validate"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsMapped" toStatusId="TbsValidated" transitionName="Validate"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsValidated" toStatusId="TbsMapped" transitionName="Map"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsValidated" toStatusId="TbsApplying" transitionName="Apply"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsValidated" toStatusId="TbsPartial" transitionName="Apply in Part"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsValidated" toStatusId="TbsComplete" transitionName="Complete"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsApplying" toStatusId="TbsPartial" transitionName="Apply in Part"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsApplying" toStatusId="TbsComplete" transitionName="Complete"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsApplying" toStatusId="TbsMapped" transitionName="Map"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsApplying" toStatusId="TbsValidated" transitionName="Validate"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsPartial" toStatusId="TbsMapped" transitionName="Map"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsPartial" toStatusId="TbsValidated" transitionName="Validate"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsPartial" toStatusId="TbsApplying" transitionName="Apply"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsPartial" toStatusId="TbsComplete" transitionName="Complete"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsComplete" toStatusId="TbsMapped" transitionName="Map"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsComplete" toStatusId="TbsValidated" transitionName="Validate"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsComplete" toStatusId="TbsPartial" transitionName="Apply in Part"/>
+        </seed-data>
     </entity>
     <entity entity-name="TransferItem" package="moqui.server" cache="never">
         <description>One row of a TransferBatch: what the file held (sourceJson), what validation made of it (previewJson:

@@ -178,27 +178,47 @@ fn check_document_steward(ec: &ExecutionContext, id: &str, document: &str, chang
     }
     Ok(())
 }
-/// The fields or conditions of its document a dataset added (`fieldSeqIds`, `conditionSeqIds` of its admission row),
-/// the only ones its steward changes or removes.
-fn added_ids(row: Option<&moqui_core::entity::EntityValue>, field: &str) -> BTreeSet<String> {
-    row.and_then(|row| row.get(field))
-        .and_then(Value::as_str)
-        .map(|ids| {
-            ids.split(',')
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+/// The rows that name the fields and the conditions of its document a dataset added: entity and the id they hold.
+const ADDED_FIELDS: (&str, &str) = ("moqui.report.BusinessDatasetField", "fieldSeqId");
+const ADDED_CONDITIONS: (&str, &str) = ("moqui.report.BusinessDatasetCondition", "conditionSeqId");
+/// The fields or conditions of its document a dataset added, the only ones its steward changes or removes.
+fn added_ids(ec: &ExecutionContext, id: &str, (entity_name, field): (&str, &str)) -> Result<BTreeSet<String>, Error> {
+    let rows = metadata(ec, || {
+        entity(ec)?.find(entity_name)?.eq("datasetId", Value::string(id)).list()
+    })?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| row.get(field).and_then(Value::as_str).map(str::to_owned))
+        .collect())
 }
-/// `ids` as an admission row's list field: comma separated, or null when there is none.
-fn ids_value(ids: &BTreeSet<String>) -> Value {
-    if ids.is_empty() {
-        Value::Null
-    } else {
-        Value::string(ids.iter().map(String::as_str).collect::<Vec<_>>().join(","))
-    }
+/// Make the rows of a saved dataset `ids`.
+fn save_added(
+    ec: &ExecutionContext,
+    id: &str,
+    (entity_name, field): (&str, &str),
+    ids: &BTreeSet<String>,
+) -> Result<(), Error> {
+    let facade = entity(ec)?;
+    metadata(ec, || {
+        let stored = facade.find(entity_name)?.eq("datasetId", Value::string(id)).list()?;
+        let named = |row: &moqui_core::entity::EntityValue| row.get(field).and_then(Value::as_str).map(str::to_owned);
+        for row in stored
+            .iter()
+            .filter(|row| named(row).is_none_or(|seq| !ids.contains(&seq)))
+        {
+            row.delete(&facade)?;
+        }
+        for seq in ids {
+            if stored.iter().any(|row| named(row).as_deref() == Some(seq)) {
+                continue;
+            }
+            let mut row = facade.make_value(entity_name)?;
+            row.set("datasetId", Value::string(id));
+            row.set(field, Value::string(seq));
+            row.create(&facade)?;
+        }
+        Ok(())
+    })
 }
 fn admission_row(ec: &ExecutionContext, id: &str) -> Result<Option<moqui_core::entity::EntityValue>, Error> {
     metadata(ec, || {
@@ -744,16 +764,13 @@ pub fn create_business_dataset(
     row.set("stewardUserId", Value::string(&user));
     // a new dataset starts in review, whatever a row of the same id held
     // and owns no field or condition of its document yet
-    for field in [
-        "admittedDate",
-        "admittedByUserId",
-        "retiredDate",
-        "fieldSeqIds",
-        "conditionSeqIds",
-    ] {
+    for field in ["admittedDate", "admittedByUserId", "retiredDate"] {
         row.set(field, Value::Null);
     }
     save_admission(ec, &row, creating)?;
+    for added in [ADDED_FIELDS, ADDED_CONDITIONS] {
+        save_added(ec, id, added, &BTreeSet::new())?;
+    }
     let saved = definitions::read(ec, id)?;
     Ok(output(json!({"dataset": describe(ec, &saved)?})))
 }
@@ -1008,7 +1025,7 @@ pub fn store_business_dataset_fields(
     let document = text(&definition["body"], "documentType", "").to_owned();
     check_document_steward(ec, id, &document, true)?;
     // a field the dataset did not add (the document's own, another dataset's) is not changed or removed here
-    let mut added = added_ids(admission_row(ec, id)?.as_ref(), "fieldSeqIds");
+    let mut added = added_ids(ec, id, ADDED_FIELDS)?;
     let facade = entity(ec)?;
     let existing: Vec<_> = metadata(ec, || {
         facade
@@ -1160,8 +1177,8 @@ pub fn store_business_dataset_fields(
         Ok(())
     })?;
     admission.set("fieldsChangedDate", moqui_core::user::now_value());
-    admission.set("fieldSeqIds", ids_value(&added));
     save_admission(ec, &admission, creating)?;
+    save_added(ec, id, ADDED_FIELDS, &added)?;
     recompile(ec, &document)?;
     let saved = definitions::read(ec, id)?;
     Ok(output(json!({"dataset": describe(ec, &saved)?})))
@@ -1184,7 +1201,7 @@ pub fn store_business_dataset_conditions(
     let document = text(&definition["body"], "documentType", "").to_owned();
     check_document_steward(ec, id, &document, true)?;
     // a condition the dataset did not add (a Tools one, another dataset's) is not changed or removed here (SEC-TLS-92)
-    let mut added = added_ids(admission_row(ec, id)?.as_ref(), "conditionSeqIds");
+    let mut added = added_ids(ec, id, ADDED_CONDITIONS)?;
     let facade = entity(ec)?;
     let names: BTreeSet<String> = metadata(ec, || {
         facade
@@ -1306,8 +1323,8 @@ pub fn store_business_dataset_conditions(
         Ok(())
     })?;
     admission.set("fieldsChangedDate", moqui_core::user::now_value());
-    admission.set("conditionSeqIds", ids_value(&added));
     save_admission(ec, &admission, creating)?;
+    save_added(ec, id, ADDED_CONDITIONS, &added)?;
     recompile(ec, &document)?;
     let saved = definitions::read(ec, id)?;
     Ok(output(json!({"dataset": describe(ec, &saved)?})))

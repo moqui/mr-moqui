@@ -81,7 +81,7 @@ const ms = (value) => {
 }
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
+const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).orderByKey().list())
 const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const property = (selector) => String(ec.factory.getConfValue(selector) || '').trim()
 const isObject = (value) => value != null && typeof value === 'object' && !Array.isArray(value)

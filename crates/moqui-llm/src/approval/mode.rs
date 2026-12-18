@@ -376,7 +376,7 @@ pub fn files_written(ctx: &TurnContext<'_>) -> Vec<Json> {
             .condition(moqui_db::sql::Condition::is_in("agentRunId", runs))
             .eq("targetKind", Value::string(super::TargetKind::File.as_str()))
             .eq("statusId", Value::string(super::ApprovalStatus::Executed.status_id()))
-            .order_by("createdDate", false)
+            .order_by("requestedDate", false)
             .disable_authz()
             .list()?
             .values()

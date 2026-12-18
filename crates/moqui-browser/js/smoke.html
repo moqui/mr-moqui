@@ -24,7 +24,7 @@ async function step(label, fields, test = () => true) {
     return response;
 }
 async function rows(testId) {
-    const found = await moqui.request({ op: 'find', entity: 'moqui.test.TestEntity', equals: { testId } });
+    const found = await moqui.request({ op: 'find', entity: 'moqui.browser.SmokeRow', equals: { testId } });
     return found.ok ? found.result.length : `error ${found.error}`;
 }
 const port = location.port;
@@ -41,9 +41,9 @@ say(`restored ${await rows('C1')} row(s) from OPFS`);
 await step('render', { op: 'render', root: '/moqui/runtime/screen/Hello.xml', path: '', parameters: { name: 'chrome' } },
     (result) => result.body.includes('Hello chrome from Moqui in WASM'));
 at = performance.now();
-await step('store', { op: 'store', entity: 'moqui.test.TestEntity', fields: { testId: 'C1', testMedium: 'chrome' } });
+await step('store', { op: 'store', entity: 'moqui.browser.SmokeRow', fields: { testId: 'C1', testMedium: 'chrome' } });
 say(`store ${Math.round(performance.now() - at)} ms`);
-await step('find', { op: 'find', entity: 'moqui.test.TestEntity', equals: { testId: 'C1' } },
+await step('find', { op: 'find', entity: 'moqui.browser.SmokeRow', equals: { testId: 'C1' } },
     (found) => found.length === 1 && found[0].testMedium === 'chrome');
 // remote-rest through fetch, suspended under JSPI.
 await step('remote-rest get#Echo', { op: 'callService', name: 'moqui.browser.SmokeServices.get#Echo', parameters: { port, note: 'hi' } },
@@ -63,7 +63,7 @@ const cancelled = await slow;
 const cancelOk = !cancelled.ok && /cancelled by the smoke page/.test(cancelled.error) && (await rows(`X1-${run}`)) === 0;
 if (!cancelOk) failed = true;
 say(`${cancelOk ? 'ok  ' : 'FAIL'} cancel while suspended: ${cancelled.ok ? 'call succeeded' : cancelled.error.split('\n')[0]}`);
-await step('a call after the cancel', { op: 'find', entity: 'moqui.test.TestEntity', equals: { testId: `R0-${run}` } },
+await step('a call after the cancel', { op: 'find', entity: 'moqui.browser.SmokeRow', equals: { testId: `R0-${run}` } },
     (found) => found.length === 1);
 document.getElementById('result').textContent = failed ? 'SMOKE FAILED' : 'SMOKE OK';
 </script>

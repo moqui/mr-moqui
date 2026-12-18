@@ -833,7 +833,7 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
     // Before the factory boots, so the ports a user already set stay as they are.
     #[cfg(feature = "embedded-postgres")]
     let serve_setup = args.serve.is_some().then(serve::Setup::before_boot);
-    #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+    #[cfg(any(feature = "postgres", feature = "mysql"))]
     crate::TEST_CONFS.store(true, std::sync::atomic::Ordering::Relaxed);
     let tree = suite_tree(args.acceptance, false);
     check_stale_acceptance(&runtime, args.acceptance, &args.components)?;

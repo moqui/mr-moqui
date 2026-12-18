@@ -25,7 +25,7 @@ use moqui_lib::object::Value;
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::{EntityFacade, EntityValue};
 
-use super::{field, opt, parameters, plan, JOB_RUN};
+use super::{field, opt, parameters, plan, word_of, JOB_RUN};
 
 const CREATE_STATUS: &str = "org.moqui.git.GitServices.create#GitCommitStatus";
 
@@ -154,7 +154,7 @@ pub fn write_job(entity: &EntityFacade, run: &EntityValue, job: &EntityValue, de
         &field(job, "jobName").unwrap_or_default(),
         &field(job, "matrixKey").unwrap_or_default(),
     );
-    let state = state_of(&field(job, "statusId").unwrap_or_default());
+    let state = state_of(&word_of(job).unwrap_or_default());
     let written = write(
         &repository,
         &commit,

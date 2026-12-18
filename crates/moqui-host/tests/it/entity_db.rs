@@ -584,7 +584,9 @@ fn a_view_read_sees_the_frames_held_rows_through_shadowed_tables() {
         "moqui.basic.Enumeration",
         "moqui.edge.EdgeQueueItem",
     );
-    facade.check_tables(&[kind, enumeration, queue]).unwrap();
+    facade
+        .check_tables(&[kind, enumeration, "moqui.basic.StatusItem", queue])
+        .unwrap();
     let put = |entity: &str, fields: &[(&str, Value)]| {
         let mut row = facade.make_value(entity).unwrap();
         for (name, value) in fields {
@@ -596,12 +598,14 @@ fn a_view_read_sees_the_frames_held_rows_through_shadowed_tables() {
         put(kind, &[("enumTypeId", Value::string(id))]);
     }
     // the queue item's direction and status
-    for id in ["EdqOut", "EdqsQueued"] {
-        put(
-            enumeration,
-            &[("enumId", Value::string(id)), ("enumTypeId", Value::string("SHQ"))],
-        );
-    }
+    put(
+        enumeration,
+        &[
+            ("enumId", Value::string("EdqOut")),
+            ("enumTypeId", Value::string("SHQ")),
+        ],
+    );
+    put("moqui.basic.StatusItem", &[("statusId", Value::string("EdqsQueued"))]);
     for (id, of) in [("SH1", "SHA"), ("SH2", "SHA"), ("SH3", "SHA")] {
         put(
             enumeration,
@@ -622,7 +626,7 @@ fn a_view_read_sees_the_frames_held_rows_through_shadowed_tables() {
             ("conversationKey", Value::string("c")),
             ("idempotencyKey", Value::string(id)),
             ("payloadSize", Value::I64(size)),
-            ("statusEnumId", Value::string("EdqsQueued")),
+            ("statusId", Value::string("EdqsQueued")),
             (
                 "createdDate",
                 Value::Timestamp(jiff::Timestamp::from_millisecond(millis).unwrap()),
