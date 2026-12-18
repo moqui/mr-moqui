@@ -70,7 +70,7 @@ pub const DEFAULT_HELPER_IDLE_EXIT_MINUTES: u64 = 30;
 pub const HELPER_SPILL: &str = "tmp/ml-helper";
 
 /// The `ml` conf element: `<ml enabled models-location model-roots download threads max-concurrent max-memory-mb
-/// idle-unload-minutes device isolation helper helper-idle-exit-minutes map-weights/>`.
+/// idle-unload-minutes parked-mb device isolation helper helper-idle-exit-minutes map-weights/>`.
 #[derive(Debug, Clone)]
 pub struct MlSettings {
     pub enabled: bool,
@@ -84,6 +84,9 @@ pub struct MlSettings {
     pub max_concurrent: usize,
     pub max_memory_mb: u64,
     pub idle_unload_minutes: u64,
+    /// `ml@parked-mb`: the `parked_mb` of a catalog model that offers it and whose entry sets none (Qwen4's RAM for
+    /// conversations parked off its GPUs); a model's row sets its own over it.
+    pub parked_mb: u64,
     pub device: DeviceKind,
     pub isolation: Isolation,
     /// `ml@helper`: `auto` (a GPU helper whose GPU works, else the CPU helper), or a program's name or path
@@ -205,6 +208,7 @@ impl MlSettings {
             },
             max_memory_mb: number("max-memory-mb", 0),
             idle_unload_minutes: number("idle-unload-minutes", DEFAULT_IDLE_UNLOAD_MINUTES),
+            parked_mb: number("parked-mb", moqui_ml_meta::catalog::DEFAULT_PARKED_MB),
             device,
             isolation,
             helper: match text("helper") {
@@ -396,9 +400,10 @@ impl Sources {
         &self.components
     }
 
-    /// Every component's `ml/catalog.json`, merged in order. A file that does not read is logged and skipped; an entry
-    /// that does not check, or repeats an id, is logged and skipped by the catalog.
-    pub fn catalog(&self) -> Catalog {
+    /// Every component's `ml/catalog.json`, merged in order, with the defaults of `ml`'s settings (`parked-mb`) for
+    /// the entries that set none. A file that does not read is logged and skipped; an entry that does not check, or
+    /// repeats an id, is logged and skipped by the catalog.
+    pub fn catalog(&self, ml: &MlSettings) -> Catalog {
         let mut catalog = Catalog::default();
         for (name, dir) in &self.components {
             let file = dir.join("ml").join("catalog.json");
@@ -413,6 +418,7 @@ impl Sources {
                 tracing::error!("the model catalog {source} was not read, and its models are left out: {message}");
             }
         }
+        catalog.default_setting("parked_mb", &serde_json::json!(ml.parked_mb));
         catalog
     }
 

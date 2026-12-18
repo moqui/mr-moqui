@@ -72,6 +72,7 @@ impl Standalone {
                 tracing::error!("the model catalog {source} was not read, and its models are left out: {message}");
             }
         }
+        catalog.default_setting("parked_mb", &serde_json::json!(settings.parked_mb));
         let store = Store::new(
             settings.engine.models_location.clone(),
             settings.engine.model_roots.clone(),

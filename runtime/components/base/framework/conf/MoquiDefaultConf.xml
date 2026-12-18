@@ -1394,7 +1394,9 @@
         physical cores, so to leave cores free set both in the server's environment), max-concurrent the
         session threads (auto: on a GPU helper two for each live leg it serves, two per 16 GB, and two more, at least
         4), max-memory-mb what loaded models may hold in all (0: no cap beyond the free memory),
-        idle-unload-minutes how long a model with no caller stays loaded (0: unloaded at once). device is cpu, metal,
+        idle-unload-minutes how long a model with no caller stays loaded (0: unloaded at once), parked-mb the RAM in
+        MiB a model that parks conversations off its GPUs (Qwen4) may park them in, where its catalog entry and its
+        Set up page set none (0: none parked). device is cpu, metal,
         cuda, vulkan or auto: auto by default, the best GPU the helper has (CUDA, then Metal, then a discrete Vulkan
         GPU, then an integrated one that beat the CPU in a short probe, its result kept in the models location's
         .kernels), else the CPU; cpu keeps the models off a GPU; cuda:1 names nvidia-smi's second GPU, vulkan:1 the
@@ -1408,7 +1410,7 @@
         docs/ai/Built-In-Models.md): false where
         the model files are on a network filesystem, where a map may fault when the server goes away. -->
     <ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-            max-memory-mb="0" idle-unload-minutes="120" device="auto" isolation="in-process"
+            max-memory-mb="0" idle-unload-minutes="120" parked-mb="8192" device="auto" isolation="in-process"
             helper="auto" helper-idle-exit-minutes="30" map-weights="true"/>
 
     <!-- Media processing (plans/archive/Media.md §2.2, §2.3; docs/interfaces/Media-Helper.md): video and audio probed,

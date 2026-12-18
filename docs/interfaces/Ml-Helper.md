@@ -353,6 +353,7 @@ moqui-ml-helper serve --listen 127.0.0.1:8090 [--config helper.toml] [--models <
   max-concurrent = 4                # ml@max-concurrent, or "auto"
   max-memory-mb = 0                 # ml@max-memory-mb
   idle-unload-minutes = 120         # ml@idle-unload-minutes
+  parked-mb = 8192                  # ml@parked-mb
   map-weights = true                # ml@map-weights: false for model files on a network filesystem
   listen = "127.0.0.1:8090"         # serve's --listen, --keys, --tls-cert and --tls-key, which override these
   keys = "keys.txt"

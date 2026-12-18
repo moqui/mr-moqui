@@ -501,6 +501,19 @@ impl Catalog {
         self.models.iter().find(|m| m.id == id)
     }
 
+    /// `value` as setting `name` of each entry that offers it (`settings_offered`) and sets none of its own: a default
+    /// of the conf's, such as `ml@parked-mb` for `parked_mb`. A model's row still sets it over the entry.
+    pub fn default_setting(&mut self, name: &str, value: &serde_json::Value) {
+        for entry in &mut self.models {
+            if !entry.settings_offered.iter().any(|offered| offered.name == name) {
+                continue;
+            }
+            if let Some(settings) = entry.settings.as_object_mut() {
+                settings.entry(name).or_insert_with(|| value.clone());
+            }
+        }
+    }
+
     /// The variants of family `name`, in the catalogs' order; none when it is no family.
     pub fn family(&self, name: &str) -> Vec<&CatalogEntry> {
         self.models
@@ -605,6 +618,10 @@ struct RawFile {
 
 /// The working memory assumed when an entry gives none.
 pub const DEFAULT_WORKING_MB: u64 = 256;
+
+/// The default of `ml@parked-mb` (MoquiDefaultConf.xml has the same): the RAM, in MiB, a model that parks conversations
+/// off its GPUs (Qwen4) may park them in, where its catalog entry and its row set none.
+pub const DEFAULT_PARKED_MB: u64 = 8192;
 
 fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, String> {
     let raw: RawEntry = serde_json::from_value(raw.clone()).map_err(|e| e.to_string())?;
