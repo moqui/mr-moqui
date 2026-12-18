@@ -304,9 +304,18 @@ impl Task {
     }
 }
 
+// Code channels share the task record but settle their own handoffs. Older native rows have no mode.
+pub(super) fn native_task() -> Condition {
+    Condition::or(vec![
+        Condition::is_null("mode"),
+        Condition::not_equals("mode", Value::string("code")),
+    ])
+}
+
 fn tasks(facade: &EntityFacade, field: &str, id: &str) -> Result<Vec<Task>, Error> {
     Ok(facade
         .find(TASK)?
+        .condition(native_task())
         .eq(field, Value::string(id))
         .order_by("createdDate", false)
         .order_by("taskId", false)
@@ -344,6 +353,7 @@ pub(crate) fn of_conversation(facade: &EntityFacade, conversation_id: &str) -> R
 pub(crate) fn with_user(facade: &EntityFacade, user_id: &str) -> Result<Vec<Task>, Error> {
     Ok(facade
         .find(TASK)?
+        .condition(native_task())
         .eq("userId", Value::string(user_id))
         .eq("deliveryStatusId", Value::string(Delivery::WithUser.status_id()))
         .order_by("askedDate", false)
@@ -910,6 +920,7 @@ pub(crate) fn wait_over(facade: &EntityFacade, run_id: &str, key: &str) -> Resul
 pub(super) fn left_at_work(facade: &EntityFacade, most: i64) -> Result<Vec<String>, Error> {
     let rows = facade
         .find(TASK)?
+        .condition(native_task())
         .eq("statusId", Value::string(TaskState::Canceled.status_id()))
         .condition(Condition::is_null("settledDate"))
         .order_by("endedDate", true)
@@ -956,6 +967,7 @@ pub(crate) fn waiting(facade: &EntityFacade, run_ids: Vec<Value>) -> Result<BTre
     }
     let rows = facade
         .find(TASK)?
+        .condition(native_task())
         .condition(Condition::is_in("parentRunId", run_ids))
         .condition(Condition::or(vec![
             Condition::equals("statusId", Value::string(TaskState::Working.status_id())),

@@ -50,7 +50,7 @@ pub(crate) const ASK: &str = "moqui.agent.code.AgentChannelAsk";
 pub(crate) const CLAIM: &str = "moqui.agent.code.AgentFileClaim";
 pub(crate) const FINDING: &str = "moqui.agent.code.AgentChannelFinding";
 pub(crate) const MESSAGE: &str = "moqui.agent.AgentMessage";
-pub(crate) const TASK: &str = "moqui.agent.code.AgentDelegatedTask";
+pub(crate) const TASK: &str = "moqui.agent.AgentDelegatedTask";
 
 /// The `conversationKind` of a channel.
 pub const KIND: &str = "agentChannel";

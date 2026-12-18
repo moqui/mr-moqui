@@ -136,8 +136,34 @@ fn states(facade: &EntityFacade, ch: &str, run: &str) -> Vec<String> {
 fn task(facade: &EntityFacade, id: &str) {
     let mut row = facade.make_value(TASK).unwrap();
     row.set("taskId", Value::string(id));
+    row.set("mode", Value::string("code"));
     row.set("parentRunId", Value::string("P"));
     row.create(facade).unwrap();
+}
+
+#[test]
+fn code_handoffs_leave_native_worker_tasks_alone() {
+    let facade = facade();
+    let mut row = facade.make_value(TASK).unwrap();
+    row.set("taskId", Value::string("native"));
+    row.set("mode", Value::string("async"));
+    row.set("statusId", Value::string("AgdtWorking"));
+    row.create(&facade).unwrap();
+    assert_eq!(
+        finish(&facade, "native", Cause::Lost, &Handoff::default(), T).unwrap(),
+        None
+    );
+    assert!(notice(&facade, "native").unwrap().is_none());
+    let row = facade
+        .find(TASK)
+        .unwrap()
+        .eq("taskId", Value::string("native"))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(text_of(&row, "statusId").as_deref(), Some("AgdtWorking"));
+    assert!(text_of(&row, "terminalCause").is_none());
 }
 
 #[test]
@@ -527,6 +553,7 @@ fn am06_the_handoff_lists_confirmed_work_and_gaps() {
         .one()
         .unwrap()
         .unwrap();
+    assert_eq!(text_of(&stored, "statusId").as_deref(), Some("AgdtFailed"));
     let stored: serde_json::Value = serde_json::from_str(&text_of(&stored, "handoffJson").unwrap()).unwrap();
     assert_eq!(
         (stored["editsUnknown"].as_bool(), stored["confirmedCursor"].as_str()),

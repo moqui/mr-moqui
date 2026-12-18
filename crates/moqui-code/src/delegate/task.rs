@@ -99,7 +99,7 @@ impl Handoff {
 }
 
 /// Record the end of a task. Returns the recorded cause: this one, or the one that won before. `None` when there is
-/// no such task.
+/// no such code task.
 ///
 /// # Errors
 ///
@@ -114,6 +114,7 @@ pub fn finish(
     in_tx(facade, TASK, || {
         let Some(mut row) = facade
             .find(TASK)?
+            .eq("mode", Value::string("code"))
             .eq("taskId", Value::string(task_id))
             .for_update(true)
             .disable_authz()
@@ -121,11 +122,16 @@ pub fn finish(
         else {
             return Ok(None);
         };
-        if let Some(recorded) = text_of(&row, "terminalCause").as_deref().and_then(Cause::parse) {
-            return Ok(Some(recorded));
+        if let Some(recorded) = text_of(&row, "terminalCause") {
+            return Ok(Cause::parse(&recorded));
         }
+        let status = match cause {
+            Cause::Completed => "AgdtCompleted",
+            Cause::Cancelled => "AgdtCanceled",
+            Cause::Failed | Cause::Lost => "AgdtFailed",
+        };
         row.set("terminalCause", Value::string(cause.name()));
-        row.set("statusId", Value::string(cause.name()));
+        row.set("statusId", Value::string(status));
         row.set("handoffJson", Value::string(handoff.projection(|_| true).to_string()));
         row.set("endedDate", stamp(now));
         row.update(facade)?;
@@ -141,6 +147,7 @@ pub fn finish(
 pub fn resume_point(facade: &EntityFacade, task_id: &str) -> Result<Option<String>, Error> {
     Ok(facade
         .find(TASK)?
+        .eq("mode", Value::string("code"))
         .eq("taskId", Value::string(task_id))
         .disable_authz()
         .one()?
@@ -159,6 +166,7 @@ pub fn resume_point(facade: &EntityFacade, task_id: &str) -> Result<Option<Strin
 pub fn notice(facade: &EntityFacade, task_id: &str) -> Result<Option<serde_json::Value>, Error> {
     Ok(facade
         .find(TASK)?
+        .eq("mode", Value::string("code"))
         .eq("taskId", Value::string(task_id))
         .disable_authz()
         .one()?
@@ -191,6 +199,7 @@ pub fn notify_parent(
     in_tx(facade, CHANNEL, || {
         let Some(task) = facade
             .find(TASK)?
+            .eq("mode", Value::string("code"))
             .eq("taskId", Value::string(task_id))
             .disable_authz()
             .one()?

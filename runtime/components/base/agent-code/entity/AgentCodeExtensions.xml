@@ -18,6 +18,13 @@ along with this software (see the LICENSE.md file). If not, see
 
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- The framework owns the task, its terminal cause and both status fields. -->
+    <extend-entity entity-name="AgentDelegatedTask" package="moqui.agent">
+        <field name="handoffJson" type="text-very-long" ai-opt-out="true">
+            <description>Checkpoint and path metadata for a code channel. Only mode code uses it.</description>
+        </field>
+    </extend-entity>
+
     <extend-entity entity-name="LlmCall" package="moqui.llm">
         <field name="costBasis" type="text-short"><description>api, estimate, unknown (plan 18 §2). A call the agent
             broker routed has source broker.</description></field>
