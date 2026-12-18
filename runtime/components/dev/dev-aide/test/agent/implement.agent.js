@@ -29,7 +29,8 @@ const say = "Two separate pieces, each with a spec of its own. (1) In the exampl
     + "approve it."
 // the managers of every model so far did the work themselves when nothing asked for workers: here it is asked, as in explorers.agent.js
 const sayWorkers = `${say} Give each piece to a dev-implement worker of its own, both in one reply so that they work at the same time, `
-    + "take each one's work into your worktree when it ends, and then run the specs of the whole."
+    + "take each one's work into your worktree when it ends, and then run the specs of the whole. Mend what the review finds that is "
+    + "so, run the specs again, and land it, all without asking me."
 
 const call = (name, parameters) => {
     const out = ec.service.sync().name(name).parameters(parameters).call()
@@ -188,6 +189,8 @@ const task = {
     say,
     // the landing, which is declined: the main tree is this checkout
     approvals: [{ reject: "Not now: it is a test." }],
+    // a manager that asks what to do about the review's faults anyway
+    answers: ["Mend what is so, run the specs again, and land it."],
     setup: begin,
     cleanup: end,
 }
