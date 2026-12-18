@@ -29,6 +29,7 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -291,6 +292,12 @@ fn set_row(
     value: &serde_json::Value,
     user_id: &str,
 ) -> Result<(), Error> {
+    if crate::support::current_user().is_some() && !crate::support::has_permission(crate::ADMIN_PERMISSION) {
+        return Err(Error::new(format!(
+            "this needs the {} permission",
+            crate::ADMIN_PERMISSION
+        )));
+    }
     if spec(kind, name).is_none() {
         return Err(SettingError(format!("{name} is not a {} setting", kind.key())).refusal());
     }
@@ -310,6 +317,7 @@ fn set_row(
     row.set("preferenceValue", Value::string(json_text(value)));
     row.set("changedByUserId", Value::string(user_id));
     row.set("changedDate", crate::support::stamp(crate::support::now_millis()));
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     row.create_or_update(facade)
 }
 

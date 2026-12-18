@@ -468,7 +468,10 @@ cuda_stubs 13.1
 cuda_stubs 13.0
 cuda_stubs 13.3
 # the PATH without any directory that has an nvcc, so the lookup's later places are the ones tried
-nonvcc_path=
+# Keep the fixture driver on PATH without exposing its nvcc or consulting the host driver.
+mkdir -p "$FIX/cuda-driver"
+ln -s "$FIX/cuda-13.1/bin/nvidia-smi" "$FIX/cuda-driver/nvidia-smi"
+nonvcc_path="$FIX/cuda-driver"
 for dir in $(printf '%s\n' "$PATH" | tr ':' ' '); do
     [ -e "$dir/nvcc" ] || nonvcc_path=${nonvcc_path:+$nonvcc_path:}$dir
 done

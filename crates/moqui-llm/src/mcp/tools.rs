@@ -977,7 +977,7 @@ impl CallRun {
         let engine = run::engine(ctx.factory);
         let node = engine.node().to_string();
         let lease = run::lease::lease_millis(ctx.factory);
-        let now = run::now_millis();
+        let now = moqui_core::cluster::db_now(facade);
         let spec = tool.spec();
         let started = quietly(|| {
             in_tx(
@@ -1063,7 +1063,8 @@ impl CallRun {
                         ("toolCallCount", Value::I64(1)),
                         ("submittedDate", run::stamp(now)),
                         ("leaseOwner", Value::string(&node)),
-                        ("leaseExpireDate", run::stamp(now + lease)),
+                        ("leaseExpireDate", run::stamp(now.saturating_add(lease))),
+                        ("leaseGeneration", Value::I64(1)),
                     ] {
                         row.set(field, value);
                     }
@@ -1136,7 +1137,7 @@ impl CallRun {
                 return Err(McpError::internal("the call could not be started"));
             }
         };
-        let local = engine.local(&run_id);
+        let local = engine.claimed(&run_id, 1);
         local.busy.store(true, Ordering::SeqCst);
         let call_run = Self {
             run: RunRef {
@@ -1148,6 +1149,7 @@ impl CallRun {
             local,
         };
         let mut sink = EventSink::new(ctx.factory, facade, &run_id, &ctx.user.user_id);
+        sink.hold_at(Some(1));
         if let Err(error) =
             quietly(|| run::transition(facade, &mut sink, &run_id, RunState::Working, &Change::default()))
         {
@@ -1161,6 +1163,7 @@ impl CallRun {
     /// Call (or resume, with `input`) the tool in the run, as the caller.
     fn invoke(&self, ctx: &Ctx<'_>, tool: &dyn AgentTool, args: &Json, input: Option<&ToolInput>) -> ToolOutcome {
         let mut sink = EventSink::new(ctx.factory, &ctx.facade, &self.run.run_id, &ctx.user.user_id);
+        sink.hold_at(self.local.generation());
         let mut budget = Budget::default();
         let mut screen =
             matches!(tool.spec().name.as_str(), SCREEN | PRESENT).then(|| ScreenHandle::new(&self.run.conversation_id));
@@ -1297,6 +1300,7 @@ impl CallRun {
     fn end(&self, ctx: &Ctx<'_>, text: &str, is_error: bool, answer: &Json) -> Result<(), McpError> {
         let facade = &ctx.facade;
         let mut sink = EventSink::new(ctx.factory, facade, &self.run.run_id, &ctx.user.user_id);
+        sink.hold_at(self.local.generation());
         let holder = sink.holder().clone();
         let status = if is_error { "AgtcFailed" } else { "AgtcDone" };
         let ended = quietly(|| {
@@ -1365,6 +1369,7 @@ impl CallRun {
     fn pause(&self, ctx: &Ctx<'_>, pause: tools::Pause) -> Result<(), McpError> {
         let facade = &ctx.facade;
         let mut sink = EventSink::new(ctx.factory, facade, &self.run.run_id, &ctx.user.user_id);
+        sink.hold_at(self.local.generation());
         let holder = sink.holder().clone();
         if let Some((event, payload)) = &pause.event {
             sink.emit(event, payload.clone());
@@ -1401,6 +1406,7 @@ impl CallRun {
     /// The call cannot go on here: the run is Canceled, which expires its approval.
     fn cancel(&self, ctx: &Ctx<'_>, why: &str) {
         let mut sink = EventSink::new(ctx.factory, &ctx.facade, &self.run.run_id, &ctx.user.user_id);
+        sink.hold_at(self.local.generation());
         let canceled = quietly(|| {
             run::transition(
                 &ctx.facade,
@@ -1627,16 +1633,17 @@ fn resume(
         local,
     };
     let lease = run::lease::lease_millis(ctx.factory);
-    if !matches!(
-        quietly(|| run::lease::claim(facade, &claims.cid, engine.node(), lease)),
-        Ok(true)
-    ) {
+    let Ok(Some(generation)) = quietly(|| run::lease::claim_generation(facade, &claims.cid, engine.node(), lease))
+    else {
         engine.forget(&claims.cid);
         return wait();
-    }
+    };
+    call_run.local.set_generation(generation);
     let row = quietly(|| run::load_run(facade, &claims.cid)).ok().flatten();
     let Some(row) = row.filter(|row| row.state.is_paused()) else {
-        if let Err(error) = quietly(|| run::lease::release(facade, &claims.cid, engine.node())) {
+        if let Err(error) =
+            quietly(|| run::lease::release_generation(facade, &claims.cid, engine.node(), Some(generation)))
+        {
             tracing::error!(
                 "the lease of MCP call run {} could not be given up: {error}",
                 claims.cid
@@ -1656,6 +1663,7 @@ fn resume(
     };
     call_run.run.conversation_id.clone_from(&row.conversation_id);
     let mut sink = EventSink::new(ctx.factory, facade, &claims.cid, &ctx.user.user_id);
+    sink.hold_at(Some(generation));
     let went_on = quietly(|| -> Result<(), moqui_lib::error::Error> {
         run::transition(facade, &mut sink, &claims.cid, RunState::Working, &Change::default())?;
         // the decision's input is read here, from the approval, not by a step

@@ -391,6 +391,14 @@ pub(crate) async fn upgrade(
 pub(crate) struct RequestSite(Option<SiteOrigin>, Option<std::net::IpAddr>, bool);
 
 impl RequestSite {
+    /// Compare with this listener or its trusted proxy. An additional CORS origin is a separate site.
+    #[cfg(feature = "code")]
+    pub(crate) fn same_origin(&self, origin: &str) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|own| SiteOrigin::parse(origin).as_ref() == Some(own))
+    }
+
     /// Whether the request is https (this listener's TLS, or a believed proxy's `X-Forwarded-Proto`): its session
     /// cookie's name ([`moqui_core::user::session_cookie_name`]).
     pub(crate) fn https(&self) -> bool {

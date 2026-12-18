@@ -376,6 +376,7 @@ pub(crate) fn sweep(factory: &Arc<ExecutionContextFactory>) {
                 find.eq("statusId", Value::string(RunState::InputRequired.status_id()))
                     .condition(Condition::is_in("pauseKindEnumId", alone()))
                     .condition(Condition::is_null("externalHarnessId"))
+                    .condition(Condition::is_null("durableJobRunId"))
             })
         })
     });

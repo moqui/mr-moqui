@@ -70,11 +70,12 @@ pub(crate) fn release(factory: Arc<ExecutionContextFactory>) {
 }
 
 /// [`on_pool`] with authorization off for the whole job, for SFTP: its calls run as no user, and the `SSH_SFTP`
-/// permission checked at login is the gate; and for the edge link's and the manager link's own bookkeeping.
+/// permission checked at login is the gate. Terminal audit, edge and manager tasks also use it for internal bookkeeping.
 #[cfg(any(
     feature = "ssh",
     feature = "inbound-smtp",
     feature = "edge",
+    all(feature = "devtools", feature = "tui"),
     all(feature = "manage", feature = "instances")
 ))]
 pub(crate) async fn on_pool_without_authz<T, F>(factory: &Weak<ExecutionContextFactory>, job: F) -> Result<T, CoreError>

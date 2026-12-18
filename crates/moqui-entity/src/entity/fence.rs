@@ -226,6 +226,8 @@ enum Kind {
     Lifted,
     /// A sim preview: writes go to the overlay, no side effect; never lifted.
     Sim,
+    /// Local workflow execution allows entity writes, but no external effects.
+    Local,
     /// A permit for a remote call to one origin, over the fence below it: it decides nothing else.
     Remote,
     /// The fence of a tool that changes one document: as the read fence, but for live changes of that document.
@@ -364,6 +366,19 @@ pub fn enter_sim(label: impl Into<String>) -> FenceGuard {
     }
 }
 
+/// Restrict an action to local writes. Read and simulation restrictions still apply.
+pub fn enter_local(label: impl Into<String>) -> FenceGuard {
+    FenceGuard {
+        depth: push(Kind::Local, Some(label.into())),
+        _thread: PhantomData,
+    }
+}
+
+/// An inner read or lift cannot authorize an external effect inside a local action.
+pub fn local_active() -> bool {
+    FENCE.with(|stack| stack.borrow().iter().any(|frame| frame.kind == Kind::Local))
+}
+
 /// Lift the read fence until the guard drops: an approved write inside a fenced render. A sim preview stays fenced.
 pub fn lift() -> LiftGuard {
     LiftGuard {
@@ -430,6 +445,9 @@ pub fn enter_document(label: impl Into<String>, document: Document) -> FenceGuar
 /// are still refused, and so are the agent's own records. With no such fence, or another document's, None: nothing
 /// changes.
 pub fn own_save(names: &[(&str, &str)]) -> Option<LiftGuard> {
+    if local_active() {
+        return None;
+    }
     let (at, _) = in_force().filter(|(_, kind)| matches!(kind, Kind::Document | Kind::Saving))?;
     is_own(at, names).then(|| LiftGuard {
         depth: push(Kind::Saving, None),
@@ -447,7 +465,7 @@ fn is_own(at: usize, names: &[(&str, &str)]) -> bool {
 }
 
 /// The frame that decides now: a firm fence anywhere, else the read fence or a document's on top (a remote permit above
-/// it aside), else a sim preview anywhere below, with its index. A save of a document's own is decided by its stretch,
+/// it aside), else a sim preview, else a local action, with its index. A save of a document's own is decided by its stretch,
 /// with the index of the document's fence, which keeps what it refuses.
 fn in_force() -> Option<(usize, Kind)> {
     FENCE.with(|stack| {
@@ -455,19 +473,29 @@ fn in_force() -> Option<(usize, Kind)> {
         if let Some(firm) = stack.iter().position(|frame| frame.kind == Kind::Firm) {
             return Some((firm, Kind::Firm));
         }
-        let last = stack.iter().rposition(|frame| frame.kind != Kind::Remote)?;
-        match stack[last].kind {
-            kind @ (Kind::Read | Kind::Document) => return Some((last, kind)),
-            Kind::Saving => {
-                let fence = stack.iter().rposition(|frame| frame.kind == Kind::Document)?;
-                return Some((fence, Kind::Saving));
+        let last = stack
+            .iter()
+            .rposition(|frame| !matches!(frame.kind, Kind::Remote | Kind::Local));
+        if let Some(last) = last {
+            match stack[last].kind {
+                kind @ (Kind::Read | Kind::Document) => return Some((last, kind)),
+                Kind::Saving => {
+                    let fence = stack.iter().rposition(|frame| frame.kind == Kind::Document)?;
+                    return Some((fence, Kind::Saving));
+                }
+                _ => {}
             }
-            _ => {}
         }
         stack
             .iter()
             .rposition(|frame| frame.kind == Kind::Sim)
             .map(|at| (at, Kind::Sim))
+            .or_else(|| {
+                stack
+                    .iter()
+                    .rposition(|frame| frame.kind == Kind::Local)
+                    .map(|at| (at, Kind::Local))
+            })
     })
 }
 
@@ -536,6 +564,7 @@ pub fn is_fence_error(error: &Error) -> bool {
 pub fn check_write(full_name: &str, operation: &str) -> Result<(), Error> {
     let allowed = match in_force() {
         None => true,
+        Some((_, Kind::Local)) => true,
         Some((_, Kind::Read | Kind::Document)) => allows_entity(full_name),
         Some((_, Kind::Saving)) => {
             allows_entity(full_name) || !(full_name.starts_with("moqui.agent.") || full_name.starts_with("moqui.llm."))
@@ -570,12 +599,13 @@ pub fn check_effect(effect: Effect, target: &str) -> Result<(), Error> {
         _ if effect == Effect::RemoteCall && kept_in() => {}
         None => return Ok(()),
         // sim mode skips an async call and the tx-commit rules itself
-        Some((_, Kind::Sim)) if effect == Effect::AsyncCall => return Ok(()),
+        Some((_, Kind::Sim)) if effect == Effect::AsyncCall && !local_active() => return Ok(()),
         Some((_, Kind::Saving))
-            if matches!(
-                effect,
-                Effect::Live | Effect::Resource | Effect::Notify | Effect::AsyncCall
-            ) =>
+            if !local_active()
+                && matches!(
+                    effect,
+                    Effect::Live | Effect::Resource | Effect::Notify | Effect::AsyncCall
+                ) =>
         {
             return Ok(())
         }
@@ -595,7 +625,7 @@ pub fn check_effect(effect: Effect, target: &str) -> Result<(), Error> {
 ///
 /// Returns the refusal, which is also kept on the fence.
 pub fn check_live(names: &[(&str, &str)]) -> Result<(), Error> {
-    if matches!(in_force(), Some((at, Kind::Document)) if is_own(at, names)) {
+    if !local_active() && matches!(in_force(), Some((at, Kind::Document)) if is_own(at, names)) {
         return Ok(());
     }
     let target = names.first().map(|(field, id)| format!("{field} {id}"));
@@ -618,7 +648,7 @@ pub fn check_remote(origin: &str, target: &str) -> Result<(), Error> {
         && !kept_in()
         && FENCE.with(|stack| {
             let stack = stack.borrow();
-            !stack.iter().any(|frame| frame.kind == Kind::Sim)
+            !stack.iter().any(|frame| matches!(frame.kind, Kind::Sim | Kind::Local))
                 && stack
                     .iter()
                     .skip(at + 1)
@@ -711,6 +741,7 @@ fn refuse(violation: Violation) -> Result<(), Error> {
     });
     let label = label.unwrap_or_default();
     let message = match kind {
+        Kind::Local => format!("{FENCE_ERROR} {described} is not allowed in local workflow {label}"),
         Kind::Sim => format!("{FENCE_ERROR} {described} is not run in {label}, which writes only to the sim"),
         Kind::Document | Kind::Saving => {
             format!("{FENCE_ERROR} {described} is not allowed in {label}, which may change only its own document")

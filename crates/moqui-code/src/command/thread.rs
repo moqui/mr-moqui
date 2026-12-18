@@ -31,7 +31,7 @@ use crate::shell::{
     interaction_mode_enum, runtime_mode_enum, runtime_mode_rank, thread_for, CONVERSATION, CONVERSATION_USER, SURFACE,
     TAG,
 };
-use crate::support::{int_of, parse_iso, stamp, text_of};
+use crate::support::{int_of, millis_of, parse_iso, stamp, text_of};
 
 /// The longest tag (T3: 64, one line).
 pub const TAG_MAX: usize = 64;
@@ -53,6 +53,12 @@ pub(super) const TYPES: &[CommandType] = &[
     CommandType {
         name: "thread.create",
         handler: create,
+        internal: false,
+        creates_thread: true,
+    },
+    CommandType {
+        name: "thread.launch",
+        handler: launch,
         internal: false,
         creates_thread: true,
     },
@@ -184,6 +190,12 @@ fn max_runtime_mode(call: &Call<'_>) -> String {
 
 fn runtime_mode(call: &Call<'_>, name: &str) -> Result<&'static str, CommandError> {
     let mode = runtime_mode_enum(name).ok_or_else(|| CommandError::invalid(format!("{name} is not a runtime mode")))?;
+    if mode == "AgrmFull"
+        && crate::support::current_user().is_some()
+        && !crate::support::has_permission(crate::HOST_PERMISSION)
+    {
+        return Err(CommandError::forbidden(crate::HOST_PERMISSION));
+    }
     let ceiling = max_runtime_mode(call);
     if runtime_mode_rank(mode) > runtime_mode_rank(&ceiling) {
         return Err(CommandError::invalid(format!(
@@ -212,7 +224,20 @@ fn model_fields(selection: &serde_json::Value) -> Result<Vec<(&'static str, Valu
         fields.push(("engineEnumId", Value::string("AgengNative")));
         fields.push(("providerInstanceId", Value::Null));
         fields.push(("harnessModel", Value::Null));
-        fields.push(("modelId", text("model").map_or(Value::Null, Value::string)));
+        if text("model") == Some(crate::native::AGENT) {
+            if text("effort").is_some()
+                || object.get("options").is_some_and(|value| {
+                    !value.is_null() && value.as_object().is_none_or(|options| !options.is_empty())
+                })
+            {
+                return Err(CommandError::invalid("Assist uses the configured model options"));
+            }
+            // The agent owns model routing. Keep modelId for the actual model, not this profile.
+            fields.push(("agentId", Value::string(crate::native::AGENT)));
+            fields.push(("modelId", Value::Null));
+        } else {
+            fields.push(("modelId", text("model").map_or(Value::Null, Value::string)));
+        }
     } else {
         fields.push(("engineEnumId", Value::string("AgengHarness")));
         fields.push(("providerInstanceId", Value::string(instance)));
@@ -231,6 +256,81 @@ fn model_fields(selection: &serde_json::Value) -> Result<Vec<(&'static str, Valu
 
 fn one_line(text: &str) -> bool {
     !text.contains(['\n', '\r'])
+}
+
+/// The `workspaceStrategy` of a new thread (T3's shapes): `root {branch?}` works in the project root; `worktree
+/// {baseRef, branch?}` writes an `AgentWorkRoot` of kind worktree that the first run makes. `existing_worktree` and
+/// `startFromOrigin` come with the worktree package.
+fn workspace(
+    call: &Call<'_>,
+    row: &mut EntityValue,
+    thread_id: &str,
+    strategy: &serde_json::Value,
+) -> Result<(), CommandError> {
+    let text = |name: &str| {
+        strategy
+            .get(name)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
+    match text("type").as_deref() {
+        Some("root") => {
+            if let Some(branch) = text("branch") {
+                row.set("branch", Value::string(branch));
+            }
+            Ok(())
+        }
+        Some("worktree") => {
+            if strategy.get("startFromOrigin").and_then(serde_json::Value::as_bool) == Some(true) {
+                return Err(CommandError::invalid("startFromOrigin is not supported yet"));
+            }
+            let project_id = text_of(row, "projectId")
+                .ok_or_else(|| CommandError::invalid("a worktree thread needs a projectId"))?;
+            let root = call
+                .facade
+                .find("moqui.agent.code.AgentProject")
+                .and_then(|find| find.eq("projectId", Value::string(&project_id)).disable_authz().one())
+                .map_err(|err| failed(&err))?
+                .and_then(|project| text_of(&project, "rootLocation"))
+                .map(std::path::PathBuf::from)
+                .filter(|root| crate::checkpoint::is_repo(root))
+                .ok_or_else(|| {
+                    CommandError::invalid(format!("the root of project {project_id} is not a Git work tree"))
+                })?;
+            let base_ref = text("baseRef").unwrap_or_else(|| "HEAD".into());
+            crate::worktree::resolve(&root, &base_ref).map_err(|err| CommandError::invalid(err.to_string()))?;
+            let branch = text("branch").unwrap_or_else(|| crate::worktree::default_branch(thread_id));
+            if !crate::worktree::valid_branch(&root, &branch) {
+                return Err(CommandError::invalid(format!("{branch} is not a valid branch name")));
+            }
+            let location = crate::worktree::location(&crate::worktree::directory(call.facade), &root, &branch);
+            let mut work_root = call
+                .facade
+                .make_value("moqui.agent.code.AgentWorkRoot")
+                .map_err(|err| failed(&err))?;
+            work_root
+                .set_sequenced_id_primary(call.facade)
+                .map_err(|err| failed(&err))?;
+            work_root.set("projectId", Value::string(&project_id));
+            work_root.set("conversationId", Value::string(thread_id));
+            work_root.set("kindEnumId", Value::string("AgwkWorktree"));
+            work_root.set("location", Value::string(location.to_string_lossy()));
+            work_root.set("branch", Value::string(&branch));
+            work_root.set("baseRef", Value::string(&base_ref));
+            work_root.set("createdDate", stamp(call.now));
+            work_root.create(call.facade).map_err(|err| failed(&err))?;
+            row.set(
+                "workRootId",
+                Value::string(text_of(&work_root, "workRootId").unwrap_or_default()),
+            );
+            row.set("branch", Value::string(branch));
+            Ok(())
+        }
+        Some("existing_worktree") => Err(CommandError::invalid("existing_worktree is not supported yet")),
+        _ => Err(CommandError::invalid("workspaceStrategy.type is root or worktree")),
+    }
 }
 
 fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
@@ -255,10 +355,16 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         None => row.set_sequenced_id_primary(facade).map_err(|err| failed(&err))?,
     }
     let thread_id = text_of(&row, "conversationId").unwrap_or_default();
-    // projects come with their code (AgentProject is in plans/agent-code/AgentCodeEntities.design.xml until then), so a
-    // thread names none
     if let Some(project_id) = call.text("projectId") {
-        return Err(CommandError::not_found(format!("there is no project {project_id}")));
+        let exists = facade
+            .find("moqui.agent.code.AgentProject")
+            .and_then(|find| find.eq("projectId", Value::string(&project_id)).disable_authz().count())
+            .map_err(|err| failed(&err))?;
+        if exists == 0 || !may_work_in(call, &project_id)? {
+            // a project the user is not a member of is not there for the user
+            return Err(CommandError::not_found(format!("there is no project {project_id}")));
+        }
+        row.set("projectId", Value::string(project_id));
     }
     let title = call.text("title");
     if let Some(title) = &title {
@@ -293,8 +399,16 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         }
         None => row.set("engineEnumId", Value::string("AgengNative")),
     }
+    if crate::native::is_assist(&row) && (mode_name != "approval-required" || interaction != "default") {
+        return Err(CommandError::invalid(
+            "Assist requires approval-required and default modes",
+        ));
+    }
     if let Some(branch) = call.text("branch") {
         row.set("branch", Value::string(branch));
+    }
+    if let Some(strategy) = call.command.get("workspaceStrategy").filter(|value| !value.is_null()) {
+        workspace(call, &mut row, &thread_id, strategy)?;
     }
     row.set("userId", Value::string(call.user_id));
     row.set("surfaceEnumId", Value::string(SURFACE));
@@ -310,6 +424,122 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     user.set("readThroughSeq", Value::I64(0));
     user.create(facade).map_err(|err| failed(&err))?;
     upserted(call, &thread_id)
+}
+
+/// One command receipt owns the new thread, its initial run and the effect to start that run.
+/// Joining the command transaction lets a rejected message roll the whole launch back.
+fn launch(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
+    let command = call.command;
+    let workspace = &command["workspaceStrategy"];
+    if !command["group"].is_null()
+        || !workspace["repositories"].is_null()
+        || !workspace["plainProjectBaseRef"].is_null()
+        || command["initialMessage"].get("context").is_some()
+        || command["initialMessage"]
+            .get("freshContext")
+            .is_some_and(|v| v != &json!(false))
+        || !command["initialMessage"]["outputSchema"].is_null()
+        || !command["modelSelection"]["model"].is_string()
+        || !command["modelSelection"]["instanceId"].is_string()
+        || call.text("projectId").is_none()
+        || call.text("title").is_none()
+    {
+        return Err(CommandError::invalid(
+            "unsupported launch or missing project, title or model",
+        ));
+    }
+    let resumed = call.flag("reuseExistingThread") == Some(true);
+    let mut outcome = if resumed {
+        let id = call
+            .text("threadId")
+            .ok_or_else(|| CommandError::invalid("missing threadId"))?;
+        let row = call
+            .facade
+            .find(CONVERSATION)
+            .and_then(|find| {
+                find.eq("conversationId", Value::string(&id))
+                    .for_update(true)
+                    .disable_authz()
+                    .one()
+            })
+            .map_err(|err| failed(&err))?
+            .filter(|row| {
+                text_of(row, "userId").as_deref() == Some(call.user_id)
+                    && text_of(row, "surfaceEnumId").as_deref() == Some(SURFACE)
+                    && text_of(row, "statusId").as_deref() == Some("AgcActive")
+                    && text_of(row, "projectId") == call.text("projectId")
+            })
+            .ok_or_else(|| CommandError::not_found("unknown thread"))?;
+        let current = crate::shell::thread_summary(&row, None, &[]);
+        if !may_work_in(call, &call.text("projectId").unwrap_or_default())?
+            || workspace["type"] != "root"
+            || workspace.get("branch").is_some_and(|v| *v != current["branch"])
+            || ["runtimeMode", "interactionMode", "modelSelection"]
+                .iter()
+                .any(|key| command[*key] != current[*key])
+        {
+            return Err(CommandError::conflict(
+                "the existing thread has a different workspace, mode or model",
+            ));
+        }
+        Outcome {
+            result: json!({"threadId":id}),
+            ..Outcome::default()
+        }
+    } else {
+        create(call)?
+    };
+    outcome.result["resumed"] = json!(resumed);
+    if let Some(message) = command.get("initialMessage") {
+        let id = outcome.result["threadId"]
+            .as_str()
+            .ok_or_else(|| CommandError::invalid("missing thread"))?;
+        let thread = call
+            .facade
+            .find(CONVERSATION)
+            .and_then(|find| {
+                find.eq("conversationId", Value::string(id))
+                    .for_update(true)
+                    .disable_authz()
+                    .one()
+            })
+            .map_err(|err| failed(&err))?;
+        let input = json!({"commandId":command["commandId"],"text":message["text"],"messageId":message["messageId"],"attachments":message["attachments"],
+            "dispatchMode":{"type":"start_immediately"}});
+        let mut child = Call {
+            facade: call.facade,
+            user_id: call.user_id,
+            command: &input,
+            now: call.now,
+            thread,
+        };
+        let mut dispatched = super::run::dispatch(&mut child)?;
+        outcome.changes.append(&mut dispatched.changes);
+        outcome.effects.append(&mut dispatched.effects);
+    }
+    Ok(outcome)
+}
+
+/// Whether the user may start threads in the project: an `AgentProjectMember` row as owner or member (not viewer)
+/// that has not ended (agent-code 02 section 1.1: projects one is a member of).
+pub(super) fn may_work_in(call: &Call<'_>, project_id: &str) -> Result<bool, CommandError> {
+    let member = call
+        .facade
+        .find("moqui.agent.code.AgentProjectMember")
+        .and_then(|find| {
+            find.eq("projectId", Value::string(project_id))
+                .eq("userId", Value::string(call.user_id))
+                .disable_authz()
+                .one()
+        })
+        .map_err(|err| failed(&err))?;
+    Ok(member.is_some_and(|member| {
+        matches!(
+            text_of(&member, "roleEnumId").as_deref(),
+            Some("AgpmMember" | "AgpmOwner")
+        ) && millis_of(&member, "fromDate").is_none_or(|from| from <= call.now)
+            && millis_of(&member, "thruDate").is_none_or(|thru| thru > call.now)
+    }))
 }
 
 fn archive(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
@@ -632,6 +862,9 @@ fn runtime_mode_set(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         .text("runtimeMode")
         .ok_or_else(|| CommandError::invalid("runtimeMode is missing"))?;
     let mode = runtime_mode(call, &name)?;
+    if crate::native::is_assist(call.thread()?) && mode != "AgrmApproval" {
+        return Err(CommandError::invalid("Assist requires approval-required mode"));
+    }
     set_thread(call, vec![("runtimeModeEnumId", Value::string(mode))])
 }
 
@@ -639,6 +872,9 @@ fn interaction_mode_set(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let name = call.text("interactionMode").unwrap_or_default();
     let mode = interaction_mode_enum(&name)
         .ok_or_else(|| CommandError::invalid(format!("{name} is not an interaction mode")))?;
+    if crate::native::is_assist(call.thread()?) && mode != "AgimDefault" {
+        return Err(CommandError::invalid("Assist requires default interaction mode"));
+    }
     set_thread(call, vec![("interactionModeEnumId", Value::string(mode))])
 }
 
@@ -648,6 +884,12 @@ fn model_selection_set(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         .get("modelSelection")
         .ok_or_else(|| CommandError::invalid("modelSelection is missing"))?;
     let fields = model_fields(selection)?;
+    let profile = fields.iter().any(|(name, _)| *name == "agentId");
+    if crate::native::is_assist(call.thread()?) != profile {
+        return Err(CommandError::invalid(
+            "start a new thread to change the Assist execution engine",
+        ));
+    }
     set_thread(call, fields)
 }
 

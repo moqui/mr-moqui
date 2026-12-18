@@ -134,6 +134,9 @@ pub fn clear_http_sender() {
 /// Returns an error when the URL is not http or https, no transport is built into this host, or
 /// the transport fails.
 pub fn send(mut request: Request) -> Result<Response, Error> {
+    if crate::entity::fence::local_active() {
+        crate::entity::fence::check_effect(crate::entity::fence::Effect::RemoteCall, "outbound HTTP")?;
+    }
     let mut call = ClientCall::start(request.method.as_str(), &request.url);
     call.inject(&mut request.headers);
     let result = send_inner(request);
@@ -398,6 +401,9 @@ pub fn open_with_abort(
     mut request: OpenRequest,
     abort: Option<&moqui_lib::sync::Abort>,
 ) -> Result<OpenResponse, Error> {
+    if crate::entity::fence::local_active() {
+        crate::entity::fence::check_effect(crate::entity::fence::Effect::RemoteCall, "outbound HTTP")?;
+    }
     let mut call = ClientCall::start(request.method.as_str(), &request.url);
     call.inject(&mut request.headers);
     match open_inner(request, abort) {

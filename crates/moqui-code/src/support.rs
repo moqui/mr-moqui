@@ -36,11 +36,14 @@ pub(crate) fn text(parameters: &Parameters, key: &str) -> Option<String> {
 
 /// The trimmed text of a field, `None` when it is null or empty.
 pub(crate) fn text_of(row: &EntityValue, field: &str) -> Option<String> {
-    row.get(field)
-        .filter(|value| !value.is_null())
-        .map(to_plain_string)
+    body_of(row, field)
         .map(|text| text.trim().to_string())
         .filter(|text| !text.is_empty())
+}
+
+/// A body is content. Preserve indentation, empty strings and whitespace-only parts.
+pub(crate) fn body_of(row: &EntityValue, field: &str) -> Option<String> {
+    row.get(field).filter(|v| !v.is_null()).map(to_plain_string)
 }
 
 /// A whole-number field.

@@ -1,0 +1,62 @@
+# A verifier Job Pod as the Job controller makes it (plan 02 §8.2 launcher template). check.sh sends it as the Job controller.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: verify-ok
+  namespace: moqui-verify
+  labels: {moqui.org/role: verifier, moqui.org/env: lab, moqui.org/landing: l1}
+  ownerReferences:
+    - {apiVersion: batch/v1, kind: Job, name: verify-l1, uid: 00000000-0000-0000-0000-000000000001, controller: true}
+spec:
+  serviceAccountName: code-verify
+  automountServiceAccountToken: false
+  runtimeClassName: mq-job-lab1
+  hostUsers: false
+  restartPolicy: Never
+  nodeSelector: {moqui.org/agent-ready.lab: "true"}
+  tolerations: [{key: moqui.org/agent, operator: Exists, effect: NoSchedule}]
+  securityContext:
+    fsGroup: 1003
+    fsGroupChangePolicy: OnRootMismatch
+    supplementalGroups: [1000]
+    seccompProfile: {type: RuntimeDefault}
+  initContainers:
+    - name: prepare
+      image: localhost/moqui-runner@sha256:1111111111111111111111111111111111111111111111111111111111111111
+      securityContext: {runAsUser: 1000, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 128Mi}}
+      volumeMounts: [{name: input-token, mountPath: /var/run/moqui/input, readOnly: true}, {name: launch-secret, mountPath: /launch}]
+    - name: launcher-install
+      image: localhost/moqui-runner@sha256:1111111111111111111111111111111111111111111111111111111111111111
+      securityContext: {runAsUser: 1000, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 64Mi}}
+      volumeMounts: [{name: launcher-bin, mountPath: /out}]
+    - name: launch-agent
+      image: localhost/moqui-runner@sha256:1111111111111111111111111111111111111111111111111111111111111111
+      restartPolicy: Always
+      securityContext: {runAsUser: 1000, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 64Mi}}
+      volumeMounts: [{name: launch-token, mountPath: /var/run/moqui/launch, readOnly: true}, {name: launch-secret, mountPath: /launch}, {name: launch-socket, mountPath: /run}]
+  containers:
+    - name: workload
+      image: localhost/toolchain@sha256:2222222222222222222222222222222222222222222222222222222222222222
+      command: [/moqui/bin/moqui-launch]
+      securityContext:
+        runAsUser: 0
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL], add: [SETUID, SETGID]}
+      resources: {limits: {memory: 2Gi}}
+      volumeMounts: [{name: launcher-bin, mountPath: /moqui/bin, readOnly: true}, {name: launch-socket, mountPath: /run, readOnly: true}]
+    - name: collect
+      image: localhost/moqui-runner@sha256:1111111111111111111111111111111111111111111111111111111111111111
+      securityContext: {runAsUser: 1000, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      resources: {limits: {memory: 128Mi}}
+      volumeMounts: [{name: output-token, mountPath: /var/run/moqui/output, readOnly: true}]
+  volumes:
+    - {name: launcher-bin, emptyDir: {medium: Memory, sizeLimit: 64Mi}}
+    - {name: launch-secret, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+    - {name: launch-socket, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+    - {name: input-token, projected: {sources: [{serviceAccountToken: {audience: moqui-job-input, expirationSeconds: 600, path: token}}]}}
+    - {name: launch-token, projected: {sources: [{serviceAccountToken: {audience: moqui-launch, expirationSeconds: 600, path: token}}]}}
+    - {name: output-token, projected: {sources: [{serviceAccountToken: {audience: moqui-job-output, expirationSeconds: 600, path: token}}]}}

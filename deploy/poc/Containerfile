@@ -1,0 +1,10 @@
+# The PoC session image (deploy/poc/README.md): code-exec for the work role, moqui-sh as bash, sh and zsh for the
+# agent role. poc.sh passes the base by digest from deploy/helm/moqui/versions.yaml.
+ARG BASE
+FROM ${BASE}
+COPY code-exec moqui-sh /usr/local/bin/
+RUN mkdir -p /opt/moqui/shim /workspace /run/moqui \
+ && ln -s /usr/local/bin/moqui-sh /opt/moqui/shim/bash \
+ && ln -s /usr/local/bin/moqui-sh /opt/moqui/shim/sh \
+ && ln -s /usr/local/bin/moqui-sh /opt/moqui/shim/zsh
+USER 65534

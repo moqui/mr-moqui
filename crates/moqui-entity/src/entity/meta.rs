@@ -739,6 +739,36 @@ fn set_lock_timeout(conn: &mut dyn DbConnection, dialect: &Dialect) -> bool {
     }
 }
 
+/// An earlier optional definition named the same table with another primary key. Never add a second key
+/// or create a unique hash index over conflicting rows. These checks run before the batch changes any table.
+fn check_pairing_upgrade(conn: &mut dyn DbConnection, dialect: &Dialect, table_name: &str) -> Result<(), Error> {
+    if !table_exists_conn(conn, dialect, table_name)? {
+        return Ok(());
+    }
+    let columns = column_names(conn, dialect, table_name)?;
+    let field = |key: &str| {
+        columns
+            .iter()
+            .find(|name| name.replace('_', "").eq_ignore_ascii_case(key))
+    };
+    if field("pairingCodeId").is_some() || field("clientPairingCodeId").is_none() {
+        return Err(Error::new(
+            "ClientPairingCode needs an offline primary key migration. Reconcile pairingCodeId and clientPairingCodeId before starting writers",
+        ));
+    }
+    if let Some(column) = field("codeHash") {
+        let table = quote_ident(dialect, &physical_name(dialect, table_name));
+        let hash = quote_ident(dialect, column);
+        let sql = format!("SELECT 1 FROM {table} WHERE {hash} IS NOT NULL GROUP BY {hash} HAVING COUNT(*) > 1 LIMIT 1");
+        if !query_conn(conn, &sql, &[])?.is_empty() {
+            return Err(Error::new(
+                "ClientPairingCode has duplicate code hashes. Reconcile them offline before creating the unique index",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The steps of [`apply`].
 fn apply_steps(
     facade: &EntityFacade,
@@ -757,6 +787,9 @@ fn apply_steps(
     // Never create an empty parallel table or add empty replacement columns over legacy data.
     for name in names {
         facade.with_entity(name, |entity, dialect, _| {
+            if name == "moqui.security.ClientPairingCode" {
+                check_pairing_upgrade(conn, dialect, &entity.table_name)?;
+            }
             if dialect.legacy_names {
                 return Ok(());
             }

@@ -1420,10 +1420,13 @@ fn a_thread_terminal_opens_by_its_policy_restarts_with_its_history_and_clears() 
         )
     };
     let refused = opening("allowed-1", 100);
-    assert_eq!(
-        refused["reasonCode"], "notAvailable",
-        "no policy, no thread kind: {refused}"
-    );
+    // A linked policy (Agent Code) rejects an unknown thread. Without any policy the kind is unavailable.
+    let expected = if moqui_core::terminal::policies(gate.server.factory()).is_empty() {
+        "notAvailable"
+    } else {
+        "notAllowed"
+    };
+    assert_eq!(refused["reasonCode"], expected, "{refused}");
 
     let scratch = std::env::temp_dir().join(format!("moqui-thread-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();

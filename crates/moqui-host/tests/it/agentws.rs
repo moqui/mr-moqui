@@ -174,3 +174,105 @@ fn the_agent_code_socket_checks_origin_sign_in_key_scope_permission_and_its_cap(
     assert_eq!(refused(address, &[("Cookie", &john)]), 429);
     drop(more);
 }
+
+/// The V2 command, run, message, receipt and event cursor commit together on the native path.
+#[cfg(feature = "llm")]
+#[test]
+fn browser_launches_one_native_assist_turn() {
+    use moqui_code::ws::{Env, Session};
+    use moqui_llm::provider::fake;
+    use moqui_llm::run::{self, RunState};
+    use serde_json::{json, Value};
+
+    if !crate::common::own_process() {
+        return;
+    }
+    let seed = r#"<entity-facade-xml type="seed">
+        <moqui.llm.LlmEndpoint llmEndpointId="browser-fake" protocol="fake" description="Browser fake" isLocal="Y"/>
+        <moqui.llm.LlmModel modelId="browser-model" llmEndpointId="browser-fake" providerModel="fake-1" tier="balanced" contextWindow="131072"/>
+        <moqui.llm.LlmFeatureBinding featureId="assist" modelId="browser-model" reasoningLevel="none"/>
+        <moqui.agent.AgentDefinition agentId="assist" surfaces="drawer,chat,tui,code"/>
+    </entity-facade-xml>"#;
+    let gate = crate::common::start_with_conf_properties("agentws-native", Some(seed), &switch("true"), &[]);
+    let factory = gate.server.factory();
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::user::internal_login_user("john.doe").unwrap();
+    let facade = factory.entity().unwrap();
+    let env = Env {
+        facade: &facade,
+        runtime: factory.runtime_dir(),
+    };
+    let mut browser = Session::browser("EX_JOHN_DOE".into(), false);
+    let mut send = |tag: &str, payload: &Value| {
+        let frame = json!({"_tag":"Request","id":1,"tag":tag,"payload":payload,"headers":[]});
+        let response = browser.on_text(&env, &frame.to_string());
+        let decoded: Value = serde_json::from_str(&response[0]).unwrap();
+        decoded["exit"].clone()
+    };
+    let config = send("server.getConfig", &json!({}));
+    assert!(
+        config["value"]["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|provider| { provider["instanceId"] == "native" && provider["models"][0]["slug"] == "assist" }),
+        "{config}"
+    );
+    let project = send("projects.ensureScratch", &json!({}));
+    let mut launch = json!({"threadId":"native-browser","commandId":"native-command","projectId":project["value"]["projectId"],
+        "title":"Native turn","creationSource":"web","runtimeMode":"approval-required","interactionMode":"plan",
+        "modelSelection":{"instanceId":"native","model":"assist"},"workspaceStrategy":{"type":"root"},
+        "initialMessage":{"messageId":"native-message","text":"Reply with the test result.","attachments":[]}});
+    let tag = "orchestration.launchThread";
+    assert_eq!(send(tag, &launch)["_tag"], "Failure");
+    assert!(moqui_code::t3::detail(&env, "EX_JOHN_DOE", "native-browser", false).is_err());
+    launch["interactionMode"] = json!("default");
+    fake::script("browser-fake", vec![fake::Reply::text("Native answer.")]);
+    let reply = send(tag, &launch);
+    assert_eq!(reply["_tag"], "Success", "{reply}");
+    let run_id = reply["value"]["projection"]["runs"][0]["id"].as_str().unwrap();
+    assert_eq!(
+        run::wait_for(factory, run_id, Duration::from_secs(10)).unwrap(),
+        RunState::Completed
+    );
+    let detail = moqui_code::t3::detail(&env, "EX_JOHN_DOE", "native-browser", false).unwrap();
+    assert!(detail["snapshotSequence"].as_i64().unwrap() > reply["value"]["sequence"].as_i64().unwrap());
+    let projection = &detail["projection"];
+    assert_eq!(projection["runs"][0]["status"], "completed");
+    assert_eq!(projection["messages"][0]["id"], "native-message");
+    assert!(
+        projection["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| { message["role"] == "assistant" && message["text"] == "Native answer." }),
+        "{projection}"
+    );
+    assert!(moqui_code::t3::detail(&env, "another", "native-browser", false).is_err());
+    let run = run::load_run(&facade, run_id).unwrap().unwrap();
+    assert_eq!(run.surface, moqui_llm::prompt::Surface::Code);
+    assert!(run.caps.to_text().is_empty());
+    assert!(run.run_as_user_id.is_none());
+    let drawer = run::StartRequest {
+        user_id: "EX_JOHN_DOE".into(),
+        conversation_id: Some("native-browser".into()),
+        text: "Re-enter through a drawer".into(),
+        ..run::StartRequest::default()
+    };
+    assert!(run::start_run(factory, &drawer).is_err());
+    let rollback = json!({"commandId":"native-rollback","type":"checkpoint.rollback",
+        "threadId":"native-browser","turnCount":1});
+    assert_eq!(send("orchestration.dispatchCommand", &rollback)["_tag"], "Failure");
+    let replay = send(tag, &launch);
+    assert_eq!(replay["value"]["projection"]["runs"][0]["status"], "completed");
+    assert_eq!(replay["value"]["sequence"], reply["value"]["sequence"]);
+    assert_eq!(replay["value"]["projection"]["runs"].as_array().unwrap().len(), 1);
+    launch["initialMessage"]["text"] = json!("different");
+    assert_eq!(send(tag, &launch)["_tag"], "Failure");
+    // A new command cannot attach a different thread to the user's previous message id.
+    launch["threadId"] = json!("another-thread");
+    launch["commandId"] = json!("another-command");
+    assert_eq!(send(tag, &launch)["_tag"], "Failure");
+    assert!(moqui_code::t3::detail(&env, "EX_JOHN_DOE", "another-thread", false).is_err());
+}

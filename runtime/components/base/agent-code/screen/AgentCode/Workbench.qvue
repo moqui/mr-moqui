@@ -1,0 +1,502 @@
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Workbench, PoC subset (plans 11-PoC section 5.7), served by Workbench.xml in the qvue render mode. One socket to
+    /agentws carries all of it:
+    | Part | Frames |
+    |---|---|
+    | Thread list | orchestration.subscribeShell: a snapshot, then changes, applied by the agent-code-sync reducer |
+    | Thread view | orchestration.subscribeThread: a snapshot, and a new one after each change of the thread |
+    On a reconnect both streams resume by cursor (plan 14 §2.2). A change from another feed generation drops the list
+    and subscribes again with no cursor. While closed, the page keeps the last list and says since when.
+    | Actions | orchestration.dispatchCommand: thread.create, message.dispatch (send, queue, steer), run.interrupt,
+    |         | runtime-request.respond, checkpoint.rollback |
+    The server owns the queue and the dispatch mode (plan 13 C11): the composer only names the mode. A rolled-back turn's
+    messages are hidden, as T3 drops a reverted turn. The socket reconnects after a close, with a growing wait. -->
+<template><div class="m-code-workbench row no-wrap" style="height: calc(100vh - 120px); min-height: 400px">
+    <div class="column no-wrap q-pr-sm" style="width: 260px; border-right: 1px solid var(--m-border, rgba(127,127,127,.25))">
+        <div class="row items-center q-mb-sm">
+            <div class="text-subtitle2 col">{{t('Threads')}}</div>
+            <q-btn dense flat no-caps icon="sym_o_view_kanban" :label="t('Board')" id="CodeBoardOpen" @click="kernelOpen = false; boardOpen = !boardOpen"></q-btn>
+            <q-btn dense flat no-caps icon="sym_o_dns" :label="t('Kernel')" id="CodeKernelOpen" @click="boardOpen = false; kernelOpen = !kernelOpen; if (kernelOpen) loadKernel()"></q-btn>
+            <q-btn dense flat no-caps icon="sym_o_add" :label="t('New')" id="CodeNewThread" @click="newOpen = true"></q-btn>
+        </div>
+        <q-list dense class="col scroll" id="CodeThreadList">
+            <q-item v-for="thread in threads" :key="thread.id" clickable :active="thread.id === threadId" @click="open(thread.id)">
+                <q-item-section>
+                    <q-item-label lines="1">{{thread.title}}</q-item-label>
+                    <q-item-label caption lines="1">{{thread.modelSelection ? thread.modelSelection.instanceId : ''}}</q-item-label>
+                </q-item-section>
+            </q-item>
+            <q-item v-if="!threads.length"><q-item-section class="m-muted">{{t('No threads yet.')}}</q-item-section></q-item>
+        </q-list>
+        <div class="text-caption m-muted" id="CodeSocketState">{{socketLabel}}</div>
+    </div>
+
+    <div class="col column no-wrap q-pl-md scroll" v-if="boardOpen" id="CodeBoard">
+        <div class="text-h6 q-mb-sm">{{t('Board')}}</div>
+        <div v-if="!board.length" class="m-muted">{{t('No work.')}}</div>
+        <div v-for="group in board" :key="group.project || ''" class="q-mb-md" :data-project="group.project || ''">
+            <div class="text-subtitle2 q-mb-xs">{{group.project || t('No project')}} ({{group.cards.length}})</div>
+            <div class="row q-col-gutter-sm">
+                <div v-for="card in group.cards" :key="card.id" class="col-12 col-sm-6 col-md-4">
+                    <q-card flat bordered class="cursor-pointer" @click="boardOpen = false; open(card.id)" :data-thread="card.id">
+                        <q-card-section class="q-pa-sm">
+                            <div class="ellipsis">{{card.title}}</div>
+                            <div class="text-caption m-muted">{{card.runStatus || card.status || t('idle')}}<span v-if="card.workRootId"> · {{card.workRootId}}</span></div>
+                        </q-card-section>
+                    </q-card>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col column no-wrap q-pl-md scroll" v-else-if="kernelOpen" id="CodeKernelPanel">
+        <div class="row items-center q-mb-sm">
+            <div class="text-h6 col">{{t('Kernel & Cluster')}}</div>
+            <q-btn dense flat no-caps icon="sym_o_refresh" :label="t('Refresh')" @click="loadKernel"></q-btn>
+        </div>
+        <div class="row q-col-gutter-md">
+            <div class="col-12 col-md-6">
+                <q-card flat bordered class="q-pa-sm">
+                    <div class="text-subtitle2 q-mb-xs">{{t('Smithy Merge Requests')}}</div>
+                    <div class="row q-gutter-xs q-mb-sm" v-if="threadId">
+                        <q-input v-model="mrTarget" dense outlined class="col" :placeholder="t('owner/repo#7 or Smithy MR URL')"></q-input>
+                        <q-btn dense unelevated no-caps color="primary" :label="t('Link')" :disable="!mrTarget.trim()" @click="linkMr"></q-btn>
+                    </div>
+                    <div v-if="!mrLinks.length" class="text-caption m-muted">{{t('No linked merge requests.')}}</div>
+                    <div v-for="link in mrLinks" :key="link.linkSeq" class="text-caption q-py-xs">
+                        <strong>{{link.displayKey}}</strong> ({{link.hostKind}}) · {{link.state}}
+                    </div>
+                </q-card>
+            </div>
+            <div class="col-12 col-md-6">
+                <q-card flat bordered class="q-pa-sm">
+                    <div class="text-subtitle2 q-mb-xs">{{t('Cluster Nodes & GPUs (D100)')}}</div>
+                    <div v-if="!clusterNodes.length" class="text-caption m-muted">{{t('No Kubernetes nodes reported.')}}</div>
+                    <div v-for="n in clusterNodes" :key="n.name" class="text-caption q-py-xs">
+                        <strong>{{n.name}}</strong> · {{n.ready ? 'Ready' : 'NotReady'}} · heavy={{n.heavy || 0}} · gpu={{n.gpus || 0}}
+                    </div>
+                    <div class="text-subtitle2 q-mt-sm q-mb-xs">{{t('Active Kill Switches')}}</div>
+                    <div v-if="!killSwitches.length" class="text-caption m-muted">{{t('None active.')}}</div>
+                    <div v-for="sw in killSwitches" :key="sw.scope + ':' + sw.scopeId" class="text-caption text-negative">
+                        {{sw.scope}}:{{sw.scopeId}} — {{sw.reason}}
+                    </div>
+                </q-card>
+            </div>
+        </div>
+    </div>
+
+    <div class="col column no-wrap q-pl-md" v-else-if="view">
+        <div class="row items-center q-mb-sm">
+            <div class="text-h6 col ellipsis" id="CodeThreadTitle">{{view.thread ? view.thread.title : threadId}}</div>
+            <q-btn v-if="activeRun" dense flat no-caps color="negative" icon="sym_o_stop" :label="t('Interrupt')" id="CodeInterrupt"
+                @click="interrupt"></q-btn>
+            <q-btn v-if="rollbackTargets.length" dense flat no-caps icon="sym_o_undo" :label="t('Roll back')" id="CodeRollback">
+                <q-menu><q-list dense>
+                    <q-item v-for="target in rollbackTargets" :key="target.turns" clickable v-close-popup @click="rollback(target.turns)">
+                        <q-item-section>{{t('To after turn')}} {{target.ordinal}}</q-item-section>
+                    </q-item>
+                </q-list></q-menu>
+            </q-btn>
+        </div>
+
+        <div class="col scroll q-pr-sm" ref="scroller" id="CodeThreadView">
+            <div v-for="turn in turns" :key="turn.runId" class="q-mb-md" :data-run="turn.runId" :data-status="turn.status">
+                <div v-for="message in turn.messages" :key="message.messageId" class="q-mb-xs">
+                    <div v-for="(part, index) in message.parts" :key="index">
+                        <div v-if="message.role === 'user'" class="m-code-user q-pa-sm rounded-borders"
+                            style="background: var(--m-surface-variant, rgba(127,127,127,.12)); white-space: pre-wrap">{{part.text}}</div>
+                        <q-expansion-item v-else-if="part.kind === 'reasoning'" dense dense-toggle :label="t('Reasoning')"
+                            header-class="text-caption m-muted"><div class="text-caption q-pa-sm" style="white-space: pre-wrap">{{part.text}}</div></q-expansion-item>
+                        <div v-else-if="part.kind === 'text'" class="m-code-assistant q-pa-sm" style="white-space: pre-wrap">{{part.text}}</div>
+                    </div>
+                </div>
+                <q-expansion-item v-for="tool in turn.tools" :key="tool.toolCallId" dense dense-toggle class="m-code-tool"
+                    :data-status="tool.status" :icon="toolIcon(tool.status)" :label="tool.name" :caption="toolCaption(tool)">
+                    <pre class="text-caption q-pa-sm q-ma-none" style="white-space: pre-wrap">{{pretty(tool.input)}}</pre>
+                    <pre v-if="tool.result" class="text-caption q-pa-sm q-ma-none m-muted" style="white-space: pre-wrap">{{tool.result}}</pre>
+                </q-expansion-item>
+                <q-card v-for="approval in turn.pending" :key="approval.approvalId" flat bordered class="q-my-sm m-code-approval"
+                    :id="'CodeApproval_' + approval.approvalId">
+                    <q-card-section class="q-pb-xs">
+                        <div class="text-subtitle2">{{t('The agent asks to run')}} {{approval.target}}</div>
+                        <pre class="text-caption q-ma-none" style="white-space: pre-wrap">{{pretty(approval.input)}}</pre>
+                    </q-card-section>
+                    <q-card-actions>
+                        <q-btn dense unelevated no-caps color="primary" :label="t('Allow')" @click="respond(approval, 'allow')"></q-btn>
+                        <q-btn dense unelevated no-caps class="m-btn-tonal" :label="t('Allow for the session')"
+                            @click="respond(approval, 'allowForSession')"></q-btn>
+                        <q-btn dense flat no-caps color="negative" :label="t('Deny')" @click="respond(approval, 'deny')"></q-btn>
+                    </q-card-actions>
+                </q-card>
+                <div class="text-caption m-muted">
+                    {{t('Turn')}} {{turn.ordinal}} · {{statusLabel(turn.status)}}
+                    <span v-if="turn.checkpoint && turn.checkpoint.files"> · {{turn.checkpoint.files}} {{t('files')}}
+                        +{{turn.checkpoint.additions}} −{{turn.checkpoint.deletions}}</span>
+                    <q-btn v-if="turn.status === 'queued'" dense flat no-caps size="sm" :label="t('Cancel')" @click="cancelQueued(turn.runId)"></q-btn>
+                </div>
+            </div>
+            <div v-if="!turns.length" class="m-muted q-pa-md">{{t('Send a message to start.')}}</div>
+        </div>
+
+        <div class="q-pt-sm" id="CodeComposer">
+            <q-input v-model="draft" type="textarea" autogrow outlined dense :placeholder="t('Message')" id="CodeComposerText"
+                @keydown.enter.exact.prevent="send(null)"></q-input>
+            <div class="row q-gutter-sm q-mt-xs items-center">
+                <q-btn dense unelevated no-caps color="primary" :label="activeRun ? t('Steer') : t('Send')" :disable="!draft.trim()"
+                    id="CodeSend" @click="send(activeRun ? 'steer_active' : 'start_immediately')"></q-btn>
+                <q-btn v-if="activeRun" dense unelevated no-caps class="m-btn-tonal" :label="t('Queue')" :disable="!draft.trim()"
+                    id="CodeQueue" @click="send('queue_after_active')"></q-btn>
+                <div class="col text-caption text-negative" id="CodeError">{{error}}</div>
+            </div>
+        </div>
+    </div>
+    <div class="col flex flex-center m-muted" v-else>{{threadId ? t('Loading the thread…') : t('Pick a thread or start a new one.')}}</div>
+
+    <q-dialog v-model="newOpen">
+        <q-card style="min-width: 320px" id="CodeNewThreadDialog">
+            <q-card-section class="text-subtitle1">{{t('New thread')}}</q-card-section>
+            <q-card-section class="q-gutter-sm">
+                <q-input v-model="newThread.title" dense outlined :label="t('Title')"></q-input>
+                <q-input v-model="newThread.projectId" dense outlined :label="t('Project')"></q-input>
+                <q-select v-model="newThread.instanceId" dense outlined emit-value map-options :label="t('Agent')"
+                    :options="[{label: 'Codex', value: 'codex'}, {label: 'Claude', value: 'claudeAgent'}]"></q-select>
+                <q-input v-model="newThread.model" dense outlined :label="t('Model')"></q-input>
+                <q-toggle v-model="newThread.worktree" :disable="!newThread.projectId" :label="t('New worktree')"
+                    id="CodeNewWorktree"></q-toggle>
+            </q-card-section>
+            <q-card-actions align="right">
+                <q-btn flat no-caps :label="t('Cancel')" v-close-popup></q-btn>
+                <q-btn unelevated no-caps color="primary" :label="t('Create')" @click="createThread"></q-btn>
+            </q-card-actions>
+        </q-card>
+    </q-dialog>
+</div></template>
+
+<script>
+// BEGIN agent-code-sync
+// The stream reducers of plan 14 §2.2. Keep this block and crates/moqui-client/src/code/reducer.rs the same:
+// scripts/check-reducer.js runs this block on tests/fixtures/agent-code/reducer/ (CL-REDUCER).
+const AgentCodeSync = (function () {
+    const WINDOW = 256;
+    const cursorOf = item => {
+        const c = item.cursor || {};
+        return [typeof c.generation === 'string' ? c.generation : null, typeof c.sequence === 'number' ? c.sequence : 0];
+    };
+    function newShell() {
+        return { status: 'empty', generation: null, top: 0, floor: 0, seen: [], threads: {}, threadSeq: {}, removed: [] };
+    }
+    function dropShell(state) {
+        const removed = state.removed;
+        Object.assign(state, newShell(), { status: 'resync', removed });
+    }
+    function applyShell(state, item) {
+        if (item.kind === 'snapshot') {
+            const [generation, sequence] = cursorOf(item);
+            Object.assign(state, { status: 'live', generation, top: sequence, floor: sequence, seen: [], threads: {}, threadSeq: {} });
+            ((item.snapshot && item.snapshot.threads) || []).forEach(thread => {
+                if (typeof thread.id === 'string' && !state.removed.includes(thread.id)) {
+                    state.threads[thread.id] = thread;
+                    state.threadSeq[thread.id] = 0;
+                }
+            });
+            return 'none';
+        }
+        if (item.kind !== 'change' || state.status !== 'live') return 'none';
+        const [generation, seq] = cursorOf(item);
+        if (generation !== state.generation) { dropShell(state); return 'resubscribe'; }
+        if (seq <= state.floor || state.seen.includes(seq)) return 'none';
+        state.top = Math.max(state.top, seq);
+        state.floor = Math.max(state.floor, state.top - WINDOW);
+        state.seen = state.seen.concat([seq]).filter(n => n > state.floor).sort((a, b) => a - b);
+        const change = item.change || {};
+        const id = change.threadId;
+        if (typeof id !== 'string') return 'none';
+        if (change.type === 'thread.upserted') {
+            const last = state.threadSeq[id];
+            if ((last === undefined || seq > last) && !state.removed.includes(id)) {
+                state.threads[id] = change.payload === undefined ? null : change.payload;
+                state.threadSeq[id] = seq;
+            }
+        } else if (change.type === 'thread.removed') {
+            delete state.threads[id];
+            delete state.threadSeq[id];
+            if (!state.removed.includes(id)) state.removed = state.removed.concat([id]).sort();
+        }
+        return 'none';
+    }
+    function shellResume(state) {
+        return state.status === 'live' && state.generation !== null
+            ? { generation: state.generation, afterSequence: state.floor } : {};
+    }
+    function newThread(threadId) {
+        return { threadId, status: 'empty', generation: null, sequence: 0, snapshot: null };
+    }
+    function applyThread(state, item) {
+        if (item.end === true) { state.status = 'ended'; state.snapshot = null; return 'none'; }
+        if (item.kind !== 'snapshot') return 'none';
+        const snapshot = item.snapshot === undefined ? null : item.snapshot;
+        const id = snapshot && snapshot.thread ? snapshot.thread.id : undefined;
+        if (id !== state.threadId || state.status === 'ended') return 'none';
+        const [generation, sequence] = cursorOf(item);
+        const same = generation !== null && generation === state.generation;
+        if (same && state.status === 'live' && sequence < state.sequence) return 'none';
+        Object.assign(state, { status: 'live', generation, sequence, snapshot });
+        return 'none';
+    }
+    function threadResume(state) {
+        return state.status === 'live' && state.generation !== null
+            ? { threadId: state.threadId, generation: state.generation, afterSequence: state.sequence }
+            : { threadId: state.threadId };
+    }
+    // The thread view order: the newest update (or creation) first, then by id. Twin: moqui-tui code::threads.
+    function threadOrder(state) {
+        const at = thread => thread.updatedAt || thread.createdAt || '';
+        const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+        return Object.values(state.threads).filter(Boolean).sort((a, b) => cmp(at(b), at(a)) || cmp(a.id, b.id));
+    }
+    // The board: projects by name, then the threads with no project (project null). Twin: moqui-tui code::groups.
+    function boardGroups(state) {
+        const named = {};
+        const none = [];
+        threadOrder(state).forEach(thread => {
+            if (thread.projectId) (named[thread.projectId] = named[thread.projectId] || []).push(thread.id);
+            else none.push(thread.id);
+        });
+        const groups = Object.keys(named).sort().map(project => ({ project, threads: named[project] }));
+        if (none.length) groups.push({ project: null, threads: none });
+        return groups;
+    }
+    return { WINDOW, newShell, applyShell, shellResume, newThread, applyThread, threadResume, threadOrder, boardGroups };
+})();
+// END agent-code-sync
+const PROTOCOL = 1;
+const SHELL_STREAM = 1;
+const THREAD_STREAM = 2;
+const ENDED = ['completed', 'interrupted', 'failed', 'cancelled', 'limited'];
+
+function newId(prefix) {
+    const random = (window.crypto && window.crypto.randomUUID) ? window.crypto.randomUUID() : String(Math.random()).slice(2) + Date.now();
+    return (prefix + random).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40);
+}
+
+module.exports = {
+    inject: { mScreen: { default: null } },
+    data() {
+        return {
+            socket: null, socketState: 'closed', retries: 0, nextId: 10, pending: {},
+            threads: [], board: [], boardOpen: false, kernelOpen: false, mrTarget: '', mrLinks: [], clusterNodes: [], killSwitches: [],
+            threadId: null, view: null, draft: '', error: '',
+            newOpen: false, newThread: { title: '', projectId: '', instanceId: 'codex', model: 'default', worktree: false },
+            shellState: AgentCodeSync.newShell(), threadState: null, offlineSince: null, closing: false
+        };
+    },
+    computed: {
+        socketLabel() {
+            if (this.socketState === 'open') return this.t('Connected');
+            if (!this.offlineSince) return this.t('Connecting…');
+            return this.t('Offline since') + ' ' + this.offlineSince.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        },
+        turns() {
+            if (!this.view) return [];
+            const byRun = {};
+            const turns = (this.view.runs || []).filter(run => run.status !== 'rolled_back').map(run => {
+                const turn = Object.assign({ messages: [], tools: [], pending: [] }, run);
+                byRun[run.runId] = turn;
+                return turn;
+            });
+            (this.view.messages || []).forEach(message => {
+                if (!message.rolledBack && byRun[message.runId]) byRun[message.runId].messages.push(message);
+            });
+            (this.view.tools || []).forEach(tool => { if (byRun[tool.runId]) byRun[tool.runId].tools.push(tool); });
+            (this.view.approvals || []).forEach(approval => {
+                if (approval.status === 'pending' && byRun[approval.runId]) byRun[approval.runId].pending.push(approval);
+            });
+            return turns;
+        },
+        activeRun() {
+            return this.turns.find(turn => !ENDED.includes(turn.status) && turn.status !== 'queued') || null;
+        },
+        // the ended turns to roll back to: "after turn N" drops every ended turn after it
+        rollbackTargets() {
+            if (this.activeRun) return [];
+            const ended = this.turns.filter(turn => turn.status === 'completed' || turn.status === 'interrupted');
+            const targets = [];
+            for (let keep = ended.length - 1; keep >= 0; keep--) {
+                targets.push({ ordinal: ended[keep].ordinal, turns: ended.length - 1 - keep });
+            }
+            return targets.filter(target => target.turns > 0);
+        }
+    },
+    watch: {
+        turns() { this.$nextTick(() => { const el = this.$refs.scroller; if (el) el.scrollTop = el.scrollHeight; }); }
+    },
+    mounted() {
+        const parameters = this.mScreen ? this.mScreen.parameters : {};
+        this.threadId = parameters.threadId || null;
+        this.connect();
+    },
+    beforeUnmount() { this.shutdown(); },
+    beforeDestroy() { this.shutdown(); },
+    methods: {
+        t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+        pretty(value) { return value == null ? '' : (typeof value === 'string' ? value : JSON.stringify(value, null, 2)); },
+        toolIcon(status) {
+            return { completed: 'sym_o_check', failed: 'sym_o_error', interrupted: 'sym_o_block' }[status] || 'sym_o_progress_activity';
+        },
+        toolCaption(tool) { return this.statusLabel(tool.status); },
+        statusLabel(status) {
+            return this.t({ completed: 'Completed', interrupted: 'Interrupted', failed: 'Failed', cancelled: 'Cancelled',
+                queued: 'Queued', waiting: 'Waiting for you', running: 'Running', limited: 'Limited' }[status] || status);
+        },
+        shutdown() {
+            this.closing = true;
+            if (this.socket) this.socket.close();
+        },
+        connect() {
+            const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const socket = new WebSocket(scheme + '//' + window.location.host + '/agentws?protocol=' + PROTOCOL);
+            this.socket = socket;
+            socket.onopen = () => { this.socketState = 'open'; this.retries = 0; this.offlineSince = null; };
+            socket.onmessage = event => this.onFrame(JSON.parse(event.data));
+            socket.onclose = () => {
+                this.socketState = 'closed';
+                if (!this.offlineSince) this.offlineSince = new Date();
+                Object.values(this.pending).forEach(p => p.reject(new Error(this.t('The connection closed.'))));
+                this.pending = {};
+                if (this.closing) return;
+                // a growing wait before the next try, at most 30 s
+                const wait = Math.min(30000, 1000 * Math.pow(2, this.retries++));
+                setTimeout(() => { if (!this.closing) this.connect(); }, wait);
+            };
+        },
+        onFrame(frame) {
+            if (frame.hello) {
+                this.subscribeShell();
+                if (this.threadId) this.subscribeThread(true);
+                return;
+            }
+            if (frame.ping != null) { this.frame({ pong: frame.ping }); return; }
+            if (frame.id === SHELL_STREAM && frame.i) { this.onShell(frame.i); return; }
+            if (frame.id === THREAD_STREAM) {
+                if (this.threadState && (frame.i || frame.end)) {
+                    AgentCodeSync.applyThread(this.threadState, frame.i || { end: true });
+                    this.view = this.threadState.snapshot;
+                }
+                if (frame.e) this.error = frame.e.message;
+                return;
+            }
+            const waiter = this.pending[frame.id];
+            if (!waiter) return;
+            delete this.pending[frame.id];
+            if (frame.e) waiter.reject(new Error(frame.e.message)); else waiter.resolve(frame.r);
+        },
+        onShell(item) {
+            if (AgentCodeSync.applyShell(this.shellState, item) === 'resubscribe') {
+                this.frame({ id: SHELL_STREAM, cancel: true });
+                this.subscribeShell();
+                if (this.threadId) this.subscribeThread(false);
+            }
+            this.threads = AgentCodeSync.threadOrder(this.shellState);
+            this.board = AgentCodeSync.boardGroups(this.shellState).map(group => ({
+                project: group.project, cards: group.threads.map(id => this.shellState.threads[id]) }));
+            if (this.threadId && this.shellState.removed.includes(this.threadId)) { this.threadState = null; this.view = null; }
+        },
+        subscribeShell() {
+            this.frame({ id: SHELL_STREAM, m: 'orchestration.subscribeShell', p: AgentCodeSync.shellResume(this.shellState), s: true });
+        },
+        frame(object) { if (this.socket && this.socket.readyState === 1) this.socket.send(JSON.stringify(object)); },
+        request(method, params) {
+            return new Promise((resolve, reject) => {
+                if (!this.socket || this.socket.readyState !== 1) { reject(new Error(this.t('Not connected.'))); return; }
+                const id = this.nextId++;
+                this.pending[id] = { resolve, reject };
+                this.frame({ id, m: method, p: params });
+            });
+        },
+        command(type, fields) {
+            this.error = '';
+            const command = Object.assign({ type, commandId: newId('web-') }, fields);
+            return this.request('orchestration.dispatchCommand', { command })
+                .catch(err => { this.error = err.message; throw err; });
+        },
+        // resume: keep the view and its cursor (a reconnect); else start a new view (another thread)
+        subscribeThread(resume) {
+            this.frame({ id: THREAD_STREAM, cancel: true });
+            if (!resume || !this.threadState || this.threadState.threadId !== this.threadId) {
+                this.threadState = AgentCodeSync.newThread(this.threadId);
+                this.view = null;
+            }
+            this.frame({ id: THREAD_STREAM, m: 'orchestration.subscribeThread', p: AgentCodeSync.threadResume(this.threadState), s: true });
+        },
+        open(threadId) {
+            if (threadId === this.threadId) return;
+            this.threadId = threadId;
+            this.error = '';
+            const url = new URL(window.location.href);
+            url.searchParams.set('threadId', threadId);
+            window.history.replaceState(window.history.state, '', url.toString());
+            this.subscribeThread(false);
+        },
+        createThread() {
+            const threadId = newId('t-');
+            const fields = {
+                threadId, title: this.newThread.title || this.t('New thread'),
+                modelSelection: { instanceId: this.newThread.instanceId, model: this.newThread.model || 'default' }
+            };
+            if (this.newThread.projectId) fields.projectId = this.newThread.projectId;
+            if (this.newThread.projectId && this.newThread.worktree) fields.workspaceStrategy = { type: 'worktree', baseRef: 'HEAD' };
+            this.command('thread.create', fields).then(() => { this.newOpen = false; this.open(threadId); }).catch(() => {});
+        },
+        send(mode) {
+            const text = this.draft.trim();
+            if (!text || !this.threadId) return;
+            const fields = { threadId: this.threadId, text };
+            if (mode) fields.dispatchMode = mode;
+            this.command('message.dispatch', fields).then(() => { this.draft = ''; }).catch(() => {});
+        },
+        interrupt() {
+            if (this.activeRun) this.command('run.interrupt', { threadId: this.threadId, runId: this.activeRun.runId }).catch(() => {});
+        },
+        cancelQueued(runId) { this.command('queued-run.cancel', { runId }).catch(() => {}); },
+        respond(approval, decision) {
+            this.command('runtime-request.respond', { threadId: this.threadId, requestId: approval.approvalId, decision }).catch(() => {});
+        },
+        rollback(turns) {
+            this.$q.dialog({ title: this.t('Roll back?'), cancel: true, persistent: true,
+                message: this.t('The work root files and the agent thread go back. The later turns are hidden.') })
+                .onOk(() => this.command('checkpoint.rollback', { threadId: this.threadId, turnCount: turns }).catch(() => {}));
+        },
+        callService(name, params) {
+            return fetch('/rest/s1/' + name, {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(params || {})
+            }).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+        },
+        loadKernel() {
+            this.callService('org.moqui.code.KernelServices.list#KillSwitches', {}).then(r => { this.killSwitches = r.switches || []; });
+            this.callService('org.moqui.code.KernelServices.get#ClusterStatus', {}).then(r => { this.clusterNodes = r.nodes || []; });
+            if (this.threadId) {
+                this.callService('org.moqui.code.KernelServices.list#MergeRequestLinks', { threadId: this.threadId }).then(r => { this.mrLinks = r.links || []; });
+            }
+        },
+        linkMr() {
+            if (!this.threadId || !this.mrTarget.trim()) return;
+            this.callService('org.moqui.code.KernelServices.link#MergeRequest', { threadId: this.threadId, target: this.mrTarget.trim() })
+                .then(() => { this.mrTarget = ''; this.loadKernel(); });
+        }
+    }
+};
+</script>

@@ -58,14 +58,33 @@ pub(crate) fn scheduler_loop(shared: Arc<Shared>) {
             continue;
         }
         let _cleanup = super::pool::WorkCleanup::new(shared.factory());
+        let report = pass(&shared, jobs, hooks);
         if jobs {
-            catch_up = catches_up(&super::jobs::run_scheduled(&shared));
+            catch_up = catches_up(&report);
             last_pass = Instant::now();
         }
-        if hooks {
-            super::pool::run_tick_hook(&shared);
-        }
     }
+}
+
+/// The scheduler thread and explicit ticks use the same admission order. Recovery uses the regular
+/// clock even when cron is disabled. A catch-up pass for overdue jobs never multiplies the sweeps.
+pub(super) fn pass(shared: &Shared, jobs: bool, hooks: bool) -> super::jobs::PassReport {
+    let first = hooks && lock(&shared.recovery).deferred;
+    if first {
+        super::workflow_recovery::submit(shared);
+    }
+    let report = if jobs {
+        super::jobs::run_scheduled(shared)
+    } else {
+        super::jobs::PassReport::default()
+    };
+    if hooks {
+        if !first {
+            super::workflow_recovery::submit(shared);
+        }
+        super::pool::run_tick_hook(shared);
+    }
+    report
 }
 
 /// Whether a pass left jobs for another as soon as a job worker is free: it had no slot left for some of the jobs it

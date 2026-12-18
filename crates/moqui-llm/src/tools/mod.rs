@@ -196,6 +196,7 @@ impl ClientCaps {
             Surface::Presenter => &[caps::APPROVAL_LINK, caps::BROWSER],
             Surface::A2a => &[caps::QUESTION_DATA, caps::APPROVAL_LINK],
             Surface::Mcp => &[caps::APPROVAL_LINK],
+            Surface::Code => &[],
             Surface::Job => &[caps::APPROVAL_POLICY],
             // the terminal's Assist pane (plan 4.12) follows on its own screen and asks inline as the drawer does
             Surface::Tui => &[caps::SCREEN_FOLLOW, caps::APPROVAL_INLINE, caps::QUESTION_INLINE],

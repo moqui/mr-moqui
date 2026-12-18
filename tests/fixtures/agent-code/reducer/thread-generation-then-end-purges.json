@@ -1,0 +1,75 @@
+{
+ "name": "thread-generation-then-end-purges",
+ "reducer": "thread",
+ "threadId": "t1",
+ "steps": [
+  {
+   "item": {
+    "kind": "snapshot",
+    "reason": "update",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 5
+    },
+    "snapshot": {
+     "thread": {
+      "id": "t1"
+     },
+     "sequence": 5,
+     "v": 1
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "snapshot",
+    "reason": "update",
+    "cursor": {
+     "generation": "g2",
+     "sequence": 2
+    },
+    "snapshot": {
+     "thread": {
+      "id": "t1"
+     },
+     "sequence": 2,
+     "v": 2
+    }
+   }
+  },
+  {
+   "item": {
+    "end": true
+   }
+  },
+  {
+   "item": {
+    "kind": "snapshot",
+    "reason": "update",
+    "cursor": {
+     "generation": "g2",
+     "sequence": 9
+    },
+    "snapshot": {
+     "thread": {
+      "id": "t1"
+     },
+     "sequence": 9,
+     "v": 3
+    }
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "threadId": "t1",
+   "status": "ended",
+   "generation": "g2",
+   "sequence": 2,
+   "snapshot": null
+  },
+  "resume": {
+   "threadId": "t1"
+  }
+ }
+}

@@ -734,6 +734,80 @@ fn the_rest_sender_posts_the_text_with_an_hmac_header_and_reads_the_remote_id() 
     assert_eq!(message_field(facade, "SMS1", "remoteMessageId"), "REMOTE9");
 }
 
+/// The peer receives the entire body and closes without returning a response. The sender cannot infer rollback.
+#[test]
+fn a_lost_post_response_holds_the_message_for_reconciliation() {
+    let setup = setup("lost-reply");
+    let _entered = setup.context.enter();
+    let _authz = setup.context.disable_authz();
+    install(&setup);
+    let facade = &setup.facade;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let peer = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut request = Vec::new();
+        let mut buf = [0; 4096];
+        while !request.ends_with(b"committed") {
+            let count = stream.read(&mut buf).unwrap();
+            assert_ne!(count, 0);
+            request.extend_from_slice(&buf[..count]);
+        }
+        String::from_utf8(request).unwrap()
+    });
+    seed(
+        facade,
+        "moqui.service.message.SystemMessageType",
+        &[
+            ("systemMessageTypeId", "SmsgPost"),
+            (
+                "sendServiceName",
+                "org.moqui.impl.SystemMessageServices.send#SystemMessageRest",
+            ),
+        ],
+    );
+    seed(
+        facade,
+        "moqui.service.message.SystemMessageRemote",
+        &[
+            ("systemMessageRemoteId", "Peer"),
+            ("sendUrl", &format!("http://127.0.0.1:{port}/commit")),
+            ("messageAuthEnumId", "SmatNone"),
+            ("holdOnSendError", "Y"),
+        ],
+    );
+    seed(
+        facade,
+        MESSAGE,
+        &[
+            ("systemMessageId", "LOST"),
+            ("systemMessageTypeId", "SmsgPost"),
+            ("systemMessageRemoteId", "Peer"),
+            ("statusId", "SmsgProduced"),
+            ("isOutgoing", "Y"),
+            ("messageText", "committed"),
+        ],
+    );
+    let send = || {
+        crate::service::sync(
+            "org.moqui.impl.SystemMessageServices.send#ProducedSystemMessage",
+            &params(&[("systemMessageId", "LOST")]),
+        )
+    };
+    let _ = send();
+    let error = errors(&setup.context);
+    assert!(error.contains("OUTCOME_UNKNOWN"), "{error}");
+    let request = peer.join().unwrap().to_ascii_lowercase();
+    let key = <sha2::Sha256 as sha2::Digest>::digest(b"system-message:LOST");
+    assert!(request.contains(&format!("idempotency-key: {}", moqui_lib::codec::hex_encode(&key))));
+    assert_eq!(message_field(facade, "LOST", "statusId"), "SmsgSending");
+    setup.context.message().clear_errors();
+    let _ = send();
+    assert!(errors(&setup.context).contains("SmsgSending"));
+    assert_eq!(message_field(facade, "LOST", "statusId"), "SmsgSending");
+}
+
 /// SEC-RTE-86: a remote for one type delivers that type alone, and an unauthenticated remote must name its type.
 #[test]
 fn a_remote_for_one_type_takes_only_that_type() {

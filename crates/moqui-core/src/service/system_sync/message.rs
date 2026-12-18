@@ -193,6 +193,17 @@ pub(super) fn send_rest(
             crate::outbound::redacted(&url)
         )));
     }
+    if field(&remote, "holdOnSendError") == "Y" {
+        if headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("idempotency-key"))
+        {
+            return Err(LibError::new("the signing header conflicts with the delivery key"));
+        }
+        // The message identifies the operation across a manual retry. Never use the attempt or request time.
+        let key = <Sha256 as sha2::Digest>::digest(format!("system-message:{message_id}"));
+        headers.push(("Idempotency-Key".to_string(), hex_encode(&key)));
+    }
     crate::entity::fence::check_effect(
         crate::entity::fence::Effect::RemoteCall,
         &format!("HTTP POST {}", crate::outbound::redacted(&url)),

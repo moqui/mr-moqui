@@ -19,6 +19,7 @@
 //! `moqui-core`'s tests use without compiling Revue (D3). The `ui` feature adds the Revue view and the local loop.
 
 mod assist;
+pub mod code;
 mod components;
 mod decode;
 mod edit;

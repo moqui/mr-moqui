@@ -62,6 +62,7 @@ pub mod assets;
 pub mod bridge;
 pub mod cache;
 pub mod carddav;
+pub mod code;
 pub mod conf;
 mod files;
 mod http;

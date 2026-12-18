@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<secas xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-eca.xsd">
+    <!-- Use the transaction's existing outbox. A duplicate receipt cannot schedule a second action. -->
+    <seca id="DeliverServiceWorkflow" service="org.moqui.workflow.WorkflowServices.start#Workflow" when="tx-commit">
+        <condition><expression>results.jobRunId &amp;&amp; !results.repeated</expression></condition>
+        <actions><service-call name="org.moqui.workflow.WorkflowServices.deliver#Workflow" in-map="{jobRunId: results.jobRunId}"/></actions>
+    </seca>
+</secas>

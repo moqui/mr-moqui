@@ -336,10 +336,9 @@ fn a_due_job_runs_once_and_leaves_its_history() {
     assert!(!text(&history[0], "runThread").is_empty());
 }
 
-/// As Java's `ScheduledJobRunner`, a run that cannot be started once the lock is taken is kept as a failed run, and
-/// the lock is cleared with this pass's run time.
+/// Stop before a claim. The next scheduler must still see a due job.
 #[test]
-fn a_run_that_cannot_be_started_is_recorded_as_failed() {
+fn a_stopped_pool_does_not_claim_a_due_job() {
     let world = jobs_world(1, 4);
     let _entered = world.ctx.enter();
     let _authz = world.ctx.disable_authz();
@@ -348,22 +347,9 @@ fn a_run_that_cannot_be_started_is_recorded_as_failed() {
     // A stopped pool takes no job run.
     pools.shutdown();
     let report = pools.tick();
-    assert_eq!(report.jobs_run, 1, "{report:?}");
-    let history = runs(&world, "NOSTART");
-    assert_eq!(history.len(), 1, "the run row is kept");
-    assert_eq!(text(&history[0], "hasError"), "Y");
-    assert!(!text(&history[0], "errors").is_empty());
-    assert!(!text(&history[0], "endTime").is_empty());
-    let lock = world
-        .facade
-        .find("moqui.service.job.ServiceJobRunLock")
-        .unwrap()
-        .eq("jobName", Value::string("NOSTART"))
-        .one()
-        .unwrap()
-        .expect("the lock row");
-    assert_eq!(text(&lock, "jobRunId"), "");
-    assert!(!text(&lock, "lastRunTime").is_empty());
+    assert_eq!(report.jobs_run, 0, "{report:?}");
+    assert!(runs(&world, "NOSTART").is_empty());
+    assert!(lock_row(&world, "NOSTART").is_none());
 }
 
 /// As Java's `ScheduledJobRunner`, the runner's counters are updated after a pass that failed.
@@ -1158,6 +1144,257 @@ fn tx_commit_rules_whose_hook_never_ran_run_from_the_outbox_with_their_maps() {
     wait_for("the outbox row to be deleted", || outbox_rows(&world.facade).is_empty());
 }
 
+/// Stop the workers and drive each delivery synchronously, including the gap between submission and execution.
+fn replay_map(world: &Jobs, refused: bool) -> Option<Box<super::super::pool::RulesJob>> {
+    let factory = world.ctx.factory();
+    let shared = factory.service_pools().shared_handle();
+    let mut state = moqui_lib::sync::lock(&shared.state);
+    state.stop = refused;
+    drop(state);
+    let count = super::super::outbox::replay(&shared, factory, &world.facade, 1).unwrap();
+    let mut state = moqui_lib::sync::lock(&shared.state);
+    state.stop = true;
+    assert_eq!(state.jobs.len(), count);
+    match state.jobs.pop_front()? {
+        super::super::pool::JobWork::Rules(job) => Some(job),
+        _ => panic!("only the outbox has work"),
+    }
+}
+
+#[test]
+fn six_refused_submissions_leave_the_outbox_due_without_charging_attempts() {
+    let world = map_rule_world(1, 1);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    world.ctx.factory().service_pools().shutdown();
+    commit_map();
+    make_outbox_available(&world.facade);
+    for _ in 0..6 {
+        assert!(replay_map(&world, true).is_none());
+        let row = outbox_rows(&world.facade).remove(0);
+        assert_eq!(text(&row, "attemptCount"), "0");
+        assert!(text(&row, "lastAttemptDate").is_empty());
+        assert!(rule_row(&world.facade).is_none());
+    }
+    let job = replay_map(&world, false).unwrap();
+    super::super::pool::run_rules(*job, false);
+    assert_eq!(rule_row(&world.facade).as_deref(), Some("blue-b-done"));
+    assert!(outbox_rows(&world.facade).is_empty());
+    assert!(replay_map(&world, false).is_none());
+}
+
+#[test]
+fn abandoned_outbox_workers_cannot_write_after_takeover() {
+    let world = map_rule_world(1, 1);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    world.ctx.factory().service_pools().shutdown();
+    commit_map();
+    make_outbox_available(&world.facade);
+    let stale = replay_map(&world, false).unwrap();
+    assert!(replay_map(&world, false).is_none());
+    make_outbox_available(&world.facade);
+    let current = replay_map(&world, false).unwrap();
+    super::super::pool::run_rules(*stale, false);
+    assert!(rule_row(&world.facade).is_none());
+    assert_eq!(text(&outbox_rows(&world.facade)[0], "attemptCount"), "0");
+    super::super::pool::run_rules(*current, false);
+    assert_eq!(rule_row(&world.facade).as_deref(), Some("blue-b-done"));
+    assert!(outbox_rows(&world.facade).is_empty());
+}
+
+#[test]
+fn five_failed_executions_exhaust_the_outbox() {
+    let world = map_rule_world(1, 1);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    world.ctx.factory().service_pools().shutdown();
+    create(&world.facade, "moqui.test.TestEntity", &[("testId", "BLOCK_RULE")]);
+    commit_map();
+    for attempt in 1..=5 {
+        make_outbox_available(&world.facade);
+        super::super::pool::run_rules(*replay_map(&world, false).unwrap(), false);
+        let row = outbox_rows(&world.facade).remove(0);
+        assert_eq!(text(&row, "attemptCount"), attempt.to_string());
+        assert!(!text(&row, "lastError").is_empty());
+        assert!(rule_row(&world.facade).is_none());
+    }
+    make_outbox_available(&world.facade);
+    assert!(replay_map(&world, false).is_none());
+}
+
+#[test]
+fn one_slot_rotates_among_cron_recovery_and_queued_calls() {
+    let world = map_rule_world(1, 1);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    let pools = world.ctx.factory().service_pools();
+    pools.shutdown();
+    commit_map();
+    make_outbox_available(&world.facade);
+    for job in ["CRON_A", "CRON_B", "CRON_C"] {
+        add_job(&world, job, "echo#Note", "* * * * * *", &[("priority", "1")]);
+    }
+    add_job(&world, "ASYNC_QUEUE_NEXT", "echo#Note", "", &[("priority", "9")]);
+    let shared = pools.shared_handle();
+    {
+        let mut state = moqui_lib::sync::lock(&shared.state);
+        state.stop = false;
+        state.jobs_active = shared.job_workers - 1;
+    }
+    let mut parked = Vec::new();
+    for expected in [(1, 0), (0, 1), (1, 0)] {
+        let report = pools.tick();
+        assert_eq!((report.jobs_run, report.outbox_runs), expected, "{report:?}");
+        let mut state = moqui_lib::sync::lock(&shared.state);
+        assert_eq!(state.jobs.len(), 1);
+        parked.push(state.jobs.pop_front().unwrap());
+    }
+    assert_eq!(runs(&world, "CRON_A").len(), 1);
+    assert_eq!(runs(&world, "ASYNC_QUEUE_NEXT").len(), 1);
+    assert!(runs(&world, "CRON_B").is_empty());
+    let mut state = moqui_lib::sync::lock(&shared.state);
+    state.stop = true;
+    state.jobs_active = 0;
+}
+
+#[test]
+fn a_busy_callers_backlog_keeps_its_order_and_yields_to_other_callers() {
+    let world = jobs_world(1, 1);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    for (id, owner) in [
+        ("01", "a"),
+        ("02", "a"),
+        ("03", "a"),
+        ("04", "b"),
+        ("05", "b"),
+        ("06", "c"),
+    ] {
+        let name = format!("ASYNC_QUEUE_{id}");
+        let call = format!(r#"{{"userName":"{owner}","parameters":{{}}}}"#);
+        add_job(&world, &name, "echo#Note", "", &[("queuedCall", &call)]);
+    }
+    let order = |round| {
+        let rows = super::super::jobs::discover(&world.facade, 9).unwrap();
+        super::super::jobs::by_caller(rows, round)
+            .iter()
+            .map(|row| text(row, "jobName").trim_start_matches("ASYNC_QUEUE_").to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order(0), ["01", "04", "06", "02", "05", "03"]);
+    assert_eq!(order(1), ["04", "06", "01", "05", "02", "03"]);
+    assert_eq!(order(2)[0], "06");
+}
+
+#[test]
+fn immediate_workflow_delivery_respects_a_reserved_job_slot_and_a_deferred_entry_stays_ineligible() {
+    let world = jobs_world(1, 1);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    let factory = world.ctx.factory();
+    let pools = factory.service_pools();
+    pools.shutdown();
+    let shared = pools.shared_handle();
+    moqui_lib::sync::lock(&shared.state).stop = false;
+    let tx = world.facade.default_transactions().unwrap();
+    let mut rules = super::super::pool::TxRules {
+        service: super::super::outbox::START_WORKFLOW.to_string(),
+        when: "tx-commit".to_string(),
+        parameters: BTreeMap::new(),
+        results: None,
+        authz: world.ctx.registered_authz(),
+    };
+    let write = |rules: &super::super::pool::TxRules| {
+        tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
+            super::super::outbox::write(&world.facade, &tx, rules, None, None).map_err(Into::into)
+        })
+        .unwrap()
+        .unwrap()
+    };
+    let reserved: Vec<_> = (0..shared.job_workers)
+        .map(|_| shared.reserve_job_slot().unwrap())
+        .collect();
+    let entry = write(&rules);
+    assert_eq!(entry.generation, 0);
+    pools.spawn_rules(factory, rules.clone(), Some(entry));
+    {
+        let state = moqui_lib::sync::lock(&shared.state);
+        assert!(state.queue.is_empty() && state.jobs.is_empty());
+    }
+    drop(reserved);
+    rules.parameters.insert("notBefore".to_string(), stamp_ago(-3_600_000));
+    let deferred = write(&rules);
+    assert_ne!(deferred.generation, 0);
+    assert!(replay_map(&world, false).is_none());
+    let rows = outbox_rows(&world.facade);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| text(row, "attemptCount") == "0"));
+}
+
+#[test]
+fn exhausted_workflows_report_a_redacted_failure_and_preserve_cancellation() {
+    let world = jobs_world(1, 1);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    let facade = &world.facade;
+    let factory = world.ctx.factory();
+    let service = "org.moqui.workflow.WorkflowServices.start#Workflow";
+    let run = "moqui.service.job.ServiceJobRun";
+    add_job(&world, "WF_Test", "echo#Note", "", &[]);
+    for (id, initial, expected) in [
+        ("W1", "SjdrQueued", "SjdrFailed"),
+        ("W2", "SjdrCanceled", "SjdrCanceled"),
+    ] {
+        create(
+            facade,
+            run,
+            &[("jobRunId", id), ("jobName", "WF_Test"), ("durableStatusId", initial)],
+        );
+        let rules = super::super::pool::TxRules {
+            service: service.to_string(),
+            when: "tx-commit".to_string(),
+            parameters: BTreeMap::new(),
+            results: Some(BTreeMap::from([
+                ("jobRunId".to_string(), Value::string(id)),
+                ("repeated".to_string(), Value::Bool(false)),
+            ])),
+            authz: world.ctx.registered_authz(),
+        };
+        let tx = facade.default_transactions().unwrap();
+        let key = tx
+            .run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
+                super::super::outbox::write(facade, &tx, &rules, None, None).map_err(Into::into)
+            })
+            .unwrap()
+            .unwrap();
+        for generation in 0..5 {
+            let entry = super::super::outbox::OutboxEntry {
+                id: key.id.clone(),
+                generation,
+            };
+            super::super::outbox::record_failure(factory, &entry, service, "internal diagnostic");
+            let row = facade
+                .find(run)
+                .unwrap()
+                .eq("jobRunId", Value::string(id))
+                .one()
+                .unwrap()
+                .unwrap();
+            if initial == "SjdrQueued" && generation < 4 {
+                assert_eq!(text(&row, "durableStatusId"), initial);
+                assert!(!text(&row, "nextDueMs").is_empty());
+                assert_eq!(text(&row, "attemptCount"), (generation + 1).to_string());
+            } else {
+                assert_eq!(text(&row, "durableStatusId"), expected);
+                if expected == "SjdrFailed" {
+                    assert_eq!(text(&row, "results"), r#"{"reasonCode":"RETRY_EXHAUSTED"}"#);
+                }
+            }
+        }
+    }
+}
+
 /// HL-025: tx-commit rules that find the service queue full stay in their outbox row (no job is stored), and the
 /// scheduler runs them on a job worker while the service queue is still full.
 #[test]
@@ -1548,7 +1785,7 @@ fn a_queued_call_with_a_kept_run_row_is_removed_with_its_runs() {
     lock.set("jobName", Value::string("ASYNC_QUEUE_KEPT"));
     lock.set("jobRunId", Value::string("KEPT_RUN_1"));
     lock.create(&facade).unwrap();
-    super::super::jobs::delete_queued(&facade, "ASYNC_QUEUE_KEPT");
+    super::super::jobs::delete_queued(&facade, "ASYNC_QUEUE_KEPT").unwrap();
     let job = facade
         .find("moqui.service.job.ServiceJob")
         .unwrap()
@@ -1575,11 +1812,9 @@ fn a_queued_call_with_a_kept_run_row_is_removed_with_its_runs() {
     assert_eq!(locks, 0, "the lock row goes with the queued call");
 }
 
-/// A queued call is one call: once it has run, its job row and its run row are gone, after a success and after an
-/// error alike (the error stays in the log and the job error notification). A kept run row once held the job row in
-/// place, so the call ran again on every pass.
+/// A successful one-shot is removed. A failed one keeps its error and cannot run again automatically.
 #[test]
-fn a_queued_call_that_ran_leaves_no_job_or_run_row() {
+fn a_failed_queued_call_retains_terminal_history_without_running_again() {
     let world = jobs_world(2, 8);
     let _entered = world.ctx.enter();
     let _authz = world.ctx.disable_authz();
@@ -1594,21 +1829,27 @@ fn a_queued_call_that_ran_leaves_no_job_or_run_row() {
         super::super::jobs::persist_queued(world.ctx.factory(), &call).unwrap();
     }
     assert_eq!(queued_jobs(&world.facade).len(), 2);
-    world.ctx.factory().service_pools().tick();
-    wait_for("both queued calls to be removed", || {
-        queued_jobs(&world.facade).is_empty()
-    });
-    let left = world
-        .facade
-        .find("moqui.service.job.ServiceJobRun")
-        .unwrap()
-        .list()
-        .unwrap()
-        .values()
-        .iter()
-        .filter(|run| text(run, "jobName").starts_with(super::super::jobs::QUEUE_PREFIX))
-        .count();
-    assert_eq!(left, 0, "no run row of a queued call is kept");
+    let pools = world.ctx.factory().service_pools();
+    pools.shutdown();
+    let shared = pools.shared_handle();
+    moqui_lib::sync::lock(&shared.state).stop = false;
+    assert_eq!(pools.tick().jobs_run, 2);
+    let jobs = std::mem::take(&mut moqui_lib::sync::lock(&shared.state).jobs);
+    for work in jobs {
+        let super::super::pool::JobWork::Run(job) = work else {
+            panic!("expected a job");
+        };
+        super::super::jobs::run_job(*job);
+    }
+    let remaining = queued_jobs(&world.facade);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(text(&remaining[0], "paused"), "Y");
+    let history = runs(&world, &text(&remaining[0], "jobName"));
+    assert_eq!(history.len(), 1);
+    assert_eq!(text(&history[0], "hasError"), "Y");
+    assert!(!text(&history[0], "errors").is_empty());
+    assert_eq!(pools.tick().jobs_run, 0);
+    moqui_lib::sync::lock(&shared.state).stop = true;
 }
 
 /// The statements on `tape` from `from` on that read `table` (its quoted name).
@@ -1837,4 +2078,71 @@ fn a_run_that_lost_its_lock_is_cut_short() {
         "the other run keeps the lock"
     );
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+}
+
+#[test]
+fn workflow_recovery_reserves_capacity_and_runs_once_off_the_scheduler() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
+    let world = jobs_world(1, 1);
+    let pools = world.ctx.factory().service_pools();
+    let shared = pools.shared_handle();
+    let slots: Vec<_> = (0..shared.job_workers)
+        .map(|_| shared.reserve_job_slot().unwrap())
+        .collect();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let hits = Arc::clone(&starts);
+    let (began, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    pools.add_workflow_recovery("a", move |_| {
+        hits.fetch_add(1, Ordering::SeqCst);
+        began.send(std::thread::current().id()).unwrap();
+        moqui_lib::sync::lock(&wait)
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+    });
+    pools.add_workflow_recovery("a", |_| panic!("duplicate replaced the original source"));
+    pools.add_workflow_recovery("b", |_| panic!("a broken source"));
+    let (finish, done) = mpsc::channel();
+    pools.add_workflow_recovery("c", move |factory| {
+        let entered = ExecutionContext::with_current(|ctx| Arc::ptr_eq(ctx.factory(), factory));
+        finish.send(entered).unwrap();
+    });
+
+    pools.tick();
+    assert!(moqui_lib::sync::lock(&shared.recovery).deferred);
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    drop(slots);
+    // A catch-up job pass cannot start recovery. A regular hook can, even with cron disabled.
+    super::pass(&shared, true, false);
+    assert!(moqui_lib::sync::lock(&shared.recovery).deferred);
+    super::pass(&shared, false, true);
+    let worker = started.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_ne!(worker, std::thread::current().id());
+    assert_eq!(shared.job_slots(), 1);
+    pools.tick();
+    assert_eq!(shared.job_slots(), 1, "a second sweep did not take the remaining slot");
+    release.send(()).unwrap();
+    assert_eq!(done.recv_timeout(Duration::from_secs(5)).unwrap(), Some(true));
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn workflow_wakes_use_the_same_slots_as_scheduled_jobs() {
+    use std::sync::mpsc;
+    let world = jobs_world(1, 1);
+    let pools = world.ctx.factory().service_pools();
+    let shared = pools.shared_handle();
+    let slots: Vec<_> = (0..shared.job_workers)
+        .map(|_| shared.reserve_job_slot().unwrap())
+        .collect();
+    let (sent, received) = mpsc::channel();
+    let refused = sent.clone();
+    assert!(!pools.wake_workflow(move || refused.send(None).unwrap()));
+    drop(slots);
+    assert!(pools.wake_workflow(move || sent.send(Some(std::thread::current().id())).unwrap()));
+    let worker = received.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    assert_ne!(worker, std::thread::current().id());
 }

@@ -15,7 +15,7 @@
 //! A run of the dev agent that waits on a command in a shell (docs/ai/Assist.md "Long waits"), with a real bash and the
 //! command's end after the server started again. The rest of a wait is in moqui-llm's `run/waits_tests.rs`.
 
-#![cfg(unix)]
+#![cfg(all(unix, feature = "embedded-postgres", feature = "axum", feature = "tui"))]
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

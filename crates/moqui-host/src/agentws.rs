@@ -50,6 +50,9 @@ use moqui_lib::sync::lock;
 use crate::http::{plain, Closing, HttpState};
 use crate::notws::{origin_allowed, session_cookie, session_user, take, Bucket, RequestSite};
 
+#[path = "agentws_t3.rs"]
+pub(crate) mod t3;
+
 type CoreError = moqui_core::context::Error;
 
 /// How often the sign-in is checked for a logout.
@@ -231,6 +234,7 @@ pub(crate) async fn upgrade(
             Session::new(user_id, grant),
             credential,
             slot,
+            false,
             shutdown,
         )
     })
@@ -261,6 +265,9 @@ async fn as_user(
                 facade: &facade,
                 runtime: &runtime,
             };
+            if session.is_t3() && !matches!(moqui_core::user::has_permission(moqui_code::USE_PERMISSION), Ok(true)) {
+                return Step::Close("permission denied".into());
+            }
             work(&mut session, &env)
         })
         .ok_or_else(|| CoreError::new("the user is not found"))
@@ -324,8 +331,25 @@ async fn close(socket: &mut WebSocket, code: u16, reason: &str) {
 }
 
 /// Send `frames`; false when the peer stopped taking them.
-async fn send_all(socket: &mut WebSocket, frames: Vec<String>) -> bool {
-    for frame in frames {
+// T3 marks each continued frame with the ASCII record separator. Split at UTF-8 boundaries.
+fn parts(frame: String, split: bool) -> Vec<String> {
+    const PIECE: usize = 48 * 1024;
+    if !split || frame.len() <= PIECE {
+        return vec![frame];
+    }
+    let mut tail = frame.as_str();
+    let mut result = Vec::new();
+    while tail.len() > PIECE {
+        let n = tail.floor_char_boundary(PIECE - 1);
+        result.push(format!("\u{1e}{}", &tail[..n]));
+        tail = &tail[n..];
+    }
+    result.push(tail.to_string());
+    result
+}
+
+async fn send_all(socket: &mut WebSocket, frames: Vec<String>, split: bool) -> bool {
+    for frame in frames.into_iter().flat_map(|f| parts(f, split)) {
         if !crate::notws::send_within(socket, Message::Text(frame.into())).await {
             return false;
         }
@@ -339,9 +363,11 @@ async fn run_socket(
     session: Session,
     credential: Credential,
     slot: SocketSlot,
+    split: bool,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     let user_id = session.user_id.clone();
+    let stock = session.is_t3();
     let session = Arc::new(Mutex::new(session));
     let wakes = Arc::new(tokio::sync::Notify::new());
     let notify = Arc::clone(&wakes);
@@ -361,6 +387,9 @@ async fn run_socket(
                 }
             }
             moqui_code::change::on_change(env.facade, &waker);
+            if stock {
+                return Step::Frames(Vec::new());
+            }
             match session.hello(env) {
                 Ok(frame) => Step::Frames(vec![frame]),
                 Err(err) => {
@@ -373,7 +402,7 @@ async fn run_socket(
     };
     match hello {
         Step::Frames(frames) => {
-            if !send_all(&mut socket, frames).await {
+            if !send_all(&mut socket, frames, split).await {
                 return;
             }
         }
@@ -395,7 +424,11 @@ async fn run_socket(
                 heard = Instant::now();
                 match message {
                     Message::Text(text) if !slot.frame_allowed() => {
-                        Step::Frames(vec![moqui_code::ws::rate_limited(text.as_str())])
+                        if stock {
+                            Step::Close("rate limited".into())
+                        } else {
+                            Step::Frames(vec![moqui_code::ws::rate_limited(text.as_str())])
+                        }
                     }
                     Message::Text(text) => {
                         let text = text.to_string();
@@ -412,6 +445,14 @@ async fn run_socket(
             _ = ping.tick() => {
                 if heard.elapsed() > Duration::from_secs(SILENT_SECONDS) {
                     Step::Close("no frames for 60 seconds".to_string())
+                } else if stock {
+                    if !crate::notws::send_within(&mut socket, Message::Ping(Default::default())).await {
+                        return;
+                    }
+                    if session.try_lock().is_ok_and(|session| session.stream_count() == 0) {
+                        continue;
+                    }
+                    as_user(&factory, &session, |session, env| Step::Frames(session.on_wake(env))).await
                 } else {
                     pings += 1;
                     let ping = serde_json::json!({"ping": pings}).to_string();
@@ -442,7 +483,7 @@ async fn run_socket(
         };
         match step {
             Step::Frames(frames) => {
-                if !send_all(&mut socket, frames).await {
+                if !send_all(&mut socket, frames, split).await {
                     return;
                 }
             }

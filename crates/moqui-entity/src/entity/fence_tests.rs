@@ -289,6 +289,27 @@ fn a_firm_fence_is_not_lifted() {
     assert_eq!(fence.violations().len(), 4, "kept on the fence itself");
 }
 
+#[test]
+fn local_actions_allow_entity_writes_but_cannot_lift_remote_or_async_restrictions() {
+    let _local = enter_local("test");
+    assert!(check_write("moqui.test.TestEntity", "create").is_ok());
+    for effect in [
+        Effect::AsyncCall,
+        Effect::Mail,
+        Effect::Process,
+        Effect::RemoteCall,
+        Effect::Sql,
+    ] {
+        assert!(check_effect(effect, "test").is_err());
+    }
+    let _read = enter("read");
+    assert!(check_write("moqui.test.TestEntity", "create").is_err());
+    let _remote = enter_remote("remote", "https://example.invalid");
+    assert!(check_remote("https://example.invalid", "request").is_err());
+    let _lift = lift();
+    assert!(check_effect(Effect::Mail, "test").is_err());
+}
+
 /// A tool of one document: its live changes and its save go on, nothing else does.
 #[test]
 fn a_document_fence_lets_through_its_own_document_alone() {
@@ -372,4 +393,46 @@ fn a_document_fence_widens_no_fence_around_it() {
         );
     }
     assert_eq!(Effect::parse("live"), Some(Effect::Live));
+}
+
+#[test]
+fn local_actions_and_document_fences_never_allow_external_effects_together() {
+    let page = [("wikiPageId", "P1")];
+    let document = || enter_document("board_draw", Document::new("wikiPageId", "P1"));
+    let refused = || {
+        assert!(own_save(&page).is_none());
+        assert!(check_live(&page).is_err());
+        let _remote = enter_remote("remote", "https://example.invalid");
+        assert!(check_remote("https://example.invalid", "request").is_err());
+        for effect in [
+            Effect::Live,
+            Effect::Resource,
+            Effect::Notify,
+            Effect::AsyncCall,
+            Effect::Mail,
+            Effect::Process,
+        ] {
+            assert!(check_effect(effect, "test").is_err(), "{effect:?}");
+        }
+    };
+    {
+        let _local = enter_local("workflow");
+        let _document = document();
+        assert!(check_write("moqui.resource.wiki.WikiPage", "update").is_err());
+        refused();
+    }
+    let _document = document();
+    {
+        let _local = enter_local("workflow");
+        assert!(check_write("moqui.resource.wiki.WikiPage", "update").is_err());
+        refused();
+    }
+    assert!(check_live(&page).is_ok());
+    let _save = own_save(&page).expect("document save restored");
+    {
+        let _local = enter_local("workflow");
+        assert!(check_write("moqui.agent.AgentMemory", "create").is_err());
+        refused();
+    }
+    assert!(check_effect(Effect::Notify, "test").is_ok());
 }

@@ -1,0 +1,34 @@
+# Scheduling and kubelet eviction PriorityClasses (plan 17 §4).
+# Ensures control plane and storage Pods are never evicted before interactive sessions or heavy batch builds.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: moqui-system-critical
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+value: 1000000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: "MR Moqui control plane, egress broker, capacity controller, and database Pods."
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: moqui-session
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+value: 10000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: "Interactive Agent Code session Pods in moqui-runners."
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: moqui-build-batch
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+value: 1000
+globalDefault: false
+preemptionPolicy: Never
+description: "Heavy build and verifier Job Pods (evicted first under node memory pressure)."

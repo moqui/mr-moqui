@@ -2,6 +2,9 @@ Agent Code ports features, names, settings, limits and protocol shapes of T3 Cod
 (https://github.com/pingdotgg/t3code), under the MIT License below. The MR Moqui code
 itself is CC0 1.0 Universal (see LICENSE.md at the repository root).
 
+The replay transcripts in crates/moqui-code/tests/fixtures/t3/ are copied unchanged from
+T3 Code at commit 81493efb71 (Copyright (c) 2026 T3 Tools Inc.), under the same MIT License.
+
 MIT License
 
 Copyright (c) 2025 T3 Tools Inc.

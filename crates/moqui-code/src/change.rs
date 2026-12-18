@@ -29,6 +29,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, Weak};
 
+use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
@@ -207,6 +208,90 @@ impl Cursor {
         self.seen = self.seen.split_off(&(self.floor + 1));
         changes
     }
+}
+
+/// The feed generation entity.
+pub(crate) const FEED: &str = "moqui.agent.code.AgentCodeFeed";
+/// The one feed row.
+const FEED_ID: &str = "change";
+
+fn new_generation() -> Result<String, Error> {
+    let mut bytes = [0u8; 12];
+    getrandom::fill(&mut bytes).map_err(|err| Error::new(format!("no random bytes for the feed generation: {err}")))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The feed generation. The first call writes one.
+///
+/// A cursor is valid only in its own generation. [`rotate_generation`] makes all earlier cursors invalid.
+///
+/// # Errors
+///
+/// When the find or the create fails.
+pub fn generation(facade: &EntityFacade) -> Result<String, Error> {
+    let found = facade
+        .find(FEED)?
+        .eq("feedId", Value::string(FEED_ID))
+        .disable_authz()
+        .one()?;
+    if let Some(generation) = found.as_ref().and_then(|row| text_of(row, "generation")) {
+        return Ok(generation);
+    }
+    let generation = new_generation()?;
+    let mut row = facade.make_value(FEED)?;
+    row.set("feedId", Value::string(FEED_ID));
+    row.set("generation", Value::string(&generation));
+    row.set("rotatedDate", stamp(now_millis()));
+    let created = {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        row.create(facade)
+    };
+    match created {
+        Ok(()) => Ok(generation),
+        // another caller wrote it first: read theirs
+        Err(_) => facade
+            .find(FEED)?
+            .eq("feedId", Value::string(FEED_ID))
+            .disable_authz()
+            .one()?
+            .and_then(|row| text_of(&row, "generation"))
+            .ok_or_else(|| Error::new("the feed generation was not written")),
+    }
+}
+
+/// Write a new feed generation and wake the streams. Call it after an owner move or a restore.
+///
+/// # Errors
+///
+/// When the write fails.
+pub fn rotate_generation(facade: &EntityFacade) -> Result<String, Error> {
+    let generation = new_generation()?;
+    let mut row = facade.make_value(FEED)?;
+    row.set("feedId", Value::string(FEED_ID));
+    row.set("generation", Value::string(&generation));
+    row.set("rotatedDate", stamp(now_millis()));
+    {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        row.create_or_update(facade)?;
+    }
+    wake(facade);
+    Ok(generation)
+}
+
+/// The lowest change number stored, `None` when there is none.
+///
+/// # Errors
+///
+/// When the find fails.
+pub fn oldest(facade: &EntityFacade) -> Result<Option<i64>, Error> {
+    let rows = facade
+        .find(CHANGE)?
+        .order_by("changeSeq", false)
+        .limit(1)
+        .disable_authz()
+        .list()?;
+    let seq = rows.iter().next().and_then(|row| int_of(row, "changeSeq"));
+    Ok(seq)
 }
 
 #[derive(Default)]

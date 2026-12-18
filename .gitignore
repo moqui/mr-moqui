@@ -150,3 +150,7 @@ Desktop.ini
 # ./moq source-archive's output under its default name, which a run in the checkout leaves at its top (the next run
 # needs a clean checkout).
 /mr-moqui-source.tar.gz
+
+# Local homelab host inventory (contains private hostnames/IPs)
+deploy/install/homelab.env
+deploy/install/.generated-talos/

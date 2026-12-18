@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="execute" noun="Example" workflow="local" workflow-job="WF_SpecExample" workflow-version="1" allow-remote="false">
+        <description>Demonstrate an authorized record lookup in the workflow transaction.</description>
+        <in-parameters>
+            <parameter name="jobRunId" required="true"/>
+            <parameter name="recordId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="resultId"/><parameter name="reasonCode"/></out-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.example.Example" value-field="example">
+                <field-map field-name="exampleId" from="recordId"/>
+            </entity-find-one>
+            <if condition="example"><set field="resultId" from="example.exampleId"/>
+                <else><set field="reasonCode" value="missingRecord"/></else>
+            </if>
+        </actions>
+    </service>
+</services>

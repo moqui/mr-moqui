@@ -238,6 +238,8 @@ mod shed;
 // through it
 #[cfg(all(feature = "axum", feature = "code"))]
 mod agentws;
+#[cfg(all(feature = "code", feature = "llm"))]
+mod agentws_native;
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 mod listeners;
 #[cfg(all(feature = "axum", feature = "llm"))]
@@ -2463,6 +2465,8 @@ fn boot_server_factory(
         moqui_mail::auth::enable_key_generation(factory.runtime_dir().join(".env"));
         moqui_mail::mx::start(&factory);
     }
+    #[cfg(all(feature = "code", feature = "llm"))]
+    crate::agentws_native::install(&factory);
     // the agent run engine: the lease keeper and the recovery sweep, after the cluster so leases name its instance
     #[cfg(feature = "llm")]
     moqui_llm::start(&factory);

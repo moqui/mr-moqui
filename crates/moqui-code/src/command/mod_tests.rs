@@ -25,7 +25,7 @@ fn command_ids_are_short_plain_ids() {
 
 #[test]
 fn every_command_type_is_named_once() {
-    let mut names: Vec<&str> = command_types().iter().map(|kind| kind.name).collect();
+    let mut names: Vec<&str> = command_types().map(|kind| kind.name).collect();
     let count = names.len();
     names.sort_unstable();
     names.dedup();

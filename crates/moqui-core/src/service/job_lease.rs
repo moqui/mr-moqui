@@ -232,12 +232,14 @@ pub(crate) fn renew(factory: &ExecutionContextFactory) -> Result<Renewal, Error>
     let facade = factory
         .entity()
         .ok_or_else(|| Error::new("no entity facade is installed"))?;
-    let until = crate::cluster::db_now(&facade).saturating_add(lease_millis(factory));
+    let now = crate::cluster::db_now(&facade);
+    let until = now.saturating_add(lease_millis(factory));
     let instance = super::jobs::own_instance(factory);
     let ids: Vec<Value> = renewing.iter().map(Value::string).collect();
     let condition = Condition::and(vec![
         Condition::is_in("jobRunId", ids),
         Condition::equals("leaseOwner", Value::string(&instance)),
+        Condition::greater("leaseExpireDate", stamp(now)),
     ]);
     let (statement, tx) = facade
         .with_group(JOB_LOCK, |entity, dialect, _, tx| {
@@ -260,6 +262,8 @@ pub(crate) fn renew(factory: &ExecutionContextFactory) -> Result<Renewal, Error>
             "jobRunId",
             started.iter().map(Value::string).collect(),
         ))
+        .eq("leaseOwner", Value::string(&instance))
+        .condition(Condition::greater("leaseExpireDate", stamp(now)))
         .list()?
         .values()
         .iter()

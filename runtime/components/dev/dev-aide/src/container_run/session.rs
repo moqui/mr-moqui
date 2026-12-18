@@ -318,6 +318,7 @@ impl Session {
 const BUILT_IN: &[&str] = &[
     "runtime/components/base/framework/template/",
     "runtime/components/base/framework/conf/MoquiDefaultConf.xml",
+    "runtime/components/base/agent-code/data/AgentCodeLimitData.xml",
     "runtime/components/base/agent-code/service/org/moqui/code/settings-schema.json",
     "runtime/components/base/webroot/screen/webroot/js/WebrootAssistCover.js",
     "podman/chromium-seccomp.json",

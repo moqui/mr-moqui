@@ -60,7 +60,7 @@ fn claimed(ctx: &ExecutionContext, facade: &EntityFacade, job: &str, run_id: &st
 }
 
 /// A run that waited for a worker while another instance took its lock over does not call its service (an unknown
-/// one here, whose call would end the run row with an error): its row goes and the other run keeps the lock.
+/// one here). The worker must leave the takeover record and the new owner's lock intact.
 #[test]
 fn a_parked_run_whose_lock_was_taken_over_does_not_call_its_service() {
     let ctx = ExecutionContextFactory::test_context();
@@ -73,18 +73,42 @@ fn a_parked_run_whose_lock_was_taken_over_does_not_call_its_service() {
     let mut lock = one(&facade, JOB_LOCK, "jobName", "ParkedJob");
     lock.set("jobRunId", Value::string("ELSEWHERE"));
     lock.update(&facade).unwrap();
+    super::end_taken_over(&facade, "R-PARKED", &super::now_stamp());
     super::run_job(run);
     assert_eq!(
         text(&one(&facade, JOB_LOCK, "jobName", "ParkedJob"), "jobRunId"),
         "ELSEWHERE"
     );
-    let left = facade
-        .find(JOB_RUN)
-        .unwrap()
-        .eq("jobRunId", Value::string("R-PARKED"))
-        .one()
-        .unwrap();
-    assert!(left.is_none(), "the run did not start");
+    let left = one(&facade, JOB_RUN, "jobRunId", "R-PARKED");
+    assert!(
+        left.get("startTime").is_none_or(Value::is_null),
+        "the run did not start"
+    );
+    assert_eq!(text(&left, "hasError"), "Y");
+    assert!(text(&left, "errors").contains("lock was taken over"));
+}
+
+/// An expired claim can still reference the original run. Only the next claimant can settle it.
+#[test]
+fn a_parked_run_with_an_expired_lease_preserves_history_for_takeover() {
+    let ctx = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let mut run = claimed(&ctx, &facade, "ExpiredJob", "R-EXPIRED");
+    run.claim = Some(super::LocalClaim::new(ctx.factory(), "R-EXPIRED"));
+    let mut lock = one(&facade, JOB_LOCK, "jobName", "ExpiredJob");
+    lock.set("leaseExpireDate", timestamp_value(PREVIOUS));
+    lock.update(&facade).unwrap();
+    super::run_job(run);
+    let left = one(&facade, JOB_RUN, "jobRunId", "R-EXPIRED");
+    assert!(left.get("startTime").is_none_or(Value::is_null));
+    assert!(left.get("endTime").is_none_or(Value::is_null));
+    assert_eq!(
+        text(&one(&facade, JOB_LOCK, "jobName", "ExpiredJob"), "jobRunId"),
+        "R-EXPIRED"
+    );
 }
 
 fn one(facade: &EntityFacade, entity: &str, field: &str, id: &str) -> EntityValue {

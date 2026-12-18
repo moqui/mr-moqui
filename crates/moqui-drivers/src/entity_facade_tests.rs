@@ -263,6 +263,61 @@ fn java_physical_names_crud_and_legacy_schema_guard() {
     user.delete(&facade).unwrap();
     assert_eq!(facade.find("UserAccount").unwrap().count().unwrap(), 0);
 
+    // Check the old optional pairing key before any additive migration runs. Reject an ambiguous partial upgrade.
+    let pairing = ["moqui.security.ClientPairingCode"];
+    conn.execute(
+        "CREATE TABLE client_pairing_code (pairing_code_id VARCHAR(40) PRIMARY KEY, code_hash VARCHAR(255))",
+        &[],
+    )
+    .unwrap();
+    conn.execute("INSERT INTO client_pairing_code VALUES ('A','same'),('B','same')", &[])
+        .unwrap();
+    for _ in 0..2 {
+        let err = facade.check_tables(&pairing).unwrap_err();
+        assert!(err.to_string().contains("offline primary key migration"), "{err}");
+    }
+    let column_count = conn.query("SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'client_pairing_code'", &[]).unwrap();
+    assert_eq!(column_count.len(), 2);
+    conn.execute(
+        "ALTER TABLE client_pairing_code ADD COLUMN client_pairing_code_id VARCHAR(40)",
+        &[],
+    )
+    .unwrap();
+    assert!(facade
+        .check_tables(&pairing)
+        .unwrap_err()
+        .to_string()
+        .contains("offline primary key migration"));
+    conn.execute(
+        "ALTER TABLE client_pairing_code DROP COLUMN client_pairing_code_id",
+        &[],
+    )
+    .unwrap();
+    conn.execute(
+        "ALTER TABLE client_pairing_code RENAME COLUMN pairing_code_id TO client_pairing_code_id",
+        &[],
+    )
+    .unwrap();
+    assert!(facade
+        .check_tables(&pairing)
+        .unwrap_err()
+        .to_string()
+        .contains("duplicate code hashes"));
+    conn.execute(
+        "UPDATE client_pairing_code SET code_hash='different' WHERE client_pairing_code_id='B'",
+        &[],
+    )
+    .unwrap();
+    for _ in 0..2 {
+        facade.check_tables(&pairing).unwrap();
+        let rows = conn
+            .query("SELECT client_pairing_code_id FROM client_pairing_code ORDER BY 1", &[])
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].columns[0].1.as_str(), Some("A"));
+        assert_eq!(rows[1].columns[0].1.as_str(), Some("B"));
+    }
+
     // Construct an old Rust schema on this disposable database, never a user's database.
     let conf = moqui_lib::node::MNode::parse_file(framework.join("conf/MoquiDefaultConf.xml")).unwrap();
     conf.first_named("entity-facade")

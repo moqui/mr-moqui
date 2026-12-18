@@ -1,0 +1,130 @@
+# Namespaces, identities and parameters for the runner admission policies (plan 02 §8.2, 01 §3).
+# The lab applies this file before the policies. Production renders the same objects from the environment settings.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: moqui-system
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: moqui-runners
+  labels:
+    moqui.org/runner-pool: "true"
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: moqui-verify
+  labels:
+    moqui.org/runner-pool: "true"
+---
+# The admission parameters. Lists are comma-separated. The bindings deny every request when this object is missing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: moqui-admission-params
+  namespace: moqui-system
+data:
+  env: lab
+  creators: system:serviceaccount:moqui-system:mr-moqui
+  jobController: system:serviceaccount:kube-system:job-controller
+  runtimeClasses: mq-session-runc,mq-job-lab1
+  userNamespaceClasses: mq-session-runc,mq-job-lab1
+  sessionSeccomp: moqui/session.json
+  tokenAudiences: moqui-job-input,moqui-launch,moqui-job-output
+  imageDigests: sha256:1111111111111111111111111111111111111111111111111111111111111111,sha256:2222222222222222222222222222222222222222222222222222222222222222
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: mq-session-runc
+handler: runc
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: mq-job-lab1
+handler: runc
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: mr-moqui, namespace: moqui-system}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: moqui-node-agent, namespace: moqui-system}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: moqui-qualification, namespace: moqui-system}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: code-runner, namespace: moqui-runners}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: code-verify, namespace: moqui-verify}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: code-heavy, namespace: moqui-verify}
+automountServiceAccountToken: false
+---
+# MR Moqui creates session Pods and Jobs. It gets no other rights here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: moqui-runner-creator}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: mr-moqui, namespace: moqui-runners}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: moqui-runner-creator}
+subjects: [{kind: ServiceAccount, name: mr-moqui, namespace: moqui-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: mr-moqui, namespace: moqui-verify}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: moqui-runner-creator}
+subjects: [{kind: ServiceAccount, name: mr-moqui, namespace: moqui-system}]
+---
+# The node agent creates local PVs. The PV policy limits each agent to its own node, path and name prefix (M19).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: moqui-node-agent}
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumes]
+    verbs: [create, get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: moqui-node-agent}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: moqui-node-agent}
+subjects: [{kind: ServiceAccount, name: moqui-node-agent, namespace: moqui-system}]
+---
+# Only the qualification controller changes qualification labels on Nodes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: moqui-qualification}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: moqui-qualification}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: moqui-qualification}
+subjects: [{kind: ServiceAccount, name: moqui-qualification, namespace: moqui-system}]

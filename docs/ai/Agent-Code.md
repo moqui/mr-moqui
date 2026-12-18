@@ -1,9 +1,8 @@
 # Agent Code
 
-Agent Code runs coding agents on `AgentConversation` threads: MR Moqui's own engine, and later Codex, Claude and the
-other harnesses. It is a port of T3 Code's features ([NOTICE](../../runtime/components/base/agent-code/NOTICE)). The
-plan is [plans/agent-code](../../plans/agent-code/README.md); phase P0, the base, is built. The app screens come in
-phase P1.
+Agent Code uses Moqui conversations, runs and approvals for coding work. It supports the native socket
+and a subset of the T3 Code browser protocol. See the [NOTICE](../../runtime/components/base/agent-code/NOTICE)
+and [design](../../plans/agent-code/README.md).
 
 The code: the component [runtime/components/base/agent-code](../../runtime/components/base/agent-code/README.md), the
 crate [crates/moqui-code](../../crates/moqui-code), and the socket in `crates/moqui-host/src/agentws.rs` (the host's
@@ -39,6 +38,82 @@ Give each user a group:
 
 `ADMIN` has `AgentCodeUse` and `AgentCodeAdmin`. `AgentCodeHost` and `AgentCodeAdmin` are sealed: only a holder grants
 them.
+
+## Use a T3 Code browser build
+
+The browser uses the same Moqui origin and session. Enable the Agent Code endpoint as described above.
+The server package includes the protocol adapter. The operator supplies the browser bundle.
+
+1. Prepare a dedicated T3 Code checkout at `0fb94661942672102b35eccca076c4c8a7573e51`.
+2. Install its locked dependencies with the upstream build tools.
+3. Run the [bundle helper](../../scripts/build-agent-web.sh) from the MR Moqui checkout.
+4. Keep the output read-only and separate from all project workspaces.
+5. Set `MOQUI_AGENT_WEB_DIST` to the absolute output directory before starting the host.
+6. Sign in to Moqui with `AgentCodeUse`. Open `/agent-code/` on that origin.
+
+```sh
+scripts/build-agent-web.sh /srv/src/t3code /srv/bundles/agent-web
+export MOQUI_AGENT_WEB_DIST=/srv/bundles/agent-web
+./moq run
+```
+
+The output directory must be new. Its parent must exist. The helper sets the router and asset base paths.
+It restores the source router on exit. Keep the upstream license and third-party notices with the output.
+Only deploy trusted builds. Their scripts have access to the signed-in user's origin.
+Unset the variable and restart to remove the browser mount. This leaves the API available under the endpoint switch.
+
+| Route | Purpose |
+|---|---|
+| `/.well-known/t3/environment` | Public environment ID, compatibility version and capabilities |
+| `/api/auth/session` | Check the signed Moqui session |
+| `/api/auth/websocket-ticket/rpc` | Issue a session-bound ticket for one connection on this node within 30 seconds |
+| `/api/projects`, `/api/orchestration/shell` | Read available projects and the user's active and archived threads |
+| `/api/orchestration/threads/{id}` | Read detail, or append `/bounded` or `/transcript` |
+| `/ws?orchestrationProtocol=2` | Effect JSON RPC with a same-origin session cookie and optional ticket |
+
+Use a project with an active member or owner record. Configure its work root and an installed harness driver.
+The model picker reads checked provider instances. It omits unchecked instances, private paths and credentials.
+The server accepts launch, text turns, queue controls, runtime approvals and supported thread commands.
+The launch transaction records the first message and effect together. Failed provider startup remains visible on the run.
+A reconnect reads a fresh snapshot. The browser must acknowledge stream chunks to receive updates.
+
+The adapter currently sends full snapshots. Each socket allows 64 streams. A stream snapshot must fit in 1 MiB.
+Each browser asset must fit in 64 MiB. The server rejects symbolic links, source maps and hidden files.
+Remote pairing, desktop integrations, attachments and structured output remain outside this browser interface.
+
+## Use Assist from MR Code
+
+1. Enable the Agent Code endpoint. Sign in with both `AgentCodeUse` and `AgentUse`.
+2. Configure a model in System → LLM. Bind the `assist` feature to it.
+3. Add `code` to the `assist` agent’s surfaces. Keep the other surfaces that you use.
+4. Start a scratch thread in the browser. Select **Moqui Assist**, manual approval and the default interaction mode.
+5. Send a text message. Reconnect to read the persisted messages and run state.
+
+The browser uses Orchestration V2. The native provider selects the configured Assist agent.
+It cannot set a different model endpoint, caller, tool grant or approval policy.
+Code has no drawer context. Use an idle root thread. Native turns support cancellation.
+The browser does not yet queue a second native turn or present interactive native tool approvals.
+Harness threads keep their own queue, steering and approval commands.
+
+`projects.ensureScratch` and `projects.createNew` store each user's projects below the runtime's `agent-projects` directory.
+Opening an existing directory through `projects.mutate` requires `AgentCodeHost`. Only project creation is supported there.
+
+## Delegated tasks
+
+The framework owns `moqui.agent.AgentDelegatedTask`. Agent Code adds only `handoffJson` for checkpoint and path metadata.
+Code channels use `mode=code`. Native Assist handles its own tasks, including older rows with no mode.
+Only the owning executor can settle its task. The first terminal cause wins.
+This development package starts with an empty database. It does not migrate older draft task records.
+
+## Package a local installation
+
+Use a Linux server with the code, LLM, embedded Postgres and HTTP features.
+Build the framework browser libraries. Run `scripts/vault-wasm.sh`. Build a separately branded MR Code client. Preserve the browser license files.
+Run [the packaging helper](../../scripts/package-agent-code.sh) with the server binary, browser directory and a new archive path.
+The helper includes tracked runtime files and compiled browser assets. It omits live data and credentials.
+Extract into a writable directory and run `./start`. Open `http://127.0.0.1:8181/Login` and create the first administrator.
+The local package enables the code surface and binds HTTP to loopback. Keep its database and workspace directories private.
+Unsupported calls fail. They do not route to a second server.
 
 ## Commands
 
