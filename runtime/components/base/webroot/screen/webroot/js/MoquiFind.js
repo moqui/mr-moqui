@@ -173,7 +173,9 @@
     const attach = (options) => {
         const opts = Object.assign({ url: "/find/rank", keys: "Mod+F", limit: 10 }, options);
         const doc = root.document;
-        const rootElement = () => (typeof opts.root === "string" ? doc.querySelector(opts.root) : opts.root) || doc.body;
+        // the text searched: the body when no root is given; a root given that is not on the page (now) is nothing, so
+        // nothing else of the page is sent and the key stays the browser's
+        const rootElement = () => (opts.root == null ? doc.body : typeof opts.root === "string" ? doc.querySelector(opts.root) : opts.root);
         const token = () => (opts.token ? opts.token() : moqui.sessionToken) || "";
         const isMac = opts.isMac ?? /Mac|iPhone|iPad/.test(root.navigator ? root.navigator.platform : "");
         const highlights = root.CSS && root.CSS.highlights && root.Highlight ? root.CSS.highlights : null;
@@ -222,7 +224,9 @@
             const mine = ++seq;
             const text = String(query || "").trim();
             if (!text) { render([]); return []; }
-            const found = passages(rootElement(), opts.ignore);
+            const element = rootElement();
+            if (!element) return [];
+            const found = passages(element, opts.ignore);
             const texts = found.map((one) => one.text);
             let result, why = "";
             try {
@@ -271,7 +275,8 @@
                 });
                 doc.body.appendChild(bar);
                 // the sentences' vectors are made now, so the first search waits only for its own
-                post("", passages(rootElement(), opts.ignore).map((one) => one.text)).catch(() => {});
+                const element = rootElement();
+                if (element) post("", passages(element, opts.ignore).map((one) => one.text)).catch(() => {});
             }
             if (query != null) { input.value = query; search(query); }
             input.focus(); input.select();
@@ -281,6 +286,8 @@
             if (!isKey(event, opts.keys, isMac)) return;
             // the key again in the bar is the browser's find
             if (bar && bar.contains(doc.activeElement)) return;
+            // no text of its own on the page now: the browser's find
+            if (!rootElement()) return;
             event.preventDefault();
             const selected = String(root.getSelection ? root.getSelection() : "").trim();
             open(selected && selected.length < 200 ? selected : null);

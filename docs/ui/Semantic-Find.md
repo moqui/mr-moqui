@@ -4,6 +4,17 @@ Ctrl+F (Cmd+F on a Mac) on a page that turns it on opens a find bar that finds s
 matches only the exact words typed. This find also finds a sentence that means what was typed but has other words, or
 has the same words in other places. It highlights the exact text of each match and scrolls to it.
 
+## Where it is on
+
+The `/qapps` shell loads `MoquiFind.js` for a signed-in user only where an embedding model is set up
+(`ec.search.hasEmbedder()`, `QvtConfig.js` `findByMeaning`); elsewhere Ctrl+F stays the browser's own find. A page that
+turns it on attaches it to its text when `moqui.find` is there: BOSS's Knowledge reader attaches it to the page it shows.
+
+**What goes to the model.** The embedder is whatever `search-facade semantic` names (below), which may be a remote
+endpoint. The find sends it the sentences of the text it is attached to (a Knowledge page the user reads) and what the user
+types; BOSS's Knowledge search (the framework's `search#WikiPages` with `retrieval: hybrid`) sends it the words of each
+search. Set up a local model, or an endpoint you trust with that text, before turning semantic search on.
+
 ## Turn it on in an app
 
 Include the script and attach it to the element that holds the text:
@@ -17,7 +28,7 @@ Include the script and attach it to the element that holds the text:
 
 | Option | Default | What it does |
 |---|---|---|
-| `root` | the body | The element, or a selector, whose text is searched |
+| `root` | the body | The element, or a selector, whose text is searched. One given that is not on the page when the key is pressed is no text: nothing is sent and Ctrl+F stays the browser's |
 | `ignore` | none | A selector of elements whose text is not searched |
 | `url` | `/find/rank` | The transition that ranks the sentences |
 | `keys` | `Mod+F` | The key that opens the bar. `Mod` is Ctrl, or Cmd on a Mac |

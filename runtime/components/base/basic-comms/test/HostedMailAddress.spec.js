@@ -2,7 +2,8 @@
 // is stored in it. So only a holder of EMAIL_ACCOUNT_HOSTED (the ADMIN group), or a call with authorization disabled,
 // makes one, gives one another address, or makes an account one (plans/archive/Security-Review.md SEC-MAIL-01); a mail user
 // still makes an account of another server.
-// The quota of such an account is set by a holder too (SEC-MAIL-07).
+// The quota of such an account is set by a holder too (SEC-MAIL-07), and so is storeAllowPlain, which lets a plain imap or
+// pop3 store sign in without TLS (mr-moqui plans/Big-Reviews1.md, Joins: storeAllowPlain).
 // Run: ./moq test basic-comms --spec HostedMailAddress
 const USER = "SPEC_HMA_USER"
 const HOLDER = "SPEC_HMA_HOLDER"
@@ -133,6 +134,53 @@ feature("only a mail administrator sets a hosted account's quota, which clears i
         afterHolder.quotaFullDate == null
         cleared.error == ""
         afterClear.quotaBytes == null
+    },
+})
+
+// storeAllowPlain loosens transport security: the password goes in plain text to a server that offers no STARTTLS or STLS. Only a
+// mail administrator allows it, on an account made or changed; anyone who manages the account takes it back, and a change of
+// the store's host by anyone else takes it back too
+feature("only a mail administrator lets a plain store sign in without TLS", {
+    when() {
+        const run = Date.now().toString(36)
+        const server = { storeHost: "127.0.0.1", storePort: "1", storeProtocol: "imap", mailPassword: "x" }
+        const allowed = (emailAccountId) => sys(() => {
+            const account = ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", emailAccountId).one()
+            return ec.entity.find("moqui.basic.email.EmailServer").condition("emailServerId", account.emailServerId).one().storeAllowPlain
+        })
+        const made = as(USER, "create#EmailAccount", Object.assign({ emailAddress: `plain-${run}@elsewhere.example.invalid`, storeAllowPlain: "Y" }, server))
+        const own = as(USER, "create#EmailAccount", Object.assign({ emailAddress: `own-${run}@elsewhere.example.invalid` }, server))
+        const byUser = as(USER, "update#EmailAccount", { emailAccountId: own.emailAccountId, storeAllowPlain: "Y", mailPassword: "x" })
+        const afterUser = allowed(own.emailAccountId)
+        sys(() => {
+            const account = ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", own.emailAccountId).one()
+            account.set("ownerUserId", HOLDER)
+            account.update()
+        })
+        const byHolder = as(HOLDER, "update#EmailAccount", { emailAccountId: own.emailAccountId, storeAllowPlain: "Y", mailPassword: "x" })
+        const afterHolder = allowed(own.emailAccountId)
+        sys(() => {
+            const account = ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", own.emailAccountId).one()
+            account.set("ownerUserId", USER)
+            account.update()
+        })
+        // the user points the store elsewhere: the allowance stays with the server it was given for
+        const moved = as(USER, "update#EmailAccount", { emailAccountId: own.emailAccountId, storeHost: "127.0.0.2", mailPassword: "x" })
+        const afterMoved = allowed(own.emailAccountId)
+        const takenBack = as(USER, "update#EmailAccount", { emailAccountId: own.emailAccountId, storeAllowPlain: "N", mailPassword: "x" })
+        const afterTaken = allowed(own.emailAccountId)
+        return { made, byUser, afterUser, byHolder, afterHolder, moved, afterMoved, takenBack, afterTaken }
+    },
+    then({ made, byUser, afterUser, byHolder, afterHolder, moved, afterMoved, takenBack, afterTaken }) {
+        made.error.includes("mail administrator")
+        !made.emailAccountId
+        byUser.error.includes("mail administrator")
+        afterUser != "Y"
+        byHolder.error == ""
+        afterHolder == "Y"
+        moved.error == "" && afterMoved == "N"
+        takenBack.error == ""
+        afterTaken != "Y"
     },
 })
 

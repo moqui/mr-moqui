@@ -58,4 +58,42 @@ along with this software (see the LICENSE.md file). If not, see
             screenCount = count
         ]]></script></actions>
     </service>
+    <!-- Big-Reviews1 (Easy-Wins A1-15): the palette's entity and service names -->
+    <service verb="search" noun="Artifacts" transaction="ignore">
+        <description>The palette's Entities and services group (Tools.xml shell-providers): the entity names (deprecated ones
+            left out) and service names that hold the text, ignoring case, entities first, each a row {title, subtitle,
+            icon, url} opening Tools' entity page (Schema/Entity) or service page (Service/ServiceDetail); at most limit in
+            all. Names only, never a record or a definition's content. Only for a user whose own grant opens Tools
+            (isPermittedOwn of Tools.xml, as Tools itself decides, so an app's inheritable always-allow widens nothing):
+            anyone else gets no rows.</description>
+        <in-parameters>
+            <parameter name="text"/>
+            <parameter name="limit" type="Integer" default="5"/>
+            <parameter name="docTypes" type="List"/>
+            <parameter name="idMatch" type="Boolean"/>
+        </in-parameters>
+        <out-parameters><parameter name="rows" type="List"/></out-parameters>
+        <actions><script><![CDATA[
+            rows = []
+            const term = String(text || '').trim().toLowerCase()
+            const allowed = term.length >= 3 && ec.artifactExecution.isPermittedOwn('component://tools/screen/Tools.xml') === true
+            const max = Math.max(1, Math.min(Number(limit) || 5, 20))
+            const holds = (name) => name.toLowerCase().includes(term)
+            // an exact or ending match first, then by length, so "OrderHeader" finds mantle.order.OrderHeader before its views
+            const rank = (name) => (name.toLowerCase().endsWith(term) ? 0 : 1) * 1000 + name.length
+            const pick = (names) => names.filter(holds).sort((a, b) => rank(a) - rank(b)).slice(0, max)
+            for (const name of allowed ? pick(Array.from(ec.entity.getAllEntityNames(null, true) || []).map(String)) : []) {
+                const cut = name.lastIndexOf('.')
+                rows.push({title: cut < 0 ? name : name.slice(cut + 1), subtitle: ec.l10n.localize('Entity') + ' · ' + name,
+                    icon: 'sym_o_table', url: '/qapps/tools/Schema/Entity?selectedEntity=' + encodeURIComponent(name)})
+            }
+            for (const name of allowed ? pick(Array.from(ec.service.getKnownServiceNames() || []).map(String)) : []) {
+                if (rows.length >= max) break
+                // the service file and the verb#noun: ToolsHomeServices.search#Artifacts
+                rows.push({title: name.split('.').slice(-2).join('.'), subtitle: ec.l10n.localize('Service') + ' · ' + name,
+                    icon: 'sym_o_settings', url: '/qapps/tools/Service/ServiceDetail?serviceName=' + encodeURIComponent(name)})
+            }
+            rows = rows.slice(0, max)
+        ]]></script></actions>
+    </service>
 </services>

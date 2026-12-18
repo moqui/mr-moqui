@@ -251,4 +251,71 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="passes" type="Boolean"><description>True when every check passes</description></parameter>
         </out-parameters>
     </service>
+
+    <!-- A screen's help pages for an agent (mr-moqui plans/Big-Reviews1.md B-13): the ScreenDocument rows people read from a
+        screen's help, as text the agent reads for context -->
+    <service verb="get" noun="ScreenHelp" transaction="ignore">
+        <description>The help pages of a screen the user may open, by its path (/qapps/Accounting/Banking/Reconciliations, a
+            query left out): the screen's ScreenDocument rows of the user's locale, its language or none, in their order, each
+            with its title and its text as people read it from the screen's help (a component's markdown as written). Each page
+            is first rendered through the screen's own screenDoc transition as the user, fenced as an agent's render, so a
+            screen the user may not open answers no help (found false) and nothing is written. The text is this server's own documentation, at most 40,000 characters
+            in all (truncated says when it was cut). For an agent's screen_help tool, Assist and MCP.</description>
+        <in-parameters>
+            <parameter name="screenPath" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="found" type="Boolean"/>
+            <parameter name="screenPath"/>
+            <parameter name="helpList" type="List"><parameter name="help" type="Map">
+                <parameter name="title"/><parameter name="text"/></parameter></parameter>
+            <parameter name="truncated" type="Boolean"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            found = false
+            truncated = false
+            helpList = []
+            const MAX = 40000
+            const path = String(screenPath || '').split('?')[0].split('#')[0].trim().replace(/^\/+/, '').replace(/\/+$/, '')
+            screenPath = '/' + path
+            if (!path || !ec.user.userId || path.split('/').some((name) => !name || name === '.' || name === '..')) return
+            let location = null
+            try { location = ec.screen.pathLocation('', path) } catch (e) { location = null }
+            if (!location) return
+            const locale = String(ec.user.locale || '')
+            const language = locale.split(/[_-]/)[0]
+            const rows = Array.from(ec.entity.find('moqui.screen.ScreenDocument').condition('screenLocation', location)
+                    .useCache(true).disableAuthz().list())
+                .filter((row) => !row.locale || row.locale === locale || row.locale === language)
+                .sort((a, b) => (Number(a.docIndex) || 0) - (Number(b.docIndex) || 0))
+            const seen = new Set()
+            let size = 0
+            for (const row of rows) {
+                if (seen.has(row.docLocation)) continue
+                seen.add(row.docLocation)
+                // the screen's own help transition, as the user and fenced: a screen the user may not open renders nothing
+                let out = null
+                try {
+                    out = ec.screen.render({screenPath: path + '/screenDoc', renderMode: 'text', fenced: true,
+                        parameters: {docIndex: String(row.docIndex)}})
+                } catch (e) {
+                    ec.logger.warn(`Help ${row.docIndex} of ${location} not rendered for an agent: ${e}`)
+                    continue
+                }
+                if (!out || Number(out.status) !== 200 || !out.text) continue
+                // a component's markdown as it is written, which reads better to a model than its HTML; else the HTML's text
+                const docLocation = String(row.docLocation || '')
+                let text = docLocation.startsWith('component://') && /\.md$/i.test(docLocation)
+                    ? String(ec.resource.getLocationText(docLocation) || '')
+                    : String(out.text).replace(/<(script|style)[\s\S]*?<\/\1>/gi, '').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ')
+                if (!text.trim()) continue
+                if (size + text.length > MAX) { text = text.slice(0, Math.max(0, MAX - size)); truncated = true }
+                const file = String(row.docLocation || '').split('/').pop()
+                helpList.push({title: row.docTitle || file.split('.')[0], text: text})
+                size += text.length
+                if (truncated) break
+            }
+            found = helpList.length > 0
+        ]]></script></actions>
+    </service>
 </services>

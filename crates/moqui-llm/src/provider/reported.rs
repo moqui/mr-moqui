@@ -164,6 +164,7 @@ fn get_json(endpoint: &EndpointConf, url: &str) -> Option<Json> {
         follow_redirects: false,
         // the endpoint's own host, as its model calls are (often a local model server)
         deny_internal: false,
+        connect_timeout: Some(endpoint.connect_duration()),
     });
     let mut response = match response {
         Ok(response) if response.status == 200 => response,

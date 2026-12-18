@@ -449,9 +449,12 @@ feature("the transcript's captions make the document, the hosts' only", {
             mine: transcripts(A, "get#TranscriptDocument", theCall),
             member: transcripts(B, "get#TranscriptDocument", theCall),
             stranger: transcripts(C, "get#TranscriptDocument", theCall),
+            // with its summary (Big-Reviews1 6.11, B-7): none with no model set up to summarize
+            summary: transcripts(A, "get#TranscriptDocument", Object.assign({summary: true}, theCall)),
         }
     },
-    then({mine, member, stranger}) {
+    then({mine, member, stranger, summary}) {
+        summary.reasonCode == "noSummary"
         mine.errors == ""
         mine.turnCount == 2
         mine.document.startsWith("# Transcript: ")

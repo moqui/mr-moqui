@@ -365,6 +365,9 @@ pub struct OpenRequest {
     /// Refuse a host that is or resolves to an internal address (loopback, private, link-local), redirects included, as
     /// [`Request::deny_internal`]. Without it a link-local or metadata address is still refused.
     pub deny_internal: bool,
+    /// How long the connection may take to open, within `timeout`; `None` is the client's (10 seconds). A model
+    /// endpoint's `connect-timeout-seconds`.
+    pub connect_timeout: Option<std::time::Duration>,
 }
 
 /// The status and headers of an [`open`] response, and its body still to be read.
@@ -530,11 +533,19 @@ fn open_default(request: OpenRequest, abort: Option<&moqui_lib::sync::Abort>) ->
         Method::Head => moqui_lib::http::Method::Head,
         Method::Options => moqui_lib::http::Method::Options,
     };
-    let client = match (request.follow_redirects, request.deny_internal) {
+    let shared = match (request.follow_redirects, request.deny_internal) {
         (true, false) => crate::service::shared_http_client(),
         (true, true) => denying_internal(),
         (false, false) => not_following(),
         (false, true) => not_following_denying_internal(),
+    };
+    let own;
+    let client = match request.connect_timeout {
+        Some(connect) => {
+            own = with_connect_timeout(request.follow_redirects, request.deny_internal, connect);
+            own.as_ref()
+        }
+        None => shared,
     };
     let request = moqui_lib::http::OpenRequest {
         method,
@@ -553,6 +564,41 @@ fn open_default(request: OpenRequest, abort: Option<&moqui_lib::sync::Abort>) ->
         length: opened.length,
         reader: opened.reader,
     })
+}
+
+/// A client as [`open_default`]'s shared one for `follow_redirects` and `deny_internal`, whose connections have `connect`
+/// to open: one for each timeout in use, as reqwest sets the connect timeout on the client, not the request.
+#[cfg(feature = "http")]
+fn with_connect_timeout(
+    follow_redirects: bool,
+    deny_internal: bool,
+    connect: std::time::Duration,
+) -> Arc<moqui_lib::http::RestClient> {
+    type Clients = std::collections::HashMap<(bool, bool, std::time::Duration), Arc<moqui_lib::http::RestClient>>;
+    static CLIENTS: std::sync::OnceLock<std::sync::Mutex<Clients>> = std::sync::OnceLock::new();
+    let mut clients = CLIENTS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // a timeout changed on an endpoint row leaves its old client unused: past a few, start over
+    if clients.len() >= 32 {
+        clients.clear();
+    }
+    clients
+        .entry((follow_redirects, deny_internal, connect))
+        .or_insert_with(|| {
+            let mut client = moqui_lib::http::RestClient::new();
+            client = if deny_internal {
+                client.deny_internal_addresses(true)
+            } else {
+                client.deny_link_local_addresses(true)
+            };
+            if !follow_redirects {
+                client = client.redirects(0, false);
+            }
+            Arc::new(client.connect_timeout(connect))
+        })
+        .clone()
 }
 
 #[cfg(not(feature = "http"))]
@@ -693,6 +739,7 @@ mod http_tests {
             timeout: Some(std::time::Duration::from_secs(2)),
             follow_redirects,
             deny_internal,
+            connect_timeout: None,
         };
         let refusal = |request| match super::open_default(request, None) {
             Ok(_) => String::from("answered"),
@@ -707,6 +754,31 @@ mod http_tests {
             let metadata = refusal(request("http://169.254.169.254/latest/meta-data", follow, false));
             assert!(metadata.contains("link-local address"), "follow {follow}: {metadata}");
         }
+    }
+
+    /// A request's `connect_timeout` bounds the connection's opening, within the whole exchange's `timeout`: a model
+    /// endpoint's `connect-timeout-seconds`. The address is one that drops what is sent to it, so the connect hangs;
+    /// a network that refuses it at once ends sooner still.
+    #[test]
+    fn a_connection_that_does_not_open_ends_at_the_connect_timeout() {
+        let started = std::time::Instant::now();
+        let error = super::open_default(
+            super::OpenRequest {
+                method: Method::Get,
+                url: "http://10.255.255.1:81/".to_string(),
+                headers: Vec::new(),
+                body: None,
+                timeout: Some(std::time::Duration::from_secs(30)),
+                follow_redirects: false,
+                deny_internal: false,
+                connect_timeout: Some(std::time::Duration::from_millis(500)),
+            },
+            None,
+        )
+        .err()
+        .expect("nothing answers there");
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(5), "took {took:?}: {error}");
     }
 
     /// A row's `allowPrivateNetwork`: N denies, Y allows, and anything else denies on production only (SEC-OUT-02).

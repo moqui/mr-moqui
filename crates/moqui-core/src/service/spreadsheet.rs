@@ -472,21 +472,40 @@ fn cell_value(cell: &Data, zone: &jiff::tz::TimeZone) -> Value {
             if stamp.is_duration() {
                 Value::F64(stamp.as_f64())
             } else {
-                excel_timestamp(stamp.as_f64(), zone).unwrap_or(Value::F64(stamp.as_f64()))
+                excel_timestamp(stamp, zone).unwrap_or(Value::F64(stamp.as_f64()))
             }
         }
         Data::DateTimeIso(text) | Data::DurationIso(text) => Value::string(text),
     }
 }
 
-/// An Excel serial date (days since 1899-12-30) as a time stamp of that wall time in `zone`.
-#[allow(clippy::cast_possible_truncation)]
-fn excel_timestamp(serial: f64, zone: &jiff::tz::TimeZone) -> Option<Value> {
-    let millis = (serial * 86_400_000.0).round() as i64;
-    let zero = jiff::civil::date(1899, 12, 30).at(0, 0, 0, 0);
-    let civil = zero.checked_add(jiff::Span::new().milliseconds(millis)).ok()?;
-    let stamp = civil.to_zoned_datetime(zone.clone()).ok()?.timestamp();
+/// An Excel date as a time stamp of that wall time in `zone`: its date and time as the text reader reads them
+/// ([`excel_civil`]), in the workbook's date system.
+fn excel_timestamp(stamp: &calamine::ExcelDateTime, zone: &jiff::tz::TimeZone) -> Option<Value> {
+    let stamp = excel_civil(stamp)?.to_zoned_datetime(zone.clone()).ok()?.timestamp();
     Some(Value::Timestamp(stamp))
+}
+
+/// An Excel date's wall time, in the workbook's date system (days from 1900, or from 1904 as a Mac workbook may
+/// count them) with Excel's 1900 leap day. A time alone (a serial under one day) is on 1899-12-30, the serial's zero.
+#[allow(clippy::cast_possible_truncation)]
+fn excel_civil(stamp: &calamine::ExcelDateTime) -> Option<jiff::civil::DateTime> {
+    if (0.0..1.0).contains(&stamp.as_f64()) {
+        let millis = (stamp.as_f64() * 86_400_000.0).round() as i64;
+        let zero = jiff::civil::date(1899, 12, 30).at(0, 0, 0, 0);
+        return zero.checked_add(jiff::Span::new().milliseconds(millis)).ok();
+    }
+    let (year, month, day, hour, minute, second, milli) = stamp.to_ymd_hms_milli();
+    jiff::civil::DateTime::new(
+        i16::try_from(year).ok()?,
+        i8::try_from(month).ok()?,
+        i8::try_from(day).ok()?,
+        i8::try_from(hour).ok()?,
+        i8::try_from(minute).ok()?,
+        i8::try_from(second).ok()?,
+        i32::from(milli) * 1_000_000,
+    )
+    .ok()
 }
 
 /// Visit the non-empty cells of sheet `name` in row order until `visit` returns false. An xlsx or xlsb sheet is read
@@ -985,7 +1004,12 @@ fn excel_date_text(stamp: &calamine::ExcelDateTime) -> String {
             fraction(milli)
         );
     }
-    let (year, month, day, hour, minute, second, milli) = stamp.to_ymd_hms_milli();
+    let Some(civil) = excel_civil(stamp) else {
+        return stamp.as_f64().to_string();
+    };
+    let (year, month, day) = (civil.year(), civil.month(), civil.day());
+    let (hour, minute, second) = (civil.hour(), civil.minute(), civil.second());
+    let milli = u16::try_from(civil.subsec_nanosecond() / 1_000_000).unwrap_or(0);
     let time = format!("{hour:02}:{minute:02}:{second:02}{}", fraction(milli));
     if (0.0..1.0).contains(&stamp.as_f64()) {
         time
@@ -1137,8 +1161,22 @@ mod tests {
         assert_eq!(cell_value(&Data::Float(3.0), &zone), Value::I64(3));
         assert_eq!(cell_value(&Data::Float(2.5), &zone), Value::F64(2.5));
         assert_eq!(cell_value(&Data::Empty, &zone), Value::Null);
-        let stamp = excel_timestamp(45352.5, &zone).unwrap();
-        assert_eq!(stamp, Value::Timestamp("2024-03-01T12:00:00Z".parse().unwrap()));
+        let serial = |value, is_1904| {
+            let stamp = calamine::ExcelDateTime::new(value, calamine::ExcelDateTimeType::DateTime, is_1904);
+            excel_timestamp(&stamp, &zone).unwrap()
+        };
+        assert_eq!(
+            serial(45352.5, false),
+            Value::Timestamp("2024-03-01T12:00:00Z".parse().unwrap())
+        );
+        assert_eq!(
+            serial(43890.5, true),
+            Value::Timestamp("2024-03-01T12:00:00Z".parse().unwrap())
+        );
+        assert_eq!(
+            serial(0.25, false),
+            Value::Timestamp("1899-12-30T06:00:00Z".parse().unwrap())
+        );
     }
 
     #[test]
@@ -1397,6 +1435,69 @@ mod tests {
         // not a spreadsheet: none, for the caller to say so
         assert_eq!(sheet_text_rows(b"a,b\n1,2\n", "", 0, WIDE).unwrap(), None);
         assert_eq!(sheet_text_rows(b"PK\x03\x04 not a zip", "", 0, WIDE).unwrap(), None);
+    }
+
+    /// A workbook that counts its dates from 1904 (`workbookPr date1904`, as an old Mac Excel wrote): the typed reader
+    /// of `read#Spreadsheet` reads its dates in that system, as the text reader does, not four years and a day later.
+    #[test]
+    fn a_1904_workbook_reads_its_dates_in_its_own_system() {
+        use rust_xlsxwriter::{Format, Workbook};
+        use std::io::{Read as _, Write as _};
+        let mut book = Workbook::new();
+        let sheet = book.add_worksheet().set_name("Rows").unwrap();
+        sheet.write_string(0, 0, "day").unwrap();
+        sheet.write_string(0, 1, "at").unwrap();
+        // 2024-03-01 and its 12:30, counted from 1904-01-01
+        let day = Format::new().set_num_format("yyyy-mm-dd");
+        let stamp = Format::new().set_num_format("yyyy-mm-dd hh:mm");
+        sheet.write_number_with_format(1, 0, 43890.0, &day).unwrap();
+        sheet
+            .write_number_with_format(1, 1, 43890.0 + 12.5 / 24.0, &stamp)
+            .unwrap();
+        let written = book.save_to_buffer().unwrap();
+        // the 1904 switch, which the writer does not set, put into the workbook part
+        let mut archive = zip::ZipArchive::new(Cursor::new(written)).unwrap();
+        let mut out = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut out);
+            for index in 0..archive.len() {
+                let mut entry = archive.by_index(index).unwrap();
+                let name = entry.name().unwrap().to_string();
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).unwrap();
+                if name == "xl/workbook.xml" {
+                    let text = String::from_utf8(bytes).unwrap();
+                    assert!(text.contains("<workbookPr"), "{text}");
+                    bytes = text
+                        .replacen("<workbookPr", "<workbookPr date1904=\"1\"", 1)
+                        .into_bytes();
+                }
+                writer
+                    .start_file(name.as_str(), zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(&bytes).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        let bytes = out.into_inner();
+
+        let mut parameters = BTreeMap::new();
+        parameters.insert("contentBytes".to_string(), Value::Bytes(bytes.clone()));
+        let read = read_sheet(&parameters).unwrap();
+        let zone = crate::l10n::time_zone();
+        let civil = |value: &Value| match value {
+            Value::Timestamp(stamp) => stamp
+                .to_zoned_datetime(zone.clone())
+                .strftime("%Y-%m-%dT%H:%M:%S")
+                .to_string(),
+            other => panic!("not a time stamp: {other:?}"),
+        };
+        let row = row_map(&read.headers, &read.rows[0]);
+        assert_eq!(civil(row.get("day").unwrap()), "2024-03-01T00:00:00");
+        assert_eq!(civil(row.get("at").unwrap()), "2024-03-01T12:30:00");
+        // the text reader agrees
+        let text = sheet_text_rows(&bytes, "Rows", 0, WIDE).unwrap().unwrap();
+        assert_eq!(text.rows[1], vec!["2024-03-01", "2024-03-01T12:30:00"]);
     }
 
     #[test]

@@ -1543,6 +1543,25 @@ fn a_canceled_call_frees_its_slot_for_the_next_call() {
     );
 }
 
+/// An endpoint's `connect-timeout-seconds` bounds the opening of its connection, within the call's whole time: a call
+/// to an address that drops what is sent to it fails at the connect timeout, not at the call's limit or the client's.
+#[test]
+fn a_connection_that_does_not_open_ends_at_the_endpoints_connect_timeout() {
+    let _turn = moqui_core::user::session::cookie_property_lock();
+    outbound::clear_http_sender();
+    let mut target = target("connect-slow", ProtocolId::ChatCompletions, "http://10.255.255.1:81");
+    target.endpoint.allow_private_network = true;
+    target.endpoint.connect_timeout = 1;
+    let mut options = fast(CallSource::Test);
+    options.idle = Some(Duration::from_secs(30));
+    options.deadline = Some(Instant::now() + Duration::from_secs(30));
+    options.max_attempts = 1;
+    let started = Instant::now();
+    let reply = call(&target, &simple_request(), &mut options);
+    assert!(matches!(reply.finish, Finish::Error(_)), "{reply:?}");
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+}
+
 #[test]
 fn a_completion_keeps_its_usage_when_the_callers_transaction_rolls_back() {
     let facade = moqui_core::testing::open();

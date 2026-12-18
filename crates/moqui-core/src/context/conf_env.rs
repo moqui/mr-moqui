@@ -706,6 +706,8 @@ pub const RETIRED_ATTRIBUTES: &[(&str, &str, &str)] = &[
         "dev-aide@git-network-timeout-seconds",
         "",
     ),
+    ("dev-aide@git-read-timeout", "dev-aide@git-read-timeout-seconds", ""),
+    ("dev-aide@git-write-timeout", "dev-aide@git-write-timeout-seconds", ""),
 ];
 
 /// Why setting the attribute at `path` is refused, when it is a renamed one ([`RETIRED_ATTRIBUTES`]): the message

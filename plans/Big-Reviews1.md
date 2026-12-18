@@ -1,8 +1,8 @@
 # Big reviews, pass 1
 
 **Plan of 2026-12-16, with its [decisions](#9-decisions) made that day. The security items were fixed on December 16, and the
-rest of steps 1 to 6 on December 17, each batch reviewed before it merged ([decisions of December 17](#decided-on-december-17)); left
-are 6.11 and the joins that wait for Security-Review2, and the items marked left below.** It is the large pass after [Data-Model-Review](Data-Model-Review.md): the most significant findings of three
+rest of steps 1 to 6 on December 17, each batch reviewed before it merged ([decisions of December 17](#decided-on-december-17)). The
+remainder (6.11's joins, the WAITS joins and the faults found during the pass) is in progress: see [12](#12-the-remainder).** It is the large pass after [Data-Model-Review](Data-Model-Review.md): the most significant findings of three
 read-only reviews of December 14 and 15, checked again and turned into work.
 
 | Source | Letter here |
@@ -36,7 +36,7 @@ Sections: [what the check changed](#1-what-the-check-changed) · [step 1, faults
 [step 4, the framework's contract](#5-step-4-the-frameworks-contract-before-010) ·
 [step 5, consolidations](#6-step-5-consolidations) · [step 6, joins](#7-step-6-joins) ·
 [order and method](#8-order-and-method) · [decisions](#9-decisions) · [left out](#10-left-out-and-why) ·
-[not checked](#11-not-checked).
+[not checked](#11-not-checked) · [the remainder](#12-the-remainder).
 
 ## 1. What the check changed
 
@@ -361,3 +361,42 @@ picker (R:C2-5).
 - Number inputs by locale, LIKE escapes on sqlite, and the desktop and mobile clients beyond the shared screens.
 - The easy wins' low value list. Their medium tables were checked for the service and the gap, not screen by screen.
 - mr-home, mr-three and mr-l10n.
+
+## 12. The remainder
+
+Asked by the owner on December 17 so that nothing of this plan goes to Remaining-Work when it is archived. The owner lifted
+Q2's hold for the WAITS joins: each one that adds access was built with its guard and a refusal spec, reviewed for access
+first, and is named in its commit for Security-Review2's phase 5. Decided that day: 5.2's copies that differ are reconciled
+only where near-equal; a production calendar's holidays are Manufacturing's resource right (never an organization's own
+working-hours calendar); the framework's agent-evaluation statuses are `Aer*`; Marble's report downloads stay ADMIN's
+(governed documents are refused to non-Tools users); un-ship is the Warehouse administrator's and the shipping manager's;
+Payment holds are released by people with the organization check, never by Assist's tool.
+
+**Done December 17**, merged and reviewed:
+- Accounting and banking: C1-10 (bank files, guarded first), C1-3, B-3, C1-11 (proposals only, paused), D-1, C1-7 (guarded).
+- Warehouse and shipping: C1-1, C1-6 (Un-deliver no longer re-sends notices), A1-10, C1-8, D-5, D-7, C1-9 (the carrier's
+  correction confirmed by the user), and NEW-1's remaining gap guarded (`requirePersonAddressCheck`).
+- Customer Service, Sales and contacts: B-6, C2-5, C2-11, B-7, B-8 (a retype never moves into or out of a warranty or HR
+  case), D-10, C2-8, D-13, Billing invitations, D-11 (built, unwired).
+- Homes, Products and Insights: A1-9, A1-6, A1-11, A1-15, A2-05, D-4, D-12, C2-7, B-9, A1-4.
+- Agent and admin: B-4 (with `approve#Order`'s organization guard and `release#PersonOrderHold`), B-10, B-11, B-12, B-13,
+  B-15 (paused demo trigger), `storeAllowPlain` (administrators; reset when a non-administrator moves the store), WallDisplay.
+- Framework: the LLM connect timeout applied, dev-aide's git timeouts renamed, a later call leg told who is connected, 1904
+  workbook dates, workbook imports in Mantle's importers and the wizard's sheet chooser, `Aer*` statuses.
+- Small faults 1 to 11 of the plan of that day, among them Mantle's search no longer returning tasks of a confidential project.
+- Found in review and fixed: DocumentExport and Marble's report viewer handed a governed document whole to a group member.
+
+**Open for the next round:**
+- **D-11, texts for notices:** `queue#NoticeText` is built and unwired. Which notices go by text, and their throttling and
+  quiet hours, are the owner's to decide before a source calls it.
+- **Rounding tails** (payment code), by the currency's digits as 3.6 did: Mantle's shipping markups, time-entry billing,
+  `ProjectServices`, depreciation, bank-file parsing and `post#InvoiceAdjustmentItem`; BOSS's purchasing reports, orders,
+  sourcing, customer service orders and `BillingServices.xml`; Marble's `SalesSummary`; `PaymentWorkflow.js dueBucket` by
+  `Aging.overdue`.
+- **Sweeps, each alone:** 4.3's cleanup (28 `skip-form="false"`, 537 values equal to the default), 4.6's cleanup (461
+  `clearErrors()` after `ignore-error`, `AdminCalls.read()` on the optional call), 5.2's near-equal copies.
+- A `filled` style for `status-chip`, for the 44 record-header id chips; the 17 hand chips left by 5.1.
+- Marble's reports on the business report engine, so its users get downloads filtered by organization (today ADMIN only).
+- Follow-ups from review: a call leg is dropped from the connected list when its node's link goes down; the LLM timeout
+  tests are independent of `HTTP_PROXY`; `EditReport.xml` checks a governed document as the viewer does.
+- Then archive this plan: its after-0.1.0 items to Future-Plans, its checks to Testing-Needed.

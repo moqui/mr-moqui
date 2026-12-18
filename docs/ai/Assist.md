@@ -3048,6 +3048,10 @@ surface but MCP; a worker's run has none of them.
   failure goes to its user, and so does an approval it waits for (the drawer's tasks pane lists it, and the user decides
   it there). A background agent's policy rule approves by itself; a trigger with `approvalHold` Y lets a write its
   policy does not approve wait for its run-as user's decision, else that write is an error the model reads.
+- **An example to copy.** No trigger is seeded on or for production. BOSS's demo data has one, paused
+  (`mr-boss/data/demo/90AgentDigest.xml`): a weekly digest of overdue receivables and late purchase orders for the demo
+  administrator's inbox, by an agent of the job surface whose one tool rule caps it at Read, so it proposes in its digest and
+  a person acts; `approvalHold` Y, one run a day, and no cron job until an administrator turns it on.
 
 ### AI tasks and AI fields
 
@@ -3062,7 +3066,10 @@ surface but MCP; a worker's run has none of them.
   not found, or an uploaded file; never a location. 20 MB and five pages at most. A PDF gives its text, and a picture of
   each page that has none, or of each page that `pages` names. The picture is kept nowhere: the content log has its type,
   size and hash. A model that reads no images gives an error that says so. With `async=true` only a file of Files is taken.
-  The example is in [JS-Core-API](../dev/JS-Core-API.md#ecllm).
+  The example is in [JS-Core-API](../dev/JS-Core-API.md#ecllm). What the `extract` feature is bound to is where outsiders'
+  documents go: Mantle's Read the bill (`read#Bill`, BOSS's bill uploads) sends a supplier's bill file to that model and to
+  nothing else, so binding `extract` to a remote provider sends suppliers' bills to that provider; mark the binding Local
+  Only to keep them on the site. With `extract` unbound the bill reader is off and says so.
 - **Transactions**: a model call is never made inside a transaction. The task services take none of their own
   (`transaction="ignore"`), and a synchronous task (and `propose#AiFieldValue`, `ec.llm.complete`, `ec.llm.summarize`
   and the rest) called while the caller has one open is refused, unless `allowInTransaction=true`: the transaction is
