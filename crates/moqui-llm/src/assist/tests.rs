@@ -19,7 +19,9 @@ use serde_json::json;
 
 use super::state::{session_path, week_start, DrawerState, FollowStamp};
 use super::{DrawerError, Params};
+use crate::conf::{LlmConf, ReasoningLevel};
 use crate::prompt::build_tail;
+use crate::registry::Registry;
 
 /// The page state reads leniently: `/qapps` is `/apps`, secret-named values never come in, a value of the wrong type
 /// is left out, and the dirty values are the ones the session takes.
@@ -140,6 +142,37 @@ fn errors_carry_their_status_and_code() {
         json!({"errorCode": 404, "errors": "there is no run R1", "code": "not_found"})
     );
     assert_eq!(DrawerError::not_available("attachments", "13.14").status, 501);
+}
+
+/// A model a caller names that is not there, or is turned off, is the 400 a service answers it with, not a 500 the
+/// client tries again; a model left incomplete in the configuration, and any other failure, stays a fault.
+#[test]
+fn a_model_the_caller_named_that_cannot_be_used_is_a_400_and_a_fault_stays_a_500() {
+    let conf = r#"<moqui-conf><llm-facade><endpoint id="far" protocol="fake"/>
+            <model id="far-off" endpoint="far" name="o" disabled="true"/>
+            <model id="astray" endpoint="nowhere" name="a"/>
+        </llm-facade></moqui-conf>"#;
+    let registry = Registry::from_conf(&LlmConf::from_conf_text(conf).unwrap());
+    let answered = |model: &str| {
+        let error = DrawerError::of(&registry.resolve_model(model, ReasoningLevel::None).unwrap_err());
+        (error.status, error.code, error.message)
+    };
+    assert_eq!(
+        answered("nope"),
+        (400, "invalid", "model nope is not configured".to_string())
+    );
+    assert_eq!(
+        answered("far-off"),
+        (400, "invalid", "model far-off is disabled".to_string())
+    );
+    let astray = answered("astray");
+    assert_eq!((astray.0, astray.1), (500, "failed"), "{}", astray.2);
+    let fault = DrawerError::of(&moqui_lib::error::Error::new("the database did not answer"));
+    assert_eq!((fault.status, fault.code), (500, "failed"));
+    // a sign-in or an authorization refusal keeps its own status
+    let denied: moqui_lib::error::Error =
+        moqui_core::context::Error::of_kind(moqui_core::context::ErrorKind::Unauthorized, "not allowed").into();
+    assert_eq!(DrawerError::of(&denied).status, 403);
 }
 
 #[test]

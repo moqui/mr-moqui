@@ -40,14 +40,14 @@ provider, the full run → stream → decide → resume flow, and the audit log)
 
   | Status | `code` | When |
   | --- | --- | --- |
-  | 400 | `invalid` | A parameter is missing or does not read (also a form answer that does not fit its form) |
+  | 400 | `invalid` | A parameter is missing or does not read (also a form answer that does not fit its form); a refusal an operation made by its kind, as a service answers it ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)): a model the caller named that is not configured or is turned off |
   | 401 | `unauthorized` | No user (or the session token, from the render, with no `code`) |
   | 403 | `refused` | No `AgentUse`; a decision not from a browser session with its token; a call from inside a run |
   | 404 | `not_found` | Not the user's, or none |
   | 409 | `conflict` | The thing is not in a state that takes this: decided already, expired, the run ended or is active |
   | 409 | `mode_changed` | The conversation is in another mode than the `shownMode` sent ([Modes](#modes)): read it, then send again |
   | 429 | `tarpit` | The AT_LLM tarpit (too many runs); `Retry-After` has the seconds |
-  | 500 | `failed` | Anything else (logged on the server) |
+  | 500 | `failed` | Anything else, a fault (logged on the server) |
   | 501 | `not_available` | `transcribe` with no model bound to the `transcribe` feature |
   | 503 | `disabled`, `unavailable` | The agents are turned off (`llm-facade enabled="false"`; `bootstrap` still answers), or the database is down |
 

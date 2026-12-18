@@ -61,7 +61,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 use serde_json::{json, Value as Json};
 
-use moqui_core::context::{ErrorKind, ExecutionContext, ExecutionContextFactory};
+use moqui_core::context::{is_refusal_kind, ErrorKind, ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::llm_hooks::RustServiceFn;
 use moqui_core::rust_service;
@@ -178,7 +178,9 @@ impl DrawerError {
     }
 
     /// The error of a failed operation: a tarpit is 429 with its seconds, an unavailable database or pool 503, an
-    /// authorization failure 403, a sign-in needed (a user who cannot be logged in) 401, anything else 500.
+    /// authorization failure 403, a sign-in needed (a user who cannot be logged in) 401, a refusal by its kind 400 as a
+    /// service answers it (a model the caller named that is not there or is turned off,
+    /// [`crate::registry::Registry::resolve_model`]; MD5-5), anything else, a fault, 500.
     pub fn of(error: &Error) -> Self {
         match ErrorKind::of(error) {
             ErrorKind::Tarpit => Self {
@@ -188,6 +190,7 @@ impl DrawerError {
             ErrorKind::Unavailable => Self::new(503, "unavailable", error.message()),
             ErrorKind::Unauthorized => Self::new(403, "refused", error.message()),
             ErrorKind::AuthenticationRequired => Self::new(401, "unauthorized", error.message()),
+            kind if is_refusal_kind(kind) => Self::invalid(error.message()),
             _ => Self::new(500, "failed", error.message()),
         }
     }

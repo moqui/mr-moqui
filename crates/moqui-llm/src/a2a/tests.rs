@@ -174,6 +174,43 @@ fn the_list_cursor_round_trips_and_refuses_what_it_did_not_make() {
     assert_eq!(types::rfc3339(1_792_663_200_000), "2026-10-22T10:00:00Z");
 }
 
+/// A model a caller names that is not there, or is turned off, is INVALID_PARAMS with its reason (400 in HTTP+JSON), as
+/// a service refuses it, not an internal error the caller tries again; a model left incomplete in the configuration,
+/// and any other failure, stays "Internal error" with its cause in the log alone.
+#[test]
+fn a_model_the_caller_named_that_cannot_be_used_is_invalid_params_and_a_fault_stays_internal() {
+    use super::Failure;
+    let conf = r#"<moqui-conf><llm-facade><endpoint id="far" protocol="fake"/>
+            <model id="far-off" endpoint="far" name="o" disabled="true"/>
+            <model id="astray" endpoint="nowhere" name="a"/>
+        </llm-facade></moqui-conf>"#;
+    let registry = crate::registry::Registry::from_conf(&LlmConf::from_conf_text(conf).unwrap());
+    let said = |error: &moqui_lib::error::Error| match Failure::of(error, "a test") {
+        Failure::A2a(error) => error,
+        Failure::Reply(reply) => panic!("a reply, not an A2A error: {}", reply.body),
+    };
+    let named = |model: &str| {
+        said(
+            &registry
+                .resolve_model(model, crate::conf::ReasoningLevel::None)
+                .unwrap_err(),
+        )
+    };
+    let unknown = named("nope");
+    assert_eq!(unknown, A2aError::invalid_params("model nope is not configured"));
+    assert_eq!(unknown.http_status(), (400, "INVALID_ARGUMENT"));
+    assert_eq!(named("far-off"), A2aError::invalid_params("model far-off is disabled"));
+    assert_eq!(named("astray"), A2aError::internal());
+    assert_eq!(
+        said(&moqui_lib::error::Error::new("the database did not answer")),
+        A2aError::internal()
+    );
+    // a tarpit is still said in the plain shape
+    let tarpit: moqui_lib::error::Error =
+        moqui_core::context::Error::of_kind(moqui_core::context::ErrorKind::Tarpit, "too many").into();
+    assert!(matches!(Failure::of(&tarpit, "a test"), Failure::Reply(reply) if reply.status == 429));
+}
+
 #[test]
 fn errors_have_the_shape_of_each_binding_and_never_the_cause() {
     let error = A2aError::task_not_found("t9");
