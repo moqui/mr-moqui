@@ -67,7 +67,7 @@ pub(super) fn ask(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> ToolO
 }
 
 /// What a person, or Auto-approve's judge, is told of the programs that git runs with an act.
-fn with_runs(request: &mut ApprovalRequest, runs: &[String], worktrees: Json) {
+pub(super) fn with_runs(request: &mut ApprovalRequest, runs: &[String], worktrees: Json) {
     if runs.is_empty() {
         return;
     }

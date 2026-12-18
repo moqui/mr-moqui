@@ -574,3 +574,70 @@ fn a_conflict_goes_back_and_a_task_ends_its_worktree() {
             .is_some_and(|date| !moqui_lib::object::is_empty(date))
     });
 }
+
+/// A file of the repository at `path` in `dir` that git may run, committed there.
+fn hook(dir: &Path, path: &str, marker: &Path) {
+    let file = dir.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    git(dir, &["add", path]);
+    git(dir, &["commit", "-q", "-m", "A hook"]);
+}
+
+/// What git would run on this machine is never run for a worker's tree without asking: a worktree for a task is not made of a
+/// tree whose hook would run as it is filled, and a take that brings a hook the settings point at asks, judged in Auto-approve.
+#[test]
+fn a_hook_is_never_run_unasked_for_a_worker() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate = crate::plan_mode::gate();
+    let factory = gate.server.factory();
+    let site = &gate.runtime.join("components/addon/my-site");
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let session = Session::of(factory, site, "EX_JOHN_DOE", "john.doe");
+    git(site, &["config", "core.hooksPath", ".githooks"]);
+    let marker = gate.runtime.join("hook-ran");
+
+    // the manager's own commit has a hook that filling a tree runs
+    hook(&session.worktree, ".githooks/post-checkout", &marker);
+    let replies = vec![calls(&[give("Hooked", "Write it", &["my-site:a"])]), Reply::text("No.")];
+    let run_id = start(factory, &session, replies, Vec::new());
+    let (_, results) = ended(factory, &run_id, false);
+    assert!(
+        results
+            .last()
+            .is_some_and(|said| said.contains("runs_here") && said.contains("post-checkout")),
+        "{results:?}"
+    );
+    assert!(tasks(factory, &session.conversation).is_empty() && !marker.exists());
+    git(&session.worktree, &["rm", "-q", ".githooks/post-checkout"]);
+    git(&session.worktree, &["commit", "-q", "-m", "No hook"]);
+
+    // the worker's commits bring one that the merge runs
+    let task_text = "Write the w file";
+    let replies = vec![
+        calls(&[give("W", task_text, &["my-site:w"])]),
+        call("task_wait", json!({})),
+        Reply::text("Done."),
+    ];
+    let run_id = start(factory, &session, replies, vec![(task_text, writes("w/a.txt", "a\n"))]);
+    assert_eq!(ended(factory, &run_id, false).0, run::RunState::Completed);
+    let all = tasks(factory, &session.conversation);
+    let worker = task(&all, "W");
+    hook(Path::new(&worker.tree[0]), ".githooks/post-merge", &marker);
+    fake::script(crate::auto_mode::JUDGE, vec![crate::auto_mode::answer("ask")]);
+    let take = call("run_tool", lazy("vcs", json!({"action": "take", "task": worker.id})));
+    let run_id = start(factory, &session, vec![take, Reply::text("Taken.")], Vec::new());
+    let (state, _) = ended(factory, &run_id, true);
+    assert_eq!(state, run::RunState::InputRequired);
+    assert!(fake::requests(crate::auto_mode::JUDGE)
+        .last()
+        .unwrap()
+        .to_string()
+        .contains("post-merge"));
+    assert!(!marker.exists() && !session.worktree.join("w/a.txt").exists());
+    session.decide(factory, &run_id, "reject");
+}

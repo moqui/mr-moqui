@@ -22,7 +22,7 @@
 
 use moqui_core::entity::Condition;
 use moqui_lib::object::{to_plain_string, Value};
-use moqui_llm::approval::{ApprovalRequest, PreviewMode, TargetKind};
+use moqui_llm::approval::{ActPlace, ApprovalRequest, PreviewMode, TargetKind};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::ToolError;
 use moqui_llm::tools::tasks::{Added, Giving, TaskAdds};
@@ -111,6 +111,25 @@ fn manager_tree<'a>(context: &'a Context, main: &str) -> Option<&'a Root> {
     context.root(tree).ok()
 }
 
+/// Refuse to fill a worktree with the files of the tree `dir` of the repository `main` when git would run a program of this
+/// machine as it does (a hook, a filter, a monitor, by the repository's settings or a hook folder in the tree): making the
+/// manager's or the worker's worktree here asks nobody, and `vcs worktree` asks for that.
+fn checkout_runs_nothing(context: &Context, dir: &std::path::Path, main: &str) -> Result<(), ToolError> {
+    let runs = super::act_place::runs_with(&context.git(), dir, &super::act_place::CHECKOUT)
+        .unwrap_or_else(|err| vec![format!("not known: {err}")]);
+    if runs.is_empty() {
+        return Ok(());
+    }
+    Err(ToolError::new(
+        "runs_here",
+        format!(
+            "A worktree of {main} for a worker would have git run {} on this machine, so none is made for a task.",
+            runs.join(", ")
+        ),
+    )
+    .hint("Do this work yourself, in a worktree you make with vcs worktree, which asks first."))
+}
+
 /// The worktrees of the workers that write.
 struct Trees;
 
@@ -171,8 +190,13 @@ impl TaskAdds for Trees {
                          commit.",
                     )
                 })?;
+                checkout_runs_nothing(&context, &tree.path, &main)?;
                 continue;
             }
+            let root = context
+                .root(&main)
+                .map_err(|err| ToolError::new("no_root", err.to_string()))?;
+            checkout_runs_nothing(&context, &root.path, &main)?;
             let made = super::land::make_worktree(ctx, &json!({"root": main}))?;
             let mut note = format!(
                 "You work in a worktree of {main} from now on ({}), made for this task: the worker's begins at its last commit, \
@@ -214,6 +238,8 @@ impl TaskAdds for Trees {
                         format!("You have no worktree of {main} to begin the worker's from."),
                     )
                 })?;
+                // the worker's tree is filled with the files of the manager's, whose hooks git may run
+                checkout_runs_nothing(&context, &tree.path, &main)?;
                 let head = landing::commit_of(&git, &Tree::from(tree))?;
                 let named = format!(
                     "agent/{}-{}",
@@ -402,10 +428,19 @@ pub(super) fn take(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome
     let into = context
         .root(&lands[0].pair.into.id)
         .map_err(|err| ToolError::new("git", err.to_string()))?;
-    let (place, _) = super::act_place::of_merge(&context, into);
+    let (mut place, mut runs) = super::act_place::of_merge(&context, into);
+    // what the merge brings may have git run it: a hook of the worker's that the settings point at
+    for one in &lands {
+        runs.extend(one.runs.iter().cloned());
+    }
+    runs.sort();
+    runs.dedup();
+    if !runs.is_empty() && place == ActPlace::Worktree {
+        place = ActPlace::WorktreeHost;
+    }
     let files: usize = lands.iter().map(|one| one.files.len()).sum();
     let commits: usize = lands.iter().map(|one| one.commit_count).sum();
-    let request = ApprovalRequest {
+    let mut request = ApprovalRequest {
         place,
         target_kind: TargetKind::Tool,
         target_name: format!("git merge in {}", lands[0].pair.into.label),
@@ -422,6 +457,7 @@ pub(super) fn take(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome
         facts: json!({}),
         ..ApprovalRequest::default()
     };
+    super::land::with_runs(&mut request, &runs, super::unjudged::facts(ctx, &context));
     Ok(super::land::ask(ctx, &request))
 }
 
