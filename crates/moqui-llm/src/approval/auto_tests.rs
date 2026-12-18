@@ -1407,3 +1407,25 @@ fn a_file_that_steers_an_agent_asks_even_in_a_worktree() {
         "the worktree's own, which is not live"
     );
 }
+
+/// A commit of a file that steers an agent asks, in a live tree too, where the agents follow its committed AGENTS.md; its
+/// files are names. Another commit is judged.
+#[test]
+fn a_commit_of_a_file_that_steers_an_agent_asks() {
+    let commit = |files: Json| {
+        let request = ApprovalRequest {
+            target_kind: TargetKind::Tool,
+            target_name: "vcs".to_string(),
+            args: json!({"action": "commit", "root": "my-site", "summary": "x", "files": files}),
+            ..ApprovalRequest::default()
+        };
+        auto::act_of("vcs", &request)
+    };
+    let asks = commit(json!(["service/Order.xml", "AGENTS.md"]));
+    assert!(
+        matches!(asks, auto::Act::Ask(ref why) if why.contains("AGENTS.md is what steers an agent")),
+        "{asks:?}"
+    );
+    assert!(matches!(commit(json!(["app/agents.md"])), auto::Act::Ask(_)));
+    assert!(matches!(commit(json!(["service/Order.xml"])), auto::Act::Judge));
+}

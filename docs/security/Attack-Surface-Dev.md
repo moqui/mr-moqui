@@ -251,7 +251,16 @@ the session's own worktree, where other changes are free (`steers_agents`, `crat
 root's `AGENTS.md`, at its top or in a folder, or one whose working text is not the committed one, is named as
 information only, and every `source` answer of it, each page, a grep, and a folder's search that matches it, comes back
 wrapped as untrusted (`<untrusted from="repository authors">` and an `untrusted` field, `source.rs` `marked`). The
-marker covers `AGENTS.md` only: the other files of a clone reach the model as file text, as any file a tool reads does.
+marker covers `AGENTS.md` only, and only in `source`: the other files of a clone reach the model as file text, as any
+file a tool reads does, and an `AGENTS.md` shown in a `vcs` diff or a terminal's output is not marked either. A repository
+that `clone#Repository` (the full tier) clones into the components' directory gets a `DevAideRoot` row with
+`instructionsTrusted` N as it is made (`roots::not_followed`), so it is not followed when it loads as a component until an
+administrator sets Y. What moves a main tree's head, and with it the text that is followed, asks in Auto-approve: a
+`vcs` commit of a file that steers an agent (`steers_agents`), and in a terminal in a main tree `git` merge,
+cherry-pick, rebase, update-ref, am, a switch or checkout to another branch or commit and a reset to another commit
+(`MOVES_HEAD`, `crates/moqui-llm/src/approval/auto/line.rs`). A new branch made at HEAD moves nothing, and a new commit of
+the tree's own (`commit`, `revert`) of other files stays judged. A committed `AGENTS.md` that is a
+link is told by the path it names, never with that path as its text.
 The followed text goes in a `<repository-instructions root="…">` block whose marker `elide_markers` removes from the
 file's text (`WRAPPER_TAGS`, `crates/moqui-llm/src/prompt.rs`), so the file cannot close it; all of it together is cut at
 `dev-aide@agents-file-max-chars`, and a path is resolved through `Context::resolve`, so a root's denied places are not

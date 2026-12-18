@@ -290,8 +290,9 @@ pub fn act_of(tool: &str, request: &ApprovalRequest) -> Act {
         (_, TargetKind::File) => files_ask(args),
         (_, TargetKind::Service) => service_asks(&request.target_name, args).or_else(|| named_in(args)),
         (_, TargetKind::ScreenTool) => screen_tool_asks(request),
-        // the files of a commit are there already, and their changes were asked for as they were made
-        ("vcs", _) => None,
+        // the files of a commit are there already, and their changes were asked for as they were made; one that steers an
+        // agent is committed where the agents follow it
+        ("vcs", _) => steers_agents(args),
         // a canvas's write is a screen's, whatever kind it asks as; any other tool's goes by what its arguments name
         _ => screen_asks(&request.target_name, args, &request.facts),
     };
@@ -532,12 +533,13 @@ fn decides(names: &[&str], text: &str) -> Option<String> {
 /// What of [`FILES`] steers an agent.
 const STEERS: &str = "what steers an agent or its approvals";
 
-/// Why a change set of a worktree asks: a file of it steers an agent (an `AGENTS.md`, a prompt), which the conversation's
-/// later agents read in that worktree.
+/// Why a change set or a commit asks wherever it is: a file of it steers an agent (an `AGENTS.md`, a prompt), which the
+/// conversation's later agents read, in a worktree as they work and from a main tree's head as its owner's. Its files
+/// are a change set's (`{file, ...}`) or a commit's (names).
 fn steers_agents(args: &Json) -> Option<String> {
     args["files"].as_array().into_iter().flatten().find_map(|file| {
-        let shown = file["file"].as_str().unwrap_or_default();
-        (security_file(shown) == Some(STEERS)).then(|| format!("{shown} is {STEERS}, even in a worktree"))
+        let shown = file.as_str().or_else(|| file["file"].as_str()).unwrap_or_default();
+        (security_file(shown) == Some(STEERS)).then(|| format!("{shown} is {STEERS}"))
     })
 }
 
