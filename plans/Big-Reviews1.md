@@ -385,6 +385,10 @@ Payment holds are released by people with the organization check, never by Assis
   workbook dates, workbook imports in Mantle's importers and the wizard's sheet chooser, `Aer*` statuses.
 - Small faults 1 to 11 of the plan of that day, among them Mantle's search no longer returning tasks of a confidential project.
 - Found in review and fixed: DocumentExport and Marble's report viewer handed a governed document whole to a group member.
+- Found in the final run and fixed: the client deny pattern lacked the new `draft` and `invite` verbs. Retail's new
+  working-hours calendar (America/Chicago) makes Retail a Chicago organization in the demo, where it had no zone (the
+  instance's default): its days, coverage ends and useful lives are counted in Chicago. Mantle's OrderProcureToPayBasicFlow
+  pins Retail to UTC for its run; the warranty spec counts in Retail's zone.
 
 **Open for the next round:**
 - **D-11, texts for notices:** `queue#NoticeText` is built and unwired. Which notices go by text, and their throttling and
