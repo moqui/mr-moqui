@@ -1006,6 +1006,9 @@ fn a_worker_that_ends_without_an_answer_wakes_its_waiting_manager() {
             let requests = fake::requests(&format!("{name}-b"));
             let last = requests.last().unwrap();
             assert_eq!(requests.len(), 3, "two turns and a last step: {name}");
+            // the last step's calls are not stored: a later message to the worker would find them open
+            let calls = rows(&bed, super::super::TOOL_CALL, "agentRunId", &task.child_run_id);
+            assert_eq!(calls.len(), 2, "{name}: a call a turn, none of the last step");
             assert!(
                 last["tools"].as_array().unwrap().is_empty()
                     && last.to_string().contains("You have reached your limit of turns"),

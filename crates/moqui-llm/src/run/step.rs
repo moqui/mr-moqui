@@ -39,7 +39,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
-use super::context::{Approvals, Exhausted, RunRef, ScreenHandle, Spill, ToolCallRef, UserRef};
+use super::context::{Approvals, Exhausted, RunLimits, RunRef, ScreenHandle, Spill, ToolCallRef, UserRef};
 use super::{
     engine, held, in_cache_tx, in_tx, lease, load_run, model, narrow, now_millis, pool, quietly, stamp, transition,
     AgentDef, Budget, Change, EventSink, Hold, Holder, LocalRun, RunRow, RunState, TurnContext, INPUT, MESSAGE, PART,
@@ -317,6 +317,15 @@ fn closed(closing: bool, request: &mut ModelRequest) {
     if closing {
         request.tools.clear();
         request.history.push(Message::user(CLOSING_NOTE));
+    }
+}
+
+/// The nudge after an empty reply: a worker's last step at its turns ([`closed`]) offers no tool to call.
+fn nudge(closing: bool) -> &'static str {
+    if closing {
+        CLOSING_NOTE
+    } else {
+        provider::EMPTY_NUDGE
     }
 }
 
@@ -1535,10 +1544,20 @@ impl Turn {
             target
         };
         if let Some(exhausted) = self.budget.exhausted() {
-            // a worker at its turns says what it found, in one step more
+            // a worker at its turns, and at no other cap, says what it found, in one step more
+            let others = Budget {
+                caps: RunLimits {
+                    max_steps: None,
+                    max_tool_calls: None,
+                    ..self.budget.caps.clone()
+                },
+                turn_tool_calls: None,
+                ..self.budget.clone()
+            }
+            .exhausted();
             let turns = matches!(exhausted, Exhausted::Steps | Exhausted::ToolCalls);
-            if !(turns && self.run.parent_run_id.is_some()) {
-                return self.at_cap(exhausted);
+            if !(turns && others.is_none() && self.run.parent_run_id.is_some()) {
+                return self.at_cap(others.unwrap_or(exhausted));
             }
             self.closing = Some(self.worker_cap(exhausted));
         }
@@ -1756,6 +1775,7 @@ impl Turn {
             )
         };
         let ended = fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
+        // the run ends in its model call's step, as on the model's error, and is this node's no more
         super::engine(&self.factory).forget_if(&run_id, &self.local);
         ended
     }
@@ -2123,6 +2143,7 @@ impl Turn {
             started + Duration::from_millis(u64::try_from(left.max(30_000)).unwrap_or(30_000))
         });
         // a provider's overflow compacts at once, whatever the estimate said
+        let closing = self.closing.is_some();
         let mut overflowed = None;
         let mut compact = |_: &ModelRequest| -> Option<ModelRequest> {
             let outcome = match compactor.run(target, &request, &mut history, &window, How::Overflow) {
@@ -2137,9 +2158,13 @@ impl Turn {
             };
             let smaller = (outcome.changed() && !outcome.full)
                 .then(|| request_from(&frozen, &history, target, compactor.conversation_id))
-                .map(|smaller| ModelRequest {
-                    pictures: request.pictures.clone(),
-                    ..smaller
+                .map(|smaller| {
+                    let mut smaller = ModelRequest {
+                        pictures: request.pictures.clone(),
+                        ..smaller
+                    };
+                    closed(closing, &mut smaller);
+                    smaller
                 });
             overflowed = Some(outcome);
             smaller
@@ -2183,7 +2208,7 @@ impl Turn {
         options.step_seq = Some(step_seq);
         options.cancel = self.local.cancel.clone();
         options.deadline = deadline;
-        options.nudge = Some(provider::EMPTY_NUDGE.to_string());
+        options.nudge = Some(nudge(closing).to_string());
         // each attempt (a retry, the larger-output re-ask, the nudge) is admitted with what it may use
         options.quota = Some("agent");
         options.cached = cached;
@@ -2228,7 +2253,7 @@ impl Turn {
             options.step_seq = Some(step_seq);
             options.cancel = self.local.cancel.clone();
             options.deadline = deadline;
-            options.nudge = Some(provider::EMPTY_NUDGE.to_string());
+            options.nudge = Some(nudge(closing).to_string());
             options.quota = Some("agent");
             options.room = room;
             options.recorder = Some(Recorder {
