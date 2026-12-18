@@ -473,14 +473,24 @@ impl ProviderEvent {
             }
             ProviderEvent::ToolArgs { index, delta } => json!({"type": "tool_args", "index": index, "delta": delta}),
             ProviderEvent::ToolEnd { index } => json!({"type": "tool_end", "index": index}),
-            ProviderEvent::Usage(usage) => json!({
-                "type": "usage",
-                "input": usage.input,
-                "cached_input": usage.cached_input,
-                "cache_write": usage.cache_write,
-                "output": usage.output,
-                "reasoning": usage.reasoning,
-            }),
+            ProviderEvent::Usage(usage) => {
+                let mut event = json!({
+                    "type": "usage",
+                    "input": usage.input,
+                    "cached_input": usage.cached_input,
+                    "cache_write": usage.cache_write,
+                    "output": usage.output,
+                    "reasoning": usage.reasoning,
+                });
+                // only Anthropic's 1-hour cache and OpenAI's 12-hour one have them
+                if usage.cache_write_1h > 0 {
+                    event["cache_write_1h"] = json!(usage.cache_write_1h);
+                }
+                if usage.cache_write_12h > 0 {
+                    event["cache_write_12h"] = json!(usage.cache_write_12h);
+                }
+                event
+            }
             ProviderEvent::UsageEstimated => json!({"type": "usage_estimated"}),
             ProviderEvent::Declined(why) => {
                 json!({"type": "declined", "category": why.category, "explanation": why.explanation})
@@ -1148,8 +1158,31 @@ impl<'a> CallOptions<'a> {
     }
 }
 
-/// How long after a call a provider's prompt cache is counted on: Anthropic's 5 minutes, less a margin.
+/// How long after a call a provider's prompt cache is counted on where the model sets no lifetime: 5 minutes (the
+/// shortest a provider keeps one), less a margin.
 pub const CACHE_HELD: Duration = Duration::from_secs(240);
+
+/// How long after a call `target`'s prompt cache is counted on, less a margin: an Anthropic model's `cache-ttl` (an hour
+/// gives 55 minutes, 5 minutes 4), an OpenAI model's `prompt-cache-ttl` (30 minutes gives 25, 12 hours 11), else
+/// [`CACHE_HELD`].
+pub fn cache_held(target: &Target) -> Duration {
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+    match target.endpoint.protocol {
+        crate::conf::ProtocolId::AnthropicMessages => match target.model.behavior.cache_ttl {
+            crate::conf::CacheTtl::Hour => minutes(55),
+            crate::conf::CacheTtl::FiveMinutes => minutes(4),
+        },
+        protocol @ (crate::conf::ProtocolId::ChatCompletions | crate::conf::ProtocolId::Responses) => {
+            match target.model.behavior.prompt_cache_ttl.as_deref() {
+                Some("30m") => minutes(25),
+                // Chat Completions does not send 12h
+                Some("12h") if protocol == crate::conf::ProtocolId::Responses => minutes(11 * 60),
+                _ => CACHE_HELD,
+            }
+        }
+        _ => CACHE_HELD,
+    }
+}
 
 /// The prompt tokens an earlier call of the same conversation and model left in the provider's cache, and until when
 /// they are counted on.

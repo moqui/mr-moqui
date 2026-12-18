@@ -63,8 +63,9 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
             none.engine.max_memory_mb,
             none.engine.idle_unload_minutes
         ),
-        (4, 0, 30)
+        (4, 0, 120)
     );
+    assert_eq!(none.parked_mb, moqui_ml_meta::catalog::DEFAULT_PARKED_MB);
     assert!(none.models.is_empty() && none.scripts.is_none() && none.listen.is_none());
 
     let text = r#"
@@ -75,6 +76,7 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
         max-concurrent = "auto"
         max-memory-mb = 8192
         idle-unload-minutes = 5
+        parked-mb = 4096
         listen = "127.0.0.1:8090"
         keys = "keys.txt"
         tls-cert = "/etc/tls/cert.pem"
@@ -107,6 +109,7 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
         ),
         (6, 0, 8192, 5)
     );
+    assert_eq!(read.parked_mb, 4096);
     assert_eq!(read.listen.as_deref(), Some("127.0.0.1:8090"));
     assert_eq!(read.keys, Some(PathBuf::from("/etc/helper/keys.txt")));
     assert_eq!(read.tls_cert, Some(PathBuf::from("/etc/tls/cert.pem")));

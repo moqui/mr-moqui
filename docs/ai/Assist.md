@@ -3367,6 +3367,26 @@ not older than images ([Built-In-Models, Images](Built-In-Models.md#images)); wh
 probe says why, and only a verdict of no changes anything. `image-max-side` is the long side of an image sent to the
 model, in pixels: 1568 unless set, 2576 at most.
 
+`cache-ttl` (`LlmModel.cacheTtl`) is how long an Anthropic model's prompt cache keeps a call's prefix (the tools, the
+instructions and the conversation up to its newest message): `1h` unless set to `5m`. An hour keeps the cache over a
+long tool call, such as a container build, and over a user's pause. It holds for the calls of a conversation (an agent
+run's steps, the auto-approve judge's, the prompt-caching probe's); a call of none (a title, a summary, a Test, a run's
+side call) writes for five minutes, as it is read again soon or never. A 1-hour write costs twice the input price, a
+5-minute one 1.25 times (`price-cache-write`), and a call's cost counts each at its own; a read costs the same either
+way and starts the time again.
+
+`prompt-cache-ttl` (`LlmModel.promptCacheTtl`) is OpenAI's prompt cache lifetime, sent as `prompt_cache_options.ttl` on
+Chat Completions and Responses: `30m` or `12h`, for GPT-5.6 and later. `12h` is for Responses only: on a Chat
+Completions endpoint it is a conf problem and not sent. Unset, nothing is sent, as a model that does not take it
+refuses the call. OpenAI's guide documents the option and the cache-write counts for Responses; for Chat Completions
+they are only in its API reference (`30m` alone, `prompt_tokens_details.cache_write_tokens`) and not checked against a
+live call. OpenAI reports its cache writes within the
+input (`cache_write_tokens`), and a call's cost counts them at `price-cache-write`; a 12-hour write costs 2.5 times the
+input price where the usage counts it apart (`cache_write_tokens_details.ttl_12h_tokens`), else it is costed at
+`price-cache-write` too. Earlier models (GPT-5.5 and before) keep their cache up to 24 hours with the deprecated
+`prompt_cache_retention`, which is no attribute: an `<api-config>` sends it (`{"prompt_cache_retention": "24h"}`), and
+for an organization without zero data retention 24 hours is already their default where they take it.
+
 System › LLM › **Models** › a model: Test (one small call), Probe Capabilities (a tiny live request for each
 capability, each verdict kept with its evidence unless an admin set one) and, after a probe, the context the model's
 server reports it runs the model with, for an OpenAI-compatible endpoint (`crates/moqui-llm/src/provider/reported.rs`):

@@ -144,7 +144,7 @@ impl Default for EngineConfig {
             threads: 0,
             max_concurrent: 4,
             max_memory_mb: 0,
-            idle_unload_minutes: 15,
+            idle_unload_minutes: 120,
             device: DeviceKind::Auto,
             isolation: Isolation::InProcess,
             queue_depth: 32,
