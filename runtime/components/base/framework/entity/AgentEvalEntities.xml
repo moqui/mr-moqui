@@ -127,7 +127,7 @@
     </entity>
     <entity entity-name="AgentExperimentResult" package="moqui.agent" use="transactional" cache="never">
         <description>One item and trial of an experiment: the run it started (agent targets), the output, and its state:
-            EvrPending, EvrRunning, EvrScored or EvrFailed.</description>
+            AerPending, AerRunning, AerScored or AerFailed.</description>
         <field name="resultId" type="id" is-pk="true"/>
         <field name="experimentId" type="id"/>
         <field name="itemId" type="id"/>

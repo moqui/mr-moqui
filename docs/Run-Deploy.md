@@ -2159,6 +2159,21 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    `voiceTrunks` and `voiceFallbacks` sets and the full-mailbox mark (`EmailAccountSync.quotaFullDate`) carry the new
    names.
 
+   Since late December 2026 the statuses of an agent evaluation's results (`AgentExperimentResult`) are `AerPending`,
+   `AerRunning`, `AerScored` and `AerFailed`, no longer `Evr*`: Mantle's event registrations have `EvrPending` too, and
+   whichever data loaded last took the row. There is no conversion. On a database made before, the old rows stay; an
+   evaluation's past results keep their old status, and the old status items of `AgentExperimentResult` can go:
+
+   ```sql
+   UPDATE agent_experiment_result SET status_id = 'Aer' || substr(status_id, 4)
+       WHERE status_id IN ('EvrPending', 'EvrRunning', 'EvrScored', 'EvrFailed');
+   DELETE FROM status_flow_transition WHERE status_id IN ('EvrRunning', 'EvrScored', 'EvrFailed')
+       OR to_status_id IN ('EvrRunning', 'EvrScored', 'EvrFailed');
+   DELETE FROM status_item WHERE status_type_id = 'AgentExperimentResult' AND status_id LIKE 'Evr%';
+   ```
+
+   With Mantle, load its seed data again afterwards, so `EvrPending` is the event registrations' status once more.
+
 A deploy marker for the dashboards can be posted from the upgrade script ([Monitoring](tools/Monitoring.md#deploy-markers-and-annotations)).
 
 ### Optional services
