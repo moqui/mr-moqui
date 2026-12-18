@@ -24,7 +24,9 @@ along with this software (see the LICENSE.md file). If not, see
     minutes, the MB its tree and what it writes there may take, and how many go at once on the server, the others waiting; and
     the agent-build-* limits of one that builds Rust: the same, agent-build-slots for how many go at once, which is as many
     volumes as are kept for their target, and agent-build-target-mb for what one of those may take; and
-    hosted-max-deleted, the most files a delete of a hosted root's folder removes in its one commit. -->
+    hosted-max-deleted, the most files a delete of a hosted root's folder removes in its one commit; and for a root's AGENTS.md
+    in the agents' conversations, agents-file-max-chars, past which its text is cut, and agents-file-min-window, the model's
+    context window in tokens below which a followed one is only named. -->
 <moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
     <screen-facade>
         <screen location="component://webroot/screen/webroot/apps.xml">
@@ -43,7 +45,8 @@ along with this software (see the LICENSE.md file). If not, see
             agent-run-pids="1024" agent-run-timeout-minutes="10" agent-run-disk-mb="4096" agent-run-limit="4"
             agent-build-memory-mb="16384" agent-build-cpus="8" agent-build-pids="4096" agent-build-timeout-minutes="60"
             agent-build-slots="2" agent-build-target-mb="40960"
-            coedit-max-rooms="20" coedit-max-total-bytes="67108864" hosted-max-deleted="2000">
+            coedit-max-rooms="20" coedit-max-total-bytes="67108864" hosted-max-deleted="2000"
+            agents-file-max-chars="16000" agents-file-min-window="100000">
         <!-- the apps a task opens in (plans/archive/design-dev-aide.md 14); Settings adds more as DevAideTaskApp rows -->
         <task-app name="projects" title="IronStone Projects"
                 project-path="/qapps/Projects/Projects/ProjectDetail?workEffortId={projectId}"

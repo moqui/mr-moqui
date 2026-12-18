@@ -20,6 +20,7 @@
 //! lines and shells after an approval per session per run (plans/archive/Terminal-Fancy2.md §4.3).
 
 mod act_place;
+mod agents_file;
 pub mod artifact;
 mod builds;
 pub mod check;
@@ -75,7 +76,7 @@ pub(crate) fn session_context(ctx: &TurnContext<'_>, least: Tier) -> Result<Cont
 }
 
 /// [`session_context`] of the conversation `conversation_id` for `user_id`, the current user.
-fn context_in(conversation_id: &str, user_id: &str, least: Tier) -> Result<Context, ToolError> {
+pub(crate) fn context_in(conversation_id: &str, user_id: &str, least: Tier) -> Result<Context, ToolError> {
     let mut context = context(least)?;
     let fault = |err: moqui_lib::error::Error| ToolError::new("no_worktree", err.to_string());
     let of = |context: &Context, conversation_id: &str| {

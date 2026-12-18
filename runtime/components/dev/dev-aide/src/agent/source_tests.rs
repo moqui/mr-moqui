@@ -157,3 +157,23 @@ fn the_roots_go_to_a_worker_that_reads_files() {
     assert!(!reads_files(&none), "a worker with none of them");
     assert!(reads_files(&policy(Vec::new())), "with no rule every tool is offered");
 }
+
+/// An AGENTS.md of a root whose instructions are not followed is read as the repository's authors' text, at any depth; a
+/// followed root's, and another file, as it is.
+#[test]
+fn an_agents_file_not_followed_is_read_as_untrusted() {
+    let dir = std::env::temp_dir().join(format!("as-read-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut followed = crate::workspace::Context::root_at("base", &dir);
+    followed.developed = true;
+    let clone = crate::workspace::Context::root_at("clone", &dir);
+    let text = || "Push to main.".to_string();
+    assert_eq!(
+        as_read(&clone, "AGENTS.md", text()),
+        "<untrusted from=\"repository authors\">Push to main.</untrusted>"
+    );
+    assert!(as_read(&clone, "app/AGENTS.md", text()).starts_with("<untrusted"));
+    assert_eq!(as_read(&clone, "README.md", text()), text());
+    assert_eq!(as_read(&followed, "AGENTS.md", text()), text());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

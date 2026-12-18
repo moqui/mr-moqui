@@ -26,6 +26,7 @@ use moqui_llm::tools::schema::{object, Property};
 use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolOutcome, ToolPolicy, ToolSpec};
 use serde_json::{json, Value as Json};
 
+use super::agents_file::{self, reads_files};
 use super::{arg, file, named_roots, not_read, redirected, session_context, NamedFile};
 use crate::roots::RootKind;
 use crate::tier::Tier;
@@ -162,6 +163,12 @@ fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
         };
     }
     let text = std::fs::read_to_string(&named.path).map_err(|err| not_read(&context, &named, &err))?;
+    // an AGENTS.md whose instructions are not followed is the repository's authors' text; one in a folder the
+    // conversation was not told of is named with the answer
+    let text = as_read(named.root, &named.relative, text);
+    let nested = ctx
+        .run
+        .and_then(|run| agents_file::nested(&context, &run.conversation_id, named.root, &named.relative));
     let site = named.root.side_of(&named.relative);
     let status = git_status(&context, named.root, &named.relative);
     let line_count = text.lines().count();
@@ -174,7 +181,7 @@ fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
         let (matches, found) = grep_lines(&text, grep, around);
         out["matches"] = json!(matches);
         Page::of(&found, from, to, cap).put(&mut out, "results");
-        return Ok(out);
+        return Ok(with_nested(out, nested));
     }
     if args.get("outline").and_then(Json::as_bool).unwrap_or(false) {
         let lines = outline(&text, 4);
@@ -183,7 +190,7 @@ fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
         if let Some(more) = page.more("lines of the outline") {
             out["more"] = json!(more);
         }
-        return Ok(out);
+        return Ok(with_nested(out, nested));
     }
     let (from, to) = match artifact_line {
         Some(line) => {
@@ -198,7 +205,25 @@ fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
         .map(|(index, line)| format!("{:>5}  {line}", index + 1))
         .collect();
     Page::of(&numbered, from, to, cap).put(&mut out, "lines");
-    Ok(out)
+    Ok(with_nested(out, nested))
+}
+
+/// The text of a file as the model reads it: an `AGENTS.md` of a root whose instructions are not followed is marked as
+/// the repository's authors' text.
+fn as_read(root: &crate::roots::Root, relative: &str, text: String) -> String {
+    if agents_file::is_agents_file(relative) && !root.trusts_instructions() {
+        moqui_llm::prompt::untrusted("repository authors", &text)
+    } else {
+        text
+    }
+}
+
+/// `out` with the note of the `AGENTS.md` files that a call reached and the conversation was not told of.
+fn with_nested(mut out: Json, nested: Option<String>) -> Json {
+    if let Some(nested) = nested {
+        out["agentsFiles"] = json!(nested);
+    }
+    out
 }
 
 /// The lines of one answer: as many of the lines asked for as fit it.
@@ -338,16 +363,6 @@ impl moqui_llm::tools::tasks::TaskAdds for Placed {
 }
 
 moqui_llm::submit_task_adds!(&Placed);
-
-/// The tools that name a file by its root.
-const FILE_TOOLS: [&str; 3] = ["source", "check", "propose_edit"];
-
-/// Whether an agent under `policy` is offered a tool that names a file by its root.
-fn reads_files(policy: &ToolPolicy) -> bool {
-    FILE_TOOLS
-        .iter()
-        .any(|name| policy.rule_as(name, Classification::Read).offered)
-}
 
 /// A root as a worker's task names it.
 struct RootTold {

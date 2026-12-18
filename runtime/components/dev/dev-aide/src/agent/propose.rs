@@ -462,6 +462,23 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<Came, ToolError> {
     for change in &mut set.files {
         draw_board(&context, change)?;
     }
+    // an AGENTS.md of a folder of these files that the conversation was not told of is read first, once
+    if let Some(run) = ctx.run {
+        let nested: Vec<String> = set
+            .files
+            .iter()
+            .filter_map(|change| {
+                let named = file(&context, &change.file).ok()?;
+                super::agents_file::nested(&context, &run.conversation_id, named.root, &named.relative)
+            })
+            .collect();
+        if !nested.is_empty() {
+            return Ok(Came::Refused(format!(
+                "Nothing was proposed yet. {}\nThen propose the change set again.",
+                nested.join("\n")
+            )));
+        }
+    }
     offer(ctx, &context, set, Json::Null)
 }
 

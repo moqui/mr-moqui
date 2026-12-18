@@ -236,6 +236,16 @@ Reads ask no approval: `artifact`, `source`, `check`, the `vcs` and `hosting` re
 
 `artifact` and `check` take a `project` argument, as the REST reads do (see [the artifact index over REST](#the-artifact-index-over-rest)), at the view tier (`artifact.rs:124-129`, `check.rs:74-75`). `check` with a `project` reads a file of that project's components and answers its problems (`check.rs:102-123`).
 
+A repository's `AGENTS.md` is text the agents could take as instructions, written by whoever wrote the repository: a
+clone of another's remote can carry a prompt injection there. Only a root whose instructions are followed has its text
+put in an agent's conversation as the owner's instructions (`src/agent/agents_file.rs`): one with `instructionsTrusted`
+Y on its `DevAideRoot` row, or empty and `developed` Y (`Root::trusts_instructions`, `src/roots.rs`); a hosted root
+never by itself, and a worktree has its main tree's. `store#Root` changes `instructionsTrusted` only for an `ADMIN`
+(`require_admin`, `src/workspace.rs`), though the full tier stores the rest of the row, `developed` included. Another
+root's `AGENTS.md`, at its top or in a folder, is named as information only, and `source` answers its text wrapped as
+untrusted (`<untrusted from="repository authors">`, `source.rs` `as_read`). The text is cut at
+`dev-aide@agents-file-max-chars`, and resolved through `Context::resolve`, so a root's denied places are not read.
+
 The `hosting` tool's reads run under the agent's read fence with a permit for the connected server's origin (`src/agent/hosting.rs:266`, `fence::enter_remote`), which the client checks before it lifts the fence for that GET. A successful answer reaches the model wrapped as untrusted (`hosting.rs:219`); a failure's text is the tool error's `instruction` (`hosting.rs:189`; `crates/moqui-llm/src/tools/format.rs:130`).
 
 ## Framework development services
