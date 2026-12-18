@@ -105,6 +105,43 @@ impl Context {
         (ec, context)
     }
 
+    /// A repository at `dir` with `files` committed at its head, made when it is not there.
+    pub(crate) fn committed(dir: &Path, files: &[(&str, &str)]) {
+        std::fs::create_dir_all(dir).unwrap();
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@example.com",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .current_dir(dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(
+                done.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&done.stderr)
+            );
+        };
+        if !dir.join(".git").exists() {
+            git(&["init", "-q", "-b", "main"]);
+        }
+        for (file, text) in files {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "Files"]);
+    }
+
     /// A git root `id` at `path`, which exists.
     pub(crate) fn root_at(id: &str, path: &Path) -> Root {
         Root {

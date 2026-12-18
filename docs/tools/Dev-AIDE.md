@@ -687,7 +687,7 @@ features, and Dev Assist's page with the model it would run on now.
 `source`, `check` or `propose_edit`, are told the `AGENTS.md` at the top of each root their session reads, once in a
 conversation, in a note after its first message that stays in the history: a root whose AGENTS.md is followed
 (Settings › Roots, [the Workspace](#the-guided-tools-and-the-workspace)) as "Instructions of repository <root>", its text
-cut at `agents-file-max-chars` (16,000) with where to read on, or, when the model's window is under
+as committed at the head of the root's main tree (never a working tree's, which an agent may have written), cut at `agents-file-max-chars` (16,000) with where to read on, or, when the model's window is under
 `agents-file-min-window` (100,000 tokens), a line naming it to read before changing files; another root's with a line
 that it is information by the repository's authors, which `source` then answers marked untrusted. An `AGENTS.md` of a
 folder below a root's top is named in the answer of the first `source` read of a file under it in a conversation, by the

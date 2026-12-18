@@ -242,7 +242,10 @@ put in an agent's conversation as the owner's instructions (`src/agent/agents_fi
 Y on its `DevAideRoot` row, which `store#Root` changes only for an `ADMIN` (`require_admin`, `src/workspace.rs`), or
 with it empty a root the instance found itself, the repository of a loaded component (`Root::trusts_instructions`,
 `src/roots.rs`). A root added in Settings, which the full tier may do, is not followed by itself, whatever its
-`developed` flag; nor is a hosted root, and a worktree has its main tree's. Another
+`developed` flag; nor is a hosted root, and a worktree has its main tree's. The text followed is the one committed at the
+head of the root's main tree (`git show HEAD:AGENTS.md`, `owners_text`), never a working tree's, which an agent may
+have written; and in Auto-approve a change of a file that steers an agent (`AGENTS.md`, a prompt, `.claude/`) asks even in
+the session's own worktree, where other changes are free (`steers_agents`, `crates/moqui-llm/src/approval/auto.rs`). Another
 root's `AGENTS.md`, at its top or in a folder, is named as information only, and `source` answers its text wrapped as
 untrusted (`<untrusted from="repository authors">`, `source.rs` `as_read`). The text is cut at
 `dev-aide@agents-file-max-chars`, and resolved through `Context::resolve`, so a root's denied places are not read.

@@ -1375,3 +1375,35 @@ fn the_model_that_judges_loads_before_it_judges() {
     );
     assert!(fake::requests(&slow.judge).is_empty());
 }
+
+/// In the conversation's own worktree a change is free, but one of a file that steers an agent asks: later agents of the
+/// conversation read an AGENTS.md there.
+#[test]
+fn a_file_that_steers_an_agent_asks_even_in_a_worktree() {
+    let act = |file: &str| {
+        let request = ApprovalRequest {
+            target_kind: TargetKind::File,
+            target_name: "propose_edit".to_string(),
+            args: json!({"files": [{"file": "component://my-site/README.md", "text": "x"}, {"file": file, "text": "y"}]}),
+            place: ActPlace::Worktree,
+            ..ApprovalRequest::default()
+        };
+        auto::act_of("propose_edit", &request)
+    };
+    for steers in [
+        "my-site:AGENTS.md",
+        "my-site:app/AGENTS.md",
+        "my-site:.claude/settings.json",
+        "my-site:prompt/dev.md",
+    ] {
+        assert!(
+            matches!(act(steers), auto::Act::Ask(ref why) if why.contains("steers an agent")),
+            "{steers}"
+        );
+    }
+    assert!(matches!(act("my-site:service/Order.xml"), auto::Act::Free(_)));
+    assert!(
+        matches!(act("my-site:.env"), auto::Act::Free(_)),
+        "the worktree's own, which is not live"
+    );
+}
