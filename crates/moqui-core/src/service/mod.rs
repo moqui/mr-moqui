@@ -153,7 +153,7 @@ pub(crate) use security_checks::{
     assert_document_condition, assert_document_expression, assert_document_template,
     assert_privileged_group_membership, assert_sealed_group_membership, assert_sealed_permission_grant,
     assert_stored_expression, assert_stored_template, assert_translation, membership_ends_sooner, privileged_groups,
-    sealed_permissions,
+    protected_grants, sealed_permissions,
 };
 pub use security_checks::{privileged_members, security_checks_run};
 pub(crate) use system_sync::receive_rest_message;

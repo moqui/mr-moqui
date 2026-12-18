@@ -897,7 +897,9 @@ fn add_member(facade: &EntityFacade, group: &str, user_id: &str, now: &Value) ->
 /// Whether a sign-in may give a membership in the group: never a privileged group, and never one that grants a sealed
 /// permission now or later (the effective lists of `user-facade` `authz`), the two things only a member or a holder gives.
 fn sso_may_give(facade: &EntityFacade, group: &str) -> Result<bool, LibError> {
-    if super::security_checks::privileged_groups().contains(group) {
+    if super::security_checks::privileged_groups().contains(group)
+        || !super::protected_grants(facade, group)?.is_empty()
+    {
         return Ok(false);
     }
     let sealed = super::security_checks::sealed_permissions();

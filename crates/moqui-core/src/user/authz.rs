@@ -465,12 +465,22 @@ fn authorize_own_as(artifact_type: &str, name: &str, action: &str, is_access: bo
 ///
 /// Returns an error when the user's authorization records cannot be read.
 pub fn permitted_own(artifact_type: &str, name: &str, action: &str) -> Result<bool, Error> {
+    permitted_own_grant(artifact_type, name, action, None)
+}
+
+/// Require the actual winning grant when a caller relies on its attached filters (for example, an area administrator).
+pub(crate) fn permitted_own_grant(
+    artifact_type: &str,
+    name: &str,
+    action: &str,
+    grant: Option<&str>,
+) -> Result<bool, Error> {
     if !context_entered() {
-        return Ok(true);
+        return Ok(grant.is_none());
     }
     // the caller's state comes back when the scope drops, whatever an authorization service run here toggles
     let _required = ExecutionContext::with_current(ExecutionContext::require_authz);
-    let (permitted, _) = is_permitted(
+    let (permitted, info) = is_permitted(
         artifact_type,
         name,
         action,
@@ -484,7 +494,7 @@ pub fn permitted_own(artifact_type: &str, name: &str, action: &str) -> Result<bo
         None,
         /* ancestor_deny */ false,
     )?;
-    Ok(permitted)
+    Ok(permitted && grant.is_none_or(|id| info.aacv.as_ref().is_some_and(|row| row.artifact_authz_id == id)))
 }
 
 /// What a push asks of [`is_permitted`].
@@ -1202,15 +1212,24 @@ fn user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
             let all = unnarrowed_checks(facade)?;
             let withheld =
                 with_session(|session| session.authz.withheld.clone()).filter(|held| !held.artifact_groups.is_empty());
-            let Some(withheld) = withheld else {
+            let mut protected = std::collections::BTreeSet::new();
+            if super::withhold::floor_scope().is_some() {
+                for group in user_groups(facade)?.iter() {
+                    protected.extend(crate::service::protected_grants(facade, group)?);
+                }
+            }
+            if withheld.is_none() && protected.is_empty() {
                 return Ok(all);
-            };
+            }
             Ok(all
                 .iter()
                 .filter(|check| {
                     check.authz_type == AUTHZT_DENY
-                        || !check.authz_service_name.is_empty()
-                        || !withheld.artifact_groups.contains(&check.artifact_group_id)
+                        || (!protected.contains(&check.artifact_authz_id)
+                            && (!check.authz_service_name.is_empty()
+                                || withheld.as_ref().is_none_or(|held| {
+                                    !held.artifact_groups.contains(&check.artifact_group_id)
+                                })))
                 })
                 .cloned()
                 .collect())
@@ -1488,6 +1507,13 @@ pub fn held_beyond(user_id: &str) -> Result<Option<String>, Error> {
     };
     let privileged = crate::service::privileged_groups();
     for group in &groups {
+        if !crate::service::protected_grants(&facade, group)?.is_empty()
+            && (super::withhold::floor_scope().is_some()
+                || super::withhold::withheld().is_some_and(|held| !held.artifact_groups.is_empty())
+                || (!super::is_in_group(group)? && !super::is_in_group("ADMIN")?))
+        {
+            return Ok(Some(format!("The account has protected organization access through {group}")));
+        }
         if privileged.contains(group) && !super::is_in_group(group)? {
             return Ok(Some(format!(
                 "The account is in the privileged group {group}, which you are not in"

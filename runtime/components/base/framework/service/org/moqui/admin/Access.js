@@ -80,6 +80,7 @@ function auditReason(reason, fields) {
 }
 
 // ===== the effective seals and the registry =====
+const grantGuard = ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
 const privilegedIds = () => new Set(Array.from(UserSecurityChecks.privilegedGroups()))
 const sealedIds = () => new Set(Array.from(UserSecurityChecks.sealedPermissions()))
 // The registered bundles in use: enabled rows whose group exists; a row naming a missing group is logged by name and left out.
@@ -101,7 +102,7 @@ function bundles() {
 // a non-member (a custom group given BOSS_ADMIN_BACKUP's permissions would be BOSS_ADMIN_BACKUP without its membership rule).
 const delegable = (bundle, privileged = privilegedIds()) =>
     (!bundle.delegablePermissionId || ec.user.hasPermission(bundle.delegablePermissionId)) &&
-    (!privileged.has(bundle.userGroupId) || ec.user.isInGroup(bundle.userGroupId))
+    (!privileged.has(bundle.userGroupId) || ec.user.isInGroup(bundle.userGroupId)) && grantGuard.mayGive(bundle.userGroupId)
 // A custom group: one an access administrator created, of a registered purpose (a UserGroupType with optionIndicator Y).
 function purposes() {
     return rows("moqui.basic.Enumeration", {enumTypeId: "UserGroupType", optionIndicator: "Y"}).sort(
@@ -127,7 +128,7 @@ function ownPrivilegedRefusal(account, groupId, privileged = privilegedIds(), se
     if (!account || account.userId !== ec.user.userId || adminMember()) return null
     const sealedGrant = rows(GRANT, {userGroupId: groupId}).some(row => current(row) && sealed.has(row.userPermissionId))
     const sensitive = sensitiveBundle(groupId)
-    const unheld = unheldSensitive(groupId, sealed)
+    const unheld = grantGuard.protectedRows([groupId]).length ? "protected organization access" : unheldSensitive(groupId, sealed)
     if (!privileged.has(groupId) && !sealedGrant && !sensitive && !unheld) return null
     const what = privileged.has(groupId)
         ? " is a privileged group"
@@ -158,6 +159,7 @@ function unheldSensitive(groupId, sealed = sealedIds()) {
     if (permission) return permission.userPermissionId
     const filtersOf = row => new Set(rows(AUTHZ_FILTER, {artifactAuthzId: row.artifactAuthzId}).map(filter => filter.entityFilterSetId))
     const mine = new Set(Array.from(ec.user.getUserGroupIdSet() || []).map(String))
+    const withheld = new Set(ec.user.withheldArtifactGroupIds() || [])
     // whether a binding of type and action with the row rules filters reaches as far as row
     const reachesAs = (type, action, filters, row) => {
         if (type !== row.authzTypeEnumId && type !== "AUTHZT_ALWAYS") return false
@@ -185,7 +187,7 @@ function unheldSensitive(groupId, sealed = sealedIds()) {
         row =>
             row.authzTypeEnumId !== "AUTHZT_DENY" &&
             sensitiveBinding(row) &&
-            !rows(AUTHZ, {artifactGroupId: row.artifactGroupId}).some(held => mine.has(String(held.userGroupId)) && reaches(held, row))
+            !rows(AUTHZ, {artifactGroupId: row.artifactGroupId}).some(held => !withheld.has(held.artifactGroupId) && !held.authzServiceName && mine.has(String(held.userGroupId)) && reaches(held, row))
     )
     return binding ? "the artifact group " + binding.artifactGroupId : null
 }
@@ -213,8 +215,10 @@ function groupRefusal(group, registry = bundles(), privileged = privilegedIds())
             reason: groupId + " is a privileged group: only a member of it may change it or its members"
         }
     const bundle = registry.get(groupId)
-    if (bundle && !delegable(bundle, privileged))
+    if (bundle?.delegablePermissionId && !ec.user.hasPermission(bundle.delegablePermissionId))
         return {reasonCode: "NOT_DELEGABLE", reason: groupId + " is assigned only by holders of " + bundle.delegablePermissionId}
+    if (!grantGuard.mayGive(groupId))
+        return {reasonCode: "SEALED_GRANT", reason: groupId + " carries protected organization access"}
     if (!bundle && !isCustom(group) && !(privileged.has(groupId) && ec.user.isInGroup(groupId)))
         return {
             reasonCode: "UNREGISTERED_BUNDLE",

@@ -647,3 +647,63 @@ feature("a membership proposal fills only the time before a scheduled return", {
         periods.some(row => ec.user.timestampMillis(row.fromDate) == fromDate && ec.user.timestampMillis(row.thruDate) == next)
     }
 })
+
+feature("disabled authorization cannot transfer a protected binding or change its meaning", {
+    when() {
+        const security = "moqui.security."
+        const userGroupId = unregisteredId
+        const entityFilterSetId = "SPEC_ACC_ACTIVE"
+        const artifactAuthzId = "SPEC_ACC_GLOBAL"
+        const artifactGroupId = appGroupId
+        const member = {artifactGroupId, artifactName: "SpecRoot", artifactTypeEnumId: "AT_XML_SCREEN"}
+        const binding = {artifactAuthzId, userGroupId, artifactGroupId, authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_ALL"}
+        const filter = {artifactAuthzId, entityFilterSetId}
+        const entityFilterId = "SPEC_ACC_RULE"
+        const policy = (type, fields) => make(security + type, fields)
+        const get = (type, fields) => find(security + type, fields).one()
+        return as("john.doe", () => {
+            ec.artifactExecution.disableAuthz()
+            policy("EntityFilterSet", {entityFilterSetId, organizationScope: "Active"})
+            policy("EntityFilter", {entityFilterId, entityFilterSetId, entityName: security + "UserAccount", filterMap: "({userId:'A'})"})
+            policy("ArtifactGroupMember", member)
+            policy("ArtifactAuthz", binding)
+            policy("ArtifactAuthzFilter", filter)
+            const refused = []
+            try {
+                as(adminUser, () => {
+                    ec.artifactExecution.disableAuthz()
+                    const attempts = [
+                        () => policy("UserGroupMember", {userId: adminId, userGroupId, fromDate: 0}),
+                        () => policy("UserGroupMember", {userId: targetId, userGroupId, fromDate: 0}),
+                        () => policy("ArtifactAuthz", {...binding, artifactAuthzId: "SPEC_ACC_BAD", userGroupId: "SPEC_ACC_ADMINS"}),
+                        () => get("ArtifactAuthz", {artifactAuthzId}).set("userGroupId", "SPEC_ACC_ADMINS").update(),
+                        () => get("ArtifactAuthzFilter", filter).delete(),
+                        () => get("EntityFilterSet", {entityFilterSetId}).set("organizationScope", "Member").update(),
+                        () => get("EntityFilter", {entityFilterId}).set("entityName", security + "UserGroup").update(),
+                        () => get("ArtifactGroupMember", member).delete()
+                    ]
+                    for (const attempt of attempts) {
+                        try {
+                            attempt()
+                            refused.push(false)
+                        } catch (error) {
+                            refused.push(String(error).includes("Protected authorization change"))
+                            ec.message.clearErrors()
+                        }
+                    }
+                })
+            } finally {
+                ec.artifactExecution.disableAuthz()
+                get("ArtifactAuthzFilter", filter).delete()
+                get("ArtifactAuthz", {artifactAuthzId}).delete()
+                get("ArtifactGroupMember", member).delete()
+                get("EntityFilter", {entityFilterId}).delete()
+                get("EntityFilterSet", {entityFilterSetId}).delete()
+            }
+            return {refused}
+        })
+    },
+    then({refused}) {
+        refused == [true, true, true, true, true, true, true, true]
+    }
+})

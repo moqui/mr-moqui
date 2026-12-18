@@ -1326,7 +1326,7 @@ static METHODS: &[Method] = &[
     method!("tools", "transitionInfo", [Text, Text, Text, Text], transition_info),
     method!("tools", "valuesFromPlainMap", [Value, Text], values_from_plain_map),
     method!("tools", "isPermitted", [Text, OptText, OptText], is_permitted),
-    method!("tools", "isPermittedOwn", [Text, OptText, OptText], is_permitted_own),
+    method!("tools", "isPermittedOwn", [Text, OptText, OptText, OptText], is_permitted_own),
     method!("tools", "disableEntityEca", [], disable_entity_eca),
     method!("tools", "enableEntityEca", [], enable_entity_eca),
     method!("tools", "artifactStack", [], None, leaf, artifact_stack),
@@ -3377,8 +3377,8 @@ fn is_permitted_own(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let action = call.text(2).map(str::to_string);
     let artifact_type = artifact_type.unwrap_or_else(|| "AT_XML_SCREEN".to_string());
     let action = action.unwrap_or_else(|| "view".to_string());
-    let permitted =
-        crate::user::permitted_own(&artifact_type, &name, &action).map_err(|err| HostError::message(err.message()))?;
+    let permitted = crate::user::permitted_own_grant(&artifact_type, &name, &action, call.text(3))
+        .map_err(|err| HostError::message(err.message()))?;
     Ok(Ret::from(permitted))
 }
 

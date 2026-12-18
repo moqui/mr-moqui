@@ -23,6 +23,9 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="ArtifactGroup" package="moqui.security" use="configuration" short-alias="artifactGroups">
         <field name="artifactGroupId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
+        <field name="authorizationArea" type="id">
+            <description>Application area governed by this root. The value is independent of the application's group names.</description>
+        </field>
         <relationship type="many" related="moqui.security.ArtifactGroupMember" short-alias="artifacts">
             <key-map field-name="artifactGroupId"/></relationship>
         <relationship type="many" related="moqui.security.ArtifactAuthz" short-alias="authz">
@@ -161,11 +164,31 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.security.ArtifactAuthz" short-alias="authz"/>
         <relationship type="one" related="moqui.security.EntityFilterSet" short-alias="filterSet"/>
     </entity>
+    <view-entity entity-name="ArtifactGrantScope" package="moqui.security">
+        <member-entity entity-alias="G" entity-name="moqui.security.ArtifactAuthz"/>
+        <member-relationship entity-alias="F" join-from-alias="G" relationship="filters"/>
+        <member-relationship entity-alias="S" join-from-alias="F" relationship="filterSet"/>
+        <member-relationship entity-alias="A" join-from-alias="G" relationship="moqui.security.ArtifactGroup"/>
+        <alias entity-alias="G" name="artifactAuthzId"/>
+        <alias entity-alias="G" name="artifactGroupId"/>
+        <alias entity-alias="G" name="userGroupId"/>
+        <alias entity-alias="G" name="authzTypeEnumId"/>
+        <alias entity-alias="G" name="authzActionEnumId"/>
+        <alias entity-alias="G" name="authzServiceName"/>
+        <alias entity-alias="F" name="applyCond"/>
+        <alias entity-alias="S" name="organizationScope"/>
+        <alias entity-alias="S" name="setApplyCond" field="applyCond"/>
+        <alias entity-alias="A" name="authorizationArea"/>
+    </view-entity>
     <entity entity-name="EntityFilterSet" package="moqui.security" use="configuration">
         <field name="entityFilterSetId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
         <field name="applyCond" type="text-medium">
             <description>Groovy boolean (if) expression, if specified checked before applying filters in the set</description></field>
+        <field name="organizationScope" type="id">
+            <description>Active narrows an administrator to a selection. Member restricts to the user's organizations.
+                An Active binding without a Member binding is a protected grant.</description>
+        </field>
         <field name="allowMissingAlias" type="text-indicator">
             <description>By default if a filterMap refers to a field not aliased in a view-entity there will be an error, set this to Y to do the query anyway</description></field>
         <relationship type="many" related="moqui.security.EntityFilter" short-alias="filters">

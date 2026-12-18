@@ -15,7 +15,7 @@
 //! The `UserSecurityChecks` calls that `Security.eecas.xml` makes, as Rust: only a member of a
 //! privileged group may change that group's membership, only a holder of a sealed permission may
 //! grant it, and only a `DATABASE_ADMIN` holder may write a DataDocument field expression. Each
-//! allows the write when authorization is disabled, as a data load runs.
+//! grant check exempts only trusted data-file loading. An ordinary disabled scope carries no authority.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -71,7 +71,10 @@ pub(crate) fn assert_privileged_group_membership(facade: &EntityFacade, user_gro
     if !privileged_groups().contains(user_group_id) {
         return Ok(());
     }
-    if authz_disabled() || without_authz(|| user_in_group(facade, user_group_id))? {
+    if crate::entity::load_feed::seed_load_running()
+        || (crate::user::withhold::floor_scope().is_none()
+            && without_authz(|| user_in_group(facade, user_group_id))?)
+    {
         // a member of a privileged group added, changed or ended: an alert outside the server (Sealed-Secrets §3.12),
         // not for a seed or install load's own rows
         if !crate::entity::load_feed::seed_load_running() {
@@ -96,7 +99,7 @@ pub(crate) fn assert_sealed_permission_grant(facade: &EntityFacade, user_permiss
     if user_permission_id.trim().is_empty() {
         return Err(Error::new("Missing permission for grant check"));
     }
-    if authz_disabled() {
+    if crate::entity::load_feed::seed_load_running() {
         return Ok(());
     }
     if !sealed_permissions().contains(user_permission_id) {
@@ -119,8 +122,7 @@ pub(crate) fn assert_sealed_permission_grant(facade: &EntityFacade, user_permiss
 /// grants (one not ended: open or starting later), so a sealed grant is not passed on through a group that is not
 /// privileged (impl-admin F-P3-3): a membership carries the group's grants as surely as the grant row does, and only a
 /// holder may grant a sealed permission. A change that only ends a membership sooner (`ends_sooner`: an update whose end
-/// is set and not later than the stored one) is allowed, as is any write while authorization is disabled, as a data load
-/// runs. The converse, granting a sealed permission to a group that has members, is [`assert_sealed_permission_grant`].
+/// is set and not later than the stored one) is allowed, as is a trusted data-file load. The converse, granting a sealed permission to a group that has members, is [`assert_sealed_permission_grant`].
 pub(crate) fn assert_sealed_group_membership(
     facade: &EntityFacade,
     user_group_id: &str,
@@ -133,7 +135,7 @@ pub(crate) fn assert_sealed_group_membership(
     if ends_sooner {
         return Ok(());
     }
-    if authz_disabled() {
+    if crate::entity::load_feed::seed_load_running() {
         return Ok(());
     }
     let sealed = sealed_permissions();
@@ -303,6 +305,33 @@ fn require_document_script(facade: &EntityFacade, what: &str) -> Result<(), Erro
         ),
     )
     .into())
+}
+
+/// Active-only grants carry every-organization authority, even for a custom group. A separate Member
+/// binding on the same grant limits it only if unconditional. Read both kinds in one uncached query.
+pub(crate) fn protected_grants(facade: &EntityFacade, group: &str) -> Result<BTreeSet<String>, Error> {
+    let rows = facade
+        .find("moqui.security.ArtifactGrantScope")?
+        .disable_authz()
+        .eq("userGroupId", Value::string(group))
+        .use_cache(false)
+        .list()?;
+    let mut active = BTreeSet::new();
+    let mut member = BTreeSet::new();
+    for row in rows.values() {
+        let id = row_text(row, "artifactAuthzId");
+        match row_text(row, "organizationScope").as_str() {
+            "Active" if row_text(row, "authzTypeEnumId") != "AUTHZT_DENY" => {
+                active.insert(id);
+            }
+            "Member" if row_text(row, "applyCond").is_empty() && row_text(row, "setApplyCond").is_empty() => {
+                member.insert(id);
+            }
+            _ => {}
+        }
+    }
+    active.retain(|id| !member.contains(id));
+    Ok(active)
 }
 
 /// The effective privileged groups: the `user-facade` `authz` `privileged-groups` list (or the framework's default) joined with

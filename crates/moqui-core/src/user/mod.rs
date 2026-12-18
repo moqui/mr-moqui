@@ -40,7 +40,7 @@ pub use authz::{authorize, authorize_own, authorize_own_unrecorded, authorize_un
 pub use authz::{current_user_groups, held_beyond, membership_open, view_only_problem};
 pub(crate) use authz::{
     denied, denied_by_record, entity_permitted, grant_not_ended, grant_open, is_authz_entity, is_permitted,
-    note_entity_write, AuthInfo, Permit, RegisteredAuthz, StackAuthz,
+    note_entity_write, permitted_own_grant, AuthInfo, Permit, RegisteredAuthz, StackAuthz,
 };
 pub use authz::{group_permits, permitted_own};
 #[cfg(any(test, feature = "test-support"))]

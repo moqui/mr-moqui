@@ -65,6 +65,7 @@ const inDate = (factorId) => {
 
 spec({
     setupSpec() {
+        ec.user.internalLoginUser("john.doe")
         sys(() => {
             for (const userId of [OWNER, OTHER, ADMIN, SEALED]) {
                 if (one("moqui.security.UserAccount", {userId}) == null)
@@ -107,6 +108,7 @@ spec({
         })
     },
     cleanupSpec() {
+        ec.user.internalLoginUser("john.doe")
         sys(() => {
             for (const userId of [OWNER, OTHER, ADMIN, SEALED]) {
                 ec.entity.find("moqui.security.UserAuthcFactor").condition("userId", userId).deleteAll()

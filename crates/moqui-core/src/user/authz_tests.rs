@@ -1463,6 +1463,8 @@ fn permitted_own_asks_with_authorization_required_when_a_caller_disabled_it() {
     let _disabled = world.context.disable_authz();
     session::set_user("holder", "holder");
     assert!(own("test.Own#Held"), "the holder's own grant");
+    assert!(super::permitted_own_grant("AT_SERVICE", "test.Own#Held", "all", Some("OWN_HELD")).unwrap());
+    assert!(!super::permitted_own_grant("AT_SERVICE", "test.Own#Held", "all", Some("OTHER")).unwrap());
     session::set_user("nobody", "nobody");
     assert!(!own("test.Own#Held"), "no record of the user's allows it");
     assert!(!own("test.Own#Denied"), "a deny refuses");

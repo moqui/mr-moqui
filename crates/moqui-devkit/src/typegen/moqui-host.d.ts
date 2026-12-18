@@ -1701,7 +1701,7 @@ interface MoquiServerEc {
          * asked with authorization required even where a caller disabled it, so a deny or no record is false there too; a call
          * with no user is allowed only by the records of every user (`ALL_USERS`).
          */
-        isPermittedOwn(name: string, artifactType?: string, action?: string): boolean;
+        isPermittedOwn(name: string, artifactType?: string, action?: string, artifactAuthzId?: string): boolean;
         /** Entity ECA rules do not run for this execution context's writes. Returns whether they were already disabled. */
         disableEntityEca(): boolean;
         enableEntityEca(): void;
