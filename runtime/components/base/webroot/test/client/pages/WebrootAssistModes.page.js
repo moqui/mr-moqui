@@ -46,6 +46,8 @@ const DEV = { agentId: "dev", name: "Dev Assist", startPath: "/apps/dev", modes:
 const ASSIST = { agentId: "assist", name: "Assist", startPath: "/apps", modes: ["manual", "plan"] };
 // a fresh drawer with `agents`, the first picked
 const open = async (...agents) => {
+    // Each fixture reuses C1. A delayed refresh from the previous conversation would replace this one's snapshot.
+    clearTimeout(assist.refreshTimer);
     calls = [];
     answers = {};
     s.bootstrap = { agents, features: {} };
