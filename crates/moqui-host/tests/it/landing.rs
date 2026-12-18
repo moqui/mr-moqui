@@ -29,7 +29,7 @@ use moqui_llm::run::RunState;
 use serde_json::{json, Value as Json};
 
 use crate::auto_mode::{approvals, JUDGE};
-use crate::plan_mode::{calls, lazy, running_in};
+use crate::plan_mode::{calls, running_in};
 use crate::spec_runs::{git, specs, Session};
 
 fn out(dir: &Path, args: &[&str]) -> String {
@@ -53,10 +53,7 @@ fn commit(dir: &Path, message: &str) {
 }
 
 fn vcs(args: Json) -> Vec<Reply> {
-    vec![
-        calls(&[("run_tool".to_string(), lazy("vcs", args))]),
-        Reply::text("Done."),
-    ]
+    vec![calls(&[("vcs".to_string(), args)]), Reply::text("Done.")]
 }
 
 /// What the last call answered, of all that the model was sent.

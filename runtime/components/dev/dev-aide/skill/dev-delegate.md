@@ -38,8 +38,7 @@ For a change with separate pieces, such as one per component. A small piece, or 
 - **The task** has the goal, the files or component (also in `paths`: no two open tasks share one), the specs to run, and what
   not to touch. It begins at your worktree's last commit: commit yours first (`delegate_task` makes you a worktree if you have
   none).
-- **Its answer** names its commits and the specs it ran. Read the change (`vcs` diff with `task`), then `vcs` take (`vcs` is in
-  the tool catalog: `run_tool` with name `vcs`). One that
+- **Its answer** names its commits and the specs it ran. Read the change (`vcs` diff with `task`), then `vcs` take. One that
   conflicts: `task_send` it your new head to merge (`vcs` merge_main), or make that part yourself and `vcs` drop it.
 - When all are in, run the specs of the whole, and give the whole to a fresh `dev-review` for each batch. Merge the latest
   main (`vcs` merge_main) before you land; the user approves the landing once.

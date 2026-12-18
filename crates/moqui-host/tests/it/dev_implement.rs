@@ -30,7 +30,7 @@ use moqui_llm::provider::fake::{self, Reply, Step};
 use moqui_llm::run::{self, StartRequest};
 use serde_json::{json, Value as Json};
 
-use crate::plan_mode::{calls, lazy, ENDPOINT, WAIT};
+use crate::plan_mode::{calls, ENDPOINT, WAIT};
 use crate::spec_runs::{git, Session};
 
 const ASKED: &str = "Do the two pieces";
@@ -315,10 +315,10 @@ fn two_implementers_work_apart_and_land_once() {
         results.iter().any(|result| result.contains("paths_taken")),
         "{results:?}"
     );
-    // the manager is told how it takes the work, vcs being in the catalog of some
+    // the manager is told how it takes the work, and nothing of the catalog: its rules pin vcs
     let started = results.iter().find(|result| result.contains(": Field.")).unwrap();
     assert!(
-        started.contains("action diff then take") && started.contains("run_tool, name vcs"),
+        started.contains("action diff then take") && !started.contains("run_tool"),
         "{started}"
     );
     let all = tasks(factory, &session.conversation);
@@ -374,16 +374,10 @@ fn two_implementers_work_apart_and_land_once() {
     );
     let replies = vec![
         calls(&[again]),
-        call("run_tool", lazy("vcs", json!({"action": "diff", "task": one.id}))),
+        call("vcs", json!({"action": "diff", "task": one.id})),
         calls(&[
-            (
-                "run_tool".to_string(),
-                lazy("vcs", json!({"action": "take", "task": one.id})),
-            ),
-            (
-                "run_tool".to_string(),
-                lazy("vcs", json!({"action": "take", "task": other.id})),
-            ),
+            ("vcs".to_string(), json!({"action": "take", "task": one.id})),
+            ("vcs".to_string(), json!({"action": "take", "task": other.id})),
         ]),
         Reply::text("Taken."),
     ];
@@ -419,10 +413,7 @@ fn two_implementers_work_apart_and_land_once() {
         factory,
         &session,
         vec![
-            call(
-                "run_tool",
-                lazy("vcs", json!({"action": "land", "summary": "Both pieces"})),
-            ),
+            call("vcs", json!({"action": "land", "summary": "Both pieces"})),
             Reply::text("Landed."),
         ],
         Vec::new(),
@@ -568,15 +559,15 @@ fn a_conflict_goes_back_and_a_task_ends_its_worktree() {
         vec![
             call("task_cancel", json!({"task": waiting.id})),
             // its run may still be in a call in that tree
-            call("run_tool", lazy("vcs", json!({"action": "drop", "task": waiting.id}))),
-            call("run_tool", lazy("vcs", json!({"action": "take", "task": one.id}))),
+            call("vcs", json!({"action": "drop", "task": waiting.id})),
+            call("vcs", json!({"action": "take", "task": one.id})),
             call(
                 "task_send",
                 json!({"task": one.id, "message": "Merge my head and commit."}),
             ),
             call("task_wait", json!({"task": one.id})),
-            call("run_tool", lazy("vcs", json!({"action": "take", "task": one.id}))),
-            call("run_tool", lazy("vcs", json!({"action": "drop", "task": failed.id}))),
+            call("vcs", json!({"action": "take", "task": one.id})),
+            call("vcs", json!({"action": "drop", "task": failed.id})),
             Reply::text("Done."),
         ],
     );
@@ -739,7 +730,7 @@ fn a_hook_is_never_run_unasked_for_a_worker() {
     let worker = task(&all, "W");
     hook(Path::new(&worker.tree[0]), ".githooks/post-merge", &marker);
     fake::script(crate::auto_mode::JUDGE, vec![crate::auto_mode::answer("ask")]);
-    let take = call("run_tool", lazy("vcs", json!({"action": "take", "task": worker.id})));
+    let take = call("vcs", json!({"action": "take", "task": worker.id}));
     let run_id = start(factory, &session, vec![take, Reply::text("Taken.")], Vec::new());
     let (state, _) = ended(factory, &run_id, true);
     assert_eq!(state, run::RunState::InputRequired);
@@ -763,7 +754,7 @@ fn a_hook_is_never_run_unasked_for_a_worker() {
     let replies = vec![
         calls(&[give("V", task_text, &["my-site:v"])]),
         call("task_wait", json!({})),
-        call("run_tool", lazy("vcs", json!({"action": "take", "task": "V"}))),
+        call("vcs", json!({"action": "take", "task": "V"})),
         Reply::text("Done."),
     ];
     let run_id = start(factory, &session, replies, vec![(task_text, writes("v/b.txt", "b\n"))]);

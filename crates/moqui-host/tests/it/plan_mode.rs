@@ -171,11 +171,8 @@ fn table() -> Vec<(&'static str, Does)> {
         (
             "vcs",
             Does::Writes(vec![
-                lazy(
-                    "vcs",
-                    json!({"action": "commit", "root": "my-site", "files": ["a.xml"], "summary": "x"}),
-                ),
-                lazy("vcs", json!({"action": "push", "root": "my-site"})),
+                json!({"action": "commit", "root": "my-site", "files": ["a.xml"], "summary": "x"}),
+                json!({"action": "push", "root": "my-site"}),
             ]),
         ),
         (
@@ -847,7 +844,7 @@ fn tried_steps(factory: &Arc<ExecutionContextFactory>) {
                 ])),
                 attempt(json!([
                     update("PLAN_E1", "First"),
-                    lazy("vcs", json!({"action": "status"}))
+                    lazy("hosting", json!({"action": "status"}))
                 ])),
             ]),
             Reply::text("Here is the plan."),
