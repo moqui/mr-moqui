@@ -232,3 +232,34 @@ fn a_folders_file_is_named_once_in_a_conversation() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// What propose_edit wrote names each folder's AGENTS.md of its files once, together; a file the conversation was told of
+/// before, or one in a folder with none, adds nothing.
+#[test]
+fn what_is_written_names_the_folders_files_once() {
+    let (dir, made) = roots(
+        "written",
+        &[(
+            "base",
+            true,
+            &[
+                ("a/AGENTS.md", "A.\n"),
+                ("a/x.xml", ""),
+                ("b/AGENTS.md", "B.\n"),
+                ("b/y.xml", ""),
+                ("c/z.xml", ""),
+            ],
+        )],
+    );
+    let (_ec, context) = Workspace::of_roots(made);
+    let base = &context.roots[0];
+    let files = || [(base, "a/x.xml"), (base, "b/y.xml"), (base, "c/z.xml")].into_iter();
+    let note = nested_of(&context, "conv-w", files()).unwrap();
+    assert!(
+        note.starts_with("base:a/AGENTS.md has the repository owner's instructions")
+            && note.contains("\nbase:b/AGENTS.md has the repository owner's instructions"),
+        "{note}"
+    );
+    assert_eq!(nested_of(&context, "conv-w", files()), None, "once");
+    std::fs::remove_dir_all(dir).unwrap();
+}

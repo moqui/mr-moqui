@@ -462,23 +462,6 @@ fn propose(ctx: &mut TurnContext<'_>, args: &Json) -> Result<Came, ToolError> {
     for change in &mut set.files {
         draw_board(&context, change)?;
     }
-    // an AGENTS.md of a folder of these files that the conversation was not told of is read first, once
-    if let Some(run) = ctx.run {
-        let nested: Vec<String> = set
-            .files
-            .iter()
-            .filter_map(|change| {
-                let named = file(&context, &change.file).ok()?;
-                super::agents_file::nested(&context, &run.conversation_id, named.root, &named.relative)
-            })
-            .collect();
-        if !nested.is_empty() {
-            return Ok(Came::Refused(format!(
-                "Nothing was proposed yet. {}\nThen propose the change set again.",
-                nested.join("\n")
-            )));
-        }
-    }
     offer(ctx, &context, set, Json::Null)
 }
 
@@ -843,6 +826,15 @@ pub(super) fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, b
     if let Some(why) = failed {
         said.push_str(" It stopped part way.");
         named = format!("Stopped: {why}. {named}");
+    }
+    // an AGENTS.md of a folder of the files written that the conversation was not told of
+    let kept = prepared.iter().filter(|file| !file.deleted);
+    let files = kept.map(|file| (file.named.root, file.named.relative.as_str()));
+    if let Some(nested) = ctx
+        .run
+        .and_then(|run| super::agents_file::nested_of(&context, &run.conversation_id, files))
+    {
+        named = format!("{named}\n{nested}");
     }
     Came::Told { said, named }
 }

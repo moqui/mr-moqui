@@ -271,6 +271,18 @@ pub(crate) fn nested(context: &Context, conversation_id: &str, root: &Root, rela
     )
 }
 
+/// [`nested`] of each of `files`, a root and a path in it, together; none when there is nothing new.
+pub(crate) fn nested_of<'a>(
+    context: &Context,
+    conversation_id: &str,
+    files: impl Iterator<Item = (&'a Root, &'a str)>,
+) -> Option<String> {
+    let notes: Vec<String> = files
+        .filter_map(|(root, relative)| nested(context, conversation_id, root, relative))
+        .collect();
+    (!notes.is_empty()).then(|| notes.join("\n"))
+}
+
 /// Whether `relative` names an `AGENTS.md`, at any depth.
 pub(crate) fn is_agents_file(relative: &str) -> bool {
     relative.rsplit('/').next() == Some(FILE)
