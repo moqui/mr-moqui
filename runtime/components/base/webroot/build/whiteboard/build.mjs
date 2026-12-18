@@ -51,6 +51,10 @@ export function buildBoard(work, installed = false) {
   const references = faces.map((face, i) => i ? JSON.stringify(face) : '{uri:cc,descriptors:' + JSON.stringify(face.descriptors) + '}');
   replaceOnce(join(prod, 'chunk-K2UTITRG.js'), 'var cc="./fonts/Liberation/LiberationSans-Regular.woff2";var lc=[{uri:cc}];',
     'var cc=' + JSON.stringify(faces[0].uri) + ';var lc=[' + references.join(',') + '];');
+  // The editor treats family 2 as local Helvetica. Register the same Arimo faces as family 9
+  // so legacy text uses the server's widths even on machines with Helvetica installed.
+  replaceOnce(join(prod, 'chunk-K2UTITRG.js'), 'n("Helvetica",...dc)', 'n("Helvetica",...lc)');
+  replaceOnce(join(prod, 'chunk-K2UTITRG.js'), 'deprecated:!0,local:!0},[Ie.Cascadia]', 'deprecated:!0},[Ie.Cascadia]');
   // The board sets the installed packs before the editor module runs. Omit the optional face
   // from registration and fallback resolution together, including during SVG export.
   replaceOnce(join(prod, 'chunk-K2UTITRG.js'), 'n(Mn,...b1)', 'globalThis.MoquiBoardCjk&&n(Mn,...b1)');

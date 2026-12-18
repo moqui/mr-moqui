@@ -403,7 +403,9 @@ fn a_folders_size_counts_what_is_in_it() {
 /// Folders nested past what a path may say and what a function that calls itself has stack for are deleted.
 #[test]
 fn deeply_nested_folders_are_deleted() {
-    nested_folders_are_deleted(5_000);
+    // Without Linux's openat2, each visit reopens every ancestor. Cross the same path limit
+    // with longer names and fewer levels so the walk completes before its deadline.
+    nested_folders_are_deleted(if cfg!(target_os = "linux") { 5_000 } else { 256 });
 }
 
 /// As deep as a run makes them in a moment: a second on Linux, and far longer on some systems.
@@ -424,10 +426,11 @@ fn nested_folders_are_deleted(levels: usize) {
     scratch.write("kept.txt", "kept");
     let folder = OFlags::RDONLY | OFlags::DIRECTORY;
     let mut at = open(&copy.dir, folder, Mode::empty()).unwrap();
+    let name = "d".repeat((super::folder::PATH_BYTES + 1).div_ceil(levels));
     for level in 0..levels {
-        mkdirat(&at, "d", Mode::RWXU).unwrap();
-        let below = openat(&at, "d", folder, Mode::empty()).unwrap();
-        if level % 1000 == 999 {
+        mkdirat(&at, name.as_str(), Mode::RWXU).unwrap();
+        let below = openat(&at, name.as_str(), folder, Mode::empty()).unwrap();
+        if (level + 1).is_multiple_of(1000) || level + 1 == levels {
             rustix::fs::symlinkat(&scratch.0, &below, "link").unwrap();
             fchmod(&at, Mode::empty()).unwrap();
         }

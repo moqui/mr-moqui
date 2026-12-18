@@ -4767,8 +4767,8 @@
         {
           "path": "excalidraw/editor.js",
           "from": "build",
-          "size": 4879312,
-          "sha256": "5f6ca63a9a8dae421caef444c0d2ddcb0af69299dd945d5ec5fb95be162ebeb5"
+          "size": 4879284,
+          "sha256": "9823be6f7a1633f0b92ffa618b1a503f95f9aedcca9cd707122658c97d60a314"
         },
         {
           "path": "excalidraw/converter.js",
