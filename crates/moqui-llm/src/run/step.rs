@@ -39,7 +39,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
-use super::context::{Approvals, Exhausted, RunRef, ScreenHandle, Spill, ToolCallRef, UserRef};
+use super::context::{Approvals, Exhausted, RunLimits, RunRef, ScreenHandle, Spill, ToolCallRef, UserRef};
 use super::{
     engine, held, in_cache_tx, in_tx, lease, load_run, model, narrow, now_millis, pool, quietly, stamp, transition,
     AgentDef, Budget, Change, EventSink, Hold, Holder, LocalRun, RunRow, RunState, TurnContext, INPUT, MESSAGE, PART,
@@ -305,6 +305,28 @@ pub(crate) fn unreachable_fallback(
     (unreachable && nothing)
         .then(|| registry.unreachable_fallback(target, local_only))
         .flatten()
+}
+
+/// What a worker at its turns is asked in its last step.
+const CLOSING_NOTE: &str =
+    "You have reached your limit of turns, and no tool is offered now. Answer at once with what you \
+                            found so far, each fact with its place, and say what is left to look at.";
+
+/// The last step of a worker at its turns ([`Turn::closing`]) asks for what it found so far, and offers no tool.
+fn closed(closing: bool, request: &mut ModelRequest) {
+    if closing {
+        request.tools.clear();
+        request.history.push(Message::user(CLOSING_NOTE));
+    }
+}
+
+/// The nudge after an empty reply: a worker's last step at its turns ([`closed`]) offers no tool to call.
+fn nudge(closing: bool) -> &'static str {
+    if closing {
+        CLOSING_NOTE
+    } else {
+        provider::EMPTY_NUDGE
+    }
 }
 
 /// How long a run keeps to the fallback of an endpoint it found down.
@@ -1032,6 +1054,9 @@ struct Turn {
     model_tool_calls: u32,
     /// What the side calls spent and the run's totals do not have yet.
     side: std::sync::Mutex<SideSpend>,
+    /// A worker at its turns: this step is its last, with no tools, for what it found so far, and then the run fails with
+    /// this text.
+    closing: Option<String>,
 }
 
 fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalRun>) -> Result<Next, Error> {
@@ -1223,6 +1248,7 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         local_only,
         model_tool_calls,
         side: std::sync::Mutex::new(SideSpend::default()),
+        closing: None,
     };
     let started = Instant::now();
     let next = turn.work(&target, started);
@@ -1518,7 +1544,22 @@ impl Turn {
             target
         };
         if let Some(exhausted) = self.budget.exhausted() {
-            return self.at_cap(exhausted);
+            // a worker at its turns, and at no other cap, says what it found, in one step more
+            let others = Budget {
+                caps: RunLimits {
+                    max_steps: None,
+                    max_tool_calls: None,
+                    ..self.budget.caps.clone()
+                },
+                turn_tool_calls: None,
+                ..self.budget.clone()
+            }
+            .exhausted();
+            let turns = matches!(exhausted, Exhausted::Steps | Exhausted::ToolCalls);
+            if !(turns && others.is_none() && self.run.parent_run_id.is_some()) {
+                return self.at_cap(others.unwrap_or(exhausted));
+            }
+            self.closing = Some(self.worker_cap(exhausted));
         }
         if let Some(reason) = self.over_quota()? {
             return self.quota_stop(&reason);
@@ -1643,22 +1684,22 @@ impl Turn {
         }
     }
 
-    /// A cap is reached: an interactive run asks whether to go on, a background one fails, and so does a worker that used
-    /// its share of its manager's budget, which its manager may give it more of.
+    /// A cap is reached: an interactive run asks whether to go on, a background one fails, and so does a worker at any
+    /// cap, as its manager waits for its end and may give it more.
     fn budget_stop(&mut self, exhausted: Exhausted) -> Result<Next, Error> {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
-        if self.run.parent_run_id.is_some() && matches!(exhausted, Exhausted::Tokens | Exhausted::Cost) {
-            let text = format!("the worker used its share of the {}", exhausted.as_str());
+        // steps, and a standard model's tool calls that follow them, are the user's turns
+        let turns = exhausted == Exhausted::Steps
+            || (exhausted == Exhausted::ToolCalls && self.budget.turn_tool_calls.is_some());
+        if self.run.parent_run_id.is_some() {
+            let text = self.worker_cap(exhausted);
             return fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
         }
         if !self.run.caps.interactive() {
             let text = format!("the run reached its {} limit", exhausted.as_str());
             return fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
         }
-        // steps, and a standard model's tool calls that follow them, are the user's turns
-        let turns = exhausted == Exhausted::Steps
-            || (exhausted == Exhausted::ToolCalls && self.budget.turn_tool_calls.is_some());
         let text = match self.budget.caps.max_steps {
             Some(max) if turns => format!("This run reached its limit of {max} turns. Continue?"),
             _ => format!("This run reached its limit of {}. Continue?", exhausted.as_str()),
@@ -1705,6 +1746,38 @@ impl Turn {
         })?;
         super::engine(&self.factory).forget_if(&run_id, &self.local);
         Ok(Next::Stop)
+    }
+
+    /// Why a worker's run ends at the cap `exhausted`: its manager may send it more.
+    fn worker_cap(&self, exhausted: Exhausted) -> String {
+        let turns = exhausted == Exhausted::Steps
+            || (exhausted == Exhausted::ToolCalls && self.budget.turn_tool_calls.is_some());
+        match (exhausted, self.budget.caps.max_steps) {
+            (Exhausted::Tokens | Exhausted::Cost, _) => {
+                format!("the worker used its share of the {}", exhausted.as_str())
+            }
+            (Exhausted::Time, _) => "the worker used the time its manager had left".to_string(),
+            (_, Some(max)) if turns => format!("the worker reached its limit of {max} turns"),
+            _ => format!("the worker reached its limit of {}", exhausted.as_str()),
+        }
+    }
+
+    /// The end of a worker's last step at its turns: its answer is what it found so far, and with none, its manager is told
+    /// that `task_send` lets it go on.
+    fn close(&mut self, closing: &str, answered: bool) -> Result<Next, Error> {
+        let facade = self.facade.clone();
+        let run_id = self.run.run_id.clone();
+        let text = if answered {
+            closing.to_string()
+        } else {
+            format!(
+                "{closing}, and said nothing of what it found: task_send gives it more turns, with all it read so far"
+            )
+        };
+        let ended = fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
+        // the run ends in its model call's step, as on the model's error, and is this node's no more
+        super::engine(&self.factory).forget_if(&run_id, &self.local);
+        ended
     }
 
     fn end_canceled(&mut self) -> Result<Next, Error> {
@@ -2051,6 +2124,7 @@ impl Turn {
             }
         }
         compactor.settle_images(target, &frozen, &mut history, &mut request)?;
+        closed(self.closing.is_some(), &mut request);
         let mut message = quietly(|| -> Result<EntityValue, Error> {
             let mut row = facade.make_value(MESSAGE)?;
             row.set_sequenced_id_primary(&facade)?;
@@ -2069,6 +2143,7 @@ impl Turn {
             started + Duration::from_millis(u64::try_from(left.max(30_000)).unwrap_or(30_000))
         });
         // a provider's overflow compacts at once, whatever the estimate said
+        let closing = self.closing.is_some();
         let mut overflowed = None;
         let mut compact = |_: &ModelRequest| -> Option<ModelRequest> {
             let outcome = match compactor.run(target, &request, &mut history, &window, How::Overflow) {
@@ -2083,9 +2158,13 @@ impl Turn {
             };
             let smaller = (outcome.changed() && !outcome.full)
                 .then(|| request_from(&frozen, &history, target, compactor.conversation_id))
-                .map(|smaller| ModelRequest {
-                    pictures: request.pictures.clone(),
-                    ..smaller
+                .map(|smaller| {
+                    let mut smaller = ModelRequest {
+                        pictures: request.pictures.clone(),
+                        ..smaller
+                    };
+                    closed(closing, &mut smaller);
+                    smaller
                 });
             overflowed = Some(outcome);
             smaller
@@ -2129,7 +2208,7 @@ impl Turn {
         options.step_seq = Some(step_seq);
         options.cancel = self.local.cancel.clone();
         options.deadline = deadline;
-        options.nudge = Some(provider::EMPTY_NUDGE.to_string());
+        options.nudge = Some(nudge(closing).to_string());
         // each attempt (a retry, the larger-output re-ask, the nudge) is admitted with what it may use
         options.quota = Some("agent");
         options.cached = cached;
@@ -2167,13 +2246,14 @@ impl Turn {
                 again = request_from(&frozen, &history, fallback, &self.run.conversation_id);
             }
             compactor.settle_images(fallback, &frozen, &mut history, &mut again)?;
+            closed(self.closing.is_some(), &mut again);
             let mut options = CallOptions::new(CallSource::Agent);
             options.user_id = Some(self.run.user_id.clone());
             options.run_id = Some(run_id.clone());
             options.step_seq = Some(step_seq);
             options.cancel = self.local.cancel.clone();
             options.deadline = deadline;
-            options.nudge = Some(provider::EMPTY_NUDGE.to_string());
+            options.nudge = Some(nudge(closing).to_string());
             options.quota = Some("agent");
             options.room = room;
             options.recorder = Some(Recorder {
@@ -2314,6 +2394,11 @@ impl Turn {
             }
         }
         let metadata = (!metadata.is_empty()).then_some(Json::Object(metadata));
+        if self.closing.is_some() {
+            // a call of a model that takes tools from the prompt's text, which this step offers none
+            reply.tool_calls.clear();
+            reply.bad_tool_calls.clear();
+        }
         let calls = quietly(|| self.store_reply(target, &reply, &mut message, metadata.as_ref()))?;
         self.budget.steps += 1;
         self.budget.tokens += reply.usage.input + reply.usage.output;
@@ -2359,6 +2444,11 @@ impl Turn {
                 // they ended meanwhile, and what they did not use is the run's again
                 Ok(Next::Continue)
             };
+        }
+        if let Some(closing) = self.closing.clone() {
+            let answered = matches!(reply.finish, Finish::Stop | Finish::ToolCalls | Finish::Length)
+                && !reply.text.trim().is_empty();
+            return self.close(&closing, answered);
         }
         match &reply.finish {
             Finish::Stop | Finish::ToolCalls | Finish::Length => {

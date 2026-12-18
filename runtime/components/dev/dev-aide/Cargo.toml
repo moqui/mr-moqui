@@ -37,6 +37,8 @@ url = { workspace = true }
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
+# The in-memory entity facade of a test's Context (moqui_core::testing).
+moqui-core = { workspace = true, features = ["test-support"] }
 # The fake container engine (src/container_run).
 moqui-lib = { workspace = true, features = ["docker", "docker-fake"] }
 

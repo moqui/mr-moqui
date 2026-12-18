@@ -25,7 +25,7 @@ use moqui_llm::tools::schema::{object, Property};
 use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolOutcome, ToolSpec};
 use serde_json::{json, Value as Json};
 
-use super::{arg, file, session_context};
+use super::{arg, file, not_read, session_context};
 use crate::tier::Tier;
 use crate::workspace::Context;
 
@@ -111,8 +111,7 @@ fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
     let proposed = args.get("text").and_then(Json::as_str);
     let text = match proposed {
         Some(text) => text.to_string(),
-        None => std::fs::read_to_string(&named.path)
-            .map_err(|err| ToolError::new("not_read", format!("{}: {err}", named.shown)))?,
+        None => std::fs::read_to_string(&named.path).map_err(|err| not_read(&context, &named, &err))?,
     };
     let mut problems = problems_of(&context, &named.path, &text);
     if proposed.is_some() {
