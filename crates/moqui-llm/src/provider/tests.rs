@@ -799,6 +799,14 @@ fn anthropic_encodes_cache_marks_thinking_first_and_merged_tool_results() {
     assert_eq!(body["system"][1]["cache_control"], five);
     assert_eq!(body["tools"][1]["cache_control"], five);
     assert_eq!(body["messages"][4]["content"][1]["cache_control"], five);
+
+    // a call of no conversation (a title, a Test, a side call) writes for five minutes whatever the model's
+    target.model.behavior.cache_ttl = CacheTtl::Hour;
+    request.cache_key = None;
+    let body = AnthropicMessages.encode(&request, &target).unwrap().body;
+    assert_eq!(body["system"][1]["cache_control"], five);
+    assert_eq!(body["tools"][1]["cache_control"], five);
+    assert_eq!(body["messages"][4]["content"][1]["cache_control"], five);
 }
 
 #[test]

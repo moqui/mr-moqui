@@ -3358,7 +3358,9 @@ model, in pixels: 1568 unless set, 2576 at most.
 
 `cache-ttl` (`LlmModel.cacheTtl`) is how long an Anthropic model's prompt cache keeps a call's prefix (the tools, the
 instructions and the conversation up to its newest message): `1h` unless set to `5m`. An hour keeps the cache over a
-long tool call, such as a container build, and over a user's pause. A 1-hour write costs twice the input price, a
+long tool call, such as a container build, and over a user's pause. It holds for the calls of a conversation (an agent
+run's steps, the auto-approve judge's, the prompt-caching probe's); a call of none (a title, a summary, a Test, a run's
+side call) writes for five minutes, as it is read again soon or never. A 1-hour write costs twice the input price, a
 5-minute one 1.25 times (`price-cache-write`), and a call's cost counts each at its own; a read costs the same either
 way and starts the time again.
 
