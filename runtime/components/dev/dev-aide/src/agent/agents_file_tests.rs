@@ -140,6 +140,18 @@ fn a_long_file_is_cut_and_a_small_window_gets_where_it_is() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A first line longer than the cap is cut inside, to be read again from its start; a model's window under the setting is
+/// told only where the files are.
+#[test]
+fn a_long_first_line_is_cut_inside_and_a_window_is_small_under_the_setting() {
+    let long = format!("{}\nNext.\n", "x".repeat(50));
+    assert_eq!(
+        cut(&long, 10, "base:AGENTS.md"),
+        "xxxxxxxxxx\n[Cut at 10 characters: read the rest with source, file base:AGENTS.md, from line 1.]"
+    );
+    assert!(WIDE.small(Some(32_768)) && !WIDE.small(Some(131_072)) && !WIDE.small(None));
+}
+
 /// The cap is all the followed files together, shared out alike; a file that closes the tag of its text closes nothing.
 #[test]
 fn the_cap_is_shared_and_no_file_closes_its_tag() {

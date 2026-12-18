@@ -690,7 +690,8 @@ Roots, [the Workspace](#the-guided-tools-and-the-workspace)) is told as "Instruc
 committed at the head of the root's main tree (never a working tree's, which an agent may have written), in a
 `<repository-instructions root="…">` block that no text of the file can close, cut at `agents-file-max-chars` (16,000,
 for all followed roots together, shared out alike) with where to read on; or, when the model's window is under
-`agents-file-min-window` (100,000 tokens), a line naming it to read before changing files. Another root's is a line that
+`agents-file-min-window` (100,000 tokens), a line naming it to read before changing files; a later step on a model of the
+other kind is told it again its way. Another root's is a line that
 it is information by the repository's authors, which `source` then answers marked untrusted, each page and grep of it.
 An `AGENTS.md` of a folder below a root's top is named in the answer of the first `source` read of a file under it in a
 conversation, by the same rule, and in what `propose_edit` wrote in such a folder.

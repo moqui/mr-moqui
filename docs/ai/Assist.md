@@ -279,7 +279,8 @@ choice. Only the drawer's and the terminal's conversations have modes.
   `submit_conversation_note!`: a step that finds the conversation without it asks for its text (with the run's agent,
   user, capabilities and the model's context window) and stores it as the mode's note is, so it is told once, after the
   conversation's first message, and stays in the history the prompt cache holds; a compaction that summarizes it away
-  has it told again. Dev AIDE tells a repository's `AGENTS.md` so ([Dev AIDE, Dev Assist](../tools/Dev-AIDE.md#dev-assist)).
+  has it told again, and so does a step whose note is of another variant (a model with a smaller window, told less). One
+  that cannot be made, read or stored is logged and left out, and the step goes on. Dev AIDE tells a repository's `AGENTS.md` so ([Dev AIDE, Dev Assist](../tools/Dev-AIDE.md#dev-assist)).
 - **Plans.** An agent with Plan has the tool `present_plan` (`tools/plan.rs`) in every mode, so its tool list does not
   change with the mode. `present` (title, summary, steps, and the plan's Markdown as `text` or the `file` Plan wrote)
   ends planning: the plan is kept as an artifact of the conversation, of kind `plan`, and its approval is asked, of

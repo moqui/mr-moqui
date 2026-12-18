@@ -76,9 +76,15 @@ impl ConversationNote for RepositoryInstructions {
                 return Ok(None);
             }
         };
-        let limits = Limits::of(&context);
-        let small = ask.context_window.is_some_and(|window| window < limits.min_window);
-        Ok(told(&context, &limits, small))
+        let limits = Limits::of(ask.factory);
+        Ok(told(&context, &limits, limits.small(ask.context_window)))
+    }
+
+    /// The step's model's window says whether the followed files are told whole or only named: a later model of another
+    /// kind is told them again.
+    fn variant(&self, ask: &NoteAsk<'_>) -> String {
+        let small = Limits::of(ask.factory).small(ask.context_window);
+        (if small { "named" } else { "whole" }).to_string()
     }
 }
 
@@ -91,12 +97,17 @@ pub(crate) struct Limits {
 }
 
 impl Limits {
-    fn of(context: &Context) -> Self {
-        let setting = |name: &str| context.factory.conf_setting("dev-aide", name);
+    fn of(factory: &moqui_core::context::ExecutionContextFactory) -> Self {
+        let setting = |name: &str| factory.conf_setting("dev-aide", name);
         Self {
             max_chars: setting("agents-file-max-chars").trim().parse().unwrap_or(MAX_CHARS),
             min_window: setting("agents-file-min-window").trim().parse().unwrap_or(MIN_WINDOW),
         }
+    }
+
+    /// Whether a model of `window` tokens is told only where the followed files are.
+    fn small(&self, window: Option<u32>) -> bool {
+        window.is_some_and(|window| window < self.min_window)
     }
 }
 
@@ -190,6 +201,10 @@ pub(crate) fn cut(text: &str, max: usize, named: &str) -> String {
     let mut lines = 0;
     for line in text.split_inclusive('\n') {
         if kept.chars().count() + line.chars().count() > max {
+            // a first line past the cap is cut inside, and read again from its start
+            if lines == 0 {
+                kept = line.chars().take(max).collect();
+            }
             break;
         }
         kept.push_str(line);
