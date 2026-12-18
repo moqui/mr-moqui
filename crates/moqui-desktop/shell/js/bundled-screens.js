@@ -2079,7 +2079,8 @@ module.exports = {
             const left = this.inCall() ? moqui.call.leave().catch(() => null) : Promise.resolve();
             left.then(() => host().signOut(forget)).catch((err) => this.failed(err));
         },
-        // the user's apps and devices (/qapps/clientDevices), each to sign out; this app's own signs out here too
+        // the user's apps and devices (/qapps/clientDevices), each with the offline maps it downloaded, each to sign out;
+        // this app's own signs out here too
         // the notification check (plans/archive/Comms-Messaging.md §7.6): the host's state, read again after a fix
         openPushCheck() {
             this.pushBox.open = true;
@@ -2496,6 +2497,8 @@ module.exports = {
                 .onOk(() => moqui.request('/qapps/revokeClientDevice', { method: 'POST', params: { loginKey: device.loginKey, ...(device.grantId ? { grantId: device.grantId } : {}) } })
                     .then(() => { this.devices = this.devices.filter((other) => other.loginKey !== device.loginKey); }, (err) => this.failed(err && err.status ? t('Not signed out') : err)));
         },
+        // a device's offline map in Apps and devices: its name and the revision the device took
+        packageLine(pkg) { return fill(t('Offline map {name}, revision {revision}'), { name: pkg.name, revision: pkg.revision }); },
         // in the user's zone, as the chat screens show times (moqui.chat.dateTime; COM-UI-007)
         when(millis) { return moqui.chat ? moqui.chat.dateTime(millis) : (millis ? new Date(Number(millis)).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : ''); },
         // as m-qapps-root, for the client's helpers (moqui.notifyMessages, handleAjaxError): the shell keeps no notify
@@ -4270,7 +4273,7 @@ module.exports = {
                               }),
                               _createVNode(_component_q_card_section, { class: "q-pt-none text-body2 m-muted" }, {
                                 default: _withCtx(() => [
-                                  _createTextVNode(_toDisplayString(_ctx.t('The apps signed in to your account with a key of their own. Sign one out if you no longer use it, or lost it.')), 1)
+                                  _createTextVNode(_toDisplayString(_ctx.t('The apps signed in to your account with a key of their own, and the offline maps each downloaded. Sign one out if you no longer use it, or lost it.')), 1)
                                 ]),
                                 _: 1
                               }),
@@ -4308,7 +4311,29 @@ module.exports = {
                                                 _createTextVNode(_toDisplayString(_ctx.t('Last used')) + " " + _toDisplayString(_ctx.when(device.lastUsedDate || device.fromDate)), 1)
                                               ]),
                                               _: 2
-                                            }, 1024)
+                                            }, 1024),
+                                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList((device.packageList || []), (pkg) => {
+                                              return (_openBlock(), _createBlock(_component_q_item_label, {
+                                                key: pkg.packageId,
+                                                caption: "",
+                                                class: "m-shell-device-package"
+                                              }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_icon, {
+                                                    name: "sym_o_map",
+                                                    size: "xs"
+                                                  }),
+                                                  _createTextVNode(" " + _toDisplayString(_ctx.packageLine(pkg)), 1),
+                                                  (pkg.outdated)
+                                                    ? (_openBlock(), _createElementBlock("span", {
+                                                        key: 0,
+                                                        class: "text-warning"
+                                                      }, " · " + _toDisplayString(_ctx.t('built again since')), 1))
+                                                    : _createCommentVNode("", true)
+                                                ]),
+                                                _: 2
+                                              }, 1024))
+                                            }), 128))
                                           ]),
                                           _: 2
                                         }, 1024),

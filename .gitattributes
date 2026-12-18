@@ -9,3 +9,5 @@
 *.vcf -text
 crates/moqui-core/src/edi/testdata/** -text
 runtime/components/base/webroot/screen/webroot/libs/** -text
+# Made by their generators, never edited (Dev AIDE brings them back from a container past the editor's size).
+crates/moqui-desktop/shell/js/bundled-screens.js linguist-generated=true
