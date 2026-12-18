@@ -368,10 +368,10 @@ feature("Existing System lists a story's activities with their state and describ
     when() {
         const page = devAide().render("ExistingSystem/Analysis", {component: "example"}, null)
         const out = String(page.output)
-        // the State column's cells: its render-mode text alone in a cell, between the template's comments
-        const stateCells = [...out.matchAll(/<td><div>(?:<!--[^>]*-->)?([a-z ,]+)(?:<!--[^>]*-->)?<\/div><\/td>/g)].map(
-            match => match[1]
-        )
+        // the State column's cells: its status-chip's span alone in a cell, between the template's comments
+        const stateCells = [
+            ...out.matchAll(/<td><div>(?:<!--[^>]*-->)?<span class="status-chip"[^>]*>([a-z ,]+)<\/span>\s*(?:<!--[^>]*-->)?<\/div><\/td>/g)
+        ].map(match => match[1])
         return {page, out, stateCells}
     },
     then({page, out, stateCells}) {

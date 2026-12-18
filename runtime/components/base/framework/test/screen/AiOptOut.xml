@@ -16,7 +16,7 @@
             <field name="caseRef" ai-opt-out="true"><default-field><hidden/></default-field></field>
             <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
         </form-single>
-        <form-list name="CaseList" list="caseList" skip-form="true" show-text-button="true" show-csv-button="true">
+        <form-list name="CaseList" list="caseList" skip-form="true" show-text-button="true" show-csv-button="true" header-dialog="false">
             <field name="title"><default-field title="Title"><display/></default-field></field>
             <field name="reason" ai-opt-out="true"><header-field><text-find/></header-field><default-field title="Reason"><display/></default-field></field>
         </form-list>

@@ -328,7 +328,7 @@ along with this software (see the LICENSE.md file). If not, see
             <form-list name="ClientList" list="clientList" skip-form="true" paginate="false">
                 <field name="pairedNodeId"><default-field title="Node"><display style="text-weight-medium"/></default-field></field>
                 <field name="state"><default-field title="State">
-                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateLabel}</q-chip>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateLabel})}]]></text></render-mode>
+                    <status-chip text="${stateLabel}" color="${stateColor}"/>
                 </default-field></field>
                 <field name="lastConnectText"><default-field title="Last connect"><display/></default-field></field>
                 <field name="membersText" align="right"><default-field title="Members" tooltip="Its members linked now: every member of a local cluster links"><display/></default-field></field>
@@ -397,7 +397,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="instanceId"><default-field title="Member"><display style="text-weight-medium"/></default-field></field>
                 <field name="pairedNodeId"><default-field title="Local node"><display/></default-field></field>
                 <field name="condition"><default-field title="Condition">
-                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${conditionColor}">${conditionLabel}</q-chip>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: conditionLabel})}]]></text></render-mode>
+                    <status-chip text="${conditionLabel}" color="${conditionColor}"/>
                 </default-field></field>
                 <field name="stateText"><default-field title="State" tooltip="What the member says on its link: starting, live, draining or stopping. Only a live member gets new work"><display/></default-field></field>
                 <field name="versionText"><default-field title="Version"><display/></default-field></field>

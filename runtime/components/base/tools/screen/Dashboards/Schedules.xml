@@ -129,7 +129,7 @@
                     text="${view == 'shared' ? 'You own no schedule that delivers to other people.' : 'You have no schedule yet. Start one with New schedule.'}"/>
             <section name="ScreenScheduledListSection" condition="scheduleList.length">
                 <widgets>
-                    <form-list name="ScreenScheduledList" list="scheduleList" paginate="false">
+                    <form-list name="ScreenScheduledList" list="scheduleList" paginate="false" skip-form="false">
                         <row-selection id-field="screenScheduledId" parameter="screenScheduledIds" list-mode="true">
                             <action>
                                 <dialog button-text="Pause" title="Pause the selected schedules"/>
@@ -147,12 +147,7 @@
                         <field name="cronText"><default-field title="When"><display text="${cronText} · ${formatText}"/></default-field></field>
                         <field name="modeText"><default-field title="To"><display text="${audienceText}"/></default-field></field>
                         <field name="stateText"><default-field title="State">
-                            <render-mode>
-                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${
-                            WebUtilities.encodeHtml(stateText)}</q-chip>]]></text>
-                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateText})}]]></text>
-                                <text type="html">${stateText}</text>
-                            </render-mode>
+                            <status-chip text="${stateText}" color="${stateColor}"/>
                         </default-field></field>
                         <field name="lastText"><default-field title="Last run">
                             <link url="../ReportDelivery" text="${lastText}" link-type="anchor" condition="lastOccurrenceId" parameter-map="{occurrenceId:lastOccurrenceId}"/>
@@ -189,12 +184,7 @@
                         </default-field></field>
                         <field name="dateText"><default-field title="Run"><display/></default-field></field>
                         <field name="stateText"><default-field title="Your delivery">
-                            <render-mode>
-                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${
-                            WebUtilities.encodeHtml(stateText)}</q-chip>]]></text>
-                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateText})}]]></text>
-                                <text type="html">${stateText}</text>
-                            </render-mode>
+                            <status-chip text="${stateText}" color="${stateColor}"/>
                         </default-field></field>
                         <field name="reasonText"><default-field title="Why"><display/></default-field></field>
                         <field name="open"><default-field title="">

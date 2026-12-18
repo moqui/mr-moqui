@@ -7,7 +7,7 @@
     <actions><script><![CDATA[
         const num = v => v == null ? null : v.toNumber ? v.toNumber() : Number(v)
         const find = (n, c) => Array.from(ec.entity.find(n).condition(c).disableAuthz().list())
-        const one = (n, c) => ec.entity.find(n).condition(c).disableAuthz().one()
+        const {one} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
         base = one('moqui.agent.AgentExperiment', {experimentId: baseId})
         otherOptions = []; compareRows = []; headline = ''
         if (base) {

@@ -95,7 +95,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="nodeId"><default-field title="Local node"><display/></default-field></field>
                 <field name="kindText"><default-field title="To"><display/></default-field></field>
                 <field name="state"><default-field title="State">
-                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateLabel}</q-chip>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateLabel})}]]></text></render-mode>
+                    <status-chip text="${stateLabel}" color="${stateColor}"/>
                 </default-field></field>
                 <field name="errorText"><default-field title="Why not"><display/></default-field></field>
                 <field name="tools" align="right"><default-field title="">

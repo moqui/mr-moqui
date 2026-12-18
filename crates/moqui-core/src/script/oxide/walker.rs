@@ -143,10 +143,11 @@ const WALK_FILE: &str = "moqui-walker";
 /// The file name of a macro source in a stack: QuickJS's for the scripts it evaluates (`compiled::eval_shared`).
 const MACROS_FILE: &str = "eval_script";
 
-/// Sets a support object's `options.debug`, `options.mode` and `options.trace` (an XML actions text traced for a Try,
-/// `script::trace`), before the modules of a chain are loaded ([`chain`]).
-const OPTIONS_JS: &str = "(function (support, debug, mode, trace) { support.options.debug = debug; \
-     support.options.mode = mode; support.options.trace = trace; })";
+/// Sets a support object's `options.debug`, `options.mode`, `options.trace` (an XML actions text traced for a Try,
+/// `script::trace`) and `options.formDefaultsV2` (the form defaults in force, `screen::defaults`), before the modules of
+/// a chain are loaded ([`chain`]).
+const OPTIONS_JS: &str = "(function (support, debug, mode, trace, formDefaultsV2) { support.options.debug = debug; \
+     support.options.mode = mode; support.options.trace = trace; support.options.formDefaultsV2 = formDefaultsV2; })";
 
 /// The macro sources kept compiled on a thread, and their text's bytes at most: the built-in modes and their support
 /// files are about 750 KB, and a mode file a developer edits is compiled again for each text it has had.
@@ -361,6 +362,7 @@ fn chain(
             Value::Bool(debug),
             js_text(mode)?,
             Value::Bool(trace),
+            Value::Bool(crate::screen::defaults::v2()),
         ],
     )
     .map_err(|err| failed(context, err))?;

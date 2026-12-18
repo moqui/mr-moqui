@@ -55,7 +55,7 @@ const PRECISION = {
 
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
-const text = value => (value == null ? "" : String(value).trim())
+const {text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const offline = () => text(ec.factory.getConfValue("maps@external-requests")) === "false"
 const production = () => text(ec.factory.getConfValue("instance@purpose")) === "production"
 const privateAllowed = row => row?.allowPrivateNetwork === "Y" || (row?.allowPrivateNetwork !== "N" && !production())

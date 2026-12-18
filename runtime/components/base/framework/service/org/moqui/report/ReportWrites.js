@@ -17,7 +17,7 @@ const idList = value =>
     (value == null || value === "" ? [] : Array.from(typeof value === "string" ? value.split(",") : value))
         .map(id => text(id).trim())
         .filter(Boolean)
-const flag = value => value === true || value === "true" || value === "Y"
+const {yes: flag} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 
 // store#ScreenSchedule: the caller's own screen schedule (userId the caller, no report definition), found again here
 // whatever a screen showed; another user's, a report schedule and one that is not there are refused alike. Only its

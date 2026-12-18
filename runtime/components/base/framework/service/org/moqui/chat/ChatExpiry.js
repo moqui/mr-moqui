@@ -62,7 +62,7 @@ const REMINDER = 'moqui.chat.ChatMessageReminder'
 
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 // a setting by its conf selector (chat@view-once-days), empty when it is not set
 const property = (name) => String(ec.factory.getConfValue(name) || '').trim()
 const millis = (value) => (value == null || value === '' ? null : ec.user.timestampMillis(value))

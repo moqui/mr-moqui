@@ -48,8 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="setListener" begin-transaction="false">
         <condition><expression>ec.user.hasPermission('LISTENER_CONTROL')</expression></condition>
         <actions><script><![CDATA[
-            const yes = value => value === true || value === 'true' || value === 'Y'
-            const text = value => value === null || value === undefined ? '' : String(value).trim()
+            const {yes, text} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const asked = {name: text(name), service: text(service), serviceValue: text(serviceValue), enabled: yes(enabled),
                 port: text(port), host: text(host),
                 access: text(access), reason: text(reason), persist: yes(persist), endNow: yes(endNow),
@@ -332,11 +331,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label text="${name}" type="strong"/>
                         <label text="${ownText}" type="div" style="text-caption text-primary" condition="ownText"/>
                     </default-field></field>
-                    <field name="stateText"><default-field title="State"><render-mode>
-                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateText}</q-chip>]]></text>
-                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateText})}]]></text>
-                        <text type="html"><![CDATA[<span data-level>${stateText}</span>]]></text>
-                    </render-mode></default-field></field>
+                    <field name="stateText"><default-field title="State"><status-chip text="${stateText}" color="${stateColor}"/></default-field></field>
                     <field name="addressText"><default-field title="Address"><display/></default-field></field>
                     <field name="sinceText"><default-field title="Since and why"><display/></default-field></field>
                     <field name="connectionsText"><default-field title="Connections"><display/></default-field></field>
@@ -433,11 +428,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <label text="${title}"/>
                             <label text="${underText}" type="div" style="text-caption m-muted" condition="underText"/>
                         </default-field></field>
-                        <field name="stateText"><default-field title="State"><render-mode>
-                            <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateText}</q-chip>]]></text>
-                            <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateText})}]]></text>
-                            <text type="html"><![CDATA[<span data-level>${stateText}</span>]]></text>
-                        </render-mode></default-field></field>
+                        <field name="stateText"><default-field title="State"><status-chip text="${stateText}" color="${stateColor}"/></default-field></field>
                         <field name="selector"><default-field title="Setting"><display/></default-field></field>
                         <field name="valueText"><default-field title="Value"><display/></default-field></field>
                         <field name="sourceText"><default-field title="From"><display/></default-field></field>

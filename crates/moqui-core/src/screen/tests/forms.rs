@@ -931,7 +931,7 @@ fn an_aggregated_form_list_groups_rows_with_sub_rows_and_totals() {
         <script>lines = [{party: 'Acme', amount: 2, item: 'Bolt'}, {party: 'Zed', amount: 5, item: 'Nut'}, {party: 'Acme', amount: 3, item: 'Gear'}]</script>
     </actions>
     <widgets>
-        <form-list name="Lines" list="lines">
+        <form-list name="Lines" list="lines" skip-form="false">
             <field name="party" aggregate="group-by"><default-field title="Party"><display/></default-field></field>
             <field name="amount" aggregate="sum" show-total="true"><default-field title="Amount"><display/></default-field></field>
             <field name="item" aggregate="sub-list"><default-field title="Item"><display/></default-field></field>

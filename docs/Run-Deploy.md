@@ -2138,6 +2138,17 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
 
    On MySQL, `SHOW INDEX FROM agent_conversation` and `agent_skill` name the FULLTEXT indexes to `DROP INDEX`.
 
+   Since Big-Reviews1 4.3 and 4.4 (late December 2026) six form defaults follow what nearly every screen writes, which
+   differs from Moqui Java ([Parity-Diffs](../plans/Parity-Diffs.md#form-defaults-big-reviews1-43-and-44-2026-12-17)).
+   A component's own screens that relied on the old defaults change with no edit: a `form-list` with no `transition`
+   draws no row form (write `skip-form="false"` for one), find fields go in the Find Options dialog (write
+   `header-dialog="false"` for the header row), a `dynamic-options` is a server search from no letters (write
+   `server-search="false"` for options loaded once, or `min-length="1"`), a find field's `drop-down` offers an empty
+   choice, and a column showing a currency or a number format is right-aligned. Opening a server-search picker no
+   longer chooses its first row, and a hand-written `.qvue` `m-drop-down` with `server-search` searches from no letters
+   unless it passes `:server-min-length`. `moqui lint --report-defaults` lists each site of the components where the old
+   answer and the new differ, for writing the old value where it should stay.
+
    The data model review's second batch (late December 2026) renames and moves fields of the framework's own entities
    (the retry, lease, expiry, hash and JSON names, running state moved to companion rows such as `VoiceTrunkState`,
    `MeshRadioState`, `EmailAccountSync` and `UserLoginKeyUse`, and `enabled`/`active` inverted to `disabled`). The

@@ -412,7 +412,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </drop-down></default-field></field>
                             <field name="after"><default-field title="Below the row" tooltip="At the end when empty"><drop-down allow-empty="true">
                                 <dynamic-options transition="rowChoices" min-length="0"
-                                    parameter-map="{component: editParams.component, rootId: editParams.rootId}"><depends-on field="toComponent"/><depends-on field="toStory"/></dynamic-options>
+                                    parameter-map="{component: editParams.component, rootId: editParams.rootId}" server-search="false"><depends-on field="toComponent"/><depends-on field="toStory"/></dynamic-options>
                             </drop-down></default-field></field>
                             <field name="submitButton"><default-field title="Copy"><submit/></default-field></field>
                         </form-single>
@@ -432,7 +432,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </drop-down></default-field></field>
                             <field name="after"><default-field title="Below the row" tooltip="At the end when empty"><drop-down allow-empty="true">
                                 <dynamic-options transition="rowChoices" min-length="0"
-                                    parameter-map="{component: editParams.component, rootId: editParams.rootId}"><depends-on field="toComponent"/><depends-on field="toStory"/></dynamic-options>
+                                    parameter-map="{component: editParams.component, rootId: editParams.rootId}" server-search="false"><depends-on field="toComponent"/><depends-on field="toStory"/></dynamic-options>
                             </drop-down></default-field></field>
                             <field name="submitButton"><default-field title="Move"><submit
                                     confirmation="Move the selected activities? They keep their ids, and every link and tag to them is rewritten."/></default-field></field>

@@ -66,9 +66,7 @@ const MAX_PLACES = 1000
 
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
-const text = value => (value == null ? "" : String(value).trim())
-const yes = value => value === true || value === "true" || value === "Y"
-const refused = (reasonCode, reason, extra) => Object.assign({applied: false, reasonCode, reason}, extra || {})
+const {text, yes, refusal: refused, find, one} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const conf = selector => text(ec.factory.getConfValue(selector))
 // maps@overlay-max-bytes (10 MiB by default), within maps@import-max-bytes
 const maxBytes = () => {
@@ -86,12 +84,6 @@ const num = value => {
     const found = value == null || value === "" ? NaN : Number(value)
     return Number.isFinite(found) ? found : null
 }
-const find = (entity, conditions) =>
-    ec.entity
-        .find(entity)
-        .condition(conditions || {})
-        .disableAuthz()
-const one = (entity, conditions) => find(entity, conditions).one()
 // a tiles status's code (pending, running, ready, failed, cancelled), from a MapOverlayTiles statusId or an overlay read
 // with its tiles (tilesStatusId); "" for none
 function tilesCode(row) {

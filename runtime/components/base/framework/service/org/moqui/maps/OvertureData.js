@@ -52,17 +52,10 @@ const SEARCH_LIMIT = 20
 
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
-const text = value => (value == null ? "" : String(value).trim())
+const {text, find, one, rows} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 // a number of a parameter or a field: a BigDecimal parameter is a decimal, which says its number with toNumber()
 const num = value =>
     value == null || value === "" ? null : typeof value?.toNumber === "function" ? value.toNumber() : Number(value)
-const find = (entity, conditions) =>
-    ec.entity
-        .find(entity)
-        .condition(conditions || {})
-        .disableAuthz()
-const one = (entity, conditions) => find(entity, conditions).one()
-const rows = (entity, conditions) => Array.from(find(entity, conditions).list())
 const stampText = value => (value ? ec.l10n.format(value, "yyyy-MM-dd HH:mm") : "")
 const offline = () => text(ec.factory.getConfValue("maps@external-requests")) === "false"
 const built = () => !!ec.factory.hasFeature("overture")

@@ -169,7 +169,7 @@ const $formList = (name, cols) => {
         return js`
             {
                 "name": ${jsString(attr(field, "name"))},
-                "align": ${jsString(attr(field, "align"))},
+                "align": ${jsString(S.columnAlign(field))},
                 "printWidth": ${jsString(attr(field, "print-width"))},
                 "printWidthType": ${jsString(attr(field, "print-width-type"))},
                 ${fieldHide ? `"hide": () => (${raw(fieldHide)}),` : ""}

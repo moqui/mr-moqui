@@ -33,7 +33,7 @@ const DAY = 86400000
 const DEFAULT_IDLE_MINUTES = 10080
 const ISSUE_MINUTES = 15
 const iso = value => (value == null ? null : new Date(value).toISOString())
-const refused = (reasonCode, reason, extra = {}) => Object.assign({applied: false, reasonCode, reason}, extra)
+const {refusal: refused} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const controls = /[\u0000-\u001f\u007f]/
 
 function requireView() {

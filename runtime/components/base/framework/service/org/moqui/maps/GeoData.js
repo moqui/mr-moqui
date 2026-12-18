@@ -43,14 +43,7 @@ const STALE_MS = 3600 * 1000
 
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
-const text = value => (value == null ? "" : String(value).trim())
-const find = (entity, conditions) =>
-    ec.entity
-        .find(entity)
-        .condition(conditions || {})
-        .disableAuthz()
-const one = (entity, conditions) => find(entity, conditions).one()
-const rows = (entity, conditions) => Array.from(find(entity, conditions).list())
+const {text, find, one, rows} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const stampText = value => (value ? ec.l10n.format(value, "yyyy-MM-dd HH:mm") : "")
 const offline = () => text(ec.factory.getConfValue("maps@external-requests")) === "false"
 const asSystemWrite = write => {

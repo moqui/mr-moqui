@@ -14,11 +14,11 @@
         <form-single name="OptForm" map="values">
             <field name="role"><default-field title="Role">
                 <drop-down no-current-selected-key="R1-Acme">
-                    <dynamic-options transition="roleOptions"><depends-on field="company"/></dynamic-options>
+                    <dynamic-options transition="roleOptions" server-search="false"><depends-on field="company"/></dynamic-options>
                 </drop-down></default-field></field>
             <field name="plain"><default-field title="Plain">
                 <drop-down>
-                    <dynamic-options transition="plainList" value-field="id" label-field="name"/>
+                    <dynamic-options transition="plainList" server-search="false" value-field="id" label-field="name"/>
                 </drop-down></default-field></field>
             <field name="searched"><default-field title="Searched">
                 <drop-down>

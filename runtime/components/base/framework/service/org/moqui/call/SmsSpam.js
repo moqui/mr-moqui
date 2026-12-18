@@ -65,8 +65,7 @@ const ms = (value) => {
 const nowMs = () => ms(ec.user.nowTimestamp)
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = (value) => value == null || String(value).trim() === ''
-const yes = (value) => value === true || value === 'Y' || value === 'true'
+const {blank, yes} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const isE164 = (number) => /^\+[0-9]{5,15}$/.test(String(number || ''))
 const message = (err) => (err && err.message ? err.message : String(err))
 

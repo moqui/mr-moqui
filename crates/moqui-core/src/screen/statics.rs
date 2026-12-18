@@ -749,9 +749,10 @@ fn editable_options(state: &RenderState, widget: &MNode) -> Option<(String, serd
 }
 
 pub fn is_lookup(widget: &MNode) -> bool {
-    let dynamic = widget
-        .first_named("dynamic-options")
-        .is_some_and(|node| !node.attribute_is("server-search", "true"));
+    let dynamic = widget.first_named("dynamic-options").is_some_and(|node| {
+        let written = node.attribute("server-search");
+        !moqui_lib::form_defaults::server_search(written.as_deref(), super::defaults::v2())
+    });
     widget.first_named("entity-options").is_some() || widget.first_named("list-options").is_some() || dynamic
 }
 

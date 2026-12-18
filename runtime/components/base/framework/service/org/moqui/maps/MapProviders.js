@@ -60,7 +60,7 @@ const LAYER = "moqui.maps.MapLayer"
 const CHECK = "moqui.server.ConnectionCheck"
 const ADAPTER_KEY = "mapProvider"
 const OVERVIEW = "ADMIN_OVERVIEW_VIEW"
-const yes = value => value === true || value === "true" || value === "Y"
+const {yes} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const offline = () => text(ec.factory.getConfValue("maps@external-requests")) === "false"
 const production = () => text(ec.factory.getConfValue("instance@purpose")) === "production"
 const privateAllowed = row => row?.allowPrivateNetwork === "Y" || (row?.allowPrivateNetwork !== "N" && !production())

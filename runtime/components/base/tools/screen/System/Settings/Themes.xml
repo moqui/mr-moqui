@@ -156,7 +156,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="Inherited" condition="inheritedList.length">
                     <widgets>
                         <label type="p" style="text-caption q-mt-md" text="From its parents: a type the theme has no row of. Override copies the rows of that type here, where they replace the parent's."/>
-                        <form-list name="InheritedList" list="inheritedList">
+                        <form-list name="InheritedList" list="inheritedList" skip-form="false">
                             <field name="fromThemeId"><default-field title="From"><display/></default-field></field>
                             <field name="sequenceNum"><default-field title="Sequence"><display/></default-field></field>
                             <field name="resourceTypeEnumId"><default-field title="Type"><display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId"/></default-field></field>

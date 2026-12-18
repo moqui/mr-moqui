@@ -63,9 +63,7 @@ const SPRITE_SUFFIXES = [".json", ".png", "@2x.json", "@2x.png"]
 
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
-const text = value => (value == null ? "" : String(value).trim())
-const yes = value => value === true || value === "true" || value === "Y"
-const refused = (reasonCode, reason, extra) => Object.assign({applied: false, reasonCode, reason}, extra || {})
+const {text, yes, refusal: refused, find, one} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const conf = selector => text(ec.factory.getConfValue(selector))
 const num = value => {
     if (value == null || value === "") return null
@@ -79,12 +77,6 @@ const millisOf = value => {
     const parsed = /^\d+$/.test(String(value)) ? Number(value) : Date.parse(String(value))
     return Number.isFinite(parsed) ? parsed : null
 }
-const find = (entity, conditions) =>
-    ec.entity
-        .find(entity)
-        .condition(conditions || {})
-        .disableAuthz()
-const one = (entity, conditions) => find(entity, conditions).one()
 const maxBytes = () => (Number(conf("maps@package-max-bytes")) > 0 ? Number(conf("maps@package-max-bytes")) : DEFAULT_MAX_BYTES)
 const keepDays = () => (Number(conf("maps@package-keep-days")) > 0 ? Number(conf("maps@package-keep-days")) : DEFAULT_KEEP_DAYS)
 const userMaxBytes = () =>

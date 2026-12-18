@@ -183,11 +183,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <container style="col-12 col-md m-record-title">
                             <label text="${provider.description}" type="h5"/>
                             <label text="${authFlowId} · ${provider.typeName}${provider.clientTypeName ? ' · ' + provider.clientTypeName : ''}" type="p" style="text-caption m-muted"/>
-                            <render-mode>
-                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${provider.readinessText}</q-chip>]]></text>
-                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", id: "ProviderState", text: provider.readinessText})}]]></text>
-                                <text type="html">${provider.readinessText}</text>
-                            </render-mode>
+                            <status-chip id="ProviderState" text="${provider.readinessText}" color="${stateColor}"/>
                         </container>
                         <container style="col-12 col-md-auto m-record-actions">
                             <!-- one primary action by state: Test until a test passes, then Enable -->

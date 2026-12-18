@@ -37,7 +37,7 @@ const VIEW = "ADMIN_CONNECTION_VIEW"
 const MANAGE = "ADMIN_CONNECTION_MANAGE"
 const ACCESS_MANAGE = "ADMIN_ACCESS_MANAGE"
 const has = permission => ec.user.hasPermission(permission)
-const yes = value => value === true || value === "true" || value === "Y"
+const {yes} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const no = value => value === false || value === "false" || value === "N"
 const production = () => text(ec.factory.getConfValue("instance@purpose")) === "production"
 // whether the sender reaches internal addresses for a row: Y, or not N on an instance that is not production (the

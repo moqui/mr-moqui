@@ -148,11 +148,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <container style="col-12 col-md m-record-title">
                             <label text="${connection.name}" type="h5"/>
                             <label text="${connectionKey} · ${connection.adapterTitle}${connection.providerName &amp;&amp; connection.providerName !== connection.adapterTitle ? ' · ' + connection.providerName : ''}${connection.endpointSummary ? ' · ' + connection.endpointSummary : ''}" type="p" style="text-caption m-muted"/>
-                            <render-mode>
-                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${connection.stateText}</q-chip>]]></text>
-                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", id: "ConnectionState", text: connection.stateText})}]]></text>
-                                <text type="html">${connection.stateText}</text>
-                            </render-mode>
+                            <status-chip id="ConnectionState" text="${connection.stateText}" color="${stateColor}"/>
                         </container>
                         <container style="col-12 col-md-auto m-record-actions">
                             <!-- one primary action by state: Test, which enables a connection that waits for it -->

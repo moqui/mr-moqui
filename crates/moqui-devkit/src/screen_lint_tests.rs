@@ -30,7 +30,7 @@ fn a_form_field_named_for_an_element_property_fails() {
     <form-list name="Rows" list="rows" skip-form="true">
         <field name="style"><default-field><display/></default-field></field>
     </form-list>
-    <form-list name="Edit" list="rows">
+    <form-list name="Edit" list="rows" transition="t">
         <field name="className"><default-field><display/></default-field></field>
     </form-list>
 </widgets></screen>"#;

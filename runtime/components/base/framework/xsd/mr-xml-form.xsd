@@ -487,16 +487,19 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:attribute>
         <xs:attribute name="skip-start" type="boolean" default="false"/>
         <xs:attribute name="skip-end" type="boolean" default="false"/>
-        <xs:attribute name="skip-form" type="boolean" default="false">
+        <xs:attribute name="skip-form" type="boolean">
             <xs:annotation><xs:documentation>Make the output a plain table, not submittable (in HTML don't generate
-                'form' elements). Useful for view-only list forms to minimize output.</xs:documentation></xs:annotation>
+                'form' elements). Useful for view-only list forms to minimize output. Unset, a list with no transition
+                skips the form (its rows would post nowhere) and a list with one draws it; write false for a row form on
+                a list with no transition, and true for none on one with a transition. Moqui Java's unset is false.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="skip-header" type="boolean" default="false">
             <xs:annotation><xs:documentation>Skip the table header element.</xs:documentation></xs:annotation>
         </xs:attribute>
-        <xs:attribute name="header-dialog" type="boolean" default="false">
+        <xs:attribute name="header-dialog" type="boolean" default="true">
             <xs:annotation><xs:documentation>Put header-field widgets in a dialog instead of the table header.
-                Includes all fields with header widgets, not just those displayed.</xs:documentation></xs:annotation>
+                Includes all fields with header widgets, not just those displayed. Write false for the widgets in the
+                header row. Moqui Java's default is false.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="select-columns" type="boolean" default="false">
             <xs:annotation><xs:documentation>Enable per-user selection of which columns to display.</xs:documentation></xs:annotation>
@@ -1030,7 +1033,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:enumeration value="characters"/>
             </xs:restriction></xs:simpleType>
         </xs:attribute>
-        <xs:attribute name="align" default="left">
+        <xs:attribute name="align"><xs:annotation><xs:documentation>The alignment of the column, its head and its
+            cells. Unset, a column whose default-field shows a number (a display with a currency-unit-field, or with a
+            number format such as #,##0.00) is right-aligned, and any other column is left; a number shown only in a
+            conditional-field takes no rule, so write right there. Moqui Java's default is left.</xs:documentation></xs:annotation>
             <xs:simpleType><xs:restriction base="xs:token">
                 <xs:enumeration value="left"/>
                 <xs:enumeration value="center"/>
@@ -1381,7 +1387,9 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:choice>
             <xs:element minOccurs="0" ref="dynamic-options"/>
         </xs:sequence>
-        <xs:attribute name="allow-empty" type="boolean-expandable" default="false"/>
+        <xs:attribute name="allow-empty" type="boolean-expandable"><xs:annotation><xs:documentation>Offer an empty
+            choice. Unset, a drop-down in a header-field (a find field) offers one and any other does not. Moqui Java's
+            default is false everywhere.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="allow-multiple" type="boolean-expandable" default="false"/>
         <xs:attribute name="size" type="xs:integer" default="1"/>
         <xs:attribute name="current" default="selected"><xs:simpleType><xs:restriction base="xs:token">
@@ -1476,7 +1484,8 @@ along with this software (see the LICENSE.md file). If not, see
                     changes the value in the autocomplete text-line will be cleared.</xs:documentation></xs:annotation>
             </xs:element>
         </xs:sequence>
-        <xs:attribute name="size" type="xs:positiveInteger" default="30"/>
+        <xs:attribute name="size" type="xs:positiveInteger"><xs:annotation><xs:documentation>The width of the box in
+            characters. Unset, the box fills the field.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="maxlength" type="xs:positiveInteger"/>
         <xs:attribute name="default-value" type="xs:string"/>
         <xs:attribute name="disabled" default="false" type="boolean"/>
@@ -1721,15 +1730,19 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="depends-optional" type="boolean" default="false">
             <xs:annotation><xs:documentation>Set to true to get options even if a depends-on field is empty.</xs:documentation></xs:annotation>
         </xs:attribute>
-        <xs:attribute name="server-search" type="boolean" default="false">
-            <xs:annotation><xs:documentation>For drop-down if true pass search term to server to filter results.
+        <xs:attribute name="server-search" type="boolean" default="true">
+            <xs:annotation><xs:documentation>For drop-down if true pass search term to server to filter results; write
+                false to load the options once and filter them in the client. Moqui Java's default is false. Opening a
+                server search chooses nothing: an answer's first row becomes the value only when it is the one row for
+                no term.
                 Transition that processes results should limit options. Sort of like an autocomplete and supports the same
                 transitions as text-line with @ac-transition unless pagination (infinite scroll) is needed then transition must
                 return object with options, pageSize, and count properties.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="delay" type="xs:positiveInteger" default="300"><xs:annotation><xs:documentation>
             Key press debounce delay for server-search.</xs:documentation></xs:annotation></xs:attribute>
-        <xs:attribute name="min-length" type="xs:nonNegativeInteger" default="1"><xs:annotation><xs:documentation>
-            Min term length to search for server-search, can be zero to populate immediately.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="min-length" type="xs:nonNegativeInteger" default="0"><xs:annotation><xs:documentation>
+            Min term length to search for server-search; zero (the default) populates on opening. Moqui Java's default
+            is 1.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="parameter-map" type="xs:string">
             <xs:annotation><xs:documentation>A Map to get parameter names and values from for search and dynamic default requests.
                 This is named to follow the pattern for parameters used elsewhere.</xs:documentation></xs:annotation>

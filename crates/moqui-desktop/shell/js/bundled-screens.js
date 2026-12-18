@@ -520,6 +520,7 @@ module.exports = {
                                   name: "panelDirectUserIds",
                                   multiple: "",
                                   "server-search": "",
+                                  "server-min-length": 1,
                                   "options-url": _ctx.url('searchUsers'),
                                   "options-parameters": _ctx.pickParameters,
                                   "options-extra": _ctx.contactOptions,
@@ -931,6 +932,7 @@ module.exports = {
                                           name: "panelDirectUserIds",
                                           multiple: "",
                                           "server-search": "",
+                                          "server-min-length": 1,
                                           "options-url": _ctx.url('searchUsers'),
                                           "options-parameters": _ctx.pickParameters,
                                           "options-extra": _ctx.contactOptions,
@@ -8584,7 +8586,7 @@ const roomTemplate = `
                 <div class="q-pa-sm text-caption row no-wrap items-start m-chat-room-label" :data-e2ee="label.state">
                     <q-icon :name="label.icon" size="16px" class="q-mr-xs" :class="label.lock ? 'text-positive' : 'm-muted'"></q-icon><span class="col">{{label.banner || label.text}}</span></div>
                 <div v-if="isMember && !isDirect && !access.isArchived" class="q-pa-sm row no-wrap items-end q-gutter-x-xs">
-                    <div class="col"><m-drop-down v-model="addPeople.userIds" name="addUserIds" multiple server-search :options-url="url('searchUsers')" :label="t('Add people')"></m-drop-down></div>
+                    <div class="col"><m-drop-down v-model="addPeople.userIds" name="addUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :label="t('Add people')"></m-drop-down></div>
                     <q-btn dense unelevated no-caps color="primary" :label="t('Add')" :loading="addPeople.busy" :disable="!(addPeople.userIds || []).length" @click="addMembers"></q-btn>
                 </div>
                 <m-chat-text-members v-if="!isDirect" :base="base" :room-id="roomId" :can-moderate="canModerate" @changed="reloadMeta"></m-chat-text-members>
@@ -14497,6 +14499,7 @@ module.exports = {
                           name: "directUserIds",
                           multiple: "",
                           "server-search": "",
+                          "server-min-length": 1,
                           "options-url": _ctx.url('searchUsers'),
                           "options-parameters": _ctx.pickParameters,
                           "options-extra": _ctx.contactOptions,
@@ -14640,6 +14643,7 @@ module.exports = {
                           name: "roomUserIds",
                           multiple: "",
                           "server-search": "",
+                          "server-min-length": 1,
                           "options-url": _ctx.url('searchUsers'),
                           label: _ctx.t('Members'),
                           class: "q-mt-xs"
@@ -17939,6 +17943,7 @@ module.exports = {
                                                           name: "addUserIds",
                                                           multiple: "",
                                                           "server-search": "",
+                                                          "server-min-length": 1,
                                                           "options-url": _ctx.url('searchUsers'),
                                                           label: _ctx.t('Add people')
                                                         }, null, 8, ["modelValue", "onUpdate:modelValue", "options-url", "label"])
@@ -31253,6 +31258,7 @@ module.exports = {
                                       name: "memberPartyIds",
                                       multiple: "",
                                       "server-search": "",
+                                      "server-min-length": 1,
                                       "options-url": _ctx.url('searchUsers'),
                                       label: _ctx.t('Members'),
                                       class: "q-mt-xs"
@@ -31502,6 +31508,7 @@ module.exports = {
                                               "onUpdate:modelValue": $event => ((_ctx.mailboxDialog.addPartyId) = $event),
                                               name: "addMember",
                                               "server-search": "",
+                                              "server-min-length": 1,
                                               "options-url": _ctx.url('searchUsers'),
                                               label: _ctx.t('Add a member')
                                             }, null, 8, ["modelValue", "onUpdate:modelValue", "options-url", "label"])

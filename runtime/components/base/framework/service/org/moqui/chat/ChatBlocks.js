@@ -43,7 +43,7 @@ const JIDS = 'component://framework/service/org/moqui/chat/XmppJids.js'
 
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const ids = (list) => Array.from(new Set(Array.from(list || []).map((id) => String(id || '').trim()).filter((id) => id)))
 
 function refuse(reasonCode, text) {

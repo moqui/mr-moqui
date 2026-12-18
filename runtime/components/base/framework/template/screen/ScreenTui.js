@@ -472,9 +472,13 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
         const dynamic = child(widget, "dynamic-options");
         const labelField = attr(dynamic, "label-field") || "label";
         const extra = [];
-        if (attr(dynamic, "server-search") === "true") extra.push("$w.serverSearch = true;");
+        const defaults = S.formDefaults();
+        const serverSearch = defaults.serverSearch(attr(dynamic, "server-search"));
+        if (serverSearch) extra.push("$w.serverSearch = true;");
         if (attr(dynamic, "depends-optional") === "true") extra.push("$w.dependsOptional = true;");
-        if (digits(attr(dynamic, "min-length"))) extra.push(`$w.minLength = ${digits(attr(dynamic, "min-length"))};`);
+        // with the new answers the resolved length, always: the client's own default is 1
+        if (defaults.v2 && serverSearch) extra.push(`$w.minLength = ${defaults.minLength(attr(dynamic, "min-length"))};`);
+        else if (digits(attr(dynamic, "min-length"))) extra.push(`$w.minLength = ${digits(attr(dynamic, "min-length"))};`);
         // the client reads the options by these names (it does not send them)
         const fieldNames = {};
         if (attr(dynamic, "value-field")) fieldNames._valueField = attr(dynamic, "value-field");
@@ -611,13 +615,15 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
         if (widget.name === "drop-down") {
             const base = child(widget, "dynamic-options") ? dynamicOptions(widget) : inlineOptions(widget, "dropDown");
             // a widget-template-include passes its flags as expressions (allow-multiple="${allowMultiple || 'false'}"), tested at run time
-            const flagStmt = (name, stmt) => {
+            // with dflt true (allow-empty in a find field, S.formDefaults) anything but false holds
+            const flagStmt = (name, stmt, dflt) => {
                 const value = attr(widget, name);
-                if (value === "true") return stmt;
-                return String(value).includes("${") ? `if (String(${S.expandNoL10nExpr(value)}) === "true") { ${stmt} }` : "";
+                if (dflt ? value !== "false" && !value.includes("${") : value === "true") return stmt;
+                return String(value).includes("${") ? `if (String(${S.expandNoL10nExpr(value)}) ${dflt ? '!== "false"' : '=== "true"'}) { ${stmt} }` : "";
             };
-            const flags = [["allow-multiple", "multiple"], ["combo-box", "combo"], ["submit-on-select", "submitOnSelect"], ["allow-empty", "allowEmpty"], ["required-manual-select", "requiredManualSelect"]]
-                .map(([name, key]) => flagStmt(name, `$w.${key} = true;`))
+            const emptyDefault = S.formDefaults().allowEmpty("", !!widget.parent && widget.parent.name === "header-field");
+            const flags = [["allow-multiple", "multiple"], ["combo-box", "combo"], ["submit-on-select", "submitOnSelect"], ["allow-empty", "allowEmpty", emptyDefault], ["required-manual-select", "requiredManualSelect"]]
+                .map(([name, key, dflt]) => flagStmt(name, `$w.${key} = true;`, dflt))
                 .concat(flagStmt("show-not", `$w.showNot = true; $w.not = ${findValue(field, "_not", '"N"')} === "Y";`))
                 .filter((stmt) => stmt);
             if (!flags.length) return base;
@@ -1296,7 +1302,7 @@ try {
             ? `(${types.map((type, index) => `$set === ${index + 1} ? ${make(sets[index + 1])} : `).join("")}${make(sets[0])})`
             : make(sets[0]));
         // A row form for each row, or one multi form of every row, when the list has a transition.
-        const hasForm = !!attr(node, "transition") && attr(node, "skip-form") !== "true";
+        const hasForm = !!attr(node, "transition") && !S.formDefaults().skipForm(attr(node, "skip-form"), true);
         const multi = hasForm && attr(node, "multi") === "true";
         const list = { hasForm, multi, openField: attr(node, "row-open-field") };
         // the focus-field's row: a first or second add row that draws it, else the list (its rows are edited in their own
@@ -1443,7 +1449,7 @@ try {
             const widthCode = sized ? `,printWidth:${jsString(attr(sized, "print-width"))},printWidthType:${jsString(attr(sized, "print-width-type") || "characters")}` : "";
             // align="right" on a field (a money column), else a column of numbers, is drawn right-aligned; an explicit left or
             // center keeps a numeric column where it is
-            const alignCode = column.some((field) => attr(field, "align") === "right" || (!attr(field, "align") && numeric(field))) ? `,align:"right"` : "";
+            const alignCode = column.some((field) => S.columnAlign(field) === "right" || (!attr(field, "align") && numeric(field))) ? `,align:"right"` : "";
             // the names of the fields the column's cell shows, in its parts' order: the keys of a canvas read's rows
             const names = column.filter((field) => attr(field, "hide") !== "true").map((field) => attr(field, "name")).filter((name) => name);
             const fieldsCode = names.length ? `,fields:${JSON.stringify(names)}` : "";

@@ -891,6 +891,11 @@ function evaluate(file, def) {
     if (memo.has(key)) return memo.get(key)
     if (evaluating.has(key)) return recorder("cycle:" + def.name)
     evaluating.add(key)
+    // what making a definition reads is not what a copy that uses it reads when it runs: the names a run reads are
+    // judged by their values, so the first run to make a definition must not take its reads (the answer would depend
+    // on which copy of the file is judged first)
+    const reading = accessed
+    accessed = null
     let value
     try {
         const scope = scopeOf(file, def)
@@ -900,6 +905,7 @@ function evaluate(file, def) {
     } catch (error) {
         value = recorder("unevaluated:" + def.name)
     }
+    accessed = reading
     evaluating.delete(key)
     memo.set(key, value)
     return value

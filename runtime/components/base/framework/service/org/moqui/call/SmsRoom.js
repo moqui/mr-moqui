@@ -41,7 +41,7 @@ const ms = (value) => {
 const nowMs = () => ms(ec.user.nowTimestamp)
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const isTrue = (value) => value === true || value === 'true' || value === 'Y'
 const message = (err) => (err && err.message ? err.message : String(err))
 const today = () => new Date(nowMs()).toISOString().slice(0, 10)

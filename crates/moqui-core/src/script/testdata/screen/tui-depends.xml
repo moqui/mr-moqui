@@ -4,7 +4,7 @@
             <drop-down><option key="US" text="United States"/></drop-down>
         </default-field></field>
         <field name="stateGeoId"><default-field title="State">
-            <drop-down><dynamic-options transition="getGeoCountryStates" value-field="geoId" label-field="geoName">
+            <drop-down><dynamic-options transition="getGeoCountryStates" value-field="geoId" label-field="geoName" server-search="false">
                 <depends-on field="countryGeoId"/>
             </dynamic-options></drop-down>
         </default-field></field>

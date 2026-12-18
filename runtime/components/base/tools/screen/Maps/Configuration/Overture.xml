@@ -162,12 +162,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="attribution"><default-field title="Attribution"><display/></default-field></field>
                             <field name="acknowledgedText">
                                 <default-field title="Acknowledged">
-                                    <render-mode>
-                                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${html(ackColor)}">${html(acknowledgedText)}</q-chip>]]></text>
-                                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: acknowledgedText})}]]></text>
-                                        <text type="html">${html(acknowledgedText)}</text>
-                                        <text type="text,csv">${acknowledgedText}</text>
-                                    </render-mode>
+                                    <status-chip text="${acknowledgedText}" color="${ackColor}"/>
                                 </default-field>
                             </field>
                             <field name="actions">
@@ -233,12 +228,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="previousText"><default-field title="Previous"><display/></default-field></field>
                             <field name="statusText">
                                 <default-field title="Last run">
-                                    <render-mode>
-                                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${html(statusColor)}">${html(statusText)}</q-chip>]]></text>
-                                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: statusText})}]]></text>
-                                        <text type="html">${html(statusText)}</text>
-                                        <text type="text,csv">${statusText}</text>
-                                    </render-mode>
+                                    <status-chip text="${statusText}" color="${statusColor}"/>
                                 </default-field>
                             </field>
                             <field name="lastText"><default-field title="Run"><display/></default-field></field>
@@ -280,12 +270,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="releaseVersion"><default-field title="Release"><display/></default-field></field>
                             <field name="statusText">
                                 <default-field title="Status">
-                                    <render-mode>
-                                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${html(statusColor)}">${html(statusText)}</q-chip>]]></text>
-                                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: statusText})}]]></text>
-                                        <text type="html">${html(statusText)}</text>
-                                        <text type="text,csv">${statusText}</text>
-                                    </render-mode>
+                                    <status-chip text="${statusText}" color="${statusColor}"/>
                                 </default-field>
                             </field>
                             <field name="countsText"><default-field title="Read"><display/></default-field></field>

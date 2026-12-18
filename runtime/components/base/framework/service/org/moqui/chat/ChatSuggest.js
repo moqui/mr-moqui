@@ -16,7 +16,7 @@ const MAX = 3
 const MAX_TEXT = 200
 
 const find = (entity) => ec.entity.find(entity).disableAuthz()
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const parse = (text) => { if (!text) return []; try { const value = JSON.parse(text); return Array.isArray(value) ? value : [] } catch (err) { return [] } }
 
 function refuse(reasonCode, text) {

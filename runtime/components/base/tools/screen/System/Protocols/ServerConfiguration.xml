@@ -144,11 +144,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="expected"><default-field title="Expected"><display/></default-field></field>
                             <field name="resultState">
                                 <default-field title="Last result">
-                                    <render-mode>
-                                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${resultColor}">${resultState}</q-chip>]]></text>
-                                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: resultState})}]]></text>
-                                        <text type="html">${resultState}</text>
-                                    </render-mode>
+                                    <status-chip text="${resultState}" color="${resultColor}"/>
                                 </default-field>
                             </field>
                             <field name="resultText"><default-field title="Finding and time"><display/></default-field></field>

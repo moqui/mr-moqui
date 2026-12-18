@@ -124,7 +124,7 @@ along with this software (see the LICENSE.md file). If not, see
             <form-list name="ClusterList" list="clusterList" skip-form="true" paginate="false">
                 <field name="instanceId"><default-field title="Member"><display style="text-weight-medium"/></default-field></field>
                 <field name="live"><default-field title="In the cluster">
-                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${liveColor}">${liveLabel}</q-chip>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: liveLabel})}]]></text></render-mode>
+                    <status-chip text="${liveLabel}" color="${liveColor}"/>
                 </default-field></field>
                 <field name="linkUrlText"><default-field title="Link address" tooltip="edge@link-url: where local nodes dial this member, its own public https address"><display/></default-field></field>
                 <field name="heartbeatText"><default-field title="Heartbeat" tooltip="How long ago its heartbeat was written to the shared database"><display/></default-field></field>
@@ -148,7 +148,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <form-list name="FrontList" list="frontList" skip-form="true" paginate="false">
                     <field name="instanceId"><default-field title="Front member"><display style="text-weight-medium"/></default-field></field>
                     <field name="state"><default-field title="This node's link">
-                        <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateLabel}</q-chip>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateLabel})}]]></text></render-mode>
+                        <status-chip text="${stateLabel}" color="${stateColor}"/>
                     </default-field></field>
                     <field name="url"><default-field title="Address" tooltip="edge/front-node@url, or the front member's own link address"><display/></default-field></field>
                     <field name="rttText" align="right"><default-field title="Round trip"><display/></default-field></field>

@@ -76,12 +76,7 @@
                                     text="${dataset.documentName || dataset.dataDocumentId}${dataset.component ? ' · shipped by ' + dataset.component : ''}"/>
                         </container>
                         <container style="col-12 col-md-auto m-record-status">
-                            <render-mode>
-                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${dataset.statusColor}">${
-                                    WebUtilities.encodeHtml(dataset.statusName)}</q-chip>]]></text>
-                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: dataset.statusName})}]]></text>
-                                <text type="html">${dataset.statusName}</text>
-                            </render-mode>
+                            <status-chip text="${dataset.statusName}" color="${dataset.statusColor}"/>
                         </container>
                     </container>
                     <container style="row items-center q-col-gutter-x-md q-col-gutter-y-sm m-record-foot">
@@ -116,12 +111,7 @@
                                     <field name="name"><default-field title="Check"><display/></default-field></field>
                                     <field name="passedText">
                                         <default-field title="Result">
-                                            <render-mode>
-                                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${passed ? 'positive' : 'warning'}">${
-                                                    WebUtilities.encodeHtml(passedText)}</q-chip>]]></text>
-                                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: passedText})}]]></text>
-                                                <text type="html">${passedText}</text>
-                                            </render-mode>
+                                            <status-chip text="${passedText}" color="${passed ? 'positive' : 'warning'}"/>
                                         </default-field>
                                     </field>
                                     <field name="message"><default-field title="Explanation"><display/></default-field></field>

@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="submitButton"><default-field title="Create Printer"><submit/></default-field></field>
             </form-single>
         </container-dialog>
-        <form-list name="PrintJobList" list="networkPrinterList" transition="updateNetworkPrinter">
+        <form-list name="PrintJobList" list="networkPrinterList" transition="updateNetworkPrinter" header-dialog="false">
             <field name="jobs"><default-field>
                 <link url="printJobList" text="Jobs" parameter-map="{networkPrinterId:networkPrinterId}"/>
             </default-field></field>

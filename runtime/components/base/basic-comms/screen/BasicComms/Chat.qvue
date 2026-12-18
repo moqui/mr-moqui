@@ -311,7 +311,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- NewDirect: one person, or several for a group message (with a name, a room), or a phone number to text -->
     <m-dialog v-model="newDirect.open" :title="t('New direct message')" width="520">
-        <m-drop-down v-model="newDirect.userIds" name="directUserIds" multiple server-search :options-url="url('searchUsers')" :options-parameters="pickParameters" :options-extra="contactOptions"
+        <m-drop-down v-model="newDirect.userIds" name="directUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :options-parameters="pickParameters" :options-extra="contactOptions"
                 :label="(newDirect.numbers || []).length ? t('To: people or a phone number') : t('To')"></m-drop-down>
         <m-text-line v-if="pickKind === 'group'" v-model="newDirect.name" name="directRoomName" :label="t('Name (optional): makes a room')" class="q-mt-xs"></m-text-line>
         <m-drop-down v-if="(pickKind === 'number' || pickKind === 'numbers') && (newDirect.numbers || []).length > 1" v-model="newDirect.fromNumber" name="directFromNumber" :options="newDirect.numbers"
@@ -345,7 +345,7 @@ along with this software (see the LICENSE.md file). If not, see
         </template>
         <m-text-line v-model="newRoom.name" name="roomName" :label="t('Name')" required></m-text-line>
         <m-text-area v-model="newRoom.topic" name="roomTopic" rows="2" :label="t('Topic')" class="q-mt-xs"></m-text-area>
-        <m-drop-down v-model="newRoom.userIds" name="roomUserIds" multiple server-search :options-url="url('searchUsers')" :label="t('Members')" class="q-mt-xs"></m-drop-down>
+        <m-drop-down v-model="newRoom.userIds" name="roomUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :label="t('Members')" class="q-mt-xs"></m-drop-down>
         <div class="row q-gutter-sm q-mt-md">
             <q-btn unelevated no-caps color="primary" icon="sym_o_add" :label="t('Create')" :loading="newRoom.busy" :disable="!String(newRoom.name || '').trim()" @click="createRoom"></q-btn>
             <q-btn flat no-caps :label="t('Cancel')" v-close-popup></q-btn>
@@ -2694,7 +2694,7 @@ const roomTemplate = `
                 <div class="q-pa-sm text-caption row no-wrap items-start m-chat-room-label" :data-e2ee="label.state">
                     <q-icon :name="label.icon" size="16px" class="q-mr-xs" :class="label.lock ? 'text-positive' : 'm-muted'"></q-icon><span class="col">{{label.banner || label.text}}</span></div>
                 <div v-if="isMember && !isDirect && !access.isArchived" class="q-pa-sm row no-wrap items-end q-gutter-x-xs">
-                    <div class="col"><m-drop-down v-model="addPeople.userIds" name="addUserIds" multiple server-search :options-url="url('searchUsers')" :label="t('Add people')"></m-drop-down></div>
+                    <div class="col"><m-drop-down v-model="addPeople.userIds" name="addUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :label="t('Add people')"></m-drop-down></div>
                     <q-btn dense unelevated no-caps color="primary" :label="t('Add')" :loading="addPeople.busy" :disable="!(addPeople.userIds || []).length" @click="addMembers"></q-btn>
                 </div>
                 <m-chat-text-members v-if="!isDirect" :base="base" :room-id="roomId" :can-moderate="canModerate" @changed="reloadMeta"></m-chat-text-members>

@@ -13,7 +13,7 @@ const EVENT = 'moqui.chat.ChatEvent'
 const LIMITS = { labelMax: 100, addressMax: 300, accuracyMax: 100000 }
 const SOURCES = ['here', 'typed', 'network']
 
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const words = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
 const localize = (text) => ec.l10n.localize(text)
 const expand = (text, values) => ec.resource.expand(localize(text), '', values)

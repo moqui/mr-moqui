@@ -96,12 +96,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="layersText"><default-field title="Layers"><display/></default-field></field>
                     <field name="statusText">
                         <default-field title="Sources">
-                            <render-mode>
-                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${html(statusColor)}">${html(statusText)}</q-chip>]]></text>
-                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: statusText})}]]></text>
-                                <text type="html">${html(statusText)}</text>
-                                <text type="text,csv">${statusText}</text>
-                            </render-mode>
+                            <status-chip text="${statusText}" color="${statusColor}"/>
                         </default-field>
                     </field>
                     <field name="actions">

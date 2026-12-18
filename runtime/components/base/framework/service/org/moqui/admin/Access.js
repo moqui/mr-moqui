@@ -41,10 +41,7 @@ const MANAGE = "ADMIN_ACCESS_MANAGE"
 // a group a custom group may not be named: the framework's own and the automatic group
 const reservedGroups = ["ALL_USERS", "ADMIN", "ADMIN_ADV"]
 
-const find = (entity, conditions = {}) => ec.entity.find(entity).condition(conditions).disableAuthz()
-const one = (entity, conditions) => find(entity, conditions).one()
-const rows = (entity, conditions) => Array.from(find(entity, conditions).list())
-const map = row => (row?.getMap ? row.getMap() : Object.assign({}, row || {}))
+const {find, one, rows, map, text, refusal: refused} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const ms = value =>
     value == null || value === ""
         ? null
@@ -58,7 +55,6 @@ const nowMs = () => ms(ec.user.nowTimestamp)
 const open = (row, at = nowMs()) => (ms(row.fromDate) ?? -Infinity) <= at && (ms(row.thruDate) ?? Infinity) > at
 const current = (row, at = nowMs()) => (ms(row.thruDate) ?? Infinity) > at
 const stamp = row => String(ms(row?.lastUpdatedStamp) ?? "")
-const text = value => String(value ?? "").trim()
 
 // ===== permission, refusal and reason =====
 function signedIn() {
@@ -72,7 +68,6 @@ function requireManage() {
     signedIn()
     if (!ec.user.hasPermission(MANAGE)) throw new Error(MANAGE + " is required")
 }
-const refused = (reasonCode, reason, extra = {}) => Object.assign({applied: false, reasonCode, reason}, extra)
 function reasonText(p) {
     const reason = text(p.reason)
     if (reason.length > 255) throw new Error(ec.l10n.localize("Give a reason of at most 255 characters"))

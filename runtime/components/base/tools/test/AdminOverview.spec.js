@@ -237,7 +237,7 @@ feature("the System home shows the instance, its listeners or their absence, and
         page.output.includes('<dialog id="ServicesPorts"')
         page.output.includes('id="ServicesListenerList_table"')
         SERVICES_LISTENERS.every(name => page.output.includes("<strong>" + name + "</strong>"))
-        /<span data-level>(On|Off) in the conf<\/span>/.test(page.output)
+        /<span class="status-chip" data-color="[\w-]+">(On|Off) in the conf<\/span>/.test(page.output)
         page.output.includes("This process runs no listeners")
         page.output.includes('data-dialog="TurnOff_HTTPS') || page.output.includes('data-confirm="Turn HTTPS on?"')
         !page.output.includes("Turning a listener on or off needs the LISTENER_CONTROL permission")
@@ -279,7 +279,7 @@ feature("the System home shows the instance, its listeners or their absence, and
         // the empty attention state or its rows, each with its level as a word
         page.output.includes("Nothing needs attention") ||
             (page.output.includes('id="AttentionList_table"') &&
-                /<span data-level>(Critical|Warning|Note)<\/span>/.test(page.output))
+                /<span class="status-chip" data-color="[\w-]+">(Critical|Warning|Note)<\/span>/.test(page.output))
         // a reading that is not reported is a dash with its reason, never zero or null
         processCpu != null || page.output.includes('title="Not reported by this platform"')
         !/>null<|: null|>undefined</.test(page.output.slice(page.output.indexOf('id="SystemIdentity"')))

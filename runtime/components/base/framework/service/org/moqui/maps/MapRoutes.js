@@ -13,7 +13,7 @@
 const ROUTE = "moqui.maps.MapRoute"
 // at most this many of an answer's links are resolved
 const MAX_LINKS = 20
-const text = value => (value == null ? "" : String(value).trim())
+const {text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 
 // A route's URL for the parameters, or null: a path of this site (one "/", not "//" or "/\", no space, quote, angle bracket
 // or backslash), each {name} the parameter's value URL-encoded (so a value stays one path segment or one query value); a

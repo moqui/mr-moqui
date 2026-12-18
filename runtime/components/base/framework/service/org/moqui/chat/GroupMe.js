@@ -32,12 +32,8 @@ const DEFAULT_MAX_DIRECT_ROOMS = 50
 
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const L = (text) => ec.l10n.localize(text)
-const nowMs = () => {
-  const at = Number(ec.user.nowTimestamp)
-  return Number.isNaN(at) ? new Date(String(ec.user.nowTimestamp)).getTime() : at
-}
 
 function configOf(bridge) {
   try {

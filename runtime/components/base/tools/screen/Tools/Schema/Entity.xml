@@ -166,7 +166,7 @@ along with this software (see the LICENSE.md file). If not, see
             </container-box>
         </widgets></section>
 
-        <form-list name="FieldList" list="fieldInfos" list-entry="fieldInfo">
+        <form-list name="FieldList" list="fieldInfos" list-entry="fieldInfo" skip-form="false">
             <field name="fieldName" from="fieldInfo.deprecated ? fieldInfo.name + ' (deprecated)' : fieldInfo.name"><default-field><display/></default-field></field>
             <field name="type" from="fieldInfo.type"><default-field><display/></default-field></field>
             <field name="column" from="entityDefinition.getColumnName(fieldInfo.name)"><default-field><display/></default-field></field>
@@ -177,7 +177,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="default" from="fieldInfo.defaultStr"><default-field><display/></default-field></field>
             <field name="description" from="fieldInfo.fieldNode.first('description')?.text || ''"><default-field><display/></default-field></field>
         </form-list>
-        <form-list name="RelatedEntities" list="relationshipInfoList" list-entry="relInfo">
+        <form-list name="RelatedEntities" list="relationshipInfoList" list-entry="relInfo" skip-form="false">
             <field name="prettyName"><default-field><display/></default-field></field>
             <field name="shortAlias"><default-field><display/></default-field></field>
             <field name="title"><default-field><display/></default-field></field>

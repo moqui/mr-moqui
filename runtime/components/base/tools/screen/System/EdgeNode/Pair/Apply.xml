@@ -221,10 +221,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box><box-header title="Applied"/><box-body-nopad>
                     <form-list name="AppliedLines" list="lineList" skip-form="true" paginate="false">
                         <field name="areaText"><default-field title="Area"><display style="text-weight-medium"/></default-field></field>
-                        <field name="state"><default-field title="State"><render-mode>
-                            <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateLabel}</q-chip>]]></text>
-                            <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateLabel})}]]></text>
-                        </render-mode></default-field></field>
+                        <field name="state"><default-field title="State"><status-chip text="${stateLabel}" color="${stateColor}"/></default-field></field>
                         <field name="text"><default-field title="What"><display/></default-field></field>
                         <columns type="mobile">
                             <column><field-ref name="areaText"/><field-ref name="text"/></column>
@@ -246,10 +243,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="name"><default-field title="Name"><display/></default-field></field>
                     <field name="expected"><default-field title="Set it to"><display/></default-field></field>
                     <field name="found"><default-field title="Found"><display/></default-field></field>
-                    <field name="state"><default-field title="State"><render-mode>
-                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateLabel}</q-chip>]]></text>
-                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateLabel})}]]></text>
-                    </render-mode></default-field></field>
+                    <field name="state"><default-field title="State"><status-chip text="${stateLabel}" color="${stateColor}"/></default-field></field>
                     <field name="note"><default-field title="Note"><display/></default-field></field>
                     <columns type="mobile">
                         <column><field-ref name="kind"/><field-ref name="name"/></column>

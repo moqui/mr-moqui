@@ -23,10 +23,9 @@ const TOPIC = "AccountSignIn"
 const DAY = 86400000
 // the most visits of the window compared: a sign-in checks its client against recent ones, not a whole history
 const VISIT_LIMIT = 500
-const text = value => String(value ?? "").trim()
+const {text, find} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const ms = value =>
     value == null || value === "" ? null : value instanceof Date ? value.getTime() : Number(value) || Date.parse(String(value))
-const find = (entity, conditions = {}) => ec.entity.find(entity).condition(conditions).disableAuthz()
 
 // The network of an address: the first three parts of an IPv4 address, the first three groups of an IPv6 one (zeros
 // restored), as it is shown; "" for none.

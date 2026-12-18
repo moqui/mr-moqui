@@ -128,11 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </field>
                     <field name="stateText">
                         <default-field title="State">
-                            <render-mode>
-                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal ${state === 'missing' ? 'text-warning' : 'text-positive'}">${WebUtilities.encodeHtml(stateText)}</q-chip>]]></text>
-                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateText})}]]></text>
-                                <text type="html">${stateText}</text>
-                            </render-mode>
+                            <status-chip text="${stateText}" color="${state === 'missing' ? 'warning' : 'positive'}"/>
                         </default-field>
                     </field>
                     <field name="sourceText"><default-field title="Source"><display/></default-field></field>

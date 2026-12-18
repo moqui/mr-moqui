@@ -29,7 +29,7 @@ const BOT_ROOM = 'bot'
 
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const L = (text) => ec.l10n.localize(text)
 
 function configOf(bridge) {

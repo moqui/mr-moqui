@@ -23,6 +23,7 @@ pub mod agent_words;
 pub(crate) mod aggregate;
 mod cache;
 pub(crate) mod db_form;
+pub(crate) mod defaults;
 // the form a DbForm makes, for the Dev AIDE's "Convert to site extension" (plans/archive/design-dev-aide.md 7.2)
 pub use db_form::{db_form_xml, AsOf as DbFormAsOf};
 mod definition;

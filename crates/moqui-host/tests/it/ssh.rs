@@ -1365,9 +1365,13 @@ fn the_login_dialog_lets_in_a_client_with_no_key() {
         read_until(&mut channel, &mut seen, "john.doe", false).await.unwrap();
         send(&channel, b"wrong\r").await;
         read_until(&mut channel, &mut seen, "not valid", false).await.unwrap();
+        // Logged in once the app list is drawn: keys sent while the login runs go to the dialog, so go to the user list
+        // as john.doe after it.
+        let mark = seen.len();
         send(&channel, b"moqui\r").await;
-        // Logged in: go to the user list as john.doe.
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let mut home = seen.split_off(mark);
+        read_until(&mut channel, &mut home, "App List", false).await.unwrap();
+        seen.extend(home);
         let mark = seen.len();
         send(&channel, b"g").await;
         send(&channel, b"/apps/system/Security/UserAccount/UserAccountList").await;
@@ -1398,10 +1402,18 @@ fn the_login_dialog_lets_in_a_client_with_no_key() {
         channel.request_shell(true).await.unwrap();
         let mut seen = Vec::new();
         read_until(&mut channel, &mut seen, "Log in", false).await.unwrap();
-        for _ in 0..5 {
+        // A login sent while one runs is dropped, so each waits for the refusal before it: Enter clears the dialog's
+        // error, and the refusal writes it again. The fifth closes the session.
+        for _ in 0..4 {
+            let mark = seen.len();
             send(&channel, b"x\r").await;
-            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+            let mut refusal = seen.split_off(mark);
+            read_until(&mut channel, &mut refusal, "not valid", false)
+                .await
+                .unwrap();
+            seen.extend(refusal);
         }
+        send(&channel, b"x\r").await;
         let status = exit_status(&mut channel, &mut seen).await;
         assert_eq!(status, Some(0), "{}", text(&seen));
         assert!(text(&seen).contains("5 refused logins"), "{}", text(&seen));

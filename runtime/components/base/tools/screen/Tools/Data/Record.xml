@@ -74,7 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
         </form-single>
         <render-mode><text type="qvt,html,html-print" template="false"><![CDATA[</div>]]></text>
             <text type="tui" template="false">[]</text></render-mode>
-        <form-list name="RelatedEntities" list="relationshipInfoList" list-entry="relInfo">
+        <form-list name="RelatedEntities" list="relationshipInfoList" list-entry="relInfo" skip-form="false">
             <row-actions><set field="targetParameterMap" from="relInfo.getTargetParameterMap(entityValue)"/></row-actions>
             <field name="title"><default-field><display/></default-field></field>
             <field name="relatedEntityName"><default-field><display/></default-field></field>

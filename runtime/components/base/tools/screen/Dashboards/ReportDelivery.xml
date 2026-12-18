@@ -69,12 +69,7 @@
                     </container>
                     <container style="col-12 col-md-auto m-record-status">
                         <section name="RunState" condition="wholeRun"><widgets>
-                            <render-mode>
-                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${occurrence.stateColor}">${
-                                    WebUtilities.encodeHtml(occurrence.stateText)}</q-chip>]]></text>
-                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: occurrence.stateText})}]]></text>
-                                <text type="html">${occurrence.stateText}</text>
-                            </render-mode>
+                            <status-chip text="${occurrence.stateText}" color="${occurrence.stateColor}"/>
                         </widgets></section>
                     </container>
                 </container>
@@ -118,7 +113,7 @@
                     <box-body-nopad>
                         <section name="RecipientOutcomesSection" condition="deliveries.length">
                             <widgets>
-                                <form-list name="RecipientOutcomes" list="deliveries" paginate="false">
+                                <form-list name="RecipientOutcomes" list="deliveries" paginate="false" skip-form="false">
                                     <row-selection id-field="deliveryId" parameter="deliveryIds" list-mode="true" condition="canRetry &amp;&amp; failedCount &gt; 0">
                                         <action>
                                             <dialog button-text="Retry" title="Retry the selected failed deliveries"/>
@@ -133,12 +128,7 @@
                                     </row-selection>
                                     <field name="recipientName"><default-field title="Recipient"><display/></default-field></field>
                                     <field name="stateText"><default-field title="Result">
-                                        <render-mode>
-                                            <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${
-                                        WebUtilities.encodeHtml(stateText)}</q-chip>]]></text>
-                                            <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateText})}]]></text>
-                                            <text type="html">${stateText}</text>
-                                        </render-mode>
+                                        <status-chip text="${stateText}" color="${stateColor}"/>
                                     </default-field></field>
                                     <field name="reasonText"><default-field title="Why"><display/></default-field></field>
                                     <field name="attemptText"><default-field title="Attempted"><display text="${attemptText}${attemptCount &gt; 1 ? ' (' + attemptCount + ' attempts)' : ''}"/></default-field></field>
