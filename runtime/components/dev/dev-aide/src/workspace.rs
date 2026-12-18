@@ -105,6 +105,8 @@ impl Context {
             tier: Tier::View,
             redirect: Vec::new(),
             borrowed: Vec::new(),
+            worker: false,
+            manager: Vec::new(),
         };
         (ec, context)
     }
