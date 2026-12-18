@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- Monitor › Live location (plans/archive/Location-Sharing.md §1, "Monitor shows counts only"; docs/tools/Maps.md "Live
+    location"): how many location shares are on now, how many of them have a guest link or a chat link, and how many end
+    within the hour, from org.moqui.maps.LocationServices.get#LiveShareCounts. Numbers only, read only: no share's owner,
+    label, audience, link or position is read here, and no row leads to a share. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Live location" default-menu-index="20" default-menu-group="Health" menu-image="sym_o_share_location" menu-image-type="icon">
+    <actions><script><![CDATA[
+        const counts = ec.service.sync().name('org.moqui.maps.LocationServices.get#LiveShareCounts').call() || {}
+        const say = (text) => ec.l10n.localize(text)
+        countList = [
+            {name: say('Live shares'), value: String(counts.liveCount || 0)},
+            {name: say('With a guest link'), value: String(counts.guestLinkCount || 0)},
+            {name: say('With a chat link'), value: String(counts.chatLinkCount || 0)},
+            {name: say('Ending within the hour'), value: String(counts.endingSoonCount || 0)}
+        ]
+    ]]></script></actions>
+    <widgets>
+        <label text="Live location shares" type="h4"/>
+        <label text="How many people share where they are now. These are counts only: a share's owner, audience, link and position are read by its owner and the people it is shared with, never here. A share with a guest link and a chat link is in both counts." type="p"/>
+        <form-list name="LiveShareCounts" list="countList" skip-form="true">
+            <field name="name"><default-field title=""><display/></default-field></field>
+            <field name="value"><default-field title=""><display/></default-field></field>
+        </form-list>
+    </widgets>
+</screen>
