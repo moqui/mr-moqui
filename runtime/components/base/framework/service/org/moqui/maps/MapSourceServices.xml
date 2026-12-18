@@ -28,8 +28,9 @@ along with this software (see the LICENSE.md file). If not, see
     overlay's owner), cancel#OverlayTiles MAPS_APP_SERVICES'. Offline map packages (plans/archive/Maps-Offline.md, MapPackages.js): a
     region of the archives a user may read cut for a device (estimate#PackageExtract and build#PackageExtract in Rust, moqui-tools
     maps_extract.rs, no group's and not remote), the user's own packages (estimate#, create#, update#, cancel#, delete#Package,
-    find#Packages, get#PackageAccess: MAPS_APP_SERVICES, each acting on the signed-in user's own), the MapPackageBuild job's run
-    (build#Package) and the hourly clean (clean#MapPackages), no group's. No Java counterpart. -->
+    find#Packages, get#PackageAccess: MAPS_APP_SERVICES, each acting on the signed-in user's own), each of the user's devices with
+    the packages it downloaded (get#DevicePackages, for the account's Devices list: no group's and not remote, the user's own), the
+    MapPackageBuild job's run (build#Package) and the hourly clean (clean#MapPackages), no group's. No Java counterpart. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <service verb="read" noun="ArchiveHeader" type="rust" location="moqui_tools::maps_archive::read_archive_header" allow-remote="false">
@@ -646,6 +647,19 @@ along with this software (see the LICENSE.md file). If not, see
             it has a file, and which of Update, Cancel and Delete it takes. Changes nothing. MAPS_APP_SERVICES.</description>
         <out-parameters><parameter name="packageList" type="List"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/MapPackages.js').execute('findPackages', context))</script></actions>
+    </service>
+    <service verb="get" noun="DevicePackages" allow-remote="false">
+        <description>The offline map packages each of the signed-in user's devices downloaded, for the account's Devices list
+            (/qapps/clientDevices; plans/archive/Maps-Offline.md §4): the user's own downloads (MapPackageDownload) by the key
+            of one of their own devices (get#UserDeviceKeys), of a package they still own. devicePackageList holds a device
+            that downloaded any, by its loginKey (the stored hash get#UserDeviceKeys names it by), with its packageList: each
+            package once, by name, at the newest revision the device took (revision), the package's own (packageRevision),
+            outdated when it was built again since, and when the device last asked for it (lastRequestDate in millis,
+            lastText in the user's zone). A download signed in otherwise (a browser) names no device and is not listed.
+            Changes nothing. No group's: the Devices list calls it with authorization off, as it does get#UserDeviceKeys,
+            and it acts on the current user's own rows alone.</description>
+        <out-parameters><parameter name="devicePackageList" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/MapPackages.js').execute('devicePackages', context))</script></actions>
     </service>
 
     <service verb="build" noun="Package" allow-remote="false" transaction="ignore">

@@ -230,8 +230,11 @@ fn not_printed(err: Error) -> Result<Vec<u8>, Error> {
             let reference = ec.factory().resource().get(location).ok()?;
             reference.file_path().map(std::path::Path::to_path_buf)
         });
-        path.flatten()
-            .is_some_and(|path| crate::entity::load_feed::data_types_of(&path).iter().any(|kind| kind == "demo"))
+        path.flatten().is_some_and(|path| {
+            crate::entity::load_feed::data_types_of(&path)
+                .iter()
+                .any(|kind| kind == "demo")
+        })
     });
     let Some(location) = demo else {
         return Err(err);

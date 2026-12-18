@@ -7,7 +7,8 @@ fn workspace_root() -> std::path::PathBuf {
 fn framework_model() -> EntityModel {
     let root = workspace_root();
     let conf = MNode::parse_file(root.join("runtime/components/base/framework/conf/MoquiDefaultConf.xml")).unwrap();
-    EntityModel::load_directory(&conf, &root.join("runtime/components/base/framework/entity")).unwrap()
+    let framework = root.join("runtime/components/base/framework");
+    EntityModel::load_paths(&conf, &[&framework.join("entity"), &framework.join("test/entity")]).unwrap()
 }
 
 #[test]

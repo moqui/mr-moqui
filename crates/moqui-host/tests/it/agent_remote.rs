@@ -505,7 +505,7 @@ fn a_local_run_delegates_and_calls_mcp_tools_of_a_second_server_over_loopback() 
         let mut row = facade.make_value("moqui.agent.AgentRemoteA2a").unwrap();
         row.set("remoteId", Value::string("blocked"));
         row.set("cardUrl", Value::string(format!("{base}/.well-known/agent-card.json")));
-        row.set("allowedAgents", Value::string("*"));
+        row.set("allAgents", Value::string("Y"));
         row.create(&facade).unwrap();
         let catalog = moqui_llm::tools::catalog::Catalog::default().with_remotes(
             &facade,

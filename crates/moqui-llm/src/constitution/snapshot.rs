@@ -213,7 +213,9 @@ pub fn conversation_domains(facade: &EntityFacade, agent_domains: &[String], pat
     let Some(path) = path.map(|path| path.split(['?', '#']).next().unwrap_or(path).trim_end_matches('/')) else {
         return out;
     };
-    let path = path.strip_prefix("/qapps").map_or_else(|| path.to_string(), |rest| format!("/apps{rest}"));
+    let path = path
+        .strip_prefix("/qapps")
+        .map_or_else(|| path.to_string(), |rest| format!("/apps{rest}"));
     let rows = crate::run::quietly(|| {
         facade
             .find("moqui.agent.AgentScreenDomain")?

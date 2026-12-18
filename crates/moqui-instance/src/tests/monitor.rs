@@ -169,10 +169,10 @@ fn recovery_step(
     create(
         facade,
         "moqui.monitor.MonitorIncident",
-        json!({ "monitorIncidentId": format!("INC-{id}"), "instanceId": instance, "statusId": "Open", "severity": "major" }),
+        json!({ "monitorIncidentId": format!("INC-{id}"), "instanceId": instance, "statusId": "MicOpen", "severity": "major" }),
     );
     let mut decision = json!({ "recoveryDecisionId": format!("D-{id}"), "monitorIncidentId": format!("INC-{id}"), "action": action,
-                               "target": target, "recoveryAdapterId": "MANAGER", "statusId": "Approved" });
+                               "target": target, "recoveryAdapterId": "MANAGER", "statusId": "RcdApproved" });
     if let Some(approver) = approver {
         decision["approvedByUserId"] = json!(approver);
     }
@@ -181,7 +181,7 @@ fn recovery_step(
         facade,
         "moqui.monitor.RecoveryAction",
         json!({ "recoveryActionId": id, "recoveryDecisionId": format!("D-{id}"), "monitorIncidentId": format!("INC-{id}"), "action": action,
-                "target": target, "recoveryAdapterId": "MANAGER", "statusId": "Persisted" }),
+                "target": target, "recoveryAdapterId": "MANAGER", "statusId": "RcaPersisted" }),
     );
     id.to_string()
 }
@@ -190,7 +190,7 @@ fn recovery_step(
 fn wait_from(facade: &EntityFacade, action_id: &str, from: &str) -> String {
     let until = Instant::now() + Duration::from_secs(10);
     loop {
-        let status = field_of(facade, ACTION, "instanceActionId", action_id, "statusEnumId");
+        let status = field_of(facade, ACTION, "instanceActionId", action_id, "statusId");
         if (status != from && status != crate::actions::RUNNING) || Instant::now() > until {
             return status;
         }
@@ -267,7 +267,7 @@ fn the_recovery_restart_waits_for_its_lease_in_approval_mode_and_needs_machine_a
         "IatRestart"
     );
     assert_eq!(
-        field_of(&facade, ACTION, "instanceActionId", &action_id, "statusEnumId"),
+        field_of(&facade, ACTION, "instanceActionId", &action_id, "statusId"),
         crate::actions::WAITING
     );
     assert!(!fleet
@@ -341,11 +341,11 @@ fn a_cancelled_recovery_ends_the_waiting_action_and_its_lease() {
         "moqui.monitor.RecoveryAction",
         "recoveryActionId",
         &step,
-        &[("externalId", &action_id), ("statusId", "Running")],
+        &[("externalId", &action_id), ("statusId", "RcaRunning")],
     );
     assert!(sys(|| crate::recovery::cancel(&facade, &registry, &step, "cancelled")).unwrap());
     assert_eq!(
-        field_of(&facade, ACTION, "instanceActionId", &action_id, "statusEnumId"),
+        field_of(&facade, ACTION, "instanceActionId", &action_id, "statusId"),
         crate::actions::FAILED
     );
     assert!(registry.statement_of(&lease_id).is_none(), "the lease is still held");
@@ -440,7 +440,7 @@ fn an_instance_admin_outside_the_environments_group_is_refused_everywhere() {
         "moqui.monitor.RecoveryDecision",
         "recoveryDecisionId",
         "D-RG13",
-        &[("statusId", "AwaitingApproval")],
+        &[("statusId", "RcdAwaitingApproval")],
     );
     assert!(sys(|| crate::recovery::run(&factory, &facade, &registry, &step)).is_err());
 }

@@ -112,9 +112,9 @@
             const recovery = result.recovery || {}
             recoveryStopped = !!recovery.stopped
             decisionList = (recovery.decisions || []).map(row => Object.assign({}, row, {
-                decidedText: displayTime(row.decidedDate), waiting: row.statusId == 'Proposed' || row.statusId == 'AwaitingApproval'}))
+                decidedText: displayTime(row.decidedDate), waiting: row.statusId == 'RcdProposed' || row.statusId == 'RcdAwaitingApproval'}))
             const manualInstructions = row => {
-                if (row.statusId != 'AwaitingOperator') return ''
+                if (row.statusId != 'RcaAwaitingOperator') return ''
                 // Only Manual adapters enter AwaitingOperator and persist this exact request shape.
                 // Never expose controller bodies, callback credentials, or other request JSON fields.
                 try {
@@ -127,9 +127,9 @@
                 return ec.l10n.localize('Operator instructions are unavailable. Contact the recovery administrator before marking this action done.')
             }
             actionList = (recovery.actions || []).map(row => Object.assign({}, row, {
-                createdText: displayTime(row.createdDate), manualInstructions: manualInstructions(row), active: ['Persisted', 'Running', 'AwaitingOperator'].includes(row.statusId),
-                revertible: row.statusId == 'Succeeded' && !!row.undoJson}))
-            manualActionList = actionList.filter(row => row.statusId == 'AwaitingOperator')
+                createdText: displayTime(row.createdDate), manualInstructions: manualInstructions(row), active: ['RcaPersisted', 'RcaRunning', 'RcaAwaitingOperator'].includes(row.statusId),
+                revertible: row.statusId == 'RcaSucceeded' && !!row.undoJson}))
+            manualActionList = actionList.filter(row => row.statusId == 'RcaAwaitingOperator')
         }
     ]]></script></actions>
     <widgets>
@@ -162,7 +162,8 @@
                             <form-single name="UpdateIncident" transition="updateIncident" map="incident">
                                 <field name="incidentId"><default-field><hidden/></default-field></field>
                                 <field name="statusId"><default-field title="Status"><drop-down>
-                                    <option key="Open"/><option key="Mitigating"/><option key="Monitoring"/><option key="Reopened"/><option key="Resolved"/>
+                                    <entity-options key="${statusId}" text="${description}"><entity-find entity-name="moqui.basic.StatusItem" cache="true">
+                                        <econdition field-name="statusTypeId" value="MonitorIncident"/><order-by field-name="sequenceNum"/></entity-find></entity-options>
                                 </drop-down></default-field></field>
                                 <field name="severity"><default-field title="Severity"><drop-down>
                                     <option key="minor" text="Minor"/><option key="major" text="Major"/><option key="critical" text="Critical"/>
@@ -186,10 +187,11 @@
                             <field name="scoreText"><default-field title="Score"><display/></default-field></field>
                             <field name="support"><default-field title="Supporting"><display style="m-wrap-anywhere"/></default-field></field>
                             <field name="against"><default-field title="Contradicting"><display style="m-wrap-anywhere"/></default-field></field>
-                            <field name="statusId"><default-field title="Status"><display/></default-field></field>
+                            <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" key-field-name="statusId"
+                                text="${description}"/></default-field></field>
                             <field name="confirm"><default-field title="">
-                                <link url="confirmCause" text="Confirm" condition="statusId == 'hypothesis'" parameter-map="{incidentId:incidentId, causeSeqId:causeSeqId}"/>
-                                <link url="rejectCause" text="Reject" condition="statusId == 'hypothesis'" parameter-map="{incidentId:incidentId, causeSeqId:causeSeqId}"/>
+                                <link url="confirmCause" text="Confirm" condition="statusId == 'MccHypothesis'" parameter-map="{incidentId:incidentId, causeSeqId:causeSeqId}"/>
+                                <link url="rejectCause" text="Reject" condition="statusId == 'MccHypothesis'" parameter-map="{incidentId:incidentId, causeSeqId:causeSeqId}"/>
                             </default-field></field>
                             <columns type="mobile">
                                 <column><field-ref name="causeRank"/><field-ref name="title"/><field-ref name="scoreText"/><field-ref name="statusId"/></column>
@@ -242,7 +244,8 @@
                             <field name="target"><default-field title="Target"><display style="m-wrap-anywhere"/></default-field></field>
                             <field name="adapterId"><default-field title="Adapter"><display style="m-wrap-anywhere"/></default-field></field>
                             <field name="blastRadius"><default-field title="Blast radius"><display style="m-wrap-anywhere"/></default-field></field>
-                            <field name="statusId"><default-field title="Status"><display/></default-field></field>
+                            <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" key-field-name="statusId"
+                                text="${description}"/></default-field></field>
                             <field name="blockedReason"><default-field title="Why automation stopped"><display style="m-wrap-anywhere"/></default-field></field>
                             <field name="approve"><default-field title="">
                                 <link url="approveDecision" text="Approve" condition="waiting &amp;&amp; recoverAllowed" parameter-map="{incidentId:incidentId, decisionId:decisionId}" confirmation="Run ${action} ${target || ''} now?"/>
@@ -271,7 +274,8 @@
                             <field name="action"><default-field title="Action"><display/></default-field></field>
                             <field name="target"><default-field title="Target"><display style="m-wrap-anywhere"/></default-field></field>
                             <field name="adapterId"><default-field title="Adapter"><display style="m-wrap-anywhere"/></default-field></field>
-                            <field name="statusId"><default-field title="Status"><display/></default-field></field>
+                            <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" key-field-name="statusId"
+                                text="${description}"/></default-field></field>
                             <field name="resultingState"><default-field title="Result"><display style="m-wrap-anywhere"/></default-field></field>
                             <field name="verificationStatus"><default-field title="Verification"><display/></default-field></field>
                             <field name="manage"><default-field title="">
@@ -301,7 +305,8 @@
                             <field name="change"><default-field title="Baseline → candidate"><display/></default-field></field>
                             <field name="dataQuality"><default-field title="Data"><display/></default-field></field>
                             <field name="locality"><default-field title="Where"><display/></default-field></field>
-                            <field name="statusId"><default-field title="Status"><display/></default-field></field>
+                            <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" key-field-name="statusId"
+                                text="${description}"/></default-field></field>
                             <columns type="mobile">
                                 <column><field-ref name="metric"/><field-ref name="candidateVersion"/><field-ref name="baselineVersion"/><field-ref name="change"/></column>
                                 <column><field-ref name="dataQuality"/><field-ref name="locality"/><field-ref name="statusId"/></column>

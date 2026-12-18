@@ -512,8 +512,8 @@ function expireRoom(p) {
     find(OPEN).condition('chatRoomId', chatRoomId).condition('eventSeq', 'in', chunk).deleteAll()
     find(CHANGE).condition('chatRoomId', chatRoomId).condition('eventSeq', 'in', chunk).deleteAll()
     // a reminder of what went is not sent (phase 15's ChatMessageReminder: dropped, as for a message deleted)
-    find(REMINDER).condition('chatRoomId', chatRoomId).condition('eventSeq', 'in', chunk).condition('statusEnumId', 'CrmPending')
-      .updateAll({ statusEnumId: 'CrmDropped', reasonCode: 'messageGone' })
+    find(REMINDER).condition('chatRoomId', chatRoomId).condition('eventSeq', 'in', chunk).condition('statusId', 'CrmPending')
+      .updateAll({ statusId: 'CrmDropped', reasonCode: 'messageGone' })
     deletedCount += find(EVENT).condition('chatRoomId', chatRoomId).condition('eventSeq', 'in', chunk).deleteAll()
   }
   // the thread roots that stand: their count and last reply

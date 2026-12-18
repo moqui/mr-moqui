@@ -500,7 +500,10 @@ fn a_worker_reads_its_task_and_no_more() {
     let more = call("task_send", json!({"task": task, "message": "And the specs"}));
     let (_, _, sent) = session.go(factory, Mode::Manual, vec![more, Reply::text("Done.")]);
     let sent = sent.last().unwrap();
-    assert!(sent.contains("\"tree_gone\"") && sent.contains("Start a new task"), "{sent}");
+    assert!(
+        sent.contains("\"tree_gone\"") && sent.contains("Start a new task"),
+        "{sent}"
+    );
 
     // the same conversation with no worktree: one file of its own, which its user approved, and one of the user's
     let spec = "component://my-site/test/Site.spec.js";

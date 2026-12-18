@@ -46,6 +46,11 @@ const RUN_URL: &str = "https://ci.example.com/{repositoryPath}/runs/{runNum}/job
 
 /// The framework's rules as a server has them: its gitECA rules but the report definitions' pull (a test factory has no report
 /// services).
+/// The word of a run's, job's, deployment's, step's or runner's status.
+fn word(row: &moqui_core::entity::EntityValue) -> String {
+    crate::ci::word_of(row).unwrap_or_default()
+}
+
 fn framework_rules(fixture: &Fixture) {
     let mut xml =
         std::fs::read_to_string(moqui_core::context::framework_dir().join("service/Git.gitecas.xml")).unwrap();
@@ -175,7 +180,11 @@ fn statuses(fixture: &Fixture, repository: &str, commit: &str) -> BTreeMap<Strin
         .map(|row| {
             (
                 text(&row, "context"),
-                (text(&row, "state"), text(&row, "description"), text(&row, "targetUrl")),
+                (
+                    text(&row, "stateCode"),
+                    text(&row, "description"),
+                    text(&row, "targetUrl"),
+                ),
             )
         })
         .collect()
@@ -392,12 +401,7 @@ fn only_run(fixture: &Fixture, repository: &str, commit: &str) -> EntityValue {
 fn start_and_run(fixture: &Fixture, base: &str, run_id: &str, name: &str) -> (String, i32) {
     start(fixture);
     let job = job_named(fixture, run_id, name);
-    assert_eq!(
-        text(&job, "statusId"),
-        "running",
-        "job {name}: {}",
-        text(&job, "statusMessage")
-    );
+    assert_eq!(word(&job), "running", "job {name}: {}", text(&job, "statusMessage"));
     let job_run_id = text(&job, "gitJobRunId");
     let (_, job_token) = container_of(fixture, &job_run_id);
     let (code, _) = run_job(fixture, base, &job_run_id, &job_token);
@@ -450,7 +454,7 @@ fn a_push_runs_a_pipeline_on_the_fake_host_to_its_statuses() {
             text(&run, "pipelineName"),
             text(&run, "event"),
             text(&run, "refName"),
-            text(&run, "statusId"),
+            word(&run),
             text(&run, "trusted"),
             text(&run, "protectedRef"),
             text(&run, "runNum"),
@@ -469,8 +473,8 @@ fn a_push_runs_a_pipeline_on_the_fake_host_to_its_statuses() {
             WRITER.into()
         )
     );
-    assert_eq!(text(&job_named(&fixture, &run_id, "test"), "statusId"), "queued");
-    assert_eq!(text(&job_named(&fixture, &run_id, "after"), "statusId"), "waiting");
+    assert_eq!(word(&job_named(&fixture, &run_id, "test")), "queued");
+    assert_eq!(word(&job_named(&fixture, &run_id, "after")), "waiting");
     let pending = statuses(&fixture, "app", &commit);
     assert_eq!(pending["ci/check/test"].0, "pending");
     assert_eq!(pending["ci/check/after"].0, "pending");
@@ -480,11 +484,7 @@ fn a_push_runs_a_pipeline_on_the_fake_host_to_its_statuses() {
     let job = job_named(&fixture, &run_id, "test");
     let job_run_id = text(&job, "gitJobRunId");
     assert_eq!(
-        (
-            text(&job, "statusId"),
-            text(&job, "runnerPoolId"),
-            text(&job, "timeoutMinutes")
-        ),
+        (word(&job), text(&job, "runnerPoolId"), text(&job, "timeoutMinutes")),
         ("running".into(), "P_TRUSTED".into(), "20".into())
     );
     let hosts = FakeHosts::of(fixture.context.factory());
@@ -520,10 +520,7 @@ fn a_push_runs_a_pipeline_on_the_fake_host_to_its_statuses() {
     let (code, transport) = run_job(&fixture, &base, &job_run_id, &job_token);
     assert_eq!(code, 0);
     let job = job_named(&fixture, &run_id, "test");
-    assert_eq!(
-        (text(&job, "statusId"), text(&job, "exitCode")),
-        ("success".into(), "0".into())
-    );
+    assert_eq!((word(&job), text(&job, "exitCode")), ("success".into(), "0".into()));
     let log = log_of(&fixture, READER, &job_run_id);
     assert!(log.contains(&format!("hello from test at {commit}")), "{log}");
     assert!(log.contains("cache miss") && log.contains("$ Build"), "{log}");
@@ -552,7 +549,7 @@ fn a_push_runs_a_pipeline_on_the_fake_host_to_its_statuses() {
         .map(|step| match step {
             Value::Map(step) => format!(
                 "{}:{}",
-                to_plain_string(&step["statusId"]),
+                to_plain_string(&step["statusCode"]),
                 to_plain_string(&step["exitCode"])
             ),
             _ => String::new(),
@@ -742,11 +739,11 @@ fn a_push_runs_a_pipeline_on_the_fake_host_to_its_statuses() {
     );
 
     // the job that needed it is queued now, runs, and the run ends
-    assert_eq!(text(&job_named(&fixture, &run_id, "after"), "statusId"), "queued");
+    assert_eq!(word(&job_named(&fixture, &run_id, "after")), "queued");
     let (_, code) = start_and_run(&fixture, &base, &run_id, "after");
     assert_eq!(code, 0);
     let run = only_run(&fixture, "app", &commit);
-    assert_eq!(text(&run, "statusId"), "success");
+    assert_eq!(word(&run), "success");
     assert_eq!(statuses(&fixture, "app", &commit)["ci/check/after"].0, "success");
     // usage, for a quota
     let usage = ok(
@@ -815,7 +812,7 @@ fn a_failed_step_fails_the_job_skips_what_needs_it_and_a_retry_runs_it_again() {
     let (job_run_id, code) = start_and_run(&fixture, &base, &run_id, "test");
     assert_eq!(code, 1);
     let job = job_named(&fixture, &run_id, "test");
-    assert_eq!(text(&job, "statusId"), "failure");
+    assert_eq!(word(&job), "failure");
     let log = log_of(&fixture, WRITER, &job_run_id);
     assert!(
         log.contains("the build is broken") && log.contains("The step failed with exit code 1"),
@@ -832,14 +829,14 @@ fn a_failed_step_fails_the_job_skips_what_needs_it_and_a_retry_runs_it_again() {
         2
     );
     let after = job_named(&fixture, &run_id, "after");
-    assert_eq!(text(&after, "statusId"), "skipped");
+    assert_eq!(word(&after), "skipped");
     let ended = statuses(&fixture, "app", &commit);
     assert_eq!(ended["ci/check/test"].0, "failure");
     assert_eq!(
         (ended["ci/check/after"].0.as_str(), ended["ci/check/after"].1.as_str()),
         ("failure", "Skipped: job test did not succeed")
     );
-    assert_eq!(text(&only_run(&fixture, "app", &commit), "statusId"), "failure");
+    assert_eq!(word(&only_run(&fixture, "app", &commit)), "failure");
     assert!(FakeHosts::of(fixture.context.factory()).containers().is_empty());
 
     // a retry needs the update right, and makes a new attempt in the same run
@@ -859,8 +856,8 @@ fn a_failed_step_fails_the_job_skips_what_needs_it_and_a_retry_runs_it_again() {
     let next_id = to_plain_string(&retried["jobRunId"]);
     assert_ne!(next_id, job_run_id);
     assert_eq!(text(&job_named(&fixture, &run_id, "test"), "gitJobRunId"), next_id);
-    assert_eq!(text(&job_named(&fixture, &run_id, "after"), "statusId"), "waiting");
-    assert_eq!(text(&only_run(&fixture, "app", &commit), "statusId"), "queued");
+    assert_eq!(word(&job_named(&fixture, &run_id, "after")), "waiting");
+    assert_eq!(word(&only_run(&fixture, "app", &commit)), "queued");
     let (_, errors) = call(
         &fixture,
         WRITER,
@@ -876,9 +873,9 @@ fn a_failed_step_fails_the_job_skips_what_needs_it_and_a_retry_runs_it_again() {
         &format!("{SERVICES}.cancel#PipelineRun"),
         &[("pipelineRunId", s(&run_id))],
     );
-    assert_eq!(text(&only_run(&fixture, "app", &commit), "statusId"), "cancelled");
-    assert_eq!(text(&job_named(&fixture, &run_id, "test"), "statusId"), "cancelled");
-    assert_eq!(text(&job_named(&fixture, &run_id, "after"), "statusId"), "cancelled");
+    assert_eq!(word(&only_run(&fixture, "app", &commit)), "cancelled");
+    assert_eq!(word(&job_named(&fixture, &run_id, "test")), "cancelled");
+    assert_eq!(word(&job_named(&fixture, &run_id, "after")), "cancelled");
     assert_eq!(statuses(&fixture, "app", &commit)["ci/check/test"].0, "error");
     let (_, errors) = call(
         &fixture,
@@ -923,7 +920,7 @@ fn a_failed_step_fails_the_job_skips_what_needs_it_and_a_retry_runs_it_again() {
             ("refName", s("main")),
         ],
     );
-    assert_eq!(to_plain_string(&manual["statusId"]), "queued");
+    assert_eq!(to_plain_string(&manual["statusCode"]), "queued");
     // a run is for a ref itself: a revision expression would run an ancestor under the ref's name and its trust
     for ref_name in ["main~1", "refs/heads/main^1"] {
         let (_, errors) = call(
@@ -1074,7 +1071,7 @@ fn an_untrusted_run_waits_for_approval_and_gets_no_secrets_no_cache_writes_and_o
             text(&run, "trusted"),
             text(&run, "protectedRef"),
             text(&run, "approvalState"),
-            text(&run, "statusId")
+            word(&run)
         ),
         ("N".into(), "N".into(), "waiting".into(), "waiting".into())
     );
@@ -1098,7 +1095,7 @@ fn an_untrusted_run_waits_for_approval_and_gets_no_secrets_no_cache_writes_and_o
             text(&review_run, "event"),
             text(&review_run, "refName"),
             text(&review_run, "trusted"),
-            text(&review_run, "statusId"),
+            word(&review_run),
             text(&review_run, "triggeredByUserId"),
         ),
         (
@@ -1116,7 +1113,7 @@ fn an_untrusted_run_waits_for_approval_and_gets_no_secrets_no_cache_writes_and_o
     settled(&fixture);
     let offered_run = only_run(&fixture, "app", &offered);
     assert_eq!(
-        (text(&offered_run, "trusted"), text(&offered_run, "statusId")),
+        (text(&offered_run, "trusted"), word(&offered_run)),
         ("N".into(), "waiting".into())
     );
     // a merge request that stopped following its fork stays untrusted when it is run again
@@ -1186,7 +1183,7 @@ fn an_untrusted_run_waits_for_approval_and_gets_no_secrets_no_cache_writes_and_o
     assert!(errors.contains("does not wait for approval"), "{errors}");
     let run = rows(&fixture, "moqui.resource.GitPipelineRun", &[("pipelineRunId", &run_id)]).remove(0);
     assert_eq!(
-        (text(&run, "trusted"), text(&run, "approvedByUserId")),
+        (text(&run, "trusted"), text(&run, "decidedByUserId")),
         ("N".into(), WRITER.into())
     );
 
@@ -1242,7 +1239,7 @@ fn an_untrusted_run_waits_for_approval_and_gets_no_secrets_no_cache_writes_and_o
     );
     assert_eq!(start(&fixture), engine::Started { started: 0, refused: 1 });
     let after = job_named(&fixture, &run_id, "after");
-    assert_eq!(text(&after, "statusId"), "error");
+    assert_eq!(word(&after), "error");
     assert!(
         text(&after, "statusMessage").contains("takes untrusted runs"),
         "{}",
@@ -1331,10 +1328,7 @@ fn the_applications_check_refuses_holds_allows_and_lowers_a_run() {
     let (_work, commit) = pushed(&fixture, &base, "app", &[]);
     // the push: no decision, so the engine's own (trusted: queued), under the owner the check named
     let run = only_run(&fixture, "app", &commit);
-    assert_eq!(
-        (text(&run, "statusId"), text(&run, "ownerId")),
-        ("queued".into(), "GROUP_A".into())
-    );
+    assert_eq!((word(&run), text(&run, "ownerId")), ("queued".into(), "GROUP_A".into()));
     // refused: an error run whose statuses say why
     let mut request = outside_request("app", &commit);
     request.merge_request_id = Some("MR-REFUSED".into());
@@ -1342,7 +1336,7 @@ fn the_applications_check_refuses_holds_allows_and_lowers_a_run() {
     assert_eq!(refused.status, "error");
     let job = job_named(&fixture, &refused.pipeline_run_id, "test");
     assert_eq!(
-        (text(&job, "statusId"), text(&job, "statusMessage")),
+        (word(&job), text(&job, "statusMessage")),
         ("error".into(), "quotaExceeded: no runner minutes left".into())
     );
     assert_eq!(
@@ -1461,7 +1455,7 @@ fn a_merge_request_runs_its_pipelines_by_the_rule_and_a_merge_runs_the_push_pipe
             text(run, "trusted"),
             text(run, "protectedRef"),
             text(run, "hidden"),
-            text(run, "statusId"),
+            word(run),
         ),
         (
             "merge-request".into(),
@@ -1608,7 +1602,7 @@ fn a_hidden_merge_requests_run_is_hidden_and_only_its_job_token_fetches_its_head
             text(&run, "mergeRequestId"),
             text(&run, "hidden"),
             text(&run, "trusted"),
-            text(&run, "statusId"),
+            word(&run),
             text(&run, "triggeredByUserId"),
         ),
         (
@@ -1932,14 +1926,11 @@ fn a_job_token_reads_its_commit_of_its_repository_and_nothing_else() {
         assert_eq!(response.status, 403, "{method} {path}");
     }
     assert_eq!(
-        text(
-            &job_named(
-                &fixture,
-                &text(&only_run(&fixture, "app", &second), "pipelineRunId"),
-                "test"
-            ),
-            "statusId"
-        ),
+        word(&job_named(
+            &fixture,
+            &text(&only_run(&fixture, "app", &second), "pipelineRunId"),
+            "test"
+        )),
         "running"
     );
     // no token, an access token, plain HTTP, an endpoint that is not one
@@ -2058,17 +2049,13 @@ fn jobs_past_their_time_and_lost_containers_are_ended_and_cleaned_up() {
     let now = crate::ci::now_millis();
     // in time, its runner silent but its container there: left alone
     assert_eq!(end(now + 5_000), engine::Ended::default());
-    assert_eq!(text(&job_named(&fixture, &run_id, "test"), "statusId"), "running");
+    assert_eq!(word(&job_named(&fixture, &run_id, "test")), "running");
     // past the job's 20 minutes: an error, the container removed, the token dead, the next job skipped
     let ended = end(now + 21 * 60_000);
     assert_eq!((ended.timed_out, ended.lost), (1, 0));
     let job = job_named(&fixture, &run_id, "test");
     assert_eq!(
-        (
-            text(&job, "statusId"),
-            text(&job, "statusMessage"),
-            text(&job, "tokenHash")
-        ),
+        (word(&job), text(&job, "statusMessage"), text(&job, "tokenHash")),
         ("error".into(), "Timed out after 20 minutes".into(), token_hash.clone())
     );
     assert!(hosts.containers().is_empty());
@@ -2081,7 +2068,7 @@ fn jobs_past_their_time_and_lost_containers_are_ended_and_cleaned_up() {
         expected.2 = format!("https://ci.example.com/app/runs/1/jobs/{job_run_id}");
         expected
     });
-    assert_eq!(text(&only_run(&fixture, "app", &commit), "statusId"), "error");
+    assert_eq!(word(&only_run(&fixture, "app", &commit)), "error");
 
     // a container the host no longer has: the job is lost
     set(
@@ -2166,7 +2153,7 @@ fn jobs_past_their_time_and_lost_containers_are_ended_and_cleaned_up() {
     let fifth_run = text(&only_run(&fixture, "app", &fifth), "pipelineRunId");
     assert_eq!(start(&fixture), engine::Started { started: 0, refused: 1 });
     let failed = job_named(&fixture, &fifth_run, "test");
-    assert_eq!(text(&failed, "statusId"), "error");
+    assert_eq!(word(&failed), "error");
     assert!(
         text(&failed, "statusMessage").starts_with("the runner did not start:"),
         "{}",
@@ -2214,7 +2201,7 @@ fn a_file_that_is_not_valid_is_an_error_status_and_a_component_gets_the_built_in
     );
     let run = only_run(&fixture, "broken", &commit);
     assert_eq!(
-        (text(&run, "statusId"), text(&run, "statusMessage")),
+        (word(&run), text(&run, "statusMessage")),
         ("error".into(), "ci.xml line 3: job j has no <step>".into())
     );
     assert_eq!(
@@ -2234,7 +2221,7 @@ fn a_file_that_is_not_valid_is_an_error_status_and_a_component_gets_the_built_in
     let big = format!("<ci><!-- {} --></ci>", "x".repeat(300 * 1024));
     let commit = huge.push(&fixture, &[("ci.xml", big.as_str())], "main");
     let run = only_run(&fixture, "huge", &commit);
-    assert_eq!(text(&run, "statusId"), "error");
+    assert_eq!(word(&run), "error");
     assert!(
         text(&run, "statusMessage").contains("over this server's limit of 262144"),
         "{}",
@@ -2254,11 +2241,7 @@ fn a_file_that_is_not_valid_is_an_error_status_and_a_component_gets_the_built_in
     );
     let run = only_run(&fixture, "mr-thing", &commit);
     assert_eq!(
-        (
-            text(&run, "pipelineName"),
-            text(&run, "definitionSource"),
-            text(&run, "statusId")
-        ),
+        (text(&run, "pipelineName"), text(&run, "definitionSource"), word(&run)),
         ("component".into(), "builtin".into(), "queued".into())
     );
     let job = job_named(&fixture, &text(&run, "pipelineRunId"), "test");
@@ -3032,18 +3015,14 @@ fn a_registered_runner_registers_asks_for_a_job_and_runs_it() {
     let run_id = text(&only_run(&fixture, "app", &commit), "pipelineRunId");
     // the engine starts nothing for such a pool: the job waits for its runner
     assert_eq!(start(&fixture), engine::Started::default());
-    assert_eq!(text(&job_named(&fixture, &run_id, "build"), "statusId"), "queued");
+    assert_eq!(word(&job_named(&fixture, &run_id, "build")), "queued");
     let (status, claimed) = post("claim", &runner_token, "{}");
     assert_eq!(status, 200);
     let job_run_id = claimed["jobRunId"].as_str().unwrap().to_string();
     let job_token = claimed["token"].as_str().unwrap().to_string();
     let job = job_named(&fixture, &run_id, "build");
     assert_eq!(
-        (
-            text(&job, "statusId"),
-            text(&job, "runnerPoolId"),
-            text(&job, "gitJobRunId")
-        ),
+        (word(&job), text(&job, "runnerPoolId"), text(&job, "gitJobRunId")),
         ("running".into(), "P_MAC".into(), job_run_id.clone())
     );
     // one job at a time
@@ -3052,7 +3031,7 @@ fn a_registered_runner_registers_asks_for_a_job_and_runs_it() {
     assert!(busy.get("jobRunId").is_none(), "{busy}");
     let (code, _) = run_job(&fixture, &base, &job_run_id, &job_token);
     assert_eq!(code, 0);
-    assert_eq!(text(&job_named(&fixture, &run_id, "build"), "statusId"), "success");
+    assert_eq!(word(&job_named(&fixture, &run_id, "build")), "success");
     assert!(log_of(&fixture, WRITER, &job_run_id).contains("on the mac"));
     assert!(
         FakeHosts::of(fixture.context.factory()).calls().is_empty(),
@@ -3123,7 +3102,7 @@ fn a_job_in_an_environment_that_requires_approval_holds_its_run_for_another_main
     let commit = work.push(&fixture, &[("ci.xml", file)], "main");
     let run = only_run(&fixture, "deployed", &commit);
     assert_eq!(
-        (text(&run, "statusId"), text(&run, "approvalState")),
+        (word(&run), text(&run, "approvalState")),
         ("waiting".into(), "waiting".into())
     );
     assert!(
@@ -3140,7 +3119,7 @@ fn a_job_in_an_environment_that_requires_approval_holds_its_run_for_another_main
     ok(&fixture, "git.second", &approve, &[("pipelineRunId", s(&run_id))]);
     let run = only_run(&fixture, "deployed", &commit);
     assert_eq!(
-        (text(&run, "approvalState"), text(&run, "approvedByUserId")),
+        (text(&run, "approvalState"), text(&run, "decidedByUserId")),
         ("approved".into(), "git.second".into())
     );
     // an untrusted run (a fork's merge request) the application's check allows still waits for the environment
@@ -3189,11 +3168,7 @@ fn a_start_pass_is_outside_its_callers_transaction_and_a_rolled_back_claim_keeps
     }
     let job = job_named(&fixture, &text(&run, "pipelineRunId"), "test");
     assert_eq!(text(&job, "gitJobRunId"), job_run_id);
-    assert_eq!(
-        text(&job, "statusId"),
-        "running",
-        "its container runs: not queued again"
-    );
+    assert_eq!(word(&job), "running", "its container runs: not queued again");
     assert!(!text(&job, "instanceRef").is_empty());
 
     // a claim in a transaction that rolls back: queued again, its token's hash kept
@@ -3210,14 +3185,14 @@ fn a_start_pass_is_outside_its_callers_transaction_and_a_rolled_back_claim_keeps
         let mut job = crate::ci::one(&fixture.entity, "moqui.resource.GitJobRun", "gitJobRunId", &job_run_id)
             .unwrap()
             .unwrap();
-        job.set("statusId", s("running"));
+        job.set("statusId", s("GciRunning"));
         job.update(&fixture.entity).unwrap();
         let hash = text(&job, "tokenHash");
         crate::ci::engine::unclaim_for_test(&fixture.entity, &job_run_id, &hash);
         let job = crate::ci::one(&fixture.entity, "moqui.resource.GitJobRun", "gitJobRunId", &job_run_id)
             .unwrap()
             .unwrap();
-        assert_eq!(text(&job, "statusId"), "queued");
+        assert_eq!(word(&job), "queued");
         assert_eq!(
             crate::ci::token::job_token(&fixture.entity, &token).unwrap(),
             crate::ci::token::JobToken::Ended,
@@ -3251,7 +3226,7 @@ fn a_container_started_as_its_job_was_cancelled_is_removed() {
         "{actions:?}"
     );
     let job = job_named(&fixture, &text(&run, "pipelineRunId"), "test");
-    assert_eq!(text(&job, "statusId"), "cancelled");
+    assert_eq!(word(&job), "cancelled");
     assert!(text(&job, "instanceRef").is_empty());
 }
 
@@ -3317,7 +3292,7 @@ fn a_hidden_runs_artifact_is_its_users_and_the_authority_opens_only_artifacts_un
                 ("pipelineRunId", "R-H"),
                 ("repositoryId", "app"),
                 ("pipelineName", "review"),
-                ("statusId", "success"),
+                ("statusId", "GciSuccess"),
                 ("hidden", "Y"),
                 ("triggeredByUserId", READER),
             ],
@@ -3476,7 +3451,7 @@ fn a_job_cancelled_between_its_claim_and_its_start_gets_no_container() {
                 ("pipelineRunId", "R-C"),
                 ("repositoryId", "app"),
                 ("pipelineName", "check"),
-                ("statusId", "queued"),
+                ("statusId", "GciQueued"),
                 ("trusted", "Y"),
                 ("commitId", "0123456789012345678901234567890123456789"),
             ],
@@ -3488,7 +3463,7 @@ fn a_job_cancelled_between_its_claim_and_its_start_gets_no_container() {
                 ("gitJobRunId", "J-C"),
                 ("pipelineRunId", "R-C"),
                 ("jobName", "build"),
-                ("statusId", "queued"),
+                ("statusId", "GciQueued"),
                 ("image", "moqui-build:1"),
                 ("poolName", "linux"),
             ],
@@ -3543,7 +3518,7 @@ fn a_run_artifact_is_kept_by_its_service_and_read_at_its_location() {
                 ("pipelineRunId", "R-A"),
                 ("repositoryId", "app"),
                 ("pipelineName", "release"),
-                ("statusId", "success"),
+                ("statusId", "GciSuccess"),
                 ("trusted", "Y"),
             ],
         );

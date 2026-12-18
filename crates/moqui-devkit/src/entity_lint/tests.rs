@@ -563,6 +563,84 @@ fn a_dialect_option_change_is_reported() {
     );
 }
 
+/// A field, its index and foreign key, and an entity go without an error once a release had them deprecated. One that was
+/// not, or that may not be empty, is still an error.
+#[test]
+fn what_a_release_deprecated_may_go_in_the_next() {
+    let released = r#"<entity entity-name="Grant" package="app">
+        <field name="grantId" type="id" is-pk="true"/>
+        <field name="ownerId" type="id" deprecated="true"/>
+        <field name="note" type="text-medium"/>
+        <field name="codeText" type="text-medium" not-null="true" deprecated="true"/>
+        <relationship type="one" related="app.Owner"/>
+        <index name="GRANT_OWNER"><index-field name="ownerId"/><index-field name="note"/></index>
+    </entity>
+    <entity entity-name="Owner" package="app"><field name="ownerId" type="id" is-pk="true"/></entity>
+    <entity entity-name="Old" package="app" deprecated="true"><field name="oldId" type="id" is-pk="true"/></entity>"#;
+    let snapshot = through_file(&capture(CONF, released), "deprecated");
+    let cut = |text: &str, parts: &[&str]| {
+        parts.iter().fold(text.to_string(), |text, part| {
+            assert!(text.contains(part), "{part}");
+            text.replacen(part, "", 1)
+        })
+    };
+    let owner = [
+        r#"<field name="ownerId" type="id" deprecated="true"/>"#,
+        r#"<relationship type="one" related="app.Owner"/>"#,
+        r#"<index name="GRANT_OWNER"><index-field name="ownerId"/><index-field name="note"/></index>"#,
+        r#"<entity entity-name="Old" package="app" deprecated="true"><field name="oldId" type="id" is-pk="true"/></entity>"#,
+    ];
+    let report = compare(&snapshot, &capture(CONF, &cut(released, &owner)));
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    for retired in ["app.Grant.ownerId: retired", "app.Old: retired"] {
+        assert!(
+            report.review.iter().any(|line| line.contains(retired)),
+            "{retired}: {:?}",
+            report.review
+        );
+    }
+    // only the mark changed: nothing to report
+    let unmarked = released.replace(r#" deprecated="true""#, "");
+    assert!(compare(&snapshot, &capture(CONF, &unmarked)).errors.is_empty());
+    for (part, field) in [
+        (r#"<field name="note" type="text-medium"/>"#, "app.Grant.note: removed"),
+        (
+            r#"<field name="codeText" type="text-medium" not-null="true" deprecated="true"/>"#,
+            "app.Grant.codeText: removed",
+        ),
+    ] {
+        let changed = cut(released, &[owner[2], part]);
+        let errors = compare(&snapshot, &capture(CONF, &changed)).errors;
+        assert!(errors.iter().any(|line| line.contains(field)), "{field}: {errors:?}");
+    }
+}
+
+/// A foreign key between a log and any other entity is an error, either way round; one between logs, or `one-nofk`, is not.
+#[test]
+fn a_foreign_key_to_or_from_a_log_is_reported() {
+    let conf = MNode::parse_text("conf.xml", CONF).unwrap();
+    let xml = r#"<entity entity-name="Log" package="app" use="logging"><field name="logId" type="id" is-pk="true"/>
+            <field name="ownerId" type="id"/><field name="otherId" type="id"/>
+            <relationship type="one" related="app.Owner"/>
+            <relationship type="one" title="Other" related="app.Log"><key-map field-name="otherId" related="logId"/></relationship>
+        </entity>
+        <entity entity-name="Owner" package="app"><field name="ownerId" type="id" is-pk="true"/>
+            <field name="logId" type="id"/><field name="lastLogId" type="id"/>
+            <relationship type="one" related="app.Log"/>
+            <relationship type="one-nofk" title="Last" related="app.Log"><key-map field-name="lastLogId" related="logId"/></relationship>
+        </entity>"#;
+    let report = rules::lint(&model(&conf, xml), &MemoryIndex::default());
+    let errors: Vec<_> = report
+        .errors
+        .iter()
+        .filter(|e| e.starts_with("log-foreign-key"))
+        .collect();
+    assert_eq!(
+        errors,
+        ["log-foreign-key app.Log.app.Owner", "log-foreign-key app.Owner.app.Log"]
+    );
+}
+
 /// LocalizedEntityField's key fits a MySQL utf8mb4 index (768 characters): with `pkValue` `text-short` it is 636, where
 /// three `text-medium` parts and the locale were 828 and the table was refused (Data-Model-Review, Mechanical).
 #[test]
@@ -580,4 +658,29 @@ fn localized_entity_field_key_fits_a_mysql_index() {
         .filter(|e| e.starts_with("oversize-key") && e.contains("LocalizedEntityField"))
         .collect();
     assert!(oversize.is_empty(), "{oversize:?}");
+}
+
+/// A seed value longer than its field's type holds loads on PostgreSQL, whose `text-medium` has no bound, and on MySQL
+/// stops its file and then every file that names its rows: it is refused, in an attribute and in a child element.
+#[test]
+fn a_seed_text_longer_than_its_type_is_refused() {
+    let conf = MNode::parse_text("conf.xml", CONF).unwrap();
+    let xml = r#"<entity entity-name="Note" package="app"><field name="noteId" type="id" is-pk="true"/>
+        <field name="words" type="text-medium"/><field name="seen" type="date-time"/></entity>"#;
+    let model = model(&conf, xml);
+    let hits = |words: &str, body: &str| {
+        let text = format!(r#"<app.Note noteId="N" words="{words}" seen="{body}"/>"#);
+        let row = MNode::parse_text("data.xml", &text).unwrap();
+        let mut hits = Vec::new();
+        assert!(data::record(&row, &model, None, &mut |target| hits.push(target)));
+        hits
+    };
+    let (most, over) = ("é".repeat(255), "é".repeat(256));
+    assert!(hits(&most, &over).is_empty());
+    assert_eq!(hits(&over, ""), ["long:app.Note.words"]);
+    let row = format!(r#"<app.Note noteId="N"><words>{over}</words></app.Note>"#);
+    let row = MNode::parse_text("data.xml", &row).unwrap();
+    let mut nested = Vec::new();
+    assert!(data::record(&row, &model, None, &mut |target| nested.push(target)));
+    assert_eq!(nested, ["long:app.Note.words"]);
 }

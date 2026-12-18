@@ -269,6 +269,31 @@ fn postmaster_memory_stays_small_for_both_roles() {
     }
 }
 
+/// Only a cluster marked as scratch runs without waiting for the disk.
+#[test]
+fn a_scratch_cluster_alone_does_not_sync() {
+    for (scratch, expected) in [(false, "on"), (true, "off")] {
+        let dir = temp_cluster_dir();
+        let _guard = DirGuard(dir.clone());
+        if scratch {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(SCRATCH_MARK), "").unwrap();
+        }
+        let (_cluster, driver) = EmbeddedCluster::start_with(&dir, &StartOptions::new(20)).unwrap();
+        let mut conn = driver.connect_postgres().unwrap();
+        for name in ["fsync", "full_page_writes", "synchronous_commit"] {
+            let rows = conn
+                .query_once(&format!("SELECT current_setting('{name}') AS value"), &[])
+                .unwrap();
+            assert_eq!(
+                rows[0].get("value"),
+                Some(&Value::string(expected)),
+                "{name}, scratch {scratch}"
+            );
+        }
+    }
+}
+
 /// Process count and the RSS and PSS sums, in kB, of a postmaster and its children.
 #[cfg(target_os = "linux")]
 fn cluster_memory(postmaster: u32) -> (usize, u64, u64) {

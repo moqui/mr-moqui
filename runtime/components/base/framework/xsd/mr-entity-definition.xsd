@@ -119,7 +119,9 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:enumeration value="analytical"><xs:annotation><xs:documentation>analytical entities with data
                         typically derived from transactional data</xs:documentation></xs:annotation></xs:enumeration>
                     <xs:enumeration value="logging"><xs:annotation><xs:documentation>entities used for logging with
-                        non-transactional data that is generated in high volumes and used mostly for auditing and analytics</xs:documentation></xs:annotation></xs:enumeration>
+                        non-transactional data that is generated in high volumes and used mostly for auditing and analytics;
+                        a relationship between one and any other entity is one-nofk, so that logs may be kept in a
+                        database of their own (moqui lint reports a new foreign key)</xs:documentation></xs:annotation></xs:enumeration>
                 </xs:restriction></xs:simpleType>
             </xs:attribute>
             <xs:attribute name="sequence-primary-use-uuid" type="boolean" default="false">
@@ -356,12 +358,46 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:sequence>
                 <xs:element minOccurs="0" ref="description"/>
                 <xs:element maxOccurs="unbounded" ref="index-field"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="include-field"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="econdition">
+                    <xs:annotation><xs:documentation>
+                        A partial index: only the rows that meet every econdition are in it. Takes field-name, operator
+                        (is-null, is-not-null, equals or not-equals) and a literal value. A find uses it only when its own
+                        conditions imply these: a date-filter (no thruDate, or a later one) does not imply thruDate
+                        is-null. Postgres and SQLite have partial indexes; elsewhere the index is over every row, and not
+                        unique.
+                    </xs:documentation></xs:annotation>
+                </xs:element>
             </xs:sequence>
             <xs:attribute name="name" type="xs:string" use="required"/>
             <xs:attribute name="unique" default="false" type="boolean"/>
+            <xs:attribute name="nulls-equal" default="false" type="boolean">
+                <xs:annotation><xs:documentation>
+                    True on a unique index: two rows with the same values and the same field empty are refused, where by
+                    default each empty value is different from every other. On Postgres 15 and later (NULLS NOT DISTINCT);
+                    elsewhere the services keep the rule.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="method" default="btree">
+                <xs:annotation><xs:documentation>
+                    brin, on Postgres, keeps a small summary of each range of pages: for a large table found by a range of
+                    a date its rows are written in the order of. It cannot be unique or sort a find. Elsewhere btree.
+                </xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token">
+                    <xs:enumeration value="btree"/><xs:enumeration value="brin"/>
+                </xs:restriction></xs:simpleType>
+            </xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="index-field">
+        <xs:complexType>
+            <xs:attribute name="name" type="xs:string" use="required"/>
+            <xs:attribute name="descending" default="false" type="boolean"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="include-field">
+        <xs:annotation><xs:documentation>A field kept in the index beside its key, on Postgres, so a find that selects only
+            the index's fields does not read the table.</xs:documentation></xs:annotation>
         <xs:complexType><xs:attribute name="name" type="xs:string" use="required"/></xs:complexType>
     </xs:element>
 

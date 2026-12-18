@@ -32,8 +32,8 @@ use moqui_core::rust_service;
 use super::file::Event;
 use super::queue::{self, RunRequest};
 use super::{
-    engine, field, field_value, int, is_yes, long, millis, JOB_RUN, JOB_STEP, PIPELINE_RUN, RUNNER_USAGE, RUN_ARTIFACT,
-    TEST_FAILURE,
+    engine, field, field_value, int, is_yes, long, millis, status_value, word_of, JOB_RUN, JOB_STEP, PIPELINE_RUN,
+    RUNNER_USAGE, RUN_ARTIFACT, TEST_FAILURE,
 };
 use crate::values::map;
 use crate::GitProvider;
@@ -255,8 +255,10 @@ fn run_value(run: &EntityValue) -> Value {
         ("protectedRef", Value::Bool(is_yes(run, "protectedRef"))),
         ("hidden", Value::Bool(is_yes(run, "hidden"))),
         copy("approvalState"),
-        copy("approvedByUserId"),
+        ("approvedByUserId", field_value(run, "decidedByUserId")),
+        ("approvedDate", field_value(run, "decidedDate")),
         copy("statusId"),
+        ("statusCode", crate::ci::opt(crate::ci::word_of(run))),
         copy("statusMessage"),
         ("environmentId", field_value(run, "gitCiEnvironmentId")),
         copy("retryOfRunId"),
@@ -299,6 +301,7 @@ fn job_value(run: &EntityValue, job: &EntityValue) -> Value {
         copy("runnerId"),
         copy("image"),
         copy("statusId"),
+        ("statusCode", crate::ci::opt(crate::ci::word_of(job))),
         copy("statusMessage"),
         copy("exitCode"),
         copy("timeoutMinutes"),
@@ -389,7 +392,8 @@ fn queued_list(runs: &[queue::Queued]) -> Value {
                     ("pipelineRunId", Value::string(&run.pipeline_run_id)),
                     ("runNum", int(run.run_num)),
                     ("pipelineName", Value::string(&run.pipeline_name)),
-                    ("statusId", Value::string(&run.status)),
+                    ("statusId", status_value(PIPELINE_RUN, &run.status)),
+                    ("statusCode", Value::string(&run.status)),
                 ])
             })
             .collect(),
@@ -507,6 +511,9 @@ fn find_pipeline_runs(parameters: &Parameters, facade: &EntityFacade) -> Out {
             find = find.eq(name, Value::string(value));
         }
     }
+    if let Some(word) = text(parameters, "statusCode") {
+        find = find.eq("statusId", status_value(PIPELINE_RUN, word));
+    }
     let rows = find.order_by("runNum", true).limit(5000).list()?;
     let visible: Vec<&EntityValue> = rows
         .iter()
@@ -591,7 +598,7 @@ fn get_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 copy("stepSeq"),
                 copy("stepName"),
                 copy("command"),
-                copy("statusId"),
+                copy("statusCode"),
                 copy("exitCode"),
                 copy("firstChunkSeq"),
                 copy("startedDate"),
@@ -712,6 +719,7 @@ fn get_job_log(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ("logBytes", int(read.log_bytes)),
         ("finished", Value::Bool(read.finished)),
         ("statusId", field_value(&job, "statusId")),
+        ("statusCode", crate::ci::opt(crate::ci::word_of(&job))),
     ]))
 }
 
@@ -1005,7 +1013,8 @@ fn run_pipeline(parameters: &Parameters, facade: &EntityFacade) -> Out {
     Ok(out([
         ("pipelineRunId", Value::string(&run.pipeline_run_id)),
         ("runNum", int(run.run_num)),
-        ("statusId", Value::string(&run.status)),
+        ("statusId", status_value(PIPELINE_RUN, &run.status)),
+        ("statusCode", Value::string(&run.status)),
     ]))
 }
 
@@ -1077,7 +1086,8 @@ fn rerun_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     Ok(out([
         ("pipelineRunId", Value::string(&next.pipeline_run_id)),
         ("runNum", int(next.run_num)),
-        ("statusId", Value::string(&next.status)),
+        ("statusId", status_value(PIPELINE_RUN, &next.status)),
+        ("statusCode", Value::string(&next.status)),
     ]))
 }
 
@@ -1088,7 +1098,10 @@ fn cancel_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return none();
     };
     match engine::cancel_run(facade, &field(&run, "pipelineRunId").unwrap_or_default()) {
-        Ok(()) => Ok(out([("statusId", Value::string("cancelled"))])),
+        Ok(()) => Ok(out([
+            ("statusId", status_value(PIPELINE_RUN, "cancelled")),
+            ("statusCode", Value::string("cancelled")),
+        ])),
         Err(err) => {
             add_caught(err.message(), &err);
             none()
@@ -1115,7 +1128,8 @@ fn retry_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     match engine::retry_job(facade, &field(&job, "gitJobRunId").unwrap_or_default()) {
         Ok(id) => Ok(out([
             ("jobRunId", Value::string(id)),
-            ("statusId", Value::string("queued")),
+            ("statusId", status_value(JOB_RUN, "queued")),
+            ("statusCode", Value::string("queued")),
         ])),
         Err(err) => {
             add_caught(err.message(), &err);
@@ -1162,7 +1176,8 @@ fn approve_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
         current_user(),
     ) {
         Ok(()) => Ok(out([
-            ("statusId", Value::string("queued")),
+            ("statusId", status_value(JOB_RUN, "queued")),
+            ("statusCode", Value::string("queued")),
             ("approvalState", Value::string("approved")),
         ])),
         Err(err) => {
@@ -1214,7 +1229,7 @@ fn get_runner_usage(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let running = match &scope {
         (Some(repository), _) => facade
             .find(JOB_RUN)?
-            .eq("statusId", Value::string("running"))
+            .eq("statusId", status_value(JOB_RUN, "running"))
             .eq("repositoryId", Value::string(repository))
             .count()?,
         _ => 0,

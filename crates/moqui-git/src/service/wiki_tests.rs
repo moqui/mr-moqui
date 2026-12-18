@@ -1605,18 +1605,70 @@ fn search_and_page_lists_leave_out_what_a_user_may_not_view() {
     assert_eq!(field(document, "updatedDate"), BASE_TIME.to_string());
     assert_eq!(field(document, "restrictView"), "N");
     assert!(field(document, "content").contains("How we work."));
-    // deleted after it was found: there is nothing to index, and that is no error
+    // deleted after it was found: it is a deletion, which takes it out of the index, and no error
     moqui_core::service::register_callback(&format!("{WIKI}.get#WikiPageFile"), Arc::new(Deletes(facade.clone())));
     let out = indexed();
-    let Some(Value::Map(document)) = out.get("document") else {
-        panic!("no document: {out:?}");
-    };
-    assert!(!document.contains_key("content"), "{document:?}");
+    assert_eq!(out.get("deleted"), Some(&Value::Bool(true)), "{out:?}");
     assert!(
         !exists(&ctx, "dbresource://WikiSpace/PUB/Welcome Guide.md"),
         "it was there until then"
     );
     assert_eq!(errors(), "");
+    // and gone before it was found, the same
+    let out = indexed();
+    assert_eq!(out.get("deleted"), Some(&Value::Bool(true)), "{out:?}");
+    assert_eq!(errors(), "");
+}
+
+/// A page whose file cannot be looked at (its folder listed but not searched, as a permission or a network file system's
+/// failure leaves it) is kept in the search index, with a warning and no error; once it is certainly not there, it
+/// leaves it.
+#[cfg(unix)]
+#[test]
+fn a_page_that_cannot_be_looked_at_is_kept_in_the_index() {
+    use std::os::unix::fs::PermissionsExt;
+    let (ctx, facade) = setup();
+    let _entered = ctx.enter();
+    let dir = std::env::temp_dir().join(format!("wiki-keep-{}", std::process::id()));
+    let folder = dir.join("Files/Sub");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(dir.join("Files.md"), "# Files\n").unwrap();
+    std::fs::write(folder.join("Page.md"), "# Page\n").unwrap();
+    let root = format!("file://{}", dir.join("Files.md").display());
+    row(
+        &facade,
+        "moqui.resource.wiki.WikiSpace",
+        &[("wikiSpaceId", text("FILES")), ("rootPageLocation", text(&root))],
+    );
+    let indexed = |path: &str| {
+        let mut document = IndexMap::default();
+        document.insert("wikiSpaceId".to_string(), text("FILES"));
+        document.insert("pagePath".to_string(), text(path));
+        call_named(
+            &format!("{WIKI}.get#WikiPageManualDocumentData"),
+            &[
+                ("dataDocumentId", text("TestWikiPage")),
+                ("document", Value::Map(document)),
+            ],
+        )
+    };
+    let there = indexed("Sub/Page");
+    assert!(matches!(there.get("document"), Some(Value::Map(_))), "{there:?}");
+    // a page not found where its folder cannot be searched: whether its file is there cannot be told
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let kept = indexed("Sub/Other");
+    let said = errors();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_ne!(
+        kept.get("deleted"),
+        Some(&Value::Bool(true)),
+        "kept while it cannot be looked at: {kept:?}"
+    );
+    assert_eq!(said, "", "kept with a warning, not an error");
+    // where it can be told, it is certainly not there
+    let gone = indexed("Sub/Other");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(gone.get("deleted"), Some(&Value::Bool(true)), "{gone:?}");
 }
 
 /// Deletes the file of a page of this test's database as soon as it was found.

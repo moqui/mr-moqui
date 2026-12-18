@@ -536,7 +536,7 @@ fn read_versions(keyring_key: &Key32, facade: &EntityFacade, purpose: &str) -> R
     for row in rows.iter() {
         let generation: u64 = text(row, "generation").trim().parse().unwrap_or(0);
         read.highest = read.highest.max(generation);
-        if text(row, "state") == RETIRED {
+        if text(row, "stateCode") == RETIRED {
             continue;
         }
         match open_row(keyring_key, purpose, row) {
@@ -545,7 +545,7 @@ fn read_versions(keyring_key: &Key32, facade: &EntityFacade, purpose: &str) -> R
                 "the {ENTITY} row {} ({purpose}, generation {generation}, {}) does not open under this server's \
                  keyring (changed, or of another seal); it is left out",
                 text(row, "secretKeyringId"),
-                text(row, "state")
+                text(row, "stateCode")
             ),
         }
     }
@@ -556,7 +556,7 @@ fn read_versions(keyring_key: &Key32, facade: &EntityFacade, purpose: &str) -> R
 fn open_row(keyring_key: &Key32, purpose: &str, row: &crate::entity::EntityValue) -> Option<Version> {
     let key_id = text(row, "secretKeyringId");
     let generation: u64 = text(row, "generation").trim().parse().ok()?;
-    let state = text(row, "state");
+    let state = text(row, "stateCode");
     let until = Until {
         verify: text(row, "verifyUntilMillis").trim().parse().ok(),
         previous: text(row, "previousUntilMillis").trim().parse().ok(),
@@ -662,7 +662,7 @@ fn create_version_in(
             row.set("secretKeyringId", Value::string(id.as_str()));
             row.set("purpose", Value::string(purpose));
             row.set("generation", Value::I64(stored_generation));
-            row.set("state", Value::string(state));
+            row.set("stateCode", Value::string(state));
             row.set("verifyUntilMillis", Value::Null);
             row.set("previousUntilMillis", previous_until.map_or(Value::Null, Value::I64));
             row.set(
@@ -1377,10 +1377,10 @@ pub(crate) fn promote(
             else {
                 return Ok(false);
             };
-            if text(&row, "state") != PENDING {
+            if text(&row, "stateCode") != PENDING {
                 return Ok(false);
             }
-            row.set("state", Value::string(ACTIVE));
+            row.set("stateCode", Value::string(ACTIVE));
             row.set(
                 "wrappedKey",
                 Value::string(wrap_row(
@@ -1572,7 +1572,7 @@ pub fn cluster_beat(keeper: &Keeper, facade: &EntityFacade, instance_id: &str, l
     let mut now_seen: BTreeMap<String, String> = BTreeMap::new();
     let mut pending: Vec<(String, String, Option<jiff::Timestamp>)> = Vec::new();
     for row in rows.iter() {
-        let state = text(row, "state");
+        let state = text(row, "stateCode");
         if state == ACTIVE || state == PENDING {
             let entry = now_seen.entry(text(row, "purpose")).or_default();
             entry.push_str(&text(row, "secretKeyringId"));
@@ -1758,7 +1758,7 @@ fn demote_version(
                     version.key_id
                 )));
             };
-            row.set("state", Value::string(DECRYPT_ONLY));
+            row.set("stateCode", Value::string(DECRYPT_ONLY));
             row.set("verifyUntilMillis", verify_until.map_or(Value::Null, Value::I64));
             row.set("previousUntilMillis", Value::Null);
             row.set("floorGeneration", Value::Null);
@@ -2139,7 +2139,7 @@ pub fn inventory(keeper: &Keeper, facade: &EntityFacade) -> Result<Vec<serde_jso
                 "keyId": text(row, "secretKeyringId"),
                 "purpose": text(row, "purpose"),
                 "generation": text(row, "generation").trim().parse::<u64>().unwrap_or(0),
-                "state": text(row, "state"),
+                "state": text(row, "stateCode"),
                 "createdDate": text(row, "createdDate"),
                 "createdMillis": match row.get("createdDate") {
                     Some(Value::Timestamp(at)) => Some(at.as_millisecond()),

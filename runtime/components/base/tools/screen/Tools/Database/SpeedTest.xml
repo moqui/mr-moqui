@@ -39,6 +39,8 @@ along with this software (see the LICENSE.md file). If not, see
                     callsPerSecond: (calls / milliseconds) * 1000})
             }
 
+            // a table only this screen writes
+            const ROW = "moqui.database.SpeedTestRow"
             const nowTs = ec.user.nowTimestamp
             let calls = baseCallsNum * 2
 
@@ -76,48 +78,46 @@ along with this software (see the LICENSE.md file). If not, see
                 for (let i = 0; i < calls; i++) ec.entity.find("moqui.basic.Enumeration").condition("enumTypeId", "EntitySyncArtifactAppl").useCache(false).list()
             })
 
-            // direct CrUD, for the database entity and the NoSQL one (a group this configuration may not have)
-            for (const entityName of ["moqui.test.TestEntity", "moqui.test.TestNoSqlEntity"]) {
-                const created = []
-                timed("direct create with sequenced ID", entityName, calls, () => {
-                    for (let i = 0; i < calls; i++) {
-                        const ev = ec.entity.makeValue(entityName)
-                        ev.setFields({testMedium: "Medium " + i, testLong: "Long " + i, testIndicator: "Y", testDateTime: nowTs,
-                            testNumberInteger: i, testNumberDecimal: String(i + 0.5)}, true, null, null)
-                        ev.setSequencedIdPrimary()
-                        ev.create()
-                        created.push(ev)
-                    }
-                })
-                timed("direct create with preset ID", entityName, calls, () => {
-                    for (let i = 0; i < calls; i++) {
-                        const ev = ec.entity.makeValue(entityName)
-                        ev.setFields({testId: "speed" + i, testMedium: "Medium " + i, testLong: "Long " + i, testIndicator: "Y",
-                            testDateTime: nowTs, testNumberInteger: i, testNumberDecimal: String(i + 0.5)}, true, null, null)
-                        ev.create()
-                        created.push(ev)
-                    }
-                })
-                timed("direct update", entityName, created.length || 1, () => {
-                    for (const ev of created) { ev.testMedium = ev.testMedium + " - Updated"; ev.update() }
-                })
-                timed("direct delete", entityName, created.length || 1, () => {
-                    for (const ev of created) ev.delete()
-                })
-            }
+            // direct CrUD
+            const created = []
+            timed("direct create with sequenced ID", ROW, calls, () => {
+                for (let i = 0; i < calls; i++) {
+                    const ev = ec.entity.makeValue(ROW)
+                    ev.setFields({textMedium: "Medium " + i, textLong: "Long " + i, indicator: "Y", rowDate: nowTs,
+                        integerValue: i, decimalValue: String(i + 0.5)}, true, null, null)
+                    ev.setSequencedIdPrimary()
+                    ev.create()
+                    created.push(ev)
+                }
+            })
+            timed("direct create with preset ID", ROW, calls, () => {
+                for (let i = 0; i < calls; i++) {
+                    const ev = ec.entity.makeValue(ROW)
+                    ev.setFields({speedTestRowId: "speed" + i, textMedium: "Medium " + i, textLong: "Long " + i, indicator: "Y",
+                        rowDate: nowTs, integerValue: i, decimalValue: String(i + 0.5)}, true, null, null)
+                    ev.create()
+                    created.push(ev)
+                }
+            })
+            timed("direct update", ROW, created.length || 1, () => {
+                for (const ev of created) { ev.textMedium = ev.textMedium + " - Updated"; ev.update() }
+            })
+            timed("direct delete", ROW, created.length || 1, () => {
+                for (const ev of created) ev.delete()
+            })
 
             // service CrUD
             const createdIds = []
-            timed("service create with sequenced ID", "moqui.test.TestEntity", calls, () => {
-                for (let i = 0; i < calls; i++) createdIds.push(ec.service.sync().name("create#moqui.test.TestEntity").parameters({
-                    testMedium: "Medium " + i, testLong: "Long " + i, testIndicator: "Y", testDateTime: nowTs,
-                    testNumberInteger: i, testNumberDecimal: String(i + 0.5)}).call().testId)
+            timed("service create with sequenced ID", ROW, calls, () => {
+                for (let i = 0; i < calls; i++) createdIds.push(ec.service.sync().name("create#" + ROW).parameters({
+                    textMedium: "Medium " + i, textLong: "Long " + i, indicator: "Y", rowDate: nowTs,
+                    integerValue: i, decimalValue: String(i + 0.5)}).call().speedTestRowId)
             })
-            timed("service update", "moqui.test.TestEntity", createdIds.length || 1, () => {
-                for (const id of createdIds) ec.service.sync().name("update#moqui.test.TestEntity").parameters({testId: id, testMedium: "Updated Text"}).call()
+            timed("service update", ROW, createdIds.length || 1, () => {
+                for (const id of createdIds) ec.service.sync().name("update#" + ROW).parameters({speedTestRowId: id, textMedium: "Updated Text"}).call()
             })
-            timed("service delete", "moqui.test.TestEntity", createdIds.length || 1, () => {
-                for (const id of createdIds) ec.service.sync().name("delete#moqui.test.TestEntity").parameters({testId: id}).call()
+            timed("service delete", ROW, createdIds.length || 1, () => {
+                for (const id of createdIds) ec.service.sync().name("delete#" + ROW).parameters({speedTestRowId: id}).call()
             })
 
             // service call

@@ -743,8 +743,12 @@ fn authenticate_takes_the_a2a_client_of_the_key() {
             ("userId", "ann"),
             ("loginKey", &hash),
             ("scopes", "gateway"),
-            ("allowedAgents", "assist"),
+            ("limitAgents", "Y"),
         ],
+    );
+    row(
+        "moqui.llm.LlmApiClientAgent",
+        &[("llmApiClientId", "A2A_CLIENT"), ("agentId", "assist")],
     );
     assert_eq!(agents_of(), Ok(None), "a gateway client bounds the gateway only");
     set("gateway,a2a", "N");

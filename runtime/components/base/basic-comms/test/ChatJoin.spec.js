@@ -158,7 +158,7 @@ feature("a person an app keeps from the link's maker gets a link that does not e
         decided.decided != true
         errors.includes("not found")
         member == null
-        request.statusEnumId == "CjrPending"
+        request.statusId == "CjrPending"
     }
 })
 

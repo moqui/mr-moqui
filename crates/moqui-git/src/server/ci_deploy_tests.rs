@@ -43,6 +43,11 @@ struct Received {
 
 /// A target over loopback: it verifies each attestation with `secret`, answers 200 with what a deploy answers when it
 /// does, else 400 with the refusal, and keeps what it was sent.
+/// The word of a run's, job's, deployment's, step's or runner's status.
+fn word(row: &moqui_core::entity::EntityValue) -> String {
+    crate::ci::word_of(row).unwrap_or_default()
+}
+
 fn fake_target(secret: &'static str) -> (String, Arc<Mutex<Vec<Received>>>) {
     fake_target_fetching(secret, None)
 }
@@ -258,7 +263,7 @@ fn requested_and_run(fixture: &Fixture, status: &'static str) -> String {
         &format!("{DEPLOYMENTS}.request#GitDeployment"),
         &[("repositoryId", s("site")), ("environment", s("prod"))],
     );
-    assert_eq!(to_plain_string(&out["statusId"]), deploy::WAITING_PIPELINE, "{out:?}");
+    assert_eq!(to_plain_string(&out["statusCode"]), deploy::WAITING_PIPELINE, "{out:?}");
     let id = to_plain_string(&out["deploymentId"]);
     let run_id = to_plain_string(&out["pipelineRunId"]);
     let run = rows(fixture, "moqui.resource.GitPipelineRun", &[("pipelineRunId", &run_id)]).remove(0);
@@ -268,7 +273,7 @@ fn requested_and_run(fixture: &Fixture, status: &'static str) -> String {
     );
     start(fixture);
     let job = job_named(fixture, &run_id, "build");
-    assert_eq!(text(&job, "statusId"), "running", "{}", text(&job, "statusMessage"));
+    assert_eq!(word(&job), "running", "{}", text(&job, "statusMessage"));
     let _entered = fixture.context.enter();
     let outcome = engine::Outcome {
         status,
@@ -353,7 +358,7 @@ fn a_deployment_runs_its_pipeline_then_posts_a_signed_attestation_its_target_ver
 
     let id = requested_and_run(&fixture, "success");
     let row = deployment(&fixture, &id);
-    assert_eq!(text(&row, "statusId"), deploy::DEPLOYING, "{}", text(&row, "errorText"));
+    assert_eq!(word(&row), deploy::DEPLOYING, "{}", text(&row, "errorText"));
     assert_eq!(
         text(&row, "approvalRequired"),
         "N",
@@ -362,7 +367,7 @@ fn a_deployment_runs_its_pipeline_then_posts_a_signed_attestation_its_target_ver
     assert!(received.lock().unwrap().is_empty(), "nothing is sent before the step");
     step(&fixture, &id);
     let row = deployment(&fixture, &id);
-    assert_eq!(text(&row, "statusId"), deploy::DEPLOYED, "{}", text(&row, "errorText"));
+    assert_eq!(word(&row), deploy::DEPLOYED, "{}", text(&row, "errorText"));
     assert_eq!(text(&row, "componentName"), "site");
     assert!(
         text(&row, "deployResult").contains("\"deployed\""),
@@ -483,7 +488,7 @@ fn a_deployment_runs_its_pipeline_then_posts_a_signed_attestation_its_target_ver
     let forged = requested_and_run(&fixture, "success");
     step(&fixture, &forged);
     let row = deployment(&fixture, &forged);
-    assert_eq!(text(&row, "statusId"), deploy::FAILED);
+    assert_eq!(word(&row), deploy::FAILED);
     assert!(
         text(&row, "errorText").contains("signature does not verify"),
         "{}",
@@ -581,10 +586,7 @@ fn an_approved_run_still_waits_for_decide_and_an_unprotected_branch_waits_for_an
         };
         assert!(engine::finish_job(&fixture.entity, &text(&job, "gitJobRunId"), &outcome).unwrap());
     }
-    assert_eq!(
-        text(&deployment(&fixture, &unprotected), "statusId"),
-        deploy::WAITING_APPROVAL
-    );
+    assert_eq!(word(&deployment(&fixture, &unprotected)), deploy::WAITING_APPROVAL);
 
     // an environment that requires approval, whose pipeline's job is in it: the run waits for its own approval
     ok(
@@ -622,7 +624,7 @@ fn an_approved_run_still_waits_for_decide_and_an_unprotected_branch_waits_for_an
     );
     start(&fixture);
     let job = job_named(&fixture, &run_id, "build");
-    assert_eq!(text(&job, "statusId"), "running", "{}", text(&job, "statusMessage"));
+    assert_eq!(word(&job), "running", "{}", text(&job, "statusMessage"));
     {
         let _entered = fixture.context.enter();
         let outcome = engine::Outcome {
@@ -634,7 +636,7 @@ fn an_approved_run_still_waits_for_decide_and_an_unprotected_branch_waits_for_an
     }
     let row = deployment(&fixture, &id);
     assert_eq!(
-        (text(&row, "statusId"), text(&row, "approvedByUserId")),
+        (word(&row), text(&row, "decidedByUserId")),
         (deploy::WAITING_APPROVAL.into(), String::new()),
         "the run's approval is not the deployment's"
     );
@@ -644,7 +646,7 @@ fn an_approved_run_still_waits_for_decide_and_an_unprotected_branch_waits_for_an
         &format!("{DEPLOYMENTS}.decide#GitDeployment"),
         &[("deploymentId", s(&id)), ("decision", s("approve"))],
     );
-    assert_eq!(text(&deployment(&fixture, &id), "statusId"), deploy::DEPLOYING);
+    assert_eq!(word(&deployment(&fixture, &id)), deploy::DEPLOYING);
     assert!(received.lock().unwrap().is_empty());
 }
 
@@ -676,7 +678,7 @@ fn the_deploy_step_is_claimed_once_and_resume_starts_or_ends_a_step() {
         step.join().unwrap();
     }
     assert_eq!(received.lock().unwrap().len(), 1, "one call of the target");
-    assert_eq!(text(&deployment(&fixture, &id), "statusId"), deploy::DEPLOYED);
+    assert_eq!(word(&deployment(&fixture, &id)), deploy::DEPLOYED);
 
     // a step nobody took (the server stopped before its thread ran): resume starts it
     let waiting = requested_and_run(&fixture, "success");
@@ -686,11 +688,10 @@ fn the_deploy_step_is_claimed_once_and_resume_starts_or_ends_a_step() {
         assert_eq!(deploy::resume(&fixture.entity, now + 120_000).unwrap(), (1, 0));
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while text(&deployment(&fixture, &waiting), "statusId") == deploy::DEPLOYING && std::time::Instant::now() < deadline
-    {
+    while word(&deployment(&fixture, &waiting)) == deploy::DEPLOYING && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    assert_eq!(text(&deployment(&fixture, &waiting), "statusId"), deploy::DEPLOYED);
+    assert_eq!(word(&deployment(&fixture, &waiting)), deploy::DEPLOYED);
     assert_eq!(received.lock().unwrap().len(), 2);
 
     // a step that began and never ended (the server stopped while it ran): failed past its time, said generically
@@ -704,7 +705,7 @@ fn the_deploy_step_is_claimed_once_and_resume_starts_or_ends_a_step() {
         assert_eq!(deploy::resume(&fixture.entity, now + 16 * 60_000).unwrap(), (0, 1));
     }
     let row = deployment(&fixture, &stuck);
-    assert_eq!(text(&row, "statusId"), deploy::FAILED);
+    assert_eq!(word(&row), deploy::FAILED);
     assert!(
         text(&row, "errorText").contains("never ended"),
         "{}",
@@ -848,7 +849,7 @@ fn a_failed_pipeline_refuses_and_an_approval_is_another_approvers() {
     // a run that fails fails the deployment, and nothing is sent
     let failed = requested_and_run(&fixture, "failure");
     let row = deployment(&fixture, &failed);
-    assert_eq!(text(&row, "statusId"), deploy::FAILED);
+    assert_eq!(word(&row), deploy::FAILED);
     assert!(
         text(&row, "errorText").contains("ended failure"),
         "{}",
@@ -858,10 +859,7 @@ fn a_failed_pipeline_refuses_and_an_approval_is_another_approvers() {
 
     // a run that passes waits for an approver: not the requester, not a reader
     let waiting = requested_and_run(&fixture, "success");
-    assert_eq!(
-        text(&deployment(&fixture, &waiting), "statusId"),
-        deploy::WAITING_APPROVAL
-    );
+    assert_eq!(word(&deployment(&fixture, &waiting)), deploy::WAITING_APPROVAL);
     assert_eq!(statuses(&fixture, "site", &commit)["deploy/prod"].0, "pending");
     let (_, errors) = call(
         &fixture,
@@ -892,11 +890,11 @@ fn a_failed_pipeline_refuses_and_an_approval_is_another_approvers() {
     );
     let row = deployment(&fixture, &waiting);
     assert_eq!(
-        (text(&row, "statusId"), text(&row, "approvedByUserId")),
+        (word(&row), text(&row, "decidedByUserId")),
         (deploy::DEPLOYING.into(), "git.second".into())
     );
     step(&fixture, &waiting);
-    assert_eq!(text(&deployment(&fixture, &waiting), "statusId"), deploy::DEPLOYED);
+    assert_eq!(word(&deployment(&fixture, &waiting)), deploy::DEPLOYED);
     assert_eq!(received.lock().unwrap().len(), 1);
 
     // refused, with its reason; and one cancelled by its requester while its run waits, with the run
@@ -912,7 +910,7 @@ fn a_failed_pipeline_refuses_and_an_approval_is_another_approvers() {
         ],
     );
     let row = deployment(&fixture, &refused);
-    assert_eq!(text(&row, "statusId"), deploy::REFUSED);
+    assert_eq!(word(&row), deploy::REFUSED);
     assert!(text(&row, "errorText").contains("not on a Friday"));
     let out = ok(
         &fixture,
@@ -927,14 +925,14 @@ fn a_failed_pipeline_refuses_and_an_approval_is_another_approvers() {
         &format!("{DEPLOYMENTS}.cancel#GitDeployment"),
         &[("deploymentId", s(&cancelled))],
     );
-    assert_eq!(text(&deployment(&fixture, &cancelled), "statusId"), deploy::CANCELLED);
+    assert_eq!(word(&deployment(&fixture, &cancelled)), deploy::CANCELLED);
     let run = rows(
         &fixture,
         "moqui.resource.GitPipelineRun",
         &[("pipelineRunId", &to_plain_string(&out["pipelineRunId"]))],
     )
     .remove(0);
-    assert_eq!(text(&run, "statusId"), "cancelled");
+    assert_eq!(word(&run), "cancelled");
     assert_eq!(received.lock().unwrap().len(), 1, "only the approved one was sent");
 }
 
@@ -955,7 +953,7 @@ fn a_repository_that_is_not_a_component_is_not_deployable_here() {
     let id = requested_and_run(&fixture, "success");
     step(&fixture, &id);
     let row = deployment(&fixture, &id);
-    assert_eq!(text(&row, "statusId"), deploy::FAILED);
+    assert_eq!(word(&row), deploy::FAILED);
     assert!(
         text(&row, "errorText").contains("not deployable here"),
         "{}",
@@ -1007,12 +1005,12 @@ fn a_deployment_moves_on_inside_a_cached_transaction() {
         &format!("{DEPLOYMENTS}.request#GitDeployment"),
         &[("repositoryId", s("site")), ("environment", s("prod"))],
     );
-    assert_eq!(to_plain_string(&out["statusId"]), deploy::WAITING_PIPELINE, "{out:?}");
+    assert_eq!(to_plain_string(&out["statusCode"]), deploy::WAITING_PIPELINE, "{out:?}");
     let id = to_plain_string(&out["deploymentId"]);
     let run_id = to_plain_string(&out["pipelineRunId"]);
     let row = deployment(&fixture, &id);
     assert_eq!(
-        (text(&row, "statusId"), text(&row, "pipelineRunId")),
+        (word(&row), text(&row, "pipelineRunId")),
         (deploy::WAITING_PIPELINE.into(), run_id.clone())
     );
     // its run passes: it waits for approval; refused in a cached transaction, it ends refused, and so does its notice
@@ -1027,7 +1025,7 @@ fn a_deployment_moves_on_inside_a_cached_transaction() {
         };
         assert!(engine::finish_job(&fixture.entity, &text(&job, "gitJobRunId"), &outcome).unwrap());
     }
-    assert_eq!(text(&deployment(&fixture, &id), "statusId"), deploy::WAITING_APPROVAL);
+    assert_eq!(word(&deployment(&fixture, &id)), deploy::WAITING_APPROVAL);
     let out = call_cached(
         &fixture,
         "git.second",
@@ -1038,8 +1036,8 @@ fn a_deployment_moves_on_inside_a_cached_transaction() {
             ("reason", s("not today")),
         ],
     );
-    assert_eq!(to_plain_string(&out["statusId"]), deploy::REFUSED);
-    assert_eq!(text(&deployment(&fixture, &id), "statusId"), deploy::REFUSED);
+    assert_eq!(to_plain_string(&out["statusCode"]), deploy::REFUSED);
+    assert_eq!(word(&deployment(&fixture, &id)), deploy::REFUSED);
     let notices = rows(
         &fixture,
         "moqui.security.user.NotificationMessage",
@@ -1173,12 +1171,7 @@ fn a_deployment_whose_token_is_leased_is_approved_by_opening_its_lease() {
     let mut vault = token_vault_leased(&fixture, &environment_id);
     let id = requested_and_run(&fixture, "success");
     let row = deployment(&fixture, &id);
-    assert_eq!(
-        text(&row, "statusId"),
-        deploy::WAITING_APPROVAL,
-        "{}",
-        text(&row, "errorText")
-    );
+    assert_eq!(word(&row), deploy::WAITING_APPROVAL, "{}", text(&row, "errorText"));
     let lease_id = text(&row, "leaseId");
     assert!(!lease_id.is_empty());
     // the lease names the deployment, whose attestation it signs
@@ -1196,7 +1189,7 @@ fn a_deployment_whose_token_is_leased_is_approved_by_opening_its_lease() {
         &[("deploymentId", s(&id)), ("decision", s("approve"))],
     );
     assert!(errors.contains("approved by opening its lease"), "{errors}");
-    assert_eq!(text(&deployment(&fixture, &id), "statusId"), deploy::WAITING_APPROVAL);
+    assert_eq!(word(&deployment(&fixture, &id)), deploy::WAITING_APPROVAL);
     // the vault's approver, who also decides the repository's deployments, approves both in one decision
     {
         let _entered = fixture.context.enter();
@@ -1216,18 +1209,18 @@ fn a_deployment_whose_token_is_leased_is_approved_by_opening_its_lease() {
         moqui_core::user::logout().unwrap();
     }
     let row = deployment(&fixture, &id);
-    assert_eq!(text(&row, "statusId"), deploy::DEPLOYING, "{}", text(&row, "errorText"));
-    assert_eq!(text(&row, "approvedByUserId"), vault.approver.user);
+    assert_eq!(word(&row), deploy::DEPLOYING, "{}", text(&row, "errorText"));
+    assert_eq!(text(&row, "decidedByUserId"), vault.approver.user);
     step(&fixture, &id);
     let row = deployment(&fixture, &id);
-    assert_eq!(text(&row, "statusId"), deploy::DEPLOYED, "{}", text(&row, "errorText"));
+    assert_eq!(word(&row), deploy::DEPLOYED, "{}", text(&row, "errorText"));
     assert!(
         received.lock().unwrap()[0].attestation.is_some(),
         "the target verified it"
     );
     // the lease was used for the token once, and ended with the step
     let lease = rows(&fixture, "moqui.security.vault.VaultLease", &[("leaseId", &lease_id)]).remove(0);
-    assert_eq!(text(&lease, "statusId"), "VlsEnded");
+    assert_eq!(word(&lease), "VlsEnded");
     let used = rows(
         &fixture,
         "moqui.security.vault.VaultEvent",
@@ -1260,7 +1253,7 @@ fn a_deployment_whose_token_is_leased_is_approved_by_opening_its_lease() {
             ("repositoryId", "site"),
             ("gitCiEnvironmentId", environment_id.as_str()),
             ("environmentName", "prod"),
-            ("statusId", deploy::WAITING_APPROVAL),
+            ("statusId", "GdpWaitingApproval"),
             ("leaseId", lease_id.as_str()),
         ] {
             row.set(name, s(value));
@@ -1270,7 +1263,7 @@ fn a_deployment_whose_token_is_leased_is_approved_by_opening_its_lease() {
         stale
     };
     let row = deployment(&fixture, &stale);
-    assert_eq!(text(&row, "statusId"), deploy::FAILED);
+    assert_eq!(word(&row), deploy::FAILED);
     assert!(
         text(&row, "errorText").contains("its lease"),
         "{}",
@@ -1305,7 +1298,7 @@ fn a_waiting_deployment_with_a_live_lease_survives_the_sweep() {
             ("repositoryId", "site"),
             ("gitCiEnvironmentId", environment_id.as_str()),
             ("environmentName", "prod"),
-            ("statusId", deploy::WAITING_APPROVAL),
+            ("statusId", "GdpWaitingApproval"),
             ("requestedByUserId", WRITER),
             ("leaseId", lease_id.as_str()),
         ] {
@@ -1320,8 +1313,8 @@ fn a_waiting_deployment_with_a_live_lease_survives_the_sweep() {
         let _entered = fixture.context.enter();
         assert_eq!(deploy::resume(&fixture.entity, now).unwrap(), (0, 1));
     }
-    assert_eq!(text(&deployment(&fixture, &live), "statusId"), deploy::WAITING_APPROVAL);
-    assert_eq!(text(&deployment(&fixture, &past), "statusId"), deploy::FAILED);
+    assert_eq!(word(&deployment(&fixture, &live)), deploy::WAITING_APPROVAL);
+    assert_eq!(word(&deployment(&fixture, &past)), deploy::FAILED);
 }
 
 /// A lease opened in the lease dialog is the approval of whoever opened it, when a decision comes after it as well as
@@ -1353,7 +1346,7 @@ fn a_lease_opened_by_the_requester_refuses_the_deployment_another_decides() {
             ("repositoryId", "site"),
             ("gitCiEnvironmentId", environment_id.as_str()),
             ("environmentName", "prod"),
-            ("statusId", deploy::WAITING_APPROVAL),
+            ("statusId", "GdpWaitingApproval"),
             ("requestedByUserId", WRITER),
             ("leaseId", lease_id.as_str()),
         ] {
@@ -1371,10 +1364,10 @@ fn a_lease_opened_by_the_requester_refuses_the_deployment_another_decides() {
         &[("deploymentId", s(&by_requester)), ("decision", s("approve"))],
     );
     assert!(errors.is_empty(), "{errors}");
-    assert_eq!(to_plain_string(&out["statusId"]), deploy::REFUSED, "{out:?}");
+    assert_eq!(to_plain_string(&out["statusCode"]), deploy::REFUSED, "{out:?}");
     let row = deployment(&fixture, &by_requester);
-    assert_eq!(text(&row, "statusId"), deploy::REFUSED);
-    assert!(text(&row, "approvedByUserId").is_empty());
+    assert_eq!(word(&row), deploy::REFUSED);
+    assert!(text(&row, "decidedByUserId").is_empty());
     assert!(
         text(&row, "errorText").contains(&format!("approved by {WRITER}")),
         "{}",
@@ -1469,7 +1462,7 @@ fn a_deployment_to_managed_instances_is_decided_by_their_environments_approver_g
             ("environmentName", "prod"),
             ("commitId", commit.as_str()),
             ("refName", "refs/heads/main"),
-            ("statusId", deploy::WAITING_APPROVAL),
+            ("statusId", "GdpWaitingApproval"),
             ("requestedByUserId", WRITER),
             ("approvalRequired", "Y"),
         ] {
@@ -1486,10 +1479,7 @@ fn a_deployment_to_managed_instances_is_decided_by_their_environments_approver_g
         &[("deploymentId", s(&deployment_id)), ("decision", s("refuse"))],
     );
     assert!(errors.contains("approver group PROD_APPROVERS"), "{errors}");
-    assert_eq!(
-        text(&deployment(&fixture, &deployment_id), "statusId"),
-        deploy::WAITING_APPROVAL
-    );
+    assert_eq!(word(&deployment(&fixture, &deployment_id)), deploy::WAITING_APPROVAL);
     {
         let _entered = fixture.context.enter();
         let _authz = fixture.context.disable_authz();
@@ -1508,7 +1498,7 @@ fn a_deployment_to_managed_instances_is_decided_by_their_environments_approver_g
         &decide,
         &[("deploymentId", s(&deployment_id)), ("decision", s("refuse"))],
     );
-    assert_eq!(text(&deployment(&fixture, &deployment_id), "statusId"), deploy::REFUSED);
+    assert_eq!(word(&deployment(&fixture, &deployment_id)), deploy::REFUSED);
 }
 
 /// DG13: a tag deploys along its branch at the tag's commit, older than the branch's head. The deploy step sends a
@@ -1585,7 +1575,7 @@ fn a_tag_deploys_its_commit_through_the_steps_fetch_token() {
     );
     step(&fixture, &id);
     let row = deployment(&fixture, &id);
-    assert_eq!(text(&row, "statusId"), deploy::DEPLOYED, "{}", text(&row, "errorText"));
+    assert_eq!(word(&row), deploy::DEPLOYED, "{}", text(&row, "errorText"));
     let sent = received.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
     let attestation = sent[0]

@@ -50,6 +50,11 @@ pub const RULES: &[(&str, &str, &str)] = &[
         "A file that does not parse as XML keeps the definitions loaded before.",
     ),
     (
+        "vue.template",
+        "Checks",
+        "A .qvue template that Vue's compiler refuses does not render.",
+    ),
+    (
         "schema.unknown-element",
         "Checks",
         "An element the schema does not allow here is a typo or misplaced.",
@@ -171,6 +176,10 @@ pub fn check_text(factory: &Arc<ExecutionContextFactory>, path: &Path, text: &st
     let _entered = entered_here.as_ref().map(ExecutionContext::enter);
     let _authz = entered_here.as_ref().map(ExecutionContext::disable_authz);
     let display = path.display().to_string();
+    // a .qvue is a Vue file, its template compiled by Vue as the client does: no XML (`&&` in an attribute is Vue's own)
+    if path.extension().is_some_and(|ext| ext == "qvue") {
+        return check_qvue(factory, &display, text);
+    }
     let root = match MNode::parse_text(&display, text) {
         Ok(root) => root,
         Err(err) => {
@@ -266,6 +275,36 @@ pub fn xsd_dir(factory: &ExecutionContextFactory) -> std::path::PathBuf {
         dir
     } else {
         moqui_core::context::framework_dir().join("xsd")
+    }
+}
+
+/// The problems of a `.qvue` file's template, compiled by Vue's compiler of the webroot component's libraries; a warning when
+/// that is not built or does not run.
+fn check_qvue(factory: &Arc<ExecutionContextFactory>, display: &str, text: &str) -> Vec<Problem> {
+    let compiler = factory
+        .components()
+        .iter()
+        .find(|component| component.name == "webroot")
+        .map(|webroot| webroot.location.join("screen/webroot/libs/vue/compiler-dom.cjs.js"))
+        .or_else(|| {
+            // the webroot beside the framework, where no component list was read
+            let base = moqui_core::context::framework_dir().join("..");
+            Some(base.join("webroot/screen/webroot/libs/vue/compiler-dom.cjs.js"))
+        })
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    let Some(compiler) = compiler else {
+        let why = "its template is not checked: Vue's compiler is not built (./moq build-js)";
+        return vec![problem(display, 0, 0, Severity::Warning, UNCHECKED_RULE, why)];
+    };
+    match moqui_core::screen::vue_check::qvue_template_errors(&compiler, text) {
+        Ok(errors) => errors
+            .into_iter()
+            .map(|(line, column, message)| problem(display, line, column, Severity::Error, "vue.template", &message))
+            .collect(),
+        Err(err) => {
+            let why = format!("its template was not compiled: {err}");
+            vec![problem(display, 0, 0, Severity::Warning, UNCHECKED_RULE, &why)]
+        }
     }
 }
 
@@ -1201,6 +1240,31 @@ mod tests {
             .map(|problem| (problem.rule, problem.line))
             .collect();
         assert_eq!(found, vec![("schema.static-expression".to_string(), 4)], "{found:?}");
+    }
+
+    /// A .qvue is no XML: its template is compiled by Vue, so `&&` and `<` in an attribute are fine, and a template Vue
+    /// refuses is an error at its line; the desktop shell's Root.qvue checks clean.
+    #[test]
+    fn a_qvue_template_is_compiled_by_vue_not_read_as_xml() {
+        let ctx = ExecutionContextFactory::test_context_with_components(
+            "",
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+            Vec::new(),
+        );
+        let _entered = ctx.enter();
+        let good = "<template>\n  <div v-show=\"a && !b\" :x=\"1 < 2\">ok</div>\n</template>\n<script>\nmodule.exports = {}\n</script>\n";
+        assert_eq!(check_text(ctx.factory(), Path::new("/tmp/A.qvue"), good), Vec::new());
+        let broken = "<template>\n  <div>\n    <span>open\n  </div>\n</template>\n";
+        let found = check_text(ctx.factory(), Path::new("/tmp/B.qvue"), broken);
+        assert!(
+            !found.is_empty() && found.iter().all(|problem| problem.rule == "vue.template"),
+            "{found:?}"
+        );
+        assert!(found.iter().any(|problem| (2..=4).contains(&problem.line)), "{found:?}");
+        let root =
+            moqui_core::context::framework_dir().join("../../../../crates/moqui-desktop/shell/screens/Root.qvue");
+        assert_eq!(check_file(ctx.factory(), &root), Vec::new(), "{}", root.display());
     }
 
     #[test]

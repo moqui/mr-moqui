@@ -374,7 +374,7 @@ pub fn enqueue(
         );
         // the size cap counts the content with the payload
         row.set("payloadSize", Value::I64(i64::try_from(size).unwrap_or(i64::MAX)));
-        row.set("statusEnumId", Value::string(PENDING));
+        row.set("statusId", Value::string(PENDING));
         row.set("attemptCount", Value::I64(0));
         row.set("createdDate", stamp_value(now_millis()));
         // a concurrent enqueue of the same key made the row first: this one is that item
@@ -487,7 +487,7 @@ pub fn due_heads(facade: &EntityFacade, node: &str, direction: &str, now: i64) -
             .find(HEAD)?
             .eq("pairedNodeId", Value::string(node))
             .eq("directionEnumId", Value::string(direction))
-            .eq("statusEnumId", Value::string(PENDING))
+            .eq("statusId", Value::string(PENDING))
             .select_field("conversationKey")
             .select_field("sequenceNum")
             .disable_authz()
@@ -505,7 +505,7 @@ pub fn due_heads(facade: &EntityFacade, node: &str, direction: &str, now: i64) -
             .find(QUEUE_ITEM)?
             .eq("pairedNodeId", Value::string(node))
             .eq("directionEnumId", Value::string(direction))
-            .eq("statusEnumId", Value::string(PENDING))
+            .eq("statusId", Value::string(PENDING))
             .condition(Condition::is_in(
                 "sequenceNum",
                 sequences.into_iter().map(Value::I64).collect(),
@@ -550,7 +550,7 @@ pub fn claim(facade: &EntityFacade, item: &QueueItem, owner: &str, now: i64) -> 
             return Ok(None);
         };
         let free = millis(&row, "leaseExpireDate").is_none_or(|until| until <= now);
-        if text(&row, "statusEnumId") != PENDING || number(&row, "attemptCount") != i64::from(item.attempts) || !free {
+        if text(&row, "statusId") != PENDING || number(&row, "attemptCount") != i64::from(item.attempts) || !free {
             return Ok(None);
         }
         row.set("attemptCount", Value::I64(i64::from(item.attempts) + 1));
@@ -677,7 +677,7 @@ pub fn release_leases(facade: &EntityFacade, node: &str, direction: &str, owner_
             .find(QUEUE_ITEM)?
             .eq("pairedNodeId", Value::string(node))
             .eq("directionEnumId", Value::string(direction))
-            .eq("statusEnumId", Value::string(PENDING))
+            .eq("statusId", Value::string(PENDING))
             .condition(Condition::is_not_null("leaseOwner"))
             .select_field("queueItemId")
             .select_field("leaseOwner")
@@ -700,8 +700,8 @@ pub fn release_leases(facade: &EntityFacade, node: &str, direction: &str, owner_
                 .for_update(true)
                 .disable_authz()
                 .one()?;
-            if let Some(mut row) = row
-                .filter(|row| text(row, "statusEnumId") == PENDING && text(row, "leaseOwner").starts_with(owner_prefix))
+            if let Some(mut row) =
+                row.filter(|row| text(row, "statusId") == PENDING && text(row, "leaseOwner").starts_with(owner_prefix))
             {
                 row.set("leaseOwner", Value::Null);
                 row.set("leaseExpireDate", Value::Null);
@@ -730,7 +730,7 @@ pub fn fail_pending(
             Ok(facade
                 .find(QUEUE_ITEM)?
                 .eq("directionEnumId", Value::string(direction))
-                .eq("statusEnumId", Value::string(PENDING))
+                .eq("statusId", Value::string(PENDING))
                 .condition(Condition::is_in(
                     "kind",
                     settings.failed.keys().map(Value::string).collect(),
@@ -748,7 +748,7 @@ pub fn fail_pending(
         let ids: Vec<String> = facade
             .find(QUEUE_ITEM)?
             .eq("directionEnumId", Value::string(direction))
-            .eq("statusEnumId", Value::string(PENDING))
+            .eq("statusId", Value::string(PENDING))
             .select_field("queueItemId")
             .disable_authz()
             .list()?
@@ -762,7 +762,7 @@ pub fn fail_pending(
                 facade,
                 &id,
                 &[
-                    ("statusEnumId", Value::string(FAILED)),
+                    ("statusId", Value::string(FAILED)),
                     ("failedDate", stamp_value(now)),
                     ("lastError", Value::string(reason)),
                     ("nextAttemptDate", Value::Null),
@@ -801,12 +801,12 @@ pub fn deliver_again_since(
             .find(QUEUE_ITEM)?
             .eq("pairedNodeId", Value::string(paired_node_id))
             .eq("directionEnumId", Value::string(direction))
-            .eq("statusEnumId", Value::string(DELIVERED))
+            .eq("statusId", Value::string(DELIVERED))
             .condition(Condition::greater_equal("deliveredDate", stamp_value(since)))
             .select_field("queueItemId")
             .disable_authz()
             .update_all([
-                ("statusEnumId".to_string(), Value::string(PENDING)),
+                ("statusId".to_string(), Value::string(PENDING)),
                 ("deliveredDate".to_string(), Value::Null),
                 ("attemptCount".to_string(), Value::I64(0)),
                 ("waitCount".to_string(), Value::I64(0)),
@@ -913,7 +913,7 @@ pub fn finish(
         Outcome::Answered(Applied::Applied | Applied::Duplicate) => (
             Step::Delivered,
             vec![
-                ("statusEnumId", Value::string(DELIVERED)),
+                ("statusId", Value::string(DELIVERED)),
                 ("deliveredDate", stamp_value(now)),
                 ("nextAttemptDate", Value::Null),
             ],
@@ -928,7 +928,7 @@ pub fn finish(
             (
                 Step::Failed,
                 vec![
-                    ("statusEnumId", Value::string(FAILED)),
+                    ("statusId", Value::string(FAILED)),
                     ("failedDate", stamp_value(now)),
                     ("lastError", Value::string(error)),
                     ("nextAttemptDate", Value::Null),
@@ -993,7 +993,7 @@ pub fn finish(
             .disable_authz()
             .one()?;
         if let Some(mut row) =
-            row.filter(|row| text(row, "statusEnumId") == PENDING && number(row, "attemptCount") == i64::from(attempt))
+            row.filter(|row| text(row, "statusId") == PENDING && number(row, "attemptCount") == i64::from(attempt))
         {
             for (name, value) in fields {
                 row.set(name, value);
@@ -1165,13 +1165,13 @@ pub fn stats(facade: &EntityFacade, paired_node_id: Option<&str>) -> Result<Vec<
         let mut find = facade
             .find(COUNT)?
             .condition(Condition::is_in(
-                "statusEnumId",
+                "statusId",
                 vec![Value::string(PENDING), Value::string(FAILED)],
             ))
             .select_field("pairedNodeId")
             .select_field("directionEnumId")
             .select_field("kind")
-            .select_field("statusEnumId")
+            .select_field("statusId")
             .select_field("itemCount")
             .select_field("oldestCreatedDate")
             .disable_authz();
@@ -1194,7 +1194,7 @@ pub fn stats(facade: &EntityFacade, paired_node_id: Option<&str>) -> Result<Vec<
             ..KindStats::default()
         });
         let count = number(row, "itemCount");
-        if text(row, "statusEnumId") == PENDING {
+        if text(row, "statusId") == PENDING {
             stats.pending = count;
             stats.oldest_pending = millis(row, "oldestCreatedDate");
         } else {
@@ -1302,7 +1302,7 @@ fn waiting_bytes(facade: &EntityFacade, node: &str) -> Result<u64, Error> {
     let rows = transaction(facade, TransactionAttribute::UseOrBegin, || {
         Ok(facade
             .find(COUNT)?
-            .eq("statusEnumId", Value::string(PENDING))
+            .eq("statusId", Value::string(PENDING))
             .eq("pairedNodeId", Value::string(node))
             .select_field("pairedNodeId")
             .select_field("payloadBytes")
@@ -1418,7 +1418,7 @@ fn set_if_pending(facade: &EntityFacade, id: &str, fields: &[(&str, Value)]) -> 
         .for_update(true)
         .disable_authz()
         .one()?;
-    let Some(mut row) = row.filter(|row| text(row, "statusEnumId") == PENDING) else {
+    let Some(mut row) = row.filter(|row| text(row, "statusId") == PENDING) else {
         return Ok(false);
     };
     for (name, value) in fields {
@@ -1436,7 +1436,7 @@ fn expire(facade: &EntityFacade, row: &EntityValue, reason: &str, now: i64) -> b
             facade,
             &id,
             &[
-                ("statusEnumId", Value::string(FAILED)),
+                ("statusId", Value::string(FAILED)),
                 ("failedDate", stamp_value(now)),
                 ("lastError", Value::string(reason)),
                 ("leaseOwner", Value::Null),
@@ -1490,7 +1490,7 @@ fn pending_page_by(
         };
         let mut find = facade
             .find(QUEUE_ITEM)?
-            .eq("statusEnumId", Value::string(PENDING))
+            .eq("statusId", Value::string(PENDING))
             .condition(past)
             .select_field("queueItemId")
             .select_field("pairedNodeId")
@@ -1614,11 +1614,11 @@ pub fn clean(
     let old = || {
         Condition::or(vec![
             Condition::and(vec![
-                Condition::equals("statusEnumId", Value::string(DELIVERED)),
+                Condition::equals("statusId", Value::string(DELIVERED)),
                 Condition::less("deliveredDate", cutoff.clone()),
             ]),
             Condition::and(vec![
-                Condition::equals("statusEnumId", Value::string(FAILED)),
+                Condition::equals("statusId", Value::string(FAILED)),
                 Condition::less("failedDate", cutoff.clone()),
             ]),
         ])
@@ -1658,7 +1658,7 @@ pub fn clean(
     let totals = transaction(facade, TransactionAttribute::UseOrBegin, || {
         Ok(facade
             .find(COUNT)?
-            .eq("statusEnumId", Value::string(PENDING))
+            .eq("statusId", Value::string(PENDING))
             .select_field("pairedNodeId")
             .select_field("payloadBytes")
             .disable_authz()

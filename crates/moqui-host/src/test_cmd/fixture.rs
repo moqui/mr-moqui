@@ -189,7 +189,10 @@ fn scratch_runtime(runtime: &Path) -> Result<PathBuf, Error> {
     let built = (|| -> Result<(), Error> {
         std::fs::create_dir_all(layout::set_dir(&scratch, Set::Addon))
             .map_err(io("could not create the scratch runtime"))?;
-        std::fs::create_dir_all(scratch.join("db")).map_err(io("could not create the scratch db directory"))?;
+        let cluster = scratch.join("db/embedded");
+        moqui_lib::private_fs::create_dir_all(&cluster).map_err(io("could not create the scratch db directory"))?;
+        std::fs::write(cluster.join(crate::db::embedded::SCRATCH_MARK), "")
+            .map_err(io("could not mark the scratch cluster"))?;
         copy_files(&runtime.join("conf"), &scratch.join("conf"))?;
         for set in Set::ALL {
             let dir = layout::set_dir(runtime, set);
@@ -338,26 +341,39 @@ fn prepare_database(runtime: &Path, framework: &Path, scratch: &Path, mode: DbMo
             failed_files: report.failed_files,
         });
     }
-    if let Some(dump) = dump {
-        if let Some(dir) = dump.parent() {
-            std::fs::create_dir_all(dir).map_err(io("could not create the snapshot directory"))?;
-            keep_runtime_env(scratch, dir)?;
+    if let Some(dir) = dump.as_deref().and_then(Path::parent) {
+        // in a directory of this run's own, put in place once whole: a run that stops in the save leaves no snapshot,
+        // and two runs that load at once never mix one's dump with the other's seal
+        let making = dir.with_extension(format!("{}.making", std::process::id()));
+        let _ = std::fs::remove_dir_all(&making);
+        std::fs::create_dir_all(&making).map_err(io("could not create the snapshot directory"))?;
+        mark_used(&making);
+        let saved = keep_runtime_env(scratch, &making)
+            .and_then(|()| crate::db::embedded::save_db(scratch, &cluster, &making.join("moqui.dump")).map(drop))
+            .and_then(|()| place_snapshot(&making, dir));
+        if saved.is_err() {
+            let _ = std::fs::remove_dir_all(&making);
         }
-        // the dump under a part name, put in place once whole: a run that stops in the save leaves no snapshot
-        let partial = dump.with_file_name("moqui.dump.partial");
-        crate::db::embedded::save_db(scratch, &cluster, &partial)?;
-        std::fs::rename(&partial, &dump).map_err(io("could not put the test snapshot in place"))?;
-        tracing::warn!("Saved the test database to {}", dump.display());
-        let dir = dump.parent().map(Path::to_path_buf);
-        if let Some(dir) = &dir {
-            mark_used(dir);
-        }
+        saved?;
+        tracing::warn!("Saved the test database to {}", dir.display());
         return Ok(Prepared {
-            snapshot: dir,
+            snapshot: Some(dir.to_path_buf()),
             ..Prepared::default()
         });
     }
     Ok(Prepared::default())
+}
+
+/// Put the whole snapshot at `making` in place at `dir`. Where another run put its own there first, that one stays, as a
+/// run may be restoring it, and this one goes: the two are loads of the same files.
+fn place_snapshot(making: &Path, dir: &Path) -> Result<(), Error> {
+    match std::fs::rename(making, dir) {
+        Ok(()) => Ok(()),
+        Err(_) if dir.join("moqui.dump").is_file() => {
+            std::fs::remove_dir_all(making).map_err(io("could not remove a test snapshot another run had made"))
+        }
+        Err(err) => Err(io("could not put the test snapshot in place")(err)),
+    }
 }
 
 /// The loader's `runtime/.env`, kept beside a snapshot's dump: the settings the load ran with.
@@ -467,6 +483,8 @@ fn data_hash(scratch: &Path, framework: &Path) -> Result<u64, Error> {
     // snapshot of yesterday's load reads as a day old to the specs that count on it.
     jiff::ZonedDateTime::now().date().to_string().hash(&mut hasher);
     hash_tree(&framework.join("entity"), &mut hasher);
+    // the moqui.test entities, which the framework's test/MoquiConf.xml adds
+    hash_tree(&framework.join("test/entity"), &mut hasher);
     hash_tree(&framework.join("data"), &mut hasher);
     // the default conf: the datasources and which secrets the load generates under which names (its `.env` goes with
     // the dump), so a snapshot of another conf is not restored into this one's keys (plans/archive/Conf-Paths.md §5)
@@ -479,6 +497,10 @@ fn data_hash(scratch: &Path, framework: &Path) -> Result<u64, Error> {
         let location = std::fs::canonicalize(&component.location).unwrap_or(component.location);
         hash_tree(&location.join("entity"), &mut hasher);
         hash_tree(&location.join("data"), &mut hasher);
+        // the load runs on the test confs too
+        std::fs::read(location.join("test/MoquiConf.xml"))
+            .ok()
+            .hash(&mut hasher);
     }
     Ok(hasher.finish())
 }

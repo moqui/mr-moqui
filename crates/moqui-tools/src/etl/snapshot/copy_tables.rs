@@ -295,6 +295,8 @@ pub(in crate::etl::snapshot) static EARLY: [Copied; 255] = [
     Copied {
         secret: "card_number",
         cleared: "card_security_code",
+        // a hash of a card number gives the number back by trying each one
+        dropped: "card_number_lookup_hash",
         ..c("credit_card", "mantle.account.method.CreditCard", "payment_method_id")
     },
     c(

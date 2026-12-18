@@ -293,7 +293,7 @@ feature("a stale preview is refused, an identical retry answers the first result
                 mappingRevision: out.validated.mappingRevision,
                 valueMappings: {localized: {Dos: "Dos!"}}
             })
-            out.stale = step("apply#Import", {operationKey: "spec-dt-key-1", inputFingerprint: out.validated.inputFingerprint})
+            out.stale = step("apply#Import", {operationKey: "spec-dt-key-1", inputHash: out.validated.inputHash})
             out.afterStale = translation("Spec transfer one", "es")
             out.revalidated = step("validate#Import", {
                 operationKey: "spec-dt-key-1",
@@ -301,13 +301,13 @@ feature("a stale preview is refused, an identical retry answers the first result
             })
             out.applied = step("apply#Import", {
                 operationKey: "spec-dt-key-1",
-                inputFingerprint: out.revalidated.inputFingerprint
+                inputHash: out.revalidated.inputHash
             })
             out.auditsAfter = audits("Spec transfer one")
-            out.repeat = step("apply#Import", {operationKey: "spec-dt-key-1", inputFingerprint: out.applied.inputFingerprint})
+            out.repeat = step("apply#Import", {operationKey: "spec-dt-key-1", inputHash: out.applied.inputHash})
             out.oldPreview = step("apply#Import", {
                 operationKey: "spec-dt-key-1",
-                inputFingerprint: out.revalidated.inputFingerprint
+                inputHash: out.revalidated.inputHash
             })
             out.report = step("get#ImportReport", {operationKey: "spec-dt-key-1"})
             // the apply that took rows is one row of the audit log beside the batch (impl-admin P17); its repeat took none
@@ -335,7 +335,7 @@ feature("a stale preview is refused, an identical retry answers the first result
         k.forced.operationKey != k.derived.operationKey
         k.staleMap.reasonCode == "STALE_MAPPING"
         k.validated.validCount == 3
-        !!k.validated.inputFingerprint
+        !!k.validated.inputHash
         // a validation writes nothing of the owner's
         k.before == null
         k.noPreview.reasonCode == "STALE_PREVIEW"
@@ -386,7 +386,7 @@ feature("each row is on its own and only failed rows are retried: an applied row
         as(users.run, () => {
             out.applied = step("apply#Import", {
                 operationKey: out.staged.operationKey,
-                inputFingerprint: out.validated.inputFingerprint
+                inputHash: out.validated.inputHash
             })
             out.byeAudits = audits("Spec transfer bye")
             out.afterApply = translation("Spec transfer greeting", "es")
@@ -522,7 +522,7 @@ feature("a restricted column is shown only to a holder of its permission and cle
             })
             const applied = restricted("apply#Import", {
                 operationKey: staged.operationKey,
-                inputFingerprint: validated.inputFingerprint
+                inputHash: validated.inputHash
             })
             return {staged, validated, applied, read: restricted("get#Transfer", {operationKey: staged.operationKey})}
         })
@@ -681,7 +681,7 @@ feature("an xlsx or ods file is staged as a CSV of its sheet, rows named as in i
             const read = step("get#Transfer", {operationKey: staged.operationKey})
             const {operationKey, mappingRevision} = staged
             const validated = step("validate#Import", {operationKey, mappingRevision})
-            const applied = step("apply#Import", {operationKey, inputFingerprint: validated.inputFingerprint})
+            const applied = step("apply#Import", {operationKey, inputHash: validated.inputHash})
             const second = step("stage#Import", {importFile: sheets, sheetName: "Rows"})
             return {
                 staged,

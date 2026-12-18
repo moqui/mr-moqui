@@ -303,7 +303,7 @@ feature("Push Health lists each device with its counts and marks one that acknow
                     pushProviderEnumId: provider, endpoint: "bc-spec-" + id, endpointHash: "bc-spec-hash-" + id, platform: "android",
                     sentCount: 3, ackedCount: acked, failedCount: 1, lastPushDate: new Date(now - 3600000)}).create()
                 ec.entity.makeValue("moqui.chat.PushOutbox").setAll({pushOutboxId: id + "_PUSH", webPushSubscriptionId: id, userId: USER,
-                    chatRoomId: "BC_SPEC_ROOM", eventSeq: 1, kindEnumId: "PokMessage", statusEnumId: "PosSent", createdDate: new Date(now - 3600000),
+                    chatRoomId: "BC_SPEC_ROOM", eventSeq: 1, kindEnumId: "PokMessage", statusId: "PosSent", createdDate: new Date(now - 3600000),
                     sentDate: new Date(now - 3600000)}).create()
             }
         })

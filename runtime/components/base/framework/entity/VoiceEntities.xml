@@ -80,7 +80,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="voiceTrunkId" type="id"/>
         <field name="messagingBridgeId" type="id"/>
         <field name="routeTypeEnumId" type="id"/>
-        <field name="routeId" type="id"/>
+        <field name="routeId" type="text-medium"/>
         <field name="emergencyLocationId" type="id"/>
         <field name="description" type="text-medium"/>
         <field name="roomTextsEnabled" type="text-indicator"><description>Y: the number may carry the text members of rooms
@@ -196,7 +196,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="authFailureWindowSeconds" type="number-integer"/>
         <field name="authBlockSeconds" type="number-integer"/>
         <field name="homeCountryCode" type="text-short"/>
-        <field name="emergencyNumbers" type="text-medium"/>
+        <field name="emergencyNumbers" type="text-long"/>
         <field name="premiumPrefixes" type="text-long"/>
         <field name="alertUserGroupId" type="id"/>
     </entity>
@@ -427,9 +427,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="CommsScheduleRule" package="moqui.call" use="configuration" cache="never">
         <description>One rule of a schedule. CsrWeekly: open on dayOfWeek (1 Monday to 7 Sunday) from fromTime until thruTime
-            (HH:mm, local; a thruTime at or before fromTime runs past midnight). CsrDate: open on onDate (yyyy-MM-dd) through
-            thruDate (empty: that day) from fromTime until thruTime (empty: all day), in place of the weekly hours. CsrHoliday:
-            closed on onDate through thruDate, whatever the weekly hours say. repeatYearly: the dates are each year's (month and
+            (HH:mm, local; a thruTime at or before fromTime runs past midnight). CsrDate: open on onDay through
+            thruDay (empty: that day) from fromTime until thruTime (empty: all day), in place of the weekly hours. CsrHoliday:
+            closed on onDay through thruDay, whatever the weekly hours say. repeatYearly: the dates are each year's (month and
             day). A date covered by a dated rule (a holiday or dated hours) is read from those alone.</description>
         <field name="commsScheduleId" type="id" is-pk="true"/>
         <field name="ruleSeqId" type="id" is-pk="true"/>
@@ -437,8 +437,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="dayOfWeek" type="number-integer"/>
         <field name="fromTime" type="text-short"/>
         <field name="thruTime" type="text-short"/>
-        <field name="onDate" type="text-short"/>
-        <field name="thruDate" type="text-short"/>
+        <field name="onDay" type="date"/>
+        <field name="thruDay" type="date"/>
         <field name="repeatYearly" type="text-indicator"/>
         <field name="description" type="text-medium"/>
         <relationship type="one" related="moqui.call.CommsSchedule" short-alias="schedule"/>
@@ -941,6 +941,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lookupJson" type="text-very-long"/>
         <field name="lookupDate" type="date-time"/>
         <field name="lookupBridgeId" type="id"/>
+        <relationship type="one-nofk" title="Lookup" related="moqui.chat.ChatBridge">
+            <key-map field-name="lookupBridgeId" related="chatBridgeId"/></relationship>
     </entity>
     <entity entity-name="SmsSpamVote" package="moqui.call" use="transactional" cache="never">
         <description>A user's one vote of an outside number: SsvSpam (Report spam) or SsvNotSpam (Not spam). Each distinct

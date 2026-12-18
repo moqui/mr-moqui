@@ -263,8 +263,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="startDate"><default-field title="Started"><display format="yyyy-MM-dd HH:mm:ss"/></default-field></field>
                     <field name="actionEnumId"><default-field title="Action">
                         <display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
-                    <field name="statusEnumId"><default-field title="State">
-                        <display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
+                    <field name="statusId"><default-field title="State">
+                        <display-entity entity-name="moqui.basic.StatusItem" key-field-name="statusId" text="${description}"/></default-field></field>
                     <field name="leaseId"><default-field title="Lease">
                         <link url="../../Vaults/Lease" text="${leaseId || ''}" parameter-map="{leaseId:leaseId}" link-type="anchor" condition="leaseId"/></default-field></field>
                     <field name="machineAccess"><default-field title="Machine"><display/></default-field></field>
@@ -279,13 +279,13 @@ along with this software (see the LICENSE.md file). If not, see
                         <link url="approveDeploy" text="Approve" link-type="hidden-form"
                                 parameter-map="{appInstanceId:appInstanceId, instanceActionId:instanceActionId}"
                                 confirmation="Approve the deploy of action ${instanceActionId}? It runs now, as it was asked."
-                                condition="statusEnumId == 'IasWaiting' &amp;&amp; !leaseId &amp;&amp; (actionEnumId == 'IatDeploy' || actionEnumId == 'IatRollback')"/>
+                                condition="statusId == 'IasWaiting' &amp;&amp; !leaseId &amp;&amp; (actionEnumId == 'IatDeploy' || actionEnumId == 'IatRollback')"/>
                     </default-field></field>
                     <field name="rollback"><default-field title="">
                         <link url="rollbackDeploy" text="Roll back" link-type="hidden-form" btn-type="danger"
                                 parameter-map="{appInstanceId:appInstanceId, rollbackOfActionId:instanceActionId}"
                                 confirmation="Roll ${appInstanceId} back to the versions before action ${instanceActionId}?"
-                                condition="(actionEnumId == 'IatDeploy' || actionEnumId == 'IatRollback') &amp;&amp; statusEnumId == 'IasDone'"/>
+                                condition="(actionEnumId == 'IatDeploy' || actionEnumId == 'IatRollback') &amp;&amp; statusId == 'IasDone'"/>
                     </default-field></field>
                 </form-list>
             </box-body></container-box>

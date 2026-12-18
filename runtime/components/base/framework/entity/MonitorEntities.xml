@@ -85,20 +85,32 @@
             instances while others of the version are healthy) or unknown</description></field>
         <field name="affectedInstances" type="text-long"><description>Comma-separated instance ids</description></field>
         <field name="healthyInstances" type="text-long"/>
-        <field name="statusId" type="text-short"><description>Open, Resolved or Dismissed</description></field>
+        <field name="statusId" type="id"/>
         <field name="firstObserved" type="date-time"/>
         <field name="lastObserved" type="date-time"/>
         <field name="resolvedDate" type="date-time"/>
         <field name="monitorIncidentId" type="id"/>
         <relationship type="one" related="moqui.monitor.MonitorBaseline"/>
         <relationship type="one" related="moqui.monitor.MonitorIncident"/>
+        <relationship type="one" title="MonitorRegression" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="MON_REGRESSION_OPEN"><index-field name="serviceName"/><index-field name="statusId"/></index>
+        <seed-data>
+            <moqui.basic.StatusType statusTypeId="MonitorRegression" description="Monitor regression"/>
+            <moqui.basic.StatusItem statusId="MrgOpen" statusTypeId="MonitorRegression" sequenceNum="1" description="Open"/>
+            <moqui.basic.StatusItem statusId="MrgResolved" statusTypeId="MonitorRegression" sequenceNum="2" description="Resolved"/>
+            <moqui.basic.StatusItem statusId="MrgDismissed" statusTypeId="MonitorRegression" sequenceNum="3" description="Dismissed"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MrgOpen" toStatusId="MrgResolved" transitionName="Resolve"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MrgOpen" toStatusId="MrgDismissed" transitionName="Dismiss"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MrgDismissed" toStatusId="MrgOpen" transitionName="Open"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MrgResolved" toStatusId="MrgOpen" transitionName="Open"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MrgResolved" toStatusId="MrgDismissed" transitionName="Dismiss"/>
+        </seed-data>
     </entity>
     <entity entity-name="MonitorIncident" package="moqui.monitor" use="transactional" cache="never">
         <field name="monitorIncidentId" type="id" is-pk="true"/>
         <field name="title" type="text-medium"/>
         <field name="severity" type="text-short"><description>minor, major or critical</description></field>
-        <field name="statusId" type="text-short"><description>Open, Mitigating, Monitoring, Resolved or Reopened</description></field>
+        <field name="statusId" type="id"/>
         <field name="source" type="text-short"><description>regression, alert or user</description></field>
         <field name="serviceName" type="text-medium"/>
         <field name="instanceId" type="text-medium"/>
@@ -113,7 +125,36 @@
         <field name="causeStatus" type="text-short"><description>unknown, hypothesis or confirmed</description></field>
         <field name="summary" type="text-long"/>
         <field name="lastUpdated" type="date-time"/>
+        <relationship type="one" title="MonitorIncident" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="MON_INCIDENT_OPEN"><index-field name="serviceName"/><index-field name="statusId"/></index>
+        <seed-data>
+            <moqui.basic.StatusType statusTypeId="MonitorIncident" description="Monitor incident"/>
+            <moqui.basic.StatusItem statusId="MicOpen" statusTypeId="MonitorIncident" sequenceNum="1" description="Open"/>
+            <moqui.basic.StatusItem statusId="MicMitigating" statusTypeId="MonitorIncident" sequenceNum="2" description="Mitigating"/>
+            <moqui.basic.StatusItem statusId="MicMonitoring" statusTypeId="MonitorIncident" sequenceNum="3" description="Monitoring"/>
+            <moqui.basic.StatusItem statusId="MicReopened" statusTypeId="MonitorIncident" sequenceNum="4" description="Reopened"/>
+            <moqui.basic.StatusItem statusId="MicResolved" statusTypeId="MonitorIncident" sequenceNum="5" description="Resolved"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicOpen" toStatusId="MicMitigating" transitionName="Mitigate"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicOpen" toStatusId="MicMonitoring" transitionName="Watch"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicOpen" toStatusId="MicReopened" transitionName="Reopen"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicOpen" toStatusId="MicResolved" transitionName="Resolve"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicMitigating" toStatusId="MicOpen" transitionName="Open"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicMitigating" toStatusId="MicMonitoring" transitionName="Watch"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicMitigating" toStatusId="MicReopened" transitionName="Reopen"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicMitigating" toStatusId="MicResolved" transitionName="Resolve"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicMonitoring" toStatusId="MicOpen" transitionName="Open"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicMonitoring" toStatusId="MicMitigating" transitionName="Mitigate"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicMonitoring" toStatusId="MicReopened" transitionName="Reopen"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicMonitoring" toStatusId="MicResolved" transitionName="Resolve"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicReopened" toStatusId="MicOpen" transitionName="Open"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicReopened" toStatusId="MicMitigating" transitionName="Mitigate"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicReopened" toStatusId="MicMonitoring" transitionName="Watch"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicReopened" toStatusId="MicResolved" transitionName="Resolve"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicResolved" toStatusId="MicOpen" transitionName="Open"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicResolved" toStatusId="MicMitigating" transitionName="Mitigate"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicResolved" toStatusId="MicMonitoring" transitionName="Watch"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MicResolved" toStatusId="MicReopened" transitionName="Reopen"/>
+        </seed-data>
     </entity>
     <entity entity-name="MonitorIncidentEvidence" package="moqui.monitor" use="transactional" cache="never">
         <description>One row of an incident's timeline.</description>
@@ -141,8 +182,19 @@
         <field name="score" type="number-float"/>
         <field name="supportingJson" type="text-very-long"/>
         <field name="contradictingJson" type="text-very-long"/>
-        <field name="statusId" type="text-short"><description>hypothesis, confirmed or rejected</description></field>
+        <field name="statusId" type="id"/>
         <relationship type="one" related="moqui.monitor.MonitorIncident"/>
+        <relationship type="one" title="MonitorIncidentCause" related="moqui.basic.StatusItem" short-alias="status"/>
+        <seed-data>
+            <moqui.basic.StatusType statusTypeId="MonitorIncidentCause" description="Incident cause"/>
+            <moqui.basic.StatusItem statusId="MccHypothesis" statusTypeId="MonitorIncidentCause" sequenceNum="1" description="Hypothesis"/>
+            <moqui.basic.StatusItem statusId="MccConfirmed" statusTypeId="MonitorIncidentCause" sequenceNum="2" description="Confirmed"/>
+            <moqui.basic.StatusItem statusId="MccRejected" statusTypeId="MonitorIncidentCause" sequenceNum="3" description="Rejected"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MccHypothesis" toStatusId="MccConfirmed" transitionName="Confirm"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MccHypothesis" toStatusId="MccRejected" transitionName="Reject"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MccConfirmed" toStatusId="MccRejected" transitionName="Reject"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="MccRejected" toStatusId="MccConfirmed" transitionName="Confirm"/>
+        </seed-data>
     </entity>
     <!-- Recovery (plans/archive/Monitoring.md, Later: Recovery). -->
     <entity entity-name="RecoveryPolicy" package="moqui.monitor" use="configuration" cache="never">
@@ -200,8 +252,7 @@
         <field name="target" type="text-medium"/>
         <field name="recoveryAdapterId" type="id"/>
         <field name="scopeKey" type="text-medium"/>
-        <field name="statusId" type="text-short"><description>Proposed (advisory), AwaitingApproval, Approved, Refused,
-            Blocked or Superseded</description></field>
+        <field name="statusId" type="id"/>
         <field name="blockedReason" type="text-medium"><description>Why automation stopped, when nothing beyond
             escalation was allowed</description></field>
         <field name="confidence" type="number-float"/>
@@ -214,7 +265,23 @@
         <field name="approvedByUserId" type="id"/>
         <field name="approvedDate" type="date-time"/>
         <relationship type="one" related="moqui.monitor.MonitorIncident"/>
+        <relationship type="one" title="RecoveryDecision" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="MON_DECISION_INCIDENT"><index-field name="monitorIncidentId"/></index>
+        <seed-data>
+            <moqui.basic.StatusType statusTypeId="RecoveryDecision" description="Recovery decision"/>
+            <moqui.basic.StatusItem statusId="RcdProposed" statusTypeId="RecoveryDecision" sequenceNum="1" description="Proposed"/>
+            <moqui.basic.StatusItem statusId="RcdAwaitingApproval" statusTypeId="RecoveryDecision" sequenceNum="2" description="Awaiting approval"/>
+            <moqui.basic.StatusItem statusId="RcdApproved" statusTypeId="RecoveryDecision" sequenceNum="3" description="Approved"/>
+            <moqui.basic.StatusItem statusId="RcdRefused" statusTypeId="RecoveryDecision" sequenceNum="4" description="Refused"/>
+            <moqui.basic.StatusItem statusId="RcdBlocked" statusTypeId="RecoveryDecision" sequenceNum="5" description="Blocked"/>
+            <moqui.basic.StatusItem statusId="RcdSuperseded" statusTypeId="RecoveryDecision" sequenceNum="6" description="Superseded"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcdProposed" toStatusId="RcdApproved" transitionName="Approve"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcdProposed" toStatusId="RcdRefused" transitionName="Refuse"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcdProposed" toStatusId="RcdSuperseded" transitionName="Supersede"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcdAwaitingApproval" toStatusId="RcdApproved" transitionName="Approve"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcdAwaitingApproval" toStatusId="RcdRefused" transitionName="Refuse"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcdAwaitingApproval" toStatusId="RcdSuperseded" transitionName="Supersede"/>
+        </seed-data>
     </entity>
     <entity entity-name="RecoveryAction" package="moqui.monitor" use="transactional" cache="never">
         <description>An action, persisted before it runs, with one active action per scope.</description>
@@ -230,8 +297,7 @@
         <field name="leaseToken" type="text-medium"><description>The scope lease the action holds while it is active</description></field>
         <field name="vaultLeaseId" type="id"><description>An instance adapter's action: the vault lease the manager's
             action waits for, which an approver opens in the lease dialog</description></field>
-        <field name="statusId" type="text-short"><description>Persisted, Running, AwaitingOperator, Succeeded, Failed,
-            TimedOut, Cancelled or Reverted</description></field>
+        <field name="statusId" type="id"/>
         <field name="attempts" type="number-integer"/>
         <field name="createdDate" type="date-time"/>
         <field name="deadlineDate" type="date-time"/>
@@ -245,9 +311,37 @@
         <field name="resultingState" type="text-long"/>
         <field name="verificationStatus" type="text-short"><description>Verified, Failed or Inconclusive</description></field>
         <relationship type="one" related="moqui.monitor.RecoveryDecision"/>
+        <relationship type="one" title="RecoveryAction" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="MON_ACTION_SCOPE"><index-field name="scopeKey"/><index-field name="statusId"/></index>
         <!-- unique: one action a decision, though two members persist it at once (plans/archive/Data-Model-Review.md, fault T5) -->
         <index name="MON_ACTION_IDEM_UQ" unique="true"><index-field name="idempotencyKey"/></index>
+        <seed-data>
+            <moqui.basic.StatusType statusTypeId="RecoveryAction" description="Recovery action"/>
+            <moqui.basic.StatusItem statusId="RcaPersisted" statusTypeId="RecoveryAction" sequenceNum="1" description="Persisted"/>
+            <moqui.basic.StatusItem statusId="RcaRunning" statusTypeId="RecoveryAction" sequenceNum="2" description="Running"/>
+            <moqui.basic.StatusItem statusId="RcaAwaitingOperator" statusTypeId="RecoveryAction" sequenceNum="3" description="Awaiting operator"/>
+            <moqui.basic.StatusItem statusId="RcaSucceeded" statusTypeId="RecoveryAction" sequenceNum="4" description="Succeeded"/>
+            <moqui.basic.StatusItem statusId="RcaFailed" statusTypeId="RecoveryAction" sequenceNum="5" description="Failed"/>
+            <moqui.basic.StatusItem statusId="RcaTimedOut" statusTypeId="RecoveryAction" sequenceNum="6" description="Timed out"/>
+            <moqui.basic.StatusItem statusId="RcaCancelled" statusTypeId="RecoveryAction" sequenceNum="7" description="Cancelled"/>
+            <moqui.basic.StatusItem statusId="RcaReverted" statusTypeId="RecoveryAction" sequenceNum="8" description="Reverted"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaPersisted" toStatusId="RcaRunning" transitionName="Start"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaPersisted" toStatusId="RcaAwaitingOperator" transitionName="Ask Operator"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaPersisted" toStatusId="RcaSucceeded" transitionName="Succeed"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaPersisted" toStatusId="RcaFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaPersisted" toStatusId="RcaTimedOut" transitionName="Time Out"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaPersisted" toStatusId="RcaCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaRunning" toStatusId="RcaAwaitingOperator" transitionName="Ask Operator"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaRunning" toStatusId="RcaSucceeded" transitionName="Succeed"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaRunning" toStatusId="RcaFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaRunning" toStatusId="RcaTimedOut" transitionName="Time Out"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaRunning" toStatusId="RcaCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaAwaitingOperator" toStatusId="RcaSucceeded" transitionName="Succeed"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaAwaitingOperator" toStatusId="RcaFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaAwaitingOperator" toStatusId="RcaTimedOut" transitionName="Time Out"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaAwaitingOperator" toStatusId="RcaCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="RcaSucceeded" toStatusId="RcaReverted" transitionName="Revert"/>
+        </seed-data>
     </entity>
     <entity entity-name="RecoveryVerification" package="moqui.monitor" use="transactional" cache="never">
         <field name="recoveryActionId" type="id" is-pk="true"/>

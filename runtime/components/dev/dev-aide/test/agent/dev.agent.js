@@ -48,6 +48,13 @@ const reindex = () => {
     try { ec.service.sync().name("org.moqui.dev.DevToolsServices.rebuild#ArtifactIndex").call() }
     finally { ec.message.clearErrors(); logout() }
 }
+// the index is built here, before the first task's turn is timed, as a dev server's start does: built at the first
+// task's first query instead, on a busy machine, it took that turn past its 60 s
+const buildIndex = () => {
+    login("john.doe")
+    try { ec.service.sync().name("org.moqui.dev.DevToolsServices.find#Artifacts").parameters({ text: "UserAccount", limit: 1 }).call() }
+    finally { ec.message.clearErrors(); logout() }
+}
 const textOf = (location) => (ref(location).getExists() ? ref(location).getText() : "")
 // the files under a directory, its subdirectories' too, by location
 const filesUnder = (dir) => {
@@ -170,6 +177,7 @@ agentSpec({
     setup() {
         ec.artifactExecution.disableAuthz()
         setting("siteComponents", SITE)
+        buildIndex()
     },
     cleanup() {
         ec.entity.find("moqui.server.InstancePreference").condition("settingKey", "devaide.siteComponents").deleteAll()

@@ -60,7 +60,7 @@ const ms = (value) => {
 const nowMs = () => ms(ec.user.nowTimestamp)
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
+const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).orderByKey().list())
 const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const isTrue = (value) => value === true || value === 'true' || value === 'Y'
 const message = (err) => (err && err.message ? err.message : String(err))
@@ -267,12 +267,12 @@ function moderatorsOf(chatRoomId) {
 /** A pending request older than REQUEST_DAYS is expired: written so. */
 function expireOld(condition) {
   const cutoff = new Date(nowMs() - REQUEST_DAYS * DAY)
-  find(REQUEST).condition(condition).condition('statusEnumId', 'CjrPending').condition('requestedDate', '<', cutoff)
-    .updateAll({ statusEnumId: 'CjrExpired', decidedDate: ec.user.nowTimestamp })
+  find(REQUEST).condition(condition).condition('statusId', 'CjrPending').condition('requestedDate', '<', cutoff)
+    .updateAll({ statusId: 'CjrExpired', decidedDate: ec.user.nowTimestamp })
 }
 
 function pendingCount(chatRoomId) {
-  return find(REQUEST).condition({ chatRoomId, statusEnumId: 'CjrPending' }).count()
+  return find(REQUEST).condition({ chatRoomId, statusId: 'CjrPending' }).count()
 }
 
 /** The moderators who see userId's requests: those who did not block them (D1; a failed lookup blocks no one). */
@@ -298,7 +298,7 @@ function pushCount(chatRoomId) {
 /** The pending requests of a room that moderator userId sees (not those of people they blocked). */
 function visibleCount(chatRoomId, userId) {
   const blocked = ec.resource.script(CHAT_BLOCKS).execute('blockedBy', { userId }).userIdList || []
-  let finder = find(REQUEST).condition({ chatRoomId, statusEnumId: 'CjrPending' })
+  let finder = find(REQUEST).condition({ chatRoomId, statusId: 'CjrPending' })
     .condition('requestedDate', '>=', new Date(nowMs() - REQUEST_DAYS * DAY))
   if (blocked.length) finder = finder.condition('userId', 'not-in', blocked)
   return finder.count()
@@ -326,7 +326,7 @@ function notifyModerators(room, request) {
     try {
       ec.makeNotificationMessage().topic('ChatJoinRequest').userIds([userId]).reason('approval')
         .message({ roomName: room.roomName || room.chatRoomId, chatRoomId: room.chatRoomId, chatJoinRequestId: request.chatJoinRequestId,
-          requesterName: name, note: request.note || null })
+          requesterName: name, note: request.comments || null })
         .record('moqui.chat.ChatRoom', room.chatRoomId).actorUserId(request.userId).link(roomUrl(room.chatRoomId)).send()
     } catch (err) {
       ec.logger.error(`Moderator ${userId} was not told of join request ${request.chatJoinRequestId}: ${message(err)}`)
@@ -341,21 +341,21 @@ function notifyModerators(room, request) {
  */
 function makeRequest(room, userId, link, note) {
   expireOld({ chatRoomId: room.chatRoomId, userId })
-  const open = rows(REQUEST, { chatRoomId: room.chatRoomId, userId, statusEnumId: 'CjrPending' })[0]
+  const open = rows(REQUEST, { chatRoomId: room.chatRoomId, userId, statusId: 'CjrPending' })[0]
   if (open) return { outcome: 'requested', chatJoinRequestId: open.chatJoinRequestId, repeated: true }
-  const denied = find(REQUEST).condition({ chatRoomId: room.chatRoomId, userId, statusEnumId: 'CjrDenied' })
+  const denied = find(REQUEST).condition({ chatRoomId: room.chatRoomId, userId, statusId: 'CjrDenied' })
     .condition('decidedDate', '>=', new Date(nowMs() - DENIED_DAYS * DAY)).count()
   if (denied) return refuse('deniedRecently', 'You asked to join this room lately; try again later')
   expireOld({ userId })
-  if (find(REQUEST).condition({ userId, statusEnumId: 'CjrPending' }).count() >= MAX_USER_PENDING) {
+  if (find(REQUEST).condition({ userId, statusId: 'CjrPending' }).count() >= MAX_USER_PENDING) {
     return refuse('tooManyRequests', `You have ${MAX_USER_PENDING} requests waiting: cancel one first`)
   }
   expireOld({ chatRoomId: room.chatRoomId })
   if (pendingCount(room.chatRoomId) >= MAX_ROOM_PENDING) return refuse('queueFull', 'This room has too many requests waiting; try again later')
   const request = ec.entity.makeValue(REQUEST)
   request.setSequencedIdPrimary()
-  request.setFields({ chatRoomId: room.chatRoomId, userId, chatInviteLinkId: link ? link.chatInviteLinkId : null, statusEnumId: 'CjrPending',
-    note: blank(note) ? null : String(note).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200), requestedDate: ec.user.nowTimestamp }, true, null, null)
+  request.setFields({ chatRoomId: room.chatRoomId, userId, chatInviteLinkId: link ? link.chatInviteLinkId : null, statusId: 'CjrPending',
+    comments: blank(note) ? null : String(note).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200), requestedDate: ec.user.nowTimestamp }, true, null, null)
   request.create()
   notifyModerators(room, request)
   return { outcome: 'requested', chatJoinRequestId: request.chatJoinRequestId, repeated: false }
@@ -416,7 +416,7 @@ function checkToken(p) {
   if (me) {
     const member = one(MEMBER, { chatRoomId: room.chatRoomId, userId: me })
     context.member = !!member && !member.leftDate
-    context.pending = !context.member && find(REQUEST).condition({ chatRoomId: room.chatRoomId, userId: me, statusEnumId: 'CjrPending' })
+    context.pending = !context.member && find(REQUEST).condition({ chatRoomId: room.chatRoomId, userId: me, statusId: 'CjrPending' })
       .condition('requestedDate', '>=', new Date(nowMs() - REQUEST_DAYS * DAY)).count() > 0
     context.makerName = userNames([link.createdByUserId])[link.createdByUserId] || null
     if (context.member) context.roomUrl = roomUrl(room.chatRoomId)
@@ -479,8 +479,8 @@ function cancelRequest(p) {
   const me = ec.user.userId
   const request = me && !blank(p.chatJoinRequestId) ? find(REQUEST).condition('chatJoinRequestId', p.chatJoinRequestId).forUpdate(true).one() : null
   if (!request || request.userId !== me) return refuse('notFound', 'Join request not found')
-  if (request.statusEnumId !== 'CjrPending') return { cancelled: false }
-  request.setFields({ statusEnumId: 'CjrCancelled', decidedDate: ec.user.nowTimestamp }, true, null, null)
+  if (request.statusId !== 'CjrPending') return { cancelled: false }
+  request.setFields({ statusId: 'CjrCancelled', decidedDate: ec.user.nowTimestamp }, true, null, null)
   request.update()
   pushCount(request.chatRoomId)
   return { cancelled: true }
@@ -493,7 +493,7 @@ function findRequests(p) {
   if (!room || !access(p.chatRoomId).isMember || !moderates(room, me)) return refuse('notFound', 'Chat room not found')
   expireOld({ chatRoomId: room.chatRoomId })
   const blocked = new Set(ec.resource.script(CHAT_BLOCKS).execute('blockedBy', { userId: me }).userIdList || [])
-  const list = Array.from(find(REQUEST).condition({ chatRoomId: room.chatRoomId, statusEnumId: 'CjrPending' }).orderBy('requestedDate').limit(MAX_ROOM_PENDING).list())
+  const list = Array.from(find(REQUEST).condition({ chatRoomId: room.chatRoomId, statusId: 'CjrPending' }).orderBy('requestedDate').limit(MAX_ROOM_PENDING).list())
     .filter((request) => !blocked.has(request.userId))
   const names = userNames(list.map((request) => request.userId))
   const linkIds = Array.from(new Set(list.map((request) => request.chatInviteLinkId).filter((id) => id)))
@@ -504,7 +504,7 @@ function findRequests(p) {
     .condition('removedByUserId', 'not-equals', null).selectField('userId').list()).map((row) => row.userId) : [])
   return {
     requestList: list.map((request) => ({
-      chatJoinRequestId: request.chatJoinRequestId, userId: request.userId, name: names[request.userId] || request.userId, note: request.note || null,
+      chatJoinRequestId: request.chatJoinRequestId, userId: request.userId, name: names[request.userId] || request.userId, note: request.comments || null,
       requestedDate: ms(request.requestedDate), fromBrowse: !request.chatInviteLinkId,
       linkLabel: request.chatInviteLinkId ? (labels[request.chatInviteLinkId] || {}).label || null : null,
       linkRevoked: request.chatInviteLinkId ? !!(labels[request.chatInviteLinkId] || {}).revoked : false, wasRemoved: removed.has(request.userId),
@@ -518,13 +518,13 @@ function decideOne(chatJoinRequestId, decision) {
   const request = me && !blank(chatJoinRequestId) ? find(REQUEST).condition('chatJoinRequestId', chatJoinRequestId).forUpdate(true).one() : null
   const room = request ? one(ROOM, { chatRoomId: request.chatRoomId }) : null
   if (!request || !room || !access(request.chatRoomId).isMember || !moderates(room, me)) return refuse('notFound', 'Join request not found')
-  if (request.statusEnumId !== 'CjrPending') return { decided: false, statusEnumId: request.statusEnumId }
+  if (request.statusId !== 'CjrPending') return { decided: false, statusId: request.statusId }
   if (!['approve', 'deny'].includes(decision)) return refuse('badDecision', 'Approve or deny the request')
   if (decision === 'approve') {
     ec.service.sync().name('org.moqui.chat.ChatServices.add#Member').parameters({ chatRoomId: request.chatRoomId, userId: request.userId }).call()
     if (ec.message.hasError()) return {}
   }
-  request.setFields({ statusEnumId: decision === 'approve' ? 'CjrApproved' : 'CjrDenied', decidedDate: ec.user.nowTimestamp, decidedByUserId: me }, true, null, null)
+  request.setFields({ statusId: decision === 'approve' ? 'CjrApproved' : 'CjrDenied', decidedDate: ec.user.nowTimestamp, decidedByUserId: me }, true, null, null)
   request.update()
   try {
     const roomName = room.roomName || room.chatRoomId
@@ -538,7 +538,7 @@ function decideOne(chatJoinRequestId, decision) {
     ec.logger.error(`The person of join request ${request.chatJoinRequestId} was not told: ${message(err)}`)
   }
   pushCount(request.chatRoomId)
-  return { decided: true, statusEnumId: request.statusEnumId }
+  return { decided: true, statusId: request.statusId }
 }
 
 /** One request, or each of a list on its own (in a transaction of its own): failedList names the ones that failed. */
@@ -583,7 +583,7 @@ function findListed(p) {
     .selectField('chatRoomId').list()).map((row) => row.chatRoomId))
   const shown = rooms.filter((room) => !mine.has(room.chatRoomId)).slice(0, 50)
   const shownIds = shown.map((room) => room.chatRoomId)
-  const pending = new Set(shown.length ? Array.from(find(REQUEST).condition('userId', me).condition('statusEnumId', 'CjrPending')
+  const pending = new Set(shown.length ? Array.from(find(REQUEST).condition('userId', me).condition('statusId', 'CjrPending')
     .condition('chatRoomId', 'in', shownIds).selectField('chatRoomId').list()).map((row) => row.chatRoomId) : [])
   // the members of every room shown, in one query, counted by room
   const counts = {}
@@ -649,15 +649,15 @@ function invitePerson(p) {
   if (full(room)) return refuse('roomFull', `A room like this has at most ${maxMembers()} members`)
   // the room's row lock: two invites at once make one
   find(ROOM).condition('chatRoomId', room.chatRoomId).selectField('chatRoomId').forUpdate(true).one()
-  const open = rows(INVITE, { chatRoomId: room.chatRoomId, userId, statusEnumId: 'CriPending' })
+  const open = rows(INVITE, { chatRoomId: room.chatRoomId, userId, statusId: 'CriPending' })
   for (const invite of open) {
     if (!inviteExpired(invite)) return { chatRoomInviteId: invite.chatRoomInviteId, repeated: true }
-    invite.setFields({ statusEnumId: 'CriExpired', decidedDate: ec.user.nowTimestamp }, true, null, null)
+    invite.setFields({ statusId: 'CriExpired', decidedDate: ec.user.nowTimestamp }, true, null, null)
     invite.update()
   }
   const invite = ec.entity.makeValue(INVITE)
   invite.setSequencedIdPrimary()
-  invite.setFields({ chatRoomId: room.chatRoomId, userId, invitedByUserId: me, invitedDate: ec.user.nowTimestamp, statusEnumId: 'CriPending' },
+  invite.setFields({ chatRoomId: room.chatRoomId, userId, invitedByUserId: me, invitedDate: ec.user.nowTimestamp, statusId: 'CriPending' },
     true, null, null)
   invite.create()
   try {
@@ -676,7 +676,7 @@ function invitePerson(p) {
 function myInvite(chatRoomInviteId) {
   const me = ec.user.userId
   const invite = me && !blank(chatRoomInviteId) ? find(INVITE).condition('chatRoomInviteId', chatRoomInviteId).forUpdate(true).one() : null
-  return invite && invite.userId === me && invite.statusEnumId === 'CriPending' ? invite : null
+  return invite && invite.userId === me && invite.statusId === 'CriPending' ? invite : null
 }
 
 /** The invited person accepts: they join the room; an invite-only room's sharers are told. */
@@ -686,7 +686,7 @@ function acceptInvite(p) {
   const invite = myInvite(p.chatRoomInviteId)
   if (!invite) return refuse('notFound', 'Invite not found')
   if (inviteExpired(invite)) {
-    invite.setFields({ statusEnumId: 'CriExpired', decidedDate: ec.user.nowTimestamp }, true, null, null)
+    invite.setFields({ statusId: 'CriExpired', decidedDate: ec.user.nowTimestamp }, true, null, null)
     invite.update()
     return refuse('expired', 'This invite has expired: ask for a new one')
   }
@@ -697,7 +697,7 @@ function acceptInvite(p) {
   find(ROOM).condition('chatRoomId', room.chatRoomId).selectField('chatRoomId').forUpdate(true).one()
   const member = one(MEMBER, { chatRoomId: room.chatRoomId, userId: me })
   if (!(member && !member.leftDate) && full(room)) return refuse('roomFull', `A room like this has at most ${maxMembers()} members`)
-  invite.setFields({ statusEnumId: 'CriAccepted', decidedDate: ec.user.nowTimestamp }, true, null, null)
+  invite.setFields({ statusId: 'CriAccepted', decidedDate: ec.user.nowTimestamp }, true, null, null)
   invite.update()
   admit(room, me, null, invite)
   if (ec.message.hasError()) return {}
@@ -722,7 +722,7 @@ function declineInvite(p) {
   if (!ec.user.userId) return refuse('notSignedIn', 'Sign in first')
   const invite = myInvite(p.chatRoomInviteId)
   if (!invite) return refuse('notFound', 'Invite not found')
-  invite.setFields({ statusEnumId: 'CriDeclined', decidedDate: ec.user.nowTimestamp }, true, null, null)
+  invite.setFields({ statusId: 'CriDeclined', decidedDate: ec.user.nowTimestamp }, true, null, null)
   invite.update()
   return { declined: true }
 }
@@ -730,7 +730,7 @@ function declineInvite(p) {
 function findMyInvites() {
   const me = ec.user.userId
   if (!me) return { inviteList: [] }
-  const list = Array.from(find(INVITE).condition({ userId: me, statusEnumId: 'CriPending' })
+  const list = Array.from(find(INVITE).condition({ userId: me, statusId: 'CriPending' })
     .condition('invitedDate', '>', new Date(nowMs() - INVITE_DAYS * DAY)).orderBy('-invitedDate').limit(100).list())
   const roomNames = {}
   const roomIds = Array.from(new Set(list.map((invite) => invite.chatRoomId)))
@@ -763,7 +763,7 @@ function checkMemberEntry(p) {
   if (typeof UserSecurityChecks !== 'undefined' && UserSecurityChecks.seedLoadRunning()) return {}
   if (p.operation === 'create' && !blank(p.userId) && p.userId === room.createdByUserId &&
       find(MEMBER).condition('chatRoomId', room.chatRoomId).count() === 0) return {}
-  const invite = blank(p.userId) ? null : find(INVITE).condition({ chatRoomId: room.chatRoomId, userId: p.userId, statusEnumId: 'CriAccepted', joinedDate: null })
+  const invite = blank(p.userId) ? null : find(INVITE).condition({ chatRoomId: room.chatRoomId, userId: p.userId, statusId: 'CriAccepted', joinedDate: null })
     .forUpdate(true).one()
   if (!invite) throw refusal('A person joins this room only by accepting an invite of a member')
   invite.setFields({ joinedDate: ec.user.nowTimestamp }, true, null, null)

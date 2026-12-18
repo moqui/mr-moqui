@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="authScheme" type="text-short"><description>The prefix of the key in the auth header, as Bearer; empty
             is the protocol's own</description></field>
         <field name="apiKey" type="text-medium" encrypt="true"/>
-        <field name="headersJson" type="text-very-long"><description>More request headers, a JSON object of name to value</description></field>
+        <field name="headersJson" type="text-very-long" encrypt="true"><description>More request headers, a JSON object of name to value</description></field>
         <field name="connectTimeout" type="number-integer"><description>Seconds; empty is 10</description></field>
         <field name="idleTimeout" type="number-integer"><description>Seconds without a byte of the response before the
             call fails as retryable; empty is 120</description></field>
@@ -49,7 +49,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="allowPrivateNetwork" type="text-indicator"/>
         <field name="isLocal" type="text-indicator"/>
         <field name="disabled" type="text-indicator"/>
-        <field name="lastUpdatedByUserId" type="id"/>
         <relationship type="many" related="moqui.llm.LlmModel" short-alias="models">
             <key-map field-name="llmEndpointId"/></relationship>
     </entity>
@@ -101,7 +100,6 @@ along with this software (see the LICENSE.md file). If not, see
             pixels; empty is 1568, and 2576 is the most (Claude 4.7 and later)</description></field>
         <field name="charsPerToken" type="number-decimal"/>
         <field name="disabled" type="text-indicator"/>
-        <field name="lastUpdatedByUserId" type="id"/>
         <relationship type="one-nofk" related="moqui.llm.LlmEndpoint" short-alias="endpoint"/>
         <relationship type="one-nofk" title="Currency" related="moqui.basic.Uom" short-alias="currency">
             <key-map field-name="currencyUomId" related="uomId"/></relationship>
@@ -175,7 +173,6 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="device" type="text-short"><description>cpu, metal, cuda, vulkan or auto (an ordinal after a colon, cuda:1); empty is ml@device</description></field>
         <field name="dtype" type="text-short"><description>f32, f16 or bf16; empty is the catalog's or the file's</description></field>
         <field name="idleUnloadMinutes" type="number-integer"/>
-        <field name="lastUpdatedByUserId" type="id"/>
     </entity>
 
     <entity entity-name="LlmLocalModelSpeed" package="moqui.llm" use="configuration" cache="never">
@@ -204,8 +201,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="LlmApiClient" package="moqui.llm" use="transactional" cache="never">
         <description>A program that calls the A2A server, the MCP server or the gateway as a user, with an app password or a
-            login key of that user. scopes is a comma list of a2a, mcp and gateway; allowedAgents and allowedAliases are
-            comma lists, empty for all the user may use. The quota fields override the user's daily quota for this
+            login key of that user. scopes is a comma list of a2a, mcp and gateway; allowedAliases is a comma list, empty
+            for all the user may use; limitAgents and LlmApiClientAgent say the agents. The quota fields override the user's daily quota for this
             client.</description>
         <field name="llmApiClientId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -213,7 +210,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="appPasswordId" type="id"/>
         <field name="loginKey" type="text-medium"><description>The hash a UserLoginKey is stored under</description></field>
         <field name="scopes" type="text-medium"/>
-        <field name="allowedAgents" type="text-long"/>
+        <field name="limitAgents" type="text-indicator"><description>Y: only the agents of LlmApiClientAgent (none without
+            one); empty or N: every agent the user may use</description></field>
         <field name="allowedAliases" type="text-long"/>
         <field name="dailyTokens" type="number-integer"/>
         <field name="dailyCost" type="currency-amount"/>
@@ -224,6 +222,14 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" related="moqui.security.UserAppPassword" short-alias="appPassword"/>
         <index name="LLM_CLIENT_USER"><index-field name="userId"/></index>
+    </entity>
+    <entity entity-name="LlmApiClientAgent" package="moqui.llm" use="transactional" cache="never">
+        <description>An agent a client of limited agents (limitAgents) may call</description>
+        <field name="llmApiClientId" type="id" is-pk="true"/>
+        <field name="agentId" type="id" is-pk="true"/>
+        <relationship type="one" related="moqui.llm.LlmApiClient" short-alias="client"/>
+        <!-- no foreign key: an agent may be the conf's, with no row -->
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
     </entity>
 
     <entity entity-name="LlmQuota" package="moqui.llm" use="configuration" cache="true">
@@ -246,7 +252,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="LLM_QUOTA_GROUP"><index-field name="userGroupId"/></index>
     </entity>
 
-    <entity entity-name="LlmCall" package="moqui.llm" use="transactional" cache="never" sequence-bank-size="100">
+    <entity entity-name="LlmCall" package="moqui.llm" use="logging" cache="never" sequence-bank-size="100">
         <description>One provider request (one attempt). source is agent, gateway, api, probe, embed or test. inputTokens is
             all of the prompt; cachedInputTokens (read from the provider's cache) and cacheWriteTokens are parts of it;
             reasoningTokens is the part of outputTokens spent reasoning. cost is from the model's prices at the time of the
@@ -306,6 +312,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="cost" type="currency-precise"/>
         <field name="createdDate" type="date-time"/>
         <field name="expireDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" title="Client" related="moqui.llm.LlmApiClient">
+            <key-map field-name="clientId" related="llmApiClientId"/></relationship>
         <index name="LLM_QRES_USER"><index-field name="userId"/><index-field name="expireDate"/></index>
         <index name="LLM_QRES_CLIENT"><index-field name="clientId"/><index-field name="expireDate"/></index>
     </entity>

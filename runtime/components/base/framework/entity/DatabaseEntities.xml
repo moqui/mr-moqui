@@ -96,7 +96,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="DB_GRID_VIEW_OWNER"><index-field name="ownerUserId"/></index>
     </entity>
 
-    <entity entity-name="DatabaseAudit" package="moqui.database" use="nontransactional" cache="never">
+    <entity entity-name="DatabaseAudit" package="moqui.database" use="logging" cache="never">
         <description>What ran outside the entity facade (§14.2): every SQL statement, reads included, jobs, cancels and
             terminates, grid saves, loads, ETL runs and stats resets. Written in a transaction of its own, so it survives a
             rollback of what it records, and for failed statements too. For a grid save detailJson has the entity and the
@@ -196,7 +196,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="targetTypeEnumId" type="id"/>
         <field name="targetName" type="text-medium"/>
         <field name="loadModeEnumId" type="id"/>
-        <field name="matchFields" type="text-medium"/>
+        <field name="matchFields" type="text-long"/>
         <field name="batchSize" type="number-integer"/>
         <field name="stopOnError" type="text-indicator"/>
         <field name="dummyFks" type="text-indicator"/>
@@ -304,4 +304,16 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.etl.EtlRun"/>
     </entity>
 
+    <entity entity-name="SpeedTestRow" package="moqui.database" use="nontransactional" cache="never" runtime="true"
+            sequence-bank-size="100">
+        <description>The rows the Speed Test screen (Tools, Database) creates, updates and deletes to time them, with a field
+            of each common type. Empty between runs.</description>
+        <field name="speedTestRowId" type="id" is-pk="true"/>
+        <field name="textMedium" type="text-medium"/>
+        <field name="textLong" type="text-long"/>
+        <field name="indicator" type="text-indicator"/>
+        <field name="rowDate" type="date-time"/>
+        <field name="integerValue" type="number-integer"/>
+        <field name="decimalValue" type="number-decimal"/>
+    </entity>
 </entities>

@@ -221,7 +221,7 @@ Data documents and feeds, entity snapshots, and sync between servers.
 | `get#EncryptedFieldStatus` | → `oldFormatTotal`, `entityList` (`entityName`, `oldFormatCount`, `v2Only`): the values still in a format of Moqui Java, by entity |
 | `EntitySyncServices.run#EntitySync` | `entitySyncId*`: one sync of an `EntitySync` record, push or pull |
 
-The top-level `org.moqui.EntityServices` has the interfaces a feed or a document names: `receive#DataFeed` (`documentList*`, `dataFeedId`, `feedStamp`), `receive#DataFeedDelete`, `add#ManualDocumentData`, `transform#DocumentMapping`; and `process#DataFeedPending`, the job that delivers pending feed rows.
+The top-level `org.moqui.EntityServices` has the interfaces a feed or a document names: `receive#DataFeed` (`documentList*`, `dataFeedId`, `feedStamp`), `receive#DataFeedDelete`, `add#ManualDocumentData` (its `deleted` out-parameter true when the document's source is gone, as a file deleted before it was indexed: the document is left out and a feed takes it out of the index), `transform#DocumentMapping`; and `process#DataFeedPending`, the job that delivers pending feed rows.
 
 ### ScreenServices
 

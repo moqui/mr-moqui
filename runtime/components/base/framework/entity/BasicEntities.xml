@@ -336,11 +336,12 @@ along with this software (see the LICENSE.md file). If not, see
             others as the code's name. The code's one representative point from that source (GeoPointAssoc, role
             GPR_REPRESENTATIVE) is the point of its row with the highest accuracy (GeoNames: 6, then 4, then 1; empty lowest),
             the first in the file among equals; a row with a point of its own keeps it here (geoPointId), for a search by
-            place. Keyed by code, source and name, so a re-import writes the same rows; a name the new edition no longer has
+            place. One a code, source and name (a unique index), so a re-import writes the same rows; a name the new edition no longer has
             is end-dated.</description>
-        <field name="geoId" type="id" is-pk="true"/>
-        <field name="sourceKey" type="id" is-pk="true"/>
-        <field name="placeName" type="text-medium" is-pk="true"/>
+        <field name="geoPostalCodePlaceId" type="id" is-pk="true" default="ec.entity.sequencedIdPrimary('moqui.basic.GeoPostalCodePlace')"/>
+        <field name="geoId" type="id" not-null="true"/>
+        <field name="sourceKey" type="id" not-null="true"/>
+        <field name="placeName" type="text-medium" not-null="true"/>
         <field name="sequenceNum" type="number-integer"><description>Its order among the code's rows in the file, from 1</description></field>
         <field name="adminName1" type="text-medium"/>
         <field name="adminName2" type="text-medium"/>
@@ -349,6 +350,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="thruDate" type="date-time"/>
         <relationship type="one" related="moqui.basic.GeoPostalCode" short-alias="postalCode"/>
         <relationship type="one" related="moqui.basic.GeoPoint" short-alias="point"/>
+        <index name="GEO_POSTAL_PLACE" unique="true"><index-field name="geoId"/><index-field name="sourceKey"/><index-field name="placeName"/></index>
     </entity>
     <entity entity-name="GeoPointAssoc" package="moqui.basic" use="configuration" cache="never">
         <description>A point of a Geo (plans/archive/Maps.md §6.3): its role, its precision, the data set and edition that last wrote it,
@@ -1441,7 +1443,7 @@ along with this software (see the LICENSE.md file). If not, see
             sender the hook service names (EmailClientServices.filter#ContactAddresses: the email-client@contact-service property,
             else the owner's theme value STRT_EMAIL_CONTACT_SERVICE); with no hook none is, so the reply goes to internal
             senders only.</description></field>
-        <field name="internalDomains" type="text-medium"><description>More domains whose senders are internal, comma
+        <field name="internalDomains" type="text-long"><description>More domains whose senders are internal, comma
             separated in lower case (example.com,example.org), beside the users of this system and the domains of the
             hosted and shared accounts.</description></field>
         <relationship type="one" related="moqui.basic.email.EmailAccount" short-alias="account"/>

@@ -135,7 +135,7 @@ along with this software (see the LICENSE.md file). If not, see
             accepted = true
             // a transaction sent before answers its outcomes so far (an item not yet worked is waiting): one still being
             // worked by the first call, or left by a stop, is the first call's or the worker's (process#PendingInbound)
-            if (duplicate || row.statusEnumId === 'CbiDone') {
+            if (duplicate || row.statusId === 'CbiDone') {
                 outcomeList = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.get#InboundOutcomes').parameters({chatBridgeId: chatBridgeId,
                     transactionId: transactionId}).call()?.outcomeList || []
                 return
@@ -179,7 +179,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.entity.find('moqui.chat.ChatBridgeInbound').condition('chatBridgeId', chatBridgeId).condition('transactionId', transactionId)
                     .disableAuthz().one()) return
             const row = ec.entity.makeValue('moqui.chat.ChatBridgeInbound')
-            row.setFields({chatBridgeId: chatBridgeId, transactionId: transactionId, receivedDate: ec.user.nowTimestamp, statusEnumId: 'CbiReceived',
+            row.setFields({chatBridgeId: chatBridgeId, transactionId: transactionId, receivedDate: ec.user.nowTimestamp, statusId: 'CbiReceived',
                 itemCount: itemCount ?? null, waitingCount: 0, batchJson: batchJson, outcomesJson: '{}'}, true, null, null)
             row.create()
             created = true
@@ -304,7 +304,7 @@ along with this software (see the LICENSE.md file). If not, see
             const nameOf = (item, index) => item && item.itemId != null && String(item.itemId) !== '' ? String(item.itemId) : `#${index + 1}`
             const waiting = Array.isArray(items) ? items.filter((item, index) => (merged[nameOf(item, index)]?.outcome || 'waiting') === 'waiting').length
                     : Object.values(merged).filter((outcome) => outcome?.outcome === 'waiting').length
-            const fields = {outcomesJson: JSON.stringify(merged), waitingCount: waiting, statusEnumId: waiting > 0 ? 'CbiWaiting' : 'CbiDone',
+            const fields = {outcomesJson: JSON.stringify(merged), waitingCount: waiting, statusId: waiting > 0 ? 'CbiWaiting' : 'CbiDone',
                 processedDate: ec.user.nowTimestamp}
             if (!waiting && Array.isArray(items)) fields.batchJson = JSON.stringify(items.map((item, index) => ({itemId: nameOf(item, index)})))
             row.setFields(fields, true, null, null)
@@ -334,9 +334,9 @@ along with this software (see the LICENSE.md file). If not, see
             const now = nowMillis != null ? Number(nowMillis) : Number(ec.user.nowTimestamp)
             const cf = ec.entity.conditionFactory
             let find = ec.entity.find('moqui.chat.ChatBridgeInbound')
-            if (waitingOnly) find = find.condition('statusEnumId', 'CbiWaiting')
-            else find = find.condition(cf.makeCondition([cf.makeCondition('statusEnumId', 'equals', 'CbiWaiting'),
-                cf.makeCondition([cf.makeCondition('statusEnumId', 'equals', 'CbiReceived'),
+            if (waitingOnly) find = find.condition('statusId', 'CbiWaiting')
+            else find = find.condition(cf.makeCondition([cf.makeCondition('statusId', 'equals', 'CbiWaiting'),
+                cf.makeCondition([cf.makeCondition('statusId', 'equals', 'CbiReceived'),
                     cf.makeCondition('receivedDate', 'less', new Date(now - 60000))], 'and')], 'or'))
             if (chatBridgeId) find = find.condition('chatBridgeId', chatBridgeId)
             const rows = Array.from(find.selectField('chatBridgeId').selectField('transactionId').orderBy('receivedDate').limit(200).list())
@@ -641,9 +641,9 @@ along with this software (see the LICENSE.md file). If not, see
                             .condition(type === 'edit' ? 'editsEventSeq' : 'relatesToEventSeq', Number(target.eventSeq))
                             .condition('eventTypeEnumId', type === 'edit' ? 'CetEdit' : 'CetRedaction').list())
                             .filter((row) => type !== 'edit' || words(row.bodyText) === words(text))
-                    const underWay = (row) => row.statusEnumId === 'CdsUncertain'
-                            || (row.statusEnumId === 'CdsPending' && (!!row.leaseOwner || Number(row.attemptCount || 0) > 0))
-                            || (row.statusEnumId === 'CdsAccepted' && (!row.remoteEventId || row.remoteEventId === externalEventId))
+                    const underWay = (row) => row.statusId === 'CdsUncertain'
+                            || (row.statusId === 'CdsPending' && (!!row.leaseOwner || Number(row.attemptCount || 0) > 0))
+                            || (row.statusId === 'CdsAccepted' && (!row.remoteEventId || row.remoteEventId === externalEventId))
                     const inFlight = changes.length > 0 && Array.from(ec.entity.find('moqui.chat.ChatBridgeDelivery').condition('chatBridgeId', chatBridgeId)
                             .condition('chatRoomId', chatRoomId).condition('eventSeq', 'in', changes.map((row) => Number(row.eventSeq))).list()).some(underWay)
                     if (inFlight || (type === 'edit' && words(targetEvent.bodyText) === words(text))) {
@@ -881,7 +881,7 @@ along with this software (see the LICENSE.md file). If not, see
             // the room's readers get the reason code (SEC-COM-98)
             const admin = ec.user.hasPermission('ChatBridgeAdmin')
             for (const row of rows) {
-                const state = STATE[row.statusEnumId] || 'pending'
+                const state = STATE[row.statusId] || 'pending'
                 const bridge = bridges[row.chatBridgeId] || {}
                 const entry = deliveryMap[Number(row.eventSeq)] = deliveryMap[Number(row.eventSeq)] || {state: 'accepted', retryable: false, destinations: []}
                 entry.destinations.push({chatBridgeDeliveryId: row.chatBridgeDeliveryId, chatBridgeId: row.chatBridgeId, bridgeName: bridge.name ?? null,
@@ -925,10 +925,10 @@ along with this software (see the LICENSE.md file). If not, see
             const event = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', row.chatRoomId).condition('eventSeq', row.eventSeq).disableAuthz().one()
             const own = !!event && !!event.senderUserId && event.senderUserId === ec.user.userId && !!access?.isMember
             if (!admin && !own && !access?.canModerate) { reasonCode = 'notAllowed'; ec.message.addError(ec.l10n.localize('Only the sender or a moderator sends it again')); return }
-            if (!['CdsFailed', 'CdsUncertain'].includes(row.statusEnumId)) { reasonCode = 'notRetryable'; ec.message.addError(ec.l10n.localize('Only a failed or uncertain delivery is sent again')); return }
+            if (!['CdsFailed', 'CdsUncertain'].includes(row.statusId)) { reasonCode = 'notRetryable'; ec.message.addError(ec.l10n.localize('Only a failed or uncertain delivery is sent again')); return }
             ec.entity.find('moqui.chat.ChatBridgeDelivery').condition('chatBridgeDeliveryId', chatBridgeDeliveryId)
-                    .condition('statusEnumId', 'in', ['CdsFailed', 'CdsUncertain']).disableAuthz()
-                    .updateAll({statusEnumId: 'CdsPending', attemptCount: 0, nextAttemptDate: null, leaseOwner: null, leaseExpireDate: null,
+                    .condition('statusId', 'in', ['CdsFailed', 'CdsUncertain']).disableAuthz()
+                    .updateAll({statusId: 'CdsPending', attemptCount: 0, nextAttemptDate: null, leaseOwner: null, leaseExpireDate: null,
                         reasonCode: null, lastError: null})
             ec.service.sync().name('org.moqui.chat.ChatServices.wake#BridgeDelivery').disableAuthz().call()
             ec.service.sync().name('org.moqui.chat.ChatBridgeServices.push#DeliveryState').parameters({chatRoomId: row.chatRoomId,
@@ -1001,12 +1001,12 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             } else if (row.receiptStatus === status || (RANK[row.receiptStatus] || 0) > RANK[status]) return
             // a failed message stays failed (and retryable as one): a later read changes nothing
-            if (status === 'read' && (row.receiptStatus === 'failed' || row.statusEnumId === 'CdsFailed')) return
+            if (status === 'read' && (row.receiptStatus === 'failed' || row.statusId === 'CdsFailed')) return
             const fields = {receiptStatus: overall, receiptDate: receiptDate || ec.user.nowTimestamp}
             if (recipientsText) fields.recipientReceiptsJson = recipientsText
             // an RCS only message (deliveryNote rcsOnly) did not go as SMS: its own reason, so the room says why
             const rcsOnlyFailed = row.deliveryNote === 'rcsOnly'
-            if (overall === 'failed' && row.statusEnumId === 'CdsAccepted') Object.assign(fields, {statusEnumId: 'CdsFailed', reasonCode: rcsOnlyFailed ? 'rcsOnlyFailed' : 'deliveryFailed',
+            if (overall === 'failed' && row.statusId === 'CdsAccepted') Object.assign(fields, {statusId: 'CdsFailed', reasonCode: rcsOnlyFailed ? 'rcsOnlyFailed' : 'deliveryFailed',
                 lastError: ((rcsOnlyFailed ? ec.l10n.localize('RCS did not reach the phone, and the message was RCS only, so it did not go as SMS') + (error ? ': ' : '') : '')
                     + (error ? String(error) : rcsOnlyFailed ? '' : ec.l10n.localize('The network could not deliver it'))).slice(0, 2000)})
             row.setFields(fields, true, null, null)
@@ -1278,9 +1278,9 @@ along with this software (see the LICENSE.md file). If not, see
                     lastErrorDate: toMillis(row.lastErrorDate), lastStatusDate: toMillis(row.lastStatusDate), sendsPerMinute: row.sendsPerMinute ?? null,
                     hasToken: !!row.inboundTokenHash, adapter: caps[id]?.adapter === true,
                     roomCount: count('moqui.chat.ChatRoomBridge', {chatBridgeId: id, thruDate: null}),
-                    pendingCount: count('moqui.chat.ChatBridgeDelivery', {chatBridgeId: id, statusEnumId: 'CdsPending'}),
-                    failedCount: count('moqui.chat.ChatBridgeDelivery', {chatBridgeId: id, statusEnumId: 'CdsFailed'}),
-                    uncertainCount: count('moqui.chat.ChatBridgeDelivery', {chatBridgeId: id, statusEnumId: 'CdsUncertain'}),
+                    pendingCount: count('moqui.chat.ChatBridgeDelivery', {chatBridgeId: id, statusId: 'CdsPending'}),
+                    failedCount: count('moqui.chat.ChatBridgeDelivery', {chatBridgeId: id, statusId: 'CdsFailed'}),
+                    uncertainCount: count('moqui.chat.ChatBridgeDelivery', {chatBridgeId: id, statusId: 'CdsUncertain'}),
                     healthJson: row.healthJson ?? null,
                     refusedWebhookCount: count('moqui.chat.ChatBridgeWebhookRefused', {chatBridgeId: id}),
                     refusedWebhookSince: toMillis(Array.from(ec.entity.find('moqui.chat.ChatBridgeWebhookRefused').condition('chatBridgeId', id)
@@ -1288,7 +1288,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const names = {}
             for (const row of bridges) names[row.chatBridgeId] = row.name
-            const problems = Array.from(ec.entity.find('moqui.chat.ChatBridgeDelivery').condition('statusEnumId', 'in', ['CdsFailed', 'CdsUncertain'])
+            const problems = Array.from(ec.entity.find('moqui.chat.ChatBridgeDelivery').condition('statusId', 'in', ['CdsFailed', 'CdsUncertain'])
                     .orderBy('-lastAttemptDate').limit(50).disableAuthz().list())
             const roomNames = {}
             const roomIds = Array.from(new Set(problems.map((row) => row.chatRoomId)))
@@ -1296,7 +1296,7 @@ along with this software (see the LICENSE.md file). If not, see
                 roomNames[row.chatRoomId] = row.roomName || row.chatRoomId
             for (const row of problems) problemList.push({chatBridgeDeliveryId: row.chatBridgeDeliveryId, chatBridgeId: row.chatBridgeId,
                 bridgeName: names[row.chatBridgeId] || row.chatBridgeId, chatRoomId: row.chatRoomId, roomName: roomNames[row.chatRoomId] || row.chatRoomId,
-                eventSeq: Number(row.eventSeq), state: row.statusEnumId === 'CdsFailed' ? 'failed' : 'uncertain', reasonCode: row.reasonCode ?? null,
+                eventSeq: Number(row.eventSeq), state: row.statusId === 'CdsFailed' ? 'failed' : 'uncertain', reasonCode: row.reasonCode ?? null,
                 error: row.lastError ?? null, attemptCount: Number(row.attemptCount || 0), lastAttemptDate: toMillis(row.lastAttemptDate)})
         ]]></script></actions>
     </service>

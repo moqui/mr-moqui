@@ -101,6 +101,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="hostedByUserId" type="id"><description>Who added the hosted root</description></field>
         <index name="DEV_AIDE_ROOT_LOC" unique="true"><index-field name="location"/></index>
     </entity>
+    <entity entity-name="DevAideAgentsFileNamed" package="moqui.dev" use="transactional" cache="never">
+        <description>An AGENTS.md of a folder below a root's top that a tool's answer named to a conversation's agent, once
+            (src/agent/agents_file.rs, nested). Deleted once its conversation is gone (the job
+            sweep_DevAideWorktrees_frequent).</description>
+        <field name="namedId" type="id" is-pk="true"/>
+        <field name="conversationId" type="id"/>
+        <field name="fileName" type="text-medium"><description>root:path of the AGENTS.md</description></field>
+        <field name="namedDate" type="date-time"/>
+        <index name="DEV_AIDE_AGENTS_NAMED_CONV"><index-field name="conversationId"/></index>
+    </entity>
     <entity entity-name="DevAideWorktreeGone" package="moqui.dev" use="transactional" cache="never">
         <description>A session's worktree that was removed, for its workers: one that was given its task before that reads no
             other tree in its place (src/agent/mod.rs, session_context). Deleted once its conversation is gone (the job

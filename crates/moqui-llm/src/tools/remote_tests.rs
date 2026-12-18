@@ -482,10 +482,16 @@ fn bed(name: &str, rows: &[(&str, Vec<(&str, String)>)]) -> Bed {
 
 fn row(facade: &moqui_core::entity::EntityFacade, entity: &str, fields: &[(&str, String)]) {
     let mut value = facade.make_value(entity).unwrap();
+    let mut agents = Vec::new();
     for (field, text) in fields {
-        value.set(*field, Value::string(text));
+        if *field == "allowedAgents" {
+            agents = crate::allowed_agents::set_indicator(&mut value, Some(text));
+        } else {
+            value.set(*field, Value::string(text));
+        }
     }
     value.create(facade).unwrap();
+    crate::allowed_agents::store(facade, &value, &agents).unwrap();
 }
 
 pub(crate) fn remote_row(id: &str, url: &str) -> (&'static str, Vec<(&'static str, String)>) {
@@ -509,7 +515,7 @@ pub(crate) fn server_row(id: &str, url: &str) -> (&'static str, Vec<(&'static st
             ("mcpServerId", id.to_string()),
             ("serverName", id.to_string()),
             ("url", url.to_string()),
-            ("allowedAgents", "*".to_string()),
+            ("allAgents", "Y".to_string()),
             ("allowPrivateNetwork", "Y".to_string()),
         ],
     )

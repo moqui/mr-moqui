@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use moqui_core::rust_service;
 
-use super::{Out, Parameters};
+use super::{status_value, Out, Parameters};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 
@@ -97,7 +97,7 @@ fn find_runner_pools(parameters: &Parameters, facade: &EntityFacade) -> Out {
         let count = |status: &str| -> Result<i64, LibError> {
             facade
                 .find(JOB_RUN)?
-                .eq("statusId", Value::string(status))
+                .eq("statusId", status_value(JOB_RUN, status))
                 .eq("runnerPoolId", Value::string(&id))
                 .count()
         };
@@ -243,7 +243,7 @@ fn delete_runner_pool(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let _rows = crate::rows_guard();
     let running = facade
         .find(JOB_RUN)?
-        .eq("statusId", Value::string("running"))
+        .eq("statusId", status_value(JOB_RUN, "running"))
         .eq("runnerPoolId", Value::string(&id))
         .count()?;
     if running > 0 {

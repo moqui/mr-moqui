@@ -679,7 +679,7 @@ fn the_entity_members_keep_their_names_and_lengths() {
         "condition/1 conditionDate/2 conditionToField/3 copy/0 count/0 deleteAll/0 disableAuthz/0 distinct/1 \
          fetchSize/0 forNoKeyUpdate/1 forUpdate/1 getEntityName/0 getFetchSize/0 getLimit/0 getMaxRows/0 getOffset/0 \
          getPageIndex/0 getPageSize/0 getQueryTextList/0 getResultSetType/0 getSelectFields/0 havingCondition/1 \
-         iterator/0 limit/1 list/0 listMaster/1 maxRows/0 offset/1 one/0 oneMaster/0 orderBy/1 purge/0 \
+         iterator/0 limit/1 list/0 listMaster/1 maxRows/0 offset/1 one/0 oneMaster/0 orderBy/1 orderByKey/0 purge/0 \
          requireSearchFormParameters/0 resultSetConcurrency/1 resultSetType/1 searchFormInputs/4 searchFormMap/0 \
          selectField/1 selectFields/1 selectFormFields/1 updateAll/1 useCache/1 useClone/1",
         "add/2 addAll/1 addAllIfMissing/1 addIfMissing/1 at/0 clear/0 cloneList/0 concat/0 entries/0 every/0 filter/2 \

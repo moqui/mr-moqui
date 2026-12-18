@@ -200,8 +200,8 @@ fn gated(facade: &EntityFacade, fleet: &Fleet) {
         &fleet.environment,
         &[("requiredPipeline", "release")],
     );
-    run(facade, "run-passed", "release", COMMIT_PASSED, "success");
-    run(facade, "run-failed", "release", COMMIT_FAILED, "failure");
+    run(facade, "run-passed", "release", COMMIT_PASSED, "GciSuccess");
+    run(facade, "run-failed", "release", COMMIT_FAILED, "GciFailure");
     create(
         facade,
         "moqui.resource.GitCiEnvironment",
@@ -240,7 +240,7 @@ fn actions_of(facade: &EntityFacade, instance_id: &str) -> Vec<(String, String)>
             .map(|row| {
                 (
                     crate::common::field(row, "actionEnumId"),
-                    crate::common::field(row, "statusEnumId"),
+                    crate::common::field(row, "statusId"),
                 )
             })
             .collect()
@@ -403,7 +403,7 @@ fn members_change_one_at_a_time_each_drained() {
     for member in [&first, &second, &single] {
         let action = last_action(&facade, member);
         assert_eq!(crate::common::field(&action, "actionEnumId"), "IatDeploy");
-        assert_eq!(crate::common::field(&action, "statusEnumId"), "IasDone");
+        assert_eq!(crate::common::field(&action, "statusId"), "IasDone");
         assert!(crate::common::field(&action, "componentCommitsAfter").contains(COMMIT_PASSED));
         assert_eq!(crate::common::field(&action, "componentCommitsBefore"), "{}");
         assert_eq!(crate::common::field(&action, "schemaHashBefore"), "schema-1");
@@ -419,7 +419,7 @@ fn a_rollback_across_a_schema_hash_change_or_of_an_unknown_schema_is_refused() {
     let registry = lease::registry(ctx.factory());
     let app = app(&facade, &fleet, &registry, "app-back", "");
     gated(&facade, &fleet);
-    run(&facade, "run-second", "release", COMMIT_UNRUN, "success");
+    run(&facade, "run-second", "release", COMMIT_UNRUN, "GciSuccess");
     let link = FakeLink::default();
     let rollback_of = |action_id: String| {
         let mut rollback = Request::new(&fleet.environment, Change::Rollback { action_id });
@@ -459,7 +459,7 @@ fn a_rollback_across_a_schema_hash_change_or_of_an_unknown_schema_is_refused() {
     );
     let action = last_action(&facade, &app);
     assert_eq!(crate::common::field(&action, "actionEnumId"), "IatRollback");
-    assert_eq!(crate::common::field(&action, "statusEnumId"), "IasDone");
+    assert_eq!(crate::common::field(&action, "statusId"), "IasDone");
     assert!(field_of(&facade, INSTANCE, "appInstanceId", &app, "componentCommits").contains(COMMIT_PASSED));
 
     // a deploy that changes the schema hash is not rolled back
@@ -666,7 +666,7 @@ fn a_deploy_uses_only_its_leases_items() {
     assert!(!registry.holds(&own));
     let action = last_action(&facade, &app);
     assert_eq!(crate::common::field(&action, "leaseId"), own);
-    assert_eq!(crate::common::field(&action, "statusEnumId"), "IasDone");
+    assert_eq!(crate::common::field(&action, "statusId"), "IasDone");
     assert_eq!(crate::common::field(&action, "instanceImageIdBefore"), "MoquiLocal");
 }
 
@@ -702,7 +702,7 @@ fn a_replacement_that_fails_leaves_the_old_container_running() {
     assert_eq!((old.name.as_str(), old.status.as_str()), ("app-keep", "running"));
     assert!(!fleet.engine.removed().iter().any(|(id, _)| *id == before));
     let action = last_action(&facade, &app);
-    assert_eq!(crate::common::field(&action, "statusEnumId"), "IasFailed");
+    assert_eq!(crate::common::field(&action, "statusId"), "IasFailed");
     assert!(crate::common::field(&action, "report").contains("its old one is back"));
 }
 
@@ -799,13 +799,13 @@ fn a_deploy_needs_the_environments_approver_group_and_a_second_member() {
     login(&fleet.vault.maker.user);
     let (errors, asked) = call("request#InstanceDeploy", &deploy_params);
     assert!(errors.is_empty(), "{errors}");
-    assert_eq!(asked["statusEnumId"], Value::string("IasWaiting"));
+    assert_eq!(asked["statusId"], Value::string("IasWaiting"));
     let waiting = moqui_lib::object::to_plain_string(&asked["instanceActionId"]);
     // not by who asked for it
     let (refused, _) = call("approve#InstanceDeploy", &[("instanceActionId", waiting.as_str())]);
     assert!(refused.contains("selfApproval"), "{refused}");
     assert_eq!(
-        field_of(&facade, ACTION, "instanceActionId", &waiting, "statusEnumId"),
+        field_of(&facade, ACTION, "instanceActionId", &waiting, "statusId"),
         "IasWaiting"
     );
     // another member approves it: the deploy as asked runs (here with no link server, so it fails at the link)
@@ -817,7 +817,7 @@ fn a_deploy_needs_the_environments_approver_group_and_a_second_member() {
         "{report}"
     );
     assert_ne!(
-        field_of(&facade, ACTION, "instanceActionId", &waiting, "statusEnumId"),
+        field_of(&facade, ACTION, "instanceActionId", &waiting, "statusId"),
         "IasWaiting"
     );
 

@@ -93,11 +93,13 @@ impl AgentTool for CallScreenTool {
         match ended.why {
             waits::Why::Over => {}
             waits::Why::Message => return none("The person wrote before it came: read that first."),
-            waits::Why::Time | waits::Why::Lost => return none(&format!(
+            waits::Why::Time | waits::Why::Lost => {
+                return none(&format!(
                 "The sharer's page did not answer in {} seconds: its tab is asleep, or it is an older version of the \
                      app. {SEND_ONE}",
                 waits::PAGE_WAIT.as_secs()
-            )),
+            ))
+            }
         }
         let found = &ended.found;
         if let Some(problem) = found["problem"].as_str() {

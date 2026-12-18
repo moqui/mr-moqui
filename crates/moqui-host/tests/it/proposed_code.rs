@@ -211,6 +211,9 @@ fn proposed_code_reads_nothing_that_its_writer_may_not() {
     // nor did a worker run the async work later, outside the sim and the hold
     std::thread::sleep(std::time::Duration::from_secs(2));
     let facade = factory.entity().unwrap();
-    let ran = facade.find("moqui.basic.Enumeration").unwrap().eq("enumId", moqui_lib::object::Value::string("ASYNC_RAN"));
+    let ran = facade
+        .find("moqui.basic.Enumeration")
+        .unwrap()
+        .eq("enumId", moqui_lib::object::Value::string("ASYNC_RAN"));
     assert!(ran.disable_authz().one().unwrap().is_none());
 }

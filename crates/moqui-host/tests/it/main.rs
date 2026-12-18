@@ -44,6 +44,8 @@ mod assist;
 #[cfg(all(feature = "devtools", feature = "tui"))]
 mod assist_files;
 mod authz_revocation;
+#[cfg(feature = "devtools")]
+mod auto_mode;
 mod backup;
 mod baseline;
 mod carried_live;
@@ -58,6 +60,10 @@ mod component_load;
 mod create_or_update_race;
 mod database_external;
 mod database_jobs;
+#[cfg(feature = "devtools")]
+mod dev_implement;
+#[cfg(feature = "devtools")]
+mod dev_workers;
 mod devaide;
 mod devaide_group;
 #[cfg(all(feature = "rtc", feature = "sip"))]
@@ -88,8 +94,8 @@ mod entity_db;
 mod etl_runs;
 #[cfg(feature = "llm")]
 mod extract_file;
-mod fence_services;
 mod factory_restart;
+mod fence_services;
 mod field_rw;
 mod gate1;
 mod gate2;
@@ -101,6 +107,8 @@ mod grant_periods;
 mod import_evidence;
 mod jingle;
 mod lan_reach;
+#[cfg(feature = "devtools")]
+mod landing;
 mod listener_control;
 mod llm;
 mod load_feed;
@@ -126,11 +134,9 @@ mod opensearch_start;
 mod pdf;
 mod pg_external;
 #[cfg(feature = "devtools")]
-mod auto_mode;
-#[cfg(feature = "devtools")]
 mod plan_mode;
-mod proposed_code;
 mod presenter_worker;
+mod proposed_code;
 mod query_rest;
 mod qvt_report;
 mod remote_member;
@@ -156,15 +162,11 @@ mod sim_steps;
 mod sip;
 mod smtp;
 #[cfg(feature = "devtools")]
-mod landing;
-#[cfg(feature = "devtools")]
 mod spec_runs;
-#[cfg(feature = "devtools")]
-mod dev_implement;
-mod dev_workers;
 mod ssh;
 mod sso;
 mod system_sync;
+mod table_check;
 mod telemetry_partitions;
 mod telemetry_rollup;
 mod termws;

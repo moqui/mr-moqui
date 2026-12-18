@@ -110,9 +110,7 @@ pub fn entries(facade: &EntityFacade, agent_id: &str, user_id: &str, policy: &To
     let mut out = Vec::new();
     for row in rows(facade, remote::MCP_SERVER, &["mcpServerId"]) {
         let server_id = text_of(&row, "mcpServerId").unwrap_or_default();
-        if text_of(&row, "disabled").as_deref() == Some("Y")
-            || !remote::agent_allowed(text_of(&row, "allowedAgents").as_deref(), agent_id)
-        {
+        if text_of(&row, "disabled").as_deref() == Some("Y") || !crate::allowed_agents::allows(facade, &row, agent_id) {
             continue;
         }
         let allowed: Vec<EntityValue> = allow_rows(facade, &server_id)

@@ -63,6 +63,15 @@ along with this software (see the LICENSE.md file). If not, see
             serviceName="org.moqui.impl.ServiceServices.clean#ServiceJobRun" cronExpression="0 0 2 * * ?" paused="N">
         <parameters parameterName="daysToKeep" parameterValue="30"/>
     </moqui.service.job.ServiceJob>
+    <!-- both keep everything until a holder of ADMIN_OPERATION_MANAGE sets the days (and the entities) kept -->
+    <moqui.service.job.ServiceJob jobName="purge_Visit_daily" description="Purge old visits nothing refers to"
+            serviceName="org.moqui.impl.ServerServices.purge#Visit" cronExpression="0 15 2 * * ?" paused="N">
+        <parameters parameterName="daysToKeep" parameterValue="0"/>
+    </moqui.service.job.ServiceJob>
+    <moqui.service.job.ServiceJob jobName="purge_EntityAuditLog_daily" description="Purge the old audit log of chosen entities"
+            serviceName="org.moqui.admin.AuditServices.purge#EntityAuditLog" cronExpression="0 45 2 * * ?" paused="N">
+        <parameters parameterName="daysToKeep" parameterValue="0"/>
+    </moqui.service.job.ServiceJob>
     <moqui.service.job.ServiceJob jobName="clean_GitUpdates_daily" description="Clean done GitUpdate rows past 90 days"
             serviceName="org.moqui.git.GitServices.clean#GitUpdates" cronExpression="0 0 2 * * ?" paused="N">
         <parameters parameterName="daysToKeep" parameterValue="90"/>

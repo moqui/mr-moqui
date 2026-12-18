@@ -897,7 +897,7 @@ impl Bed {
             .unwrap_or_else(|| panic!("no delivery of {seq}"));
         let get = |name: &str| row.get(name).cloned().unwrap_or_default();
         (
-            get("statusEnumId"),
+            get("statusId"),
             get("reasonCode"),
             get("remoteEventId"),
             get("lastError"),
@@ -1498,7 +1498,7 @@ fn our_own_edit_and_unsend_are_taken_once() {
             .find("moqui.chat.ChatBridgeDelivery")
             .unwrap()
             .eq("chatRoomId", text(&room))
-            .eq("statusEnumId", text("CdsPending"))
+            .eq("statusId", text("CdsPending"))
             .update_all([(field.to_string(), value)])
             .unwrap();
     };
@@ -1527,7 +1527,7 @@ fn our_own_edit_and_unsend_are_taken_once() {
     bed.deliver();
     // one of ours left uncertain: an edit of other words on the iPhone is still hers
     edit("<p>Eleven</p>");
-    pending("statusEnumId", text("CdsUncertain"));
+    pending("statusId", text("CdsUncertain"));
     bed.fake.change(&remote, |message| {
         message["text"] = json!("Twelve, from my phone");
         message["dateEdited"] = json!(now() + 5_000);

@@ -261,4 +261,3 @@ fn split_special_tokens_encodes_a_special_tokens_text_as_ordinary_text() {
     // the plain encode is unchanged after the copy is made
     assert_eq!(tok.encode(text, false).unwrap(), matched);
 }
-

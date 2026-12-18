@@ -109,7 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
             conversation with it starts here. blockedDate empty: listed, not blocked.</description>
         <field name="remoteDomain" type="text-medium" is-pk="true"><description>In lower case</description></field>
         <field name="blockedDate" type="date-time"/>
-        <field name="note" type="text-medium"/>
+        <field name="comments" type="text-medium"/>
     </entity>
 
     <entity entity-name="XmppPushRegistration" package="moqui.xmpp" use="transactional" cache="never">
@@ -144,6 +144,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatAttachmentId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <field name="completedDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatAttachment"/>
         <index name="XMPP_UPLOAD_TOKEN" unique="true"><index-field name="tokenHash"/></index>
         <index name="XMPP_UPLOAD_ATTACH"><index-field name="chatAttachmentId"/></index>
     </entity>

@@ -160,10 +160,10 @@ pub(crate) fn untrusted_sources(
         ("moqui.agent.AgentMcpServer", "it calls remote MCP servers"),
     ] {
         let rows = facade.find(entity)?.disable_authz().list()?;
-        let names_it = rows.values().iter().any(|row| {
-            text_of(row, "allowedAgents")
-                .is_some_and(|names| list_of(&names).iter().any(|name| *name == "*" || *name == agent_id))
-        });
+        let names_it = rows
+            .values()
+            .iter()
+            .any(|row| crate::allowed_agents::allows(facade, row, &agent_id));
         if names_it {
             sources.push(what.to_string());
         }

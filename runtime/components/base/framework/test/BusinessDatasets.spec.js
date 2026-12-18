@@ -786,7 +786,11 @@ feature("a steward changes a document only when it is theirs: one their groups r
         })
         const left = conditions().map(row => row.conditionSeqId + ":" + row.fieldNameAlias + ":" + (row.operator || "equals")).join(",")
         // a dataset made under the id of an admission row left behind owns none of what that row listed
-        sys(() => make("moqui.report.BusinessDataset", {datasetId: "bds-left", conditionSeqIds: "01", fieldSeqIds: "01", versionNumber: 1}))
+        sys(() => {
+            make("moqui.report.BusinessDataset", {datasetId: "bds-left", versionNumber: 1})
+            make("moqui.report.BusinessDatasetField", {datasetId: "bds-left", fieldSeqId: "01"})
+            make("moqui.report.BusinessDatasetCondition", {datasetId: "bds-left", conditionSeqId: "01"})
+        })
         asSteward(R + "create#BusinessDataset", {
             datasetId: "bds-left",
             dataDocumentId: types.fed,

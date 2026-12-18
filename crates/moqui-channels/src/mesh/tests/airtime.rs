@@ -107,7 +107,7 @@ fn deliveries(bed: &Bed) -> Vec<(String, String, String)> {
         .iter()
         .map(|row| {
             let get = |field: &str| row.get(field).map(to_plain_string).unwrap_or_default();
-            (get("statusEnumId"), get("reasonCode"), get("attemptCount"))
+            (get("statusId"), get("reasonCode"), get("attemptCount"))
         })
         .collect()
 }

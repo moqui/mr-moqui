@@ -2327,15 +2327,33 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.clearErrors();
                     ec.message.popErrors();
                 }
-                if (fileOut == null || !fileOut.exists) return;
+                if (fileOut == null) return;
+                // deleted before it was indexed: out of the index, as a deleted page is, but only when it is certainly not
+                // there: a file or folder that cannot be looked at (a permission, a network file system's failure) keeps
+                // the page in the index until it can be
+                if (!fileOut.exists) {
+                    // true or false, or null when it cannot be told, which is logged
+                    const there = (location) => {
+                        try {
+                            return !!ec.resource.getLocationReference(location).tryExists();
+                        } catch (e) {
+                            ec.logger.warn(`Wiki page ${document.pagePath || ""} of space ${document.wikiSpaceId} is kept in the index: ${location} could not be looked at: ${e?.message ?? e}`);
+                            return null;
+                        }
+                    };
+                    const pageLocation = String(fileOut.pageLocation || "");
+                    const folder = pageLocation.substring(0, pageLocation.lastIndexOf("/"));
+                    if (pageLocation && there(pageLocation) === false && (!folder || there(folder) !== null)) deleted = true;
+                    return;
+                }
                 const pageLocation = fileOut.pageLocation;
                 const there = !fileOut.folderPage || !!fileOut.pageReference?.exists;
                 let text = "";
                 try {
                     if (there) text = ec.resource.getLocationText(pageLocation) || "";
                 } catch (e) {
-                    // deleted since it was found, so there is nothing to index
-                    if (/not a file: |resource not found: /.test(String(e))) return;
+                    // deleted since it was found: out of the index, as a deleted page is
+                    if (/not a file: |resource not found: /.test(String(e))) { deleted = true; return; }
                     throw e;
                 }
                 if (pageLocation.endsWith('.excalidraw')) {
@@ -3356,7 +3374,7 @@ along with this software (see the LICENSE.md file). If not, see
                     review.setSequencedIdPrimary()
                     review.setFields({wikiPageId: pageId, versionName: versionName, baseVersionName: info.publishedVersionName || null,
                         statusId: 'WprRequested', requestedByUserId: me, reviewerUserId: reviewer, requestedDate: now, dueDate: dueDate || null,
-                        note: note || null}, true, null, null)
+                        comments: note || null}, true, null, null)
                     review.create()
                     wikiPageReviewIdList.push(review.wikiPageReviewId)
                     // the reviewer, or for anyone the space's administrators
@@ -3639,7 +3657,7 @@ along with this software (see the LICENSE.md file). If not, see
                     publishedVersionName: page.publishedVersionName, statusId: review.statusId, statusDescription: status?.description || review.statusId,
                     requestedByUserId: review.requestedByUserId, requestedByName: userName(review.requestedByUserId),
                     reviewerUserId: review.reviewerUserId, reviewerName: userName(review.reviewerUserId), requestedDate: review.requestedDate,
-                    dueDate: review.dueDate, note: review.note, decidedByUserId: review.decidedByUserId, decidedByName: userName(review.decidedByUserId),
+                    dueDate: review.dueDate, note: review.comments, decidedByUserId: review.decidedByUserId, decidedByName: userName(review.decidedByUserId),
                     decidedDate: review.decidedDate, decisionNote: review.decisionNote, isMine: isMine,
                     canDecide: open && !!access && (access.canAdmin || (forAnyone ? (access.canUpdate && review.requestedByUserId !== me) : isMine))})
             }

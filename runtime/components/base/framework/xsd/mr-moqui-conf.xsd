@@ -3914,6 +3914,11 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="sql-type" type="xs:string" use="required"/>
             <xs:attribute name="sql-type-alias" type="xs:string"/>
             <xs:attribute name="java-type" type="xs:string"/>
+            <xs:attribute name="collate" type="xs:string">
+                <xs:annotation><xs:documentation>The collation of a column of this type, as the database writes it
+                    (&quot;C&quot; with its quotes on Postgres), in place of the database's own. Not used where the
+                    database element has a collate.</xs:documentation></xs:annotation>
+            </xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -4121,6 +4126,10 @@ along with this software (see the LICENSE.md file). If not, see
                 Seconds a write (which may run hooks) may take (was git-write-timeout).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-edit-bytes" type="xs:string" default="2097152"><xs:annotation><xs:documentation>A
                 text over this many bytes opens read only.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="generated-max-bytes" type="xs:string" default="16777216"><xs:annotation><xs:documentation>
+                The most bytes of a file that git marks generated (linguist-generated), which its generator writes whole:
+                a command in an agent's container brings it back and a change set writes it, where another file is held
+                to max-edit-bytes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="local-run-memory-mb" type="xs:string" default="4096"><xs:annotation><xs:documentation>Run
                 locally in a job's image: the memory of its container, in MB.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="local-run-pids" type="xs:string" default="1024"><xs:annotation><xs:documentation>The
@@ -4164,7 +4173,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="agent-build-slots" type="xs:string" default="2"><xs:annotation><xs:documentation>The agents' builds that
                 go at once on the server, the others waiting in line, and the volumes that are kept for their target: each is one
                 user's for one repository, and the one longest unused makes place for another's. 0 for no builds.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="agent-build-target-mb" type="xs:string" default="40960"><xs:annotation><xs:documentation>The most one
+            <xs:attribute name="agent-build-target-mb" type="xs:string" default="81920"><xs:annotation><xs:documentation>The most one
                 of those volumes may take on the container engine's disk; a build that passes it is stopped, and the volume is
                 emptied.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="coedit-max-rooms" type="xs:string" default="20"><xs:annotation><xs:documentation>In

@@ -28,7 +28,7 @@ org.moqui.terminal.TerminalServices: expire#TerminalOsAccount open#TerminalSessi
 org.moqui.ui.NotificationServices: ack#Push delete#WebPushSubscription forget#UserWebPush register#PushDevice send#TestPush send#WebPush store#WebPushSubscription unregister#PushDevice
 # These change the database only, or memory of this server that no one else sees, or ask a model (a call the fence lets out).
 org.moqui.CounterServices: adjust#BucketCounter
-org.moqui.admin.AuditServices: purge#SecretAccessLog
+org.moqui.admin.AuditServices: purge#EntityAuditLog purge#SecretAccessLog
 org.moqui.admin.ConstitutionServices: record#ConstitutionChange
 org.moqui.admin.IdentityServices: fill#CanonicalUsernames
 org.moqui.admin.OperationServices: lift#WebBan

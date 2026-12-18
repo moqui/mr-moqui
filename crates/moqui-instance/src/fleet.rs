@@ -33,7 +33,7 @@ use crate::monitor;
 /// How recent an instance's telemetry must be to be fresh.
 pub const FRESH_MINUTES: i64 = 10;
 /// The statuses of a Monitor incident not yet resolved.
-const OPEN_INCIDENT: [&str; 4] = ["Open", "Mitigating", "Monitoring", "Reopened"];
+const OPEN_INCIDENT: [&str; 4] = ["MicOpen", "MicMitigating", "MicMonitoring", "MicReopened"];
 
 fn millis(row: &EntityValue, name: &str) -> Option<i64> {
     row.get(name).and_then(moqui_core::user::value_millis)
@@ -184,11 +184,7 @@ pub fn fleet(facade: &EntityFacade, now: i64) -> Result<Vec<BTreeMap<String, Val
             ),
             (
                 "lastDeployStatus",
-                text(
-                    last_deploy
-                        .map(|action| field(action, "statusEnumId"))
-                        .unwrap_or_default(),
-                ),
+                text(last_deploy.map(|action| field(action, "statusId")).unwrap_or_default()),
             ),
             ("openIncidents", Value::I64(incidents as i64)),
             (

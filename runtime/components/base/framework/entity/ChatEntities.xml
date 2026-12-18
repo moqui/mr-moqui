@@ -547,24 +547,27 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatRoomId" type="id"/>
         <field name="userId" type="id"/>
         <field name="chatInviteLinkId" type="id"/>
-        <field name="statusEnumId" type="id"/>
-        <field name="note" type="text-medium"/>
+        <field name="statusId" type="id"/>
+        <field name="comments" type="text-medium"/>
         <field name="requestedDate" type="date-time"/>
         <field name="decidedDate" type="date-time"/>
         <field name="decidedByUserId" type="id"/>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
-        <relationship type="one" title="ChatJoinRequestStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
-        <index name="CHAT_JOIN_REQ_ROOM"><index-field name="chatRoomId"/><index-field name="statusEnumId"/></index>
-        <index name="CHAT_JOIN_REQ_USER"><index-field name="userId"/><index-field name="statusEnumId"/></index>
+        <relationship type="one" title="ChatJoinRequestStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <index name="CHAT_JOIN_REQ_ROOM"><index-field name="chatRoomId"/><index-field name="statusId"/></index>
+        <index name="CHAT_JOIN_REQ_USER"><index-field name="userId"/><index-field name="statusId"/></index>
         <seed-data>
-            <moqui.basic.EnumerationType description="Chat Join Request Status" enumTypeId="ChatJoinRequestStatus"/>
-            <moqui.basic.Enumeration description="Pending" enumId="CjrPending" enumCode="pending" enumTypeId="ChatJoinRequestStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Approved" enumId="CjrApproved" enumCode="approved" enumTypeId="ChatJoinRequestStatus" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Denied" enumId="CjrDenied" enumCode="denied" enumTypeId="ChatJoinRequestStatus" sequenceNum="3"/>
-            <moqui.basic.Enumeration description="Cancelled" enumId="CjrCancelled" enumCode="cancelled" enumTypeId="ChatJoinRequestStatus" sequenceNum="4"/>
-            <moqui.basic.Enumeration description="Expired" enumId="CjrExpired" enumCode="expired" enumTypeId="ChatJoinRequestStatus" sequenceNum="5"/>
+            <moqui.basic.StatusType statusTypeId="ChatJoinRequestStatus" description="Chat Join Request Status"/>
+            <moqui.basic.StatusItem statusId="CjrPending" statusTypeId="ChatJoinRequestStatus" statusCode="pending" sequenceNum="1" description="Pending"/>
+            <moqui.basic.StatusItem statusId="CjrApproved" statusTypeId="ChatJoinRequestStatus" statusCode="approved" sequenceNum="2" description="Approved"/>
+            <moqui.basic.StatusItem statusId="CjrDenied" statusTypeId="ChatJoinRequestStatus" statusCode="denied" sequenceNum="3" description="Denied"/>
+            <moqui.basic.StatusItem statusId="CjrCancelled" statusTypeId="ChatJoinRequestStatus" statusCode="cancelled" sequenceNum="4" description="Cancelled"/>
+            <moqui.basic.StatusItem statusId="CjrExpired" statusTypeId="ChatJoinRequestStatus" statusCode="expired" sequenceNum="5" description="Expired"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CjrPending" toStatusId="CjrApproved" transitionName="Approve"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CjrPending" toStatusId="CjrDenied" transitionName="Deny"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CjrPending" toStatusId="CjrCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CjrPending" toStatusId="CjrExpired" transitionName="Expire"/>
         </seed-data>
     </entity>
 
@@ -579,23 +582,25 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"><description>The invited person</description></field>
         <field name="invitedByUserId" type="id"/>
         <field name="invitedDate" type="date-time"/>
-        <field name="statusEnumId" type="id"/>
+        <field name="statusId" type="id"/>
         <field name="decidedDate" type="date-time"/>
         <field name="joinedDate" type="date-time"><description>When the accepted invite let its person in: once only</description></field>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" title="InvitedBy" related="moqui.security.UserAccount" short-alias="invitedBy">
             <key-map field-name="invitedByUserId" related="userId"/></relationship>
-        <relationship type="one" title="ChatRoomInviteStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
+        <relationship type="one" title="ChatRoomInviteStatus" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="CHAT_ROOM_INVITE_ROOM"><index-field name="chatRoomId"/><index-field name="userId"/></index>
-        <index name="CHAT_ROOM_INVITE_USER"><index-field name="userId"/><index-field name="statusEnumId"/></index>
+        <index name="CHAT_ROOM_INVITE_USER"><index-field name="userId"/><index-field name="statusId"/></index>
         <seed-data>
-            <moqui.basic.EnumerationType description="Chat Room Invite Status" enumTypeId="ChatRoomInviteStatus"/>
-            <moqui.basic.Enumeration description="Pending" enumId="CriPending" enumCode="pending" enumTypeId="ChatRoomInviteStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Accepted" enumId="CriAccepted" enumCode="accepted" enumTypeId="ChatRoomInviteStatus" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Declined" enumId="CriDeclined" enumCode="declined" enumTypeId="ChatRoomInviteStatus" sequenceNum="3"/>
-            <moqui.basic.Enumeration description="Expired" enumId="CriExpired" enumCode="expired" enumTypeId="ChatRoomInviteStatus" sequenceNum="4"/>
+            <moqui.basic.StatusType statusTypeId="ChatRoomInviteStatus" description="Chat Room Invite Status"/>
+            <moqui.basic.StatusItem statusId="CriPending" statusTypeId="ChatRoomInviteStatus" statusCode="pending" sequenceNum="1" description="Pending"/>
+            <moqui.basic.StatusItem statusId="CriAccepted" statusTypeId="ChatRoomInviteStatus" statusCode="accepted" sequenceNum="2" description="Accepted"/>
+            <moqui.basic.StatusItem statusId="CriDeclined" statusTypeId="ChatRoomInviteStatus" statusCode="declined" sequenceNum="3" description="Declined"/>
+            <moqui.basic.StatusItem statusId="CriExpired" statusTypeId="ChatRoomInviteStatus" statusCode="expired" sequenceNum="4" description="Expired"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CriPending" toStatusId="CriAccepted" transitionName="Accept"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CriPending" toStatusId="CriDeclined" transitionName="Decline"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CriPending" toStatusId="CriExpired" transitionName="Expire"/>
         </seed-data>
     </entity>
 
@@ -928,28 +933,30 @@ along with this software (see the LICENSE.md file). If not, see
         <description>An authenticated batch from a bridge (the Matrix application service transaction contract), stored
             before it is acknowledged: the bridge and its transaction id are unique together, so a batch sent again does
             nothing. batchJson is the bounded batch, outcomesJson each item's outcome by its itemId (accepted, duplicate,
-            echo, waiting, stale, rejected with a reason code). statusEnumId: CbiReceived (stored, not yet worked),
+            echo, waiting, stale, rejected with a reason code). statusId: CbiReceived (stored, not yet worked),
             CbiWaiting (items wait for their target's mapping), CbiDone. Kept 30 days, longer than a provider retries. A
             webhook event applied that is no batch (an SMS provider's opt-out signal, SmsServices.note#SmsOptSignal) is a
             CbiDone row with transactionId signal:(event id) and no items, so the same event is never applied twice.</description>
         <field name="chatBridgeId" type="id" is-pk="true"/>
         <field name="transactionId" type="text-medium" is-pk="true"/>
         <field name="receivedDate" type="date-time"/>
-        <field name="statusEnumId" type="id"/>
+        <field name="statusId" type="id"/>
         <field name="itemCount" type="number-integer"/>
         <field name="waitingCount" type="number-integer"/>
         <field name="batchJson" type="text-very-long"/>
         <field name="outcomesJson" type="text-very-long"/>
         <field name="processedDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
-        <relationship type="one" title="ChatInboundStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
-        <index name="CHAT_INBOUND_STATUS"><index-field name="statusEnumId"/><index-field name="receivedDate"/></index>
+        <relationship type="one" title="ChatInboundStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <index name="CHAT_INBOUND_STATUS"><index-field name="statusId"/><index-field name="receivedDate"/></index>
         <seed-data>
-            <moqui.basic.EnumerationType description="Chat Inbound Status" enumTypeId="ChatInboundStatus"/>
-            <moqui.basic.Enumeration description="Received" enumId="CbiReceived" enumCode="received" enumTypeId="ChatInboundStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Waiting for targets" enumId="CbiWaiting" enumCode="waiting" enumTypeId="ChatInboundStatus" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Done" enumId="CbiDone" enumCode="done" enumTypeId="ChatInboundStatus" sequenceNum="3"/>
+            <moqui.basic.StatusType statusTypeId="ChatInboundStatus" description="Chat Inbound Status"/>
+            <moqui.basic.StatusItem statusId="CbiReceived" statusTypeId="ChatInboundStatus" statusCode="received" sequenceNum="1" description="Received"/>
+            <moqui.basic.StatusItem statusId="CbiWaiting" statusTypeId="ChatInboundStatus" statusCode="waiting" sequenceNum="2" description="Waiting for targets"/>
+            <moqui.basic.StatusItem statusId="CbiDone" statusTypeId="ChatInboundStatus" statusCode="done" sequenceNum="3" description="Done"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CbiReceived" toStatusId="CbiWaiting" transitionName="Wait"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CbiReceived" toStatusId="CbiDone" transitionName="Finish"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CbiWaiting" toStatusId="CbiDone" transitionName="Finish"/>
         </seed-data>
     </entity>
 
@@ -972,7 +979,7 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="ChatBridgeDelivery" package="moqui.chat" use="transactional" cache="never">
         <description>One local event to one destination (a connector's mapping), written in the event's transaction and
             unique on the event and mapping. idempotencyKey goes with every attempt; dependsOnDeliveryId is the delivery of
-            the message an edit, reaction or delete needs first. statusEnumId: CdsPending, CdsAccepted (remoteEventId is the
+            the message an edit, reaction or delete needs first. statusId: CdsPending, CdsAccepted (remoteEventId is the
             network's id), CdsFailed (permanent, or out of attempts: visible, with an authorized retry), CdsUncertain (an
             attempt whose result was lost to a destination that cannot dedupe: it may or may not have arrived). A worker
             holds a row while it sends (leaseOwner until leaseExpireDate). The row stays after the event's content is
@@ -984,7 +991,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatBridgeId" type="id"/>
         <field name="idempotencyKey" type="text-medium"/>
         <field name="dependsOnDeliveryId" type="id"/>
-        <field name="statusEnumId" type="id"/>
+        <field name="statusId" type="id"/>
         <field name="attemptCount" type="number-integer"/>
         <field name="nextAttemptDate" type="date-time"/>
         <field name="lastAttemptDate" type="date-time"/>
@@ -997,17 +1004,24 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="acceptedDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatRoomBridge" short-alias="mapping"/>
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
-        <relationship type="one" title="ChatDeliveryStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
+        <relationship type="one" title="ChatDeliveryStatus" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="CHAT_DELIVERY_EVENT" unique="true"><index-field name="chatRoomId"/><index-field name="eventSeq"/><index-field name="chatRoomBridgeId"/></index>
-        <index name="CHAT_DELIVERY_DUE"><index-field name="statusEnumId"/><index-field name="nextAttemptDate"/></index>
-        <index name="CHAT_DELIVERY_MAPPING"><index-field name="chatRoomBridgeId"/><index-field name="statusEnumId"/><index-field name="eventSeq"/></index>
+        <index name="CHAT_DELIVERY_DUE"><index-field name="statusId"/><index-field name="nextAttemptDate"/></index>
+        <index name="CHAT_DELIVERY_MAPPING"><index-field name="chatRoomBridgeId"/><index-field name="statusId"/><index-field name="eventSeq"/></index>
         <seed-data>
-            <moqui.basic.EnumerationType description="Chat Delivery Status" enumTypeId="ChatDeliveryStatus"/>
-            <moqui.basic.Enumeration description="Pending" enumId="CdsPending" enumCode="pending" enumTypeId="ChatDeliveryStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Accepted" enumId="CdsAccepted" enumCode="accepted" enumTypeId="ChatDeliveryStatus" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Failed" enumId="CdsFailed" enumCode="failed" enumTypeId="ChatDeliveryStatus" sequenceNum="3"/>
-            <moqui.basic.Enumeration description="Uncertain" enumId="CdsUncertain" enumCode="uncertain" enumTypeId="ChatDeliveryStatus" sequenceNum="4"/>
+            <moqui.basic.StatusType statusTypeId="ChatDeliveryStatus" description="Chat Delivery Status"/>
+            <moqui.basic.StatusItem statusId="CdsPending" statusTypeId="ChatDeliveryStatus" statusCode="pending" sequenceNum="1" description="Pending"/>
+            <moqui.basic.StatusItem statusId="CdsAccepted" statusTypeId="ChatDeliveryStatus" statusCode="accepted" sequenceNum="2" description="Accepted"/>
+            <moqui.basic.StatusItem statusId="CdsFailed" statusTypeId="ChatDeliveryStatus" statusCode="failed" sequenceNum="3" description="Failed"/>
+            <moqui.basic.StatusItem statusId="CdsUncertain" statusTypeId="ChatDeliveryStatus" statusCode="uncertain" sequenceNum="4" description="Uncertain"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsPending" toStatusId="CdsAccepted" transitionName="Accept"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsPending" toStatusId="CdsFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsPending" toStatusId="CdsUncertain" transitionName="Lose the Answer"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsUncertain" toStatusId="CdsAccepted" transitionName="Accept"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsUncertain" toStatusId="CdsFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsUncertain" toStatusId="CdsPending" transitionName="Try Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsFailed" toStatusId="CdsPending" transitionName="Try Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsFailed" toStatusId="CdsAccepted" transitionName="Accept"/>
         </seed-data>
     </entity>
 
@@ -1074,7 +1088,7 @@ along with this software (see the LICENSE.md file). If not, see
             unencrypted. A pending or held push of the same device and room takes a new message in (messageCount, the
             newest eventSeq): a phone offline for a week gets one per room. kindEnumId: PokMessage (a notification to show,
             high priority) or PokClear (the room was read on another device: remove its notification, normal priority).
-            statusEnumId: PosPending, PosHeld (the user is on do not disturb: sent as one summary when it ends), PosSent
+            statusId: PosPending, PosHeld (the user is on do not disturb: sent as one summary when it ends), PosSent
             (its push service took it: sentDate; ackedDate once the app showed it, ack#Push), PosFailed (gone, refused, out
             of tries or out of time), PosDropped (read before it was sent). A worker holds a row while it sends it
             (leaseOwner until leaseExpireDate). pushOutboxId is the push id the device acknowledges.</description>
@@ -1084,7 +1098,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatRoomId" type="id"/>
         <field name="eventSeq" type="number-integer"/>
         <field name="kindEnumId" type="id"/>
-        <field name="statusEnumId" type="id"/>
+        <field name="statusId" type="id"/>
         <field name="messageCount" type="number-integer"/>
         <field name="mention" type="text-indicator"><description>Y: one of its messages mentions or replies to the user</description></field>
         <field name="payloadJson" type="text-very-long"/>
@@ -1103,21 +1117,29 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.user.WebPushSubscription" short-alias="device"/>
         <relationship type="one" title="PushOutboxKind" related="moqui.basic.Enumeration" short-alias="kind">
             <key-map field-name="kindEnumId"/></relationship>
-        <relationship type="one" title="PushOutboxStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
-        <index name="PUSH_OUTBOX_DUE"><index-field name="statusEnumId"/><index-field name="nextAttemptDate"/></index>
-        <index name="PUSH_OUTBOX_DEVICE"><index-field name="webPushSubscriptionId"/><index-field name="chatRoomId"/><index-field name="statusEnumId"/></index>
-        <index name="PUSH_OUTBOX_USER"><index-field name="userId"/><index-field name="chatRoomId"/><index-field name="statusEnumId"/></index>
+        <relationship type="one" title="PushOutboxStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <index name="PUSH_OUTBOX_DUE"><index-field name="statusId"/><index-field name="nextAttemptDate"/></index>
+        <index name="PUSH_OUTBOX_DEVICE"><index-field name="webPushSubscriptionId"/><index-field name="chatRoomId"/><index-field name="statusId"/></index>
+        <index name="PUSH_OUTBOX_USER"><index-field name="userId"/><index-field name="chatRoomId"/><index-field name="statusId"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Push Outbox Kind" enumTypeId="PushOutboxKind"/>
             <moqui.basic.Enumeration description="Message" enumId="PokMessage" enumCode="message" enumTypeId="PushOutboxKind" sequenceNum="1"/>
             <moqui.basic.Enumeration description="Clear" enumId="PokClear" enumCode="clear" enumTypeId="PushOutboxKind" sequenceNum="2"/>
-            <moqui.basic.EnumerationType description="Push Outbox Status" enumTypeId="PushOutboxStatus"/>
-            <moqui.basic.Enumeration description="Pending" enumId="PosPending" enumCode="pending" enumTypeId="PushOutboxStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Held (do not disturb)" enumId="PosHeld" enumCode="held" enumTypeId="PushOutboxStatus" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Sent" enumId="PosSent" enumCode="sent" enumTypeId="PushOutboxStatus" sequenceNum="3"/>
-            <moqui.basic.Enumeration description="Failed" enumId="PosFailed" enumCode="failed" enumTypeId="PushOutboxStatus" sequenceNum="4"/>
-            <moqui.basic.Enumeration description="Dropped (read first)" enumId="PosDropped" enumCode="dropped" enumTypeId="PushOutboxStatus" sequenceNum="5"/>
+            <moqui.basic.StatusType statusTypeId="PushOutboxStatus" description="Push Outbox Status"/>
+            <moqui.basic.StatusItem statusId="PosPending" statusTypeId="PushOutboxStatus" statusCode="pending" sequenceNum="1" description="Pending"/>
+            <moqui.basic.StatusItem statusId="PosHeld" statusTypeId="PushOutboxStatus" statusCode="held" sequenceNum="2" description="Held (do not disturb)"/>
+            <moqui.basic.StatusItem statusId="PosSent" statusTypeId="PushOutboxStatus" statusCode="sent" sequenceNum="3" description="Sent"/>
+            <moqui.basic.StatusItem statusId="PosFailed" statusTypeId="PushOutboxStatus" statusCode="failed" sequenceNum="4" description="Failed"/>
+            <moqui.basic.StatusItem statusId="PosDropped" statusTypeId="PushOutboxStatus" statusCode="dropped" sequenceNum="5" description="Dropped (read first)"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosPending" toStatusId="PosHeld" transitionName="Hold"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosPending" toStatusId="PosSent" transitionName="Send"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosPending" toStatusId="PosFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosPending" toStatusId="PosDropped" transitionName="Drop"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosHeld" toStatusId="PosPending" transitionName="Release"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosHeld" toStatusId="PosSent" transitionName="Send"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosHeld" toStatusId="PosDropped" transitionName="Drop"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosFailed" toStatusId="PosPending" transitionName="Try Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosSent" toStatusId="PosDropped" transitionName="Drop"/>
         </seed-data>
     </entity>
     <!-- ========== end activity and push ========== -->
@@ -1514,7 +1536,7 @@ along with this software (see the LICENSE.md file). If not, see
             when the oldest of the lowest are dropped over a radio's queue cap. Empty until tried.</description></field>
         <relationship type="one" title="ChatBridgePriority" related="moqui.basic.Enumeration" short-alias="priority">
             <key-map field-name="priorityEnumId"/></relationship>
-        <index name="CHAT_DELIVERY_BRIDGE"><index-field name="chatBridgeId"/><index-field name="statusEnumId"/></index>
+        <index name="CHAT_DELIVERY_BRIDGE"><index-field name="chatBridgeId"/><index-field name="statusId"/></index>
     </extend-entity>
     <!-- ========== end outbound policy and airtime ========== -->
 

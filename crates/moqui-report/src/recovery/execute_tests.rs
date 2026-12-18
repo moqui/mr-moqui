@@ -113,7 +113,7 @@ fn fake_instance_recovery(
     let mut row = facade.make_value(INSTANCE_ACTION)?;
     row.set("instanceActionId", Value::string(&action_id));
     row.set("appInstanceId", Value::string(text_of(&incident, "instanceId")));
-    row.set("statusEnumId", Value::string("IasWaiting"));
+    row.set("statusId", Value::string("IasWaiting"));
     row.set("leaseId", Value::string("LEASE-1"));
     row.create(facade)?;
     Ok([
@@ -146,7 +146,7 @@ fn fake_cancel_instance_recovery(
         .eq("instanceActionId", Value::string(text_of(&action, "externalId")))
         .one()?
         .unwrap();
-    row.set("statusEnumId", Value::string("IasFailed"));
+    row.set("statusId", Value::string("IasFailed"));
     row.set(
         "report",
         Value::string(params.get("reason").map(to_plain_string).unwrap_or_default()),
@@ -184,7 +184,7 @@ fn set_status(facade: &EntityFacade, action_id: &str, status: &str, report: &str
         .one()
         .unwrap()
         .unwrap();
-    row.set("statusEnumId", Value::string(status));
+    row.set("statusId", Value::string(status));
     row.set("report", Value::string(report));
     row.update(facade).unwrap();
 }
@@ -214,12 +214,12 @@ fn the_instance_adapter_takes_the_managers_actions_and_waits_for_their_lease() {
     let incident = make(
         &facade,
         crate::incident::INCIDENT,
-        json!({"monitorIncidentId": "INC1", "instanceId": "app-1", "serviceName": "app-1", "statusId": "Open",
+        json!({"monitorIncidentId": "INC1", "instanceId": "app-1", "serviceName": "app-1", "statusId": "MicOpen",
                "severity": "major", "title": "app-1 sealed"}),
     );
     let action = |id: &str, verb: &str, target: &str, approver: Option<&str>| {
         let mut decision = json!({"recoveryDecisionId": format!("D-{id}"), "monitorIncidentId": "INC1", "action": verb, "target": target,
-                                  "recoveryAdapterId": "MANAGER", "statusId": "Approved"});
+                                  "recoveryAdapterId": "MANAGER", "statusId": "RcdApproved"});
         if let Some(approver) = approver {
             decision["approvedByUserId"] = json!(approver);
         }
@@ -228,7 +228,7 @@ fn the_instance_adapter_takes_the_managers_actions_and_waits_for_their_lease() {
             &facade,
             ACTION,
             json!({"recoveryActionId": id, "recoveryDecisionId": format!("D-{id}"), "monitorIncidentId": "INC1", "action": verb,
-                   "target": target, "recoveryAdapterId": "MANAGER", "statusId": "Persisted", "attempts": 0}),
+                   "target": target, "recoveryAdapterId": "MANAGER", "statusId": "RcaPersisted", "attempts": 0}),
         )
     };
     let contact = json!({});
@@ -238,7 +238,7 @@ fn the_instance_adapter_takes_the_managers_actions_and_waits_for_their_lease() {
     attempt(&ctx, &facade, &mut restart, &incident, &contact, None, now).unwrap();
     assert_eq!(
         field(&restart, "statusId"),
-        "Running",
+        "RcaRunning",
         "{}",
         field(&restart, "responseText")
     );
@@ -254,10 +254,10 @@ fn the_instance_adapter_takes_the_managers_actions_and_waits_for_their_lease() {
         );
     }
     advance(&ctx, &facade, &mut restart, &incident, &contact, now + 1000).unwrap();
-    assert_eq!(field(&restart, "statusId"), "Running");
+    assert_eq!(field(&restart, "statusId"), "RcaRunning");
     set_status(&facade, "IA-A1", "IasDone", "ran as action IA-9");
     advance(&ctx, &facade, &mut restart, &incident, &contact, now + 2000).unwrap();
-    assert_eq!(field(&restart, "statusId"), "Succeeded");
+    assert_eq!(field(&restart, "statusId"), "RcaSucceeded");
     assert!(
         field(&restart, "resultingState").contains("IA-A1 done"),
         "{}",
@@ -269,21 +269,21 @@ fn the_instance_adapter_takes_the_managers_actions_and_waits_for_their_lease() {
     // the rollback takes the same path, to the version the decision names, and fails as its action does
     let mut rollback = action("A2", "rollback", "1.2.3", Some("OPS"));
     attempt(&ctx, &facade, &mut rollback, &incident, &contact, None, now).unwrap();
-    assert_eq!(field(&rollback, "statusId"), "Running");
+    assert_eq!(field(&rollback, "statusId"), "RcaRunning");
     assert_eq!(
         ASKED.lock().unwrap().last().unwrap().get("target").map(to_plain_string),
         Some("1.2.3".to_string())
     );
     set_status(&facade, "IA-A2", "IasFailed", "the lease was not approved in its time");
     advance(&ctx, &facade, &mut rollback, &incident, &contact, now + 2000).unwrap();
-    assert_eq!(field(&rollback, "statusId"), "Failed");
+    assert_eq!(field(&rollback, "statusId"), "RcaFailed");
 
     // a cancelled action ends the manager's waiting action too, so it runs nothing later (and its lease ends there)
     let mut cancelled = action("A4", "restart", "", Some("OPS"));
     attempt(&ctx, &facade, &mut cancelled, &incident, &contact, None, now).unwrap();
-    assert_eq!(field(&cancelled, "statusId"), "Running");
+    assert_eq!(field(&cancelled, "statusId"), "RcaRunning");
     cancel(&ctx, &facade, &mut cancelled, now + 1000).unwrap();
-    assert_eq!(field(&cancelled, "statusId"), "Cancelled");
+    assert_eq!(field(&cancelled, "statusId"), "RcaCancelled");
     let waiting = |id: &str| {
         facade
             .find(INSTANCE_ACTION)
@@ -291,7 +291,7 @@ fn the_instance_adapter_takes_the_managers_actions_and_waits_for_their_lease() {
             .eq("instanceActionId", Value::string(id))
             .one()
             .unwrap()
-            .map(|row| text_of(&row, "statusEnumId"))
+            .map(|row| text_of(&row, "statusId"))
             .unwrap_or_default()
     };
     assert_eq!(waiting("IA-A4"), "IasFailed");
@@ -300,13 +300,13 @@ fn the_instance_adapter_takes_the_managers_actions_and_waits_for_their_lease() {
     attempt(&ctx, &facade, &mut late, &incident, &contact, None, now).unwrap();
     late.set("deadlineDate", crate::regression::stamp(now + 1000));
     advance(&ctx, &facade, &mut late, &incident, &contact, now + 60_000).unwrap();
-    assert_eq!(field(&late, "statusId"), "TimedOut");
+    assert_eq!(field(&late, "statusId"), "RcaTimedOut");
     assert_eq!(waiting("IA-A5"), "IasFailed");
 
     // an automatic policy's decision: the manager refuses a step that needs a lease without machine access
     let mut automatic = action("A3", "restart", "", None);
     attempt(&ctx, &facade, &mut automatic, &incident, &contact, None, now).unwrap();
-    assert_eq!(field(&automatic, "statusId"), "Failed");
+    assert_eq!(field(&automatic, "statusId"), "RcaFailed");
     assert!(
         field(&automatic, "responseText").contains("machineAccessRequired"),
         "{}",
@@ -332,12 +332,12 @@ fn a_controllers_report_has_one_refusal_for_every_reason() {
     make(
         &facade,
         ACTION,
-        json!({"recoveryActionId": "CB_ACTIVE", "statusId": "Running", "callbackTokenHash": hash}),
+        json!({"recoveryActionId": "CB_ACTIVE", "statusId": "RcaRunning", "callbackTokenHash": hash}),
     );
     make(
         &facade,
         ACTION,
-        json!({"recoveryActionId": "CB_DONE", "statusId": "Succeeded", "callbackTokenHash": hash}),
+        json!({"recoveryActionId": "CB_DONE", "statusId": "RcaSucceeded", "callbackTokenHash": hash}),
     );
     let report = |id: &str, token: &str| {
         let report = super::Report {

@@ -672,17 +672,17 @@ feature("incident display dates preserve raw values and missing records retain t
         }))
         const instant = new Date("2026-11-04T18:28:00.123Z"), epoch = instant.getTime()
         const formatted = ec.l10n.format(instant, "yyyy-MM-dd HH:mm:ss")
-        const incident = {incidentId:"000123", onsetDate:"2026-11-04T18:28:00.123Z", detectedDate:String(epoch), statusId:"Open"}
+        const incident = {incidentId:"000123", onsetDate:"2026-11-04T18:28:00.123Z", detectedDate:String(epoch), statusId:"MicOpen"}
         const response = {
             incident,
             evidence:[{evidenceSeqId:"000001", evidenceDate:epoch, kind:"note", summary:"Fixture note"}],
-            recovery:{decisions:[{decisionId:"000002", decidedDate:0, statusId:"AwaitingApproval"}],
-                actions:[{actionId:"000003", createdDate:null, statusId:"AwaitingOperator", adapterId:"UI_MANUAL",
+            recovery:{decisions:[{decisionId:"000002", decidedDate:0, statusId:"RcdAwaitingApproval"}],
+                actions:[{actionId:"000003", createdDate:null, statusId:"RcaAwaitingOperator", adapterId:"UI_MANUAL",
                     requestJson:JSON.stringify({instructions:"Review fixture only.\nDo not restart."})},
-                    {actionId:"000004", createdDate:"invalid", statusId:"Failed", requestJson:'{"instructions":"do not display a failed request"}'},
-                    {actionId:"000005", statusId:"AwaitingOperator", requestJson:'{"instructions":""}'},
-                    {actionId:"000006", statusId:"AwaitingOperator", requestJson:'malformed secret payload'},
-                    {actionId:"000007", statusId:"AwaitingOperator", requestJson:'{"instructions":"not a manual shape","callbackToken":"secret"}'}]}
+                    {actionId:"000004", createdDate:"invalid", statusId:"RcaFailed", requestJson:'{"instructions":"do not display a failed request"}'},
+                    {actionId:"000005", statusId:"RcaAwaitingOperator", requestJson:'{"instructions":""}'},
+                    {actionId:"000006", statusId:"RcaAwaitingOperator", requestJson:'malformed secret payload'},
+                    {actionId:"000007", statusId:"RcaAwaitingOperator", requestJson:'{"instructions":"not a manual shape","callbackToken":"secret"}'}]}
         }
         const inspect = (name, allowed = true, exists = true, failure = null, signedIn = true) => {
             let reads = 0, calls = 0

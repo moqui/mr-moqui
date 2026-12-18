@@ -131,7 +131,9 @@ pub(crate) fn enter() -> Result<PreviewCode, crate::context::Error> {
             "a preview of proposed screen text inside a script runs none of its code",
         ));
     }
-    Ok(PreviewCode::of(Some(DEPTH.with(|depth| depth.replace(depth.get() + 1)))))
+    Ok(PreviewCode::of(Some(
+        DEPTH.with(|depth| depth.replace(depth.get() + 1)),
+    )))
 }
 
 /// Open a region for an entry that evaluates text, an expression, a template's `${}`, a condition, a map or an actions
@@ -146,7 +148,9 @@ pub(crate) fn enter() -> Result<PreviewCode, crate::context::Error> {
 /// As [`enter`].
 pub(crate) fn enter_entry() -> Result<PreviewCode, crate::context::Error> {
     if HELD.with(Cell::get) && !crate::screen::proposed_running() {
-        return Ok(PreviewCode::of(Some(DEPTH.with(|depth| depth.replace(depth.get() + 1)))));
+        return Ok(PreviewCode::of(Some(
+            DEPTH.with(|depth| depth.replace(depth.get() + 1)),
+        )));
     }
     enter()
 }

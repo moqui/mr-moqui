@@ -748,7 +748,7 @@ fn the_upsert_is_one_statement_on_mysql_and_postgres() {
     let framework = framework_dir();
     let conf = MNode::parse_file(framework.join("conf/MoquiDefaultConf.xml")).unwrap();
     let dialects = Dialects::load(&conf).unwrap();
-    let model = EntityModel::load_directory(&conf, &framework.join("entity")).unwrap();
+    let model = EntityModel::load_directory(&conf, &framework.join("test/entity")).unwrap();
     let entity = model.entity("moqui.test.Foo").unwrap();
     let mysql = dialects.get("mysql").unwrap();
     let sql = insert_or_update(entity, mysql, &["fooId", "fooText"]).unwrap();

@@ -87,6 +87,8 @@ pub struct Dialect {
     pub use_indexes_unique_where_not_null: bool,
     /// `<database-type type>` to `sql-type`. A missing type is left for the dictionary default.
     pub sql_types: BTreeMap<String, String>,
+    /// `<database-type type>` to its `collate`: the collation of a column of the type, in place of the database's own.
+    pub type_collates: BTreeMap<String, String>,
     pub name_replaces: Vec<NameReplace>,
 }
 
@@ -233,6 +235,7 @@ fn database_list(node: &MNode) -> Result<MNode, Error> {
 fn parse_database(node: &MNode) -> Result<Dialect, Error> {
     let name = required(node, "name")?;
     let mut sql_types = BTreeMap::new();
+    let mut type_collates = BTreeMap::new();
     let mut name_replaces = Vec::new();
     for child in node.child_iter() {
         match &*child.name_rc() {
@@ -244,6 +247,9 @@ fn parse_database(node: &MNode) -> Result<Dialect, Error> {
                         &child,
                         format!("database \"{name}\" repeats database-type \"{field_type}\""),
                     ));
+                }
+                if let Some(collate) = optional(&child, "collate") {
+                    type_collates.insert(field_type.clone(), collate);
                 }
                 sql_types.insert(field_type, sql_type);
             }
@@ -296,6 +302,7 @@ fn parse_database(node: &MNode) -> Result<Dialect, Error> {
             Some("true")
         ),
         sql_types,
+        type_collates,
         name_replaces,
     })
 }

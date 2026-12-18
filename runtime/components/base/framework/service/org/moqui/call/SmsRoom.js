@@ -457,7 +457,7 @@ function findTextMembers(p) {
       ourNumber: ours, addedByName: adders[row.addedByUserId] || null, addedDate: ms(row.fromDate), welcomeDate: ms(row.welcomeDate),
       welcomeReasonCode: row.welcomeReasonCode || null, optedOut: !!optOut && optOut.optedOut === 'Y',
       roomTextsOff: (numbers[ours] || {}).roomTextsEnabled !== 'Y',
-      lastFailure: failure && failure.statusEnumId === 'CdsFailed' ? failure.reasonCode || 'failed' : null }
+      lastFailure: failure && failure.statusId === 'CdsFailed' ? failure.reasonCode || 'failed' : null }
   })
   const refusal = roomRefusal(room, roomAccess)
   return { memberList, canAdd: !refusal && roomNumbersOf(me).length > 0, addRefusal: refusal ? refusal.reasonCode : roomNumbersOf(me).length ? null : 'noRoomNumber',

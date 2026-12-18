@@ -708,7 +708,11 @@ fn a_slow_model_s_backlog_of_pushes_goes_as_one() {
         35 * 320,
         "the turn from its start to 200 ms into the pause; the rest of the pause is held back"
     );
-    assert_eq!(pushes.last(), Some(&0), "then the text asked for at the pause: {pushes:?}");
+    assert_eq!(
+        pushes.last(),
+        Some(&0),
+        "then the text asked for at the pause: {pushes:?}"
+    );
     assert!(
         pushes.len() < 11,
         "11 pushes of 100 ms joined while the model was busy: {pushes:?}"
@@ -737,7 +741,11 @@ fn a_pause_asks_for_the_text_and_holds_back_the_quiet_until_the_speaker_goes_on(
         (25 + 15 + 10 + 10) * 320,
         "the first pause whole (the speaker went on), the second to 200 ms: {pushes:?}"
     );
-    assert_eq!(pushes.iter().filter(|n| **n == 0).count(), 2, "asked at each pause: {pushes:?}");
+    assert_eq!(
+        pushes.iter().filter(|n| **n == 0).count(),
+        2,
+        "asked at each pause: {pushes:?}"
+    );
     assert_eq!(pushes.last(), Some(&0));
 }
 

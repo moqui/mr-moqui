@@ -47,6 +47,9 @@ pub struct Settings {
     pub git_write_timeout: Duration,
     /// Text over this opens read only.
     pub max_edit_bytes: u64,
+    /// The most bytes of a file that git marks generated (`linguist-generated`), which its generator writes whole: a
+    /// command in a container brings it back, and a change set writes it.
+    pub generated_max_bytes: u64,
     /// Roots the conf adds: (location, label).
     pub roots: Vec<(PathBuf, String)>,
     /// Paths left out of every root, as written (`runtime/db/**`).
@@ -94,6 +97,7 @@ impl Settings {
             git_network_timeout: seconds("git-network-timeout-seconds", 300),
             git_write_timeout: seconds("git-write-timeout-seconds", 120),
             max_edit_bytes: attr("max-edit-bytes").parse().unwrap_or(2_097_152),
+            generated_max_bytes: attr("generated-max-bytes").parse().unwrap_or(16_777_216),
             roots: Vec::new(),
             excludes: Vec::new(),
             local_run_memory_mb: attr("local-run-memory-mb").parse().unwrap_or(4096),
@@ -119,7 +123,7 @@ impl Settings {
                 disk_mb: agent_disk_mb,
                 at_once: attr("agent-build-slots").parse().unwrap_or(2),
             },
-            agent_build_target_mb: attr("agent-build-target-mb").parse().unwrap_or(40960),
+            agent_build_target_mb: attr("agent-build-target-mb").parse().unwrap_or(81920),
         };
         if let Ok(conf) = MNode::parse_shared("moqui-conf", &factory.conf_text()) {
             for element in conf.named_iter("dev-aide") {
@@ -189,4 +193,35 @@ pub fn store(facade: &EntityFacade, name: &str, value: &str) -> Result<(), moqui
         .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX));
     row.set("changedDate", moqui_core::user::stamp_value(now));
     row.create_or_update(facade)
+}
+
+#[cfg(test)]
+mod tests {
+    /// A build slot holds the debug build of every crate's tests, which took 42,935 MB in an empty target (2026-12-18), with
+    /// room for `./moq test-framework`'s build of `moqui` and its scratch runtimes; the conf says the same as the default.
+    #[test]
+    fn a_build_slot_holds_the_frameworks_tests() {
+        let ec = moqui_core::context::ExecutionContextFactory::test_context();
+        let settings = super::Settings::of(ec.factory(), None);
+        assert!(
+            settings.agent_build_target_mb >= 42_935 * 3 / 2,
+            "{}",
+            settings.agent_build_target_mb
+        );
+        let conf = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/MoquiConf.xml")).unwrap();
+        assert!(
+            conf.contains(&format!("agent-build-target-mb=\"{}\"", settings.agent_build_target_mb)),
+            "MoquiConf.xml's agent-build-target-mb is the default"
+        );
+        let xsd = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../base/framework/xsd/mr-moqui-conf.xsd"
+        );
+        let xsd = std::fs::read_to_string(xsd).unwrap();
+        let declared = format!(
+            "<xs:attribute name=\"agent-build-target-mb\" type=\"xs:string\" default=\"{}\">",
+            settings.agent_build_target_mb
+        );
+        assert!(xsd.contains(&declared), "the conf schema's default is the same");
+    }
 }

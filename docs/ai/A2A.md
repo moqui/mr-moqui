@@ -52,7 +52,7 @@ only over TLS, a believed proxy's https or from a client on this machine (behind
 not the proxy's loopback address). Without credentials the answer is 401 with
 `WWW-Authenticate: Bearer realm="a2a", Basic realm="a2a"`; a user without the permissions is 403. When an `LlmApiClient` row
 with the `a2a` scope names the credential (System › LLM › Gateway), one such row of the user's must not be disabled (403
-otherwise), and their `allowedAgents`, when set, bound the agents of new tasks, of old contexts and tasks (a task
+otherwise), and their `LlmApiClientAgent` rows, with `limitAgents`, bound the agents of new tasks, of old contexts and tasks (a task
 of an agent they leave out is not found, nor listed), and of the extended card. A credential no row with the `a2a` scope names (none, or rows
 for the gateway or MCP only) is bounded by its user's permissions alone. A refused login counts
 for web protection as a refused screen login does. Each run counts once against the AT_LLM tarpit (`agent:<agentId>`);
@@ -213,7 +213,7 @@ The other direction: an agent here delegates to a remote A2A 1.0 agent through a
 `crates/moqui-llm/src/a2a/client.rs` (the client), `crates/moqui-llm/src/tools/delegate.rs` (the tools) and
 `crates/moqui-llm/src/remote.rs` (the addresses, credentials and SSRF limits it shares with the MCP client).
 
-- **Which agents**: a row's `allowedAgents` lists the local agents that may delegate to it (comma separated, `*` for
+- **Which agents**: the local agents that may delegate to it, a row each (`AgentRemoteA2aAgent`; the form and the service take a comma list, `*` for
   all, empty for none). The tools are in the lazy catalog: the model finds them with `find_tools`, reads their one
   parameter (`message`, all the remote needs: it sees nothing else of the conversation) with `describe_tools` and calls
   them through `run_tool`. The agent's tool policy applies to the name (`a2a__*` patterns work), with the class

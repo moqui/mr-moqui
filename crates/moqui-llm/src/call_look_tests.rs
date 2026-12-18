@@ -265,7 +265,11 @@ fn a_share_that_may_not_be_looked_at_says_why() {
         row(
             facade,
             LOOK,
-            &[("callAssistLookId", &id), ("callSessionId", "CL2"), ("agentRunId", "other")],
+            &[
+                ("callAssistLookId", &id),
+                ("callSessionId", "CL2"),
+                ("agentRunId", "other"),
+            ],
         );
     }
     let now = moqui_core::user::stamp_value(run::now_millis());

@@ -1189,7 +1189,7 @@ pub fn round(factory: &ExecutionContextFactory, facade: &EntityFacade, now: i64)
     // the mappings with a pending row, each worked from its oldest
     let mappings: Vec<String> = facade
         .find(DELIVERY)?
-        .eq("statusEnumId", Value::string(PENDING))
+        .eq("statusId", Value::string(PENDING))
         .select_field("chatRoomBridgeId")
         .disable_authz()
         .list()?
@@ -1205,7 +1205,7 @@ pub fn round(factory: &ExecutionContextFactory, facade: &EntityFacade, now: i64)
             let head = facade
                 .find(DELIVERY)?
                 .eq("chatRoomBridgeId", Value::string(&mapping))
-                .eq("statusEnumId", Value::string(PENDING))
+                .eq("statusId", Value::string(PENDING))
                 .order_by("eventSeq", false)
                 .limit(1)
                 .disable_authz()
@@ -1338,7 +1338,7 @@ fn clean(factory: &ExecutionContextFactory, worker: &Worker, facade: &EntityFaca
     let result = force_new(facade, "moqui.chat.ChatBridgeInbound", || {
         facade
             .find("moqui.chat.ChatBridgeInbound")?
-            .eq("statusEnumId", Value::string("CbiDone"))
+            .eq("statusId", Value::string("CbiDone"))
             .condition(Condition::less("receivedDate", stamp(now - 30 * 86_400_000)))
             .condition(Condition::not_like("transactionId", Value::string("signal:%")))
             .disable_authz()
@@ -1564,11 +1564,7 @@ fn deliver_head(
             .map(moqui_lib::object::to_plain_string)
             .and_then(|count| count.split('.').next().and_then(|whole| whole.parse::<i64>().ok()))
             .unwrap_or(0);
-        let pending = row
-            .get("statusEnumId")
-            .map(moqui_lib::object::to_plain_string)
-            .as_deref()
-            == Some(PENDING);
+        let pending = row.get("statusId").map(moqui_lib::object::to_plain_string).as_deref() == Some(PENDING);
         if !pending || attempt_count != attempts || !free {
             return Ok(0);
         }
@@ -1662,7 +1658,7 @@ fn deliver_head(
                     facade
                         .find(DELIVERY)?
                         .eq("chatBridgeDeliveryId", Value::string(&delivery_id))
-                        .eq("statusEnumId", Value::string(PENDING))
+                        .eq("statusId", Value::string(PENDING))
                         .eq("attemptCount", Value::I64(attempt))
                         .disable_authz()
                         .update_all([
@@ -1694,7 +1690,7 @@ fn deliver_head(
                 facade
                     .find(DELIVERY)?
                     .eq("chatBridgeDeliveryId", Value::string(&delivery_id))
-                    .eq("statusEnumId", Value::string(PENDING))
+                    .eq("statusId", Value::string(PENDING))
                     .eq("attemptCount", Value::I64(attempt))
                     .disable_authz()
                     .update_all([
@@ -1957,7 +1953,7 @@ fn remote_id_of(
             .disable_authz()
             .one()?
         {
-            if text_of(&dependency, "statusEnumId").as_deref() == Some(ACCEPTED) {
+            if text_of(&dependency, "statusId").as_deref() == Some(ACCEPTED) {
                 return Ok(text_of(&dependency, "remoteEventId"));
             }
         }
@@ -1990,7 +1986,7 @@ fn sent_or_external_id(
         .eq("chatRoomId", Value::string(room_id))
         .eq("eventSeq", Value::I64(target))
         .eq("chatBridgeId", Value::string(bridge_id))
-        .eq("statusEnumId", Value::string(ACCEPTED))
+        .eq("statusId", Value::string(ACCEPTED))
         .disable_authz()
         .list()?
         .values()
@@ -2075,7 +2071,7 @@ fn finish(
 ) -> Result<(), LibError> {
     let text = |value: Option<&str>| value.map_or(Value::Null, Value::string);
     let mut fields = vec![
-        ("statusEnumId".to_string(), Value::string(status)),
+        ("statusId".to_string(), Value::string(status)),
         ("reasonCode".to_string(), text(reason)),
         ("leaseOwner".to_string(), Value::Null),
         ("leaseExpireDate".to_string(), Value::Null),
@@ -2094,9 +2090,9 @@ fn finish(
             .find(DELIVERY)?
             .eq("chatBridgeDeliveryId", Value::string(delivery_id));
         let find = if status == ACCEPTED {
-            find.condition(Condition::not_equals("statusEnumId", Value::string(ACCEPTED)))
+            find.condition(Condition::not_equals("statusId", Value::string(ACCEPTED)))
         } else {
-            find.eq("statusEnumId", Value::string(PENDING))
+            find.eq("statusId", Value::string(PENDING))
                 .eq("attemptCount", Value::I64(attempt))
         };
         find.disable_authz().update_all(fields)

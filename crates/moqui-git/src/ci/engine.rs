@@ -28,8 +28,8 @@ use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 
 use super::driver::{self, InstanceState, RunSpec, ServiceSpec};
 use super::{
-    field, int, is_yes, long, millis, now_millis, opt, set_fields, status, token, yes_no, Commit, ENDED, JOB_RUN,
-    JOB_STEP, PIPELINE_RUN, RUNNER, RUNNER_POOL, RUNNER_USAGE,
+    field, int, is_yes, long, millis, now_millis, opt, set_fields, status, status_value, token, word_of, yes_no,
+    Commit, ENDED, JOB_RUN, JOB_STEP, PIPELINE_RUN, RUNNER, RUNNER_POOL, RUNNER_USAGE,
 };
 
 const MINUTE: i64 = 60 * 1000;
@@ -127,7 +127,7 @@ pub(crate) fn current_jobs(entity: &EntityFacade, pipeline_run_id: &str) -> Resu
 }
 
 fn is_ended(row: &EntityValue) -> bool {
-    field(row, "statusId").is_some_and(|status| ENDED.contains(&status.as_str()))
+    word_of(row).is_some_and(|status| ENDED.contains(&status.as_str()))
 }
 
 /// Why a job has no pool, or its pool.
@@ -233,7 +233,7 @@ pub(crate) fn pool_turn(entity: &EntityFacade, pool_id: &str) -> Result<Option<c
 pub(crate) fn running_in(entity: &EntityFacade, pool_id: &str) -> Result<i64, Error> {
     Ok(entity
         .find(JOB_RUN)?
-        .eq("statusId", Value::string("running"))
+        .eq("statusId", status_value(JOB_RUN, "running"))
         .eq("runnerPoolId", Value::string(pool_id))
         .count()?)
 }
@@ -361,14 +361,14 @@ fn claimed_after(
 /// is given back: a later claim of the job (queued again some other way and claimed anew) is left as it is.
 fn unclaim(entity: &EntityFacade, job_run_id: &str, token_hash: &str) {
     let fields = [
-        ("statusId", Value::string("queued")),
+        ("statusId", super::status_value(JOB_RUN, "queued")),
         ("runnerId", Value::Null),
         ("instanceHostId", Value::Null),
         ("startedDate", Value::Null),
     ];
     let condition = moqui_core::entity::Condition::and(vec![
         moqui_core::entity::Condition::equals("gitJobRunId", Value::string(job_run_id)),
-        moqui_core::entity::Condition::equals("statusId", Value::string("running")),
+        moqui_core::entity::Condition::equals("statusId", status_value(JOB_RUN, "running")),
         moqui_core::entity::Condition::equals("tokenHash", Value::string(token_hash)),
     ]);
     match crate::conditional::update_where(entity, JOB_RUN, &fields, &condition, Commit::Own) {
@@ -476,7 +476,7 @@ pub(crate) fn start_claimed(entity: &EntityFacade, claimed: Vec<Claimed>, mut do
         let job_run_id = field(&start.job, "gitJobRunId").unwrap_or_default();
         // a cancel between the claim and here ended the job: no container is started for it
         match super::one(entity, JOB_RUN, "gitJobRunId", &job_run_id) {
-            Ok(Some(job)) if field(&job, "statusId").as_deref() == Some("running") => {}
+            Ok(Some(job)) if word_of(&job).as_deref() == Some("running") => {}
             Ok(_) => continue,
             // not read: started as claimed (its cancel, if any, removes the container it finds)
             Err(err) => {
@@ -575,7 +575,7 @@ pub(crate) fn claim_queued(entity: &EntityFacade) -> Result<(Started, Vec<Claime
     let mut claimed_jobs: Vec<Claimed> = Vec::new();
     let queued = entity
         .find(JOB_RUN)?
-        .eq("statusId", Value::string("queued"))
+        .eq("statusId", status_value(JOB_RUN, "queued"))
         .order_by("queuedDate", false)
         .order_by("gitJobRunId", false)
         .limit(500)
@@ -594,7 +594,7 @@ pub(crate) fn claim_queued(entity: &EntityFacade) -> Result<(Started, Vec<Claime
                 return Ok(());
             };
             // a run that ended (cancelled as this pass read its jobs) starts none: its cancel ends them
-            if field(&run, "statusId").is_some_and(|status| ENDED.contains(&status.as_str())) {
+            if word_of(&run).is_some_and(|status| ENDED.contains(&status.as_str())) {
                 return Ok(());
             }
             let pool = match pool_for(entity, &run, job)? {
@@ -729,7 +729,7 @@ pub fn finish_job(entity: &EntityFacade, job_run_id: &str, outcome: &Outcome) ->
         let Some(job) = super::one(entity, JOB_RUN, "gitJobRunId", job_run_id)? else {
             return Ok(false);
         };
-        let Some(was) = field(&job, "statusId").filter(|status| !ENDED.contains(&status.as_str())) else {
+        let Some(was) = word_of(&job).filter(|status| !ENDED.contains(&status.as_str())) else {
             return Ok(false);
         };
         let now = now_millis();
@@ -773,7 +773,7 @@ pub fn finish_job(entity: &EntityFacade, job_run_id: &str, outcome: &Outcome) ->
         .list()?
         .iter()
     {
-        let left = match field(step, "statusId").as_deref() {
+        let left = match word_of(step).as_deref() {
             Some("running") => {
                 if outcome.status == "success" {
                     "success"
@@ -785,7 +785,7 @@ pub fn finish_job(entity: &EntityFacade, job_run_id: &str, outcome: &Outcome) ->
             _ => continue,
         };
         let mut changed = step.clone();
-        changed.set("statusId", Value::string(left));
+        changed.set("statusCode", Value::string(left));
         if left != "skipped" {
             changed.set("finishedDate", moqui_core::user::stamp_value(now));
         }
@@ -850,17 +850,14 @@ pub fn advance(entity: &EntityFacade, pipeline_run_id: &str) -> Result<(), Error
     let Some(run) = super::one(entity, PIPELINE_RUN, "pipelineRunId", pipeline_run_id)? else {
         return Ok(());
     };
-    if is_ended(&run) || field(&run, "statusId").as_deref() == Some("waiting") {
+    if is_ended(&run) || word_of(&run).as_deref() == Some("waiting") {
         return Ok(());
     }
     let mut queued_any = false;
     loop {
         let jobs = current_jobs(entity, pipeline_run_id)?;
         let mut changed = false;
-        for job in jobs
-            .iter()
-            .filter(|job| field(job, "statusId").as_deref() == Some("waiting"))
-        {
+        for job in jobs.iter().filter(|job| word_of(job).as_deref() == Some("waiting")) {
             let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
             let needs: Vec<String> = field(job, "needs")
                 .unwrap_or_default()
@@ -873,7 +870,7 @@ pub fn advance(entity: &EntityFacade, pipeline_run_id: &str) -> Result<(), Error
                 .collect();
             let failed = needed
                 .iter()
-                .find(|other| is_ended(other) && field(other, "statusId").as_deref() != Some("success"));
+                .find(|other| is_ended(other) && word_of(other).as_deref() != Some("success"));
             if let Some(failed) = failed {
                 let message = format!(
                     "Skipped: job {} did not succeed",
@@ -896,9 +893,7 @@ pub fn advance(entity: &EntityFacade, pipeline_run_id: &str) -> Result<(), Error
                         status::write_job(entity, &run, &job, &message);
                     }
                 }
-            } else if needed
-                .iter()
-                .all(|other| field(other, "statusId").as_deref() == Some("success"))
+            } else if needed.iter().all(|other| word_of(other).as_deref() == Some("success"))
                 && set_fields(
                     entity,
                     JOB_RUN,
@@ -921,7 +916,7 @@ pub fn advance(entity: &EntityFacade, pipeline_run_id: &str) -> Result<(), Error
     }
     let jobs = current_jobs(entity, pipeline_run_id)?;
     if !jobs.is_empty() && jobs.iter().all(is_ended) {
-        let has = |status: &str| jobs.iter().any(|job| field(job, "statusId").as_deref() == Some(status));
+        let has = |status: &str| jobs.iter().any(|job| word_of(job).as_deref() == Some(status));
         let ended = if has("error") {
             "error"
         } else if has("failure") || has("skipped") {
@@ -931,7 +926,7 @@ pub fn advance(entity: &EntityFacade, pipeline_run_id: &str) -> Result<(), Error
         } else {
             "success"
         };
-        let was = field(&run, "statusId").unwrap_or_default();
+        let was = word_of(&run).unwrap_or_default();
         if set_fields(
             entity,
             PIPELINE_RUN,
@@ -971,7 +966,10 @@ pub fn end_overdue(entity: &EntityFacade, now: i64) -> Result<Ended, Error> {
     let _rows = crate::rows_guard();
     let mut ended = Ended::default();
     let lost_millis = i64::try_from(super::number_setting("lost-seconds", 180)).unwrap_or(180) * 1000;
-    let running = entity.find(JOB_RUN)?.eq("statusId", Value::string("running")).list()?;
+    let running = entity
+        .find(JOB_RUN)?
+        .eq("statusId", status_value(JOB_RUN, "running"))
+        .list()?;
     for job in running.iter() {
         let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
         // one job that cannot be checked does not stop the others
@@ -1022,7 +1020,7 @@ pub fn end_overdue(entity: &EntityFacade, now: i64) -> Result<Ended, Error> {
     let queue_minutes = i64::try_from(super::number_setting("queue-timeout-minutes", 1440)).unwrap_or(1440);
     let stale = entity
         .find(JOB_RUN)?
-        .eq("statusId", Value::string("queued"))
+        .eq("statusId", status_value(JOB_RUN, "queued"))
         .condition(Condition::less(
             "queuedDate",
             moqui_core::user::stamp_value(now - queue_minutes * MINUTE),
@@ -1054,7 +1052,7 @@ pub fn end_overdue(entity: &EntityFacade, now: i64) -> Result<Ended, Error> {
     let read_at = jiff::Timestamp::now().as_second();
     let keep: Vec<(String, String)> = entity
         .find(JOB_RUN)?
-        .eq("statusId", Value::string("running"))
+        .eq("statusId", status_value(JOB_RUN, "running"))
         .list()?
         .iter()
         .filter_map(|job| Some((field(job, "instanceHostId")?, field(job, "gitJobRunId")?)))
@@ -1088,7 +1086,7 @@ pub fn cancel_run(entity: &EntityFacade, pipeline_run_id: &str) -> Result<(), Er
     if is_ended(&run) {
         return Err(Error::new(format!(
             "pipeline run {pipeline_run_id} has ended ({})",
-            field(&run, "statusId").unwrap_or_default()
+            word_of(&run).unwrap_or_default()
         )));
     }
     let cancelled = Outcome {
@@ -1100,7 +1098,7 @@ pub fn cancel_run(entity: &EntityFacade, pipeline_run_id: &str) -> Result<(), Er
     // when a claim moved it in between (queued to running), so a cancel never loses to a claim
     let mut run = run;
     for _ in 0..8 {
-        let was = field(&run, "statusId").unwrap_or_default();
+        let was = word_of(&run).unwrap_or_default();
         let moved = set_fields(
             entity,
             PIPELINE_RUN,
@@ -1148,7 +1146,8 @@ pub fn approve_run(entity: &EntityFacade, pipeline_run_id: &str, user_id: Option
             vec![
                 ("statusId", Value::string("queued")),
                 ("approvalState", Value::string("approved")),
-                ("approvedByUserId", opt(user_id)),
+                ("decidedByUserId", opt(user_id)),
+                ("decidedDate", moqui_core::user::now_value()),
                 ("statusMessage", Value::Null),
             ],
         )?;
@@ -1158,7 +1157,7 @@ pub fn approve_run(entity: &EntityFacade, pipeline_run_id: &str, user_id: Option
         )));
     }
     for job in current_jobs(entity, pipeline_run_id)? {
-        if field(&job, "needs").is_some() || field(&job, "statusId").as_deref() != Some("waiting") {
+        if field(&job, "needs").is_some() || word_of(&job).as_deref() != Some("waiting") {
             continue;
         }
         let job_run_id = field(&job, "gitJobRunId").unwrap_or_default();
@@ -1201,7 +1200,7 @@ pub fn retry_job(entity: &EntityFacade, job_run_id: &str) -> Result<String, Erro
     let run_id = field(&job, "pipelineRunId").unwrap_or_default();
     let run = super::one(entity, PIPELINE_RUN, "pipelineRunId", &run_id)?
         .ok_or_else(|| Error::new(format!("no pipeline run {run_id}")))?;
-    if field(&run, "statusId").as_deref() == Some("waiting") {
+    if word_of(&run).as_deref() == Some("waiting") {
         return Err(Error::new(format!("pipeline run {run_id} waits for approval")));
     }
     match field(&run, "approvalState").as_deref() {
@@ -1252,7 +1251,7 @@ pub fn retry_job(entity: &EntityFacade, job_run_id: &str) -> Result<String, Erro
             .map_or_else(|| super::field_value(&job, "timeoutMinutes"), int),
     );
     next.set("attempt", int(long(&job, "attempt").unwrap_or(1) + 1));
-    next.set("statusId", Value::string("queued"));
+    next.set("statusId", status_value(JOB_RUN, "queued"));
     next.set("queuedDate", moqui_core::user::now_value());
     next.set("nextChunkSeq", int(1));
     next.set("logBytes", int(0));
@@ -1270,7 +1269,7 @@ pub fn retry_job(entity: &EntityFacade, job_run_id: &str) -> Result<String, Erro
         for name in ["stepSeq", "stepName", "command"] {
             copy.set(name, super::field_value(step, name));
         }
-        copy.set("statusId", Value::string("pending"));
+        copy.set("statusCode", Value::string("pending"));
         copy.create(entity)?;
     }
     // the jobs skipped because this one did not succeed wait for the new attempt
@@ -1279,7 +1278,7 @@ pub fn retry_job(entity: &EntityFacade, job_run_id: &str) -> Result<String, Erro
     loop {
         let mut more = false;
         for other in current_jobs(entity, &run_id)? {
-            if field(&other, "statusId").as_deref() != Some("skipped") {
+            if word_of(&other).as_deref() != Some("skipped") {
                 continue;
             }
             let needs = field(&other, "needs").unwrap_or_default();

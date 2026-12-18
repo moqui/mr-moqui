@@ -172,7 +172,10 @@ pub fn compact_section(document: &Value, requested: &str) -> String {
         let group = document::group_of(rule);
         if group != current_group {
             current_group = group;
-            if let Some(found) = groups.iter().find(|candidate| Some(document::id_of(candidate)) == group) {
+            if let Some(found) = groups
+                .iter()
+                .find(|candidate| Some(document::id_of(candidate)) == group)
+            {
                 out.push_str("\n### ");
                 out.push_str(&text_of(found.get("title")));
                 out.push('\n');

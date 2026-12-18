@@ -122,7 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="All" enumCode="ALL" enumId="AUTHZA_ALL" enumTypeId="AuthzAction"/>
         </seed-data>
     </entity>
-    <entity entity-name="ArtifactAuthzFailure" package="moqui.security" use="nontransactional" cache="never">
+    <entity entity-name="ArtifactAuthzFailure" package="moqui.security" use="logging" cache="never">
         <field name="failureId" type="text-medium" is-pk="true"/>
         <field name="artifactName" type="text-medium"/>
         <field name="artifactTypeEnumId" type="id"/>
@@ -633,7 +633,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Keyed by an id of its own, not Java's [userId, fromDate], on which two logins of a user in one millisecond met
         (plans/archive/Data-Model-Review.md K1, fault B10); a Java database's rows take ids in fromDate order (docs/Run-Deploy.md,
         the upgrade steps). -->
-    <entity entity-name="UserLoginHistory" package="moqui.security" use="nontransactional" cache="never">
+    <entity entity-name="UserLoginHistory" package="moqui.security" use="logging" cache="never">
         <field name="userLoginHistoryId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
         <field name="fromDate" type="date-time"/>
@@ -1219,7 +1219,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="secretKeyringId" type="id" is-pk="true"/>
         <field name="purpose" type="id"/>
         <field name="generation" type="number-integer"/>
-        <field name="state" type="id"/>
+        <field name="stateCode" type="id"/>
         <field name="wrappedKey" type="text-medium"/>
         <field name="createdDate" type="date-time"/>
         <field name="retiredDate" type="date-time"/>
@@ -1251,7 +1251,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="ackDate" type="date-time"/>
     </entity>
 
-    <entity entity-name="SecretAccessLog" package="moqui.security" use="transactional" cache="never">
+    <entity entity-name="SecretAccessLog" package="moqui.security" use="logging" cache="never">
         <description>The decrypt log and the use log of secrets (plans/archive/Sealed-Secrets.md §3.10): one row for each read of an
             encrypted field (accessKind decrypt), a count per minute and caller for a field read on a hot path
             (decrypt-count) and for each use of a secret handle (use), and a gap row for lines that could not be
@@ -1269,7 +1269,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="artifactName" type="text-medium"/>
         <field name="entityName" type="text-medium"/>
         <field name="fieldName" type="text-medium"/>
-        <field name="pkText" type="text-medium"/>
+        <field name="pkText" type="text-long"/>
         <field name="keyId" type="text-short"/>
         <field name="valueHmac" type="text-short"/>
         <field name="accessCount" type="number-integer"/>
@@ -1289,7 +1289,7 @@ along with this software (see the LICENSE.md file). If not, see
             ADMIN_ACCESS_VIEW through the access services only.</description>
         <field name="authzHistoryId" type="id" is-pk="true"/>
         <field name="entityName" type="text-medium"/>
-        <field name="pkText" type="text-medium"><description>The row's primary key values, in key order, as JSON</description></field>
+        <field name="pkText" type="text-long"><description>The row's primary key values, in key order, as JSON</description></field>
         <field name="changeKind" type="text-short"><description>create, update or delete</description></field>
         <field name="changeDate" type="date-time"/>
         <field name="changedByUserId" type="id"/>

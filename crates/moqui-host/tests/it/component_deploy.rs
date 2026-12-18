@@ -192,10 +192,10 @@ fn a_component_placed_on_a_running_server_loads_without_a_restart() {
             &factory,
             "moqui.server.DeployedComponent",
             ("componentName", "hotdeploy"),
-            "status"
+            "statusId"
         )
         .as_deref(),
-        Some("deployed")
+        Some("DcpDeployed")
     );
 
     // its SECA runs after its service
@@ -372,7 +372,7 @@ fn a_working_clone_with_changes_is_removed_only_when_confirmed() {
         row.set("source", Value::string("git"));
         row.set("storage", Value::string("clone"));
         row.set("location", Value::string(location.display().to_string()));
-        row.set("status", Value::string("deployed"));
+        row.set("statusId", Value::string("DcpDeployed"));
         row.create(&facade).unwrap();
     });
 
@@ -390,10 +390,10 @@ fn a_working_clone_with_changes_is_removed_only_when_confirmed() {
             &factory,
             "moqui.server.DeployedComponent",
             ("componentName", "hotclone"),
-            "status"
+            "statusId"
         )
         .as_deref(),
-        Some("deployed")
+        Some("DcpDeployed")
     );
 
     let removed = in_context(&factory, || load::remove(&factory, "hotclone", true)).unwrap();
@@ -407,10 +407,10 @@ fn a_working_clone_with_changes_is_removed_only_when_confirmed() {
             &factory,
             "moqui.server.DeployedComponent",
             ("componentName", "hotclone"),
-            "status"
+            "statusId"
         )
         .as_deref(),
-        Some("removed")
+        Some("DcpRemoved")
     );
 }
 
@@ -451,7 +451,7 @@ fn a_staged_git_deploy_moves_into_place_and_loads() {
         row.set("source", Value::string("git"));
         row.set("storage", Value::string("database"));
         row.set("location", Value::string(deployed.join("hotgit").display().to_string()));
-        row.set("status", Value::string("staged"));
+        row.set("statusId", Value::string("DcpStaged"));
         row.create(&facade).unwrap();
     });
     let refused = as_user(&factory, "deploy.nobody", || {
@@ -523,7 +523,7 @@ fn a_component_kept_in_the_database_is_written_out_when_its_files_are_missing() 
         row.set("storage", Value::string("database"));
         row.set("gitRepositoryId", Value::string("component-hotdb"));
         row.set("commitId", Value::string(commit.as_str()));
-        row.set("status", Value::string("deployed"));
+        row.set("statusId", Value::string("DcpDeployed"));
         row.create(&facade).unwrap();
         commit
     });
@@ -545,7 +545,7 @@ fn a_component_kept_in_the_database_is_written_out_when_its_files_are_missing() 
         let facade = factory.entity().unwrap();
         let mut row = facade.make_value("moqui.server.DeployedComponent").unwrap();
         row.set("componentName", Value::string("hotdb"));
-        row.set("status", Value::string("removed"));
+        row.set("statusId", Value::string("DcpRemoved"));
         row.update(&facade).unwrap();
     });
     assert_eq!(moqui_devkit::deploy::git::restore(&factory), 1);

@@ -862,6 +862,7 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.agent.AgentMcpOAuthClient",
         "moqui.agent.AgentMcpOAuthGrant",
         "moqui.agent.AgentMcpServer",
+        "moqui.agent.AgentMcpServerAgent",
         "moqui.agent.AgentMcpServerTool",
         "moqui.agent.AgentMcpUserToken",
         "moqui.agent.AgentMemory",
@@ -876,6 +877,7 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.agent.AgentPushDelivery",
         "moqui.agent.AgentQuestion",
         "moqui.agent.AgentRemoteA2a",
+        "moqui.agent.AgentRemoteA2aAgent",
         // a remote chat member's endpoint (configuration) and turns, written by its services, never by a run's sim
         "moqui.agent.AgentRemoteEndpoint",
         "moqui.agent.AgentRemoteTask",
@@ -897,6 +899,7 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.agent.AgentUserWithhold",
         "moqui.agent.BrowserWorker",
         "moqui.llm.LlmApiClient",
+        "moqui.llm.LlmApiClientAgent",
         "moqui.llm.LlmCallSummary",
         "moqui.llm.LlmEndpoint",
         "moqui.llm.LlmFeatureBinding",

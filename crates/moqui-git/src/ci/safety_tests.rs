@@ -28,6 +28,11 @@ use crate::server::tests::{create, fixture_with, Fixture, READER, WRITER};
 
 const SERVICES: &str = "org.moqui.git.GitCiServices";
 
+/// The word of a run's, job's, deployment's, step's or runner's status.
+fn word(row: &moqui_core::entity::EntityValue) -> String {
+    crate::ci::word_of(row).unwrap_or_default()
+}
+
 fn s(text: &str) -> Value {
     Value::string(text)
 }
@@ -169,7 +174,7 @@ fn the_pools_are_an_operators_and_a_registered_pool_is_one_owners() {
         "revoked"
     );
     assert_eq!(
-        text(&one(&fixture, RUNNER, "runnerId", &registered_runner.0), "statusId"),
+        word(&one(&fixture, RUNNER, "runnerId", &registered_runner.0)),
         "revoked"
     );
 }
@@ -179,7 +184,7 @@ fn queued_run(fixture: &Fixture, owner: Option<&str>) {
     let mut run = vec![
         ("pipelineRunId", s("R1")),
         ("repositoryId", s("app")),
-        ("statusId", s("queued")),
+        ("statusId", s("GciQueued")),
         ("trusted", s("Y")),
         ("commitId", s("0123456789012345678901234567890123456789")),
     ];
@@ -197,7 +202,7 @@ fn queued_run(fixture: &Fixture, owner: Option<&str>) {
             ("jobName", s("build")),
             ("poolName", s("mac")),
             ("image", s("macos")),
-            ("statusId", s("queued")),
+            ("statusId", s("GciQueued")),
             ("queuedDate", moqui_core::user::now_value()),
             ("attempt", Value::I64(1)),
         ],
@@ -213,7 +218,7 @@ fn runner(fixture: &Fixture, runner_id: &str, pool: &str) -> String {
             ("runnerId", s(runner_id)),
             ("runnerPoolId", s(pool)),
             ("tokenHash", s(&token::hash(&runner_token))),
-            ("statusId", s("active")),
+            ("statusCode", s("active")),
         ],
     );
     runner_token
@@ -259,7 +264,7 @@ fn a_shared_pool_takes_no_job_of_an_owner_with_its_own_and_a_revoked_runner_lose
     assert!(registered::claim(&entity, &own, false).is_err());
     let job = super::one(&entity, JOB_RUN, "gitJobRunId", "J1").unwrap().unwrap();
     assert_eq!(
-        (text(&job, "statusId"), text(&job, "statusMessage")),
+        (word(&job), text(&job, "statusMessage")),
         ("error".into(), "The runner was revoked".into())
     );
 }
@@ -273,14 +278,14 @@ fn a_refused_or_never_approved_run_is_not_run_again() {
     let _entered = fixture.context.enter();
     let _authz = fixture.context.disable_authz();
     let mut job = super::one(&entity, JOB_RUN, "gitJobRunId", "J1").unwrap().unwrap();
-    job.set("statusId", s("error"));
+    job.set("statusId", s("GciError"));
     job.set("runnerPoolId", s("OWN"));
     job.update(&entity).unwrap();
     for (state, refusal) in [("refused", "was refused"), ("waiting", "never approved")] {
         let mut run = super::one(&entity, PIPELINE_RUN, "pipelineRunId", "R1")
             .unwrap()
             .unwrap();
-        run.set("statusId", s("error"));
+        run.set("statusId", s("GciError"));
         run.set("approvalState", s(state));
         run.update(&entity).unwrap();
         let refused = engine::retry_job(&entity, "J1").unwrap_err();
@@ -300,7 +305,7 @@ fn a_refused_or_never_approved_run_is_not_run_again() {
     let next = engine::retry_job(&entity, "J1").unwrap();
     let next = super::one(&entity, JOB_RUN, "gitJobRunId", &next).unwrap().unwrap();
     assert_eq!(
-        (text(&next, "statusId"), text(&next, "runnerPoolId")),
+        (word(&next), text(&next, "runnerPoolId")),
         ("queued".into(), "OWN".into())
     );
 }
@@ -599,10 +604,10 @@ fn old_tokens_ownerless_pools_double_retries_and_ended_runs_get_nothing() {
     let mut run = super::one(&entity, PIPELINE_RUN, "pipelineRunId", "R1")
         .unwrap()
         .unwrap();
-    run.set("statusId", s("cancelled"));
+    run.set("statusId", s("GciCancelled"));
     run.update(&entity).unwrap();
     assert_eq!(registered::claim(&entity, &own, false).unwrap(), None);
-    run.set("statusId", s("queued"));
+    run.set("statusId", s("GciQueued"));
     run.update(&entity).unwrap();
     // a runner left reserved for a job it never ran (still queued: the claim failed after the reservation) is freed
     // under the pool's lease, where no claim of it is in progress, and gets a job
@@ -615,7 +620,7 @@ fn old_tokens_ownerless_pools_double_retries_and_ended_runs_get_nothing() {
         &[
             ("gitJobRunId", s("J-ELSEWHERE")),
             ("pipelineRunId", s("R-OTHER")),
-            ("statusId", s("queued")),
+            ("statusId", s("GciQueued")),
         ],
     );
     let claimed = registered::claim(&entity, &own, false)
@@ -629,7 +634,7 @@ fn old_tokens_ownerless_pools_double_retries_and_ended_runs_get_nothing() {
     let mut run = super::one(&entity, PIPELINE_RUN, "pipelineRunId", "R1")
         .unwrap()
         .unwrap();
-    run.set("statusId", s("error"));
+    run.set("statusId", s("GciError"));
     run.update(&entity).unwrap();
     engine::retry_job(&entity, "J1").unwrap();
     let again = engine::retry_job(&entity, "J1").unwrap_err();

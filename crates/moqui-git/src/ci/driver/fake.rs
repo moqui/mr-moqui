@@ -147,7 +147,10 @@ fn start_run_fake(parameters: &Parameters, facade: &EntityFacade) -> Out {
             facade
                 .find("moqui.resource.GitJobRun")?
                 .eq("gitJobRunId", Value::string(job))
-                .update_all([("statusId".to_string(), Value::string("cancelled"))])?;
+                .update_all([(
+                    "statusId".to_string(),
+                    crate::ci::status_value(crate::ci::JOB_RUN, "cancelled"),
+                )])?;
         }
     }
     moqui_lib::sync::lock(&hosts.containers).insert(

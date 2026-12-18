@@ -22,7 +22,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use indexmap::IndexMap;
 use moqui_db::dialect::Dialect;
 use moqui_db::model::Relationship;
-use moqui_db::sql::{create_fk_index, create_foreign_key, create_index, create_table, physical_name, quote_ident};
+use moqui_db::sql::{
+    create_fk_index, create_foreign_key, create_index, create_table, foreign_key_indexes, online_create_index,
+    online_drop_index, online_foreign_key, physical_name, quote_ident,
+};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 
@@ -212,54 +215,6 @@ impl Plan {
     }
 }
 
-/// The online form of a `CREATE [UNIQUE] INDEX` the DDL builders wrote: Postgres `CREATE INDEX CONCURRENTLY IF NOT
-/// EXISTS`, which does not block writes; MySQL `ALGORITHM=INPLACE LOCK=NONE`. A statement of another form is as it
-/// is.
-#[must_use]
-pub fn online_create_index(sql: &str, server: Server) -> String {
-    if server != Server::Postgres {
-        let head = sql.trim_start().to_ascii_uppercase();
-        if head.starts_with("CREATE INDEX ") || head.starts_with("CREATE UNIQUE INDEX ") {
-            return format!("{} ALGORITHM=INPLACE LOCK=NONE", sql.trim_end());
-        }
-        return sql.to_string();
-    }
-    for (from, to) in [
-        (
-            "CREATE INDEX IF NOT EXISTS ",
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS ",
-        ),
-        (
-            "CREATE UNIQUE INDEX IF NOT EXISTS ",
-            "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS ",
-        ),
-        ("CREATE INDEX ", "CREATE INDEX CONCURRENTLY IF NOT EXISTS "),
-        (
-            "CREATE UNIQUE INDEX ",
-            "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS ",
-        ),
-    ] {
-        if let Some(rest) = sql.strip_prefix(from) {
-            return format!("{to}{rest}");
-        }
-    }
-    sql.to_string()
-}
-
-/// The online drop of an index: Postgres `DROP INDEX CONCURRENTLY IF EXISTS`, MySQL `ALGORITHM=INPLACE LOCK=NONE`.
-#[must_use]
-pub fn online_drop_index(dialect: &Dialect, server: Server, table: &str, index: &str) -> String {
-    if server == Server::Postgres {
-        format!("DROP INDEX CONCURRENTLY IF EXISTS {}", quote_ident(dialect, index))
-    } else {
-        format!(
-            "DROP INDEX {} ON {} ALGORITHM=INPLACE LOCK=NONE",
-            quote_ident(dialect, index),
-            quote_ident(dialect, table)
-        )
-    }
-}
-
 /// The drop of a foreign key.
 #[must_use]
 pub fn drop_foreign_key(dialect: &Dialect, server: Server, table: &str, key: &str) -> String {
@@ -289,6 +244,7 @@ pub(crate) fn plan_table(
     only: &BTreeSet<String>,
     expected_ddl: &dyn Fn(&str, &str) -> Option<String>,
 ) {
+    let postgres = server == Server::Postgres;
     let wanted = |name: &str| only.is_empty() || only.contains(&name.to_ascii_lowercase());
     let entity = table.entity_name.as_str();
     let table_name = table.table_name.as_str();
@@ -302,7 +258,7 @@ pub(crate) fn plan_table(
         for index in table.missing_indexes.iter().filter(|index| wanted(&index.name)) {
             let mut previous: Option<String> = None;
             for sql in &index.ddl {
-                let online = online_create_index(sql, server);
+                let online = online_create_index(sql, postgres);
                 if online.to_ascii_uppercase().contains(" ADD COLUMN ") {
                     plan.warn(format!(
                         "Adding the full-text column of {table_name} rewrites the table under an exclusive lock"
@@ -327,10 +283,10 @@ pub(crate) fn plan_table(
     if changes.contains("invalidIndexes") {
         for index in table.invalid_indexes.iter().filter(|index| wanted(&index.name)) {
             // An index the model has is dropped and made again; another is rebuilt as it is defined.
-            let remake = expected_ddl(entity, &index.name).map(|sql| online_create_index(&sql, server));
+            let remake = expected_ddl(entity, &index.name).map(|sql| online_create_index(&sql, postgres));
             match remake {
                 Some(create) => {
-                    let drop = online_drop_index(dialect, server, table_name, &index.name);
+                    let drop = online_drop_index(dialect, postgres, table_name, &index.name);
                     let what = format!("drop invalid index {}", index.name);
                     let dropped = plan.add(drop, None, entity, table_name, what);
                     plan.add(
@@ -364,7 +320,7 @@ pub(crate) fn plan_table(
                 ));
                 continue;
             }
-            let drop = online_drop_index(dialect, server, table_name, &index.name);
+            let drop = online_drop_index(dialect, postgres, table_name, &index.name);
             plan.add(drop, None, entity, table_name, format!("drop index {}", index.name));
         }
     }
@@ -378,20 +334,10 @@ pub(crate) fn plan_table(
                 continue;
             };
             if server == Server::Postgres {
-                // NOT VALID takes its lock only to add the key; VALIDATE reads the rows under a light lock
-                let added = plan.add(
-                    format!("{sql} NOT VALID"),
-                    None,
-                    entity,
-                    table_name,
-                    format!("add foreign key {}", key.name),
-                );
+                let [add, validate] = online_foreign_key(sql, dialect, table_name, &physical_name(dialect, &key.name));
+                let added = plan.add(add, None, entity, table_name, format!("add foreign key {}", key.name));
                 plan.add(
-                    format!(
-                        "ALTER TABLE {} VALIDATE CONSTRAINT {}",
-                        quote_ident(dialect, table_name),
-                        quote_ident(dialect, &physical_name(dialect, &key.name))
-                    ),
+                    validate,
                     Some(added),
                     entity,
                     table_name,
@@ -497,10 +443,8 @@ pub(crate) fn expected_index_ddl(facade: &EntityFacade, entity: &str, index: &st
             {
                 return Ok(create_index(entity, found, dialect).ok());
             }
-            Ok(entity
-                .relationships
-                .iter()
-                .filter(|relationship| key_relationship(relationship))
+            Ok(foreign_key_indexes(entity, dialect)
+                .into_iter()
                 .find(|relationship| {
                     moqui_db::sql::foreign_key_index_name(entity, relationship, dialect).eq_ignore_ascii_case(index)
                 })
@@ -718,14 +662,11 @@ pub fn schema_ddl(facade: &EntityFacade, names: &[String]) -> (String, usize) {
             for index in entity.indexes.iter().filter(|index| !index.fields.is_empty()) {
                 statement(&mut indexes, create_index(entity, index, dialect), &entity.full_name);
             }
+            for relationship in foreign_key_indexes(entity, dialect) {
+                let sql = create_fk_index(entity, relationship, dialect);
+                statement(&mut indexes, sql, &entity.full_name);
+            }
             for relationship in entity.relationships.iter().filter(|r| key_relationship(r)) {
-                if dialect.use_foreign_key_indexes {
-                    statement(
-                        &mut indexes,
-                        create_fk_index(entity, relationship, dialect),
-                        &entity.full_name,
-                    );
-                }
                 let Ok(related) = model.entity(&relationship.related) else {
                     continue;
                 };

@@ -795,7 +795,7 @@ fn asked_in(ctx: &TurnContext<'_>) -> Option<String> {
             .find(approval::APPROVAL)?
             .eq("agentRunId", Value::string(&before))
             .eq("targetKind", Value::string(TargetKind::Plan.as_str()))
-            .order_by("createdDate", true)
+            .order_by("requestedDate", true)
             .limit(1)
             .disable_authz()
             .list()?;

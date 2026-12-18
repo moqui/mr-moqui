@@ -235,7 +235,7 @@ feature("the fleet shows an instance's last deploy as a date in the viewer's zon
         ec.artifactExecution.disableAuthz()
         make("moqui.server.instance.AppInstance", { appInstanceId: "SPEC_HI_FLEET", instanceName: "spec-hi-fleet", desiredStateEnumId: "IdsStopped" })
         make("moqui.server.instance.InstanceAction", { instanceActionId: "SPEC_HI_FLEET_DEPLOY", appInstanceId: "SPEC_HI_FLEET",
-            actionEnumId: "IatDeploy", statusEnumId: "IasDone", startDate: String(started) })
+            actionEnumId: "IatDeploy", statusId: "IasDone", startDate: String(started) })
         ec.artifactExecution.enableAuthz()
         try {
             ec.user.internalLoginUser("spec.hi.holder")

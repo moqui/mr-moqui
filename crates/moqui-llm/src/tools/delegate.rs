@@ -97,7 +97,7 @@ pub fn names(facade: &EntityFacade) -> Vec<(String, String)> {
 }
 
 /// The delegate tools of the catalog of a run of `agent_id`: one for each remote that is not disabled, names the agent
-/// in `allowedAgents` and can be called (a row that cannot is logged and left out); each marked with whether `policy`
+/// and can be called (a row that cannot is logged and left out); each marked with whether `policy`
 /// offers it as EXTERNAL.
 pub fn entries(facade: &EntityFacade, agent_id: &str, policy: &ToolPolicy) -> Vec<Entry> {
     let Some(conf) = llm_conf() else {
@@ -111,9 +111,7 @@ pub fn entries(facade: &EntityFacade, agent_id: &str, policy: &ToolPolicy) -> Ve
     let mut out = Vec::new();
     for row in rows {
         let id = text_of(&row, "remoteId").unwrap_or_default();
-        if text_of(&row, "disabled").as_deref() == Some("Y")
-            || !remote::agent_allowed(text_of(&row, "allowedAgents").as_deref(), agent_id)
-        {
+        if text_of(&row, "disabled").as_deref() == Some("Y") || !crate::allowed_agents::allows(facade, &row, agent_id) {
             continue;
         }
         let remote = match Remote::of(&row, Duration::from_secs(conf.a2a.client_timeout.max(1))) {

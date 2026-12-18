@@ -492,6 +492,18 @@ along with this software (see the LICENSE.md file). If not, see
             recipientPermission="ADMIN_OPERATION_MANAGE" sequenceNum="20"/>
     <moqui.server.JobParameterDefinition jobName="clean_ServiceJobRun_daily" parameterName="daysToKeep"
             title="Days of job runs kept" valueType="integer" minValue="1" maxValue="366" required="Y" sequenceNum="1"/>
+    <moqui.server.JobRegistration jobName="purge_Visit_daily" ownerApp="Framework" title="Purge old visits"
+            description="Removes visits older than the days kept that no order, payment, login or other record refers to. Keeps every visit while the days are 0"
+            scheduleEditable="Y" minIntervalMinutes="60" pauseEditable="Y" recipientPermission="ADMIN_OPERATION_MANAGE" sequenceNum="21"/>
+    <moqui.server.JobParameterDefinition jobName="purge_Visit_daily" parameterName="daysToKeep"
+            title="Days of visits kept (0 keeps all)" valueType="integer" minValue="0" maxValue="3660" required="Y" sequenceNum="1"/>
+    <moqui.server.JobRegistration jobName="purge_EntityAuditLog_daily" ownerApp="Framework" title="Purge the old audit log"
+            description="Removes audit log rows older than the days kept, of the entities named only. Applications read the audit log as data (status history, approvals, stock at a date), so name only entities whose history nothing needs"
+            scheduleEditable="Y" minIntervalMinutes="60" pauseEditable="Y" recipientPermission="ADMIN_OPERATION_MANAGE" sequenceNum="22"/>
+    <moqui.server.JobParameterDefinition jobName="purge_EntityAuditLog_daily" parameterName="daysToKeep"
+            title="Days of audit log kept (0 keeps all)" valueType="integer" minValue="0" maxValue="36600" required="Y" sequenceNum="1"/>
+    <moqui.server.JobParameterDefinition jobName="purge_EntityAuditLog_daily" parameterName="entityNames"
+            title="Entities whose old audit log is removed" valueType="text" sequenceNum="2"/>
     <!-- The job error topic: private, sent to a failed job's recipients, each of whom receives it only with a setting of
         their own (the topic's default is not to). Its audience is who may be a job's recipient here. -->
     <moqui.server.TopicRegistration topic="ServiceJobError" ownerApp="Framework" purpose="A job run ended with an error: sent to the job's recipients"

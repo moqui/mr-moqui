@@ -35,11 +35,17 @@ pub fn name_under(root: &Path, name: &str) -> Result<PathBuf, String> {
     }
     let path = Path::new(name);
     if path.is_absolute() || name.starts_with('/') {
-        return Err(format!("{name} is a path, not a name: an absolute path comes from the conf only"));
+        return Err(format!(
+            "{name} is a path, not a name: an absolute path comes from the conf only"
+        ));
     }
-    let plain = name.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
+    let plain = name
+        .split('/')
+        .all(|part| !part.is_empty() && part != "." && part != "..");
     if !plain || !path.components().all(|part| matches!(part, Component::Normal(_))) {
-        return Err(format!("{name} is not a name under its directory: it has a part that leaves it"));
+        return Err(format!(
+            "{name} is not a name under its directory: it has a part that leaves it"
+        ));
     }
     Ok(root.join(path))
 }

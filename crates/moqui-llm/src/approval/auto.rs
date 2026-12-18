@@ -121,6 +121,11 @@ const FILES: &[(&[&str], &[&str], &str)] = &[
     ),
     (&["/authors.md"], &[], "the contributor agreement"),
     (
+        &["/.gitattributes"],
+        &[],
+        "how git takes the repository's files: its filters, and which are generated",
+    ),
+    (
         &["/ci.xml", "/.gitlab-ci.yml", "/jenkinsfile", "/.woodpecker.yml"],
         &[
             "/.github/",
@@ -387,7 +392,7 @@ fn loads(facade: Option<&EntityFacade>, name: &str, text: &str, data: bool) -> O
 
 /// What a change of the data file `name` from `before` to `after` adds, for the facts of the act and for why it asks: the rows of a
 /// type that a production load takes ([`in_production`]) that are examples, by the word demo in them, or the records of users'
-/// work (an entity that says its use is transactional) and no setup. Of an entity that says no use the classifier is told.
+/// work (an entity that says its use is transactional or logging) and no setup. Of an entity that says no use the classifier is told.
 #[must_use]
 pub fn rows_added(name: &str, before: &str, after: &str) -> (Option<Json>, Option<String>) {
     let facade = facade();
@@ -414,10 +419,9 @@ pub fn rows_added(name: &str, before: &str, after: &str) -> (Option<Json>, Optio
             let work = || {
                 let of = facade.as_ref()?;
                 of.with_model(|model| {
-                    model
-                        .entity(entity)
-                        .ok()
-                        .map(|entity| entity.entity_use_said && entity.entity_use == "transactional")
+                    model.entity(entity).ok().map(|entity| {
+                        entity.entity_use_said && matches!(entity.entity_use.as_str(), "transactional" | "logging")
+                    })
                 })
             };
             let demo = says_demo(&row.text);

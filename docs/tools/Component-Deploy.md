@@ -260,16 +260,16 @@ its JSON).
   git. `Conflict`: a component loaded or deployed already, a directory that exists, the gate and
   `component-deploy@enabled`, sim mode, a clone asked to move other than by a fast-forward, an
   attestation no newer than the last one or of another repository, branch or commit, and a refusal of the preview.
-  `Unprocessable`: a branch that holds no component, and a build with no git.
-- **An authorization refusal, a 403.** `Unauthorized`: a user without the `COMPONENT_DEPLOY` permission.
+  `NotFound` too: a repository or branch the git remote does not have. `Unprocessable`: a branch that holds no
+  component, and a build with no git.
+- **An authorization refusal, a 403.** `Unauthorized`: a user without the `COMPONENT_DEPLOY` permission, and a git
+  remote that asks for a token none was given for, or refuses the one given.
 - **A fault, a 500 a client may try again.** A file or directory that could not be moved or written, a database error,
   the `git` command failing or missing, entities or a conf that could not be applied, a `DeployedComponent` row
-  that names a directory not the component's own, and a fetch that failed.
+  that names a directory not the component's own, and a fetch that failed otherwise (a connection, a broken pack).
 
-An error another crate made keeps its kind (`deploy::caught`). A fetch's errors have none yet: `moqui-git` makes a
-repository or branch that is not there and a token the remote refuses as plain errors, so a deploy records them as
-faults ([Remaining-Work](../../plans/Remaining-Work.md)). The texts are as before, and so are a preview's `refusals`
-and a report's `problems`.
+An error another crate made keeps its kind (`deploy::caught`): a fetch's is `moqui-git`'s, which reads it from gix's
+error. The texts are as before, and so are a preview's `refusals` and a report's `problems`.
 
 ## The gate
 

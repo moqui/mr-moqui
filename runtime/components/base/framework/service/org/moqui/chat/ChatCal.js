@@ -238,8 +238,8 @@ function cancelReminders(answers) {
     if (blank(row.chatMessageReminderId)) continue
     try {
       const reminder = find(REMINDER).condition('chatMessageReminderId', row.chatMessageReminderId).forUpdate(true).one()
-      if (reminder && reminder.statusEnumId === 'CrmPending' && reminder.userId === row.userId) {
-        reminder.set('statusEnumId', 'CrmCancelled')
+      if (reminder && reminder.statusId === 'CrmPending' && reminder.userId === row.userId) {
+        reminder.set('statusId', 'CrmCancelled')
         reminder.update()
       }
     } catch (err) {
@@ -521,9 +521,9 @@ function moveReminders(chatRoomId, eventSeq, start) {
   for (const row of answers) {
     try {
       const reminder = find(REMINDER).condition('chatMessageReminderId', row.chatMessageReminderId).forUpdate(true).one()
-      if (!reminder || reminder.statusEnumId !== 'CrmPending' || reminder.userId !== row.userId) continue
+      if (!reminder || reminder.statusId !== 'CrmPending' || reminder.userId !== row.userId) continue
       const at = start - Number(row.remindMinutes || 0) * MINUTE
-      if (at < now() + MINUTE) reminder.set('statusEnumId', 'CrmCancelled')
+      if (at < now() + MINUTE) reminder.set('statusId', 'CrmCancelled')
       else reminder.set('remindDate', new Date(at))
       reminder.update()
     } catch (err) {
