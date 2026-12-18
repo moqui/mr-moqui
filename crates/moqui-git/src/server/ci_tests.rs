@@ -1183,7 +1183,7 @@ fn an_untrusted_run_waits_for_approval_and_gets_no_secrets_no_cache_writes_and_o
     assert!(errors.contains("does not wait for approval"), "{errors}");
     let run = rows(&fixture, "moqui.resource.GitPipelineRun", &[("pipelineRunId", &run_id)]).remove(0);
     assert_eq!(
-        (text(&run, "trusted"), text(&run, "approvedByUserId")),
+        (text(&run, "trusted"), text(&run, "decidedByUserId")),
         ("N".into(), WRITER.into())
     );
 
@@ -3119,7 +3119,7 @@ fn a_job_in_an_environment_that_requires_approval_holds_its_run_for_another_main
     ok(&fixture, "git.second", &approve, &[("pipelineRunId", s(&run_id))]);
     let run = only_run(&fixture, "deployed", &commit);
     assert_eq!(
-        (text(&run, "approvalState"), text(&run, "approvedByUserId")),
+        (text(&run, "approvalState"), text(&run, "decidedByUserId")),
         ("approved".into(), "git.second".into())
     );
     // an untrusted run (a fork's merge request) the application's check allows still waits for the environment

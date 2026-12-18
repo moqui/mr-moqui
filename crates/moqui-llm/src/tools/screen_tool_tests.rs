@@ -399,7 +399,7 @@ impl Bed {
             .find(approval::APPROVAL)
             .unwrap()
             .eq("agentRunId", Value::string(run_id))
-            .order_by("createdDate", true)
+            .order_by("requestedDate", true)
             .list()
             .unwrap();
         ApprovalView::of(rows.values().first().expect("an approval"))

@@ -109,7 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="runList" type="List"><description>Maps: pipelineRunId, repositoryId, runNum,
                 pipelineName, definitionSource, event, refName, commitId, mergeRequestId, sourceRepositoryId,
-                triggeredByUserId, ownerId, trusted, protectedRef, hidden, approvalState, approvedByUserId, statusId, statusCode,
+                triggeredByUserId, ownerId, trusted, protectedRef, hidden, approvalState, approvedByUserId, approvedDate, statusId, statusCode,
                 statusMessage, environmentId, retryOfRunId, createdDate, startedDate, finishedDate, durationSeconds</description></parameter>
             <parameter name="runCount" type="Integer"/>
         </out-parameters>
@@ -556,7 +556,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="deploymentList" type="List"><description>Maps: deploymentId, repositoryId,
                 environmentId, environment, commitId, refName, componentName, statusId, statusCode (requested, waiting-pipeline,
                 waiting-approval, deploying, deployed, failed, refused, cancelled), pipelineRunId, runNum,
-                requestedByUserId, approvalRequired, approvedByUserId, approvedDate, refusedByUserId, deployResult (the
+                requestedByUserId, approvalRequired, approvedByUserId, approvedDate, refusedByUserId, decidedDate, decisionNote (a maintainer's only),
+                deployResult (the
                 target's answer as JSON), errorText (a maintainer's only: it may hold the target's own words),
                 createdDate, startedDate, finishedDate</description></parameter>
             <parameter name="deploymentCount" type="Integer"><description>All that match</description></parameter>

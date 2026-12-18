@@ -72,7 +72,7 @@ fn asked(factory: &Arc<ExecutionContextFactory>, run_id: &str) -> ApprovalView {
     let rows = factory.entity().unwrap().find("moqui.agent.AgentApproval").unwrap();
     let rows = rows
         .eq("agentRunId", Value::string(run_id))
-        .order_by("createdDate", true)
+        .order_by("requestedDate", true)
         .disable_authz()
         .list()
         .unwrap();

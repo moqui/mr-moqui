@@ -771,7 +771,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
                 .find(APPROVAL)?
                 .condition(Condition::is_in("agentRunId", card_run_ids.clone()))
                 .eq("userId", Value::string(&caller.user_id))
-                .order_by("createdDate", false)
+                .order_by("requestedDate", false)
                 .disable_authz()
                 .list()
         })?;
@@ -1058,7 +1058,7 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
             .find(APPROVAL)?
             .eq("userId", user.clone())
             .eq("statusId", Value::string(approval::ApprovalStatus::Pending.status_id()))
-            .order_by("createdDate", true)
+            .order_by("requestedDate", true)
             .limit(50)
             .disable_authz()
             .list()

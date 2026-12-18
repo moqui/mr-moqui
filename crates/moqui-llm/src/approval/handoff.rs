@@ -312,7 +312,7 @@ pub(super) fn start(
     };
     let handoff_id = in_tx(facade, || {
         let decided = vec![
-            ("decisionUserId", Value::string(decider.user_id())),
+            ("decidedByUserId", Value::string(decider.user_id())),
             ("decisionDate", run::stamp(now)),
             ("decisionChannel", Value::string(decider.channel().as_str())),
         ];

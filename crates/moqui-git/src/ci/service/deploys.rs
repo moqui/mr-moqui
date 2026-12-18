@@ -361,11 +361,16 @@ fn cancel_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out 
 /// A deployment as the services answer it; `errorText` only to a maintainer (`maintainer`).
 fn deployment_value(facade: &EntityFacade, row: &EntityValue, maintainer: bool) -> Value {
     let copy = |name: &'static str| (name, field_value(row, name));
-    let error_text = if maintainer {
-        field_value(row, "errorText")
-    } else {
-        Value::Null
+    let maintainers = |name: &str| {
+        if maintainer {
+            field_value(row, name)
+        } else {
+            Value::Null
+        }
     };
+    // one decision on the row, answered as the approval or the refusal it was
+    let refused = crate::ci::word_of(row).as_deref() == Some("refused");
+    let decided = |name: &str, when: bool| if when { field_value(row, name) } else { Value::Null };
     let run_num = field(row, "pipelineRunId")
         .and_then(|id| one(facade, PIPELINE_RUN, "pipelineRunId", &id).ok().flatten())
         .and_then(|run| crate::ci::long(&run, "runNum"));
@@ -382,13 +387,15 @@ fn deployment_value(facade: &EntityFacade, row: &EntityValue, maintainer: bool) 
         copy("pipelineRunId"),
         ("runNum", run_num.map_or(Value::Null, int)),
         copy("requestedByUserId"),
-        copy("approvedByUserId"),
-        copy("approvedDate"),
+        ("approvedByUserId", decided("decidedByUserId", !refused)),
+        ("approvedDate", decided("decidedDate", !refused)),
         copy("approvalRequired"),
-        copy("refusedByUserId"),
+        ("refusedByUserId", decided("decidedByUserId", refused)),
+        copy("decidedDate"),
+        ("decisionNote", maintainers("decisionNote")),
         copy("leaseId"),
         copy("deployResult"),
-        ("errorText", error_text),
+        ("errorText", maintainers("errorText")),
         copy("createdDate"),
         copy("startedDate"),
         copy("finishedDate"),

@@ -636,7 +636,7 @@ fn an_approved_run_still_waits_for_decide_and_an_unprotected_branch_waits_for_an
     }
     let row = deployment(&fixture, &id);
     assert_eq!(
-        (word(&row), text(&row, "approvedByUserId")),
+        (word(&row), text(&row, "decidedByUserId")),
         (deploy::WAITING_APPROVAL.into(), String::new()),
         "the run's approval is not the deployment's"
     );
@@ -890,7 +890,7 @@ fn a_failed_pipeline_refuses_and_an_approval_is_another_approvers() {
     );
     let row = deployment(&fixture, &waiting);
     assert_eq!(
-        (word(&row), text(&row, "approvedByUserId")),
+        (word(&row), text(&row, "decidedByUserId")),
         (deploy::DEPLOYING.into(), "git.second".into())
     );
     step(&fixture, &waiting);
@@ -1210,7 +1210,7 @@ fn a_deployment_whose_token_is_leased_is_approved_by_opening_its_lease() {
     }
     let row = deployment(&fixture, &id);
     assert_eq!(word(&row), deploy::DEPLOYING, "{}", text(&row, "errorText"));
-    assert_eq!(text(&row, "approvedByUserId"), vault.approver.user);
+    assert_eq!(text(&row, "decidedByUserId"), vault.approver.user);
     step(&fixture, &id);
     let row = deployment(&fixture, &id);
     assert_eq!(word(&row), deploy::DEPLOYED, "{}", text(&row, "errorText"));
@@ -1367,7 +1367,7 @@ fn a_lease_opened_by_the_requester_refuses_the_deployment_another_decides() {
     assert_eq!(to_plain_string(&out["statusCode"]), deploy::REFUSED, "{out:?}");
     let row = deployment(&fixture, &by_requester);
     assert_eq!(word(&row), deploy::REFUSED);
-    assert!(text(&row, "approvedByUserId").is_empty());
+    assert!(text(&row, "decidedByUserId").is_empty());
     assert!(
         text(&row, "errorText").contains(&format!("approved by {WRITER}")),
         "{}",

@@ -680,7 +680,7 @@ pub fn decide(
     };
     let deployment = &deployment;
     let state = word_of(deployment).unwrap_or_default();
-    if approve && field(deployment, "approvedByUserId").is_some() && matches!(state.as_str(), DEPLOYING | DEPLOYED) {
+    if approve && field(deployment, "decidedByUserId").is_some() && matches!(state.as_str(), DEPLOYING | DEPLOYED) {
         return Ok(state);
     }
     if state != WAITING_APPROVAL {
@@ -723,8 +723,9 @@ pub fn decide(
             &id,
             WAITING_APPROVAL,
             vec![
-                ("approvedByUserId", opt(user_id)),
-                ("approvedDate", moqui_core::user::now_value()),
+                ("decidedByUserId", opt(user_id)),
+                ("decidedDate", moqui_core::user::now_value()),
+                ("decisionNote", opt(reason.map(str::to_string))),
             ],
         )?;
         return Ok(DEPLOYING.to_string());
@@ -743,7 +744,11 @@ pub fn decide(
         WAITING_APPROVAL,
         REFUSED,
         &message,
-        vec![("refusedByUserId", opt(user_id))],
+        vec![
+            ("decidedByUserId", opt(user_id)),
+            ("decidedDate", moqui_core::user::now_value()),
+            ("decisionNote", opt(reason.map(str::to_string))),
+        ],
     )?;
     Ok(REFUSED.to_string())
 }
@@ -1484,7 +1489,7 @@ fn notify_end(entity: &EntityFacade, deployment: &EntityValue) {
         CANCELLED => "was cancelled",
         _ => "failed",
     };
-    let to_approvers = field(deployment, "approvedByUserId").is_some() || state == REFUSED;
+    let to_approvers = field(deployment, "decidedByUserId").is_some() || state == REFUSED;
     match environment {
         Some(environment) => notify(deployment, &environment, what, to_approvers),
         None => notify_users(deployment, None, what),

@@ -399,7 +399,7 @@ along with this software (see the LICENSE.md file). If not, see
             user sent it to: it goes to no other elsewhere. With the result at its user again, where they sent it
             before</description></field>
         <field name="sentToModel" type="text-medium"/>
-        <field name="decisionUserId" type="id"/>
+        <field name="decidedByUserId" type="id"/>
         <field name="decisionDate" type="date-time"/>
         <field name="decisionChannel" type="text-short"><description>Where its user decided, or time: they did not, and the
             time for it ran out (sentAs is done then)</description></field>
@@ -600,15 +600,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="recordRefsJson" type="text-very-long"/>
         <field name="previewJson" type="text-very-long"/>
         <field name="statusId" type="id" enable-audit-log="true"/>
-        <field name="decisionUserId" type="id"/>
+        <field name="decidedByUserId" type="id"/>
         <field name="decisionDate" type="date-time"/>
         <field name="decisionChannel" type="text-short"><description>drawer, chat, tui, link, mesh, canvas (the click), policy
             (a background agent's), mode (a plan file written in Plan), grant (the user's leave for the document, AgentDocumentGrant)
             or auto (Auto-approve)</description></field>
-        <field name="feedback" type="text-long"/>
-        <field name="feedbackWords" type="text-long"><description>The feedback without what its user pasted or quoted in it, for
+        <field name="reason" type="text-long"><description>What its user said with the decision (the services' feedback)</description></field>
+        <field name="reasonWords" type="text-long"><description>The reason without what its user pasted or quoted in it, for
             Auto-approve; none when all of it is their own words</description></field>
-        <field name="createdDate" type="date-time"/>
+        <field name="requestedDate" type="date-time"/>
         <field name="expireDate" type="date-time"/>
         <field name="resultJson" type="text-very-long"/>
         <field name="policy" type="text-medium"/>
@@ -624,8 +624,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentToolCall" short-alias="toolCall"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
-        <relationship type="one-nofk" title="Decision" related="moqui.security.UserAccount" short-alias="decisionUser">
-            <key-map field-name="decisionUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount" short-alias="decidedByUser">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
         <relationship type="one-nofk" related="moqui.llm.LlmCall" short-alias="llmCall">
             <key-map field-name="llmCallId" related="callId"/></relationship>
         <relationship type="one-nofk" title="Verdict" related="moqui.llm.LlmModel" short-alias="verdictModel">

@@ -23,9 +23,9 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <form-list name="ApprovalList" list="approvalList" skip-form="true" header-dialog="true" show-csv-button="true">
             <entity-find entity-name="moqui.agent.AgentApproval" list="approvalList" use-clone="true">
-                <search-form-inputs default-order-by="-createdDate" skip-fields="argumentsJson,snapshotJson,recordRefsJson,previewJson,feedback,resultJson,verdictRule,verdictReason">
-                    <default-parameters createdDate_poffset="-1" createdDate_period="7d"/></search-form-inputs>
-                <select-field field-name="agentApprovalId,agentRunId,userId,agentId,classificationEnumId,targetKind,targetName,statusId,decisionUserId,decisionChannel,decisionDate,createdDate,expireDate,policy,verdict,verdictModelId"/>
+                <search-form-inputs default-order-by="-requestedDate" skip-fields="argumentsJson,snapshotJson,recordRefsJson,previewJson,reason,reasonWords,resultJson,verdictRule,verdictReason">
+                    <default-parameters requestedDate_poffset="-1" requestedDate_period="7d"/></search-form-inputs>
+                <select-field field-name="agentApprovalId,agentRunId,userId,agentId,classificationEnumId,targetKind,targetName,statusId,decidedByUserId,decisionChannel,decisionDate,requestedDate,expireDate,policy,verdict,verdictModelId"/>
             </entity-find>
             <field name="agentApprovalId"><header-field title="Approval" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
                 <default-field><link url="approvalDetail" text="${agentApprovalId}" link-type="anchor" parameter-map="{approvalId: agentApprovalId}"/></default-field></field>
@@ -53,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <option key="ask"/><option key="deny"/></drop-down></header-field><default-field><display/></default-field></field>
             <field name="verdictModelId"><header-field title="Judged by"/><default-field><display/></default-field></field>
             <field name="decisionDate"><header-field title="Decided"/><default-field><display/></default-field></field>
-            <field name="createdDate"><header-field title="Created" show-order-by="true"><date-period allow-empty="true"/></header-field>
+            <field name="requestedDate"><header-field title="Asked" show-order-by="true"><date-period allow-empty="true"/></header-field>
                 <default-field><display/></default-field></field>
             <field name="expireDate"><header-field title="Expires"/><default-field><display/></default-field></field>
             <field name="policy"><header-field title="Policy"/><default-field><display/></default-field></field>

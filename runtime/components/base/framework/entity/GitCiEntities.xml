@@ -43,7 +43,8 @@ along with this software (see the LICENSE.md file). If not, see
             only with authorization disabled, or by the merge request's author</description></field>
         <field name="approvalState" type="text-short"><description>none, waiting, approved, or refused (the
             application's check refused the run: it is not run again)</description></field>
-        <field name="approvedByUserId" type="id"/>
+        <field name="decidedByUserId" type="id"><description>Who approved it</description></field>
+        <field name="decidedDate" type="date-time"/>
         <field name="statusId" type="id" enable-audit-log="true"><description>waiting (for approval), queued,
             running, success, failure, error or cancelled</description></field>
         <field name="statusMessage" type="text-long"><description>Why it is an error, was refused or waits</description></field>
@@ -391,9 +392,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="approvalRequired" type="text-indicator"><description>Y: it waits for decide#GitDeployment once
             its pipeline passed, because its environment requires approval or its branch is one no branch rule
             protects (named by allowedRefs only); set when asked for</description></field>
-        <field name="approvedByUserId" type="id"/>
-        <field name="approvedDate" type="date-time"/>
-        <field name="refusedByUserId" type="id"/>
+        <field name="decidedByUserId" type="id"><description>Who approved or refused it (the status says which)</description></field>
+        <field name="decidedDate" type="date-time"/>
+        <field name="decisionNote" type="text-long"><description>The reason given with the decision</description></field>
         <field name="leaseId" type="id"><description>The vault lease its approval opens (plans/archive/Vault-Instances.md §4.6):
             of the managed instances' items, or of the target's token; asked once its pipeline passed, on the cluster
             member that then runs its deploy step</description></field>

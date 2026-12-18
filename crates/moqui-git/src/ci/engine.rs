@@ -1146,7 +1146,8 @@ pub fn approve_run(entity: &EntityFacade, pipeline_run_id: &str, user_id: Option
             vec![
                 ("statusId", Value::string("queued")),
                 ("approvalState", Value::string("approved")),
-                ("approvedByUserId", opt(user_id)),
+                ("decidedByUserId", opt(user_id)),
+                ("decidedDate", moqui_core::user::now_value()),
                 ("statusMessage", Value::Null),
             ],
         )?;

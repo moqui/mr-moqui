@@ -173,7 +173,7 @@ pub(crate) fn approvals(factory: &Arc<ExecutionContextFactory>, run_id: &str) ->
         .find("moqui.agent.AgentApproval")
         .unwrap()
         .eq("agentRunId", Value::string(run_id))
-        .order_by("createdDate", false)
+        .order_by("requestedDate", false)
         .disable_authz()
         .list()
         .unwrap()
