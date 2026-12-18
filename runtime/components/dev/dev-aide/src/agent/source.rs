@@ -23,7 +23,7 @@ use moqui_lib::xml_edit::{Doc, Kind};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::{cut, ToolError};
 use moqui_llm::tools::schema::{object, Property};
-use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolOutcome, ToolSpec};
+use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolOutcome, ToolPolicy, ToolSpec};
 use serde_json::{json, Value as Json};
 
 use super::{arg, file, named_roots, not_read, redirected, session_context, NamedFile};
@@ -296,15 +296,33 @@ impl moqui_llm::tools::tasks::TaskAdds for Placed {
         Ok(None)
     }
 
+    /// Only for a worker that reads files, and with nothing when the roots cannot be read: they are an aid.
     fn starts(
         &self,
         ctx: &TurnContext<'_>,
-        _worker_id: &str,
+        worker_id: &str,
     ) -> Result<Option<moqui_llm::tools::tasks::Added>, ToolError> {
         if !ctx.caps.has(caps::DEV) {
             return Ok(None);
         }
-        let context = session_context(ctx, Tier::View)?;
+        let context = match session_context(ctx, Tier::View) {
+            Ok(context) => context,
+            Err(error) => {
+                tracing::error!(
+                    "the roots for a task of {worker_id} could not be read: {}",
+                    error.instruction
+                );
+                return Ok(None);
+            }
+        };
+        match ToolPolicy::load(&context.facade, worker_id) {
+            Ok(policy) if reads_files(&policy) => {}
+            Ok(_) => return Ok(None),
+            Err(error) => {
+                tracing::error!("the tool rules of {worker_id} could not be read for its task's roots: {error}");
+                return Ok(None);
+            }
+        }
         let roots: Vec<RootTold> = named_roots(&context)
             .map(|root| RootTold {
                 id: root.id.clone(),
@@ -320,6 +338,16 @@ impl moqui_llm::tools::tasks::TaskAdds for Placed {
 }
 
 moqui_llm::submit_task_adds!(&Placed);
+
+/// The tools that name a file by its root.
+const FILE_TOOLS: [&str; 3] = ["source", "check", "propose_edit"];
+
+/// Whether an agent under `policy` is offered a tool that names a file by its root.
+fn reads_files(policy: &ToolPolicy) -> bool {
+    FILE_TOOLS
+        .iter()
+        .any(|name| policy.rule_as(name, Classification::Read).offered)
+}
 
 /// A root as a worker's task names it.
 struct RootTold {

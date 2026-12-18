@@ -345,7 +345,6 @@ fn run_spec(
     Ok(())
 }
 
-/// Whether the file at `location` is an image, by its name.
 /// Why a run that paused for `pause` at the deadline was not answered: one that goes on by itself did not end in time.
 fn unanswered(pause: Option<PauseKind>, timeout: Duration) -> String {
     match pause {
@@ -356,6 +355,7 @@ fn unanswered(pause: Option<PauseKind>, timeout: Duration) -> String {
     }
 }
 
+/// Whether the file at `location` is an image, by its name.
 fn is_image(location: &str) -> bool {
     moqui_lib::resource::content_type_for_name(location).is_some_and(|media_type| media_type.starts_with("image/"))
 }

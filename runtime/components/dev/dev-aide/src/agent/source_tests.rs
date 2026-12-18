@@ -136,3 +136,24 @@ fn a_workers_task_names_the_roots_and_their_folders() {
         "{text}"
     );
 }
+
+/// The roots go to a worker that is offered a tool that names a file by its root, and to no other.
+#[test]
+fn the_roots_go_to_a_worker_that_reads_files() {
+    use moqui_llm::tools::{ApprovalMode, PolicyRule};
+    let rule = |pattern: &str, mode: ApprovalMode| PolicyRule {
+        sequence: 10,
+        pattern: pattern.to_string(),
+        ceiling: None,
+        mode,
+        allow_destructive: false,
+        calls_per_run: None,
+    };
+    let policy = |rules: Vec<PolicyRule>| ToolPolicy { rules };
+    // dev-explore's: its tools, then nothing else
+    let explorer = policy(vec![rule("source", ApprovalMode::Ask), rule("*", ApprovalMode::Never)]);
+    assert!(reads_files(&explorer));
+    let none = policy(vec![rule("dates", ApprovalMode::Ask), rule("*", ApprovalMode::Never)]);
+    assert!(!reads_files(&none), "a worker with none of them");
+    assert!(reads_files(&policy(Vec::new())), "with no rule every tool is offered");
+}

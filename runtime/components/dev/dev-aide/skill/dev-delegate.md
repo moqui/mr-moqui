@@ -22,8 +22,9 @@ Workers read this conversation's tree, its worktree where it has one, and change
 
 ## Explore
 Write one question each, with what you know already: names, the component, where to begin. Name a file as the tools do,
-`root:path` (`mr-moqui-base:crates/…`) or `component://<component>/<path>`: a path alone may be in any root. Say what the answer is for and how
-long it may be. Divide by place or by question, so that no two read the same files.
+`root:path` (`<root>:crates/…`, the root's id being its checkout folder's name) or `component://<component>/<path>`: a
+path alone may be in any root. Say what the answer is for and how long it may be. Divide by place or by question, so that
+no two read the same files.
 
 What they find comes to you by itself. Go on with what does not need it, else `task_wait`. An answer has **Found**, with
 `file:line`, and **Not looked at**: read a place yourself before you change it, and ask again (`task_send`, same task) for what is
