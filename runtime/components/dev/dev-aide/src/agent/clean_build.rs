@@ -77,15 +77,33 @@ struct Build {
 /// The clean build of each user, the last one: one runs at a time for a user.
 static BUILDS: Mutex<BTreeMap<String, Build>> = Mutex::new(BTreeMap::new());
 
-/// Begin a clean build of `user`'s for the landing approval `approval`, which `notes` go with: what stops it.
+/// Begin a clean build of `user`'s for the landing approval `approval`, which `notes` go with, while fewer than `most` of
+/// anyone's run (`agent-build-slots`: each has a volume as large as a build slot): what stops it.
 ///
 /// # Errors
 ///
-/// That one of theirs runs.
-fn claim(user: &str, approval: &str, notes: Vec<String>) -> Result<Arc<AtomicBool>, String> {
-    let mut all = lock(&BUILDS);
+/// That one of theirs runs, or as many as may.
+fn claim(user: &str, approval: &str, notes: Vec<String>, most: usize) -> Result<Arc<AtomicBool>, String> {
+    claim_in(&mut lock(&BUILDS), user, approval, notes, most)
+}
+
+/// [`claim`] in `all`.
+fn claim_in(
+    all: &mut BTreeMap<String, Build>,
+    user: &str,
+    approval: &str,
+    notes: Vec<String>,
+    most: usize,
+) -> Result<Arc<AtomicBool>, String> {
     if all.get(user).is_some_and(|build| build.ended.is_none()) {
         return Err(RUNS.to_string());
+    }
+    let running = all.values().filter(|build| build.ended.is_none()).count();
+    if running >= most.max(1) {
+        return Err(format!(
+            "{running} clean builds are running on this server, which is as many as may at once (dev-aide \
+             agent-build-slots): try again when one has ended"
+        ));
     }
     let stop = Arc::new(AtomicBool::new(false));
     all.insert(
@@ -357,7 +375,7 @@ fn carried_out(user: &str, conversation: &str, groups: &[Again], stop: &AtomicBo
         }
         match ran {
             Ok((hash, code, output)) => {
-                let (passed, result) = group.keep(&context, whose, &hash, code, &output);
+                let (passed, result) = group.keep(&context, whose, (&hash, &built), code, &output);
                 let line = format!("{}: {result}", group.told());
                 with_build(user, |build| build.ran.push(json!({"line": line, "passed": passed})));
             }
@@ -399,15 +417,10 @@ fn start_clean_build(
     _service: &ServiceInfo<'_>,
     parameters: &Parameters,
 ) -> Result<Parameters, LibError> {
-    // as merge#Branch, and land
+    // as merge#Branch, and land; the tier refuses a request logged in by a header (tier::require)
     let context = Context::of(ec, Tier::Full)?;
-    // a person's, from a session: never from an agent's fence or a sim, never from a header login
+    // a person's: never from an agent's fence or a sim
     crate::workspace::unfenced(moqui_core::entity::fence::Effect::Process, "start#CleanBuild")?;
-    if moqui_core::screen::gate::header_authenticated_request() {
-        return Err(LibError::new(
-            "A clean build is a person's, from a session: not a request logged in by a header",
-        ));
-    }
     if !moqui_core::devtools::is_dev_instance() {
         return Err(LibError::new("A clean build runs only on a dev instance"));
     }
@@ -437,7 +450,8 @@ fn start_clean_build(
             "No specs ran on exactly what lands, so a clean build has none to run: have the agent run them first",
         ));
     }
-    let stop = claim(&user, &approval_id, notes).map_err(LibError::new)?;
+    let most = context.settings.agent_build.at_once;
+    let stop = claim(&user, &approval_id, notes, most).map_err(LibError::new)?;
     let factory = Arc::clone(&context.factory);
     let thread_user = user.clone();
     let work = move || {
@@ -501,6 +515,7 @@ fn stop_clean_build(
     _service: &ServiceInfo<'_>,
     parameters: &Parameters,
 ) -> Result<Parameters, LibError> {
+    // as start#CleanBuild: not by a header login, nor under a fence
     let context = Context::of(ec, Tier::Full)?;
     crate::workspace::unfenced(moqui_core::entity::fence::Effect::Process, "stop#CleanBuild")?;
     let user = user_of()?;

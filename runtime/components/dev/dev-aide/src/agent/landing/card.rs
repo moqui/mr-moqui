@@ -61,6 +61,9 @@ pub(in super::super) struct SpecRun {
     /// The `moqui` that ran them is one the server built itself from this tree, in a volume no agent's command had (a clean
     /// build): what they say holds for the Rust that lands too.
     pub clean: bool,
+    /// The `moqui` that ran them is a clean build of files that it is built from that are not as they are now: the run counts,
+    /// and says nothing of the Rust that lands.
+    pub earlier_clean: bool,
     /// What lands and was not in the tree of the run.
     pub without: Vec<String>,
 }
@@ -76,6 +79,8 @@ impl SpecRun {
             ", on a moqui the agent built, which its commands could change"
         } else if self.clean {
             ", on a clean build of the server's own"
+        } else if self.earlier_clean {
+            ", on a clean build of an earlier state of the Rust code"
         } else {
             ""
         };
@@ -107,15 +112,23 @@ impl Specs {
         } else {
             "the specs"
         };
-        let servers = others.iter().any(|run| !run.agents_moqui);
-        if others.iter().all(|run| !run.agents_moqui) {
+        let has = |kind: fn(&SpecRun) -> bool| others.iter().any(|run| kind(run));
+        let kinds: [(bool, &str); 3] = [
+            (
+                has(|run| !run.agents_moqui && !run.earlier_clean),
+                "the server's moqui, built before that",
+            ),
+            (has(|run| run.earlier_clean), "a clean build of an earlier state of it"),
+            (
+                has(|run| run.agents_moqui),
+                "a moqui the agent built, which its commands could change",
+            ),
+        ];
+        let on: Vec<&str> = kinds.iter().filter(|(any, _)| *any).map(|(_, on)| *on).collect();
+        if on == ["the server's moqui, built before that"] {
             return specs::old_binary(unbuilt, what);
         }
-        let on = if servers {
-            "the server's moqui, built before that, or on one the agent built, which its commands could change"
-        } else {
-            "a moqui the agent built, which its commands could change"
-        };
+        let on = on.join(", or on ");
         specs::unbuilt_told(unbuilt)
             .map(|tree| format!("{tree}, and {what} ran on {on}: the result proves nothing of those changes."))
     }

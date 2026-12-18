@@ -469,7 +469,7 @@ fn carry_out(
         let ran_some = answer["nothing"].is_null();
         if let (Some((hash, _)), Ended::Exited(_), true) = (&ran.tree, &ran.ended, ran_some) {
             let of = if ran.own_moqui { OF_AGENT } else { OF_SERVER };
-            record(job, group, whose, (hash, of), &answer);
+            record(job, group, whose, (hash, of, None), &answer);
         }
         places.push(ran.place);
         own_moqui &= ran.own_moqui;
@@ -715,9 +715,15 @@ fn on_host(
     })
 }
 
-/// Keep that `group` ran to its end on the tree of `hash`, and whose `moqui` ran it (`moqui_of`): the specs that a landing of
-/// these very files can show. A failure is logged.
-fn record(job: &Job<'_>, group: &Group<'_>, whose: Whose<'_>, (hash, moqui_of): (&str, &str), answer: &Json) {
+/// Keep that `group` ran to its end on the tree of `hash`, whose `moqui` ran it (`moqui_of`), and for a clean build's the hash of
+/// the files that one was built from (`built`): the specs that a landing of these very files can show. A failure is logged.
+fn record(
+    job: &Job<'_>,
+    group: &Group<'_>,
+    whose: Whose<'_>,
+    (hash, moqui_of, built): (&str, &str, Option<&str>),
+    answer: &Json,
+) {
     // the tool is a read, and this is the server's own record of it
     let _lifted = moqui_core::entity::fence::lift();
     let store = || -> Result<(), moqui_lib::error::Error> {
@@ -727,6 +733,9 @@ fn record(job: &Job<'_>, group: &Group<'_>, whose: Whose<'_>, (hash, moqui_of): 
         row.set("conversationId", Value::string(job.tree_of));
         row.set("treeHash", Value::string(hash));
         row.set("moquiOf", Value::string(moqui_of));
+        if let Some(built) = built {
+            row.set("moquiHash", Value::string(built));
+        }
         row.set("componentName", Value::string(job.component));
         row.set("specNames", Value::string(group.names.join(", ")));
         if let Some(feature) = job.feature {
@@ -786,13 +795,14 @@ impl Again {
         format!("{} {}", self.component, self.names.join(", "))
     }
 
-    /// Keep that it ran on the tree of `hash` for `whose` conversation, to its end with `code` or stopped (`None`), and printed
-    /// `output`: whether it passed, and its result in a line. A run in which nothing ran is not kept.
+    /// Keep that it ran on the tree of `hash`, on a `moqui` built from the files of the hash `built`, for `whose` conversation, to
+    /// its end with `code` or stopped (`None`), and printed `output`: whether it passed, and its result in a line. A run in which
+    /// nothing ran is not kept.
     pub(super) fn keep(
         &self,
         context: &Context,
         whose: Whose<'_>,
-        hash: &str,
+        (hash, built): (&str, &str),
         code: Option<i64>,
         output: &str,
     ) -> (bool, String) {
@@ -812,7 +822,7 @@ impl Again {
             looked: None,
         };
         if code.is_some() && answer["nothing"].is_null() {
-            record(&job, &self.group(), whose, (hash, OF_CLEAN), &answer);
+            record(&job, &self.group(), whose, (hash, OF_CLEAN, Some(built)), &answer);
         }
         (answer["passed"] == true, brief_of(&answer))
     }

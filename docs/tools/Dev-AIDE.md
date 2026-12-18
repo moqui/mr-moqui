@@ -955,11 +955,13 @@ clean and run the specs**, on the card in the drawer while it waits for you, has
 itself (`cargo build -p moqui --bin moqui` in a container of the kind and limits of an agent's build, with no network), with a
 volume made for that build alone as its `target`, which no command of an agent's ever had and which is removed when the build
 ends, by a failure or Stop too. Then it runs on that `moqui` the specs that the card names, each group once. A whole build takes
-some minutes and some 17 GB of disk while it runs, so it goes on in the background, one at a time for you, waiting its turn among
-the builds (`agent-build-slots`). The card shows what it does, then what came of it, and its specs read again: each run is kept as
+some minutes and some 17 GB of disk while it runs, so it goes on in the background, one at a time for you and no more at once on
+the server than `agent-build-slots`, waiting its turn among the builds. The card shows what it does, then what came of it, and its specs read again: each run is kept as
 one of a clean build, which the card counts and marks (`on a clean build of the server's own`) with the Rust that lands, and its
 line on Rust code is then of the other runs alone. Where a file that `moqui` is built from changes meanwhile, that run is not kept
-and nothing more runs; a run whose tree is not what lands is not counted, as any run. Where no container runs for agents (no engine or image, no Rust in
+and nothing more runs; a run whose tree is not what lands is not counted, as any run. A run's tree has only the components its
+specs need, so each run keeps the hash of the whole tree its `moqui` was built from too: when Rust code of another component is
+another since, the run still counts as a run, and the card says that it is of an earlier state of the Rust code. Where no container runs for agents (no engine or image, no Rust in
 the image, `agent-container` off) the button says why and does nothing. It is the full tier's, as landing is. The terminal client
 has no such button.
 

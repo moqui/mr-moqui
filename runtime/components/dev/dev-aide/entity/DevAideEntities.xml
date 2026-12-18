@@ -46,6 +46,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="moquiOf" type="text-short"><description>Whose moqui ran them: server; agent for one that the agent's
             commands built for that tree and could change, which is evidence of nothing; or clean for one that the server built
             itself from that tree in a volume of its own (src/agent/clean_build.rs)</description></field>
+        <field name="moquiHash" type="text-medium"><description>For a clean build's run: the hash of the whole tree's files that
+            its moqui was built from (src/container_run/session.rs, moqui_hash), which a landing's tree must have for the run to
+            count for the Rust that lands; a run's own hash covers only the components its specs need</description></field>
         <field name="componentName" type="text-medium"/>
         <field name="specNames" type="text-long"><description>Comma separated</description></field>
         <field name="featureText" type="text-medium"><description>Only the features whose name contains this ran</description></field>

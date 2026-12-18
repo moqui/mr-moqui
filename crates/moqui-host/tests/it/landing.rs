@@ -485,10 +485,10 @@ fn a_clean_build_counts_on_the_landing_card() {
     assert_eq!(state, RunState::InputRequired, "{results:?}");
     let card = asked(factory, &run_id);
     assert_eq!(card.to_json()["landing"]["cleanBuild"], "/qapps/dev/Workspace");
-    let call = |verb: &str, approval: &str| -> Result<Json, String> {
+    let call_as = |username: &str, verb: &str, approval: &str| -> Result<Json, String> {
         let ctx = factory.new_context();
         let _entered = ctx.enter();
-        moqui_core::user::internal_login_user("john.doe").unwrap();
+        moqui_core::user::internal_login_user(username).unwrap();
         let parameters = [("approvalId".to_string(), Value::string(approval))]
             .into_iter()
             .collect();
@@ -501,6 +501,7 @@ fn a_clean_build_counts_on_the_landing_card() {
                 .collect(),
         ))
     };
+    let call = |verb: &str, approval: &str| call_as("john.doe", verb, approval);
     let ended = || {
         for _ in 0..200 {
             let now = call("get", &card.approval_id).unwrap();
@@ -530,6 +531,65 @@ fn a_clean_build_counts_on_the_landing_card() {
     assert!(call("start", &card.approval_id)
         .unwrap_err()
         .contains("one runs at a time"));
+    // the gates: an agent's fence, a header login and another user stop nothing and start nothing
+    {
+        let _fenced = moqui_core::entity::fence::enter("tool container");
+        for verb in ["start", "stop"] {
+            let refused = call(verb, &card.approval_id).unwrap_err();
+            assert!(
+                refused.contains("fence") || refused.contains("agent"),
+                "{verb}: {refused}"
+            );
+        }
+    }
+    for transition in ["startCleanBuild", "stopCleanBuild", "cleanBuild"] {
+        let (_, _, answer) = crate::common::exchange(
+            gate.server.address(),
+            &crate::common::http_request(
+                "POST",
+                &format!("/apps/dev/Workspace/{transition}"),
+                &[
+                    ("Authorization", &crate::common::basic("john.doe", "moqui")),
+                    ("Content-Type", "application/x-www-form-urlencoded"),
+                ],
+                &format!("approvalId={}", card.approval_id),
+            ),
+        );
+        assert!(answer.contains("logged in by a header"), "{transition}: {answer}");
+    }
+    let facade = factory.entity().unwrap();
+    {
+        let _authz = context.disable_authz();
+        for (entity, fields) in [
+            (
+                "moqui.security.UserAccount",
+                vec![("userId", "CLEAN_OTHER"), ("username", "clean.other")],
+            ),
+            (
+                "moqui.security.UserGroupMember",
+                vec![
+                    ("userGroupId", "DEV_AIDE_USERS"),
+                    ("userId", "CLEAN_OTHER"),
+                    ("fromDate", "0"),
+                ],
+            ),
+        ] {
+            let mut row = facade.make_value(entity).unwrap();
+            for (name, value) in fields {
+                row.set(name, Value::string(value));
+            }
+            row.create(&facade).unwrap();
+        }
+    }
+    for verb in ["get", "start"] {
+        let refused = call_as("clean.other", verb, &card.approval_id).unwrap_err();
+        assert!(refused.contains("no landing"), "{verb}: {refused}");
+    }
+    assert_eq!(
+        call_as("clean.other", "stop", &card.approval_id).unwrap()["stopped"],
+        false
+    );
+    assert_eq!(call("get", &card.approval_id).unwrap()["state"], "running");
     assert_eq!(call("stop", &card.approval_id).unwrap()["stopped"], true);
     go.send(()).unwrap();
     assert_eq!(ended()["state"], "stopped");
@@ -567,6 +627,37 @@ fn a_clean_build_counts_on_the_landing_card() {
         .list()
         .unwrap();
     assert_eq!(kept.values().len(), 1);
+    let built = kept.values()[0]
+        .get("moquiHash")
+        .map(moqui_lib::object::to_plain_string);
+    assert!(
+        built.is_some_and(|built| built.len() > 20),
+        "the hash of what it was built from"
+    );
+
+    // what moqui is built from is another now, in a component that the spec's tree does not hold (as a run of another
+    // component's specs would see it): the run counts, and not for the Rust
+    {
+        let _authz = context.disable_authz();
+        let mut row = kept.values()[0].clone();
+        row.set("moquiHash", Value::string("an earlier build"));
+        row.update(&facade).unwrap();
+    }
+    let now = call("get", &card.approval_id).unwrap();
+    let runs = now["specs"]["runs"].as_array().unwrap();
+    assert!(runs.iter().all(|run| run["clean"] != true), "{now}");
+    assert!(
+        runs.iter().any(|run| run["line"]
+            .as_str()
+            .unwrap()
+            .ends_with("on a clean build of an earlier state of the Rust code")),
+        "{now}"
+    );
+    let notes = now["specs"]["notes"].to_string();
+    assert!(
+        notes.contains("1 run on a clean build of an earlier state of the Rust code, which they say nothing of"),
+        "{notes}"
+    );
 
     session.decide(factory, &run_id, "reject");
     assert!(call("start", &card.approval_id).unwrap_err().contains("was decided"));

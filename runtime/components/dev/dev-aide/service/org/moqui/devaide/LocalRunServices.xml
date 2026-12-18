@@ -119,7 +119,9 @@ along with this software (see the LICENSE.md file). If not, see
             -p moqui in a container of the agents' build kind whose target is a volume made for it alone and removed after it,
             then runs on that moqui the specs the landing's card names, each kept as a spec run of a clean build
             (DevAideSpecRun.moquiOf clean), which the card counts (src/agent/clean_build.rs). The full tier, as merge#Branch; a
-            person's, from a session; one at a time for a user. Refused where no container runs for agents, with why.</description>
+            person's, from a session (the tier refuses a header login) and never under a fence; one at a time for a user, and
+            no more at once than agent-build-slots. Each run keeps the hash of the whole tree moqui was built from (moquiHash).
+            Refused where no container runs for agents, with why.</description>
         <in-parameters><parameter name="approvalId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="state"/>

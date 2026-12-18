@@ -838,3 +838,44 @@ fn a_run_on_a_clean_build_counts_with_the_rust() {
         "{note}"
     );
 }
+
+/// A clean build of files that `moqui` is built from that are not as they are now (a run's tree covers only the components its
+/// specs need) counts as a run and says so, and the note on Rust code names it among the runs that say nothing of it.
+#[test]
+fn a_clean_build_of_other_rust_counts_only_as_a_run() {
+    let run = |earlier_clean, agents_moqui| SpecRun {
+        component: "shop".into(),
+        specs: "Cart".into(),
+        result: "3 passed".into(),
+        passed: true,
+        agents_moqui,
+        earlier_clean,
+        ..SpecRun::default()
+    };
+    let of = |runs: Vec<SpecRun>| Specs {
+        runs,
+        notes: Vec::new(),
+    };
+    let card = whole(&[], &of(vec![run(true, false)]));
+    assert_eq!(card["specs"]["counts"], "1 run, none failed");
+    assert_eq!(
+        card["specs"]["runs"][0]["line"],
+        "shop Cart: 3 passed, on a clean build of an earlier state of the Rust code"
+    );
+    assert_eq!(card["specs"]["runs"][0]["clean"], false);
+    let rust = Unbuilt { changed: 2, later: 0 };
+    let note = of(vec![run(true, false)]).old_moqui(rust).unwrap();
+    assert!(
+        note.contains("ran on a clean build of an earlier state of it: the result proves nothing"),
+        "{note}"
+    );
+    let note = of(vec![run(true, false), run(false, false), run(false, true)])
+        .old_moqui(rust)
+        .unwrap();
+    assert!(
+        note.contains(
+            "ran on the server's moqui, built before that, or on a clean build of an earlier state of it, or on a moqui the agent built"
+        ),
+        "{note}"
+    );
+}

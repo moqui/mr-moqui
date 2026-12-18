@@ -634,7 +634,9 @@ pub(super) fn specs_of(context: &Context, user: &str, conversation: &str, landin
         without: Vec<String>,
     }
     let mut trees: Vec<(String, Option<Now>)> = Vec::new();
-    let (mut others, mut elsewhere, mut not_looked) = (0, 0, 0);
+    let (mut others, mut elsewhere, mut not_looked, mut earlier) = (0, 0, 0, 0);
+    // what the whole tree's `moqui` is built from now: a run's spec hash covers only the components its specs need
+    let mut built_now: Option<Option<String>> = None;
     for row in &rows {
         let component = &row.run.component;
         if !trees.iter().any(|(name, _)| name == component) {
@@ -666,10 +668,19 @@ pub(super) fn specs_of(context: &Context, user: &str, conversation: &str, landin
         } else if !now.holds {
             elsewhere += 1;
         } else {
-            specs.runs.push(SpecRun {
+            let mut run = SpecRun {
                 without: now.without.clone(),
                 ..row.run.clone()
-            });
+            };
+            if run.clean {
+                let now = built_now
+                    .get_or_insert_with(|| session.moqui_hash(&git, context.settings.agent_build.disk_bytes()).ok());
+                if now.as_deref() != Some(row.built.as_str()) {
+                    (run.clean, run.earlier_clean) = (false, true);
+                    earlier += 1;
+                }
+            }
+            specs.runs.push(run);
         }
     }
     // the newest first in each
@@ -692,6 +703,13 @@ pub(super) fn specs_of(context: &Context, user: &str, conversation: &str, landin
     left_out(others, "on another state of the files");
     left_out(elsewhere, "of specs whose tree holds nothing of what lands");
     left_out(not_looked, "of more components than are looked at");
+    if earlier > 0 {
+        specs.notes.push(format!(
+            "{} on a clean build of an earlier state of the Rust code, which they say nothing of: a file that moqui is built \
+             from is not as it was built then, in this tree or in another component's",
+            title::counted(earlier, "run")
+        ));
+    }
     if i64::try_from(rows.len()) == Ok(ROWS) {
         specs.notes.push(format!(
             "Runs before the last {ROWS} of this conversation are not looked at"
@@ -710,10 +728,12 @@ pub(super) fn specs_of(context: &Context, user: &str, conversation: &str, landin
     specs
 }
 
-/// A kept spec run with the hash of the tree it was given.
+/// A kept spec run with the hash of the tree it was given, and for a clean build's the hash of the files its `moqui` was built
+/// from.
 pub(super) struct Kept {
     pub run: SpecRun,
     pub tree: String,
+    pub built: String,
 }
 
 /// The spec runs kept for `conversation`, the newest first.
@@ -752,9 +772,11 @@ pub(super) fn spec_rows(
                 worker: text("workerAgentId"),
                 agents_moqui: ![super::specs::OF_SERVER, super::specs::OF_CLEAN].contains(&text("moquiOf").as_str()),
                 clean: text("moquiOf") == super::specs::OF_CLEAN,
+                earlier_clean: false,
                 without: Vec::new(),
             },
             tree: text("treeHash"),
+            built: text("moquiHash"),
         }
     });
     Ok(each.collect())
