@@ -148,11 +148,8 @@ fn table() -> Vec<(&'static str, Does)> {
         (
             "vcs",
             Does::Acts(
-                vec![lazy("vcs", json!({"action": "push", "root": "my-site"}))],
-                vec![lazy(
-                    "vcs",
-                    json!({"action": "commit", "root": "my-site", "files": ["component.xml"], "summary": "x"}),
-                )],
+                vec![json!({"action": "push", "root": "my-site"})],
+                vec![json!({"action": "commit", "root": "my-site", "files": ["component.xml"], "summary": "x"})],
             ),
         ),
     ]

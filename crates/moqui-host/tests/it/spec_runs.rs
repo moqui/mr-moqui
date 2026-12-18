@@ -215,7 +215,7 @@ fn work_in_the_sessions_worktree_needs_no_judge() {
     };
     let commit = |files: &[&str]| {
         let args = json!({"action": "commit", "root": "my-site", "files": files, "summary": "Work"});
-        ("run_tool".to_string(), crate::plan_mode::lazy("vcs", args))
+        ("vcs".to_string(), args)
     };
     let go_in = |session: &Session, mode: Mode, act: &(String, serde_json::Value)| {
         let skill = calls(&[("skill".to_string(), json!({"name": "moqui-dev"}))]);

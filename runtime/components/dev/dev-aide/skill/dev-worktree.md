@@ -14,8 +14,7 @@ sections:
   conflicts: When it does not land
 ---
 A worktree is a copy of a root (a repository) on a branch of its own, for this conversation alone. Nothing in it is live: no
-service, screen or entity is loaded from it, so a change there cannot break the running server. `vcs` is in the tool
-catalog: run it with `run_tool`.
+service, screen or entity is loaded from it, so a change there cannot break the running server. `vcs` does the git work.
 
 ## Make
 In Auto-approve edits and commits in a worktree run at once, unjudged and unasked, while each edit of the main tree is judged.

@@ -141,6 +141,18 @@ fn checkout_runs_nothing(context: &Context, main: &str) -> Result<(), ToolError>
     .hint("Do this work yourself, in a worktree you make with vcs worktree, which asks first."))
 }
 
+/// Where a manager whose rules do not pin `vcs` finds it: in its catalog. A manager that did not find it there answered that it
+/// could take nothing.
+fn catalog_note(context: &Context, agent: &moqui_llm::run::AgentDef) -> &'static str {
+    let pins =
+        moqui_llm::tools::ToolPolicy::load(&context.facade, &agent.agent_id).is_ok_and(|policy| policy.pins("vcs"));
+    if pins {
+        ""
+    } else {
+        " (vcs is in your tool catalog: run_tool, name vcs)"
+    }
+}
+
 /// The worktrees of the workers that write.
 struct Trees;
 
@@ -319,11 +331,11 @@ impl TaskAdds for Trees {
         }
         Ok(Some(Added {
             text: lines.join("\n"),
-            // a manager that did not find vcs among its tools answered that it could take nothing
             said: format!(
                 "in a worktree of its own on {}; once it ends, read its change and take it into yours with vcs, action diff then \
-                 take, task {task_id} (vcs is in the tool catalog where it is not among your tools: run_tool, name vcs)",
-                branches.join(", ")
+                 take, task {task_id}{}",
+                branches.join(", "),
+                catalog_note(&context, ctx.agent)
             ),
         }))
     }
