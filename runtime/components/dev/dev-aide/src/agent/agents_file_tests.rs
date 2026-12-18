@@ -283,3 +283,23 @@ fn what_is_written_names_the_folders_files_once() {
     assert_eq!(nested_of(&context, "conv-w", files()), None, "once");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A committed AGENTS.md that is a link is told as one, by the path it names, never with that path as its instructions; a
+/// root's id is told with nothing that ends a tag; an `agents.md` in any case is one.
+#[test]
+fn a_link_is_told_as_one_and_an_id_ends_no_tag() {
+    let dir = std::env::temp_dir().join(format!("agents-file-link-{}", std::process::id()));
+    Workspace::committed(&dir.join("base"), &[("docs/RULES.md", "Rules.\n")]);
+    std::os::unix::fs::symlink("docs/RULES.md", dir.join("base").join(FILE)).unwrap();
+    Workspace::committed(&dir.join("base"), &[]);
+    let mut root = Workspace::root_at("base", &dir.join("base"));
+    root.discovered = true;
+    let (_ec, context) = Workspace::of_roots(vec![root]);
+    assert_eq!(
+        told(&context, &WIDE, false).unwrap(),
+        "Instructions of repository base: its AGENTS.md is a link to docs/RULES.md; read that file before changing files."
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(shown_id("a\"><b\nc&d"), "a___b c_d");
+    assert!(is_agents_file("app/agents.md") && is_agents_file("Agents.MD") && !is_agents_file("agents.md.bak"));
+}
