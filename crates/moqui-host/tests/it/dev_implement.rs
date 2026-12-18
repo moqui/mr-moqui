@@ -781,4 +781,23 @@ fn a_hook_is_never_run_unasked_for_a_worker() {
             .any(|said| said.contains("You work in a worktree of bare-app from now on")),
         "{results:?}"
     );
+
+    // a reader's paths are compared as they are given, and need not name a place
+    let look = "Look at the notes";
+    let reader = (
+        "delegate_task".to_string(),
+        json!({"agent": "dev-explore", "title": "Reader", "task": look, "paths": ["docs/x"]}),
+    );
+    let replies = vec![calls(&[reader]), call("task_wait", json!({})), Reply::text("Done.")];
+    let run_id = start(
+        factory,
+        &session,
+        replies,
+        vec![(look, vec![Reply::text("**Found**: nothing")])],
+    );
+    let (_, results) = ended(factory, &run_id, false);
+    assert!(
+        results.iter().any(|said| said.contains("is with dev-explore")),
+        "{results:?}"
+    );
 }

@@ -82,7 +82,7 @@ pub trait TaskAdds: Send + Sync {
     /// # Errors
     ///
     /// Why a path names nothing, for the model.
-    fn resolves(&self, _ctx: &TurnContext<'_>, _paths: &[String]) -> Result<Option<Vec<String>>, ToolError> {
+    fn resolves(&self, _ctx: &TurnContext<'_>, _giving: &Giving<'_>) -> Result<Option<Vec<String>>, ToolError> {
         Ok(None)
     }
 
@@ -463,7 +463,7 @@ impl AgentTool for DelegateTask {
                 }
                 let mut keys = paths.clone();
                 for registered in inventory::iter::<TaskAddsRegistration> {
-                    match registered.adds.resolves(ctx, &paths) {
+                    match registered.adds.resolves(ctx, &giving) {
                         Ok(Some(resolved)) => keys = resolved,
                         Ok(None) => {}
                         Err(error) => return error.outcome(),

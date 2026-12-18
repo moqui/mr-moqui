@@ -149,8 +149,10 @@ impl TaskAdds for Trees {
         Ok(None)
     }
 
-    fn resolves(&self, ctx: &TurnContext<'_>, paths: &[String]) -> Result<Option<Vec<String>>, ToolError> {
-        if paths.is_empty() || !ctx.caps.has(caps::DEV) {
+    /// A worker that writes: its paths make its worktree, so each must name a place; a reader's are compared as given.
+    fn resolves(&self, ctx: &TurnContext<'_>, giving: &Giving<'_>) -> Result<Option<Vec<String>>, ToolError> {
+        let paths = giving.paths;
+        if paths.is_empty() || !giving.writes || !ctx.caps.has(caps::DEV) {
             return Ok(None);
         }
         let context = session_context(ctx, Tier::View)?;
