@@ -14,7 +14,7 @@ change.
 | 1. PostgreSQL types, collation and indexes | Built December 18, with the retirement path of step 2 |
 | 2. Framework model | Built December 18 |
 | 3. Extensions (K5) | Built December 18 |
-| 4. Mantle fields | Open |
+| 4. Mantle fields | Built December 18 |
 | 5. The sweep: shapes, lifecycles, the listed names | Open |
 | 6. Finds and locking | Open |
 | 7. Close | Open |
@@ -65,6 +65,12 @@ that gives an order change its order's seller moved with `orderId` to an entity 
 
 `moqui test` databases no longer wait for the disk (`scratch-cluster` in the cluster directory, written only by the
 scratch runtime): twelve workers restored their databases in seconds where sixteen had taken 325.
+
+Step 4: a service that takes `auto-parameters` of an entity loses a field with it, silently (BOM features); after each
+move every find, view, document and auto-parameter of the entity was checked by a script, which found six finds left
+behind by step 3. A `date` field reads in a script as midnight UTC, so formatting it in a zone west of it shows the day
+before: due days go through `calendarDateText`. A due day is due all day, and "due within N days" counts days.
+`SupplierPortalResponse` needed no state at all. The import takes a due time's day in the zone of the source's database.
 
 **What the check corrected in the review.** Item 5: a subscription request writes one row per topic with the same
 `requestKey`, a file can be staged again under the same `importKey`, a suppression has a row per period, and a repeated
