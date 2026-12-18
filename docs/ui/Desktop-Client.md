@@ -76,7 +76,7 @@ Chromium's. An event stream is answered 503.
   ends the old key ten minutes later. The shell says to update the app when the server's `clientApi` is newer than it
   knows.
 - **Apps and devices:** the account menu lists the account's apps and devices signed in by a key of their own
-  (`/qapps/clientDevices`), each to sign out; so does My Account's Account page in BOSS.
+  (`/qapps/clientDevices`), each with the offline maps it downloaded and to sign out; so does My Account's Account page in BOSS.
 - **Key store:** the macOS Keychain or the Secret Service (`keyring`), else a file in `client/keys/` that only the user
   can read, which the shell's account menu says. A development run uses the file unless `MOQUI_DESKTOP_KEY_STORE=os`
   (each build is a new unsigned binary the Keychain would ask about).

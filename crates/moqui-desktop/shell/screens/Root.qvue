@@ -307,13 +307,17 @@ along with this software (see the LICENSE.md file). If not, see
     <q-dialog v-model="devicesOpen">
         <q-card class="m-shell-devices">
             <q-card-section class="text-h6">{{t('Apps and devices')}}</q-card-section>
-            <q-card-section class="q-pt-none text-body2 m-muted">{{t('The apps signed in to your account with a key of their own. Sign one out if you no longer use it, or lost it.')}}</q-card-section>
+            <q-card-section class="q-pt-none text-body2 m-muted">{{t('The apps signed in to your account with a key of their own, and the offline maps each downloaded. Sign one out if you no longer use it, or lost it.')}}</q-card-section>
             <q-list separator>
                 <q-item v-for="device in devices" :key="device.loginKey">
                     <q-item-section avatar><q-icon :name="device.current ? 'sym_o_computer' : 'sym_o_devices'"></q-icon></q-item-section>
                     <q-item-section>
                         <q-item-label>{{device.deviceName}}<span v-if="device.current" class="text-positive"> · {{t('this app')}}</span></q-item-label>
                         <q-item-label caption>{{t('Last used')}} {{when(device.lastUsedDate || device.fromDate)}}</q-item-label>
+                        <!-- the offline maps it downloaded (packageList, get#DevicePackages; plans/archive/Maps-Offline.md §4) -->
+                        <q-item-label v-for="pkg in (device.packageList || [])" :key="pkg.packageId" caption class="m-shell-device-package">
+                            <q-icon name="sym_o_map" size="xs"></q-icon> {{packageLine(pkg)}}<span v-if="pkg.outdated" class="text-warning"> · {{t('built again since')}}</span>
+                        </q-item-label>
                     </q-item-section>
                     <q-item-section side>
                         <q-btn flat dense no-caps color="negative" :label="t('Sign out')" @click="signOutDevice(device)"></q-btn>
@@ -1345,7 +1349,8 @@ module.exports = {
             const left = this.inCall() ? moqui.call.leave().catch(() => null) : Promise.resolve();
             left.then(() => host().signOut(forget)).catch((err) => this.failed(err));
         },
-        // the user's apps and devices (/qapps/clientDevices), each to sign out; this app's own signs out here too
+        // the user's apps and devices (/qapps/clientDevices), each with the offline maps it downloaded, each to sign out;
+        // this app's own signs out here too
         // the notification check (plans/archive/Comms-Messaging.md §7.6): the host's state, read again after a fix
         openPushCheck() {
             this.pushBox.open = true;
@@ -1762,6 +1767,8 @@ module.exports = {
                 .onOk(() => moqui.request('/qapps/revokeClientDevice', { method: 'POST', params: { loginKey: device.loginKey, ...(device.grantId ? { grantId: device.grantId } : {}) } })
                     .then(() => { this.devices = this.devices.filter((other) => other.loginKey !== device.loginKey); }, (err) => this.failed(err && err.status ? t('Not signed out') : err)));
         },
+        // a device's offline map in Apps and devices: its name and the revision the device took
+        packageLine(pkg) { return fill(t('Offline map {name}, revision {revision}'), { name: pkg.name, revision: pkg.revision }); },
         // in the user's zone, as the chat screens show times (moqui.chat.dateTime; COM-UI-007)
         when(millis) { return moqui.chat ? moqui.chat.dateTime(millis) : (millis ? new Date(Number(millis)).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : ''); },
         // as m-qapps-root, for the client's helpers (moqui.notifyMessages, handleAjaxError): the shell keeps no notify
