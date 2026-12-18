@@ -21,29 +21,34 @@ spec({
         ec.artifactExecution.disableAuthz()
         // an ADMIN who is not in ADMIN_ADV: the Tools app, without DATABASE_ADMIN
         make("moqui.security.UserAccount", { userId: adminId, username: "spec.lw.admin", userFullName: "Spec Load Wrap" })
-        make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: adminId, fromDate: ec.user.nowTimestamp })
-        // an ADMIN with DATABASE_ADMIN through a group of its own, not ADMIN_ADV (set up with authorization off, which is
-        // how only a seed load could grant it)
-        make("moqui.security.UserAccount", { userId: dbaId, username: "spec.lw.dba", userFullName: "Spec Load Wrap DBA" })
-        make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: dbaId, fromDate: ec.user.nowTimestamp })
-        make("moqui.security.UserGroup", { userGroupId: "SPEC_LW_DBA_GROUP", description: "Spec load wrap DBA" })
-        make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_LW_DBA_GROUP", userPermissionId: "DATABASE_ADMIN", fromDate: ec.user.nowTimestamp })
-        make("moqui.security.UserGroupMember", { userGroupId: "SPEC_LW_DBA_GROUP", userId: dbaId, fromDate: ec.user.nowTimestamp })
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: adminId, fromDate: ec.user.nowTimestamp })
+            // an ADMIN with DATABASE_ADMIN through a group of its own, not ADMIN_ADV (set up with authorization off, which is
+            // how only a seed load could grant it)
+            make("moqui.security.UserAccount", { userId: dbaId, username: "spec.lw.dba", userFullName: "Spec Load Wrap DBA" })
+            make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: dbaId, fromDate: ec.user.nowTimestamp })
+            make("moqui.security.UserGroup", { userGroupId: "SPEC_LW_DBA_GROUP", description: "Spec load wrap DBA" })
+            make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_LW_DBA_GROUP", userPermissionId: "DATABASE_ADMIN", fromDate: ec.user.nowTimestamp })
+            make("moqui.security.UserGroupMember", { userGroupId: "SPEC_LW_DBA_GROUP", userId: dbaId, fromDate: ec.user.nowTimestamp })
+        })
         ec.artifactExecution.enableAuthz()
     },
     cleanupSpec() {
+        ec.user.logoutLocal()
         ec.artifactExecution.disableAuthz()
-        for (const userId of [adminId, dbaId]) {
-            // the database jobs and audit rows the user's plans and runs left
-            for (const job of ec.entity.find("moqui.database.DatabaseJob").condition("userId", userId).list())
-                ec.entity.find("moqui.database.DatabaseJobStatement").condition("jobId", job.jobId).deleteAll()
-            ec.entity.find("moqui.database.DatabaseJob").condition("userId", userId).deleteAll()
-            ec.entity.find("moqui.database.DatabaseAudit").condition("userId", userId).deleteAll()
-            ec.entity.find("moqui.security.UserGroupMember").condition("userId", userId).deleteAll()
-            ec.entity.find("moqui.security.UserAccount").condition("userId", userId).deleteAll()
-        }
-        ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "SPEC_LW_DBA_GROUP").deleteAll()
-        ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "SPEC_LW_DBA_GROUP").deleteAll()
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            for (const userId of [adminId, dbaId]) {
+                // the database jobs and audit rows the user's plans and runs left
+                for (const job of ec.entity.find("moqui.database.DatabaseJob").condition("userId", userId).list())
+                    ec.entity.find("moqui.database.DatabaseJobStatement").condition("jobId", job.jobId).deleteAll()
+                ec.entity.find("moqui.database.DatabaseJob").condition("userId", userId).deleteAll()
+                ec.entity.find("moqui.database.DatabaseAudit").condition("userId", userId).deleteAll()
+                ec.entity.find("moqui.security.UserGroupMember").condition("userId", userId).deleteAll()
+                ec.entity.find("moqui.security.UserAccount").condition("userId", userId).deleteAll()
+            }
+            ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "SPEC_LW_DBA_GROUP").deleteAll()
+            ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "SPEC_LW_DBA_GROUP").deleteAll()
+        })
         ec.artifactExecution.enableAuthz()
     },
 })
@@ -190,7 +195,9 @@ feature("a DATABASE_ADMIN user's wrapped snapshot import restores a privileged-g
         const run = () => {
             ec.artifactExecution.disableAuthz()
             make("moqui.security.UserAccount", { userId: snapUser, username: "spec.lw.snap", userFullName: "Spec Load Wrap Snapshot" })
-            make("moqui.security.UserGroupMember", { userGroupId: "ADMIN_ADV", userId: snapUser, fromDate: 1265184000000 })
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                make("moqui.security.UserGroupMember", { userGroupId: "ADMIN_ADV", userId: snapUser, fromDate: 1265184000000 })
+            })
             // the snapshot of the memberships, by an administrator who may take a full backup
             ec.user.internalLoginUser("john.doe")
             ec.service.sync().name("org.moqui.impl.EntityServices.export#EntityDataSnapshot").parameters({
@@ -209,7 +216,9 @@ feature("a DATABASE_ADMIN user's wrapped snapshot import restores a privileged-g
             ec.message.clearErrors()
             const restored = memberOf(snapUser, "ADMIN_ADV")
             ec.resource.getLocationReference(ec.factory.getRuntimePath() + "/db/snapshot/SpecLoadWrapSnapshot.zip").delete()
-            ec.entity.find("moqui.security.UserGroupMember").condition("userId", snapUser).deleteAll()
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                ec.entity.find("moqui.security.UserGroupMember").condition("userId", snapUser).deleteAll()
+            })
             ec.entity.find("moqui.security.UserAccount").condition("userId", snapUser).deleteAll()
             ec.artifactExecution.enableAuthz()
             return { removed, out, restored }
@@ -253,7 +262,9 @@ feature("a corrupt snapshot fails the import, its job run and the wrapped import
                 const directError = ec.message.errorsString
                 ec.message.clearErrors()
                 // the job Data › Snapshots starts, on a job worker: at most 5 seconds, well inside the spec's budget
-                jobRunId = ec.service.job("ImportEntityDataSnapshot").parameters({ zipFilename }).run()
+                ec.artifactExecution.runAsUser("component://tools/screen/Tools.xml", () => {
+                    jobRunId = ec.service.job("ImportEntityDataSnapshot").parameters({ zipFilename }).run()
+                })
                 const runOf = () => ec.entity.find("moqui.service.job.ServiceJobRun").condition("jobRunId", jobRunId).useCache(false).one()
                 const until = Date.now() + 5000
                 while (Date.now() < until && runOf()?.endTime == null) sleep(50)

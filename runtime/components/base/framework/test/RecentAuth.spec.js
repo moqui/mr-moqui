@@ -88,6 +88,8 @@ feature("an internal login is not a recent sign-in; the user's password is, a wr
 
 feature("with a second factor the password, then the code: a wrong code counted, a code sent only after the password and not twice in half a minute", {
     when() {
+        const confirmed = as(A, "reauthenticate#User", {password: PASSWORD})
+        if (confirmed.errors) throw new Error(confirmed.errors)
         const codes = sys(() => ec.service.sync().name("org.moqui.impl.UserServices.create#SingleUseAuthcCodes")
             .parameters({userId: A, numberOfCodes: 2}).call()).singleUseCodes
         ec.user.logoutUser()
@@ -129,7 +131,9 @@ feature("factor presentation omits authenticator secrets and recovery hashes; ex
     when() {
         const users = "org.moqui.impl.UserServices."
         try {
-            const totp = as(B, users + "create#UserAuthcFactorTotp", {userId: B})
+            const confirmed = as(B, "reauthenticate#User", {password: PASSWORD})
+            if (confirmed.errors) throw new Error(confirmed.errors)
+            const totp = as(null, users + "create#UserAuthcFactorTotp", {userId: B})
             const email = as(null, users + "create#UserAuthcFactorEmail", {userId: B, factorOption: "recent.auth@example.invalid"})
             const sms = as(null, users + "create#UserAuthcFactorSms", {userId: B, factorOption: "+15555550123"})
             const child = as(null, users + "create#SingleUseAuthcFactor", {userId: B, fromFactorId: email.factorId})

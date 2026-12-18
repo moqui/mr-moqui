@@ -102,12 +102,14 @@ spec({
                 userPermissionId: "DEV_AIDE_VIEW",
                 fromDate: since
             })
-            make("moqui.security.ArtifactAuthz", {
-                artifactAuthzId: "SPEC_LOAD_READERS_APP",
-                artifactGroupId: "DEV_AIDE_APP",
-                userGroupId: "SPEC_LOAD_READERS",
-                authzTypeEnumId: "AUTHZT_ALLOW",
-                authzActionEnumId: "AUTHZA_VIEW"
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                make("moqui.security.ArtifactAuthz", {
+                    artifactAuthzId: "SPEC_LOAD_READERS_APP",
+                    artifactGroupId: "DEV_AIDE_APP",
+                    userGroupId: "SPEC_LOAD_READERS",
+                    authzTypeEnumId: "AUTHZT_ALLOW",
+                    authzActionEnumId: "AUTHZA_VIEW"
+                })
             })
             make("moqui.security.UserAccount", {userId: "specLoadReader", username: READER, userFullName: "Spec Load Reader"})
             make("moqui.security.UserGroupMember", {userGroupId: "SPEC_LOAD_READERS", userId: "specLoadReader", fromDate: since})

@@ -25,8 +25,10 @@ spec({
             for (const [group, permission] of [["SPEC_WS_READERS", "DEV_AIDE_VIEW"], ["SPEC_WS_OUTSIDERS", null]]) {
                 make("moqui.security.UserGroup", {userGroupId: group, description: "Dev AIDE workspace spec"})
                 if (permission) make("moqui.security.UserGroupPermission", {userGroupId: group, userPermissionId: permission, fromDate: since})
-                make("moqui.security.ArtifactAuthz", {artifactAuthzId: group + "_APP", artifactGroupId: "DEV_AIDE_APP", userGroupId: group,
-                    authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW"})
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    make("moqui.security.ArtifactAuthz", {artifactAuthzId: group + "_APP", artifactGroupId: "DEV_AIDE_APP", userGroupId: group,
+                        authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW"})
+                })
             }
             make("moqui.security.UserAccount", {userId: "specWsReader", username: "spec.ws.reader", userFullName: "Spec Workspace Reader"})
             make("moqui.security.UserGroupMember", {userGroupId: "SPEC_WS_READERS", userId: "specWsReader", fromDate: since})

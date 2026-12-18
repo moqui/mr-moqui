@@ -25,8 +25,10 @@ spec({
             const since = new Date(Date.now() - 60000)
             make("moqui.security.UserGroup", {userGroupId: "SPEC_RB_READERS", description: "Dev AIDE rebuild spec"})
             make("moqui.security.UserGroupPermission", {userGroupId: "SPEC_RB_READERS", userPermissionId: "DEV_AIDE_VIEW", fromDate: since})
-            make("moqui.security.ArtifactAuthz", {artifactAuthzId: "SPEC_RB_READERS_APP", artifactGroupId: "DEV_AIDE_APP", userGroupId: "SPEC_RB_READERS",
-                authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_ALL"})
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                make("moqui.security.ArtifactAuthz", {artifactAuthzId: "SPEC_RB_READERS_APP", artifactGroupId: "DEV_AIDE_APP", userGroupId: "SPEC_RB_READERS",
+                    authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_ALL"})
+            })
             make("moqui.security.UserAccount", {userId: "specRbReader", username: "spec.rb.reader", userFullName: "Spec Rebuild Reader"})
             make("moqui.security.UserGroupMember", {userGroupId: "SPEC_RB_READERS", userId: "specRbReader", fromDate: since})
         } finally {

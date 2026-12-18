@@ -142,6 +142,10 @@ feature("a sign-in from a new client sends one notice to the account, and one fr
         out.foreign = notify(freshId, 5)
         out.topic = find("moqui.security.user.NotificationTopic", {topic: "AccountSignIn"}).one()
         out.template = find("moqui.basic.email.EmailTemplate", {emailTemplateId: "ACCOUNT_SIGN_IN"}).one()
+        // Rendering the mail uses the account's own grant, even before it has any app roles.
+        if (!ec.user.internalLoginUser("spec.ndv.user")) throw new Error("New-device account could not sign in")
+        out.renderable = ec.artifactExecution.isPermittedOwn(out.template.bodyScreenLocation, "AT_XML_SCREEN", "view")
+        out.writable = ec.artifactExecution.isPermittedOwn(out.template.bodyScreenLocation, "AT_XML_SCREEN", "update")
         ec.message.clearErrors()
         // a signed-in user may not ask for a notice to an account: no group is authorized for the service
         ec.artifactExecution.enableAuthz()
@@ -157,6 +161,7 @@ feature("a sign-in from a new client sends one notice to the account, and one fr
         } finally {
             ec.message.clearErrors()
             ec.artifactExecution.disableAuthz()
+            ec.user.internalLoginUser("john.doe")
         }
         return out
     },
@@ -179,6 +184,8 @@ feature("a sign-in from a new client sends one notice to the account, and one fr
         out.topic.isPrivate == "Y"
         out.topic.emailNotifications == "Y"
         out.template.bodyScreenLocation.includes("AccountSignInEmail")
+        out.renderable == true
+        out.writable == false
         out.direct != ""
     }
 })

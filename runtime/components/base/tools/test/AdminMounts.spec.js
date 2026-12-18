@@ -118,22 +118,24 @@ spec({
                 make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: USER, fromDate: from})
                 // the mount's root and the probe on its own, each opened as an app's area is: an inheritable always-allow, to the
                 // delegate's group and to the instance administrator's; neither grant names System
-                make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "AdminMounts spec"})
-                for (const artifactName of [mount, probe])
-                    make("moqui.security.ArtifactGroupMember", {
-                        artifactGroupId: GROUP,
-                        artifactName,
-                        artifactTypeEnumId: "AT_XML_SCREEN",
-                        inheritAuthz: "Y"
-                    })
-                for (const userGroupId of [GROUP, "ADMIN"])
-                    make("moqui.security.ArtifactAuthz", {
-                        artifactAuthzId: GROUP + "_" + userGroupId,
-                        artifactGroupId: GROUP,
-                        userGroupId,
-                        authzTypeEnumId: "AUTHZT_ALWAYS",
-                        authzActionEnumId: "AUTHZA_ALL"
-                    })
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "AdminMounts spec"})
+                    for (const artifactName of [mount, probe])
+                        make("moqui.security.ArtifactGroupMember", {
+                            artifactGroupId: GROUP,
+                            artifactName,
+                            artifactTypeEnumId: "AT_XML_SCREEN",
+                            inheritAuthz: "Y"
+                        })
+                    for (const userGroupId of [GROUP, "ADMIN"])
+                        make("moqui.security.ArtifactAuthz", {
+                            artifactAuthzId: GROUP + "_" + userGroupId,
+                            artifactGroupId: GROUP,
+                            userGroupId,
+                            authzTypeEnumId: "AUTHZT_ALWAYS",
+                            authzActionEnumId: "AUTHZA_ALL"
+                        })
+                })
             }
         })
     },
