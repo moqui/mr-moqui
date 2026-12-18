@@ -684,4 +684,29 @@ fn a_hook_is_never_run_unasked_for_a_worker() {
     assert_eq!(state, run::RunState::Completed, "{results:?}");
     assert!(session.worktree.join("v/b.txt").exists(), "{results:?}");
     assert!(!signed.exists());
+
+    // a task in a repository the manager has no worktree of makes it one, and says so
+    let bare = gate.runtime.join("components/addon/bare-app");
+    git(&bare, &["init", "-q"]);
+    git(&bare, &["add", "."]);
+    git(&bare, &["commit", "-q", "-m", "Start"]);
+    let task_text = "Look at the bare app";
+    let replies = vec![
+        calls(&[give("Bare", task_text, &["bare-app:b"])]),
+        call("task_wait", json!({})),
+        Reply::text("Done."),
+    ];
+    let run_id = start(
+        factory,
+        &session,
+        replies,
+        vec![(task_text, vec![Reply::text("Nothing to do.")])],
+    );
+    let (_, results) = ended(factory, &run_id, false);
+    assert!(
+        results
+            .iter()
+            .any(|said| said.contains("You work in a worktree of bare-app from now on")),
+        "{results:?}"
+    );
 }

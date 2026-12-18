@@ -1288,3 +1288,20 @@ fn paths_meet_by_their_names_and_inside_one_another() {
     assert!(!meets("site/entity", "other/entity"));
     assert!(!meets("", "site"));
 }
+
+/// A task that is not given after what was made for it keeps it, and the failure says what it is.
+#[test]
+fn a_failure_after_something_was_made_tells_of_it() {
+    use crate::tools::tasks::with_notes;
+    let failed = crate::tools::format::ToolError::new("worker", "It could not start.").outcome();
+    let ToolOutcome::Failed(text) = with_notes(failed.clone(), "You work in a worktree of site") else {
+        panic!("not a failure");
+    };
+    let error: Json = serde_json::from_str(&text).unwrap();
+    assert_eq!(error["error"], "worker");
+    assert_eq!(
+        error["instruction"],
+        "It could not start. The task was not given; what was made for it stays: You work in a worktree of site."
+    );
+    assert_eq!(with_notes(failed.clone(), ""), failed);
+}

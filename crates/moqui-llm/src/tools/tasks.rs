@@ -487,15 +487,17 @@ impl AgentTool for DelegateTask {
                         Err(error) => return error.outcome(),
                     }
                 }
+                // what was made stays if the task is not given after all, and the manager is told so then too
+                let made = notes.join(". ");
                 for note in &notes {
                     said.push_str(&format!(". {note}"));
                 }
                 let task = match with_added(ctx, &worker.agent_id, task) {
                     Ok(added) => {
-                        said = added.said;
+                        said.push_str(&added.said);
                         added.text
                     }
-                    Err(outcome) => return outcome,
+                    Err(outcome) => return with_notes(outcome, &made),
                 };
                 // the run of the worker is the runtime's own record, also where the tool is a read
                 let _lifted = fence::lift();
@@ -514,19 +516,19 @@ impl AgentTool for DelegateTask {
                 };
                 let begun = match workers::start(&manager_id, &ask, limits_of(ctx)) {
                     Ok(begun) => begun,
-                    Err(why) => return fails("worker", why),
+                    Err(why) => return with_notes(fails("worker", why), &made),
                 };
                 let task = match quietly(|| tasks::of_call(&facade, &call_id)) {
                     Ok(Some(task)) => task,
-                    Ok(None) => return fails("worker", "The worker could not start."),
-                    Err(error) => return unread(&error),
+                    Ok(None) => return with_notes(fails("worker", "The worker could not start."), &made),
+                    Err(error) => return with_notes(unread(&error), &made),
                 };
                 if giving.writes {
                     match made_for(ctx, &facade, &giving, &task) {
-                        Ok(made) => said.push_str(&made),
+                        Ok(tree) => said.push_str(&tree),
                         Err(outcome) => {
                             ended_unmade(&facade, &manager_id, &task);
-                            return outcome;
+                            return with_notes(outcome, &made);
                         }
                     }
                     if let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) {
@@ -577,6 +579,25 @@ fn made_for(
     let text = (!text.is_empty()).then(|| text.join("\n"));
     quietly(|| tasks::made(facade, &task.task_id, text.as_deref())).map_err(|error| unread(&error))?;
     Ok(said)
+}
+
+/// `outcome`, a failure, with `made`: what was made for the task before, which stays.
+pub(crate) fn with_notes(outcome: ToolOutcome, made: &str) -> ToolOutcome {
+    if made.is_empty() {
+        return outcome;
+    }
+    let ToolOutcome::Failed(text) = outcome else {
+        return outcome;
+    };
+    let told = format!("The task was not given; what was made for it stays: {made}.");
+    match serde_json::from_str::<Json>(&text) {
+        Ok(mut error) if error.get("instruction").is_some_and(Json::is_string) => {
+            let instruction = error["instruction"].as_str().unwrap_or_default().to_string();
+            error["instruction"] = json!(format!("{instruction} {told}"));
+            ToolOutcome::Failed(error.to_string())
+        }
+        _ => ToolOutcome::Failed(format!("{text} {told}")),
+    }
 }
 
 /// Hand the held run of `task` to the pool, once what its worker works in is made. A failure is logged: the sweep takes it over.
