@@ -40,13 +40,23 @@
         ["now/w", "now", "This week so far"], ["now-1w/w", "now-1w/w", "Previous week"], ["now/M", "now/M", "This month"], ["now-1M/M", "now-1M/M", "Previous month"],
         ["now/y", "now/y", "This year"], ["now-1y/y", "now-1y/y", "Previous year"]
     ].map(([from, thru, label, count]) => ({ from, thru, label, count }));
+    // The text in the viewer's language, as ec.l10n.localize gives it on the server: from the catalog the page loaded
+    // (moqui.l10n, MoquiL10n.js), else the text itself, so a page without MoquiL10n shows it as written. With values,
+    // each {name} in the result is then filled from them ({0} from an array), one they do not have left empty:
+    // moqui.t("{count} members", { count: 3 }).
+    moqui.t = (text, values) => {
+        const localized = moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text;
+        if (values === undefined || values === null) return localized;
+        return String(localized).replace(/\{(\w+)\}/g, (match, key) => (!Object.prototype.hasOwnProperty.call(values, key) || values[key] == null ? "" : String(values[key])));
+    };
+
     // A quick range's name in the viewer's language ("Last 7 days"), or null for a range that is not one; a missing
     // thru is now.
     moqui.timeRangeName = (range) => {
         if (!range || !range.from) return null;
         const quick = moqui.timeRanges.find((item) => item.from === range.from && item.thru === (range.thru || "now"));
         if (!quick) return null;
-        const text = moqui.l10n && typeof moqui.l10n.localize === "function" ? moqui.l10n.localize(quick.label) : quick.label;
+        const text = moqui.t(quick.label);
         return quick.count == null ? text : text.split("{0}").join(String(quick.count));
     };
 

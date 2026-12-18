@@ -68,13 +68,15 @@ See [the two suites](../../../../docs/Build-Test.md#the-two-suites). The regress
   local runs, the worktrees, and the HEMP operations on texts (`cargo test -p dev-aide --lib hemp`). The opt-in runs on a real engine
   (`MOQUI_CI_DOCKER_SOCKET=/run/user/1000/podman/podman.sock cargo test -p dev-aide --lib in_a_real -- --ignored`) need
   Podman or Docker, for an agent's runs the image of `podman/build.sh --agent-image`, and for its specs a built `moqui`
-  (`MOQUI_AGENT_MOQUI=$PWD/target/debug/moqui`).
+  (`MOQUI_AGENT_MOQUI=$PWD/target/debug/moqui`). `in_a_real_engine_this_checkout_is_built` builds this checkout as an agent does, with
+  the image of `--agent-image --rust`: six minutes and 17 GB of the engine's disk, which it gives back.
 - `moqui test-client runtime/components/dev/dev-aide --offline`: the client in headless Chromium. `test/vectors/` are
   the visual views' operations, which the page tests make and the crate's tests apply
   (`MOQUI_REGENERATE_VECTORS=1 cargo test -p dev-aide` writes their outlines and texts again).
 - `cargo test -p moqui-host --test it devaide`: saves, the lock and tiers, git and Publish on scratch repositories, an
   entity save's relink, a docs export; `devaide_group` runs the instance as its own group server (Connect, the scoped
-  keys, merge requests, review threads, statuses, the agreement, the `hosting` tool, worktrees, local jobs).
+  keys, merge requests, review threads, statuses, the agreement, the `hosting` tool, worktrees, local jobs); `landing`
+  has an agent's worktrees from their making to their landing.
 
 The Chromium smokes are acceptance tests (`./moq accept-all`), each run alone with
 `cargo test -p moqui-host --test gate3_browser <name>`: `the_workspace`, `the_artifact_browser`, `the_entity_modeler`,

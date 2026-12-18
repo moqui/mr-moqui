@@ -33,7 +33,7 @@
     "use strict";
 
     const moqui = root.moqui = root.moqui || {};
-    const L = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const L = (text) => moqui.t(text);
     const canvas = {};
 
     // ---- the component library: the declarations the spec is made from ----

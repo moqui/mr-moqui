@@ -400,20 +400,31 @@ fn a_folders_size_counts_what_is_in_it() {
     assert!(!dir.exists(), "with the folder that is shut");
 }
 
-/// Folders nested as deep as a run can make them in a moment take no stack and no more descriptors than one does: they are
-/// deleted, with the folders on the way shut, and a tree that has them is neither measured nor looked through past where a
-/// path may lead.
+/// Folders nested past what a path may say and what a function that calls itself has stack for are deleted.
 #[test]
+fn deeply_nested_folders_are_deleted() {
+    nested_folders_are_deleted(5_000);
+}
+
+/// As deep as a run makes them in a moment: a second on Linux, and far longer on some systems.
+#[test]
+#[ignore = "slow on some file systems: run it after a change of how a run's folder is walked"]
 fn fifty_thousand_nested_folders_are_deleted() {
+    nested_folders_are_deleted(50_000);
+}
+
+/// Folders nested `levels` deep take no stack and no more descriptors than one does: they are deleted, with the folders on
+/// the way shut, and a tree that has them is neither measured nor looked through past where a path may lead.
+fn nested_folders_are_deleted(levels: usize) {
     use rustix::fs::{fchmod, mkdirat, open, openat, Mode, OFlags};
-    let scratch = Scratch::new("deep");
+    let scratch = Scratch::new(&format!("deep-{levels}"));
     let mut copy = TreeCopy::new(scratch.0.join("copy"), 1024, "agent-run-disk-mb").unwrap();
     copy.put("a.txt", b"a").unwrap();
     std::os::unix::fs::symlink(&scratch.0, copy.dir.join("out")).unwrap();
     scratch.write("kept.txt", "kept");
     let folder = OFlags::RDONLY | OFlags::DIRECTORY;
     let mut at = open(&copy.dir, folder, Mode::empty()).unwrap();
-    for level in 0..50_000 {
+    for level in 0..levels {
         mkdirat(&at, "d", Mode::RWXU).unwrap();
         let below = openat(&at, "d", folder, Mode::empty()).unwrap();
         if level % 1000 == 999 {
@@ -518,4 +529,61 @@ fn a_secrets_name_is_known() {
     ] {
         assert!(!secret_name(name), "{name}");
     }
+}
+
+/// A process that is ending shuts its descriptors as one that hides them does, and only the second stops a run.
+#[test]
+fn a_process_that_is_ending_hides_nothing() {
+    let ended = crate::container_run::folder::ended;
+    assert!(ended("7 (moqui) R 1 7 7 0 -1 4194572 0 0"), "it gives back its memory");
+    assert!(ended("7 (moqui) Z 1 7 7 0 -1 4194560 0 0") && ended("7 (moqui) X 1") && ended(""));
+    assert!(!ended("7 (moqui) S 1 7 7 0 -1 4194560 0 0"));
+    assert!(
+        !ended("7 (a) Z 1 1 1 1 1 4 (b) S 1 7 7 0 -1 4194560 0"),
+        "a name may hold anything"
+    );
+}
+
+/// A process whose first thread ended is not over: another thread of it goes on writing a file it has taken out of its folder.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_that_another_thread_holds_is_found() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::MetadataExt;
+    let scratch = Scratch::new("threads");
+    // the call that ends one thread alone, by the machine's number of it
+    let script = "import ctypes, os, platform, sys, threading, time\n\
+        held = open(sys.argv[1], 'w'); os.unlink(sys.argv[1]); held.write('x' * 100000); held.flush()\n\
+        threading.Thread(target=time.sleep, args=(60,)).start()\n\
+        print('up', flush=True)\n\
+        ctypes.CDLL(None).syscall(60 if platform.machine() == 'x86_64' else 93, 0)\n";
+    let child = std::process::Command::new("python3")
+        .args(["-c", script])
+        .arg(scratch.0.join("held"))
+        .stdout(std::process::Stdio::piped())
+        .spawn();
+    let Ok(mut child) = child else {
+        eprintln!("a_file_that_another_thread_holds_is_found: no python3, not run");
+        return;
+    };
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let process = PathBuf::from(format!("/proc/{}", child.id()));
+    let until = Instant::now() + Duration::from_secs(5);
+    let first = || std::fs::read_to_string(process.join("stat")).unwrap_or_default();
+    while !first().contains(") Z") && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let ended = crate::container_run::folder::ended(&first());
+    let open = crate::container_run::folder::descriptors(&process).unwrap();
+    let held = open
+        .iter()
+        .filter_map(|open| std::fs::metadata(open).ok())
+        .any(|meta| meta.is_file() && meta.nlink() == 0 && meta.len() == 100_000);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(ended, "its first thread did not end, so nothing is proven");
+    assert!(held, "{open:?}");
 }

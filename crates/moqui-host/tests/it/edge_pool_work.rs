@@ -421,7 +421,7 @@ fn two_members_send_one_outbox_each_item_once_in_its_keys_order() {
 /// The ban rule of the first member: one denied request bans for ten minutes.
 const BAN_CONF: &str = r#"<webapp-list><webapp name="webroot">
     <web-protection>
-        <ban name="scan" events="denied" threshold="1" seconds="60" duration="600"/>
+        <ban name="scan" events="denied" threshold="1" window-seconds="60" duration-seconds="600"/>
     </web-protection>
 </webapp></webapp-list>"#;
 

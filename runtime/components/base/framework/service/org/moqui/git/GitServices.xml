@@ -20,7 +20,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Fetch the branch of a remote kind repository from its remoteUrl into its bare mirror, created by
             the first fetch. The local branch is replaced by the remote one. Records lastFetchDate, lastFetchError and
             headCommitId on the repository. Refused in sim mode. Needs the delete right on the repository (it reaches
-            out of the server with the repository's credential), or authorization disabled.</description>
+            out of the server with the repository's credential), and for a remoteUrl that is not https or http (file,
+            ssh, a path: the server's files, its ssh keys) GIT_REPOSITORY_ADMIN too, or authorization disabled.</description>
         <in-parameters><parameter name="repositoryId" required="true"/></in-parameters>
         <out-parameters><parameter name="headCommitId"/></out-parameters>
     </service>
@@ -136,8 +137,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="init" noun="GitRepository" type="rust" location="moqui_git::service::init_repository" outside-effect="resource">
         <description>Make a repository ready: create the bare repository of a local kind (a local repository is also
-            created on its first use), fetch a remote kind for the first time. A db kind needs nothing. With
-            contentRepository it needs the update right, as setup#GitLfs.</description>
+            created on its first use), fetch a remote kind for the first time (a remoteUrl that is not https or http
+            needs GIT_REPOSITORY_ADMIN, as fetch#GitRepository). A db kind needs nothing. With contentRepository it needs
+            the update right, as setup#GitLfs.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="contentRepository" type="Boolean" default-value="false"><description>A repository of
@@ -185,7 +187,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="repositoryId" required="true"/>
             <parameter name="source"><description>git://otherRepositoryId, a repository directory (bare or not), or a
                 URL to fetch (HTTPS; file and ssh run the system git and ssh); the repository's remoteUrl when
-                empty</description></parameter>
+                empty (one that is not https or http needs GIT_REPOSITORY_ADMIN)</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="headCommitId"/>

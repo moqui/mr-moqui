@@ -152,9 +152,15 @@ pub fn run_matched_eca(
             continue;
         }
         if let Err(err) = run_stored_actions(&rule.actions, rule.actions_source.as_ref()) {
-            // A refusal (`moquiRefusal`, or a kind of one) is for the person who wrote the row: it goes on as it was
-            // thrown, its kind kept, and the rule is named in the log only.
-            if crate::context::is_refusal_kind(err.kind()) {
+            // A refusal (`moquiRefusal`, or a kind of one, a sign-in's or an authorization's among them: Refusals.js
+            // `denied`) is for the person who wrote the row: it goes on as it was thrown, its kind kept, so a web
+            // answer is a 401 or 403, not a fault's 500, and the rule is named in the log only.
+            if crate::context::is_refusal_kind(err.kind())
+                || matches!(
+                    err.kind(),
+                    crate::context::ErrorKind::Unauthorized | crate::context::ErrorKind::AuthenticationRequired
+                )
+            {
                 tracing::info!(
                     "entity ECA {} refused {operation} of {entity_name}: {}",
                     rule.id,

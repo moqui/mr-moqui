@@ -28,7 +28,8 @@ use std::time::{Duration, Instant, SystemTime};
 use sha2::{Digest, Sha256};
 
 use super::base::{Base, InTree, Kind};
-use super::folder::{self, Met, Size};
+use super::folder::{self, Left, Met, Size};
+use super::slots::{Stamp, Stamps};
 use crate::git::{Git, Mode};
 use crate::roots::git_top;
 
@@ -67,7 +68,7 @@ pub struct Change {
     /// Relative to the tree, with `/`.
     pub path: String,
     pub what: What,
-    /// A file kept or changed whose permissions are not what they were.
+    /// A file kept or changed whose permissions are not what they were, or an added one that may be executed.
     pub mode_changed: bool,
     /// The bytes of an added or modified file.
     pub size: u64,
@@ -88,6 +89,8 @@ pub struct TreeCopy {
     limit: &'static str,
     total: u64,
     entries: BTreeMap<String, Entry>,
+    /// What tells each of them and their folders as the server left them, for a build ([`Self::stamp`]).
+    left: BTreeMap<String, Left>,
     /// A container that may still write it was not seen to end ([`Self::hold`]).
     held: AtomicBool,
     /// Nothing is written: only what would be there is known ([`Self::unwritten`]).
@@ -184,6 +187,7 @@ impl TreeCopy {
             limit,
             total: 0,
             entries: BTreeMap::new(),
+            left: BTreeMap::new(),
             held: AtomicBool::new(false),
             unwritten: true,
         }
@@ -196,14 +200,27 @@ impl TreeCopy {
         self.held.swap(held, Ordering::Relaxed)
     }
 
+    /// Whether a container that may write it was not seen to end ([`Self::hold`]).
+    pub fn is_held(&self) -> bool {
+        self.held.load(Ordering::Relaxed)
+    }
+
+    /// The hash of the file that the server put at `path`; `None` for a link, or when it put none there.
+    pub fn file_before(&self, path: &str) -> Option<&[u8; 32]> {
+        match self.entries.get(path)? {
+            Entry::File { sha256, .. } => Some(sha256),
+            Entry::Link(_) => None,
+        }
+    }
+
     /// The bytes copied so far.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn bytes(&self) -> u64 {
         self.total
     }
 
     /// The files and links put in it, by path.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn entries(&self) -> &BTreeMap<String, Entry> {
         &self.entries
     }
@@ -341,6 +358,100 @@ impl TreeCopy {
         Ok(())
     }
 
+    /// Make the folder `path`, empty, where the server mounts something.
+    ///
+    /// # Errors
+    ///
+    /// When something else is there, as a link of a tree may be.
+    pub fn folder(&self, path: &str) -> Result<(), String> {
+        make_dirs(&self.dir, Path::new(path))
+    }
+
+    /// Give each file and folder the time it has for a build that goes on from the one before: its time of then (`known`) when
+    /// it is what it was, and now when it is not. cargo goes by these times, and those of the trees do not say it: a worktree's
+    /// files are all new, and one that was changed long ago is older than a build of the main tree's. The times given. From now
+    /// on [`Self::touched`] says what was not left alone, so nothing more is put in the tree.
+    ///
+    /// # Errors
+    ///
+    /// When one cannot be set.
+    pub fn stamp(&mut self, known: &Stamps) -> Result<Stamps, String> {
+        let nanos = |time: SystemTime| {
+            time.duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |since| u64::try_from(since.as_nanos()).unwrap_or(u64::MAX))
+        };
+        let now = nanos(SystemTime::now());
+        let stamped = |path: &str, hash: String| Stamp {
+            modified: known
+                .get(path)
+                .filter(|before| before.hash == hash)
+                .map_or(now, |before| before.modified),
+            hash,
+        };
+        let set = |path: &str, stamp: &Stamp| {
+            let at = self.dir.join(path);
+            let time = SystemTime::UNIX_EPOCH + Duration::from_nanos(stamp.modified);
+            std::fs::File::open(&at)
+                .and_then(|file| file.set_modified(time))
+                .and_then(|()| std::fs::symlink_metadata(&at)?.modified())
+                .map_err(|err| format!("{path}: {err}"))
+        };
+        let hex = |hash: &[u8]| {
+            hash.iter()
+                .take(16)
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
+        let mut stamps = Stamps::new();
+        // a folder's own time tells a build script that looks at it which names are in it
+        let mut folders: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for path in self.entries.keys() {
+            let mut name = path.as_str();
+            while let Some((folder, child)) = name.rsplit_once('/') {
+                if !folders.entry(folder).or_default().insert(child) {
+                    break;
+                }
+                name = folder;
+            }
+        }
+        for (folder, names) in folders {
+            let mut hash = Sha256::new();
+            for name in names {
+                hash.update(name.as_bytes());
+                hash.update(b"\0");
+            }
+            stamps.insert(folder.to_string(), stamped(folder, hex(&hash.finalize())));
+        }
+        let mut times = Vec::new();
+        for (path, entry) in &self.entries {
+            if let Entry::File { sha256, .. } = entry {
+                let stamp = stamped(path, hex(sha256));
+                times.push((path.clone(), set(path, &stamp)?));
+                stamps.insert(path.clone(), stamp);
+            }
+        }
+        for (path, stamp) in stamps.iter().filter(|(path, _)| !self.entries.contains_key(*path)) {
+            set(path, stamp)?;
+        }
+        for (path, time) in times {
+            if let Some(Entry::File { modified, .. }) = self.entries.get_mut(&path) {
+                *modified = Some(time);
+            }
+        }
+        self.left = self.as_left()?;
+        Ok(stamps)
+    }
+
+    /// [`Self::hash`] of the files alone whose path `is_of` takes.
+    pub(super) fn hash_where(&self, is_of: impl Fn(&str) -> bool) -> String {
+        hash_of(self.entries.iter().filter(|(path, _)| is_of(path)))
+    }
+
+    /// Whether the server put a file or link at `path`.
+    pub(super) fn has(&self, path: &str) -> bool {
+        self.entries.contains_key(path)
+    }
+
     /// What tells this tree from another: a hash of each path with its text and permissions, or where its link leads.
     #[must_use]
     pub fn hash(&self) -> String {
@@ -353,6 +464,72 @@ impl TreeCopy {
         hash_of(targets.iter().filter_map(|target| self.entries.get_key_value(target)))
     }
 
+    /// [`Left`] of each file, link and folder of the server's as it is now.
+    fn as_left(&self) -> Result<BTreeMap<String, Left>, String> {
+        let mut left = BTreeMap::new();
+        let mut whole = true;
+        let walked = folder::walk(&self.dir, Instant::now() + CHANGES, &mut |met| match met {
+            Met::Entry(entry) => {
+                if let Ok(path) = std::str::from_utf8(entry.path) {
+                    if entry.is_dir() || self.entries.contains_key(path) {
+                        left.insert(path.to_string(), entry.left());
+                    }
+                }
+                true
+            }
+            // what is in it is not found, as if it was gone
+            Met::Shut(_) => true,
+            Met::TooMany => {
+                whole = false;
+                false
+            }
+        });
+        walked.map_err(|err| format!("the run's folder: {err}"))?;
+        if whole {
+            Ok(left)
+        } else {
+            Err("the run's folder has more than the server looks through".to_string())
+        }
+    }
+
+    /// The files, links and folders that a build did not leave alone since [`Self::stamp`], also one that is now as it was: cargo
+    /// may have built what was there between, and [`Self::changes`] does not say it. A folder that only got or lost a name is
+    /// left alone; one that was moved or put back is not, with all in it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::changes`].
+    pub(super) fn touched(&self) -> Result<Vec<String>, String> {
+        let now = self.as_left()?;
+        let mut moved: Vec<String> = Vec::new();
+        let mut touched = Vec::new();
+        for (path, left) in &self.left {
+            let is_file = self.entries.contains_key(path);
+            let same = now.get(path).is_some_and(|now| {
+                // a name that comes or goes sets both times of its folder, and a move of the folder only the one
+                let named = !is_file && now.inode == left.inode && now.changed == now.modified;
+                (now.inode, now.changed) == (left.inode, left.changed) || named
+            });
+            if !same && !is_file {
+                moved.push(format!("{path}/"));
+            }
+            // a folder comes before what is in it
+            if !same || moved.iter().any(|folder| path.starts_with(folder)) {
+                touched.push(path.clone());
+            }
+        }
+        Ok(touched)
+    }
+
+    /// The files whose path `is_of` takes, with the time each came with.
+    pub(super) fn files_where(&self, is_of: impl Fn(&str) -> bool) -> Vec<(&str, Option<SystemTime>)> {
+        let files = self.entries.iter().filter_map(|(path, entry)| match entry {
+            Entry::File { modified, .. } => Some((path.as_str(), *modified)),
+            Entry::Link(_) => None,
+        });
+        files.filter(|(path, _)| is_of(path)).collect()
+    }
+
     /// What became of the tree, path by path, as the server finds it: no link followed, and no list of the run's read. For
     /// after the container has ended, when nothing writes here any more. A run that hides a change behind the old size and
     /// time of a file only loses that change.
@@ -360,8 +537,6 @@ impl TreeCopy {
     /// # Errors
     ///
     /// When the run left more than the server looks through.
-    // for a tool that brings files back: none does yet
-    #[allow(dead_code)]
     pub fn changes(&self) -> Result<Vec<Change>, String> {
         let mut seen: HashSet<&str> = HashSet::new();
         let mut shut: HashSet<String> = HashSet::new();
@@ -454,7 +629,7 @@ impl TreeCopy {
             },
         )) = before
         else {
-            return changed(What::Added, false, entry.size());
+            return changed(What::Added, cfg!(unix) && entry.mode() & 0o111 != 0, entry.size());
         };
         let mode_changed = cfg!(unix) && entry.mode() & 0o777 != *mode;
         let same = entry.size() == *size
@@ -660,7 +835,7 @@ impl Checkout {
     }
 
     /// The folder of a component in the tree: where it is in the checkout, so paths in a run's output are the host's.
-    fn place(&self, component: &Loaded) -> String {
+    pub(super) fn place(&self, component: &Loaded) -> String {
         match component.dir.strip_prefix(&self.top) {
             Ok(relative) => relative.to_string_lossy().replace('\\', "/"),
             Err(_) => format!("{ELSEWHERE}/{}", component.name),
@@ -668,7 +843,6 @@ impl Checkout {
     }
 
     /// The folder of `component` in the tree.
-    #[cfg(test)]
     pub(crate) fn place_of(&self, component: &str) -> Option<String> {
         self.loaded
             .iter()
@@ -693,7 +867,7 @@ pub(super) fn swapped(dir: &Path, swaps: &[Swap]) -> PathBuf {
 /// Whether a file's name is one that usually holds a secret, with what people add to one (`id_ed25519_work`,
 /// `credentials-prod.json`, `.env-prod`): an untracked one stays out of a run even when no ignore rule names it. A name that
 /// source has too (`CredentialServices.xml`, `secrets.rs`) is not.
-pub(super) fn secret_name(path: &str) -> bool {
+pub(crate) fn secret_name(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
     let stem = name.trim_start_matches('.').split('.').next().unwrap_or_default();
     let extension = name.rsplit_once('.').filter(|(before, _)| !before.is_empty());
@@ -854,6 +1028,13 @@ fn add_worktree(
         changed: base.map(Base::changed),
         dir,
     })
+}
+
+/// [`add_worktree`] of the whole worktree `dir`, with nothing written.
+pub(crate) fn look(git: &Git, swaps: &[Swap], dir: &Path, max_bytes: u64) -> Result<InTree, String> {
+    let mut copy = TreeCopy::unwritten(max_bytes, "agent-run-disk-mb");
+    let files = listed(git, dir)?.files;
+    add_worktree(&mut copy, git, swaps, dir.to_path_buf(), &files, "")
 }
 
 /// Put a whole checkout in `copy`, for a run for the component `asked` (any when `None`): the framework's files, then those

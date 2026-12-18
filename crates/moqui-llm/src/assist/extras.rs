@@ -715,11 +715,17 @@ pub(super) fn events(caller: &Caller, params: &Params) -> Answer {
     let run = caller.run(&run_id)?;
     let after = params.int("after").unwrap_or(0).max(0);
     let stored = quietly(|| events::stored_after(&caller.facade, &run_id, after, 1000))?;
+    // a client that polls hears nothing live: what the run's workers do now comes with its events
+    let workers = run.caps.has(crate::tools::caps::WORKERS) && !run.state.is_terminal();
+    let tasks = workers
+        .then(|| super::workers::open_cards(caller, &run.conversation_id, caller.has_permission("AgentAdmin")))
+        .transpose()?;
     Ok(json!({
         "events": stored.iter().map(events::StoredEvent::to_json).collect::<Vec<_>>(),
         "lastEventSeq": stored.last().map_or(after, |event| event.seq),
         "statusId": run.state.status_id(),
         "state": run.state.wire(),
+        "tasks": tasks,
     }))
 }
 

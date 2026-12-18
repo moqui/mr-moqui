@@ -19,6 +19,7 @@ fn memory() -> MemDriver {
         store: Arc::new(Mutex::new(BTreeMap::new())),
         whole: Arc::default(),
         tape: None,
+        locks: None,
     }
 }
 
@@ -220,4 +221,45 @@ fn a_distinct_select_returns_each_value_once() {
         .query("SELECT DISTINCT \"geo_id\" FROM \"place\" ORDER BY \"name\" ASC", &[])
         .unwrap_err();
     assert!(refused.message().contains("ORDER BY"), "{}", refused.message());
+}
+
+/// Where rows are locked, threads that read a row for update and add to it lose no addition, and a reader of a row that
+/// is let go sees what was committed last.
+#[test]
+fn rows_read_for_update_are_held_until_the_end_of_the_transaction() {
+    let locks = RowLocks {
+        keys: BTreeMap::from([("count".to_string(), "id".to_string())]),
+        held: Mutex::default(),
+        freed: std::sync::Condvar::new(),
+    };
+    let driver = Arc::new(MemDriver {
+        locks: Some(Arc::new(locks)),
+        ..memory()
+    });
+    let mut check = driver.connect().unwrap();
+    let insert = "INSERT INTO \"count\" (\"id\", \"number\") VALUES (?, ?)";
+    check
+        .execute(insert, &[Value::string("a"), Value::string("0")])
+        .unwrap();
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            let driver = Arc::clone(&driver);
+            std::thread::spawn(move || {
+                let mut connection = driver.connect().unwrap();
+                for _ in 0..25 {
+                    connection.begin().unwrap();
+                    let held = "SELECT \"number\" FROM \"count\" WHERE \"id\" = ? FOR UPDATE";
+                    let rows = connection.query(held, &[Value::string("a")]).unwrap();
+                    let number: u32 = cell(&rows[0], "number").parse().unwrap();
+                    let update = "UPDATE \"count\" SET \"number\" = ? WHERE \"id\" = ?";
+                    let next = Value::string((number + 1).to_string());
+                    connection.execute(update, &[next, Value::string("a")]).unwrap();
+                    connection.commit().unwrap();
+                }
+            })
+        })
+        .collect();
+    threads.into_iter().for_each(|thread| thread.join().unwrap());
+    let rows = check.query("SELECT \"number\" FROM \"count\"", &[]).unwrap();
+    assert_eq!(cell(&rows[0], "number"), "200");
 }

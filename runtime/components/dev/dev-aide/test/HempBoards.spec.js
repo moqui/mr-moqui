@@ -287,3 +287,29 @@ feature(
         }
     }
 )
+
+// propose_edit's board: an agent gives shapes and links, and the server makes the file's text, which the editor opens and
+// Boards.js would save; its links may be to HEMP items, and nothing else it may not hold gets in.
+feature("what an agent draws on a board file is made by the server, beside what is there", {
+    expect() {
+        const make = parameters => {
+            const out = ec.service.sync().name("org.moqui.devaide.BoardServices.make#HempBoardText").parameters(parameters).call() || {}
+            const error = String(ec.message.getErrorsString() || "")
+            ec.message.clearErrors()
+            return Object.assign({}, out, {error})
+        }
+        const items = [{text: "Pack", link: "hemp:hbrd-site:story/Pack#a1pck"}, {text: "Ship"}]
+        const drawn = make({text: SCENE, board: {items, links: [{from: "Pack", to: "Ship"}], frame: "Flow"}})
+        drawn.error == "" && drawn.words == 'Draws 2 shapes ("Pack", "Ship") and 1 arrow in the new frame "Flow".\nWith a link to hemp:hbrd-site:story/Pack#a1pck'
+        boards().sceneProblem(drawn.text) == ""
+        const scene = JSON.parse(drawn.text)
+        scene.elements.map(e => e.id) == ["t1", "r1", "pack", "pack-text", "ship", "ship-text", "pack-to-ship", "flow"]
+        scene.elements.every(e => e.version >= 1) && scene.elements.slice(2).every(e => e.index)
+        const changed = make({text: drawn.text, board: {changes: [{id: "ship", delete: true}]}})
+        changed.words.startsWith('Deletes the rectangle "Ship"') && !changed.text.includes("pack-to-ship")
+        make({text: drawn.text, board: {changes: [{id: "ship", x: 0, y: 40}]}}).words.includes("overlaps")
+        make({text: "", board: {items: [{text: "First"}]}}).text.includes('"First"')
+        make({text: SCENE, board: {items: [{text: "x", link: "javascript:alert(1)"}]}}).error.includes("a web address, hemp:, artifact:, mailto:")
+        make({text: SCENE, board: {items: [{shape: "iframe"}]}}).error.includes("iframe is no shape")
+    }
+})

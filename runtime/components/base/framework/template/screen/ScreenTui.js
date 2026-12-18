@@ -432,7 +432,7 @@ $w("]");
             const $isTransition = !!$made && $made.isTransition();
             if ($isTransition && !$made.isReadOnly()) $link.writes = true;
             ${kind ? `$link.kind = ${jsString(kind)};` : ""}
-            ${attr(node, "btn-type") ? `$link.btnType = ${jsString(attr(node, "btn-type"))};` : ""}${keyOfNode(node) ? `$link.shortcut = ${jsString(keyOfNode(node))};` : ""}
+            ${attr(node, "btn-type") ? `$link.btnType = ${S.attrText(node, "btn-type")};` : ""}${keyOfNode(node) ? `$link.shortcut = ${jsString(keyOfNode(node))};` : ""}
             ${attr(node, "icon") ? `$link.icon = String(${S.expandExpr(attr(node, "icon"))} || "");` : ""}
             ${attr(node, "badge") ? `$link.badge = String(${S.expandNoL10nExpr(attr(node, "badge"))} || "");` : ""}
             ${attr(node, "tooltip") ? `$link.tooltip = String(${S.expandExpr(attr(node, "tooltip"))} || "");` : ""}
@@ -665,6 +665,8 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
             const buttonText = attr(widget, "text") ? `String(${S.expandExpr(attr(widget, "text"))} || "")` : emptyTitle ? '""' : `String(${S.localizedTitle(widget.parent)} || "")`;
             return `{kind:${jsString(widget.name)},text:${attr(widget, "icon") ? `(${buttonText}.trim() ? ${buttonText} : $iconLabel(${jsString(attr(widget, "icon"))}, ""))` : buttonText}${widget.name === "submit" && attr(widget, "confirmation") ? `,confirm:String(${titleOf(attr(widget, "confirmation"))} || "")` : ""}${widget.name === "submit" ? shortcutProp(widget) : ""}}`;
         }
+        // a status-chip in a field is a strong label of its text (a form's label has no tone)
+        if (widget.name === "status-chip") return `((c) => ({kind:"label",text:c ? c.text : "",style:"strong"}))(${chipValue(widget)})`;
         if (widget.name === "label") {
             // a label whose condition fails shows nothing
             const text = `String(${S.labelTextExpr(widget)} || "")`;
@@ -824,8 +826,14 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
         return walk(layout);
     };
 
+    // A status-chip's {text, color, statusId} as an expression, null when its condition fails or it has no text (Big-Reviews1 5.1).
+    const chipValue = (widget) => S.statusChipValue(widget);
+    // A status-chip as a text node: strong, its color the tone the terminal draws it in (an older terminal ignores the tone).
+    const chipNode = (widget, idExpr) => `((c) => (c ? {t:"text"${idExpr ? `,id:${idExpr}` : ""},text:c.text,style:"strong",tone:c.color} : ""))(${chipValue(widget)})`;
+
     const cellText = (widget) => {
         if (widget.name === "password") return '""';
+        if (widget.name === "status-chip") return `((c) => (c ? c.text : ""))(${chipValue(widget)})`;
         const field = fieldNodeOf(widget);
         if (field && SECRET.has((attr(field, "name") || "").toLowerCase())) return '""';
         if (widget.name === "link") {
@@ -930,6 +938,8 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
             return body ? `(() => {\n${body}})()` : '""';
         }
         if (widget.name === "editable") return fieldObject(field, sub, widget, rowFieldOpts(field, false)) || '""';
+        // a status-chip is a text in its tone
+        if (widget.name === "status-chip") return chipNode(widget, null);
         // A container-dialog of a row (an Edit per row): the dialog node its statements write, with the row's values,
         // its id made the row's; the client offers it on F10 and Enter.
         if (widget.name === "container-dialog") {
@@ -1850,7 +1860,7 @@ $closeRender();
             const header = child(node, "box-header");
             const title = header ? attr(header, "title") : "";
             const body = node.children.filter((kid) => kid.name !== "box-toolbar").map((kid) => kid.source || "").join("");
-            const code = `$openChildren({t:"box",id:$uid(${jsString(idOf(node))}),title:${titleOf(title)},type:${jsString(attr(node, "type"))},initial:${jsString(attr(node, "initial"))}${attr(node, "initial") ? ",memory:$screenKey()" : ""}});
+            const code = `$openChildren({t:"box",id:$uid(${jsString(idOf(node))}),title:${titleOf(title)},type:${S.attrText(node, "type")},initial:${jsString(attr(node, "initial"))}${attr(node, "initial") ? ",memory:$screenKey()" : ""}});
 ${regionCode(node, child(node, "box-toolbar"), "toolbar")}${body}$closeChildren();
 `;
             // a condition is the host's, as a section's (sri.checkCondition); one that failed is an error node in the box's place
@@ -1928,6 +1938,8 @@ ${regionCode(node, child(node, "box-toolbar"), "toolbar")}${body}$closeChildren(
         "label": stmt((node) => guarded(node, attr(node, "encode") === "false"
             ? `{\n    const $text = $htmlPlain(${S.labelTextExpr(node)}, false);\n    if (!$blank($text)) $emit({t:"text",id:$uid(${jsString(idOf(node))}),text:$text${attr(node, "type") && attr(node, "type") !== "span" ? `,style:${jsString(attr(node, "type"))}` : ""}});\n}\n`
             : `$emit({t:"text",id:$uid(${jsString(idOf(node))}),text:${S.labelTextExpr(node)}${attr(node, "type") && attr(node, "type") !== "span" ? `,style:${jsString(attr(node, "type"))}` : ""}});\n`)),
+        // a status-chip: a strong text in the chip's color as its tone (Big-Reviews1 5.1)
+        "status-chip": stmt((node) => S.statusChipCode(node, `$emit({t:"text",id:$uid(${jsString(idOf(node))}),text:$chip.text,style:"strong",tone:$chip.color});`)),
         // a click-to-edit text in a container (Task Summary's status, name and description); in a field it is the field's widget
         "editable": stmt((node) => {
             if (fieldNodeOf(node)) return "";

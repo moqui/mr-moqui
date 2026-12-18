@@ -55,6 +55,16 @@ pub(super) enum Size {
     Late,
 }
 
+/// What tells that a file, folder or link is as it was left: a program may set the time it was modified, and not the time it
+/// was changed in any way, as by another text, a new name or that time itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Left {
+    pub inode: u64,
+    /// Seconds and nanoseconds.
+    pub changed: (i64, i64),
+    pub modified: (i64, i64),
+}
+
 #[cfg(unix)]
 pub(super) use unix::*;
 
@@ -126,6 +136,17 @@ mod unix {
         /// What tells a file with more names than one from another; `None` for one with a single name.
         pub(in super::super) fn shared(&self) -> Option<u64> {
             (self.is_file() && self.stat.st_nlink > 1).then_some(self.stat.st_ino)
+        }
+
+        /// [`Left`] of it now.
+        #[allow(clippy::unnecessary_cast)] // another width on another system
+        pub(in super::super) fn left(&self) -> super::Left {
+            let stat = &self.stat;
+            super::Left {
+                inode: stat.st_ino as u64,
+                changed: (stat.st_ctime as i64, stat.st_ctime_nsec as i64),
+                modified: (stat.st_mtime as i64, stat.st_mtime_nsec as i64),
+            }
         }
 
         /// The file itself, when it still is one.
@@ -280,6 +301,13 @@ mod unix {
         Some(room.f_bavail.saturating_mul(room.f_frsize))
     }
 
+    /// How many files more may be made where `dir` is, and how many there may be in all; `None` where that has no limit.
+    #[allow(clippy::unnecessary_cast, clippy::useless_conversion)] // another width on another system
+    pub(in super::super) fn free_files(dir: &Path) -> Option<(u64, u64)> {
+        let room = rustix::fs::statvfs(dir).ok()?;
+        (room.f_files > 0).then_some((room.f_favail as u64, room.f_files as u64))
+    }
+
     /// The bytes of the files on `dir`'s disk that the processes of container `id` hold open and have taken out of their
     /// folders, so that no walk meets them. [`Size::Unknown`] when one of them shuts its descriptors to this user
     /// (`PR_SET_DUMPABLE`). 0 where the system does not say: only Linux does.
@@ -302,40 +330,90 @@ mod unix {
             if !std::fs::read_to_string(process.join("cgroup")).is_ok_and(|groups| groups.contains(id)) {
                 continue;
             }
-            let open = match descriptors(&process) {
-                Ok(open) => open,
-                Err(err) if err.kind() == ErrorKind::PermissionDenied => return Size::Unknown,
-                Err(_) => continue,
-            };
-            for open in open.flatten() {
-                looked += 1;
-                if looked > DESCRIPTORS || (looked.is_multiple_of(256) && Instant::now() > until) {
-                    return Size::Late;
-                }
-                if let Ok(meta) = std::fs::metadata(open.path()) {
-                    if meta.is_file() && meta.nlink() == 0 && meta.dev() == disk {
-                        files.insert(meta.ino(), meta.blocks().saturating_mul(512));
-                    }
-                }
+            if let Some(why) = taken_out(&process, disk, &mut files, &mut looked, until) {
+                return why;
             }
         }
         Size::Bytes(files.values().sum())
     }
 
-    /// The descriptors of `process` (its folder in `/proc`). One that is ending shuts them for a moment, and one that ended
-    /// and is not waited for yet has none.
-    fn descriptors(process: &Path) -> Result<std::fs::ReadDir> {
+    /// Add the files on `disk` that `process` (its folder in `/proc`) holds open and that are in no folder any more to `files`, by
+    /// their inodes with their bytes; `looked` counts the descriptors of all. Why the bytes are not known, when they are not; a
+    /// process that is gone holds none.
+    pub(in super::super) fn taken_out(
+        process: &Path,
+        disk: u64,
+        files: &mut std::collections::BTreeMap<u64, u64>,
+        looked: &mut usize,
+        until: Instant,
+    ) -> Option<Size> {
+        use std::os::unix::fs::MetadataExt;
+        let open = match descriptors(process) {
+            Ok(open) => open,
+            Err(err) if err.kind() == ErrorKind::PermissionDenied => return Some(Size::Unknown),
+            Err(_) => return None,
+        };
+        for open in open {
+            *looked += 1;
+            if *looked > DESCRIPTORS || (looked.is_multiple_of(256) && Instant::now() > until) {
+                return Some(Size::Late);
+            }
+            if let Ok(meta) = std::fs::metadata(open) {
+                if meta.is_file() && meta.nlink() == 0 && meta.dev() == disk {
+                    files.insert(meta.ino(), meta.blocks().saturating_mul(512));
+                }
+            }
+        }
+        None
+    }
+
+    /// The descriptors of `process` (its folder in `/proc`), by the threads it has left: its first one may have ended while
+    /// another writes on, and a thread may have files of its own. Threads whose descriptors have the same numbers share them.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::PermissionDenied`] when a thread that goes on shuts them, and another when the process is gone.
+    pub(in super::super) fn descriptors(process: &Path) -> Result<Vec<std::path::PathBuf>> {
+        let mut tables: std::collections::BTreeMap<Vec<std::ffi::OsString>, std::path::PathBuf> = Default::default();
+        for thread in std::fs::read_dir(process.join("task"))?.flatten() {
+            let thread = thread.path();
+            let open = match of_thread(&thread) {
+                Ok(open) => open,
+                Err(err) if err.kind() == ErrorKind::PermissionDenied => return Err(err),
+                Err(_) => continue,
+            };
+            let mut numbers: Vec<std::ffi::OsString> = open.flatten().map(|open| open.file_name()).collect();
+            numbers.sort();
+            tables.entry(numbers).or_insert_with(|| thread.join("fd"));
+        }
+        let of = |(numbers, folder): (Vec<std::ffi::OsString>, std::path::PathBuf)| {
+            numbers.into_iter().map(move |number| folder.join(number))
+        };
+        Ok(tables.into_iter().flat_map(of).collect())
+    }
+
+    /// Whether the thread that `/proc/<pid>/stat` or a thread's own says this of has ended, or is ending: from when it gives back its memory,
+    /// which takes a large one a tenth of a second, its descriptors are shut to everyone, though it writes no more.
+    pub(in super::super) fn ended(stat: &str) -> bool {
+        const EXITING: u32 = 0x4;
+        // `<pid> (<name>) <state> <ppid> <pgrp> <session> <tty> <tpgid> <flags> ...`, where a name may hold anything
+        let mut fields = stat
+            .rsplit_once(')')
+            .map_or("", |(_, rest)| rest)
+            .split_ascii_whitespace();
+        let state = fields.next();
+        let flags = fields.nth(5).and_then(|flags| flags.parse::<u32>().ok());
+        matches!(state, Some("Z" | "X") | None) || flags.is_some_and(|flags| flags & EXITING != 0)
+    }
+
+    /// The descriptors of a thread (its folder in `/proc`). One that [`ended`] has none to count.
+    fn of_thread(process: &Path) -> Result<std::fs::ReadDir> {
         for _ in 0..3 {
             match std::fs::read_dir(process.join("fd")) {
                 Err(err) if err.kind() == ErrorKind::PermissionDenied => {}
                 opened => return opened,
             }
-            // `<pid> (<name>) <state> ...`, where a name may hold anything
-            let stat = String::from_utf8_lossy(&std::fs::read(process.join("stat"))?).into_owned();
-            let state = stat
-                .rsplit_once(')')
-                .and_then(|(_, rest)| rest.trim_start().chars().next());
-            if matches!(state, Some('Z' | 'X') | None) {
+            if ended(&String::from_utf8_lossy(&std::fs::read(process.join("stat"))?)) {
                 return Err(ErrorKind::NotFound.into());
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -560,6 +638,20 @@ mod other {
             None
         }
 
+        pub(in super::super) fn left(&self) -> super::Left {
+            let nanos = self.meta.modified().ok().and_then(|time| {
+                let since = time.duration_since(std::time::UNIX_EPOCH).ok()?;
+                i64::try_from(since.as_secs())
+                    .ok()
+                    .map(|secs| (secs, i64::from(since.subsec_nanos())))
+            });
+            super::Left {
+                inode: 0,
+                changed: nanos.unwrap_or_default(),
+                modified: nanos.unwrap_or_default(),
+            }
+        }
+
         pub(in super::super) fn open(&self) -> Option<File> {
             File::open(self.at).ok()
         }
@@ -633,6 +725,10 @@ mod other {
     }
 
     pub(in super::super) fn free_bytes(_dir: &Path) -> Option<u64> {
+        None
+    }
+
+    pub(in super::super) fn free_files(_dir: &Path) -> Option<(u64, u64)> {
         None
     }
 

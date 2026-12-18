@@ -21,8 +21,9 @@
 //! write runs under the sim fence ([`fence::enter_sim`]): only entity writes go on, into the overlay; a resource write, a
 //! notification, mail, a remote call, a print or a write of the agent's own records (which a sim leaves on production)
 //! is refused, so the preview reaches nothing outside the sim. A write that fails, one that would do any of those, or
-//! a sim poisoned by a rolled-back transaction that wrote, is "failed in preview". Only a build with the overlay (the embedded Postgres of `crates/moqui-host/src/db/
-//! sim.rs`) can preview ([`available`]); elsewhere the card has no Preview effects.
+//! a sim poisoned by a rolled-back transaction that wrote, is "failed in preview". Only a build with the overlay (the
+//! embedded Postgres of `crates/moqui-drivers/src/sim.rs`) can preview ([`available`]); elsewhere the card has no
+//! Preview effects.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -339,7 +340,9 @@ fn run_write(factory: &Arc<ExecutionContextFactory>, target: &PreviewTarget<'_>)
                 .map(|_| ())
                 .map_err(|failed| Error::new(failed.message().to_string()))
         }
-        TargetKind::Tool | TargetKind::File | TargetKind::Plan => Err(Error::new("this kind of write has no preview")),
+        TargetKind::Tool | TargetKind::File | TargetKind::Plan | TargetKind::Landing => {
+            Err(Error::new("this kind of write has no preview"))
+        }
     }
 }
 

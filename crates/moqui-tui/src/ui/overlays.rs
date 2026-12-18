@@ -38,6 +38,7 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                             id: format!("{id}#loading"),
                             text: "Loading…".to_string(),
                             style: "quote".to_string(),
+                            tone: String::new(),
                         });
                     }
                     body_box(paint, session, breakpoints, canvas, class, &title, &nodes);
@@ -105,10 +106,34 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
             Overlay::AssistSettings(settings) => settings_box(paint, settings, canvas),
             Overlay::Prompt(prompt) => {
                 let mut lines = match prompt.then {
-                    PromptThen::AssistText => {
-                        // a message of several lines, the cursor at its end
-                        let text = format!("{}_", prompt.text);
-                        text.split('\n').map(|line| format!("{line:<50}")).collect()
+                    PromptThen::AssistText | PromptThen::WorkerAnswer { .. } => {
+                        // a text of several lines, as much of it as the box has room for, with the cursor in it
+                        let end = prompt.text.chars().count();
+                        let at = match prompt.then {
+                            PromptThen::WorkerAnswer { cursor, .. } => cursor.min(end),
+                            _ => end,
+                        };
+                        let (before, after): (String, String) = (
+                            prompt.text.chars().take(at).collect(),
+                            prompt.text.chars().skip(at).collect(),
+                        );
+                        let width = usize::from(canvas.width).saturating_sub(4).clamp(1, 76);
+                        let cursor_line = folded(&format!("{before}_"), width).len().saturating_sub(1);
+                        let all = folded(&format!("{before}_{after}"), width);
+                        // the frame, a blank line, the keys, and the line that says there is more
+                        let room = usize::from(canvas.height).saturating_sub(5).max(1);
+                        let from = (cursor_line + 1).saturating_sub(room);
+                        let below = all.len().saturating_sub(from + room);
+                        let mut lines: Vec<String> = all
+                            .into_iter()
+                            .skip(from)
+                            .take(room)
+                            .map(|line| format!("{line:<50}"))
+                            .collect();
+                        if from + below > 0 {
+                            lines.push(format!("({from} lines above, {below} below)"));
+                        }
+                        lines
                     }
                     PromptThen::AssistConfirm => {
                         let dot = if paint.theme.ascii { '*' } else { '•' };
@@ -122,6 +147,7 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                     match prompt.then {
                         PromptThen::SaveFind(_) => "Enter=Save  Esc=Cancel",
                         PromptThen::AssistText => "Alt+Enter=Send  Esc=Back to the composer",
+                        PromptThen::WorkerAnswer { .. } => "Alt+Enter=Send this text  Esc=Cancel",
                         PromptThen::AssistConfirm | PromptThen::AssistCode(_) => "Enter=Confirm  Esc=Cancel",
                         PromptThen::AssistName | PromptThen::AssistTurns => {
                             "Enter=Save (empty: the default)  Esc=Cancel"
@@ -156,11 +182,16 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                     }
                     ConfirmKind::Approval(card) if card.plan.is_some() => ("Review the plan", card.lines.clone()),
                     ConfirmKind::Approval(card) => ("Assist asks to", card.lines.clone()),
+                    ConfirmKind::Answer(answer) => ("The answer of a worker", answer.lines()),
                 };
-                if let ConfirmKind::Approval(_) = &confirm.kind {
+                if let ConfirmKind::Approval(_) | ConfirmKind::Answer(_) = &confirm.kind {
                     // cut to the box here, so no line goes on past its edge
                     let width = usize::from(canvas.width).saturating_sub(4).clamp(1, 76);
-                    let all: Vec<String> = lines.iter().flat_map(|line| crate::layout::wrap(line, width)).collect();
+                    let all: Vec<String> = match &confirm.kind {
+                        // every character of it, as it would be sent
+                        ConfirmKind::Answer(_) => folded(&lines.join("\n"), width),
+                        _ => lines.iter().flat_map(|line| crate::layout::wrap(line, width)).collect(),
+                    };
                     // the frame, a blank line, the line that says there is more, and the buttons, one to a line at worst
                     let around = 4 + confirm.choices().len();
                     let height = usize::from(canvas.height);
@@ -386,6 +417,33 @@ fn clear_around(paint: &mut Painter, rect: Rect, canvas: Rect) {
 }
 
 /// A small centered box of text lines; answers where it is.
+/// The lines of `text` in `width` columns, each broken after a space where it has one, with every character kept.
+fn folded(text: &str, width: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.split('\n') {
+        let mut rest: Vec<char> = line.chars().collect();
+        loop {
+            let mut wide = 0;
+            let fits = rest
+                .iter()
+                .take_while(|ch| {
+                    wide += display_width(ch.encode_utf8(&mut [0; 4]));
+                    wide <= width
+                })
+                .count();
+            if fits >= rest.len() {
+                out.push(rest.into_iter().collect());
+                break;
+            }
+            let space = rest[..fits].iter().rposition(|ch| *ch == ' ').map(|at| at + 1);
+            let left = rest.split_off(space.unwrap_or(fits).max(1));
+            out.push(rest.into_iter().collect());
+            rest = left;
+        }
+    }
+    out
+}
+
 fn small_box(paint: &mut Painter, canvas: Rect, title: &str, lines: &[String]) -> Rect {
     let widest = lines
         .iter()

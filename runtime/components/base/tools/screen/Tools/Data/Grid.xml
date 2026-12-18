@@ -382,7 +382,8 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="calcSave" method="post" begin-transaction="false" authz-action="all">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.calc.CalcServices.save#CalcDocument').parameters({roomId: context.roomId, title: context.title || null,
-                definitionId: context.definitionId || null, userGroupId: context.userGroupId || null}).call() || {}
+                definitionId: context.definitionId || null, userGroupId: context.userGroupId || null,
+                makePrivate: context.userGroupId === ''}).call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()
             ec.web.sendJsonResponse(Object.assign({}, out, {errors}))
@@ -436,6 +437,45 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
+
+    <!-- what Assist does with the rows shown and with the sheet of calc mode (docs/ai/Assist.md "Sheets and data grids"). The entity
+        is the one the grid shows now, which the page's state says: the URL's is the one it opened with -->
+    <agent-skill><![CDATA[
+        Rows of the database, for administrators. entity in the state is the grid's; in calc mode roomId is the sheet's. Read rows before you
+        change them and send their _stamp back. A save is of data others use: change only what was asked. Sheets: write formulas beside the data sheet.
+    ]]></agent-skill>
+    <agent-tool name="grid_read" title="Read rows" authz-action="view">
+        <in-parameters>
+            <parameter name="entity" required="true"/>
+            <parameter name="columns" type="List"/>
+            <parameter name="filter" type="List"><parameter name="one" type="Map"><parameter name="field"/>
+                <parameter name="type"><description>=, !=, like, starts, ends, &lt;, &lt;=, >, >=, in, empty, !empty</description></parameter><parameter name="value" type="Object"/></parameter></parameter>
+            <parameter name="sort" type="List"><parameter name="one" type="Map"><parameter name="field"/><parameter name="dir"/></parameter></parameter>
+            <parameter name="page" type="Integer"/><parameter name="size" type="Integer"/>
+        </in-parameters>
+        <actions><script>return ec.resource.script('component://tools/template/GridTools.js').read(context)</script></actions>
+    </agent-tool>
+    <agent-tool name="grid_count" title="Count rows" authz-action="view">
+        <in-parameters>
+            <parameter name="entity" required="true"/>
+            <parameter name="filter" type="List"><description>As grid_read's</description><parameter name="one" type="Map"/></parameter>
+        </in-parameters>
+        <actions><script>return ec.resource.script('component://tools/template/GridTools.js').total(context)</script></actions>
+    </agent-tool>
+    <agent-tool name="grid_save" title="Save rows" authz-action="all">
+        <description>In one transaction, all or none.</description>
+        <in-parameters>
+            <parameter name="entity" required="true"/>
+            <parameter name="updates" type="List"><parameter name="row" type="Map"><parameter name="pk" type="Map"/><parameter name="stamp"><description>_stamp</description></parameter><parameter name="fields" type="Map"/></parameter></parameter>
+            <parameter name="creates" type="List"><parameter name="row" type="Map"><parameter name="fields" type="Map"/></parameter></parameter>
+            <parameter name="deletes" type="List"><parameter name="row" type="Map"><parameter name="pk" type="Map"/><parameter name="stamp"/></parameter></parameter>
+        </in-parameters>
+        <preview><script>return ec.resource.script('component://tools/template/GridTools.js').previewSave(context)</script></preview>
+        <actions><script>return ec.resource.script('component://tools/template/GridTools.js').save(context)</script></actions>
+    </agent-tool>
+    <agent-tool-include name="sheet_read" location="component://tools/screen/Dashboards/CalcGrid.xml"/>
+    <agent-tool-include name="sheet_edit" location="component://tools/screen/Dashboards/CalcGrid.xml"/>
+    <agent-tool-include name="sheet_save" location="component://tools/screen/Dashboards/CalcGrid.xml"/>
 
     <widgets>
         <render-mode>

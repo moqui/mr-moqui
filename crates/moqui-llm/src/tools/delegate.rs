@@ -175,6 +175,7 @@ impl DelegateTool {
         spec.title = remote.name.clone();
         spec.lazy = true;
         spec.may_pause = true;
+        spec.goes_out = true;
         Self(spec, remote)
     }
 
@@ -553,6 +554,8 @@ pub(crate) fn request_approval(
         preview: PreviewMode::None,
         handoff: None,
         always_asks: false,
+        place: approval::ActPlace::Live,
+        kept: Json::Null,
         plan_allows: None,
         asks: None,
         facts: Json::Null,

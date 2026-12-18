@@ -153,6 +153,7 @@ the user services call.
 | `hasPermission(permissionId)` | Whether the user has the permission |
 | `isInGroup(userGroupId)` | Whether the user is in the group |
 | `isPermissionWithheld(userPermissionId)` | Whether the session's user turned the permission off for agents in Assist settings and this session is narrowed so (an agent's run): `hasPermission` is false for it then, and a screen can say why it hides an action the user holds. False outside a narrowing and for a permission that restricts (never withheld) |
+| `withheldArtifactGroupIds()` | The artifact groups the session's user turned off for agents in Assist settings, when this session is narrowed so (an agent's run), as a list in id order; empty outside a narrowing. The framework leaves their allow and always-allow records out of the user's checks (a deny stays), so code that reads `ArtifactAuthz` records itself leaves the same ones out |
 | `heldBeyond(userId)` | Why the user may not act as or on that account (bounded delegation: the account is in a privileged group the user is not in, or holds through a current group a sealed permission the user lacks), or null when they may |
 | `getUserGroupIdSet(userId)` | The group ids of the current user, or of the user given, as a list (so it works as the value of an `in` condition) |
 | `visitId`, `visit` | The `moqui.server.Visit` of the session, its id and the record as a map; null outside one |
@@ -205,6 +206,7 @@ transaction ([Services](../logic/Services.md)). The lists are arrays, empty when
 | `addPublic(message, type)` | A message that a public site or portal may also show; it is in `messages` and `publicMessages` |
 | `addError(message, errorClass)` | An error: a refusal, which a web answer gives the status 400 (a body that throws is a fault, 500: [Services](../logic/Services.md#the-status-of-an-answer-with-errors)); with an `errorClass` (as `errorClass(err)` gives it) one of that class: `fault` (500), `authenticationRequired` (401), `unauthorized` (403) |
 | `addValidationError(form, field, serviceName, message)` | An error for one field of a form or service; its message is also in `errors` |
+| `addReportError(message, field)` | A validation error a screen adds on purpose for a value of its own request it could not read (a find field's date), knowing its widgets are safe to show with it. It is a validation error in every other respect; while each error held is one (and no service call was skipped), the screen's sections keep their widgets below the errors' box, where any other error replaces them ([JS-Screen-Scripts](JS-Screen-Scripts.md)) |
 | `addFault(message)` | An error that is a fault, not a refusal: the work failed (a caught exception, a remote that did not answer), so a web answer is a 500 and a client tries the request again. Use it where a script catches a failure and records it ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)) |
 | `hasError()` | Whether there is an error |
 | `hasFault()` | Whether an error now held is a fault (`addFault`, a service body that threw), so a web answer with it is a 500 |
@@ -366,8 +368,9 @@ Change sets, version notes and change logs are described in
 | `extractArchive(source, target, limits)` | Unpacks an archive under a location, within the limits |
 | `writeZip(target, entries)` | A zip of the files at the entries' locations (`[{path, location, stored}]`), each deflated, or with `stored` true as it is (a file already compressed, such as a map archive): `{count, size, failures: [{path, error}]}` |
 | `writeTarGz(target, entries)` | A `.tar.gz` of entries |
-| `extractText(location, cacheKey, maxChars, cacheOnly)` | The text of a PDF, spreadsheet or text file (100000 characters), kept under `runtime://tmp/file-text` by the key; `""` when it has none; null with `cacheOnly` when not extracted yet |
-| `readSheetPreview(location, sheetName, maxRows, maxCols)` | The first rows of a sheet (100 by 26): `{sheetNames, sheetName, rows, truncated}`; null when it is not a spreadsheet |
+| `extractText(location, cacheKey, maxChars, cacheOnly)` | The text of a PDF, spreadsheet or text file (100000 characters), kept under `runtime://tmp/file-text` by the key; `""` when it has none; null with `cacheOnly` when not extracted yet. A spreadsheet not read because no slot freed for it throws and keeps nothing, so a later call reads it |
+| `readSheetPreview(location, sheetName, maxRows, maxCols)` | The first rows of a sheet (100 by 26), each cell's text cut at 1000 characters: `{sheetNames, sheetName, rows, truncated}`; null when it is not a spreadsheet or is refused (an xls, or past the checks `readSheet` names) |
+| `readSheet(source, options)` | One sheet of a spreadsheet (xlsx, xlsm, xlsb or ods, found from the content) as a CSV's rows, in native code: `{sheetNames, sheetName, rows, rowNumbers}`, each row a list of texts from the first used column, as wide as the widest, `""` for an empty cell, a row with no value left out, and `rowNumbers` each row's row in the sheet (from 1); null when it is not a spreadsheet. An xls (Excel 97-2003) is refused: save it as xlsx or ods. `source` is a location (read as a stream), a `Uint8Array`, an uploaded file or a stream. A cell is its saved value: a formula is never calculated, a whole number has no decimals (a code typed as a number has already lost its leading zeros), a date is ISO with no zone (`2024-03-01`, `2024-03-01T12:30:00`, a time alone `08:30:00`), a boolean `true` or `false`, an error cell its code (`#DIV/0!`). `options`: `sheetName`, else `sheetIndex` (0); and limits that refuse the sheet with the limit named, never cut it short: `maxBytes` (16 MiB of file), `maxRows` (10000 with a value), `maxColumns` (200), `maxCellLength` (32767 characters) and `maxChars` (16 MiB of text in all); the grid, rows by width, is at most twice `maxRows` by `maxColumns` cells, from 100,000 to 2 million. Before the file is parsed it is refused when its zip's parts expand past 64 MiB, an XML part does not parse cleanly, it holds more than 100,000 of a kind of style, 1,048,576 shared strings, 10,000 sheets, or 100,000 defined names or relationships (the workbook part the package names is read as XML whatever its name), or it is an ods whose repeated rows and cells would make more than that many cells or 64 MiB of text when the reader builds it (it builds an ods whole), or that the check cannot read as the reader does (a malformed attribute, a cell inside a cell, an end tag that does not match, two parts of one name in the reader's lookup). An xlsx or xlsb sheet is read cell by cell and refused as soon as it passes a limit; an ods sheet is held to the limits after it is built. The server reads at most 4 books at once, at most 2 of them for one user and 1 for the Drive's background text extraction (`extractText`); a read waits up to 30 seconds for its turn, then is refused. The import wizard reads a workbook through it |
 | `readSqlite(source, options)` | Runs read-only SQL on a SQLite file in native code: `{tables: [{name, type, sql}], userVersion, results: {key: rows}}`. `source` and `options.wal` (its write-ahead log) are a location, a `Uint8Array`, an uploaded file or a stream. `options.queries` is `{key: sql}` or `{key: {sql, params}}`. Each row is an object by column name; an INTEGER past 2^53 is its digits as a string, a BLOB a `Uint8Array`. Limits: `maxRows` (1000000 in all), `maxBytes` (1 GiB a file), `timeoutSeconds` (60). The file is read from a private copy that is removed after the call; a statement that writes is refused. See [Fast-Bulk-Import.md](Fast-Bulk-Import.md) |
 | `makeGrant(key, subject, ttlSeconds)` | A signed grant for the subject, valid `ttlSeconds` (3600); with no key of the script's own, `ec.user.serverGrant` |
 | `checkGrant(key, subject, token)` | Whether the token is a valid grant of the same key and subject |
@@ -765,10 +768,26 @@ end of the script.
 `filterByCondition` and `getDataDocuments`.
 
 Operators are names: `equals` (`=`), `not-equals` (`!=`, `<>`), `less` (`<`), `greater` (`>`), `less-equals` (`<=`),
-`greater-equals` (`>=`), `like`, `not-like`, `in`, `not-in`, `between`, `not-between`, `is-null`, `is-not-null`. Java's other
-spellings are taken too: `not-equal`, `less-than`, `greater-than`, `less-than-equal-to`, `greater-than-equal-to`,
-`IN`, `NOT IN`, `BETWEEN`, `LIKE`, `NOT LIKE`, `IS NULL`, `IS NOT NULL`. The value of `in` and `not-in` is a list or
-comma separated text; of `between` and `not-between` a list of the low and the high value. The join operators are `and` and `or`.
+`greater-equals` (`>=`), `like`, `not-like`, `contains`, `not-contains`, `begins`, `in`, `not-in`, `between`,
+`not-between`, `is-null`, `is-not-null`. Java's other spellings are taken too: `not-equal`, `less-than`, `greater-than`,
+`less-than-equal-to`, `greater-than-equal-to`, `IN`, `NOT IN`, `BETWEEN`, `LIKE`, `NOT LIKE`, `IS NULL`, `IS NOT NULL`.
+The value of `in` and `not-in` is a list or comma separated text; of `between` and `not-between` a list of the low and the
+high value. The join operators are `and` and `or`.
+
+`like` is SQL `LIKE`: the value is the pattern, its `%` and `_` wildcards, on every field (a `text-fts` one too) and
+every database. `contains` (the text anywhere in the field), `not-contains` and `begins` (the field starts with it) take
+the text as typed: its `%`, `_` and `!` are those characters, escaped, and the SQL is `LIKE ? ESCAPE '!'`. Search text a
+user typed goes in `contains` or `begins`, never into a `like` pattern; with `ignoreCase` (or `.ignoreCase()`) either
+compares without regard to case. A null value of any of these is `IS NULL` (`IS NOT NULL` for the negations), as for
+`equals`, and an empty text matches every row whose field is not null (`contains ''` is `LIKE '%%'`): leave the condition
+out for an empty search, as an `econdition`'s `ignore-if-empty="true"` does. For a search box over several fields,
+`makeContains(fields, text)` makes every word match one of them. Full-text search is the search facade's ([`ec.search`](#ecsearch)), not a find operator.
+
+```js
+ec.entity.find("moqui.agent.AgentConversation")
+    .condition(ec.entity.conditionFactory.makeCondition("title", "contains", "50%", false, true))
+    .list(); // titles with "50%" in them, any case
+```
 
 | Member | |
 |---|---|
@@ -779,9 +798,13 @@ comma separated text; of `between` and `not-between` a list of the low and the h
 | `makeConditionToField(field, operator, toField)` | One field against another |
 | `makeConditionDate(fromField, thruField, moment, ignoreIfEmpty, ignore)` | From and thru date fields that cover the moment, or now; null when ignored |
 | `makeConditionWhere(sql)` | A SQL fragment used as written; null for empty text |
+| `makeContains(fields, text)` | A search by word: every word of the text (split on spaces, the first 10) `contains` in one of the fields (a list, or one name), ignoring case and taken as typed; null when the text has no word, so an empty search adds no condition |
 | `getTrueCondition()` | A condition every row meets |
 | `comparisonOperatorFromEnumId(enumId)` | The operator name of a `ComparisonOperator` enumeration id (`ENTCO_LESS` is `less`), or null |
 | `makeActionConditionDirect(field, operator, from, value, toField, ignoreCase, ignoreIfEmpty, orNull, ignore)` | The condition of one `econdition` element, null when skipped; generated code only |
+
+A join operator is `and` or `or`, in any case, or empty for `and`; any other (a typo such as `"OR "`) is an error, where Java
+took it as `and`.
 
 A condition:
 
@@ -929,6 +952,7 @@ Service calls, jobs and the HTTP client.
 | `softValidate(flag)` | Input that fails validation is danger messages, not errors, and the call returns no results |
 | `multi(flag)` | One call for each row of `name_N` parameters, in one transaction |
 | `throwOnError(flag)` | A failed call throws an error with its kind, in place of error messages |
+| `optional(flag)` | An optional call: `call()` answers `{out, failure}`, `failure` null when it worked, else `{kind, code, reason}` (kind `refusal`, `unauthorized`, `authenticationRequired`, `fault` or `skipped`). It runs in a transaction of its own and takes its errors back; with errors standing it does not run and they stay ([JS-Service-Scripts, An optional call](JS-Service-Scripts.md#an-optional-call)) |
 | `noRememberParameters()` | The artifact hit of the call does not keep its parameters |
 | `generic(flag)` | The call is a generic tool's, of a service a request names (Tools › Service Run; a `ServiceJob`'s run is one too): an entity-auto write, nested records included, of an entity no generic write takes (`WebUtilities.isGenericWriteRefused`; a secret-config one but for a member of `ADMIN`), or of a `UserAccount` that sets a password field or changes an existing account's identity field, fails and writes nothing, as Service REST refuses it. A defined service runs as any call does |
 | `distribute(flag)` | Accepted; the call runs on this server |
@@ -1392,7 +1416,7 @@ header.from=a.org"`) is never a result. In every build (`moqui_lib::mail_auth`, 
 
 | Member | |
 |---|---|
-| `authVerdict(headers, from, trusted)` | `"pass"`, `"fail"` or null for the From address `from` (`ann@a.org` or `Ann <ann@a.org>`). `headers` is the raw header block (`headersString`), or a list of the `Authentication-Results` values, topmost first; `trusted` is an authserv-id or a list of them. `"fail"` when any field's first DMARC result is `fail`. `"pass"` only from the topmost field, when its authserv-id is one of `trusted` and its first DMARC result passed with `header.from` the From domain, or its first DKIM result passed with `header.d` (or `header.i`) that very domain (strict alignment). A lower field of a trusted id, another server's, another domain's or a later result of a method counts for nothing. With `trusted` empty there is no pass |
+| `authVerdict(headers, from, trusted)` | `"pass"`, `"fail"` or null for the From address `from` (`ann@a.org` or `Ann <ann@a.org>`). `headers` is the raw header block (`headersString`), or a list of the `Authentication-Results` values, topmost first; `trusted` is an authserv-id or a list of them. `"fail"` when any field's first DMARC result is `fail` for the From domain (its `header.from` that domain, or none named; a mailing list's upstream failure for the author's domain is not one). `"pass"` only from the topmost field, when its authserv-id is one of `trusted` and its first DMARC result passed with `header.from` the From domain, or its first DKIM result passed with `header.d` (or `header.i`) that very domain (strict alignment). A lower field of a trusted id, another server's, another domain's or a later result of a method counts for nothing. With `trusted` empty there is no pass |
 
 ## Differences from Moqui Java
 
@@ -1449,7 +1473,7 @@ Members Moqui Java does not have.
 | `ec.context` | Property reads and writes, `in`, `delete`, `Object.keys` |
 | `ec.user` | `defaultLocale`, `defaultTimeZone`, `passwordRules`, `loginRules`, `endVisit`, `hashPassword`, `passwordsMatch`, `checkOldPassword`, `checkCountedCode`, `takeFactorCode`, `countFailedLogin`, `accountMaySignIn`, `accountOpen`, `canonicalUsername`, `initialAdminLocal`, `initialAdminAllowed`, `singleUseCodeHash`, `randomCode`, `randomString`, `serverGrant`, `checkServerGrant`, `totpSecret`, `totpCodeValid`, `totpCodeStep`, `totpUri`, `timestampMillis` |
 | `ec.l10n` | `getAvailableTimeZones`, `getAvailableLocales`, the time zone argument of `format`, `addPeriod` |
-| `ec.resource` | `makeChangeSet`, `putContent`, `getLastChange`, `getChildChanges`, `getChangeLog`, `getTreeSize`, `getContentAddress`, `restoreVersion`, `getVersionBytes`, `textDiff`, `readLines`, `digest`, `digestBytes`, `protectContent`, `readProtectedContent`, `readObservedContent`, `releaseProtectedContent`, `digestText`, `hmac`, `gunzip`, `extractArchive`, `writeZip`, `writeTarGz`, `extractText`, `readSheetPreview`, `readSqlite`, `makeThumbnail`, `makeStickerThumbnail`, `makePdfPreview`, `imageAvailable`, `makeGrant`, `checkGrant`, `writePrivateFile`, `markdownHtml`, `code128Svg`, `barcodeSvg`, `parseGs1`, `isValidGs1CheckDigit`, `theme`; version notes on a reference's `putText`, `putBytes` and `putStream`, and `getVersionDiff` |
+| `ec.resource` | `makeChangeSet`, `putContent`, `getLastChange`, `getChildChanges`, `getChangeLog`, `getTreeSize`, `getContentAddress`, `restoreVersion`, `getVersionBytes`, `textDiff`, `readLines`, `digest`, `digestBytes`, `protectContent`, `readProtectedContent`, `readObservedContent`, `releaseProtectedContent`, `digestText`, `hmac`, `gunzip`, `extractArchive`, `writeZip`, `writeTarGz`, `extractText`, `readSheetPreview`, `readSheet`, `readSqlite`, `makeThumbnail`, `makeStickerThumbnail`, `makePdfPreview`, `imageAvailable`, `makeGrant`, `checkGrant`, `writePrivateFile`, `markdownHtml`, `code128Svg`, `barcodeSvg`, `parseGs1`, `isValidGs1CheckDigit`, `theme`; version notes on a reference's `putText`, `putBytes` and `putStream`, and `getVersionDiff` |
 | `ec.artifactExecution` | `runAsSystem`, `runAsUser`, `isPermitted`, `isPermittedOwn` |
 | `ec.entity` | `checkTables`, `runSqlStatement`, `testConfConnection`, `runSqlCountConf`, `runSqlUpdateConf`; EntityFind `forNoKeyUpdate`, `purge`; the `forNoKeyUpdate` argument of `findRelated` and `findRelatedOne`; EntityValue `getEntityNamePretty`, and fields and relationships as properties; EntityList as an array with the Array methods |
 | `ec.service` | `throwOnError`, `nextCronExecution`, `restApi.resolveService`, `passAuthority`, `ssoAvailable`; RestClient `addPropertyHeader`, `bodyBytes`, `multipart`, `streamFrom`, `followRedirects`, `denyInternal`, `allowInternal`, `send`; response `bytes` |

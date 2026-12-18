@@ -1127,8 +1127,8 @@ fn a_spec_runs_a_screens_tools_for_agents() {
         dir.join("screen/webroot/Board.xml"),
         r#"<screen require-authentication="false"><parameter name="boardId"/><agent-skill>Draw.</agent-skill>
             <agent-tool name="board_draw" title="Draw" document="boardId"><description>Adds shapes.</description>
-                <in-parameters><parameter name="boardId"/><parameter name="items" type="List"/></in-parameters>
-                <preview><script>return `adds ${items.length}`</script></preview>
+                <in-parameters><parameter name="boardId"/><parameter name="items" type="List"/><parameter name="color"/></in-parameters>
+                <preview><script>return {words: `adds ${items.length}`, tells: color ? [] : ['items']}</script></preview>
                 <take-back><script>return { gone: inverse }</script></take-back>
                 <actions><script>return { on: boardId, shapes: items.map((item) => item.shape), inverse: items.length }</script></actions></agent-tool>
             <widgets><label text="board"/></widgets></screen>"#,
@@ -1157,7 +1157,7 @@ feature("a tool", {
         assert.equal(offered.tools.length, 1)
         const tool = offered.tools[0]
         assert.equal(`${tool.name} ${tool.document} ${tool.readOnly} ${tool.hasPreview}`, "board_draw boardId false true")
-        assert.equal(Object.keys(tool.inputSchema.properties).join(), "items")
+        assert.equal(Object.keys(tool.inputSchema.properties).sort().join(), "color,items")
         const drawn = agentTool(page, "board_draw", { items: [{ shape: "note" }] })
         assert.equal(drawn.on, "B1")
         assert.equal(drawn.shapes.join(), "note")
@@ -1166,6 +1166,8 @@ feature("a tool", {
         assert.equal(`${undo.inverse} ${undo.value.on} ${undo.messages.length}`, "2 B1 0")
         assert.equal(agentTool(page, "board_draw", { items: [1, 2] }, { takeBack: undo.inverse }).gone, 2)
         assert.equal(agentTool(page, "board_draw", { items: [1, 2] }, { preview: true }), "adds 2")
+        assert.deepEqual(agentTool(page, "board_draw", { items: [1, 3] }, { untold: true }), [])
+        assert.deepEqual(agentTool(page, "board_draw", { items: [1, 3], color: "red" }, { untold: true }), ["color", "items"])
         assert.throws(() => agentTool(page, "board_draw", { boardId: "B2" }), /is the page's/)
         assert.throws(() => agentTool(page, "no_tool"), /has no tool no_tool/)
     },

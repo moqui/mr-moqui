@@ -30,7 +30,7 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use serde_json::json;
 
-use crate::git::Mode;
+use crate::git::{Git, Mode, Status};
 use crate::roots::{Root, ROOT_ENTITY};
 use crate::tier::Tier;
 use crate::vcs::{audit_git, git_write_root};
@@ -74,13 +74,13 @@ pub enum Ending {
     Keep { tell: bool },
 }
 
-/// What becomes of a worktree whose conversation ended, by its `git status --porcelain` (`None` when it could not be
-/// read, which keeps it: nothing is removed that was not seen clean) and whether its user was told already.
+/// What becomes of a worktree whose conversation ended, by why it would be kept ([`removal_refusal`]) and whether its user was
+/// told already.
 #[must_use]
-pub fn ending(porcelain: Option<&str>, already_told: bool) -> Ending {
-    match porcelain {
-        Some(porcelain) if removal_refusal("", porcelain, false).is_none() => Ending::Remove,
-        _ => Ending::Keep { tell: !already_told },
+pub fn ending(kept: Option<&str>, already_told: bool) -> Ending {
+    match kept {
+        None => Ending::Remove,
+        Some(_) => Ending::Keep { tell: !already_told },
     }
 }
 
@@ -117,14 +117,73 @@ pub fn default_branch(tag: &str) -> String {
     format!("agent/{}", tag_of(tag))
 }
 
-/// Why a worktree may not be removed now: it has uncommitted changes (`git status --porcelain`) and they are not to be
-/// discarded.
+/// `branch`, or the first of `branch-2`, `branch-3` and so on that is not there.
+fn first_free(branch: &str, there: impl Fn(&str) -> bool) -> String {
+    let more = (2..1000).map(|at| format!("{branch}-{at}"));
+    std::iter::once(branch.to_string())
+        .chain(more)
+        .find(|branch| !there(branch))
+        .unwrap_or_else(|| branch.to_string())
+}
+
+/// Why a worktree with `status` would lose something by its removal: uncommitted changes, with how many of them are files that
+/// were touched and that a filter of git's config changes, of which it is not known whether they are.
 #[must_use]
-pub fn removal_refusal(label: &str, porcelain: &str, discard: bool) -> Option<String> {
-    let changed = porcelain.lines().filter(|line| !line.trim().is_empty()).count();
-    (changed > 0 && !discard).then(|| {
-        format!("{label} has uncommitted changes in {changed} files: commit them first, or remove it discarding them")
+pub fn removal_refusal(status: &Status) -> Option<String> {
+    let changed = status.entries.len();
+    let filtered = status.entries.iter().filter(|entry| entry.filtered).count();
+    let unknown = match filtered {
+        0 => String::new(),
+        _ => format!(" (of {filtered} it is not known: git runs a filter on them, and they were touched)"),
+    };
+    (changed > 0).then(|| format!("uncommitted changes in {changed} files{unknown}"))
+}
+
+/// What would be lost with the worktree `root`, or why that is not known; `None` when nothing is. A worktree with a submodule is
+/// never clean, as to git: what is in that is not looked into.
+fn losses(context: &Context, root: &Root) -> Option<String> {
+    let git = context.git();
+    let status = match git.status(&root.path, &["--untracked-files=all"]) {
+        Ok(status) => status,
+        Err(err) => return Some(format!("changes that could not be read ({err})")),
+    };
+    removal_refusal(&status).or_else(|| match git.read(&root.path, &["ls-files", "--stage", "-z"]) {
+        Ok(listed) => listed
+            .split('\0')
+            .any(|entry| entry.starts_with("160000 "))
+            .then(|| "a submodule, which is not looked into".to_string())
+            .or_else(|| kept_submodules(&git, &root.path)),
+        Err(err) => Some(format!("files that could not be read ({err})")),
     })
+}
+
+/// Whether git keeps the repository of a submodule with the worktree at `path`, one taken out of its index too: it goes with the
+/// worktree, and with it the commits that were made in it. So git removes no such worktree unless it is forced.
+fn kept_submodules(git: &Git, path: &Path) -> Option<String> {
+    let unread = |why: &str| Some(format!("submodules that could not be read ({why})"));
+    let modules = match git.read(path, &["rev-parse", "--git-path", "modules"]) {
+        Ok(modules) => path.join(modules.trim_end_matches('\n')),
+        Err(err) => return unread(&err.to_string()),
+    };
+    match std::fs::read_dir(modules) {
+        Ok(mut entries) => entries
+            .next()
+            .map(|_| "the commits of a submodule, which are not looked into".to_string()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => unread(&err.to_string()),
+    }
+}
+
+/// Remove the worktree `root` of `main`, which holds nothing to keep or is to go all the same. Git is told not to look through
+/// it first: it would compare a file that a filter changes with what is committed, and its status has no filter run.
+fn remove(context: &Context, main: &Root, root: &Root) -> Result<(), LibError> {
+    let location = root.path.display().to_string();
+    let args = ["worktree", "remove", "--force", &location];
+    context
+        .git()
+        .run(&main.path, Mode::QuietWrite, &args, &[], None)?
+        .checked("worktree remove")
+        .map(|_| ())
 }
 
 /// The worktree roots of an agent's conversation that `user_id` made, each as (the main root's id, the worktree root's
@@ -230,11 +289,10 @@ fn may_remove(root: &Root) -> bool {
 }
 
 fn root_json(context: &Context, root: &Root) -> serde_json::Value {
-    let porcelain = context
+    let changes = context
         .git()
-        .read(&root.path, &["status", "--porcelain"])
-        .unwrap_or_default();
-    let changes = porcelain.lines().filter(|line| !line.trim().is_empty()).count();
+        .status(&root.path, &[])
+        .map_or(0, |status| status.entries.len());
     let branch = context
         .git()
         .read(&root.path, &["rev-parse", "--abbrev-ref", "HEAD"])
@@ -273,7 +331,8 @@ fn get_worktrees(
 }
 
 /// `create#Worktree`: a worktree of `rootId` for an agent's session (`conversationId`), on `branch` (a new
-/// `agent/<tag>` by default, or an existing branch not checked out elsewhere), kept as a temporary root.
+/// `agent/<tag>` by default, or an existing branch not checked out elsewhere), kept as a temporary root. With `newBranch` the
+/// branch is never one that is there, which may be anyone's.
 fn create_worktree(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -310,11 +369,32 @@ fn create_worktree(
     if tag_of(&tag).is_empty() {
         return Err(LibError::new("a worktree's conversation id has letters or digits"));
     }
-    let branch = match text(parameters, "branch").trim() {
+    let there = |branch: &str| {
+        let name = format!("refs/heads/{branch}");
+        let found = context
+            .git()
+            .read(&main.path, &["rev-parse", "--verify", "--quiet", &name]);
+        found.is_ok_and(|out| !out.trim().is_empty())
+    };
+    let new_only = flag(parameters, "newBranch");
+    let named = text(parameters, "branch").trim().to_string();
+    let branch = match named.as_str() {
+        // that of a worktree the conversation had before stays when the worktree goes
+        "" if new_only => first_free(&default_branch(&tag), there),
         "" => default_branch(&tag),
         named => named.to_string(),
     };
     crate::vcs::valid_branch(&branch)?;
+    let exists = there(&branch);
+    if !exists {
+        crate::vcs::valid_new_branch(&branch)?;
+    }
+    if exists && new_only {
+        return Err(LibError::new(format!(
+            "{} has a branch {branch} already: name a new one",
+            main.label
+        )));
+    }
     let worktrees = context.factory.runtime_dir().join(DIR);
     std::fs::create_dir_all(&worktrees).map_err(|err| LibError::new(format!("{}: {err}", worktrees.display())))?;
     let dir = worktree_dir(&worktrees, &main.id, &tag);
@@ -322,13 +402,6 @@ fn create_worktree(
         return Err(LibError::new(format!("{} is there already", dir.display())));
     }
     let dir_text = dir.display().to_string();
-    let exists = context
-        .git()
-        .read(
-            &main.path,
-            &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")],
-        )
-        .is_ok_and(|out| !out.trim().is_empty());
     let args: Vec<&str> = if exists {
         vec!["worktree", "add", &dir_text, &branch]
     } else {
@@ -348,6 +421,7 @@ fn create_worktree(
     row.set("label", Value::string(&label));
     row.set("worktreeOf", Value::string(main.path.display().to_string()));
     row.set("worktreeBranch", Value::string(&branch));
+    row.set("worktreeBranchMade", Value::string(if exists { "N" } else { "Y" }));
     row.set("worktreeUserId", Value::string(&user));
     if !conversation.is_empty() {
         row.set("conversationId", Value::string(&conversation));
@@ -399,9 +473,12 @@ fn remove_worktree(
         )));
     }
     let discard = flag(parameters, "discardChanges");
-    let porcelain = context.git().read(&root.path, &["status", "--porcelain"])?;
-    if let Some(why) = removal_refusal(&root.label, &porcelain, discard) {
-        return Err(LibError::new(why));
+    let lost = losses(&context, root);
+    if let Some(lost) = lost.as_ref().filter(|_| !discard) {
+        return Err(LibError::new(format!(
+            "{} has {lost}: commit them first, or remove it discarding them",
+            root.label
+        )));
     }
     let branch = context
         .git()
@@ -409,15 +486,7 @@ fn remove_worktree(
         .map(|out| out.trim().to_string())
         .unwrap_or_default();
     let location = root.path.display().to_string();
-    let mut args = vec!["worktree", "remove"];
-    if discard {
-        args.push("--force");
-    }
-    args.push(&location);
-    context
-        .git()
-        .run(&main.path, Mode::Write, &args, &[], None)?
-        .checked("worktree remove")?;
+    remove(&context, main, root)?;
     if let Some(row) = crate::roots::root_row(&context.facade, &root.path) {
         row.delete(&context.facade)?;
     }
@@ -425,7 +494,7 @@ fn remove_worktree(
         &context,
         main,
         "worktree-remove",
-        json!({ "location": location, "branch": branch, "discarded": discard && !porcelain.trim().is_empty() }),
+        json!({ "location": location, "branch": branch, "discarded": lost.is_some() }),
     );
     let mut out = Parameters::new();
     out.insert("branch".into(), Value::string(&branch));
@@ -440,18 +509,18 @@ fn remove_worktree(
 }
 
 /// Tell a worktree's user it was kept when its conversation ended, as a notification that stays until read.
-fn tell_kept(root: &Root, main: &Root, changes: usize) {
+fn tell_kept(root: &Root, main: &Root, lost: &str) {
     let Some(user) = root.worktree_user_id.as_deref().filter(|user| !user.is_empty()) else {
         return;
     };
     let message = json!({
-        "rootId": root.id, "mainRootId": main.id, "location": root.path.display().to_string(), "changes": changes,
+        "rootId": root.id, "mainRootId": main.id, "location": root.path.display().to_string(), "kept": lost,
     });
     let sent = moqui_core::notify::NotificationMessage::new()
         .topic("DevAideWorktreeKept")
         .user_id(user)
         .title(format!(
-            "The Assist session of {} ended: its worktree is kept, with uncommitted changes in {changes} files",
+            "The Assist session of {} ended: its worktree is kept, with {lost}",
             root.label
         ))
         .link(format!("/qapps/dev/Workspace?rootId={}", root.id))
@@ -601,19 +670,16 @@ fn end_one(context: &Context, root: &Root) -> Result<bool, LibError> {
     if !in_worktrees(context.factory.runtime_dir(), &root.path) {
         return Err(LibError::new(format!("{} is not in runtime/{DIR}", root.label)));
     }
-    let porcelain = context.git().read(&root.path, &["status", "--porcelain"]).ok();
+    let lost = losses(context, root);
     let row = crate::roots::root_row(&context.facade, &root.path);
     let already_told = row.as_ref().is_some_and(|row| {
         row.get("worktreeEndedDate")
             .is_some_and(|date| !moqui_lib::object::is_empty(date))
     });
-    match ending(porcelain.as_deref(), already_told) {
+    match ending(lost.as_deref(), already_told) {
         Ending::Remove => {
             let location = root.path.display().to_string();
-            context
-                .git()
-                .run(&main.path, Mode::Write, &["worktree", "remove", &location], &[], None)?
-                .checked("worktree remove")?;
+            remove(context, main, root)?;
             if let Some(row) = row {
                 row.delete(&context.facade)?;
             }
@@ -633,10 +699,7 @@ fn end_one(context: &Context, root: &Root) -> Result<bool, LibError> {
                     row.set("worktreeEndedDate", moqui_core::user::now_value());
                     row.update(&context.facade)?;
                 }
-                let changes = porcelain
-                    .as_deref()
-                    .map_or(0, |text| text.lines().filter(|line| !line.trim().is_empty()).count());
-                tell_kept(root, main, changes);
+                tell_kept(root, main, lost.as_deref().unwrap_or("changes"));
             }
             Ok(false)
         }

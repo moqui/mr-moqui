@@ -932,6 +932,21 @@ impl DevTools {
 /// The places of a list kept for results the agent may not use that match better than every one it may.
 const BETTER_PLACES: usize = 3;
 
+/// The best `places` of what is done elsewhere, in rank order, with one at least for the best of `of_agents`, the tools of
+/// other agents: many screens have a tool named by one of the words, and which agent to switch to is no such match.
+fn shared(mut of_agents: Vec<(i64, Found)>, of_screens: Vec<(i64, Found)>, places: usize) -> Vec<(i64, Found)> {
+    let rank = |found: &mut Vec<(i64, Found)>| found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    rank(&mut of_agents);
+    let kept = (places > 0 && !of_agents.is_empty()).then(|| of_agents.remove(0));
+    let mut others = of_agents;
+    others.extend(of_screens);
+    rank(&mut others);
+    others.truncate(places - usize::from(kept.is_some()));
+    others.extend(kept);
+    rank(&mut others);
+    others
+}
+
 /// The best `limit` of `found` (each with its score, in rank order): those the agent may use first, but with up to
 /// [`BETTER_PLACES`] places for others that score higher than all of them. A service named by the words asked for is
 /// then told of, though many usable ones match one word each.
@@ -1099,25 +1114,23 @@ pub(super) fn services_text(
             (score, found)
         }));
         // the tool that does it, in another agent, is the answer rather than one more match: it keeps its place
-        elsewhere = dev.map(|dev| dev.matching(&query)).unwrap_or_default();
-        elsewhere.extend(
-            screens
-                .map(|screens| screens.matching(text, BETTER_PLACES, |name| catalog.get(name).is_some()))
-                .unwrap_or_default()
-                .into_iter()
-                .map(|found| {
-                    let line = Found {
-                        status: entry_status_for(&found.entry, judge).0,
-                        head: found.entry.name.clone(),
-                        title: entry_title(&found.entry).trim_end_matches('.').to_string(),
-                        why: format!("a tool of {}: screen go there first", found.paths.join(", ")),
-                    };
-                    (found.score, line)
-                }),
-        );
-        elsewhere.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-        total += elsewhere.len();
-        elsewhere.truncate(BETTER_PLACES.min(limit.saturating_sub(1)));
+        let of_agents = dev.map(|dev| dev.matching(&query)).unwrap_or_default();
+        let of_screens: Vec<(i64, Found)> = screens
+            .map(|screens| screens.matching(text, BETTER_PLACES, |name| catalog.get(name).is_some()))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|found| {
+                let line = Found {
+                    status: entry_status_for(&found.entry, judge).0,
+                    head: found.entry.name.clone(),
+                    title: entry_title(&found.entry).trim_end_matches('.').to_string(),
+                    why: format!("a tool of {}: screen go there first", found.paths.join(", ")),
+                };
+                (found.score, line)
+            })
+            .collect();
+        total += of_agents.len() + of_screens.len();
+        elsewhere = shared(of_agents, of_screens, BETTER_PLACES.min(limit.saturating_sub(1)));
     }
     let mut found = best_of(scored, limit - elsewhere.len());
     found.extend(elsewhere.into_iter().map(|(_, found)| found));

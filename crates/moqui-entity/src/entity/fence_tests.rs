@@ -213,6 +213,30 @@ fn a_remote_permit_lets_only_its_origin_through_and_never_in_a_sim() {
 }
 
 #[test]
+fn a_thread_kept_in_calls_nothing_whatever_permits_it() {
+    let origin = "https://a.example:443";
+    let refused = || check_remote(origin, "MCP a").is_err() && check_effect(Effect::RemoteCall, "HTTP GET x").is_err();
+    let kept = keep_in();
+    assert!(refused(), "with no fence");
+    assert!(check_effect(Effect::Mail, "x").is_ok(), "remote calls alone");
+    let read = enter("tool run_tool");
+    {
+        let _permit = enter_remote("MCP a", origin);
+        assert!(refused());
+    }
+    {
+        let _lifted = lift();
+        assert!(refused());
+    }
+    drop(read);
+    drop(kept);
+    assert!(check_remote(origin, "MCP a").is_ok());
+    let _leaked = keep_in();
+    clear();
+    assert!(check_remote(origin, "MCP a").is_ok(), "nor does it outlast its work");
+}
+
+#[test]
 fn a_cleared_thread_is_not_fenced_and_a_late_guard_drop_is_harmless() {
     let guard = enter("leaked");
     clear();

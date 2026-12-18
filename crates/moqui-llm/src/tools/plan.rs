@@ -145,6 +145,10 @@ fn keep(ctx: &TurnContext<'_>, title: &str, text: &str, earlier: Option<&str>) -
     let Some(registered) = inventory::iter::<KeeperRegistration>.into_iter().next() else {
         return Ok(None);
     };
+    // a local worker under a manager elsewhere writes none, also in a turn of its user's
+    if let Some(refused) = crate::run::wall::refuse_write(ctx) {
+        return Err(refused);
+    }
     // the plan's file is what Plan may write, as a plan file of propose_edit is
     let _lifted = fence::lift();
     registered.keeper.keep(ctx, title, text, earlier)

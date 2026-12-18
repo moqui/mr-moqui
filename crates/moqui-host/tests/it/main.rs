@@ -156,6 +156,8 @@ mod sim_steps;
 mod sip;
 mod smtp;
 #[cfg(feature = "devtools")]
+mod landing;
+#[cfg(feature = "devtools")]
 mod spec_runs;
 mod ssh;
 mod sso;
@@ -178,6 +180,7 @@ mod wasm_browser;
 mod web_protection;
 mod web_scripts;
 mod web_streaming;
+mod workers;
 mod xmpp;
 mod xmpp_live;
 mod xmpp_s2s;

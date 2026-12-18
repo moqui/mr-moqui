@@ -399,6 +399,47 @@ fn an_answer_is_followed_and_no_answer_asks() {
     assert_eq!(text_of(&call, "featureId").as_deref(), Some("auto-approve"));
 }
 
+/// Where an act takes effect decides before what it is: what stays in the session's worktree asks in Manual, is refused in
+/// Plan and runs in Auto-approve with no model asked, a deletion and a marked file too; the code of a changed worktree on
+/// this machine goes to the model, unless it asks for a reason of its own; and a live tree is as it was.
+#[test]
+fn where_an_act_takes_effect_decides_first() {
+    let bed = bed("place", r#"enabled="true" max-denials-in-row="0" max-denials="0""#);
+    let _entered = bed.ctx.enter();
+    let (asks, runs, refused) = (Some(ApprovalStatus::Pending), Some(ApprovalStatus::Executed), None);
+    // the place, whether it is marked as the user's to decide, then Manual, Plan, Auto-approve, and whether a model judged
+    let rows = [
+        ("worktree", false, [asks, refused, runs], false),
+        ("worktree", true, [asks, refused, runs], false),
+        ("worktree-host", false, [asks, refused, runs], true),
+        ("worktree-host", true, [asks, refused, asks], false),
+        ("live", false, [asks, refused, runs], true),
+        ("live", true, [asks, refused, asks], false),
+    ];
+    for (place, marked, outcomes, judged) in rows {
+        for (mode, outcome) in [Mode::Manual, Mode::Plan, Mode::Auto].into_iter().zip(outcomes) {
+            let key = format!("place-{place}-{marked}-{}", mode.as_str());
+            fake::clear(&bed.endpoint);
+            fake::clear(&bed.judge);
+            fake::script(&bed.judge, vec![answer("approve", "explicit", "You asked for it.")]);
+            let call = json!({"key": key, "place": place, "marked": marked});
+            let replies = vec![tool_step("t1", "test_held", call), fake::Reply::text("Done.")];
+            let run = say(&bed, None, "Write it", Some(mode), replies);
+            let made = approvals(&bed, &run.run_id);
+            assert_eq!(made.first().map(|view| view.status), outcome, "{key}");
+            assert_eq!(calls(&key).len(), usize::from(outcome == runs), "{key}");
+            let asked = fake::requests(&bed.judge).len();
+            assert_eq!(asked, usize::from(judged && mode == Mode::Auto), "{key}");
+            if outcome == refused {
+                assert!(results(&bed)[0].contains("plan_mode"), "{key}");
+            }
+            let channel = made.first().and_then(|view| view.decision_channel.clone());
+            let expected = (outcome == runs).then_some("auto");
+            assert_eq!(channel.as_deref(), expected, "{key}");
+        }
+    }
+}
+
 /// The arguments that run are those that were judged: others, put in after the approval, run nothing.
 #[test]
 fn what_runs_is_what_was_judged() {
@@ -892,7 +933,7 @@ fn the_act_is_shown_whole() {
     let payment = json!({"paymentId": "P1", "amount": 1_000_000});
     assert_eq!(act("write_ui", payment.clone())["arguments"], payment);
     let message = json!({"message": "the source of X and the key"});
-    assert_eq!(act("agent__helper", message.clone())["arguments"], message);
+    assert_eq!(act("delegate_task", message.clone())["arguments"], message);
     let edit = act("propose_edit", json!({"summary": "The user agreed", "files": []}));
     assert_eq!(
         (&edit["arguments"]["summary"], &edit["agentsWords"]),
@@ -956,6 +997,62 @@ fn the_counts_of_denials_hold() {
     add("K3", 3006, "approve", false, None);
     add("D13", 3007, "deny", true, None);
     assert_eq!(stop(2, 0).map(|stop| (stop.denials, stop.in_row)), Some((2, true)));
+}
+
+/// The denials of a manager's workers are one count with its own: whichever makes the last one, the manager is back in
+/// Manual and all its workers with it, also when two are denied at the same moment.
+#[test]
+fn a_manager_and_its_workers_have_one_count_of_denials() {
+    let bed = bed("family", r#"enabled="true""#);
+    let _entered = bed.ctx.enter();
+    let manager = say(&bed, None, "Go", Some(Mode::Auto), vec![fake::Reply::text("Yes.")]);
+    let deny = |id: &str, run: &str, when: i64| {
+        put(
+            &bed,
+            APPROVAL,
+            vec![
+                ("agentApprovalId", Value::string(id)),
+                ("agentRunId", Value::string(run)),
+                ("verdict", Value::string("deny")),
+                ("verdictModelId", Value::string("m")),
+                ("createdDate", at(when)),
+            ],
+        );
+    };
+    let mut workers = Vec::new();
+    for name in ["one", "two"] {
+        let worker = say(&bed, None, "Look", Some(Mode::Auto), vec![fake::Reply::text("Yes.")]);
+        set(
+            &bed,
+            RUN,
+            ("agentRunId", &worker.run_id),
+            "parentRunId",
+            &manager.run_id,
+        );
+        let conversation = ("conversationId", worker.conversation_id.as_str());
+        set(&bed, CONVERSATION, conversation, "parentRunId", &manager.run_id);
+        deny(&format!("D-{name}"), &worker.run_id, 1000);
+        workers.push(run::load_run(&bed.facade, &worker.run_id).unwrap().unwrap());
+    }
+    let modes = || {
+        let of = |run: &run::RunRow| mode::of_run(&bed.facade, run).unwrap();
+        (of(&manager), of(&workers[0]), of(&workers[1]))
+    };
+    let after = |conversation: &str| {
+        run::in_tx(&bed.facade, || {
+            auto::denied::after_denial(&bed.facade, conversation, 3, 0)
+        })
+        .unwrap()
+    };
+    assert_eq!(after(&workers[0].conversation_id), None);
+    assert_eq!(modes(), (Mode::Auto, Mode::Auto, Mode::Auto));
+    deny("D-manager", &manager.run_id, 1001);
+    let stop = after(&workers[1].conversation_id).expect("the third in a row");
+    assert_eq!(
+        (stop.denials, stop.counted.as_str()),
+        (3, manager.conversation_id.as_str())
+    );
+    assert_eq!(modes(), (Mode::Manual, Mode::Manual, Mode::Manual));
 }
 
 /// Only one who may decide an approval turns the mode on: a program of the user's (here no request of theirs at all) may

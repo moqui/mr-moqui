@@ -17,6 +17,8 @@
 //! here it says where it is tested. The tools made from rows, remote agents' and MCP servers', are in moqui-llm's
 //! `tools/remote_tests.rs`, and a worker's writes in `approval/plan_tests.rs`.
 
+#![cfg(unix)]
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -73,6 +75,13 @@ fn table() -> Vec<(&'static str, Does)> {
             Does::Reads(json!({"file": "component://my-site/component.xml"})),
         ),
         ("data", Does::Reads(json!({"path": "/apps/system/Visit/VisitList"}))),
+        (
+            "delegate_task",
+            Does::Elsewhere(
+                "an agent's with workers: it gives work to one that only reads, and no other: moqui-llm run/tasks_tests.rs, \
+                 plan_gives_tasks_to_readers_alone",
+            ),
+        ),
         ("describe_tools", Does::Reads(json!({"names": ["plan_enum_update"]}))),
         ("discover", Does::Reads(json!({}))),
         ("find_tools", Does::Reads(json!({"text": "enumeration"}))),
@@ -109,6 +118,11 @@ fn table() -> Vec<(&'static str, Does)> {
             Does::Writes(vec![json!({"fact": "The office closes at five"})]),
         ),
         ("rule", Does::Reads(json!({"id": "C01"}))),
+        (
+            "container",
+            Does::Writes(vec![json!({"command": "ls", "keep": ["**"]})]),
+        ),
+        ("test_keeps", Does::Elsewhere("a test's, for container: spec_runs.rs")),
         (
             "run_specs",
             Does::Elsewhere(
@@ -163,6 +177,22 @@ fn table() -> Vec<(&'static str, Does)> {
                 ),
                 lazy("vcs", json!({"action": "push", "root": "my-site"})),
             ]),
+        ),
+        (
+            "task_cancel",
+            Does::Elsewhere("an agent's with workers: it stops one, which changes nothing but the run's own work"),
+        ),
+        (
+            "task_send",
+            Does::Elsewhere("an agent's with workers: to one that only reads, as delegate_task, and tested with it"),
+        ),
+        (
+            "task_status",
+            Does::Elsewhere("an agent's with workers: it reads how their tasks stand"),
+        ),
+        (
+            "task_wait",
+            Does::Elsewhere("an agent's with workers: it pauses until their tasks ended, and writes nothing"),
         ),
         ("write_ui", Does::Writes(vec![json!({"run": "saveIt"})])),
     ]

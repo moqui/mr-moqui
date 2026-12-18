@@ -13,7 +13,8 @@
  */
 
 //! A workbook file opened as a CalcGrid workbook (plans/archive/IronCalc-DB2.md CG1.5, CG5.3): the engine's reader for
-//! an xlsx it takes, else calamine's values with the formulas of an xls, xlsb or ods typed over them.
+//! an xlsx it takes, else calamine's values with the formulas of an xlsb or ods typed over them. An xls is refused
+//! (`moqui_core::service::spreadsheet::check_book`).
 
 use moqui_core::context::Error;
 use moqui_core::workbook;
@@ -22,23 +23,26 @@ use moqui_core::workbook::ironcalc::base::expressions::parser::Node;
 use crate::fill::CellData;
 
 /// A workbook file as a model: the engine's reader for an xlsx it takes, else the cells of each sheet as values
-/// (`read#Spreadsheet`'s reader: xls, xlsb, ods, and an xlsx without the parts the engine needs), read from the file
-/// once and written a sheet at a time (an xlsx or xlsb sheet is also parsed only then; calamine parses an xls or ods
-/// book whole when it opens), each value in its own cell: a sheet's rows start at its used area's first column, which
+/// (`read#Spreadsheet`'s reader: xlsb, ods, and an xlsx without the parts the engine needs), read from the file
+/// once and written a sheet at a time (an xlsx or xlsb sheet is also parsed only then; calamine parses an ods book
+/// whole when it opens, after [`check_book`](moqui_core::service::spreadsheet::check_book) held it to what it may
+/// make), each value in its own cell: a sheet's rows start at its used area's first column, which
 /// is not always A. A sheet that cannot be read, or is over the cell cap, is logged and left out, and its name is in
-/// the answer's second part; the workbook is refused only when no sheet could be read. The formulas of an xls, xlsb
+/// the answer's second part; the workbook is refused only when no sheet could be read. The formulas of an xlsb
 /// or ods sheet are then typed over its values ([`type_formulas`]), so the engine calculates them; no style is read.
 pub(crate) fn workbook_model(
     bytes: &[u8],
     name: &str,
 ) -> Result<(moqui_core::workbook::ironcalc::base::Model<'static>, Vec<String>), Error> {
-    // refused before either reader parses it (SEC-TLS-114)
-    moqui_core::service::spreadsheet::check_expanded_size(bytes, moqui_core::service::spreadsheet::MAX_EXPANDED_BYTES)
-        .map_err(|err| Error::new(err.to_string()))?;
-    match workbook::open_xlsx(bytes, name) {
+    // refused before either reader parses it (a zip past its expansion, SEC-TLS-114; an xls; an ods past its cells; more
+    // styles, strings, sheets or cells than the engine is given), checked once, both readers in its one slot
+    let checked =
+        moqui_core::service::spreadsheet::checked_book(bytes, moqui_core::service::spreadsheet::MAX_SHEET_CELLS, true)
+            .map_err(|err| Error::new(err.to_string()))?;
+    match workbook::open_xlsx_checked(&checked, name) {
         Ok(model) => Ok((model, Vec::new())),
         Err(engine_error) => {
-            let mut sheets = moqui_core::service::spreadsheet::read_book_bytes(bytes).map_err(|_| engine_error)?;
+            let mut sheets = moqui_core::service::spreadsheet::read_book_checked(checked).map_err(|_| engine_error)?;
             let mut writer = workbook::WorkbookWriter::new()?;
             let plain = writer.style(&workbook::CellStyle::default());
             let zone = moqui_core::l10n::time_zone();

@@ -288,3 +288,70 @@ fn a_deleted_repository_takes_its_mirrors_and_queued_deliveries() {
         Some("SmsgCancelled")
     );
 }
+
+/// A fetch from a repository's own `remoteUrl` that is not http(s) (a `file://` URL or a path reads the server's files,
+/// ssh runs the system ssh with the server's keys) is GIT_REPOSITORY_ADMIN's with authorization on (Big-Reviews1 2.2),
+/// as the services that store a mirror's URL ask it: the delete right on the repository alone fetches it over https
+/// only. fetch#GitRepository, init#GitRepository of a remote repository, and import#GitRepository with no source.
+#[test]
+fn a_host_remote_is_fetched_by_a_holder_of_git_repository_admin_only() {
+    let fixture = fixture_in("trust-host-remote", moqui_core::context::framework_dir());
+    grant_entities(&fixture);
+    define(&fixture, "far", "remote");
+    define(&fixture, "near", "remote");
+    define(&fixture, "edge", "remote");
+    define(&fixture, "copy", "db");
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        for (id, url) in [
+            ("far", "file:///nonexistent/far.git"),
+            ("near", "https://127.0.0.1/near.git"),
+            ("edge", "git@192.0.2.1:edge.git"),
+            ("copy", "file:///nonexistent/copy.git"),
+        ] {
+            let mut row = fixture
+                .entity
+                .find(crate::GIT_REPOSITORY)
+                .unwrap()
+                .eq("repositoryId", s(id))
+                .one()
+                .unwrap()
+                .unwrap();
+            row.set("remoteUrl", s(url));
+            row.update(&fixture.entity).unwrap();
+        }
+    }
+    let refused = |user: &str, service: &str, id: &str| {
+        let (_, errors) = call(&fixture, user, &git(service), &[("repositoryId", s(id))]);
+        errors.contains("GIT_REPOSITORY_ADMIN")
+    };
+    for (service, id) in [
+        ("fetch#GitRepository", "far"),
+        ("init#GitRepository", "far"),
+        ("fetch#GitRepository", "edge"),
+        ("import#GitRepository", "copy"),
+    ] {
+        assert!(refused(WRITER, service, id), "{service} {id}");
+    }
+    assert!(
+        !refused(WRITER, "fetch#GitRepository", "near"),
+        "https needs the delete right only"
+    );
+    // a holder is past the check (the fetch itself then fails: no such file)
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        let mut row =
+            moqui_core::entity::EntityValue::make(&fixture.entity, "moqui.security.UserGroupPermission").unwrap();
+        row.set("userGroupId", s("GIT_WRITERS"));
+        row.set("userPermissionId", s("GIT_REPOSITORY_ADMIN"));
+        row.set(
+            "fromDate",
+            moqui_lib::object::basic_convert(&Value::I64(1_000), "Timestamp").value,
+        );
+        row.create(&fixture.entity).unwrap();
+    }
+    assert!(!refused(WRITER, "fetch#GitRepository", "far"));
+    assert!(!refused(WRITER, "import#GitRepository", "copy"));
+}

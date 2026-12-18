@@ -480,6 +480,16 @@ test("an agent's room card: any member decides an approval, only the requester a
     const outside = event({ assist: Object.assign({}, approval.assist, { moderatorsDecide: true }) });
     assert.equal(chat.assistCard(outside, "bob").moderatorsDecide, "A moderator of the room decides this",
         "a remote member's card says who decides it");
+    // a landing's card has not the whole of it: the requester approves it in Assist, and a failure stands out
+    const landing = event({ assist: Object.assign({}, approval.assist, { inAssist: true, rows: [{ label: "Specs", proposed: "1 failed", origin: "failed" }] }) });
+    assert.equal(chat.assistCard(landing, "ann").inAssist, "The whole of it, and Approve, are in Assist.");
+    assert.equal(chat.assistCard(landing, "bob").inAssist, "Ann approves this in Assist");
+    assert.ok(chat.assistCard(landing, "ann").rows[0].failed && !forBob.inAssist);
+    // what an agent's worker waits with: the person who asked opens it in Assist, and nobody decides it here
+    const waits = event({ assist: { kind: "waiting", conversationId: "C1", itemId: "T1-1", requesterUserId: "ann", requesterName: "Ann", title: "Decision needed", summary: "A worker waits for Ann", state: "pending" } });
+    const [annWaits, bobWaits] = [chat.assistCard(waits, "ann"), chat.assistCard(waits, "bob")];
+    assert.ok(annWaits.openInAssist && !annWaits.waiting && !annWaits.canDecide && !annWaits.canAnswer);
+    assert.deepEqual([bobWaits.openInAssist, bobWaits.canDecide, bobWaits.waiting], [false, false, "Waiting for Ann"]);
     const decided = event({ assist: Object.assign({}, approval.assist, { state: "executed", decidedBy: { userId: "bob", name: "Bob" } }) });
     const shown = chat.assistCard(decided, "ann");
     assert.ok(!shown.canDecide && !shown.pending);

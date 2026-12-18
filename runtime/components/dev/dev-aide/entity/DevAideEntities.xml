@@ -43,6 +43,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"/>
         <field name="conversationId" type="id"/>
         <field name="treeHash" type="text-medium"/>
+        <field name="moquiOf" type="text-short"><description>Whose moqui ran them: server, or agent for one that the agent's
+            commands built for that tree and could change, which is evidence of nothing</description></field>
         <field name="componentName" type="text-medium"/>
         <field name="specNames" type="text-long"><description>Comma separated</description></field>
         <field name="featureText" type="text-medium"><description>Only the features whose name contains this ran</description></field>
@@ -75,6 +77,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="worktreeOf" type="text-medium"><description>A worktree of an agent's session (plans/archive/design-dev-aide.md
             21.8): the location of the working tree it is a worktree of</description></field>
         <field name="worktreeBranch" type="text-medium"/>
+        <field name="worktreeBranchMade" type="text-indicator"><description>Y when the branch was made with the worktree: a
+            commit on one that was there before is not the session's alone</description></field>
         <field name="conversationId" type="id"><description>The Assist conversation whose tools are rooted in the
             worktree</description></field>
         <field name="worktreeUserId" type="id"><description>Who made the worktree</description></field>

@@ -1377,6 +1377,7 @@ fn client_components_are_precompiled() {
             &read("js/WebrootAssist.js"),
             &read("js/WebrootAssistModes.js"),
             &read("js/WebrootAssistAuto.js"),
+            &read("js/WebrootAssistWorkers.js"),
             &read("js/WebrootPush.js"),
             &read("js/WebrootExt.js"),
             &read("js/WebrootEmoji.js"),
@@ -2640,4 +2641,259 @@ fn a_url_built_in_a_peek_render_does_not_carry_peek() {
     // the screen still reads it
     assert!(out.contains("compact: true"), "{out}");
     assert!(!out.contains("&amp;peek") && !out.contains("?peek"), "{out}");
+}
+
+/// `status-chip` (Big-Reviews1 5.1) writes every mode from one element: in qvt the tonal q-chip of its color, dense unless
+/// md, the text encoded (braces as references), with its id, icon, tooltip and class; a color that is not a color name is
+/// grey-7, so a row's value cannot break out of the class; a chip with no text or a false condition writes nothing. html is
+/// a span.status-chip with the color in data-color, html-print, text, csv and xml the text alone (csv and xml in the list's
+/// cells only), xlsx the text as the cell's value.
+#[test]
+fn a_status_chip_writes_its_text_and_color_in_every_mode() {
+    let out = render_mode("StatusChips", "", "qvt", &[]);
+    for expected in [
+        r#"<q-chip id="Headline" square class="q-ma-none m-tonal text-primary q-ml-sm" icon="sym_o_rocket_launch">Released<q-tooltip>Since Monday</q-tooltip></q-chip>"#,
+        r#"<q-chip dense square class="q-ma-none m-tonal text-negative">Overdue</q-chip>"#,
+        r#"<q-chip dense square class="q-ma-none m-tonal text-positive">Approved</q-chip>"#,
+        r#"<q-chip dense square class="q-ma-none m-tonal text-grey-7">On &#123;&#123;hold}} &amp; &lt;b&gt;</q-chip>"#,
+    ] {
+        assert!(out.contains(expected), "{expected} in {out}");
+    }
+    for absent in ["Hidden chip", "onclick", "text-info"] {
+        assert!(!out.contains(absent), "{absent} in {out}");
+    }
+    assert_compiles(&["StatusChips".to_string()], std::slice::from_ref(&out));
+
+    let html = render_mode("StatusChips", "", "html", &[]);
+    for expected in [
+        r#"<span id="Headline" class="status-chip q-ml-sm" data-color="primary" title="Since Monday">Released</span>"#,
+        r#"<span class="status-chip" data-color="negative">Overdue</span>"#,
+        r#"<span class="status-chip" data-color="positive">Approved</span>"#,
+        r#"<span class="status-chip" data-color="grey-7">On {{hold}} &amp; &lt;b&gt;</span>"#,
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+    assert!(!html.contains("Hidden chip") && !html.contains("onclick"), "{html}");
+    let print = render_mode("StatusChips", "", "html-print", &[]);
+    assert!(
+        print.contains(r#"<span class="status-chip">Released</span>"#),
+        "{print}"
+    );
+    assert!(
+        print.contains(r#"<span class="status-chip">On {{hold}} &amp; &lt;b&gt;</span>"#)
+            || print.contains("On &#123;&#123;hold}} &amp; &lt;b&gt;"),
+        "{print}"
+    );
+    let text = render_mode("StatusChips", "", "text", &[]);
+    for expected in ["Released", "Overdue", "Approved", "On {{hold}} & <b>"] {
+        assert!(text.contains(expected), "{expected} in {text}");
+    }
+    assert!(!text.contains("Hidden chip") && !text.contains("positive"), "{text}");
+    assert_eq!(
+        render_mode("StatusChips", "", "csv", &[]),
+        "\u{FEFF}Code,Status\nA,Approved\nB,On {{hold}} & <b>\nC,\n"
+    );
+    let xml = render_mode("StatusChips", "", "xml", &[]);
+    assert!(
+        xml.contains(r#"<RowListEntry code="A" statusText="Approved"/>"#),
+        "{xml}"
+    );
+    assert!(!xml.contains("Released"), "{xml}");
+    #[cfg(feature = "xlsx")]
+    {
+        use calamine::{Data, Reader};
+        let context = ExecutionContextFactory::test_context();
+        let output = make_render(context.factory())
+            .root_screen(render_dir().join("StatusChips.xml").to_string_lossy().into_owned())
+            .screen_path("")
+            .render_mode("xlsx")
+            .render()
+            .unwrap();
+        let mut book = calamine::open_workbook_auto_from_rs(std::io::Cursor::new(output.body)).unwrap();
+        let range = book.worksheet_range("RowList").unwrap();
+        assert_eq!(range.get_value((1, 1)), Some(&Data::String("Approved".to_string())));
+        assert_eq!(
+            range.get_value((2, 1)),
+            Some(&Data::String("On {{hold}} & <b>".to_string()))
+        );
+    }
+}
+
+/// A `status-chip` of a status reads what it does not say from the StatusItem: its description, and its color by
+/// get#StatusColors, the item's statusColor over the framework's guess from its words; a text and a color at the call win,
+/// and an id with no StatusItem is its own text in grey-7. The status id is the chip's data-status.
+#[test]
+fn a_status_chip_of_a_status_reads_its_description_and_color() {
+    let context = status_context();
+    let _entered = context.enter();
+    add_statuses(&context, "EntitySync", &[("ChipQueued", "5", "Queued", "info")], &[]);
+    let render = |mode: &str| -> String {
+        make_render(context.factory())
+            .root_screen(render_dir().join("status-chips.xml").to_string_lossy().into_owned())
+            .screen_path("")
+            .render_mode(mode)
+            .render()
+            .unwrap_or_else(|err| panic!("status-chips {mode}: {err}"))
+            .body_text()
+    };
+    let out = render("qvt");
+    for expected in [
+        r#"<q-chip dense square class="q-ma-none m-tonal text-primary" data-status="EsRunning">Running</q-chip>"#,
+        r#"<q-chip dense square class="q-ma-none m-tonal text-info" data-status="ChipQueued">Queued</q-chip>"#,
+        r#"<q-chip dense square class="q-ma-none m-tonal text-info" data-status="EsComplete">Synced</q-chip>"#,
+        r#"<q-chip dense square class="q-ma-none m-tonal text-grey-7" data-status="NoSuchStatus">NoSuchStatus</q-chip>"#,
+    ] {
+        assert!(out.contains(expected), "{expected} in {out}");
+    }
+    let text = render("text");
+    for expected in ["Running", "Queued", "Synced", "NoSuchStatus"] {
+        assert!(text.contains(expected), "{expected} in {text}");
+    }
+}
+
+/// Rows for the status tests of Big-Reviews1 5.1 in a status_context: a status, its sequence, its description and its seeded
+/// color in a type of the context, and the Default flow's transitions between them.
+pub(super) fn add_statuses(
+    context: &crate::context::ExecutionContext,
+    type_id: &str,
+    items: &[(&str, &str, &str, &str)],
+    moves: &[(&str, &str, &str)],
+) {
+    let _authz = context.disable_authz();
+    let facade = context.factory().entity().unwrap();
+    let create = |entity: &str, fields: &[(&str, &str)]| {
+        let mut value = facade.make_value(entity).unwrap();
+        for (name, field) in fields {
+            if !field.is_empty() {
+                value.set(*name, Value::string(*field));
+            }
+        }
+        value.create(&facade).unwrap();
+    };
+    for (id, sequence, description, color) in items {
+        create(
+            "moqui.basic.StatusItem",
+            &[
+                ("statusId", id),
+                ("statusTypeId", type_id),
+                ("sequenceNum", sequence),
+                ("description", description),
+                ("statusColor", color),
+            ],
+        );
+    }
+    for (from, to, name) in moves {
+        create(
+            "moqui.basic.StatusFlowTransition",
+            &[
+                ("statusFlowId", "Default"),
+                ("statusId", from),
+                ("toStatusId", to),
+                ("transitionName", name),
+            ],
+        );
+    }
+}
+
+/// The status-bar reads what a status means apart from the color it is shown in (Big-Reviews1 5.1): a cancelled status
+/// seeded grey-7 still ended badly, so its transition is the danger one and a cancelled record's bar has no stage done with
+/// Cancelled last; a status seeded warning whose words do not wait (Submitted) stays a stage, and one whose words do (On Hold)
+/// is off the stages and has not ended badly, even when it is seeded negative.
+#[test]
+fn a_status_bar_reads_cancelled_and_waiting_apart_from_the_seeded_color() {
+    let context = status_context();
+    let _entered = context.enter();
+    add_statuses(
+        &context,
+        "EntitySync",
+        &[
+            ("EsSubmitted", "3", "Submitted", "warning"),
+            ("EsOnHold", "3", "On Hold", "negative"),
+            ("EsCancelled", "99", "Cancelled", "grey-7"),
+        ],
+        &[
+            ("EsRunning", "EsCancelled", "Cancel"),
+            ("EsCancelled", "EsRunning", "Reopen"),
+            ("EsRunning", "EsOnHold", "Hold"),
+            ("EsOnHold", "EsRunning", "Resume"),
+        ],
+    );
+    let out = make_render(context.factory())
+        .root_screen(render_dir().join("status-cancelled.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("qvt")
+        .render()
+        .unwrap_or_else(|err| panic!("status-cancelled: {err}"))
+        .body_text();
+    let bar = |id: &str| -> serde_json::Value {
+        let start = out
+            .find(&format!("<m-status-bar id=\"{id}\""))
+            .unwrap_or_else(|| panic!("{id} in {out}"));
+        let rest = &out[start..];
+        let at = rest.find(":bar=\"").unwrap() + 6;
+        let text = &rest[at..at + rest[at..].find('"').unwrap()];
+        serde_json::from_str(&text.replace('\'', "\"").replace("&amp;", "&")).unwrap()
+    };
+    let states = |value: &serde_json::Value| -> Vec<String> {
+        value["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|stage| {
+                format!(
+                    "{}:{}",
+                    stage["statusId"].as_str().unwrap(),
+                    stage["state"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    let danger = |value: &serde_json::Value| -> Vec<String> {
+        value["transitions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|tr| tr["isDanger"] == true)
+            .map(|tr| tr["toStatusId"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let running = bar("Running");
+    assert_eq!(
+        states(&running),
+        [
+            "EsNotStarted:done",
+            "EsRunning:current",
+            "EsSubmitted:todo",
+            "EsComplete:todo"
+        ],
+        "{out}"
+    );
+    assert_eq!(danger(&running), ["EsCancelled", "EsOtherError"], "{out}");
+    let cancelled = bar("Cancelled");
+    assert_eq!(
+        states(&cancelled),
+        [
+            "EsNotStarted:todo",
+            "EsRunning:todo",
+            "EsSubmitted:todo",
+            "EsComplete:todo",
+            "EsCancelled:current"
+        ],
+        "{out}"
+    );
+    // held, though seeded negative: its words wait, so it is off the stages, shown where its sequence puts it, and Hold is
+    // no danger (an order on hold has not ended)
+    let held = bar("Held");
+    assert_eq!(
+        states(&held),
+        [
+            "EsNotStarted:done",
+            "EsRunning:done",
+            "EsSubmitted:done",
+            "EsOnHold:current",
+            "EsComplete:todo"
+        ],
+        "{out}"
+    );
+    assert!(danger(&held).is_empty(), "{out}");
 }

@@ -15,8 +15,10 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    default_branch, ending, in_worktrees, redirects, removal_refusal, session_refusal, tag_of, worktree_dir, Ending,
+    default_branch, ending, in_worktrees, kept_submodules, redirects, removal_refusal, session_refusal, tag_of,
+    worktree_dir, Ending,
 };
+use crate::git::{parse_status, Git};
 use crate::roots::{Root, RootKind};
 
 fn root(id: &str, worktree_of: Option<&str>, conversation: Option<&str>) -> Root {
@@ -75,11 +77,77 @@ fn each_session_has_its_own_worktree_of_a_root() {
 
 /// A worktree with uncommitted changes is not removed unless they are to be discarded.
 #[test]
-fn removal_refuses_uncommitted_changes_unless_discarded() {
-    assert!(removal_refusal("wt", "", false).is_none());
-    let why = removal_refusal("wt", " M a.xml\n?? b.xml\n", false).unwrap();
-    assert!(why.contains("2 files"), "{why}");
-    assert!(removal_refusal("wt", " M a.xml\n", true).is_none());
+fn what_a_removal_would_lose_is_named() {
+    let status = parse_status;
+    assert!(removal_refusal(&status("")).is_none());
+    let mut changed = status("1 .M N... 100644 100644 100644 a a a.xml\0? b.xml\0");
+    let why = removal_refusal(&changed).unwrap();
+    assert_eq!(why, "uncommitted changes in 2 files");
+    changed.entries[0].filtered = true;
+    let why = removal_refusal(&changed).unwrap();
+    assert!(why.contains("of 1 it is not known"), "{why}");
+}
+
+/// The commits made in a submodule that a worktree no longer names are git's only there: they keep the worktree, as they
+/// do for `git worktree remove` with no force.
+#[test]
+fn a_submodule_taken_out_again_keeps_its_worktree() {
+    use std::time::Duration;
+    let git = Git {
+        command: "git".to_string(),
+        read_timeout: Duration::from_secs(15),
+        network_timeout: Duration::from_secs(60),
+        write_timeout: Duration::from_secs(30),
+    };
+    if !git.available() {
+        eprintln!("a_submodule_taken_out_again_keeps_its_worktree: no git on the PATH, not run");
+        return;
+    }
+    let base = std::env::temp_dir().join(format!("dev-aide-submodule-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    // nothing of the desktop's config, credentials or prompts, nor the repository of a hook that runs this test
+    let run = |dir: &str, args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_")) {
+            command.env_remove(name);
+        }
+        let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        let out = command
+            .current_dir(base.join(dir))
+            .args(["-c", "user.name=Ann Dev", "-c", "user.email=ann@example.com"])
+            .args(["-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always"])
+            .args(args)
+            .env("HOME", &base)
+            .env("GIT_CONFIG_GLOBAL", null)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    for repository in ["lib", "site"] {
+        run(".", &["init", "-q", "-b", "main", repository]);
+        run(repository, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    }
+    run("site", &["worktree", "add", "-q", "-b", "agent/1", "../work"]);
+    let work = base.join("work");
+    assert_eq!(kept_submodules(&git, &work), None);
+    let lib = base.join("lib").display().to_string();
+    run("work", &["submodule", "--quiet", "add", &lib, "sub"]);
+    run("work/sub", &["commit", "-q", "--allow-empty", "-m", "Only here"]);
+    run("work", &["rm", "-q", "-f", "sub"]);
+    run("work", &["commit", "-q", "--allow-empty", "-m", "Taken out"]);
+    let why = kept_submodules(&git, &work);
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(
+        why.as_deref().is_some_and(|why| why.contains("commits of a submodule")),
+        "{why:?}"
+    );
 }
 
 /// A worktree is a session's only for the user who made it, whatever conversation it names.
@@ -154,9 +222,7 @@ fn only_a_worktree_under_the_runtime_is_removed() {
 /// status could not be read, is kept, and its user told once.
 #[test]
 fn a_worktree_of_an_ended_session_goes_only_when_clean() {
-    assert_eq!(ending(Some(""), false), Ending::Remove);
-    assert_eq!(ending(Some("\n"), true), Ending::Remove);
-    assert_eq!(ending(Some(" M NOTE.md\n"), false), Ending::Keep { tell: true });
-    assert_eq!(ending(Some("?? new.txt\n"), true), Ending::Keep { tell: false });
-    assert_eq!(ending(None, false), Ending::Keep { tell: true });
+    assert_eq!(ending(None, true), Ending::Remove);
+    assert_eq!(ending(Some("changes"), false), Ending::Keep { tell: true });
+    assert_eq!(ending(Some("changes"), true), Ending::Keep { tell: false });
 }

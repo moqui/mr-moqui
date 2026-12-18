@@ -50,8 +50,10 @@ pub const AWT_ARTIFACT_GROUP: &str = "AWT_ARTIFACT_GROUP";
 pub const AWT_TOOL: &str = "AWT_TOOL";
 
 /// A permission that is never withheld, since it restricts rather than grants: turning it off would widen what the
-/// user may do. [`held_permissions`] leaves it out and [`super::has_permission`] answers it as held.
-pub const NEVER_WITHHELD: &[&str] = &[super::EXTERNAL_USER];
+/// user may do. [`held_permissions`] leaves it out and [`super::has_permission`] answers it as held. They are the
+/// framework's [`super::EXTERNAL_USER`] and Mantle's `PROJECT_CLIENT` (a client contact, who sees only its client
+/// projects' part of the project, communication and time services and of the apps over them, such as IronStone BOSS).
+pub const NEVER_WITHHELD: &[&str] = &[super::EXTERNAL_USER, "PROJECT_CLIENT"];
 
 const AUTHZT_DENY: &str = "AUTHZT_DENY";
 const AUTHZT_ALLOW: &str = "AUTHZT_ALLOW";

@@ -781,6 +781,11 @@ function getSchedule() {
   const reminders = Array.from(find(REMINDER).condition('userId', me).condition('statusEnumId', 'CrmPending').orderBy('remindDate')
     .orderBy('chatMessageReminderId').limit(MAX_REMINDERS).list())
   const reminderList = []
+  // what is kept from an agent whose read this is (ChatExpiry.js): its own rooms' texts waiting to be sent, and a message's words
+  const agent = ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('agentWithheld', { messageList: rows.map((row) => ({ chatRoomId: row.chatRoomId }))
+    .concat(reminders.map((row) => ({ chatRoomId: row.chatRoomId, eventSeq: row.eventSeq }))) })
+  const withheld = new Set(agent.keyList)
+  for (const item of scheduledList) if (agent.hiddenRoomIdList.includes(item.chatRoomId)) Object.assign(item, { body: null, bodyText: null, files: [] })
   const readable = {}
   for (const row of reminders) {
     if (!(row.chatRoomId in readable)) {
@@ -791,10 +796,11 @@ function getSchedule() {
     const room = readable[row.chatRoomId]
     if (!room) continue
     const event = one(EVENT, { chatRoomId: row.chatRoomId, eventSeq: Number(row.eventSeq) })
-    const sealed = event && event.encrypted === 'Y'
+    const kept = withheld.has(row.chatRoomId + ':' + Number(row.eventSeq))
+    const sealed = event && event.encrypted === 'Y' && !kept
     let content = {}
     try { content = sealed && event.contentJson ? JSON.parse(event.contentJson) : {} } catch (err) { content = {} }
-    const text = !event || event.redactedDate || sealed ? null : String(event.bodyText || '').replace(/\s+/g, ' ').trim()
+    const text = !event || event.redactedDate || sealed || kept ? null : String(event.bodyText || '').replace(/\s+/g, ' ').trim()
     reminderList.push({ chatMessageReminderId: row.chatMessageReminderId, chatRoomId: row.chatRoomId, eventSeq: Number(row.eventSeq),
       remindDate: millis(row.remindDate), roomName: room.roomName ?? null, senderUserId: event ? event.senderUserId ?? null : null,
       senderName: event ? senderName(event) : null, snippet: text ? (text.length > 140 ? text.slice(0, 139) + '…' : text) : null,

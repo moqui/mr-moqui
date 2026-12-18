@@ -8,7 +8,9 @@
 // reason is ever shown; null when the call succeeded. No dependency on Mantle or an app.
 // A refusal's code has an underscore (RECORD_UNAVAILABLE) or is one of the few single-word codes the services use; an
 // exception's own prefix (a database's "ERROR: ", "SQL: ", "URL: ", "JSON: ") is never taken as one, and a reason longer than a
-// refusal's sentence is not a refusal (an exception's text could otherwise reach the screen).
+// refusal's sentence is not a refusal (an exception's text could otherwise reach the screen). The optional call
+// (ec.service.sync()...optional(), service/optional.rs coded and coded_start, Big-Reviews1 4.6 and Q15) reads codes by the
+// same rule in Rust; read() can move onto it, and then this copy goes.
 const singleWordCodes = new Set(["FORBIDDEN", "FAILED", "INCOMPLETE", "PURGED", "SELF", "SETTLED", "UNPACKAGED"])
 const refusalLength = 300
 function reasonOf(text) {

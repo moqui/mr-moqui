@@ -142,7 +142,9 @@ const $sep = () => { if ($hasPrev) sri.write(","); else $hasPrev = true; };
         return attr(node, "condition") ? `if (${attr(node, "condition")}) {\n${body}}\n` : body;
     });
 
-    const macros = Object.assign({}, noops(S.allElements), S.anyMacros(MODE), {
+    const macros = Object.assign({}, noops(S.allElements), S.anyMacros(MODE, (node) => csv(`sri.getFieldValueString(${nodeLit(node, false)})`),
+        // a cell's text is part of the cell's one value, guarded and quoted as a field value is
+        (text) => csv(S.renderTextValueExpr(text))), {
         "report-panel": reportWidget,
         "report-dashboard": reportWidget,
         "report-embed": reportWidget,
@@ -168,6 +170,8 @@ const $sep = () => { if ($hasPrev) sri.write(","); else $hasPrev = true; };
         "panel-footer": stmt((node, children) => children),
         "section-include": stmt((node) => `sri.renderSectionInclude(${S.bareLit(node)});`),
         "link": linkMacro,
+        // a status-chip in a field is the cell's text (Big-Reviews1 5.1); outside a field it writes nothing, as a label
+        "status-chip": stmt((node) => (S.statusChipInField(node) ? S.statusChipCode(node, csv("$chip.text").trimEnd()) : "")),
         "form-list": formListMacro,
         "field": stmt((node, children) => children),
         "conditional-field": stmt((node, children) => children),

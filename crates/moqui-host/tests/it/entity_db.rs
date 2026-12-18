@@ -158,10 +158,11 @@ fn a_foreign_key_under_another_name_is_not_added_again() {
     drop(cluster);
 }
 
-/// P3-20 on Postgres: a `LIKE` on a `text-fts` field runs as the full-text search of its generated column, every word
-/// of the pattern must be in the text, and a `NOT LIKE` is its complement.
+/// Big-Reviews1 4.2 on Postgres: `like` on a `text-fts` field is SQL `LIKE`, the pattern as given, case and all;
+/// `contains`, `not-contains` and `begins` take the text as typed, its `%`, `_` and `!` too; and the full-text search of
+/// the generated column is `full_text`.
 #[test]
-fn like_on_a_text_fts_field_finds_by_word_on_postgres() {
+fn like_contains_and_begins_on_a_text_fts_field_on_postgres() {
     let _lock = crate::common::shared();
     let dir = temp_dir("moqui-fts");
     let _guard = DirGuard(dir.clone());
@@ -186,8 +187,9 @@ fn like_on_a_text_fts_field_finds_by_word_on_postgres() {
     for (id, body) in [
         ("F1", "The big warehouse on the river"),
         ("F2", "A small warehouse"),
-        ("F3", "Big boats"),
+        ("F3", "Big boats 50% off"),
         ("F4", "合同管理手册"),
+        ("F5", "Big boats 50 off_road!"),
     ] {
         let mut row = facade.make_value("moqui.test.TestFts").unwrap();
         row.set("testFtsId", Value::string(id));
@@ -207,16 +209,33 @@ fn like_on_a_text_fts_field_finds_by_word_on_postgres() {
         ids.sort();
         ids
     };
-    assert_eq!(ids(Condition::like("body", Value::string("%warehouse%"))), ["F1", "F2"]);
-    assert_eq!(ids(Condition::like("body", Value::string("%BIG warehouse%"))), ["F1"]);
+    let text = Value::string;
+    assert_eq!(ids(Condition::like("body", text("%warehouse%"))), ["F1", "F2"]);
+    assert!(ids(Condition::like("body", text("%BIG warehouse%"))).is_empty());
+    assert_eq!(ids(Condition::like("body", text("%big warehouse%"))), ["F1"]);
     assert_eq!(
-        ids(Condition::not_like("body", Value::string("%warehouse%"))),
-        ["F3", "F4"]
+        ids(Condition::not_like("body", text("%warehouse%"))),
+        ["F3", "F4", "F5"]
     );
-    // a prefix-only pattern stays SQL LIKE, case and all
-    assert_eq!(ids(Condition::like("body", Value::string("Big%"))), ["F3"]);
-    // Han stays SQL LIKE, so a word the English stemmer cannot match is still found
-    assert_eq!(ids(Condition::like("body", Value::string("%合同管理%"))), ["F4"]);
+    assert_eq!(ids(Condition::like("body", text("Big%"))), ["F3", "F5"]);
+    assert_eq!(ids(Condition::like("body", text("%50%off%"))), ["F3", "F5"]);
+    assert_eq!(ids(Condition::like("body", text("%合同管理%"))), ["F4"]);
+
+    assert_eq!(ids(Condition::contains("body", text("50% off"))), ["F3"]);
+    assert_eq!(ids(Condition::contains("body", text("_"))), ["F5"]);
+    assert_eq!(ids(Condition::contains("body", text("road!"))), ["F5"]);
+    assert_eq!(ids(Condition::contains("body", text("合同"))), ["F4"]);
+    assert_eq!(
+        ids(Condition::not_contains("body", text("%"))),
+        ["F1", "F2", "F4", "F5"]
+    );
+    assert_eq!(ids(Condition::begins("body", text("Big"))), ["F3", "F5"]);
+    assert_eq!(ids(Condition::begins("body", text("Big boats 50%"))), ["F3"]);
+    assert_eq!(
+        ids(Condition::ignore_case(Condition::contains("body", text("WAREHOUSE")))),
+        ["F1", "F2"]
+    );
+    assert_eq!(ids(Condition::full_text("body", text("warehouses"))), ["F1", "F2"]);
     drop(facade);
     drop(cluster);
 }
@@ -272,9 +291,9 @@ fn a_text_fts_row_written_in_a_sim_is_found_by_both_tokens_and_not_on_production
     drop(overlay_cluster);
 }
 
-/// A `LIKE` of only `%` or only a short token still finds the row, and `%mixed case%` finds `Mixed Case`.
+/// A `LIKE` of only `%` or only a short token finds the row, and `%mixed case%` finds `Mixed Case` only ignoring case.
 #[test]
-fn a_short_or_wildcard_like_on_a_text_fts_field_matches_without_regard_to_case() {
+fn a_short_or_wildcard_like_on_a_text_fts_field_is_sql_like() {
     let _lock = crate::common::shared();
     let dir = temp_dir("moqui-fts-like");
     let _guard = DirGuard(dir.clone());
@@ -290,19 +309,21 @@ fn a_short_or_wildcard_like_on_a_text_fts_field_matches_without_regard_to_case()
     row.create(&facade).unwrap();
 
     use moqui_core::entity::Condition;
-    let hits = |pattern: &str| {
+    let hits = |condition: Condition| {
         facade
             .find("moqui.test.TestFts")
             .unwrap()
             .eq("testFtsId", Value::string("FTSSHORT"))
-            .condition(Condition::like("body", Value::string(pattern)))
+            .condition(condition)
             .list()
             .unwrap()
             .len()
     };
-    assert_eq!(hits("%"), 1);
-    assert_eq!(hits("%Zz%"), 1);
-    assert_eq!(hits("%mixed case%"), 1);
+    let like = |pattern: &str| Condition::like("body", Value::string(pattern));
+    assert_eq!(hits(like("%")), 1);
+    assert_eq!(hits(like("%Zz%")), 1);
+    assert_eq!(hits(like("%mixed case%")), 0);
+    assert_eq!(hits(Condition::ignore_case(like("%mixed case%"))), 1);
     drop(facade);
     drop(cluster);
 }

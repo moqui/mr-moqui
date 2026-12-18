@@ -494,7 +494,8 @@ fn finds_conditions_and_the_entity_facade_take_javas_forms() {
         return find().condition(toField).count() === 3 && find().conditionToField("enumId", "equals", "enumTypeId").count() === 0
             && String(cf.getTrueCondition()) === "1 = 1"
             && String(cf.makeCondition("sequenceNum", cf.comparisonOperatorFromEnumId("ENTCO_NOT_BETWEEN"), [1, 2])) === "sequenceNum NOT BETWEEN 1 AND 2"
-            && cf.comparisonOperatorFromEnumId("ENTCO_GTR_EQ") === "greater-equals";
+            && cf.comparisonOperatorFromEnumId("ENTCO_GREATER_EQ") === "greater-equals"
+            && cf.comparisonOperatorFromEnumId("ENTCO_GTR_EQ") === null;
     })()"#);
     // a condition checked against a map or a value in memory
     ids(r#"(function () {

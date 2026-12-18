@@ -323,6 +323,29 @@ shares `assist` with the plain one. So **each worker agent gets a feature of its
 - A model whose window is under the agent's `minContextWindow` is flagged as now. `qwen4` has 131072 in the dev conf,
   which is what Dev Assist asks for.
 
+### F5. What a local worker may send to a remote manager
+
+A worker that keeps to local models may work for a manager that does not: it reads what is private, and the manager only
+coordinates. Keeping to local goes down to workers since F4. Up it did not: the worker's answer went to the manager's
+model as it was (E20).
+
+- **The answer waits for its user.** It is shown whole on the worker's card, where its user reads it whether or not it goes on.
+  They choose: **Send it**; **Edit and send**; or **Say only that it is done**, after which the manager knows the state
+  and no more. This asks in every mode, also in Auto-approve with no judge, and no policy, lesson or earlier
+  answer decides it. While it waits, the manager is told that the result is with the user. The user is reminded after a day, and
+  after 7 days is settled as **Say only that it is done** (E21).
+- **All that comes back is held, not the answer alone**: its questions, its errors, its pictures and its files. What the manager
+  is told without asking is fixed words: started, works, asks its user, ended, failed. The title and the task are the
+  manager's own.
+- **Such a worker does not write**: no record, no file, no worktree, no message. What it wrote somewhere else could be read
+  there by the remote model. Its tools are the reads of its policy.
+- **Its thread and its tool results** are never in an answer of `task_status`, nor in what the manager reads of a conversation.
+- **The manager is told how to work so**: to ask for a small answer in a fixed form, a number, a yes or a list of three, which a
+  person can judge at a glance, and that a result can go to the user without passing by it.
+- When it applies: the worker keeps to local endpoints by its own agent, feature or conversation (a private one too, once
+  [Self-Audit](Self-Audit.md#private-conversations) has them), and its manager's model is at one that is
+  not local at the time of sending. Both local, or neither, go as before.
+
 ## G. Read-only workers
 
 Seed data of `dev-aide`, with a prompt each:
@@ -393,6 +416,68 @@ A layer moved stays in RAM until the model is loaded again.
 layers on one GPU took it from 70 to 58), and the time from an unload to the next answer (over a minute in a test, with the
 engine's start in it; the load alone about 15 s). Then the case it is for: a call with ASR and TTS on the GPU while Qwen4
 answers as Assist. If stepping aside does not keep speech live and Qwen4 usable, say so here and leave the unload alone.
+
+### Measured
+
+2026-12-16, `crates/moqui-ml/tests/qwen4_room.rs` on the reference box: the 3 bit file (GSQ-RCO IQ3_S) at 131,072 tokens,
+fp8 caches, no drafts, a release build. Other lanes were at work, so the machine's load was 2 to 6 unless said; Qwen4's
+speeds alone are the best of three runs, and the speech figures the worst of four.
+
+**What its contexts leave** (GiB free on the 5070 Ti / the 5060 Ti once each context has run). Speech to text and text to
+speech at 0.6B, the embedder and the reranker all load beside it on the second GPU, and none on the first.
+
+| Contexts | With the vision tower | Without it | The second GPU with the four small models too |
+| --- | --- | --- | --- |
+| 1 | 0.8 / 12.5 | 1.0 / 13.1 | 6.6, 7.1 without the tower |
+| 2 | 0.9 / 10.6 | 0.8 / 11.6 | 4.7, 5.6 |
+| 3 | 0.9 / 8.7 | 0.9 / 9.7 | 2.9, 3.7 |
+| 4 | 1.1 / 7.1 | 1.0 / 8.0 | 1.3, 2.2 |
+
+**A layer moved** takes 2 to 3 ms to RAM (its pages are the file's) and 0.09 to 0.15 s back, once the body's header is kept
+and not read again for each (0.26 and 0.37 s before). On one GPU, from the plan's 8 layers in RAM: 84 tokens a second, 70.9 at 12, 62.2 at 16,
+56.0 at 20, 47.9 at 28, about 0.45 ms a token for each layer; a 2,048-token prompt goes from 2,450 tokens a second to
+1,007. On two GPUs 8 layers from the first take 126 to 77 and 5 from the second 126 to 87 (load 4 to 8).
+
+**An unload** costs 6 to 8 s to the next answer, on one GPU or two, with the files in the page cache; from the engine's start
+34 to 38 s, most of it the SHA-256 of 38 GB. A conversation then runs its prompt again: 5,800 tokens 1.8 s on two GPUs
+(2.9 on one), 24,000 7.8 s (11.7), 75,500 26.5 s, against 0.1 to 0.3 s to park it and 0.3 to 1 GiB of RAM each. So parked
+conversations go with the model: keeping them would hold up to `parked_mb` of RAM for a model that is not loaded, to save
+about 2 s of 9 for a usual Assist conversation.
+
+**A call beside Qwen4**: the 0.6B speech models, each sentence and each 9 s turn over and over. "Late" is the longest a 100 ms
+push of a turn was held up, "waited" how long a player that starts at the first sound would have stood still in all, in a
+sentence of about 6 s. The machine's load was 6 to 14.
+
+| | Qwen4 alone | Speech alone | Speech while it writes a reply | Speech while it runs 4,600-token prompts |
+| --- | --- | --- | --- | --- |
+| Two GPUs, no device named: speech goes to the second and nothing moves | 125 tok/s | RTF 0.25, first sound 26 ms, late 93 ms | RTF 0.40, 56 ms, late 134 ms, waited 48 ms | RTF 0.29, 90 ms, late 139 ms, waited 20 ms |
+| Two GPUs, speech set to the first: 20 layers aside | 51 tok/s | 0.22, 27 ms, 69 ms | 0.41, 51 ms, 489 ms, waited 57 ms | 0.36, 32 ms, 562 ms, waited 0.45 s |
+| One GPU: 18 layers aside, 26 in RAM | 44 tok/s (78 before) | 0.22, 30 ms, 76 ms | 0.39, 43 ms, 125 ms, waited 48 ms | 0.68, 0.62 s, 824 ms, waited 0.59 s |
+
+- **Moving layers alone did not keep speech live.** Beside prompts the RTF was 4.6 to 4.9 on one GPU, with 25 s of waiting, and 1.3 to
+  1.4 on two: the GPU runs all models' work in turn, and each of speech's small steps waited behind a prompt's. So while a
+  speech call runs on its GPU a prompt is left out of the steps, for a second at most before each piece and in all for about
+  as long as it runs. Another caller's reply goes on: beside a 20,000-token prompt and speech at once its longest wait
+  between two tokens was 0.4 to 0.5 s, as beside the prompt alone, and the prompt took 38 s instead of 17.
+- **Nor with no more room than the load asks.** A long prompt ran out of GPU memory beside speech, because the loaded models' working
+  memory was free when the room was counted. What steps aside now leaves that, and what its own steps need. The speech
+  models take 0.2 to 0.4 GiB of it, not the 1 and 1.5 their catalog entries said for a CPU too, so a GPU counts 0.5 and 0.75.
+- With both, speech stays live and Qwen4 is usable, so 3 to 5 are built. After the speech models' unload the layers
+  were back in 70 to 91 s, and the same prompt gave the same reply at the first speed.
+- **A long prompt ran out of memory by itself**: some 30,000 to 120,000 tokens, with the model alone on the GPUs and 0.9 GiB free,
+  3 times of 5. The sparse attention's scores came in tensors of 64 MiB that grew with each piece, and CUDA's pool, which takes
+  memory 32 MiB at a time, took new parts for each though only 0.2 GiB was in use. In tensors of 8 MiB a prompt of 120,000
+  tokens takes 0.2 GiB.
+- **After a cycle the pool holds 0.4 GiB more** with every layer back, in parts other tensors still hold a piece of; trimming it
+  gives none of that back. So layers return as soon as they fit with what a step needs, with no margin more.
+- **On two GPUs the better answer is the second one**, so a model set to no device goes to a GPU that has room before
+  anything moves.
+- **Opened within a moment of each other**, the speech models and Qwen4 all load and work: it waits for their loads, and
+  they for its own.
+- **Two callers at once** (two contexts, two GPUs, 300-token replies): 83 tokens a second each, 33 with the speech
+  models on the first GPU and 18 layers aside, 84 once they are unloaded and the layers back. On one GPU 40, 23 and 41.
+
+Not measured: the 1.7B speech models, the 4 bit file, and the voice agent in a real call.
 
 ## J. Screen tools
 
@@ -602,6 +687,29 @@ From [Assist-Upgrades](archive/Assist-Upgrades.md), checked against the code on 
 - **The screen index, built in the background once the server is ready.** The first `discover` on a fresh server builds it
   (14 s measured in a debug build with all components; the user has seen 6 to 10 s). It must never delay the server's
   start. Good enough as it is for now (the user, 2026-12-16).
+- **Calendars**, found by J6's reviews and older than it: a changed instance of an all-day series is keyed by the midnight of
+  whoever changed it, so a viewer in another zone also sees the original day (about ten places read or write the key); a
+  monthly rule moved over a week's or a month's edge shifts wrongly. Of J6 itself: Assist cannot make an event with a
+  page of description and many people from outside, as the card would pass its size; the refusal says so.
+- **A clean build as proof**, a button on the landing card: the server builds `moqui` from the worktree itself, in a fresh slot
+  that no agent command used, and runs the specs on it (some 6 minutes, and 17 GB for a while). Specs on a `moqui` that the agent
+  built prove less, as its commands could change it, and the card says so. Later is fine (the user, 2026-12-17).
+- **Sheets calculated in a process of their own.** Assist's edits are tried in a child process with limits, but an open
+  sheet is calculated in the server, under its room's lock, so a person's slow formula holds up everyone in that sheet. Limits
+  inside the server were tried and taken out: ordinary sheets lost their values.
+- **The search index logs an error** for a note or board that was deleted before it was indexed ("not a file"). It is no
+  error then.
+
+## Measured
+
+| Date | What | Model | Result |
+| --- | --- | --- | --- |
+| 2026-12-17 | `boards.agent.js`, two tasks, three runs each | Sonnet 5.5 | 6 of 6, 5 to 7 s and about 0.012 USD a run |
+| 2026-12-17 | the same | `qwen4-iq3`, no reasoning | 6 of 6, 3 to 5 s a run once loaded |
+| 2026-12-17 | `calendar.agent.js` (mr-boss), a free hour for three people, three runs | Sonnet 5.5 | 3 of 3, 4 to 5 s and about 0.016 USD a run |
+| 2026-12-17 | the same | `qwen4-iq3`, no reasoning | 3 of 3, 3 s a run once loaded |
+
+Paid in all so far: about 0.27 USD of the 100 agreed.
 
 ## Build order
 
@@ -647,12 +755,20 @@ A to D, F and G before H.
 | Fence and J1 | merged 2026-12-16 |
 | Small fixes and A | merged 2026-12-16 |
 | B | merged 2026-12-16 |
-| D's rules and C | building |
-| I | measuring |
+| D's rules and C | merged 2026-12-16 |
+| D, landing | merged 2026-12-16 |
+| F1, F2, F5 | merged 2026-12-17 |
+| F3, E21 | merged 2026-12-17 |
+| E | merged 2026-12-17 |
+| I | merged 2026-12-17 |
+| J6, J8 | merged 2026-12-17 |
 | F4 | merged 2026-12-16 |
 | J3 | merged 2026-12-16 |
 | J2 | merged 2026-12-16 |
-| J4 | building |
+| J4 | merged 2026-12-16 |
+| J5, J7 | merged 2026-12-17; IronCalc's fork pushed, `d8049aea` |
+| Approval cards and Auto-approve | measured on both models |
+| G | review |
 
 ## Settled before building
 
@@ -799,3 +915,11 @@ The user's, 2026-12-15:
 - **E17** (2026-12-16) The local model of the tests is Qwen4 at 3 bits (`qwen4-35b-a3b-gsq-rco-iq3_s`), which leaves room on the
   GPUs for the small models. The evals on Claude may cost up to $100 in all.
 - **E18** (2026-12-16) A suite over its regression budget at the end is raised to its measured time, with a dated note.
+- **E19** (2026-12-16) A commit of an agent that no person approved is not signed, so the owner's signature says that someone
+  looked. One that a person approved, and the merge commit of a landing, are signed as git is configured.
+- **E20** (2026-12-16) The answer of a worker that keeps to local models goes to a manager on a remote model only when its user
+  sends it, in every mode, and such a worker writes nothing (F5). Marking data itself as for local models alone is a plan
+  of its own ([Future-Plans](Future-Plans.md#data-for-local-models-only)).
+- **E21** (2026-12-17) A user's decision on a local worker's answer does not wait for ever: one reminder after 1 day, and after
+  7 days, within one or two sprints, the manager is told only that the work is done. The answer stays the user's to read.
+  Both times are conf settings.

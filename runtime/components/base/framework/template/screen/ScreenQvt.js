@@ -1536,8 +1536,9 @@
             const listName = at(n, "list");
             const count = ctx(listName + "Count");
             const maxIndex = ctx(listName + "PageMaxIndex");
-            return at(n, "paginate") !== "false" && count !== "" && count > 0 &&
-                (!at(n, "paginate-always-show") || at(n, "paginate-always-show") === "true" || maxIndex > 0);
+            // paginate and paginate-always-show expanded, as in every renderer (Big-Reviews1 4.5)
+            const alwaysShow = xn(at(n, "paginate-always-show"));
+            return xn(at(n, "paginate")) !== "false" && count !== "" && count > 0 && (!alwaysShow || alwaysShow === "true" || maxIndex > 0);
         };
 
         // The page tools of a list, right-aligned in a row: the page size menu, the jump to a page and the page buttons. The nav row above
@@ -2111,7 +2112,7 @@
             const type = n.name;
             const name = fnm(n);
             // Java's widgetTextValue took display and display-entity out of this list, so the summary shows their values.
-            if (["hidden", "ignored", "password", "reset", "submit", "text-area", "link", "label"].indexOf(type) >= 0) return "";
+            if (["hidden", "ignored", "password", "reset", "submit", "text-area", "link", "label", "status-chip"].indexOf(type) >= 0) return "";
             if (type === "display") {
                 // the field's value (not the display's text), or the label a dynamic-transition gives it
                 const value = sri.getFieldValueString(n);
@@ -2559,6 +2560,18 @@
             w("</m-nav-card>\n");
         };
 
+        // A status-chip (Big-Reviews1 5.1): a q-chip, tonal in its color, dense unless its size is md, with the status id as
+        // data-status, the icon (an icon name, never an img: or svguse: url) and the tooltip; c is what S.statusChipFn gave, its text encoded here and its color a checked name.
+        const statusChip = (n, c) => {
+            const icon = xn(at(n, "icon"));
+            const tooltip = at(n, "tooltip") ? x(at(n, "tooltip")) : "";
+            w("<q-chip" + A({
+                id: nodeId(n) || null, dense: at(n, "size") !== "md" || null, square: true,
+                class: cls("q-ma-none m-tonal text-" + c.color, xn(at(n, "style")) || null), "data-status": c.statusId || null,
+                icon: /^[a-z0-9_-]+$/.test(icon || "") ? icon : null
+            }) + ">" + t(c.text) + tooltipTag(tooltip && tooltip !== "null" ? tooltip : "") + "</q-chip>");
+        };
+
         // The key a box's open or closed state is remembered by in the browser (moqui.boxMemory): the screen that holds the box,
         // the one rendering now and not the leaf, so a record header's box is remembered across the record's subscreens; a short
         // hash of its location, which the page need not see.
@@ -2579,7 +2592,7 @@
             accordion: (id, active) => { st.accordion = id; st.accIndex = 0; st.accActive = active; },
             endAccordion: () => { st.accordion = ""; },
             quasarColor, icon, iconTag, tooltipTag, tonal, btnKind, js: js_, screenContext, numberCard, navCardOpen, navCardClose, chatter, recordFiles, splitOpen, htmlView, statusBar,
-            markdownView,
+            statusChip, markdownView,
             codeView
         };
         Object.defineProperty(globalThis, "$mqQvt", { value: h, configurable: true });
@@ -3199,15 +3212,17 @@
     const sectionIterateMacro = stmt((node) => {
         const name = attr(node, "name");
         const code = aiOffWrap(node, "section", `sri.renderSection(${lit(name)});\n`);
-        if (attr(node, "paginate") !== "true") return code;
-        return `$v.sectionPaginate(${lit(attr(node, "list"))});\n${code}`;
+        const paginate = S.attrFlag(node, "paginate", false);
+        if (paginate === "false") return code;
+        const bar = `$v.sectionPaginate(${lit(attr(node, "list"))});\n`;
+        return (paginate === "true" ? bar : `if (${paginate}) ${bar}`) + code;
     });
     const sectionMacro = stmt((node) => aiOffWrap(node, "section", `sri.renderSection(${lit(attr(node, "name"))});`));
 
     const sectionIncludeMacro = stmt((node) => js`
         {
             const $included = sri.getSectionIncludedNode(${bareLit(node)});
-            if ($included.attrs.paginate === "true") $v.sectionPaginate($included.attrs.list);
+            if (String(ec.resource.expandNoL10n($included.attrs.paginate || "")) === "true") $v.sectionPaginate($included.attrs.list);
             sri.renderSectionInclude(${bareLit(node)});
         }
     `);
@@ -3261,6 +3276,8 @@
         "dashboard": dashboardMacro,
         "number-card": widget("numberCard", false),
         "nav-card": navCardMacro,
+        // status-chip: the chip's text and color worked out here, the q-chip written by the runtime (a buffered row's writer)
+        "status-chip": stmt((node) => S.statusChipCode(node, `$v.statusChip(${wlit(node, false)}, $chip);`)),
         "chatter": widget("chatter", false),
         "record-files": widget("recordFiles", false),
         "html-view": widget("htmlView", false),

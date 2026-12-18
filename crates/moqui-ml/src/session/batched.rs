@@ -25,13 +25,54 @@
 //! outlasts every call's deadline, or the session is closed. `onToken()` with no token sends nothing and answers the
 //! same, so a call still in its prompt (run a piece a step) is ended there. Tokens go to their callers without waiting
 //! for room: a slow caller does not hold up the others' steps.
+//!
+//! **Speech goes first** ([`Speech`]): while a speech call runs on one of the model's GPUs, a call in its prompt (its job
+//! says `prompting`) is left out of the steps, the others' replies going on, for at most [`A_PIECE_WAITS`] before each
+//! piece, and in all for as long as its pieces ran and [`A_PROMPT_WAITS`] more: beside speech that never pauses a prompt
+//! takes about twice its time.
 
 use std::collections::VecDeque;
 
 use super::*;
 
+/// The longest a prompt's next piece waits for speech.
+const A_PIECE_WAITS: Duration = Duration::from_secs(1);
+
+/// The longest a prompt waits in all, beside the time it ran.
+const A_PROMPT_WAITS: Duration = Duration::from_secs(2);
+
+/// What a prompt waited for speech.
+#[derive(Default)]
+struct Waits {
+    /// When its next piece began to wait.
+    since: Option<Instant>,
+    /// What its pieces before waited, and how long they ran.
+    waited: Duration,
+    ran: Duration,
+}
+
+impl Waits {
+    /// How much longer its next piece may wait at `now`.
+    fn left(&self, now: Instant) -> Duration {
+        let this = self
+            .since
+            .map_or(Duration::ZERO, |since| now.saturating_duration_since(since));
+        let all = (self.ran + A_PROMPT_WAITS).saturating_sub(self.waited + this);
+        A_PIECE_WAITS.saturating_sub(this).min(all)
+    }
+
+    /// A piece ran for `took`, from `now`.
+    fn piece(&mut self, now: Instant, took: Duration) {
+        if let Some(since) = self.since.take() {
+            self.waited += now.saturating_duration_since(since);
+        }
+        self.ran += took;
+    }
+}
+
 /// A running call.
 struct Job {
+    waits: Waits,
     seq: u64,
     reply: Reply,
     /// The script's job.
@@ -62,9 +103,13 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
         reply.done(Event::Done(result.map_err(fail)));
         control.forget(seq);
     };
+    let gpus: Vec<String> = held_of(&session).gpus.into_iter().map(|gpu| gpu.device).collect();
     let mut active: Vec<Job> = Vec::new();
     let mut waiting: VecDeque<Waiting> = VecDeque::new();
     let mut release = false;
+    // the GPU its moved part is to go back to, a part before each step
+    let mut back: Option<String> = None;
+    let mut told = held_of(&session);
     loop {
         // Messages: waited for when nothing runs (a release once all is done), else those that came.
         let mut messages = Vec::new();
@@ -83,15 +128,19 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
                 if !fresh {
                     control.mark_dead();
                 }
+                told = held_of(&session);
+                (start.holds)(told.clone());
                 (start.released)(fresh);
                 if !fresh {
                     return;
                 }
                 continue;
             }
-            match inbox.recv() {
-                Ok(message) => messages.push(message),
-                Err(_) => return,
+            if back.is_none() {
+                match inbox.recv() {
+                    Ok(message) => messages.push(message),
+                    Err(_) => return,
+                }
             }
         }
         while let Ok(message) = inbox.try_recv() {
@@ -100,6 +149,14 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
         for message in messages {
             match message {
                 ToWorker::Release => release = true,
+                ToWorker::MakeRoom { device, bytes, done } => {
+                    back = None;
+                    let _ = done.send(make_room(&session, start, control, &device, bytes));
+                    if control.dead() {
+                        return end(&mut active, &mut waiting, control, &fail, closed());
+                    }
+                }
+                ToWorker::MoveBack { device } => back = Some(device),
                 ToWorker::Call {
                     seq,
                     request,
@@ -148,6 +205,14 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
                 }
             }
         }
+        if let Some(device) = &back {
+            if !move_back(&session, start, control, device) {
+                back = None;
+            }
+            if control.dead() {
+                return end(&mut active, &mut waiting, control, &fail, closed());
+            }
+        }
         // Calls started while there is room.
         while active.len() < start.batch {
             let Some(w) = waiting.pop_front() else { break };
@@ -186,6 +251,26 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
                 job.late.set(true);
             }
         }
+        // A prompt lets the speech on its GPUs end first; one that is to end goes on to its end.
+        let prompting: Vec<bool> = active.iter().map(|job| is_prompting(&session, job)).collect();
+        let held: Vec<bool> = if prompting.contains(&true) && start.speech.running(&gpus) {
+            let ends = |job: &Job| job.late.get() || control.closed() || control.stopped_seq(job.seq);
+            let waits = |(job, prompting): (&mut Job, &bool)| {
+                let waits = *prompting && !ends(job) && !job.waits.left(now).is_zero();
+                if waits {
+                    job.waits.since.get_or_insert(now);
+                }
+                waits
+            };
+            active.iter_mut().zip(&prompting).map(waits).collect()
+        } else {
+            vec![false; active.len()]
+        };
+        if held.iter().all(|&held| held) {
+            // briefly: a stop, another call or the model's room may come meanwhile
+            start.speech.give_way(&gpus, Duration::from_millis(50));
+            continue;
+        }
         let limit = active
             .iter()
             .map(|j| j.deadline.saturating_duration_since(now))
@@ -193,12 +278,36 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
             .unwrap_or_default()
             .max(start.load_timeout.min(Duration::from_secs(60)));
         control.start(control.next_seq(), limit);
-        let outcome = catch_unwind(AssertUnwindSafe(|| step(&mut session, control, &active)));
+        let stepped: Vec<&Job> = active
+            .iter()
+            .zip(&held)
+            .filter(|(_, &held)| !held)
+            .map(|(job, _)| job)
+            .collect();
+        let outcome = catch_unwind(AssertUnwindSafe(|| step(&mut session, control, &stepped)));
         control.finish();
+        let took = now.elapsed();
+        for (job, _) in active
+            .iter_mut()
+            .zip(prompting.iter().zip(&held))
+            .filter(|(_, (&p, &held))| p && !held)
+        {
+            job.waits.piece(now, took);
+        }
+        if prompting.contains(&true) {
+            // a prompt's image may have taken the room of some layers
+            let holds = held_of(&session);
+            if holds.gpus != told.gpus {
+                (start.holds)(holds.clone());
+                told = holds;
+            }
+        }
         match outcome {
             Ok(Ok(results)) => {
                 let mut going = Vec::with_capacity(active.len());
-                for (job, result) in active.drain(..).zip(results) {
+                let mut results = results.into_iter();
+                for (job, held) in active.drain(..).zip(held) {
+                    let result = if held { None } else { results.next().flatten() };
                     match result {
                         None => going.push(job),
                         Some(result) => {
@@ -221,11 +330,17 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
                 active = going;
             }
             Ok(Err(kind)) => {
-                // the step failed: every running call with it
-                for job in active.drain(..) {
+                // the step failed: every call of it with it
+                let mut going = Vec::new();
+                for (job, held) in active.drain(..).zip(held) {
+                    if held {
+                        going.push(job);
+                        continue;
+                    }
                     job.channel.borrow_mut().take();
                     answer(&job.reply, job.seq, Err(kind.clone()));
                 }
+                active = going;
                 if control.dead() {
                     return end(&mut active, &mut waiting, control, &fail, closed());
                 }
@@ -279,6 +394,7 @@ fn begin(session: &mut Loaded, control: &Arc<Control>, w: &Waiting) -> Result<Jo
         .and_then(|v| settle(&session.runtime, &mut cx, v))
         .map_err(|e| script_error(&mut cx, control, e))?;
     Ok(Job {
+        waits: Waits::default(),
         seq: w.seq,
         reply: w.reply.clone(),
         job: value,
@@ -288,6 +404,12 @@ fn begin(session: &mut Loaded, control: &Arc<Control>, w: &Waiting) -> Result<Jo
         late,
         channel,
     })
+}
+
+/// Whether a call's prompt runs still, as its job says (`prompting`).
+fn is_prompting(session: &Loaded, job: &Job) -> bool {
+    let mut cx = session.context.clone();
+    matches!(get(&mut cx, &job.job, "prompting"), Ok(Value::Bool(true)))
 }
 
 /// The error of a call the script ended by itself (`{error}`).
@@ -300,7 +422,7 @@ fn failed_alone(result: &serde_json::Value) -> Option<String> {
 fn step(
     session: &mut Loaded,
     control: &Arc<Control>,
-    active: &[Job],
+    active: &[&Job],
 ) -> Result<Vec<Option<serde_json::Value>>, ErrorKind> {
     let mut cx = session.context.clone();
     let contract = |text: String| ErrorKind::Contract(text);
@@ -366,7 +488,7 @@ fn job_callback(
                 let token = js_to_json(scope, &token).map_err(|e| type_error(scope, &format!("onToken: {e}")))?;
                 tokens.set(tokens.get() + 1);
                 let reply = channel.borrow().clone();
-                let sent = reply.map_or(Sent::Gone, |reply| reply.chunk(Chunk::Token { token }, || true));
+                let sent = reply.map_or(Sent::Gone, |reply| reply.chunk(Chunk::Token { token }, || true, |_| {}));
                 if sent == Sent::Gone {
                     stopped.set(true);
                     return Ok(Value::Bool(false));
@@ -376,4 +498,33 @@ fn job_callback(
         )
         .map_err(|e| e.to_string())?;
     Ok(Value::Object(callback.into_object()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Beside speech that never pauses a long prompt waits for as long as it runs and little more, no piece past a second.
+    #[test]
+    fn a_prompt_waits_no_longer_than_it_runs() {
+        let start = Instant::now();
+        let piece = Duration::from_millis(180);
+        let (mut now, mut waits, mut longest) = (start, Waits::default(), Duration::ZERO);
+        for _ in 0..147 {
+            let began = now;
+            while !waits.left(now).is_zero() {
+                waits.since.get_or_insert(now);
+                now += Duration::from_millis(10);
+            }
+            longest = longest.max(now - began);
+            waits.piece(now, piece);
+            now += piece;
+        }
+        let (took, ran) = (now - start, piece * 147);
+        assert!(longest <= A_PIECE_WAITS + Duration::from_millis(10), "{longest:?}");
+        assert!(
+            took >= ran * 2 && took <= ran * 2 + A_PROMPT_WAITS + Duration::from_secs(2),
+            "{took:?} for {ran:?}"
+        );
+    }
 }

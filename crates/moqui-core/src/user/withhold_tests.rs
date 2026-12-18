@@ -305,6 +305,48 @@ fn a_withheld_permission_is_not_held_and_other_users_are_not_affected() {
     );
 }
 
+/// A permission that makes its holder see less (an app's client contact: Mantle's `PROJECT_CLIENT`, as the framework's
+/// `EXTERNAL_USER`) stays held in a narrowed session, or every client rule would stop applying to the agent's run, and
+/// it is not offered to withhold.
+#[test]
+fn a_restricting_permission_stays_held_when_withheld_and_is_not_offered() {
+    let world = world();
+    let _entered = world.context.enter();
+    create(
+        &world,
+        "moqui.security.UserGroupMember",
+        &[("userGroupId", "R_CLIENT"), ("userId", "nobody"), ("fromDate", "")],
+    );
+    let restricting = [super::super::EXTERNAL_USER, "PROJECT_CLIENT"];
+    for permission in restricting.iter().copied().chain(["R_VIEW"]) {
+        create(
+            &world,
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupId", "R_CLIENT"),
+                ("userPermissionId", permission),
+                ("fromDate", ""),
+            ],
+        );
+    }
+    session::set_user("nobody", "nobody");
+    set_withheld(Some(perms(&[super::super::EXTERNAL_USER, "PROJECT_CLIENT", "R_VIEW"])));
+    assert!(!super::super::has_permission("R_VIEW").unwrap());
+    for permission in restricting {
+        assert!(
+            super::super::has_permission(permission).unwrap(),
+            "{permission} restricts, so it is never withheld"
+        );
+        assert!(super::super::user_has_permission("nobody", permission).unwrap());
+    }
+    let offered: Vec<String> = super::held_permissions("nobody")
+        .unwrap()
+        .into_iter()
+        .map(|held| held.id)
+        .collect();
+    assert_eq!(offered, ["R_VIEW"]);
+}
+
 /// The service security checks keep a copy of the permission read (`service/security_checks.rs`), which the narrowing
 /// reaches too, and its refusal names what the user turned off.
 #[test]
@@ -1033,4 +1075,26 @@ fn the_script_reads_whether_the_sessions_user_withheld_a_permission() {
     );
     set_withheld(None);
     assert_eq!(withheld("W_PERM"), Value::Bool(false));
+}
+
+/// `ec.user.withheldArtifactGroupIds()`: the artifact groups the session's user turned off for agents in this narrowed
+/// session, in id order, for an app that reads the authorization records itself (mr-boss's AppAccess.js) to leave out
+/// their allow and always-allow records as the framework does. Empty outside a narrowing and with no user.
+#[test]
+fn the_script_reads_the_withheld_artifact_groups() {
+    let world = world();
+    let _entered = world.context.enter();
+    let ids = || crate::script::eval_value("ec.user.withheldArtifactGroupIds()").unwrap();
+    assert_eq!(ids(), Value::List(Vec::new()), "no user");
+    session::set_user("nobody", "nobody");
+    assert_eq!(ids(), Value::List(Vec::new()), "no narrowing");
+    set_withheld(groups(&["N_SECOND", "N_FIRST"]));
+    assert_eq!(
+        ids(),
+        Value::List(vec![Value::string("N_FIRST"), Value::string("N_SECOND")])
+    );
+    set_withheld(Some(perms(&["W_PERM"])));
+    assert_eq!(ids(), Value::List(Vec::new()), "a permission only");
+    set_withheld(None);
+    assert_eq!(ids(), Value::List(Vec::new()));
 }

@@ -629,7 +629,9 @@ along with this software (see the LICENSE.md file). If not, see
             it"). createdKeys: the primary key of each created row, in the order of creates. Every row is checked before
             any is written; a refused row rolls back every other. saved is true only when everything was saved; refused
             lists each refused row: kind (update, create, delete), index (in its list), pk, message, fieldErrors (field to
-            message) and conflict. Views, the identity and secret entities, UserAccount's secret fields, encrypted fields,
+            message) and conflict. A value that does not read as its field's type is refused (a number as the user's
+            locale or 1234.5 writes it, a whole one with no fraction, a date as 2026-12-31, a text no longer than the field),
+            and so are a create of a key that is there and two changes of one row. Views, the identity and secret entities, UserAccount's secret fields, encrypted fields,
             key fields of an update and lastUpdatedStamp are refused. Writes a DbaGridSave audit row with the entity and
             the counts, not the values.</description>
         <in-parameters>
@@ -645,6 +647,28 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="created" type="Long"/>
             <parameter name="deleted" type="Long"/>
             <parameter name="createdKeys" type="List"/>
+        </out-parameters>
+    </service>
+    <service verb="check" noun="DataGridChanges" type="rust" location="moqui_tools::grid_service::check_data_grid_changes"
+            transaction="ignore">
+        <description>What save#DataGridChanges would do with the same changes, read and not written: refused, the rows it
+            refuses before it writes any; rows, each other change (kind, index, pk) with its fields (name, before, after; of
+            a deleted row every value it has), encrypted values masked; rules, the ids of the entity rules that run with the
+            writes; and references, the entities (entityName, count) whose rows refer by a foreign key to a row to be deleted,
+            which refuses the delete. What a service or a rule refuses as it runs is not told.</description>
+        <in-parameters>
+            <parameter name="entityName" required="true"/>
+            <parameter name="updates" type="List"/>
+            <parameter name="creates" type="List"/>
+            <parameter name="deletes" type="List"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="refused" type="List"/>
+            <parameter name="rows" type="List"/>
+            <parameter name="rules" type="List"/>
+            <parameter name="references" type="List"/>
+            <parameter name="otherReferences" type="Boolean"><description>Records that the caller does not see refer to a row to be
+                deleted too.</description></parameter>
         </out-parameters>
     </service>
     <service verb="find" noun="GridViews" type="rust" location="moqui_tools::grid_service::find_grid_views" transaction="ignore">

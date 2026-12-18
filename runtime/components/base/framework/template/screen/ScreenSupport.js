@@ -38,7 +38,7 @@
         "container-row", "row-col", "container-panel", "panel-header", "panel-left", "panel-center",
         "panel-right", "panel-footer", "container-dialog", "dynamic-container", "dynamic-dialog", "button-menu",
         "tree", "tree-node", "tree-sub-node", "label", "link", "image", "parameter", "dialog",
-        "render-dynamic-form", "dynamic-form", "form-list-user-columns", "context", "dashboard", "number-card", "nav-card",
+        "render-dynamic-form", "dynamic-form", "form-list-user-columns", "context", "dashboard", "number-card", "nav-card", "status-chip",
         "chatter", "record-files", "container-split", "split-side", "split-main", "html-view", "status-bar", "markdown-view",
         "code-view", "map-view", "report-panel", "report-dashboard", "report-embed"
     ];
@@ -223,8 +223,60 @@
         return lines;
     });
 
+    // A status-chip's {text, color, statusId} for every mode, from the expanded text, color and status-id (Big-Reviews1 5.1): with a
+    // status id the text is the StatusItem's description (localized by the entity) when no text is given, and the color
+    // org.moqui.ui.StatusServices.get#StatusColors (the item's statusColor, else the framework's guess from its words) when no color
+    // is given. A color is a Quasar color name (grey-7, primary, positive, deep-orange-8); anything else is grey-7, so it cannot
+    // break out of a class attribute. Null when there is no text, so the chip is left out.
+    const statusChipFn = String(function (ec, text, color, statusId) {
+        const blank = (v) => v === null || v === undefined || String(v).trim() === "" || String(v).trim() === "null";
+        const id = blank(statusId) ? "" : String(statusId).trim();
+        let shown = blank(text) ? "" : String(text).trim();
+        let tone = blank(color) ? "" : String(color).trim();
+        if (id && !shown) {
+            const find = ec.entity.find("moqui.basic.StatusItem").condition("statusId", id).useCache(true);
+            const item = (ec.artifactExecution.authzLocked() ? find : find.disableAuthz()).one();
+            shown = item && !blank(item.description) ? String(item.description) : id;
+        }
+        if (id && !tone) {
+            const out = ec.service.sync().name("org.moqui.ui.StatusServices.get#StatusColors").parameter("statusIdList", [id]).call();
+            const colors = out && out.colors ? out.colors : {};
+            tone = String((colors instanceof Map ? colors.get(id) : colors[id]) || "");
+        }
+        if (!/^[a-z]+(?:-[a-z]+)*(?:-\d{1,2})?$/.test(tone)) tone = "grey-7";
+        return shown ? { text: shown, color: tone, statusId: id } : null;
+    });
+    // The expression of a status-chip's {text, color, statusId}, or null: the text expanded and localized as a label's, the color
+    // and status id expanded without localization. statusChipCode adds the condition.
+    const statusChipExpr = (node) => `(${statusChipFn})(ec, ${has(node, "text") ? expandExpr(attr(node, "text")) : "null"}, ` +
+        `${has(node, "color") ? expandNoL10nExpr(attr(node, "color")) : "null"}, ${has(node, "status-id") ? expandNoL10nExpr(attr(node, "status-id")) : "null"})`;
+    // A status-chip's chip under its condition, or null: a condition that fails to evaluate is logged and leaves the chip out.
+    const statusChipValue = (node) => {
+        const condition = attr(node, "condition");
+        return condition ? `(${heldCode(condition, `status-chip ${attr(node, "id") || ""}`.trim())} ? ${statusChipExpr(node)} : null)` : statusChipExpr(node);
+    };
+    // The code of a status-chip: body, statements that read $chip, run when the condition holds and the chip has a text.
+    const statusChipCode = (node, body) => `{\n    const $chip = ${statusChipValue(node)};\n    if ($chip) {\n${indent(body, 8)}\n    }\n}\n`;
+    // A status-chip in a field of a form-list, the field's cell (csv, text, xlsx); elsewhere the csv and xlsx modes write nothing.
+    const statusChipInField = (node) => !!node.parent && ["default-field", "conditional-field", "header-field", "first-row-field",
+        "second-row-field", "last-row-field"].includes(node.parent.name);
+
     const expandExpr = (text) => `ec.resource.expand(${jsString(text)})`;
     const expandNoL10nExpr = (text) => `ec.resource.expandNoL10n(${jsString(text)})`;
+    // An attribute every renderer reads alike, whether it holds ${} or not (Big-Reviews1 4.5, Framework B1-1): the code of its
+    // text, the literal (else dflt) or, with ${}, its expansion without localization when it renders.
+    const attrText = (node, name, dflt = "") => {
+        const text = attr(node, name) || dflt;
+        return text.includes("${") ? `String(${expandNoL10nExpr(text)} ?? "")` : jsString(text);
+    };
+    // The code of a boolean attribute: with dflt false it holds only for "true", with dflt true unless "false"; a value with
+    // ${} is expanded when it renders and compared then.
+    const attrFlag = (node, name, dflt = false) => {
+        const text = attr(node, name);
+        if (!text) return String(dflt);
+        if (!text.includes("${")) return String(dflt ? text !== "false" : text === "true");
+        return `(String(${expandNoL10nExpr(text)} ?? "") ${dflt ? '!== "false"' : '=== "true"'})`;
+    };
 
     // Report attributes holding data are expressions, just like a form's list. The server computes and authorizes
     // frames before a widget renders; no renderer queries a dataset or executes transformations itself.
@@ -507,6 +559,17 @@
         return code;
     };
 
+    // The expression of a text element's whole text, as renderTextCode writes it, for a mode that writes it as one value (a
+    // csv cell, which guards and quotes it); empty in a preview, where renderTextCode writes a placeholder.
+    const renderTextValueExpr = (node) => {
+        const template = attr(node, "template");
+        const parts = [];
+        if (attr(node, "location")) parts.push(`sri.renderTextValue(${expandNoL10nExpr(attr(node, "location"))}, ${jsString(template)})`);
+        const inline = node.text || "";
+        if (inline.trim() !== "") parts.push(!template || template === "true" ? `sri.renderInlineText(${jsString(inline)})` : jsString(inline));
+        return parts.length ? `(sri.isOverlaid() ? "" : String(${parts.join(") + String(")}))` : '""';
+    };
+
     // Self-contained so the static renderer can embed the same chooser in its isolated runtime.
     const renderModeHelpers = function () {
         const renderModeTypeMatches = (type, mode) => {
@@ -638,7 +701,11 @@
     const { renderModeTypeMatches, chooseRenderModeText, exprEnd } = renderModeHelpers();
 
     // The macros every mode shares: include-screen, render-mode, text and the subscreen and section calls.
-    const anyMacros = (mode) => {
+    // fieldValue, for a mode that writes a field's value as text (csv, text), gives the statements that write the value of
+    // the field a render-mode is a widget of: a render-mode in a field with no text for the mode writes that, so an
+    // html-only status chip exports its value rather than an empty cell. cellText, for a mode whose cell is one value
+    // (csv), gives the statements that write the chosen text of a render-mode in a field as that value.
+    const anyMacros = (mode, fieldValue, cellText) => {
         // A text type list names the mode; xsl-fo is the older name of html-print.
         const typeMatches = (type) => renderModeTypeMatches(type, mode);
         // A qvt page is a Vue template: its encoder writes an opening brace as a character reference too (ScreenQvt.js, t).
@@ -648,7 +715,9 @@
                 `sri.renderIncludeScreen(${jsString(attr(node, "location"))}, ${jsString(attr(node, "share-scope"))});`),
             "render-mode": stmt((node) => {
                 const chosen = chooseRenderModeText(node, mode);
-                return chosen ? textCode(chosen) : "";
+                const inField = !!node.parent && ["default-field", "conditional-field"].includes(node.parent.name);
+                if (chosen) return cellText && inField ? cellText(chosen) : textCode(chosen);
+                return fieldValue && inField ? fieldValue(node) : "";
             }),
             "text": stmt((node) => {
                 const type = attr(node, "type");
@@ -738,7 +807,7 @@
     // Whether a form-list's rows may be written once a row (a mode's bufferRows): each field's row parts hold only widgets
     // whose macros write through the mode's own writer and render nothing through the server (no section, include, dialog
     // or template), so nothing reaches the output in between.
-    const BUFFERED_WIDGETS = new Set(["display", "display-entity", "link", "hidden", "ignored", "label", "image", "set"]);
+    const BUFFERED_WIDGETS = new Set(["display", "display-entity", "link", "hidden", "ignored", "label", "image", "status-chip", "set"]);
     // Whether a list cell's field part needs a context of its own: Java pushes one for each cell so the part's set elements
     // stay in it, and a part with no set whose widgets put nothing in the context (as BUFFERED_WIDGETS's do) needs none.
     const cellNeedsContext = (sub) => (sub.children || []).some((widget) => widget.name === "set" || !BUFFERED_WIDGETS.has(widget.name));
@@ -892,8 +961,8 @@ return $out;
     };
 
     return {
-        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
-        setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
+        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, statusChipFn, statusChipExpr, statusChipValue, statusChipCode, statusChipInField, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
+        setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderTextValueExpr, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
         displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };
 })

@@ -169,9 +169,8 @@ impl Indexer {
                 .map_err(|e| Error::op(OP, &[("q", &q), ("blocks", &state.blocks)], e))?;
             return Ok((Some(Tensor::from_candle(scores).op(OP, &[])?), rows));
         }
-        // The scores a chunk of tokens at a time (about 16M values each), each chunk's choice made where they are.
-        let chunk = (16usize << 20) / (self.heads * seen).max(1);
-        let chunk = chunk.clamp(1, t);
+        // The scores a chunk of tokens at a time, each chunk's choice made where they are.
+        let chunk = tokens_at_once(self.heads, seen, t);
         let mut parts = Vec::with_capacity(t.div_ceil(chunk));
         for c0 in (0..t).step_by(chunk) {
             let c = chunk.min(t - c0);
@@ -198,6 +197,16 @@ impl Indexer {
         };
         Ok((Some(sel), rows))
     }
+}
+
+/// The values of a chunk's scores. CUDA's pool takes memory 32 MiB at a time, and the scores grow with each piece of a
+/// prompt: with 64 MiB of them each piece took new parts of it, and a prompt of some 30,000 tokens ran out of a GPU's
+/// memory with 0.9 GiB free. Of 8 MiB they fit in the parts it has.
+const SCORES_AT_ONCE: usize = 2 << 20;
+
+/// How many of a piece's `t` tokens are scored at once, each by `heads` heads against `seen` blocks.
+fn tokens_at_once(heads: usize, seen: usize, t: usize) -> usize {
+    (SCORES_AT_ONCE / (heads * seen).max(1)).clamp(1, t.max(1))
 }
 
 /// `t` as candle's tensor, inside a chain of candle's own.

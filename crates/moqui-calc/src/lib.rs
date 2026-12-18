@@ -16,6 +16,7 @@
 //! ([`moqui_core::workbook`]) whose data sheets are filled from the data grid's sources, with a saved overlay of
 //! formulas and charts on top. The engine and the workbook are in the server; a view gets the cells on its screen.
 //!
+//! - [`apart`]: an agent's edit tried in a process of its own, which is ended when it takes too much.
 //! - [`book`]: a workbook file as a model, its formulas from an xls, xlsb or ods typed over its values.
 //! - [`dataset`]: a search dataset's query as a data sheet, read through the report engine as the reader.
 //! - [`fill`]: the engine work, with no `ExecutionContext`: a data sheet filled with rows, the stored form.
@@ -32,6 +33,7 @@
 //! for the grid's reader. moqui-host links it under its `xlsx` feature; a build without it reports that `xlsx` is not
 //! built in.
 
+pub mod apart;
 pub mod book;
 pub mod charts;
 pub mod dataset;

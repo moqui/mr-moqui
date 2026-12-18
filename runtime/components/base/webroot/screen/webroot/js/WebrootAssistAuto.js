@@ -31,7 +31,8 @@
         autoTitle: "Turn on Auto-approve?", autoTurnOn: "Turn on",
         autoIntro: "A model then checks each change {name} wants to make, in your place:",
         autoRuns: "What you asked for and can be undone is done at once, with an \"auto\" mark on its step.",
-        autoAsksOn: "Some changes still ask you: shells, pushes, deletions, configuration and permissions, and whatever is unclear.",
+        autoWorktree: "Edits and commits in the conversation's own worktree are done unchecked, as nothing there is live.",
+        autoAsksOn: "Some changes still ask you: landing that work in the main tree, shells, pushes, deletions, configuration and permissions, and whatever is unclear.",
         autoDenies: "What looks harmful is denied. You can allow that one call once.",
         autoWords: "It goes by what you write yourself, so say what you want done and what not. What you paste does not count.",
         autoLimits: "It is a convenience and not a guard: it can let through more than you meant. Commit first, and look at what it changed. "
@@ -80,7 +81,7 @@
             if (auto.seen() || !open) { go(); return; }
             const labels = assist.namedLabels();
             const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-            const items = [labels.autoRuns, labels.autoAsksOn, labels.autoDenies, labels.autoWords].map((text) => "<li>" + esc(text) + "</li>").join("");
+            const items = [labels.autoRuns, labels.autoWorktree, labels.autoAsksOn, labels.autoDenies, labels.autoWords].map((text) => "<li>" + esc(text) + "</li>").join("");
             const judge = auto.judge();
             const judged = judge ? '<p data-assist-auto-judge="' + esc(judge.state) + '">' + esc(judge.text) + ".</p>" : "";
             open({ title: esc(labels.autoTitle), html: true, message: "<div data-assist-auto-intro>" + esc(labels.autoIntro) + "<ul>" + items + "</ul>" + judged + esc(labels.autoLimits) + "</div>",

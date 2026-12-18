@@ -177,6 +177,23 @@ fn a_form_list_in_csv_and_xml_and_a_form_single_in_neither() {
     );
 }
 
+/// A render-mode in a field with no text for the mode writes the field's value in csv and text (a status chip with only an
+/// html text exported an empty Status column), guarded as any cell; one with a text for the mode writes that text, and in
+/// csv that text is the cell's value, guarded and quoted as a field value is: it was written past the cell's guard, so
+/// `=1+1` ran as a formula and its comma split the column.
+#[test]
+fn a_render_mode_cell_with_no_text_for_the_mode_writes_the_field_value() {
+    let context = ExecutionContextFactory::test_context();
+    assert_eq!(
+        body(context.factory(), "/RenderModeCells.csv", &[]),
+        "\u{FEFF}Status,Code,Formula\nApproved,code-A,\"'=1+1, A\"\n'=1+1,code-B,\"'=1+1, B\"\n"
+    );
+    let text = body(context.factory(), "/RenderModeCells.text", &[]);
+    assert!(text.contains("Approved") && text.contains("=1+1"), "{text}");
+    assert!(text.contains("text-A") && text.contains("text-B"), "{text}");
+    assert!(!text.contains("html"), "{text}");
+}
+
 #[cfg(feature = "xlsx")]
 #[test]
 fn a_form_list_in_xlsx_is_a_sheet_with_typed_cells() {
@@ -843,4 +860,56 @@ fn a_localized_template_link_text_is_each_rows_own() {
         "{}",
         template.html
     );
+}
+
+/// The output of `path` in `mode`, its last screen alone.
+fn render_in(factory: &std::sync::Arc<ExecutionContextFactory>, path: &str, mode: &str) -> String {
+    let output = make_render(factory)
+        .root_screen(render_root())
+        .screen_path(path)
+        .render_mode(mode)
+        .parameters(params(&[("lastStandalone", "true")]))
+        .render()
+        .unwrap_or_else(|err| panic!("{path} {mode}: {err}"));
+    output.body_text()
+}
+
+/// An attribute whose schema lists its values and that also takes a `${}` expression is expanded by every renderer that
+/// reads it (Big-Reviews1 4.5, Framework B1-1): a link's and a menu's `btn-type`, a box's and a submit's `type`, a list's
+/// and a section-iterate's `paginate` (here an expression for false, which read as written turned the page bar on), and a
+/// drop-down's `allow-empty` and `allow-multiple` on a server-static screen, which binds them over the scope.
+#[test]
+fn an_expression_in_a_typed_attribute_is_expanded_by_each_renderer() {
+    let context = ExecutionContextFactory::test_context();
+    let factory = context.factory();
+    let html = render_in(factory, "/Expressions", "html");
+    assert!(html.contains("data-btn=\"warning\""), "{html}");
+    assert!(
+        !html.contains("${tone}") && !html.contains("class=\"pagination\""),
+        "{html}"
+    );
+    let qvt = render_in(factory, "/Expressions", "qvt");
+    assert!(!qvt.contains("${tone}") && !qvt.contains("${noPages}"), "{qvt}");
+    assert!(!qvt.contains("m-form-paginate"), "{qvt}");
+    let print = render_in(factory, "/Expressions", "html-print");
+    assert!(!print.contains("page-range"), "{print}");
+    let tui = render_in(factory, "/Expressions", "tui");
+    assert!(tui.contains(r#""btnType":"warning""#), "{tui}");
+    assert!(
+        tui.contains(r#""t":"box""#) && tui.contains(r#""type":"warning""#),
+        "{tui}"
+    );
+    assert!(!tui.contains("${tone}"), "{tui}");
+    // the server-static template, compiled to its render function: each is bound over the scope
+    let stat = render_in(factory, "/ExpressionsStatic", "qvt");
+    for bound in [
+        r#""allow-empty": (_ctx.ec.resource.expandNoL10n('${emptyOk}'"#,
+        "multiple: (_ctx.ec.resource.expandNoL10n('${noPages}'",
+        "color: _ctx.$mq.color(_ctx.ec.resource.expandNoL10n('${tone}'",
+        "type: _ctx.ec.resource.expandNoL10n('${tone}'",
+        // the section-iterate's page bar under the expression
+        "((_ctx.ec.resource.expandNoL10n('${noPages}',{'noPages':()=>(_ctx.noPages)})==='true'))",
+    ] {
+        assert!(stat.contains(bound), "{bound}: {stat}");
+    }
 }

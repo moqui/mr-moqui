@@ -343,6 +343,11 @@ impl TransactionManager {
         self.inner.pool.spare_connections(request_cap, service_cap)
     }
 
+    /// See [`super::pool::Pool::waiting_workers`].
+    pub fn waiting_workers(&self, request_cap: u32, service_cap: u32) -> u32 {
+        self.inner.pool.waiting_workers(request_cap, service_cap)
+    }
+
     /// See [`super::pool::Pool::check_caps_with`].
     pub fn check_caps_with(&self, request_cap: u32, service_cap: u32, single: u32) -> Result<(), Error> {
         self.inner.pool.check_caps_with(request_cap, service_cap, single)

@@ -395,3 +395,47 @@ fn a_find_one_by_key_keeps_its_own_conditions_and_leaves_out_a_maps() {
         .unwrap();
     assert!(reset.is_none());
 }
+
+/// Big-Reviews1 4.2: `contains`, `not-contains` and `begins` take the text as typed on the unit tests' database too,
+/// which reads their `ESCAPE '!'`.
+#[test]
+fn contains_and_begins_find_the_text_as_typed() {
+    let facade = crate::testing::open();
+    for (id, medium) in [
+        ("P", "Sale 50% off"),
+        ("F", "Sale 50 off"),
+        ("U", "A_1"),
+        ("L", "AB1"),
+        ("W", "Wow! big"),
+    ] {
+        let mut row = facade.make_value("moqui.test.TestEntity").unwrap();
+        row.set("testId", Value::string(id));
+        row.set("testMedium", Value::string(medium));
+        row.create(&facade).unwrap();
+    }
+    let ids = |condition: Condition| -> String {
+        facade
+            .find("moqui.test.TestEntity")
+            .unwrap()
+            .condition(condition)
+            .order_by("testId", false)
+            .use_cache(false)
+            .list()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row.get("testId").and_then(Value::as_str).map(str::to_string))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let text = Value::string;
+    assert_eq!(ids(Condition::contains("testMedium", text("50%"))), "P");
+    assert_eq!(ids(Condition::contains("testMedium", text("A_1"))), "U");
+    assert_eq!(ids(Condition::contains("testMedium", text("Wow!"))), "W");
+    assert_eq!(ids(Condition::not_contains("testMedium", text("_"))), "F,L,P,W");
+    assert_eq!(ids(Condition::begins("testMedium", text("Sale 50%"))), "P");
+    assert_eq!(
+        ids(Condition::ignore_case(Condition::contains("testMedium", text("sale")))),
+        "F,P"
+    );
+    assert_eq!(ids(Condition::like("testMedium", text("A_1"))), "L,U");
+}

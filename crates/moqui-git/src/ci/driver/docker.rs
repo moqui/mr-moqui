@@ -225,9 +225,10 @@ fn podman_tmpfs(body: &mut serde_json::Value) {
 ///
 /// Whatever the user, a container with a volume mount is refused too: each `VOLUME` of its image was covered by a
 /// tmpfs ([`cover_volumes`]), so a volume the engine made anyway would be writable on the host's disk, sized by
-/// neither `StorageOpt` nor a tmpfs, there even with a read-only root (SEC-GIT-93). The checks read the made
-/// container once, before it starts.
-fn check_made(host: &DockerHost, id: &str, name: &str, image_user: bool) -> Result<(), Error> {
+/// neither `StorageOpt` nor a tmpfs, there even with a read-only root (SEC-GIT-93). The one exception is `allowed`: the
+/// volumes an agent's build is given ([`LocalRun::volumes`]), each by its name at its own mount point, whose size the
+/// Dev AIDE watches. The checks read the made container once, before it starts.
+fn check_made(host: &DockerHost, id: &str, name: &str, image_user: bool, allowed: &[LocalVolume]) -> Result<(), Error> {
     let response = host.send(Method::Get, &format!("/containers/{id}/json"), None, CALL_TIMEOUT)?;
     if response.status() >= 300 {
         return Err(DockerHost::problem(&format!("inspecting container {name}"), &response).into());
@@ -239,7 +240,13 @@ fn check_made(host: &DockerHost, id: &str, name: &str, image_user: bool) -> Resu
             mounts
                 .iter()
                 .filter(|mount| mount["Type"] == "volume")
-                .filter_map(|mount| mount["Destination"].as_str().map(str::to_string))
+                .filter(|mount| {
+                    !allowed
+                        .iter()
+                        .any(|one| mount["Name"] == one.name.as_str() && mount["Destination"] == one.target.as_str())
+                })
+                // one that says no place is refused as well
+                .map(|mount| mount["Destination"].as_str().unwrap_or("?").to_string())
                 .collect()
         })
         .unwrap_or_default();
@@ -608,6 +615,15 @@ pub struct LocalMount {
     pub read_only: bool,
 }
 
+/// A named volume of the host mounted in a [`LocalRun`]'s container.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalVolume {
+    pub name: String,
+    /// Where in the container, a full path.
+    pub target: String,
+    pub read_only: bool,
+}
+
 /// A developer's own run on their machine (the Dev AIDE's Run locally, plans/archive/design-dev-aide.md 21.5, question 20,
 /// and an agent's specs and commands, `container_run`). Its container is a job's ([`create_body`]: no privilege, no
 /// capabilities, no new privileges, an init, a read-only root with a sized tmpfs at `/tmp`, a user that is not root, an
@@ -627,12 +643,19 @@ pub struct LocalRun {
     /// What is mounted: copies the Dev AIDE made, never a working tree itself. One at the working directory takes the
     /// place of its tmpfs.
     pub mounts: Vec<LocalMount>,
+    /// The named volumes it has: an agent's build for its `target`, and what runs the `moqui` of one. Any other volume
+    /// is refused ([`check_made`]).
+    pub volumes: Vec<LocalVolume>,
     /// The container's user, `uid:gid` (the tree's owner); the conf's when `None` or root.
     pub user: Option<String>,
     pub memory_mb: i64,
     /// CPUs, as a fraction of them; none when 0.
     pub cpus: f64,
     pub pids_limit: i64,
+    /// Its share of the processors when others want them too, where 1024 is everyone's; none when 0.
+    pub cpu_shares: i64,
+    /// How much sooner than others the kernel ends a process of it when the host has no memory left, up to 1000.
+    pub oom_score_adj: i64,
     /// The most the engine keeps of the output on the host's disk, the oldest going first; its own rule when 0.
     pub log_mb: u32,
     /// The largest file a process of it may write, in MB; none when 0.
@@ -706,6 +729,14 @@ pub fn local_body(run: &LocalRun, hardening: &Hardening, engine: Engine) -> Resu
                 "ReadOnly": mount.read_only,
             })
         })
+        .chain(run.volumes.iter().map(|volume| {
+            json!({
+                "Type": "volume",
+                "Source": volume.name,
+                "Target": volume.target,
+                "ReadOnly": volume.read_only,
+            })
+        }))
         .collect();
     // a core dump goes where the host's core_pattern says, outside every limit of the run: the kernel starts no helper of
     // the host's for a limit of 1 (for 0, which a process may lower itself to, it does, and the helper stores none), and a
@@ -716,6 +747,12 @@ pub fn local_body(run: &LocalRun, hardening: &Hardening, engine: Engine) -> Resu
         ulimits.push(json!({ "Name": "fsize", "Soft": bytes, "Hard": bytes }));
     }
     host["Ulimits"] = json!(ulimits);
+    if run.cpu_shares > 0 {
+        host["CpuShares"] = json!(run.cpu_shares);
+    }
+    if run.oom_score_adj > 0 {
+        host["OomScoreAdj"] = json!(run.oom_score_adj);
+    }
     if run.log_mb > 0 {
         host["LogConfig"] = json!({
             "Type": match engine { Engine::Docker => "json-file", Engine::Podman => "k8s-file" },
@@ -845,7 +882,7 @@ fn create_and_start(
         gone: matches!(host.inspect(&run.name), Ok(None)),
         why,
     })?;
-    let started = check_made(host, &id, &run.name, false).and_then(|()| Ok(host.start(&id)?));
+    let started = check_made(host, &id, &run.name, false, &run.volumes).and_then(|()| Ok(host.start(&id)?));
     started.map(|()| id.clone()).map_err(|why| {
         let removed = host.remove(&id);
         if let Err(err) = &removed {
@@ -933,7 +970,13 @@ fn start_run_docker(parameters: &Parameters, facade: &EntityFacade) -> Out {
                     &hardening,
                 )?;
                 made.push(id.clone());
-                check_made(&host, &id, &format!("{name}-{service_name}"), hardening.user.is_none())?;
+                check_made(
+                    &host,
+                    &id,
+                    &format!("{name}-{service_name}"),
+                    hardening.user.is_none(),
+                    &[],
+                )?;
                 host.start(&id)?;
             }
         }
@@ -945,7 +988,7 @@ fn start_run_docker(parameters: &Parameters, facade: &EntityFacade) -> Out {
             &hardening,
         )?;
         made.push(id.clone());
-        check_made(&host, &id, &name, hardening.user.is_none())?;
+        check_made(&host, &id, &name, hardening.user.is_none(), &[])?;
         if network.is_some() && egress != "bridge" && egress != "none" {
             host.connect_network(&egress, &id)?;
         }

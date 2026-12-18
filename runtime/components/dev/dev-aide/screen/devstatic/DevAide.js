@@ -995,7 +995,7 @@
             "current.text"() { const tab = this.current; if (tab && tab.view !== "text") this.scheduleOutline(tab); }
         },
         methods: {
-            t(text) { return moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text; },
+            t(text) { return moqui.t(text); },
             get(name, params) { return moqui.request(this.base + "/" + name, { params: params || {} }).then((result) => result.json || {}); },
             post(name, params) { return moqui.request(this.base + "/" + name, { method: "POST", params: params || {} }).then((result) => result.json || {}); },
             // Notes and failures at the bottom: at the app's top right they would cover the editor's toolbar (Save) while shown.
@@ -2552,7 +2552,7 @@
           <q-btn v-if="group === 'changes' || group === 'untracked'" dense flat no-caps size="sm" label="Stage all" @click="stage(entries)"></q-btn>
         </div>
         <div v-for="entry in entries" :key="group + entry.path" class="row items-center no-wrap m-dev-change" :data-path="entry.path">
-          <span class="m-file-status" :class="'m-file-status-' + entry.letter">{{entry.letter}}</span>
+          <span class="m-file-status" :class="'m-file-status-' + entry.letter" :title="entry.filtered ? 'Touched. Git runs a filter on it, so whether it is changed shows once it is staged' : null">{{entry.letter}}{{entry.filtered ? "?" : ""}}</span>
           <a class="ellipsis q-ml-xs cursor-pointer" @click="showDiff(entry, group === 'staged')">{{entry.path}}</a><q-space></q-space>
           <q-btn v-if="group === 'staged'" dense flat round size="xs" icon="remove" :aria-label="'Unstage ' + entry.path" @click="unstage([entry])"><q-tooltip>Unstage</q-tooltip></q-btn>
           <q-btn v-else-if="group !== 'conflicts'" dense flat round size="xs" icon="add" :aria-label="'Stage ' + entry.path" @click="stage([entry])"><q-tooltip>Stage</q-tooltip></q-btn>

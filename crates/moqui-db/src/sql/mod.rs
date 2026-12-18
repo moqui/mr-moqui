@@ -33,6 +33,7 @@ use moqui_lib::object::{basic_convert, Value};
 
 pub use condition::{
     comparison, render_condition, typed_value, CompareOp, Condition, FieldRef, LimitOffset, Nulls, OrderBy,
+    CONTAINS_WORDS,
 };
 pub use ident::{
     is_mysql, is_sqlite, legacy_name, physical_column_name, physical_name, quote_column, quote_ident,

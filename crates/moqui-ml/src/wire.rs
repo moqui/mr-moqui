@@ -570,6 +570,8 @@ impl From<LoadedModel> for w::LoadedModel {
             busy: m.busy,
             idle: m.idle,
             bytes: m.bytes,
+            gpus: m.gpus,
+            aside: m.aside,
         }
     }
 }
@@ -582,6 +584,8 @@ impl From<w::LoadedModel> for LoadedModel {
             busy: m.busy,
             idle: m.idle,
             bytes: m.bytes,
+            gpus: m.gpus,
+            aside: m.aside,
         }
     }
 }

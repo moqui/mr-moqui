@@ -242,3 +242,14 @@ fn an_image_turns_the_queries_and_the_block_keys() {
         assert_eq!(got, want);
     }
 }
+
+/// However long the context, a chunk's scores stay within 8 MiB, which CUDA's pool holds in the parts it has.
+#[test]
+fn a_chunks_scores_stay_small() {
+    for seen in [513, 8_000, 32_768] {
+        let tokens = tokens_at_once(4, seen, 512);
+        assert!((1..=512).contains(&tokens));
+        assert!(tokens * 4 * seen * 4 <= 8 << 20, "{tokens} tokens of {seen} blocks");
+    }
+    assert_eq!(tokens_at_once(4, 600, 32), 32, "a short piece whole");
+}

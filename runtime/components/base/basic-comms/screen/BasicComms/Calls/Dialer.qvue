@@ -82,7 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
 </div></template>
 
 <script>
-const t = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+const t = (text) => moqui.t(text);
 // a line's key for the line select: sim:<subId>, number:<number>, moqui
 const lineKeyOf = (line) => (line.kind === 'sim' ? 'sim:' + line.subId : line.kind === 'number' ? 'number:' + (line.number || '') : 'moqui');
 const KEYS = [['1', ''], ['2', 'ABC'], ['3', 'DEF'], ['4', 'GHI'], ['5', 'JKL'], ['6', 'MNO'], ['7', 'PQRS'], ['8', 'TUV'], ['9', 'WXYZ'],

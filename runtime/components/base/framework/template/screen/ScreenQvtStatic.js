@@ -75,7 +75,7 @@
     };
 
     // The runtime. Its source is run once for each script engine, and every unit reads it as $s.
-    const runtimeFunction = function (renderModes) {
+    const runtimeFunction = function (renderModes, statusChipFn) {
         "use strict";
 
         const ENT = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
@@ -222,6 +222,21 @@
         const styleOf = (n) => {
             const style = at(n, "style") || null;
             return style && isDynamic(style) ? [null, exp(style, n, "style", false)] : [style, null];
+        };
+        // A boolean attribute every renderer expands (Big-Reviews1 4.5, Framework B1-1): [the literal, or null when it holds
+        // ${}, and the browser expression of it]. With dflt false it holds for "true", with dflt true unless "false".
+        const flagOf = (n, key, dflt) => {
+            const text = at(n, key);
+            if (!isDynamic(text)) {
+                const value = text ? (dflt ? text !== "false" : text === "true") : !!dflt;
+                return [value, String(value)];
+            }
+            return [null, "(" + exp(text, n, key, false) + (dflt ? "!=='false')" : "==='true')")];
+        };
+        // A color-context attribute (a button's or a dialog's type), bound when it holds ${}: the attributes for its color.
+        const colorOf = (n, key) => {
+            const text = at(n, key);
+            return isDynamic(text) ? { ":color": "$mq.color(" + exp(text, n, key, false) + ")" } : { color: quasarColor(text || "primary") || null };
         };
         // The value of a Moqui expression attribute, or null when it is empty.
         const expAttr = (n, key) => (at(n, key) ? X(at(n, key), n, key) : null);
@@ -469,9 +484,10 @@
                 if (!at(widget, "also-hidden") || at(widget, "also-hidden") === "true") out.push([name, plain]);
                 out.push([name + "_display", "$mq.str(" + scopeRef(name + "_display") + ")"]);
             } else if (kind === "drop-down") {
-                const multiple = at(widget, "allow-multiple") === "true";
+                const [multiple, multipleExpr] = flagOf(widget, "allow-multiple", false);
                 const none = at(widget, "no-current-selected-key") ? exp(at(widget, "no-current-selected-key"), widget, "no-current-selected-key", false) : "''";
-                out.push([name, "$mq.cur(" + baseValue(field, "") + "," + multiple + "," + none + ")"]);
+                out.push([name, "$mq.cur(" + baseValue(field, "") + "," + multipleExpr + "," + none + ")"]);
+                // an expression's list is found as a list is, with no operator of its own
                 if (multiple) out.push([name + "_op", "'in'"]);
                 if (at(widget, "show-not") === "true") out.push([name + "_not", "(" + scopeRef(name + "_not") + "||'N')"]);
             } else if (kind === "hidden") {
@@ -726,7 +742,7 @@
             const out = Object.assign({
                 dense: true, ":outline": st.inForm ? "!formProps.hasFieldsChanged" : null, ":unelevated": st.inForm ? "formProps.hasFieldsChanged" : null,
                 unelevated: st.inForm ? null : true, "no-caps": true, type: "submit",
-                name: nameOf(n), value: nameOf(n), color: quasarColor(at(n, "type") || "primary") || null, form: owner()
+                name: nameOf(n), value: nameOf(n), ...colorOf(n, "type"), form: owner()
             }, idAttrs(n), keyAttrs(keyOf(n)));
             if (at(n, "confirmation")) textAttr(out, "data-confirm", at(n, "confirmation"), n, true);
             const image = first(n, "image");
@@ -825,24 +841,25 @@
         const dropDown = (n) => {
             const field = fieldOf(n);
             const name = nameOf(n);
-            const multiple = at(n, "allow-multiple") === "true";
-            const allowEmpty = at(n, "allow-empty") === "true";
+            const [multiple, multipleExpr] = flagOf(n, "allow-multiple", false);
+            const [allowEmpty, allowEmptyExpr] = flagOf(n, "allow-empty", false);
             const dyn = first(n, "dynamic-options");
             const check = validate(n.parent);
             const [style, boundStyle] = styleOf(n);
             const out = Object.assign({
                 name, form: owner(), size: at(n, "size") || null, class: cls(dyn ? "dynamic-options" : null, style, check.v.classes || null), ":class": boundStyle,
-                multiple: multiple || null, "allow-empty": allowEmpty || null, combo: at(n, "combo-box") === "true" ? true : null,
+                multiple: multiple || null, ":multiple": multiple === null ? multipleExpr : null,
+                "allow-empty": allowEmpty || null, ":allow-empty": allowEmpty === null ? allowEmptyExpr : null, combo: at(n, "combo-box") === "true" ? true : null,
                 "required-manual-select": at(n, "required-manual-select") === "true" ? true : null, "submit-on-select": at(n, "submit-on-select") === "true" ? true : null
             }, idAttrs(n));
             labelAttr(n, out);
             tipOf(n, out);
             const none = at(n, "no-current-selected-key") ? exp(at(n, "no-current-selected-key"), n, "no-current-selected-key", false) : "''";
-            const current = "$mq.cur(" + baseValue(field, "") + "," + multiple + "," + none + ")";
+            const current = "$mq.cur(" + baseValue(field, "") + "," + multipleExpr + "," + none + ")";
             out[":options"] = optionsExpr(n);
             // As in the server-merged renderer, a selected remote value can supply its authorized label
             // before the user searches. Keep an existing option's label authoritative.
-            if (!multiple && at(n, "current-description")) {
+            if (multiple === false && at(n, "current-description")) {
                 const description = exp(at(n, "current-description"), n, "current-description", false);
                 out[":options"] = "((options,current,label)=>current&&!options.some(option=>$mq.str(option.value)===current)?" +
                     "[{value:current,label:label||current}].concat(options):options)(" + out[":options"] + "," + current + "," + description + ")";
@@ -1170,7 +1187,7 @@
         // disable-condition the disabled button in its place while it holds.
         const containerDialog = (n) => {
             const inCell = st.inList;
-            const out = { color: quasarColor(at(n, "type") || "primary") || null, width: at(n, "width") || null, "button-icon": inCell ? null : at(n, "icon") || null, "button-class": inCell ? null : at(n, "button-style") || null,
+            const out = { ...colorOf(n, "type"), width: at(n, "width") || null, "button-icon": inCell ? null : at(n, "icon") || null, "button-class": inCell ? null : at(n, "button-style") || null,
                 shortcut: keyOf(n) || null, "keep-open": at(n, "keep-open") === "true" ? true : null };
             plainAttr(out, "id", at(n, "id"), n);
             // keep-values: a ${} is bound over the scope, as ScreenQvt.js expands it
@@ -1202,7 +1219,7 @@
 
         const dynamicDialog = (n) => {
             const found = sri.staticUrl(at(n, "transition"), "transition");
-            const out = { ":url": urlOf(n, found.screenPath || found.path, null, withInline(found, [], !!found.screenPath)), color: quasarColor(at(n, "type") || "primary") || null, width: at(n, "width") || null,
+            const out = { ":url": urlOf(n, found.screenPath || found.path, null, withInline(found, [], !!found.screenPath)), ...colorOf(n, "type"), width: at(n, "width") || null,
                 "button-icon": at(n, "icon") || null, "button-class": cls(st.inList ? "m-btn-flat" : null, at(n, "button-style") || null), shortcut: keyOf(n) || null,
                 "keep-open": at(n, "keep-open") === "true" ? true : null };
             plainAttr(out, "id", at(n, "id"), n);
@@ -1539,10 +1556,17 @@
             "text-line": textLine, "lookup": textLine, "scan-input": scanInput, "text-area": textArea, "password": password, "file": file, "hidden": hidden, "reset": reset_, "submit": submit,
             "date-time": dateTime, "date-find": dateFind, "date-period": datePeriod, "time-range": timeRange, "range-find": rangeFind, "text-find": textFind, "drop-down": dropDown,
             "check": (n) => checkOrRadio(n, "checkbox"), "radio": (n) => checkOrRadio(n, "radio"), "display": displayWidget, "display-entity": displayEntity,
-            "image": image, "label": labelWidget, "link": (n) => link(n, true), "editable": editable
+            "image": image, "label": labelWidget, "link": (n) => link(n, true), "editable": editable, "status-chip": (n) => statusChip(n)
         };
         // The page buttons of a section-iterate with paginate, over the page keys of its list in the package (ScreenSection paginates the
         // list the same way); a page goes to the screen with pageIndex. The list must be a name, which the keys are named after.
+        // The page bar of a section-iterate whose paginate holds, or holds in the browser when it is an expression.
+        const sectionPaginateOf = (n) => {
+            const [paginate, paginateExpr] = flagOf(n, "paginate", false);
+            if (paginate === false) return "";
+            const bar = sectionPaginate(n);
+            return paginate || !bar ? bar : '<template v-if="' + e(paginateExpr) + '">' + bar + "</template>";
+        };
         const sectionPaginate = (n) => {
             const list = at(n, "list");
             if (!IDENT.test(list)) {
@@ -1645,7 +1669,7 @@
                 const off = at(n, "ai-opt-out") === "true";
                 if (off) w('<div class="m-ai-opt-out" data-ai-opt-out="section">');
                 const condition = sectionCondition(n);
-                if (at(n, "paginate") === "true") w(sectionPaginate(n));
+                w(sectionPaginateOf(n));
                 w(sectionIterateOpen(n));
                 if (condition) w(vIf(n, condition));
                 nodesOf(n, "widgets").forEach(renderNode);
@@ -2345,7 +2369,7 @@
             return location ? "s" + hash.toString(36) : null;
         };
         const boxOpen = (n, header) => {
-            const out = { type: at(n, "type") || "default", ":initial-open": at(n, "initial") === "closed" ? "false" : null, "memory-key": at(n, "id") ? screenKey() : null };
+            const out = { ...(isDynamic(at(n, "type")) ? { ":type": exp(at(n, "type"), n, "type", false) } : { type: at(n, "type") || "default" }), ":initial-open": at(n, "initial") === "closed" ? "false" : null, "memory-key": at(n, "id") ? screenKey() : null };
             plainAttr(out, "id", at(n, "id"), n);
             if (header && at(header, "title")) out[":title"] = exp(at(header, "title"), header, "title", true);
             w("<m-container-box" + A(out) + ">");
@@ -2502,6 +2526,56 @@
             plainAttr(out, "class", at(n, "style"), n);
             w(withCondition(n, "<m-number-card" + A(out) + "></m-number-card>\n"));
         };
+        // A status-chip as ScreenQvt.js writes it (Big-Reviews1 5.1), bound over the scope: the text as the q-chip's label, localized
+        // as a label's text, the color a bound class beside the chip's own, checked against the color-name pattern in the browser
+        // as the server checks it (grey-7 for anything else), the status id as data-status, an icon only when it is an icon name;
+        // nothing when the text is empty. A literal status-id with no text or color is read as the template is made (StatusItem
+        // is configuration, statusChipFn); a status-id expression with no text shows the id, and with no color is grey-7, as the
+        // browser holds no StatusItem (noted).
+        const COLOR_NAME = /^[a-z]+(?:-[a-z]+)*(?:-\d{1,2})?$/;
+        const ICON_NAME = /^[a-z0-9_-]+$/;
+        const statusChip = (n) => {
+            const [style, boundStyle] = styleOf(n);
+            const color = at(n, "color");
+            const id = at(n, "status-id");
+            let resolved = null;
+            if (!blank(id) && !isDynamic(id) && (blank(at(n, "text")) || blank(color))) {
+                try {
+                    resolved = statusChipFn(ec, null, null, id);
+                } catch (err) {
+                    ec.logger.error("status-chip: status " + id + " was not read, its id is shown: " + err);
+                }
+            }
+            let colorClass = null;
+            let boundColor = null;
+            if (!blank(color) && isDynamic(color)) {
+                boundColor = "((c)=>'text-'+(" + COLOR_NAME + ".test(c)?c:'grey-7'))(String(" + exp(color, n, "color", false) + "??'').trim())";
+            } else colorClass = "text-" + (!blank(color) ? (COLOR_NAME.test(color) ? color : "grey-7") : resolved ? resolved.color : "grey-7");
+            const out = { dense: at(n, "size") !== "md" || null, square: true, class: cls("q-ma-none m-tonal", colorClass, style),
+                ":class": boundStyle && boundColor ? "[" + boundStyle + "," + boundColor + "]" : boundStyle || boundColor };
+            plainAttr(out, "id", at(n, "id"), n);
+            plainAttr(out, "data-status", id, n);
+            const icon = at(n, "icon");
+            if (!blank(icon) && isDynamic(icon)) out[":icon"] = "((i)=>" + ICON_NAME + ".test(i)?i:undefined)(String(" + exp(icon, n, "icon", false) + "??''))";
+            else if (!blank(icon) && ICON_NAME.test(icon)) out.icon = icon;
+            let text;
+            if (!blank(at(n, "text"))) text = textOf(n);
+            else if (resolved) text = sq(resolved.text);
+            else if (!blank(id)) {
+                note("status-chip-status", n, "status-chip with a status-id expression and no text shows the id");
+                text = exp(id, n, "status-id", false);
+            } else return;
+            if (!blank(id) && isDynamic(id) && blank(color)) {
+                note("status-chip-status", n, "status-chip with a status-id expression and no color is grey-7");
+            }
+            out[":label"] = text;
+            const tooltip = {};
+            if (at(n, "tooltip")) textAttr(tooltip, "text", at(n, "tooltip"), n, true);
+            const tip = tooltip[":text"] ? '<q-tooltip v-text="' + e(tooltip[":text"]) + '"></q-tooltip>' : tooltip.text ? "<q-tooltip>" + e(tooltip.text) + "</q-tooltip>" : "";
+            const shown = '<template v-if="' + e("String(" + text + "??'').trim()") + '"><q-chip' + A(out) + ">" + tip + "</q-chip></template>";
+            w(withCondition(n, shown));
+        };
+
         // A nav-card as ScreenQvt.js writes it, bound over the scope as a number-card: the title and the text localized, the link
         // a screen link; its child links follow in the default slot, each a text link (st.textLinks), and a condition is a v-if
         // around the card.
@@ -2604,14 +2678,14 @@
             reset, enter, leave, push, pop, e, A, cls, at, X, exp, st, sq, w, note, vIf, vFor, withCondition, urlOf, textOf,
             containerDialog, dynamicDialog, dynamicContainer, tree, subscreensPanel, subscreensTabs, image, label: labelWidget,
             link: (n, inField) => link(n, inField), editable, formSingle, formList, rowOpen, colOpen, fieldGroup, fieldGroupClose, quasarColor,
-            split, js: js_, widgetFns, imageTag, xmlCondition, sectionPaginate, sectionIterateOpen, buttonMenuOpen, buttonMenuItem, buttonMenuClose, screenContext,
+            split, js: js_, widgetFns, imageTag, xmlCondition, sectionPaginateOf, sectionIterateOpen, buttonMenuOpen, buttonMenuItem, buttonMenuClose, screenContext,
             numberCard, navCardOpen, navCardClose, dashboardOpen, chatter, recordFiles, splitOpen, htmlView, markdownView, statusBar,
-            codeView, reportWidget, mapView
+            statusChip, codeView, reportWidget, mapView
         };
         Object.defineProperty(globalThis, "$mqQvtS", { value: h, configurable: true });
     };
 
-    const runtime = "(" + runtimeFunction.toString() + ")((" + S.renderModeHelpers.toString() + ")());";
+    const runtime = "(" + runtimeFunction.toString() + ")((" + S.renderModeHelpers.toString() + ")(), " + S.statusChipFn + ");";
     // a unit keeps the render state of the unit around it and gives it back when it ends, as ScreenQvt.js
     const prelude = "const $s = globalThis.$mqQvtS;\n$s.enter($depth);\ntry {\n";
     const epilogue = "} finally {\n$s.leave($depth);\n}\n";
@@ -2652,7 +2726,7 @@
         const fail = child(node, "fail-widgets");
         const condition = conditionCode(node);
         let code = "";
-        if (attr(node, "paginate") === "true") code += `sri.write($s.sectionPaginate(${wlit(node, false)}));\n`;
+        if (attr(node, "paginate")) code += `sri.write($s.sectionPaginateOf(${wlit(node, false)}));\n`;
         code += `sri.write($s.sectionIterateOpen(${wlit(node, false)}));\n`;
         if (condition) code += `const $cond = ${condition};\nif ($cond) sri.write($s.vIf(${wlit(node, false)}, $cond));\n`;
         code += widgets ? widgets.source || "" : "";
@@ -2824,6 +2898,7 @@
         "number-card": widget("numberCard", false),
         "nav-card": navCardMacro,
         "status-bar": widget("statusBar", true),
+        "status-chip": widget("statusChip", false),
         "chatter": widget("chatter", false),
         "record-files": widget("recordFiles", false),
         "html-view": widget("htmlView", false),
@@ -2838,7 +2913,7 @@
     // widgets are walked, so the template of a section is the code of its children.
     const opaque = S.opaqueElements
         .filter((name) => !["section", "section-iterate", "section-include", "button-menu", "row-selection", "action"].includes(name))
-        .concat(["condition", "actions", "form-single", "form-list", "link", "image", "label", "editable", "dynamic-container", "dynamic-dialog", "row-selection"]);
+        .concat(["condition", "actions", "form-single", "form-list", "link", "image", "label", "status-chip", "editable", "dynamic-container", "dynamic-dialog", "row-selection"]);
 
     return { macros, opaque, prelude, epilogue, runtime };
 })

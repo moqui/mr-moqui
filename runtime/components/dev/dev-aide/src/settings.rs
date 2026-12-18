@@ -62,6 +62,10 @@ pub struct Settings {
     pub agent_container: String,
     pub agent_image: String,
     pub(crate) agent_run: Limits,
+    /// Those of an agent's builds (container_run/build.rs), as many at once as there are build slots, and what the `target`
+    /// of one may take.
+    pub(crate) agent_build: Limits,
+    pub agent_build_target_mb: u64,
 }
 
 impl Settings {
@@ -77,6 +81,7 @@ impl Settings {
                 .collect()
         };
         let seconds = |name: &str, default: u64| Duration::from_secs(attr(name).parse().unwrap_or(default));
+        let agent_disk_mb = attr("agent-run-disk-mb").parse().unwrap_or(4096);
         let mut settings = Self {
             site_components: list(&attr("site-component")),
             shared: attr("shared") == "true",
@@ -86,7 +91,7 @@ impl Settings {
                 .filter(|command| !command.is_empty())
                 .unwrap_or_else(|| "git".into()),
             git_read_timeout: seconds("git-read-timeout", 15),
-            git_network_timeout: seconds("git-network-timeout", 300),
+            git_network_timeout: seconds("git-network-timeout-seconds", 300),
             git_write_timeout: seconds("git-write-timeout", 120),
             max_edit_bytes: attr("max-edit-bytes").parse().unwrap_or(2_097_152),
             roots: Vec::new(),
@@ -103,9 +108,18 @@ impl Settings {
                 cpus: attr("agent-run-cpus").parse().unwrap_or(4.0),
                 pids: attr("agent-run-pids").parse().unwrap_or(1024),
                 timeout_minutes: attr("agent-run-timeout-minutes").parse().unwrap_or(10),
-                disk_mb: attr("agent-run-disk-mb").parse().unwrap_or(4096),
+                disk_mb: agent_disk_mb,
                 at_once: attr("agent-run-limit").parse().unwrap_or(4),
             },
+            agent_build: Limits {
+                memory_mb: attr("agent-build-memory-mb").parse().unwrap_or(16384),
+                cpus: attr("agent-build-cpus").parse().unwrap_or(8.0),
+                pids: attr("agent-build-pids").parse().unwrap_or(4096),
+                timeout_minutes: attr("agent-build-timeout-minutes").parse().unwrap_or(60),
+                disk_mb: agent_disk_mb,
+                at_once: attr("agent-build-slots").parse().unwrap_or(2),
+            },
+            agent_build_target_mb: attr("agent-build-target-mb").parse().unwrap_or(40960),
         };
         if let Ok(conf) = MNode::parse_shared("moqui-conf", &factory.conf_text()) {
             for element in conf.named_iter("dev-aide") {
@@ -129,6 +143,11 @@ impl Settings {
             settings.network_git = stored(facade, "networkGit").as_deref() == Some("Y");
         }
         settings
+    }
+
+    /// What a build slot may take.
+    pub(crate) fn agent_build_target_bytes(&self) -> u64 {
+        self.agent_build_target_mb.saturating_mul(1024 * 1024)
     }
 
     /// The component an extension goes in by default, when there is one.

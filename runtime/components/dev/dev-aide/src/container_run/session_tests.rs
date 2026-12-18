@@ -14,12 +14,12 @@
 
 use std::path::Path;
 
-use super::{is_built, told, Changed, Session, Worktree};
+use super::{is_built, told, Changed, Session, Unbuilt, Worktree};
 use crate::container_run::tree::tests::{checkout, git, git_in, Scratch, ADDON};
 use crate::container_run::tree::{Made, Swap, TreeCopy};
 
 /// The session of `scratch`'s checkout with a worktree of each of `mains`, named `wt-<name>` there.
-fn session(scratch: &Scratch, mains: &[&str]) -> Session {
+pub(crate) fn session(scratch: &Scratch, mains: &[&str]) -> Session {
     let checkout = checkout(scratch);
     let worktrees = mains
         .iter()
@@ -59,6 +59,46 @@ fn paths(changed: &Changed) -> Vec<&str> {
 fn commit(dir: &Path) {
     git_in(dir, &["add", "."]);
     git_in(dir, &["commit", "-q", "-m", "Change"]);
+}
+
+/// Rust that the main tree has later than the server's `moqui` is seen with no worktree, and beside one of another repository;
+/// a worktree's counts by what it changes, not by its times, which are all new.
+#[test]
+fn what_the_servers_moqui_does_not_have_is_seen_in_the_main_tree_too() {
+    use std::time::{Duration, SystemTime};
+    let (before, after) = (SystemTime::UNIX_EPOCH, SystemTime::now() + Duration::from_secs(60));
+    let unbuilt = |session: &Session, server| {
+        let mut tree = TreeCopy::unwritten(1 << 20, "agent-run-disk-mb");
+        let made = session.fill(&mut tree, &git(), None).unwrap();
+        session.unbuilt(&made, &tree, Some(server))
+    };
+    let of = |scratch: &Scratch, mains: &[&str]| {
+        scratch.write("app/crates/a/src/lib.rs", "");
+        session(scratch, mains)
+    };
+    for (name, mains) in [("unbuilt-main", &[][..]), ("unbuilt-beside", &["stock"])] {
+        let scratch = Scratch::new(name);
+        let session = of(&scratch, mains);
+        assert_eq!(unbuilt(&session, after), Unbuilt::default());
+        assert_eq!(unbuilt(&session, before), Unbuilt { changed: 0, later: 1 });
+    }
+    let scratch = Scratch::new("unbuilt-worktree");
+    let session = of(&scratch, &["app"]);
+    // Rust that landed in the main tree since the server was built is later in a new worktree too
+    assert_eq!(unbuilt(&session, before), Unbuilt { changed: 0, later: 1 });
+    // its own times say nothing: they are those of its making
+    let main = std::fs::File::open(scratch.0.join("app/crates/a/src/lib.rs")).unwrap();
+    main.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(10))
+        .unwrap();
+    let built = SystemTime::UNIX_EPOCH + Duration::from_secs(20);
+    assert_eq!(unbuilt(&session, built), Unbuilt::default());
+    scratch.write("wt-app/crates/a/src/lib.rs", "fn a() {}");
+    assert_eq!(
+        unbuilt(&session, before),
+        Unbuilt { changed: 1, later: 0 },
+        "counted once"
+    );
+    assert_eq!(unbuilt(&session, after), Unbuilt { changed: 1, later: 0 });
 }
 
 /// What a worktree changes is all that differs from where it left the main tree, in a commit of its own or in none, and not
@@ -320,7 +360,7 @@ fn what_is_built_in_is_what_the_crates_include() {
                 };
                 let target = target.strip_prefix(top.canonicalize().unwrap()).unwrap();
                 seen += 1;
-                if !is_built(top, &target.to_string_lossy()) {
+                if !is_built(&target.to_string_lossy(), &|path| top.join(path).is_file()) {
                     missing.insert(format!("{} of {}", target.display(), path.display()));
                 }
             }
@@ -328,4 +368,38 @@ fn what_is_built_in_is_what_the_crates_include() {
     }
     assert!(seen > 30, "{seen}");
     assert!(missing.is_empty(), "BUILT_IN does not name {missing:#?}");
+}
+
+/// A command starts in the folder of a component, or of a repository by its main tree, as the run's tree has it; a path of the
+/// tree is from the repository its folder was copied from.
+#[test]
+fn a_folder_and_a_path_of_the_tree_are_found() {
+    let scratch = Scratch::new("session-origin");
+    let session = session(&scratch, &["stock"]);
+    let top = session.checkout.top.clone();
+    assert_eq!(session.folder_of("stock", None), Some(format!("{ADDON}/stock")));
+    assert_eq!(
+        session.folder_of("webroot", None).unwrap(),
+        "runtime/components/base/webroot"
+    );
+    assert_eq!(session.folder_of("the-checkout", Some(&top)).unwrap(), "");
+    let shop = top.join(ADDON).join("shop");
+    assert_eq!(session.folder_of("a-root", Some(&shop)), Some(format!("{ADDON}/shop")));
+    assert_eq!(session.folder_of("none", None), None);
+
+    let (_, made) = look(&session, None);
+    let origin = |path: &str| {
+        let origin = session.origin(&made, path).unwrap();
+        (origin.top, origin.relative, origin.in_worktree)
+    };
+    let worktree = std::fs::canonicalize(scratch.0.join("wt-stock")).unwrap();
+    let service = format!("{ADDON}/stock/service/stock.xml");
+    assert_eq!(origin(&service), (worktree, "service/stock.xml".to_string(), true));
+    assert_eq!(
+        origin(&format!("{ADDON}/shop/a.txt")),
+        (shop, "a.txt".to_string(), false)
+    );
+    let beside = format!("{ADDON}/stock-more/a.txt");
+    assert_eq!(origin(&beside), (top.clone(), beside.clone(), false));
+    assert_eq!(origin("moq"), (top, "moq".to_string(), false));
 }

@@ -39,7 +39,7 @@ use moqui_lib::object::Value;
 
 use super::{engine, facade_of, quietly, stamp, Change, EventSink, RunRow, RunState, RUN};
 use moqui_core::context::ExecutionContextFactory;
-use moqui_core::entity::EntityFacade;
+use moqui_core::entity::{EntityFacade, EntityFind};
 use moqui_core::transaction::TransactionAttribute;
 
 /// The most runs one [`sweep`] takes over, and the most expired pauses one [`expire_pauses`] ends: the oldest first, the
@@ -165,7 +165,9 @@ pub struct Renewal {
     pub lost: Vec<String>,
 }
 
-/// Renew the leases of every run this node works, in one update, and read back their `cancelRequested` and owners.
+/// Renew the leases of every run this node works and read back their `cancelRequested` and owners. Each is renewed in a
+/// transaction of its own, so that this holds no run while it waits for another: a worker's end holds its own and waits
+/// for its manager's, and two that wait for each other's are a deadlock. One that fails is logged.
 ///
 /// # Errors
 ///
@@ -180,49 +182,49 @@ pub fn renew(factory: &ExecutionContextFactory) -> Result<Renewal, Error> {
     let facade = facade_of(factory)?;
     let lease = lease_millis(factory);
     let node = engine.node().to_string();
-    let now = moqui_core::cluster::db_now(&facade);
-    // One grouped update keeps a delayed heartbeat from extending a later claim on this same node.
-    let mut groups: BTreeMap<i64, Vec<Value>> = BTreeMap::new();
-    let mut claims = BTreeMap::new();
-    for id in ids {
-        let Some(generation) = engine.local_if(&id).and_then(|local| local.generation()) else {
-            continue;
-        };
-        groups.entry(generation).or_default().push(Value::string(&id));
-        claims.insert(id, generation);
-    }
+    // Snapshot the generation before waiting on any lock. A delayed heartbeat must not
+    // extend a later claim on this same node.
+    let claims: BTreeMap<String, i64> = ids
+        .into_iter()
+        .filter_map(|id| engine.local_if(&id)?.generation().map(|generation| (id, generation)))
+        .collect();
     if claims.is_empty() {
         return Ok(renewal);
     }
-    let owned = Condition::or(
-        groups
-            .into_iter()
-            .map(|(generation, ids)| {
-                Condition::and(vec![
-                    Condition::equals("leaseGeneration", Value::I64(generation)),
-                    Condition::is_in("agentRunId", ids),
-                ])
-            })
-            .collect(),
-    );
     let rows = quietly(|| -> Result<Vec<(RunRow, Option<i64>)>, Error> {
-        renewal.renewed = usize::try_from(facade.transactions_for(RUN)?.run(
-            TransactionAttribute::ForceNew,
-            None,
-            || {
-                facade
+        let runs = facade.transactions_for(RUN)?;
+        for (run_id, generation) in &claims {
+            let renewed = runs.run(TransactionAttribute::ForceNew, None, || {
+                let Some(mut row) = facade
                     .find(RUN)?
-                    .condition(owned)
+                    .eq("agentRunId", Value::string(run_id))
                     .eq("leaseOwner", Value::string(&node))
-                    .condition(Condition::greater("leaseExpireDate", stamp(now)))
+                    .eq("leaseGeneration", Value::I64(*generation))
                     .condition(Condition::is_null("externalHarnessId"))
                     .condition(Condition::is_null("durableJobRunId"))
                     .for_update(true)
                     .disable_authz()
-                    .update_all([("leaseExpireDate".to_string(), stamp(now.saturating_add(lease)))])
-            },
-        )?)
-        .unwrap_or(0);
+                    .one()?
+                else {
+                    return Ok(false);
+                };
+                let now = moqui_core::cluster::db_now(&facade);
+                if row
+                    .get("leaseExpireDate")
+                    .and_then(crate::millis_of)
+                    .is_none_or(|expiry| expiry <= now)
+                {
+                    return Ok(false);
+                }
+                row.set("leaseExpireDate", stamp(now.saturating_add(lease)));
+                row.update(&facade)?;
+                Ok(true)
+            });
+            match renewed {
+                Ok(renewed) => renewal.renewed += usize::from(renewed),
+                Err(error) => tracing::error!("the lease of agent run {run_id} could not be renewed: {error}"),
+            }
+        }
         Ok(facade
             .find(RUN)?
             .condition(Condition::is_in(
@@ -236,6 +238,7 @@ pub fn renew(factory: &ExecutionContextFactory) -> Result<Renewal, Error> {
             .map(|row| (RunRow::of(row), crate::int_of(row, "leaseGeneration")))
             .collect())
     })?;
+    let now = moqui_core::cluster::db_now(&facade);
     for (run, generation) in rows {
         let Some(local) = engine.local_if(&run.run_id) else {
             continue;
@@ -325,7 +328,37 @@ pub(crate) fn sweep_logged(factory: &Arc<ExecutionContextFactory>) {
         Ok(taken) => tracing::info!("the agent recovery sweep took over {taken} runs"),
         Err(error) => tracing::error!("the agent recovery sweep failed: {error}"),
     }
+    super::workers::sweep(factory);
+    super::answers::sweep(factory);
     super::waits::sweep(factory);
+}
+
+/// Every run `wanted` narrows a find of runs to, read [`SWEEP_MAX`] at a time by their ids: for runs that may stay as they
+/// are for weeks, which the first of them would otherwise hide.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub(super) fn every_run(
+    facade: &EntityFacade,
+    wanted: impl Fn(EntityFind) -> EntityFind,
+) -> Result<Vec<RunRow>, Error> {
+    let mut runs: Vec<RunRow> = Vec::new();
+    loop {
+        let mut page = wanted(facade.find(RUN)?);
+        if let Some(last) = runs.last() {
+            page = page.condition(Condition::greater("agentRunId", Value::string(&last.run_id)));
+        }
+        let rows = page
+            .order_by("agentRunId", false)
+            .limit(SWEEP_MAX)
+            .disable_authz()
+            .list()?;
+        runs.extend(rows.values().iter().map(RunRow::of));
+        if i64::try_from(rows.values().len()).unwrap_or(i64::MAX) < SWEEP_MAX {
+            return Ok(runs);
+        }
+    }
 }
 
 /// Take over every Submitted or Working run whose lease lapsed (or that was never leased, a lease's time after it was

@@ -220,7 +220,8 @@ datamatrix = { version = "0.3.3", default-features = false }
 # Dates, times and zones everywhere. 1.0: gix, russh-sftp, revue and huskarl are on it too, so the graph has one jiff.
 jiff = "1"
 regex = "1"
-# The release tools (crates/moqui-release): JUnit reports and component.xml, and version numbers. Already in the graph.
+# The release tools (crates/moqui-release): JUnit reports and component.xml, and version numbers; the ods guard of
+# moqui-core (service/spreadsheet_guard.rs). Already in the graph under calamine.
 quick-xml = "0.42"
 semver = "1"
 # serde is already in the crate's default set. Named so it stays if defaults change.
@@ -254,7 +255,8 @@ aws-lc-rs = "=1.19.0"
 sha2 = "0.11"
 # Substring search of multipart bodies (crates/moqui-core/src/web/multipart.rs). Already in the graph.
 memchr = "2.8"
-# NFC of a CalcGrid sheet name before it is compared with a data sheet's (crates/moqui-calc/src/upload.rs). Already in
+# NFC of a CalcGrid sheet name before it is compared with a data sheet's (crates/moqui-calc/src/upload.rs), and of a
+# text a person reads before it is sent on (crates/moqui-lib/src/visible.rs). Already in
 # the graph, through gix.
 unicode-normalization = "0.1.26"
 sha1 = { version = "0.11", features = ["oid"] }
@@ -380,7 +382,7 @@ protox = "0.10"
 getrandom = { version = "0.4", features = ["std"] }
 # The script engine, in safe Rust (plans/archive/Script-Engine-Oxide.md). The moqui fork, by exact revision;
 # local work on the fork patches it to ../quickjs-oxide outside committed files. Declares rust-version 1.99.
-quickjs-oxide = { git = "https://github.com/moqui/quickjs-oxide", rev = "a93acb6abd695539873c8a79a12fce73b4fbb09e", default-features = false }
+quickjs-oxide = { git = "https://github.com/moqui/quickjs-oxide", rev = "292a275855d9706a4309f5350799e462c5ec08b3", default-features = false }
 # 0.159.0 declares rust-version 1.98.0.
 oxc_parser = "0.161"
 # The parser's arena, kept per thread and reset after each parse. Already in the tree under oxc_parser.
@@ -399,7 +401,7 @@ html5ever = "0.40"
 # main at a pinned revision: upstream main (get_cells_block, which the sheet rooms need, is after the 0.9.1 release)
 # with our speed and memory work, offered back (plans/archive/IronCalc-DB.md, Engine speed in the fork). `ironcalc`
 # re-exports `ironcalc_base` as `ironcalc::base`. Shares zip and quick-xml with the workspace.
-ironcalc = { git = "https://github.com/moqui/IronCalc", rev = "3a593862f7b9005ad8859aa6d6d47ccda2d80e69" }
+ironcalc = { git = "https://github.com/moqui/IronCalc", rev = "d8049aea496fb4eecfef81f35aa8e60740f8b6c2" }
 # Test fixtures only (a dev-dependency of the crates whose tests read a workbook another writer made): the xlsx writers
 # are on ironcalc. Defaults are empty; the chrono and jiff features stay off.
 rust_xlsxwriter = { version = "0.105", default-features = false }
@@ -448,20 +450,20 @@ gix-pack = { version = "0.78", default-features = false, features = ["generate",
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 
 # --- moqui-host ---
-# rt-multi-thread is for axum. The database clients are blocking and use no runtime (crates/moqui-host/src/db). No
+# rt-multi-thread is for axum. The database clients are blocking and use no runtime (crates/moqui-drivers/src). No
 # features here: each member names its own (moqui-lib's abortable HTTP open takes only rt, net and time).
 tokio = { version = "1" }
-# Defaults are tls-native-tls and theseus. No feature downloads or bundles the archive: crates/moqui-host/build.rs
-# stages it and db/embedded.rs unpacks it, so the crate's build script links no TLS stack.
+# Defaults are tls-native-tls and theseus. No feature downloads or bundles the archive: crates/moqui-drivers/build.rs
+# stages it and crates/moqui-drivers/src/embedded.rs unpacks it, so the crate's build script links no TLS stack.
 postgresql_embedded = { version = "0.22", default-features = false, features = ["blocking"] }
-# Unpacking the staged Postgres archive (crates/moqui-host/build.rs, db/embedded.rs). Already in the graph under
-# postgresql_embedded. xattr stays off.
+# Unpacking the staged Postgres archive (crates/moqui-drivers/build.rs, crates/moqui-drivers/src/embedded.rs). Already
+# in the graph under postgresql_embedded. xattr stays off.
 tar = { version = "0.4", default-features = false }
 # Links the libxml2 forwarding library of embedded-postgres at build time (crates/moqui-drivers/build/xmlshim.rs), so
 # an install needs no C compiler. Already in the graph as a build dependency of ring and others.
 cc = "1"
-# The Postgres wire protocol (message encoding and parsing, SCRAM) and its type oids, for moqui-host's blocking client.
-# Values are encoded and decoded by moqui-host, so no type features.
+# The Postgres wire protocol (message encoding and parsing, SCRAM) and its type oids, for moqui-drivers' blocking
+# client. Values are encoded and decoded by moqui-drivers, so no type features.
 postgres-protocol = "0.6"
 postgres-types = { version = "0.2", default-features = false }
 fallible-iterator = "0.2"

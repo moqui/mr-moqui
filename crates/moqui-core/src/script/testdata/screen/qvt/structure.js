@@ -59,7 +59,7 @@ sri.renderSection("Each");
 sri.write("</div>");
 {
     const $included = sri.getSectionIncludedNode({"name":"section-include","attrs":{"name":"First"}});
-    if ($included.attrs.paginate === "true") $v.sectionPaginate($included.attrs.list);
+    if (String(ec.resource.expandNoL10n($included.attrs.paginate || "")) === "true") $v.sectionPaginate($included.attrs.list);
     sri.renderSectionInclude({"name":"section-include","attrs":{"name":"First"}});
 }
 $v.subscreensTabs({"name":"subscreens-menu","attrs":{}});

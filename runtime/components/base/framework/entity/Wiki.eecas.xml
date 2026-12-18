@@ -32,12 +32,14 @@ along with this software (see the LICENSE.md file). If not, see
             const scriptPages = allowScriptPages != null && allowScriptPages !== '' ? allowScriptPages : originalValue?.allowScriptPages
             const root = String((rootPageLocation != null && rootPageLocation !== '' ? rootPageLocation : originalValue?.rootPageLocation) || '')
             const ownDb = `dbresource://WikiSpace/${wikiSpaceId}.`
+            // a refusal is a 4xx, not a fault (Refusals.js): a rule of the space a 400, a right the writer lacks a 403
+            const refusals = ec.resource.script('component://framework/service/org/moqui/Refusals.js')
             if (scriptPages == 'Y' && !(root.startsWith(ownDb) && !root.slice(ownDb.length).includes('/') && !root.includes('..')))
-                throw new Error(ec.l10n.localize("A space whose script pages run keeps its pages in its own place in the database, not in a repository or another place"))
+                throw refusals.refused(ec.l10n.localize("A space whose script pages run keeps its pages in its own place in the database, not in a repository or another place"))
             if (!ec.artifactExecution.authzDisabled()) {
                 const updating = eecaOperation == 'update' && originalValue != null
                 const changed = (value, original) => value != null && value !== '' && (!updating || value != original)
-                const refuse = (text) => { throw new Error(ec.l10n.localize(text)) }
+                const refuse = (text) => { throw refusals.denied('PERMISSION_DENIED: ' + ec.l10n.localize(text)) }
                 if (changed(allowScriptPages, originalValue?.allowScriptPages) && allowScriptPages == 'Y' && !ec.user.hasPermission('DATABASE_ADMIN'))
                     refuse('A space whose script pages run needs the DATABASE_ADMIN permission')
                 if (changed(decoratorScreenLocation, originalValue?.decoratorScreenLocation) && !ec.user.hasPermission('DATABASE_ADMIN'))

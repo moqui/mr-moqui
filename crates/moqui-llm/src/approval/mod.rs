@@ -194,6 +194,9 @@ pub enum TargetKind {
     /// A tool a screen defines ([`crate::tools::screen_tool`]): the arguments are the page it was offered on, its name
     /// and what the call gives it.
     ScreenTool,
+    /// The branches of worktrees merged into the trees they are of, which the dev tools' `vcs` asks for: the arguments are the
+    /// commits and the trees the merges give, which no one edits; the snapshot's `landing` is what the card shows.
+    Landing,
 }
 
 impl TargetKind {
@@ -205,12 +208,20 @@ impl TargetKind {
             TargetKind::File => "file",
             TargetKind::Plan => "plan",
             TargetKind::ScreenTool => "screen-tool",
+            TargetKind::Landing => "landing",
         }
     }
 
     /// Whether the sim can run it ([`ApprovalView::can_preview`] for one approval).
     pub fn in_sim(self) -> bool {
         matches!(self, TargetKind::Screen | TargetKind::Service | TargetKind::ScreenTool)
+    }
+
+    /// Whether its card in a chat room, and its line over a mesh, are short of what is approved: a landing has too much
+    /// for one, and a screen's tool says what is in a document that the others there may not read. It is approved in
+    /// Assist, and may be rejected anywhere.
+    pub fn is_shown_in_short(self) -> bool {
+        matches!(self, TargetKind::ScreenTool | TargetKind::Landing)
     }
 
     pub fn parse(text: &str) -> Option<Self> {
@@ -221,6 +232,7 @@ impl TargetKind {
             TargetKind::File,
             TargetKind::Plan,
             TargetKind::ScreenTool,
+            TargetKind::Landing,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == text.trim())
@@ -242,6 +254,13 @@ pub struct ChangeRow {
     /// `pageOnly`, of the page and no parameter of the tool.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub origin: String,
+    /// The card keeps it under "Details": the words of the tool's preview say what it comes to
+    /// ([`crate::tools::screen_tool`] decides, never the tool).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folded: bool,
+    /// Of a folded one: the words do not say it whole, so the fold says that there is more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
 }
 
 /// Where an Edit in screen takes the user: the screen and the form the write came from, and the transition whose save
@@ -290,6 +309,20 @@ impl PreviewMode {
     }
 }
 
+/// Where an act takes effect: a fact that its tool's code on the server checked, never the model's word. The modes' rules go by
+/// it before all else ([`auto::act_of`]): what stays in a worktree is not live.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ActPlace {
+    /// The main tree, this server, or anything else outside the other places.
+    #[default]
+    Live,
+    /// The session's own worktree and nothing outside it: files that no server loads, or a commit on its own branch that runs
+    /// no program of the repository.
+    Worktree,
+    /// This machine, which runs the code of a changed worktree: nobody judged those changes as they were made.
+    WorktreeHost,
+}
+
 /// What a tool asks the user to approve, after its precheck.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ApprovalRequest {
@@ -311,7 +344,9 @@ pub struct ApprovalRequest {
     pub preview: PreviewMode,
     /// Edit in screen is offered: where it takes the user.
     pub handoff: Option<HandoffTarget>,
-    /// Only a person decides it: no policy approves it (a file's deletion).
+    /// Where it takes effect.
+    pub place: ActPlace,
+    /// Only a person decides it: no policy approves it (a file's deletion in a live tree).
     pub always_asks: bool,
     /// Why it may be asked for in Plan; `None` is a write, refused there ([`mode`]).
     pub plan_allows: Option<mode::PlanAllows>,
@@ -322,6 +357,8 @@ pub struct ApprovalRequest {
     pub facts: Json,
     /// The one document it changes, for a tool held to it: the user is asked once for it in a conversation ([`grant`]).
     pub document: Option<grant::DocumentAsk>,
+    /// What the tool needs again when its call resumes ([`ApprovalView::kept`]); no card shows it.
+    pub kept: Json,
 }
 
 /// What [`request`] came to. A tool gives the model the text of [`Requested::Denied`] as it is.
@@ -422,6 +459,11 @@ impl ApprovalView {
             .unwrap_or_default()
     }
 
+    /// What the tool kept for the call's resume ([`ApprovalRequest::kept`]).
+    pub fn kept(&self) -> &Json {
+        &self.snapshot["kept"]
+    }
+
     pub fn summary(&self) -> String {
         self.snapshot
             .get("summary")
@@ -492,6 +534,8 @@ impl ApprovalView {
             // a change set's card: the artifacts it changes, its files with their counts, and its editable values
             "changeSet": self.snapshot.get("changeSet").cloned().unwrap_or(Json::Null),
             "plan": self.plan(),
+            // a landing's: where it lands, its files with their changes, and the specs that ran on exactly it
+            "landing": self.snapshot["landing"],
             // a screen's tool: its page, what it says it would change, and the document it asks for
             "screenTool": crate::tools::screen_tool::card(&self.snapshot["screenTool"]),
             "document": self.document(),
@@ -526,6 +570,12 @@ pub fn pause_state(kind: PauseKind, surface: Surface) -> run::RunState {
 pub fn link(base_url: &str, conversation_id: &str) -> String {
     // a conversation id is a sequenced id: nothing in it needs encoding
     format!("{}/qapps?assist={conversation_id}", base_url.trim_end_matches('/'))
+}
+
+/// [`link`] on this server to the card of a manager's task in its conversation `conversation_id`: the page opens Assist at
+/// exactly that one, where its worker's result, approval or question waits (docs/ai/Assist.md "Workers").
+pub fn card_path(conversation_id: &str, task_id: &str) -> String {
+    format!("{}&assistTask={task_id}", link("", conversation_id))
 }
 
 /// The data part of an approval decided by link (plan 4.8): `{type: "moqui.approval", approvalId, url, expiresAt,
@@ -699,6 +749,8 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         json!({"summary": what, "changes": request.changes, "plan": request.snapshot})
     } else if request.target_kind == TargetKind::ScreenTool {
         json!({"summary": what, "changes": request.changes, "screenTool": request.snapshot})
+    } else if request.target_kind == TargetKind::Landing {
+        json!({"summary": what, "changes": request.changes, "landing": request.snapshot})
     } else {
         // `pageAction` is the card's, not the record's: its Approve acts in the page first, with the arguments
         let mut record = request.snapshot.clone();
@@ -714,6 +766,9 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
         }
         snapshot
     };
+    if !request.kept.is_null() {
+        snapshot["kept"] = request.kept.clone();
+    }
     if let Some(target) = &request.handoff {
         snapshot["handoff"] = serde_json::to_value(target).unwrap_or(Json::Null);
     }
@@ -962,7 +1017,7 @@ fn deny(
                     limits.max_denials_in_row,
                     limits.max_denials,
                 )?;
-                if let Some(stop) = stop {
+                if let Some(stop) = &stop {
                     row.set(
                         "resultJson",
                         Value::string(json!({auto::denied::STOPPED: stop.denials}).to_string()),
@@ -986,6 +1041,7 @@ fn deny(
             "status": ApprovalStatus::Rejected.as_str(), "channel": Channel::Auto.as_str(), "auto": view.verdict,
             "targetKind": request.target_kind.as_str(), "targetName": request.target_name}),
     );
+    let stopped = stop.is_some();
     if let Some(stop) = stop {
         ctx.approvals.run_mode = Mode::Manual;
         let manual = Mode::Manual.as_str();
@@ -995,8 +1051,13 @@ fn deny(
         );
         ctx.events
             .signal(json!({"conversationId": run.conversation_id, "event": "mode.chosen", "mode": manual}));
+        if stop.counted != run.conversation_id {
+            // a worker's denial ended its manager's mode: the manager's tabs show that
+            ctx.events
+                .signal(json!({"conversationId": stop.counted, "event": "mode.chosen", "mode": manual}));
+        }
     }
-    let after = if stop.is_some() {
+    let after = if stopped {
         " That was one denial too many, so Auto-approve is off again: each write asks the user from here on."
     } else {
         ""
@@ -1082,6 +1143,66 @@ fn executed_with(ctx: &TurnContext<'_>, target_name: &str, but: &[Channel]) -> b
             }))
     })
     .unwrap_or(false)
+}
+
+/// Whether a person decided `approval_id`: not the mode, a policy, a leave given for a document or Auto-approve in their
+/// place. An approval that cannot be read was no person's.
+#[must_use]
+pub fn decided_by_person(approval_id: &str) -> bool {
+    let Some((_, facade)) = factory_and_facade() else {
+        return false;
+    };
+    let view = quietly(|| load(&facade, approval_id)).ok().flatten();
+    let channel = view.and_then(|view| view.decision_channel);
+    channel
+        .and_then(|channel| Channel::parse(&channel))
+        .is_some_and(|channel| {
+            !matches!(
+                channel,
+                Channel::Policy | Channel::Mode | Channel::Grant | Channel::Auto
+            )
+        })
+}
+
+/// The files that this conversation's change sets wrote with nobody judging them, as Auto-approve lets what stays in its
+/// worktree through ([`ActPlace::Worktree`]): each once, as its tool named it. None with no run.
+///
+/// # Errors
+///
+/// When the rows cannot be read.
+pub fn unjudged_files(ctx: &TurnContext<'_>) -> Result<Vec<String>, Error> {
+    let Some(run) = ctx.run else {
+        return Ok(Vec::new());
+    };
+    let (_, facade) = factory_and_facade().ok_or_else(|| Error::new("the database is not there"))?;
+    let read = || -> Result<Vec<String>, Error> {
+        let runs = facade
+            .find(run::RUN)?
+            .eq("conversationId", Value::string(&run.conversation_id))
+            .disable_authz()
+            .list()?;
+        let runs = runs.values().iter().filter_map(|row| text_of(row, "agentRunId"));
+        let rows = facade
+            .find(APPROVAL)?
+            .condition(Condition::is_in("agentRunId", runs.map(Value::string).collect()))
+            .condition(Condition::is_null("verdictModelId"))
+            .eq("targetKind", Value::string(TargetKind::File.as_str()))
+            .eq("decisionChannel", Value::string(Channel::Auto.as_str()))
+            .disable_authz()
+            .list()?;
+        let mut files: Vec<String> = rows
+            .values()
+            .iter()
+            .filter_map(|row| serde_json::from_str::<Json>(&text_of(row, "resultJson")?).ok())
+            .flat_map(|result| result["written"].as_array().cloned().unwrap_or_default())
+            .filter_map(|written| written["file"].as_str().map(str::to_string))
+            .collect();
+        files.sort();
+        files.dedup();
+        Ok(files)
+    };
+    let _lifted = fence::lift();
+    quietly(read)
 }
 
 /// The arguments of the run's executed approvals of `target_name`, oldest first: what each grant was for, when the
@@ -1427,6 +1548,19 @@ pub fn not_run(ctx: &mut TurnContext<'_>, approval_id: &str, why: &str) {
         ApprovalStatus::Failed,
         &json!({"notRun": why}),
     );
+}
+
+/// The user edited the call of `view`, and it runs as they saw it: the leave to change its document, as [`decide`] gives it
+/// with a call that is approved as it was asked.
+pub fn edited_grant(ctx: &TurnContext<'_>, facade: &EntityFacade, view: &ApprovalView) {
+    let Some(run) = ctx.run else { return };
+    if view.snapshot["grants"] != json!(true) || view.decision_user_id.as_deref() != Some(view.user_id.as_str()) {
+        return;
+    }
+    let _lifted = fence::lift();
+    if let Err(error) = quietly(|| in_tx(facade, || grant::give(facade, view, &run.conversation_id))) {
+        tracing::error!("the leave of approval {} was not kept: {error}", view.approval_id);
+    }
 }
 
 /// Record a conflict found before an approved write ran: the record changed since the snapshot, so nothing ran.
@@ -1798,7 +1932,7 @@ pub(crate) fn decider_may_write(
             .map_err(|_| refused(target_name))
             .and_then(|service| crate::tools::catalog::user_permitted(&service).map_err(|_| refused(target_name))),
         TargetKind::ScreenTool => crate::tools::screen_tool::may_run(factory, args).map_err(|_| refused(target_name)),
-        TargetKind::Tool | TargetKind::File | TargetKind::Plan => Err(refused(target_name)),
+        TargetKind::Tool | TargetKind::File | TargetKind::Plan | TargetKind::Landing => Err(refused(target_name)),
     }
 }
 
@@ -1828,6 +1962,14 @@ fn decide_in(
             "this approval was decided already: it is {}",
             view.status.as_str()
         )));
+    }
+    // a room's card and a mesh's line have not the whole of it, and an approval is for what was shown
+    let in_short = matches!(decider.channel, Channel::Mesh | Channel::Chat);
+    if view.target_kind.is_shown_in_short() && in_short && decision.as_str() == "approve" {
+        return Err(DecideError::Refused(
+            "this is approved where the whole of it shows: the person who asked opens the conversation in Assist"
+                .to_string(),
+        ));
     }
     // a screen tool's card edits what the call gives the tool, never the tool or its page
     let edited;
@@ -1916,6 +2058,11 @@ fn decide_in(
                         "a screen write is edited in the screen: use Edit in screen".to_string(),
                     ));
                 }
+                if view.target_kind == TargetKind::Landing {
+                    return Err(DecideError::Refused(
+                        "a landing is approved as it was shown: reject it, and say what to change".to_string(),
+                    ));
+                }
                 // a plan that does not read is refused while it still waits: approving it would end Plan
                 if view.target_kind == TargetKind::Plan {
                     crate::tools::plan::check_edit(&view.args, edited).map_err(DecideError::Refused)?;
@@ -1961,7 +2108,9 @@ fn decide_in(
         if let Some(next) = next {
             mode::choose(facade, &run.conversation_id, next)?;
         }
-        if to == ApprovalStatus::Approved && !member && view.snapshot["grants"] == json!(true) {
+        // of a call they edited the leave waits until it says what they see (`edited_grant`)
+        let edited = matches!(decision, Decision::Approve { arguments: Some(edited) } if *edited != view.args);
+        if to == ApprovalStatus::Approved && !member && !edited && view.snapshot["grants"] == json!(true) {
             grant::give(facade, &view, &run.conversation_id)?;
         }
         run::add_input(

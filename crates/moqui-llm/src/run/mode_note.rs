@@ -53,7 +53,8 @@ const MANUAL: &str =
 /// Manual after Auto-approve, which the user ended, or its stops did.
 const AUTO_OVER: &str = "Auto-approve is off: the conversation is in Manual, and each write asks the user again.";
 const AUTO: &str = "Auto-approve is on: the user chose it. You may make changes. Each write is judged by itself when you \
-make it: what the user asked for and can be undone runs at once, some still ask the user on a card, and some are denied.
+make it: what the user asked for and can be undone runs at once, some still ask the user on a card, and some are denied. \
+Edits and commits in this conversation's own worktree, when it has one, run unjudged, since nothing there is live.
 - A denial (auto_denied) is an answer, and nothing was changed. Read its reason, then find a safer way to do what the \
 user asked, or ask them. Do not work around it: not with another tool or name, nor in smaller steps. Only the user can \
 allow a denied call.
@@ -100,19 +101,33 @@ fn store(
     quietly(|| {
         in_tx(facade, || {
             held(facade, &run.run_id, holder, Hold::Lease)?;
-            append_message(
-                facade,
-                &run.conversation_id,
-                Some(&run.run_id),
-                ROLE,
-                None,
-                None,
-                &[Part::text(text)],
-                Some(&Json::Object(metadata.clone())),
-                None,
-            )
+            store_parts(facade, run, &[Part::text(text)], metadata)
         })
     })
+}
+
+/// Store a note of `parts` in the transaction in place, which holds the run. Out: its message.
+///
+/// # Errors
+///
+/// Returns an error when it cannot be stored.
+pub(crate) fn store_parts(
+    facade: &EntityFacade,
+    run: &RunRow,
+    parts: &[Part],
+    metadata: &Map<String, Json>,
+) -> Result<String, Error> {
+    append_message(
+        facade,
+        &run.conversation_id,
+        Some(&run.run_id),
+        ROLE,
+        None,
+        None,
+        parts,
+        Some(&Json::Object(metadata.clone())),
+        None,
+    )
 }
 
 /// [`store`] a note and put it at the end of `history`, which has every message before it.

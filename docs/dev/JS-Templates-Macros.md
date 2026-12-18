@@ -142,7 +142,7 @@ rendered, and `html` and `qvt` write a placeholder, `xml` a comment, the other m
 | `section`, `section-iterate` | `sri.renderSection(name)` |
 | `subscreens-active`, `subscreens-panel` | `sri.renderSubscreen()` |
 | `include-screen` | `sri.renderIncludeScreen(location, shareScope)` |
-| `render-mode`, `text` | The text for this mode ([below](#per-mode-text-and-files)) |
+| `render-mode`, `text` | The text for this mode ([below](#per-mode-text-and-files)). `S.anyMacros(mode, fieldValue)` with a `fieldValue(node)` (csv and text pass one) writes a field's value for a `render-mode` in a field with no text for the mode |
 | `render-dynamic-form` | `sri.renderDynamicForm(name)` |
 | `form-list-user-columns` | The form with the user's columns, else the form as defined |
 | `subscreens-menu` | Nothing |
@@ -156,6 +156,7 @@ Helpers a macro uses from `S`:
 | `fieldLit(widget)` | The literal of a widget's field and form, for `sri.getFieldValueString` and the other field methods |
 | `write(expression)` | `sri.write(expression);` |
 | `expandExpr(text)`, `expandNoL10nExpr(text)` | `ec.resource.expand(...)` and `expandNoL10n(...)` of an attribute's text, evaluated when the unit runs |
+| `attrText(node, name, dflt)`, `attrFlag(node, name, dflt)` | An attribute every renderer reads alike: its text, or a boolean (with `dflt` true, true unless `false`), as a literal, or expanded when the unit runs when it holds `${}`. An attribute of a `-expandable` type in the XSDs is read so; `moqui check` warns of a `${}` in one whose type only lists values (`schema.static-expression`) |
 | `fieldChain(field, emit)` | The code of a field: the first `conditional-field` whose condition holds, else the `default-field` |
 | `hideGuard(field, code)` | The code under the field's `hide` condition |
 | `setCode(sub)`, `widgetsSource(sub)`, `widgetless(sub)` | The `set` elements of a field sub-node, its widgets' code, and whether it shows nothing |
@@ -163,6 +164,7 @@ Helpers a macro uses from `S`:
 | `formListColumns(node)`, `headerSub(field)` | The columns of a form-list and a field's header sub-node |
 | `displayValueExpr(widget)`, `linkTextExpr(node)`, `labelTextExpr(node)`, `dateTimeFormat(node)` | The text of a `display`, a `link`, a `label`, and a `date-time`'s pattern |
 | `renderTextCode(node)` | The statements of a `text` element |
+| `statusChipExpr(node)`, `statusChipCode(node, body)`, `statusChipInField(node)` | A `status-chip`'s `{text, color, statusId}` (`statusChipFn`: the text localized, with a `status-id` and no text the StatusItem's description, with no color `get#StatusColors`, a color that is no color name `grey-7`; null with no text), the statements `body` that read it as `$chip` under its condition, and whether it is in a field (csv, xml and xlsx write it only there) |
 | `heldCode(expr, what)` | A condition that logs and gives false when it throws, so one bad condition leaves its part out |
 
 Literals are hoisted: each distinct `nodeLit` is made once when the unit is compiled, as `$lits[i]`, and frozen.
@@ -359,7 +361,10 @@ A screen gives a mode its own output with a `text` element, usually inside `rend
 
 - **`type`** is a mode or a comma list of modes. In a `render-mode`, the last text whose type names the mode wins,
   else the last with no type or `any`. An `html` render of a screen whose widgets are only `render-mode` elements
-  falls back to its `html-print` HTML text.
+  falls back to its `html-print` HTML text. In `csv` and `text`, a `render-mode` in a field with no text for the mode
+  writes the field's value, as `xlsx` does: a status chip with only `qvt` and `html` texts exports its field
+  (`statusText`) rather than an empty cell. In `csv` the text a `render-mode` in a field chooses is the cell's value,
+  guarded against formulas and quoted as a field value is (`S.renderTextValueExpr`).
 - **`location`** names a file, rendered by its extension's renderer; inline text is a trusted template
   ([JS-Fancy-Templates](JS-Fancy-Templates.md#where-templates-are-used)). `template="false"` writes either as it is.
 - **`no-boundary-comment="true"`** leaves out the BEGIN and END comments that `boundary-comments` adds.

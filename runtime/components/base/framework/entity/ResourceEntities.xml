@@ -89,6 +89,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="remoteUrl" type="text-medium"><description>For remote: the HTTPS (or file, or ssh through the
             system ssh binary) URL fetched from. For local and db: where import#GitRepository reads from when no
             source is given.</description></field>
+        <field name="trustedRemoteUrl" type="text-medium"><description>remoteUrl when it is not https or http (file, ssh,
+            a path: the server's files, its ssh keys), as a holder of GIT_REPOSITORY_ADMIN or a write with authorization
+            disabled stored it. Set only by the GitRepositoryRemoteUrl rule (Git.eecas.xml), whatever the write gives (a
+            write with entity ECAs off, such as a snapshot restore, keeps the value it writes);
+            fetch#AllGitRepositories fetches such a remote only while remoteUrl is this one.</description></field>
         <field name="branch" type="text-short"><description>The branch locations read and write; main when empty</description></field>
         <field name="localPath" type="text-medium"><description>The bare repository directory for remote and local
             kinds: a name under runtime/git (git/NAME or NAME), or an absolute path under a root git-server@repository-roots
@@ -979,6 +984,8 @@ along with this software (see the LICENSE.md file). If not, see
             document's state, in its transaction; get#CollabDocument answers them as unsavedUserIdList.</description>
         <field name="documentKey" type="id-long" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
+        <field name="byAssist" type="text-indicator" is-pk="true"><description>Y: changes an agent made for the user, which
+            the version's note names apart; N: the user's own</description></field>
         <relationship type="one-nofk" related="moqui.resource.CollabDocument" short-alias="document">
             <description>No FK: a wiki page's removal deletes its document (WikiServices), and a member on an older version
                 deletes it without these rows.</description></relationship>

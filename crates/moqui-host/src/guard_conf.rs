@@ -249,7 +249,8 @@ pub(crate) fn ci_credential(path: &str, headers: &HeaderMap) -> Option<String> {
     well_formed.then_some(token)
 }
 
-/// A `ban`: `threshold` of its `events` within `window` bans the client for `duration`.
+/// A `ban`: `threshold` of its `events` within `window-seconds` bans the client for `duration-seconds`, both kept here
+/// in nanoseconds.
 #[derive(Debug)]
 pub(super) struct Ban {
     pub(super) name: String,
@@ -624,11 +625,11 @@ pub(super) fn ban(element: &MNode, attr: &impl Fn(&MNode, &str) -> String) -> Op
         .parse::<u32>()
         .ok()
         .filter(|count| *count > 0)?;
-    let window = attr(element, "seconds")
+    let window = attr(element, "window-seconds")
         .parse::<u64>()
         .ok()
         .filter(|seconds| *seconds > 0)?;
-    let duration = attr(element, "duration")
+    let duration = attr(element, "duration-seconds")
         .parse::<u64>()
         .ok()
         .filter(|seconds| *seconds > 0)?;
@@ -650,9 +651,9 @@ fn load_shedding_conf(node: Option<&MNode>) -> crate::shed::ShedConfig {
     let mode_text = setting(node, "load-shedding", "mode");
     match crate::shed::ShedMode::parse(&mode_text) {
         Some(mode) => cfg.mode = mode,
-        None => tracing::error!(
-            "web-protection load-shedding mode: '{mode_text}' is not off, shadow or enforce; using off"
-        ),
+        None => {
+            tracing::error!("web-protection load-shedding mode: '{mode_text}' is not off, shadow or enforce; using off")
+        }
     }
     let float = |name: &str, default: f64| {
         let text = setting(node, "load-shedding", name);

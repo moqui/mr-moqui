@@ -56,9 +56,10 @@ const TYPED: i64 = 200;
 const MAX_OUTPUT: u32 = 4_000;
 
 /// What the agent wrote to explain or tell, in the arguments of its tools: left out of its earlier calls. `*` is all of
-/// them, and a name that ends in `*` any tool so begun. The act itself is shown whole ([`action`]).
+/// them. The act itself is shown whole ([`action`]).
 const PROSE: &[(&str, &str)] = &[
     ("propose_edit", "summary"),
+    ("container", "summary"),
     ("vcs", "summary"),
     ("vcs", "body"),
     ("ask", "*"),
@@ -67,7 +68,8 @@ const PROSE: &[(&str, &str)] = &[
     ("save_skill", "*"),
     ("write_ui", "program"),
     ("write_ui", "title"),
-    ("agent__*", "*"),
+    ("delegate_task", "*"),
+    ("task_send", "message"),
 ];
 const LEFT_OUT: &str = "[the agent's own words, left out]";
 
@@ -376,16 +378,19 @@ fn decided(approval: Option<&EntityValue>) -> String {
     let status = text_of(approval, "statusId").and_then(|status| ApprovalStatus::from_status_id(&status));
     let auto = text_of(approval, "decisionChannel").as_deref() == Some(Channel::Auto.as_str());
     let by_user = text_of(approval, "decisionUserId").is_some();
-    decided_as(status, auto, by_user, feedback_of(approval))
+    let judged = text_of(approval, "verdictModelId").is_some();
+    decided_as(status, auto, judged, by_user, feedback_of(approval))
 }
 
 /// The words for a call with no approval.
 pub(crate) const NOT_ASKED: &str = "no approval was asked";
 
-/// The words for an approval of this status, decided by Auto-approve or by the user, with their `feedback`.
+/// The words for an approval of this status, decided by Auto-approve (its classifier when `judged`, else a rule in code) or by
+/// the user, with their `feedback`.
 pub(crate) fn decided_as(
     status: Option<ApprovalStatus>,
     auto: bool,
+    judged: bool,
     by_user: bool,
     feedback: Option<String>,
 ) -> String {
@@ -396,7 +401,8 @@ pub(crate) fn decided_as(
             None => "the user rejected it".to_string(),
         },
         Some(ApprovalStatus::Expired) => "nobody decided it in time".to_string(),
-        Some(_) if auto => "Auto-approve let it through".to_string(),
+        Some(_) if auto && judged => "Auto-approve let it through".to_string(),
+        Some(_) if auto => "it ran with nobody judging it, by a rule".to_string(),
         Some(_) if by_user => "the user approved it".to_string(),
         _ => "it was not decided".to_string(),
     }
@@ -776,11 +782,7 @@ pub(crate) fn inner(tool: &str, args: Json) -> (String, Json) {
 
 /// The arguments of `tool` in which the agent explains itself or tells another what to do ([`PROSE`]); `*` is all of them.
 fn prose_of(tool: &str) -> impl Iterator<Item = &'static str> + use<'_> {
-    let fits = move |name: &str| {
-        name.strip_suffix('*')
-            .map_or(name == tool, |start| tool.starts_with(start))
-    };
-    PROSE.iter().filter(move |(name, _)| fits(name)).map(|(_, key)| *key)
+    PROSE.iter().filter(move |(name, _)| *name == tool).map(|(_, key)| *key)
 }
 
 /// `args` of `tool` without what the agent wrote to explain itself.

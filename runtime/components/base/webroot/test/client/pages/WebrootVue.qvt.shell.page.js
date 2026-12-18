@@ -557,6 +557,16 @@ test("mounting a cold shell keeps one history entry and replaces the start-app r
     }
 });
 
+test("a quick-create kind whose screen a palette action already names is offered once in the palette, as the action", () => {
+    const vm = makeRoot({}, { currentPathList: ["Hub", "Home"] });
+    vm.shellData = { apps: [{ name: "Hub", title: "Hub", path: "/qapps/Hub", menu: [], providers: {
+        quickCreate: [{ kind: "invite", label: "Invite users", url: "/qapps/Hub/Invite", requiresRecord: false },
+            { kind: "note", label: "Note", url: "/qapps/Hub/QuickNote", requiresRecord: false }],
+        paletteActions: [{ label: "Invite users", url: "/qapps/Hub/Invite" }] } }], shell: {}, counts: {} };
+    assert.deepEqual(vm.paletteActions.map((action) => [action.title, action.url || null]), [["Invite users", "/qapps/Hub/Invite"],
+        ["Create: Note", null]]);
+});
+
 test("the root's shell: the current app and its title, the + menu, the account menu, the tray tabs and the header counters", () => {
     const vm = makeRoot({ shell: { title: "Theme title" } }, { currentPathList: ["gallery", "Detail"] });
     assert.equal(vm.headerTitle, "Theme title", "no shell data yet");
@@ -593,7 +603,14 @@ test("the root's shell: the current app and its title, the + menu, the account m
     assert.deepEqual(vm.quickCreateItems.map((item) => item.label), ["Gallery note", "Task", "Activity"]);
     assert.deepEqual(vm.accountMenuItems.map((item) => item.label), ["Preferences again"]);
     assert.deepEqual(vm.paletteSources.map((source) => source.group), ["Records", "People", "GalleryEnumerations"]);
-    assert.deepEqual(vm.paletteActions.map((action) => action.title), ["Open the widget gallery", "New event"]);
+    // the palette's actions, then the + menu's kinds as Create (Big-Reviews1 6.3, A1-2), each opening its quick-create dialog
+    assert.deepEqual(vm.paletteActions.map((action) => action.title), ["Open the widget gallery", "New event", "Create: Gallery note",
+        "Create: Task", "Create: Activity"]);
+    assert.deepEqual(vm.paletteActions.slice(2).map((action) => action.subtitle), ["Gallery", "Hub", "Hub"]);
+    vm.paletteActions[3].run();
+    assert.equal(vm.quickCreateShow, true);
+    assert.equal(vm.quickCreateTitle, "Task");
+    vm.quickCreateShow = false;
     // the tray: a tab for each screen the theme names, loaded from /apps; the counters in the header's order
     assert.deepEqual(vm.trayTabs.map((tab) => [tab.key, tab.loadUrl]), [["today", "/apps/Hub/Panel/Today"], ["notifications", "/apps/Hub/Panel/Notifications"]]);
     // the tray's buttons first, in its tab order, then a divider and the links to screens

@@ -16,6 +16,8 @@
 //! so one added later fails the test until it says what it does. What cannot be called here is a row of
 //! `some_acts_always_ask` in moqui-llm's `approval/auto/tests.rs`, where the rules are.
 
+#![cfg(unix)]
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -40,6 +42,8 @@ enum Does {
     None(#[allow(dead_code)] &'static str),
 }
 
+/// What a manager does with its workers, which an agent without any has no tool for.
+const WORKERS: &str = "giving work asks nothing and is not judged: each act of the worker's asks or is judged by itself";
 const IN_RULES: &str = "a row of some_acts_always_ask";
 
 fn table() -> Vec<(&'static str, Does)> {
@@ -60,6 +64,11 @@ fn table() -> Vec<(&'static str, Does)> {
         ("discover", reads()),
         ("find_tools", reads()),
         ("rule", reads()),
+        (
+            "container",
+            Does::None("it reads, and its files come back as propose_edit's: spec_runs.rs"),
+        ),
+        ("test_keeps", Does::None("a test's, for container: spec_runs.rs")),
         (
             "run_specs",
             Does::None("it reads; a worktree's on this machine is judged: spec_runs.rs"),
@@ -106,6 +115,11 @@ fn table() -> Vec<(&'static str, Does)> {
                 ],
             ),
         ),
+        ("delegate_task", Does::None(WORKERS)),
+        ("task_cancel", Does::None(WORKERS)),
+        ("task_send", Does::None(WORKERS)),
+        ("task_status", reads()),
+        ("task_wait", reads()),
         ("save_skill", Does::None(IN_RULES)),
         (
             "set_field",

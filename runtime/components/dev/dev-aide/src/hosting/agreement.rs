@@ -274,9 +274,9 @@ fn sign_agreement(
         .map_err(|_| LibError::new(format!("{} has no {AUTHORS_FILE} to sign", root.label)))?;
     let changed = context
         .git()
-        .read(&root.path, &["status", "--porcelain", "--", AUTHORS_FILE])
-        .unwrap_or_default();
-    if !changed.trim().is_empty() {
+        .status(&root.path, &["--", AUTHORS_FILE])
+        .is_ok_and(|status| !status.entries.is_empty());
+    if changed {
         return Err(LibError::new(format!(
             "{AUTHORS_FILE} has changes of yours: commit or discard them first, so the signature is committed alone"
         )));

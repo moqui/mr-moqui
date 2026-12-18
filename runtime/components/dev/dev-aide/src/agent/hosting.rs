@@ -121,6 +121,7 @@ impl Default for HostingTool {
         .needs(&[caps::DEV]);
         spec.may_pause = true;
         spec.lazy = true;
+        spec.goes_out = true;
         Self(spec)
     }
 }

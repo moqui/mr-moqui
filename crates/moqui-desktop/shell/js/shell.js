@@ -149,7 +149,7 @@
                     onClick: () => this.onSignIn() })
             ]);
         },
-        methods: { t: (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text) }
+        methods: { t: (text) => moqui.t(text) }
     };
     const accountServer = (state) => {
         const account = (state.accounts || []).find((item) => item.id === state.current);

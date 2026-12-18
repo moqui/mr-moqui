@@ -49,6 +49,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, check_quota)?;
     rust_service!(map, get_dashboard_totals)?;
     rust_service!(map, get_call_content)?;
+    rust_service!(map, check_conversation_closed)?;
     rust_service!(map, get_prompt_preview)?;
     rust_service!(map, start_agent_run)?;
     rust_service!(map, cancel_agent_run)?;
@@ -60,6 +61,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, get_agent_approval)?;
     rust_service!(map, abandon_agent_handoff)?;
     rust_service!(map, store_tool_exposure)?;
+    rust_service!(map, get_page_state)?;
     super::agent_admin::register(map)?;
     super::chat::register(map)?;
     super::chat_command::register(map)?;
@@ -118,6 +120,11 @@ fn number(value: Option<u32>) -> Value {
 
 fn count(value: u64) -> Value {
     Value::I64(i64::try_from(value).unwrap_or(i64::MAX))
+}
+
+/// `get#PageState`: what the page shows of the user whose agent calls this tool ([`super::tools::screen_tool::page_state`]).
+fn get_page_state(_parameters: &Parameters, facade: &EntityFacade) -> Out {
+    super::tools::screen_tool::page_state(facade)
 }
 
 /// The AgentAdmin permission, else an error message and false.
@@ -1140,6 +1147,16 @@ fn get_dashboard_totals(_parameters: &Parameters, facade: &EntityFacade) -> Out 
     ]))
 }
 
+/// Why an agent on a model elsewhere reads nothing of a conversation that keeps to local ones ([`super::run::wall`]).
+pub(crate) const CLOSED: &str = "This conversation keeps to local models, and the agent that asks does not.";
+
+/// `check#ConversationClosed`: whether a conversation is closed to the agent run this is called for
+/// ([`super::run::wall::closed`]); never to a person.
+fn check_conversation_closed(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let closed = text(parameters, "conversationId").is_some_and(|id| super::run::wall::closed(facade, &id));
+    Ok(out([("closed", Value::Bool(closed))]))
+}
+
 /// `get#LlmCallContent`: the request and response of a call for its own user, or for a user with AgentAudit, whose
 /// read is logged in `AgentAuditLog` (D12): AgentAdmin alone does not show another user's content.
 fn get_call_content(parameters: &Parameters, facade: &EntityFacade) -> Out {
@@ -1163,6 +1180,18 @@ fn get_call_content(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ]));
     };
     let owner = super::text_of(&row, "userId");
+    let closed = match super::text_of(&row, "agentRunId") {
+        Some(run_id) => super::run::load_run(facade, &run_id)?
+            .is_some_and(|run| super::run::wall::closed(facade, &run.conversation_id)),
+        None => false,
+    };
+    if closed {
+        return Ok(out([
+            ("contentShown", Value::Bool(false)),
+            ("audited", Value::Bool(false)),
+            ("reason", Value::string(CLOSED)),
+        ]));
+    }
     let own = viewer.is_some() && owner == viewer;
     let audit = !own && viewer.is_some() && moqui_core::user::has_permission("AgentAudit").unwrap_or(false);
     if !own && !audit {
@@ -1665,6 +1694,10 @@ fn get_agent_run_events(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error(format!("there is no agent run {run_id}"));
         return Ok(BTreeMap::new());
     };
+    if super::run::wall::closed(facade, &run.conversation_id) {
+        add_error(CLOSED);
+        return Ok(BTreeMap::new());
+    }
     let events = super::run::events::stored_after(facade, &run_id, after, 1000)?;
     let last = events.last().map_or(after, |event| event.seq);
     Ok(out([
@@ -1738,13 +1771,37 @@ fn decide_agent_approval(parameters: &Parameters, _facade: &EntityFacade) -> Out
     }
 }
 
+/// Whether the approval of `user_id` is of a conversation closed to the agent this is called for
+/// ([`super::run::wall::closed`]).
+fn approval_closed(facade: &EntityFacade, approval_id: &str, user_id: &str) -> Result<bool, moqui_lib::error::Error> {
+    super::run::quietly(|| {
+        let Some(view) = super::approval::load_for_owner(facade, approval_id, user_id)? else {
+            return Ok(false);
+        };
+        let run = super::run::load_run(facade, &view.run_id)?;
+        // with its run gone, what it kept to is not known: an agent reads none of it
+        Ok(run.map_or_else(
+            || {
+                ExecutionContext::with_current(|ec| ec.agent_origin())
+                    .flatten()
+                    .is_some()
+            },
+            |run| super::run::wall::closed(facade, &run.conversation_id),
+        ))
+    })
+}
+
 /// `preview#AgentApproval`: the effects of one of the current user's pending approvals, run in the sim; another
 /// user's is not found.
-fn preview_agent_approval(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+fn preview_agent_approval(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let (Some(user_id), Some(factory)) = (agent_user(), factory()) else {
         return Ok(BTreeMap::new());
     };
     let approval_id = text(parameters, "approvalId").unwrap_or_default();
+    if approval_closed(facade, &approval_id, &user_id)? {
+        add_error(CLOSED);
+        return Ok(BTreeMap::new());
+    }
     match super::approval::preview::preview_approval(&factory, &approval_id, &user_id) {
         Ok(preview) => Ok(out([("preview", moqui_lib::json::from_json(&preview))])),
         Err(error) => {
@@ -1761,6 +1818,10 @@ fn get_agent_approval(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let approval_id = text(parameters, "approvalId").unwrap_or_default();
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    if approval_closed(facade, &approval_id, &user_id)? {
+        add_error(CLOSED);
+        return Ok(BTreeMap::new());
+    }
     match super::approval::load_for_owner(facade, &approval_id, &user_id)? {
         Some(view) => {
             let mut card = view.to_json();

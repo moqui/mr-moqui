@@ -967,7 +967,7 @@ impl BuiltIn {
             Named::Catalog(entry, row) => {
                 let mut spec = self.catalog_spec(entry, row.as_ref()).ok()?;
                 if let Some(resolved) = self.resolution(name).filter(|resolved| resolved.model == entry.id) {
-                    spec.device = Some(resolved.device);
+                    try_on(&mut spec, self.engine.config().device, resolved.device);
                 }
                 Some(spec)
             }
@@ -1456,7 +1456,7 @@ impl BuiltIn {
                     continue;
                 }
             };
-            spec.device = Some(*device);
+            try_on(&mut spec, self.engine.config().device, *device);
             if on_gpu && more {
                 let report = self.engine.fit_report(&spec);
                 if report.fit == ml::Fit::TooLarge {
@@ -2391,6 +2391,18 @@ pub(crate) fn fallback_of(kind: &ErrorKind) -> Fallback {
         ErrorKind::Load(text) | ErrorKind::Panic(text) => gpu_failure(text),
         _ => Fallback::Answer,
     }
+}
+
+/// Has a family's variant opened on `device`, or not at all. Where that is the GPU `ml@device` `auto` takes and the
+/// variant's row names none, the engine may take another of its GPUs that has room (the engine's `other_gpus` setting).
+fn try_on(spec: &mut ModelSpec, ml_device: DeviceKind, device: DeviceKind) {
+    let named = spec.device.is_some_and(|own| own != DeviceKind::Auto);
+    if ml_device == DeviceKind::Auto && !named && device != DeviceKind::Cpu {
+        if let Some(settings) = spec.settings.as_object_mut() {
+            settings.insert("other_gpus".to_string(), Json::Bool(true));
+        }
+    }
+    spec.device = Some(device);
 }
 
 /// A family's tries ([`family_order`]) with each variant's own device (`row_device`, its `LlmLocalModel` row's when it

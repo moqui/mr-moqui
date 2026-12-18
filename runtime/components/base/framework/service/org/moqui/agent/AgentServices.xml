@@ -275,10 +275,21 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="get" noun="PageState" type="rust" location="moqui_llm::services::get_page_state" transaction="ignore" allow-remote="false" read-only="true">
+        <description>For the script of a screen's tool (docs/dev/JS-Screen-Scripts.md "Tools for agents"): what its user's page
+            shows, as their tab last told the conversation whose agent called the tool. Nothing when no agent's run calls it, or
+            no page of the user's follows it.</description>
+        <out-parameters>
+            <parameter name="path"><description>The page's path</description></parameter>
+            <parameter name="shown" type="Map"><description>The values its components say by name (the state of m-screen-context),
+                as text of at most 200 characters</description></parameter>
+        </out-parameters>
+    </service>
     <service verb="get" noun="DocumentReaders" type="interface">
         <description>Who sees a document that an agent asks to change, for the card that asks its user and for when it asks again:
             an agent-tool with a document names the service of its kind in readers (docs/dev/JS-Screen-Scripts.md "Tools for
-            agents"). It runs as the user in the read fence. One that fails, or answers someone outside with no id, makes every
+            agents"). It runs as the user in the read fence, with no right to it asked, so it refuses itself a document the
+            user may not see. One that fails, or answers someone outside with no id, makes every
             change ask. The guests of a live call are looked at without it.</description>
         <in-parameters><parameter name="documentId" required="true"/></in-parameters>
         <out-parameters>

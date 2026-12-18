@@ -53,6 +53,10 @@
     // The value of one widget, as FormListExcelRender.getFieldValue: an expression.
     const widgetValueExpr = (widget) => {
         if (IGNORED.includes(widget.name)) return "null";
+        // a status-chip's text (Big-Reviews1 5.1), with its condition
+        if (widget.name === "status-chip") {
+            return `((c) => (c ? c.text : null))(${S.statusChipValue(widget)})`;
+        }
         const field = nodeLit(widget.parent.parent, false);
         let value;
         if (TEXT_WIDGETS.includes(widget.name)) {

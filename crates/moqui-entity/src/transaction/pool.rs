@@ -493,6 +493,16 @@ impl Pool {
         u32::try_from(room.saturating_sub(demand)).unwrap_or(u32::MAX)
     }
 
+    /// The workers more, each with a transaction at a time beside one it suspends and none while it waits for something
+    /// else (a model's answer), that the pool serves beside the request and service workers: as many as leave a
+    /// connection when every one of them holds its first and waits for its second. So somebody always goes on and gives
+    /// its own back, though all may have to wait for a moment when all are busy at once.
+    pub fn waiting_workers(&self, request_cap: u32, service_cap: u32) -> u32 {
+        let firsts = u64::from(request_cap) + u64::from(service_cap) + 1;
+        let room = u64::from(self.inner.config.max - self.inner.config.reserve);
+        u32::try_from(room.saturating_sub(firsts)).unwrap_or(u32::MAX)
+    }
+
     /// [`Self::check_caps`] with `single` more workers that hold one connection each: the agent pool's step jobs, which
     /// open only short transactions of their own and none across a model call.
     pub fn check_caps_with(&self, request_cap: u32, service_cap: u32, single: u32) -> Result<(), Error> {

@@ -536,7 +536,23 @@ interface ServiceCallSync extends ServiceCallOptions<ServiceCallSync> {
 interface ServiceCallSyncNamed<S extends string> extends ServiceCallOptions<ServiceCallSyncNamed<S>> {
     parameters(parameters: MoquiIn<S>): ServiceCallSyncNamed<S>;
     parameter<K extends keyof MoquiIn<S> & string>(name: K, value: MoquiIn<S>[K]): ServiceCallSyncNamed<S>;
+    /** An optional call: in a transaction of its own, its errors taken back; `call()` answers `{out, failure}`. */
+    optional(flag?: boolean): ServiceCallOptional<S>;
     call(): MoquiOut<S>;
+}
+
+/** Why an optional call gave no results: `code` is a refusal's `CODE: ` prefix, `reason` text a page may show. */
+interface ServiceCallFailure {
+    kind: "refusal" | "unauthorized" | "authenticationRequired" | "fault" | "skipped";
+    code: string | null;
+    reason: string | null;
+}
+
+interface ServiceCallOptional<S extends string> extends ServiceCallOptions<ServiceCallOptional<S>> {
+    parameters(parameters: MoquiIn<S>): ServiceCallOptional<S>;
+    parameter<K extends keyof MoquiIn<S> & string>(name: K, value: MoquiIn<S>[K]): ServiceCallOptional<S>;
+    /** The results when it worked (`failure` null), else `out` null and why. */
+    call(): {out: MoquiOut<S> | null; failure: ServiceCallFailure | null};
 }
 
 interface ServiceCallAsync extends ServiceCallOptions<ServiceCallAsync> {
@@ -649,6 +665,8 @@ interface MoquiEntityFacade {
         makeCondition(field: string, operator: string, value: unknown, orNull?: boolean, ignoreCase?: boolean): EntityCondition;
         /** A SQL fragment used as written, as in a view entity's aliases; null for empty text. */
         makeConditionWhere(sql: string): EntityCondition | null;
+        /** A search by word: every word of `text` (the first 10) in one of the fields, ignoring case and taken as typed (`contains`); null when the text has no word. */
+        makeContains(fields: string | string[], text: string | null): EntityCondition | null;
         /** A map in the list is its entries compared with `mapOperator` (equals) and joined by `mapJoinOperator` (and). */
         makeCondition(conditions: (EntityCondition | MoquiMap)[], joinOperator?: string, mapOperator?: string, mapJoinOperator?: string): EntityCondition;
         /** The entries compared with `operator` (equals) and joined by `joinOperator` (and). */
@@ -809,9 +827,11 @@ interface MoquiResourceFacade {
     makePdfPreview(source: string, target: string, maxSize?: number | null): { width: number; height: number; pages: number; contentType: string } | null;
     /** The first rows of a sheet (the first when sheetName is empty), from the first used row and column; null when it is not a spreadsheet. */
     readSheetPreview(location: string, sheetName?: string | null, maxRows?: number | null, maxCols?: number | null): { sheetNames: string[]; sheetName: string; rows: unknown[][]; truncated: boolean } | null;
+    /** One sheet of an xlsx, xlsb or ods as a CSV's rows of text, with each row's row in the sheet: each cell its saved value (a formula never calculated), a date ISO; an xls, or a sheet past a limit, is refused; null when it is not a spreadsheet. */
+    readSheet(source: string | Uint8Array | { readAllBytes(): Uint8Array }, options?: { sheetName?: string | null; sheetIndex?: number | null; maxBytes?: number | null; maxRows?: number | null; maxColumns?: number | null; maxCellLength?: number | null; maxChars?: number | null } | null): { sheetNames: string[]; sheetName: string; rows: string[][]; rowNumbers: number[] } | null;
     /** Read-only SQL on a SQLite file (a location, bytes, an uploaded file or a stream) and its optional write-ahead log, in native code; a statement that writes is refused. */
     readSqlite(source: string | Uint8Array | { readAllBytes(): Uint8Array }, options?: { wal?: string | Uint8Array | { readAllBytes(): Uint8Array } | null; queries?: Record<string, string | { sql: string; params?: unknown[] }>; maxRows?: number | null; maxBytes?: number | null; timeoutSeconds?: number | null } | null): { tables: { name: string; type: string; sql: string | null }[]; userVersion: number; results: Record<string, Record<string, unknown>[]> };
-    /** The text of a PDF, spreadsheet or text file (maxChars, 100000), kept under runtime://tmp/file-text by cacheKey; "" when it has none; null with cacheOnly when not extracted yet. */
+    /** The text of a PDF, spreadsheet or text file (maxChars, 100000), kept under runtime://tmp/file-text by cacheKey; "" when it has none; null with cacheOnly when not extracted yet; a spreadsheet not read for want of a slot throws and keeps nothing. */
     extractText(location: string, cacheKey: string, maxChars?: number | null, cacheOnly?: boolean | null): string | null;
     /** A zip of the files at the entries' locations, each under its path, deflated or with stored true as it is; an entry that cannot be read is in failures. */
     writeZip(target: string, entries: { path: string; location: string; stored?: boolean | null }[]): { count: number; size: number; failures: { path: string; error: string }[] };
@@ -910,6 +930,8 @@ interface MoquiMessageFacade {
     /** Clear the errors, the messages and the public messages. */
     clearAll(): void;
     addValidationError(form: string | null, field: string | null, serviceName: string | null, message: string): void;
+    /** A validation error a screen adds on purpose for a value of its request it could not read; only report errors let the screen keep its widgets. */
+    addReportError(message: string, field?: string | null): void;
     /** The error texts, a validation error's message among them; empty when there are none. */
     readonly errors: string[];
     getErrors(): string[];
@@ -1055,6 +1077,8 @@ interface MoquiUserFacade {
     heldBeyond(userId: string): string | null;
     /** Whether the session's user turned the permission off for agents (Assist settings) and this session is narrowed so: hasPermission is false for it then. False outside a narrowing and for a permission that restricts. */
     isPermissionWithheld(userPermissionId: string): boolean;
+    /** The artifact groups the session's user turned off for agents (Assist settings), in id order, when this session is narrowed so; empty otherwise. Their allow and always-allow records do not count for the user, so code that reads ArtifactAuthz records itself leaves them out. */
+    withheldArtifactGroupIds(): string[];
     /** Logs out and marks the account hasLoggedOut, which ends its sessions in every browser. */
     logoutUser(): boolean;
     /** Ends this context's login only, writing nothing to the account: the end of a job's internalLoginUser. */
@@ -1738,7 +1762,7 @@ interface MoquiMailFacade {
     /**
      * `"pass"`, `"fail"` or null for the From address `from`. `headers` is the raw header block, or the
      * Authentication-Results values topmost first; `trusted` an authserv-id or a list. `"fail"` when any field's first
-     * DMARC result is fail; `"pass"` only from the topmost field, of a trusted authserv-id, whose first DMARC result
+     * DMARC result is fail for the From domain (its header.from that domain, or none named); `"pass"` only from the topmost field, of a trusted authserv-id, whose first DMARC result
      * passed for the From domain or whose first DKIM result passed for that very domain (strict alignment).
      */
     authVerdict(headers: string | string[] | null, from: string | null, trusted?: string | string[] | null): "pass" | "fail" | null;
@@ -2448,8 +2472,21 @@ interface MoquiMlQwen4 {
     readonly context_length: number;
     /** The contexts its plan left room for on the device. */
     readonly contexts: number;
-    /** The bytes of its weights borrowed from a map of the body (its experts in RAM), which admission counts held. */
-    readonly mapped_bytes: number;
+    /**
+     * What it holds now: the bytes of its weights borrowed from a map of the body (its experts in RAM), its bytes on each
+     * GPU, what `make_room` could free there (`movable`), what its steps need free beside that (`steps`) and what must be
+     * free for `move_back` to bring a layer (`back`, 0 with none to), and how many layers' experts are in RAM for want of
+     * room on their GPU.
+     */
+    held(): {
+        mapped_bytes: number;
+        gpus: { device: string; bytes: number; movable: number; steps: number; back: number }[];
+        aside: { layers: number; of: number };
+    };
+    /** Moves layers' experts to RAM until `bytes` of the GPU are free; how many moved. */
+    make_room(device: string, bytes: number): number;
+    /** Brings one such layer back where that leaves `keep` bytes more than its steps need; whether one came. */
+    move_back(device: string, keep: number): boolean;
     /** Whether it has its multi-token prediction block. */
     readonly mtp: boolean;
     /** Where its vision tower is, in words, or null without one. */

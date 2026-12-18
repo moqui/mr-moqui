@@ -508,7 +508,7 @@ impl Failure {
 pub(crate) type Wrap = Box<dyn Fn(Result<Json, Failure>) -> Reply + Send>;
 
 /// The answer to a non-streaming send: `{task}` now when the caller asked for it at once or the task waits for no one
-/// here, else after the task ends or pauses, up to `a2a blocking-wait`, waited for on a thread of its own.
+/// here, else after the task ends or pauses, up to `a2a@blocking-wait-seconds`, waited for on a thread of its own.
 pub(crate) fn send_answer(
     factory: &Arc<ExecutionContextFactory>,
     caller: &Caller,
@@ -611,7 +611,12 @@ pub(crate) fn stream_answer(
             if !sink(Some(&frame(&json!({"task": first})))) {
                 return;
             }
-            if task.run.state.is_terminal() || (task.run.state.is_paused() && close_on_pause) {
+            // what cannot be read is followed: the reader looks again
+            let waits = close_on_pause
+                && crate::run::facade_of(&factory)
+                    .and_then(|facade| ops::waits_for_someone(&facade, &task))
+                    .unwrap_or(false);
+            if task.run.state.is_terminal() || waits {
                 return;
             }
             let follow = ops::Follow {
@@ -630,14 +635,16 @@ pub(crate) fn stream_answer(
     })
 }
 
-/// Whether a stream of `task` ends when it pauses: a subscriber of a task that waits for its owner's approval or hand-off
-/// follows it through the decision; every other stream ends at a pause, a remote's link (an Auth pause, which waits for
+/// Whether a stream of `task` ends when it pauses: a subscriber of a task that waits for its owner's approval or hand-off,
+/// or for its workers, follows it through that; every other stream ends at a pause, a remote's link (an Auth pause, which waits for
 /// the caller's Done or Cancel) included.
 pub(crate) fn closes_on_pause(task: &ops::TaskRow) -> bool {
-    !(task.run.state == crate::run::RunState::AuthRequired
+    !(task.run.state.is_paused()
         && matches!(
             task.run.pause_kind,
-            Some(crate::tools::PauseKind::Approval | crate::tools::PauseKind::Handoff)
+            Some(
+                crate::tools::PauseKind::Approval | crate::tools::PauseKind::Handoff | crate::tools::PauseKind::Worker
+            )
         ))
 }
 

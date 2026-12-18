@@ -159,7 +159,7 @@ fn a_shared_screen_is_looked_at_once_at_a_directors_request() {
     );
     assert!(answer("bob", &run_id, &request));
     assert!(!answer("bob", &run_id, &request), "taken once");
-    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    completed(&bed, &run_id);
     assert!(observe::settle(&bed.factory, WAIT));
 
     let sent = fake::requests(&bed.endpoint);
@@ -327,7 +327,7 @@ fn a_try_with_no_picture_says_so_and_leaves_the_request_its_picture() {
     completed(&bed, &run_id);
     let told = last_told(&bed);
     assert!(
-        told.contains("No picture was taken") && told.contains("did not answer in 1 seconds"),
+        told.contains("No picture was taken") && told.contains("did not answer in 4 seconds"),
         "{told}"
     );
 

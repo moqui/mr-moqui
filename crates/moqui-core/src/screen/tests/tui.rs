@@ -1853,6 +1853,46 @@ fn a_nav_card_is_a_container_of_its_link_its_text_and_its_child_links() {
     client_model(&body);
 }
 
+/// A `status-chip` (Big-Reviews1 5.1) is a strong text whose tone is its color, among the widgets and in a list's cells; a
+/// color that is no color name is grey-7, and a chip with no text or a false condition is left out.
+#[test]
+fn a_status_chip_is_a_strong_text_in_its_tone() {
+    let context = ExecutionContextFactory::test_context();
+    let body = make_render(context.factory())
+        .root_screen(qvt_render_dir().join("StatusChips.xml").to_string_lossy().into_owned())
+        .screen_path("")
+        .render_mode("tui")
+        .render()
+        .unwrap_or_else(|err| panic!("{err}"))
+        .body_text();
+    let doc: Json = serde_json::from_str(&body).unwrap_or_else(|err| panic!("{err}: {body}"));
+    let texts: Vec<(String, String, String)> = nodes(&doc)
+        .into_iter()
+        .filter(|node| node.get("t") == Some(&json!("text")) && node.contains_key("tone"))
+        .map(|node| {
+            let text = |key: &str| node.get(key).and_then(Json::as_str).unwrap_or("").to_string();
+            (text("text"), text("style"), text("tone"))
+        })
+        .collect();
+    let part = |text: &str, tone: &str| (text.to_string(), "strong".to_string(), tone.to_string());
+    assert_eq!(
+        texts,
+        [
+            part("Released", "primary"),
+            part("Overdue", "negative"),
+            part("Approved", "positive"),
+            part("On {{hold}} & <b>", "grey-7"),
+        ],
+        "{body}"
+    );
+    assert!(!body.contains("Hidden chip") && !body.contains("onclick"), "{body}");
+    let model = client_model(&body);
+    assert!(client_nodes(&model).iter().any(|node| matches!(
+        node,
+        moqui_tui::Node::Text { text, tone, .. } if text == "Released" && tone == "primary"
+    )));
+}
+
 /// A `number-card` carries its `link` as the card's url, resolved as a screen link is (a path below this screen with
 /// its query, another address as it is); a card with no link has an empty url. The macro once read a `url` attribute
 /// the element does not have, so no card was a link in the terminal.

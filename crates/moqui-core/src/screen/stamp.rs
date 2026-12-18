@@ -51,6 +51,7 @@ pub const STAMPED: &[&str] = &[
     "dashboard",
     "number-card",
     "nav-card",
+    "status-chip",
     "chatter",
     "record-files",
     "html-view",

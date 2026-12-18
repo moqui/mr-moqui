@@ -176,6 +176,11 @@ fn blob_id(length: usize, bytes: &[u8]) -> String {
 }
 
 impl ChangedFile {
+    /// Its text as it is now, when it is one and was kept.
+    pub(crate) fn text(&self) -> Option<&str> {
+        std::str::from_utf8(self.after.as_deref()?).ok()
+    }
+
     /// A new text file, for a test.
     #[cfg(test)]
     pub(crate) fn new(path: &str) -> Self {

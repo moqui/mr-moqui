@@ -22,11 +22,11 @@ The server is off by default; while it is off `/a2a` and `/.well-known/agent-car
 
 ```xml
 <llm-facade>
-    <a2a enabled="false" public-url="" default-agent="assist" blocking-wait="120"
+    <a2a enabled="false" public-url="" default-agent="assist" blocking-wait-seconds="120"
             max-part-bytes="65536" max-parts="32" trust-forwarded-headers="false" agent-name="Moqui"
             agent-description="The agents of this Moqui server: they work its screens and data for you"
             agent-version="1.0.0">
-        <push allow-http="false" allow-hosts="" timeout="15" max-attempts="6"/>
+        <push allow-http="false" allow-hosts="" timeout-seconds="15" max-attempts="6"/>
         <security api-key="true" bearer="true" oidc-issuer="" oidc-audience=""/>
     </a2a>
 </llm-facade>
@@ -110,7 +110,7 @@ A context is a conversation and a task a run of the `a2a` surface; the task stat
   not kept (the model and the history read `[Attached file …]`). The parts come back as sent in the history.
 - **Idempotency**: the `messageId` is unique with the user. The same message again returns the task it made, as it now
   stands, and nothing runs twice; another user's message with the same id is their own.
-- **Blocking**: `SendMessage` waits for the task to end or pause, up to `blocking-wait` seconds, then returns it as it
+- **Blocking**: `SendMessage` waits for the task to end or pause, up to `blocking-wait-seconds`, then returns it as it
   stands; the wait is on a thread of its own, not a request worker. `configuration.returnImmediately` returns the task
   at once. `configuration.historyLength` limits the history returned.
 - **The task**: `status.state`; `status.message` says what a paused task waits for (below) or why it failed (its
@@ -132,6 +132,13 @@ conversation, where the owner sees the approval card and decides in their own br
 feedback, or Edit in screen). Nothing a remote caller sends can approve: a message to such a task is `-32004`, and the
 decision is taken only from an interactive session (plan 4.8). The task resumes by itself after the decision; a
 subscriber or a push config hears it.
+
+An agent's workers ([Assist, Workers](Assist.md#workers)) are no tasks of the caller and their conversations no contexts:
+none is listed, read, followed, messaged or canceled over A2A. What a worker waits for the owner with (an approval, a
+question, a result that is theirs to send) is on the task of the agent the caller asked: `TASK_STATE_AUTH_REQUIRED` while that agent waits
+for its workers, else still `TASK_STATE_WORKING`, with a text part that names the workers' titles and a data part `{type:
+"moqui.workers", waiting, url}`, the link as for an approval, at the card of the first of them. While its workers work and nobody is asked, the task is
+`TASK_STATE_WORKING`, its streams stay open, and a message to it is read at once.
 
 ## Streams
 

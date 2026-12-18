@@ -200,6 +200,10 @@ fn fetch_repository(
     let Some((provider, id)) = hosting::allowed(parameters, "delete") else {
         return Ok(BTreeMap::new());
     };
+    if let Err(why) = own_remote_allowed(&provider, &id, true) {
+        add_error(why);
+        return Ok(BTreeMap::new());
+    }
     match provider.fetch(&id) {
         Ok(head) => Ok(out([("headCommitId", head.map_or(Value::Null, Value::string))])),
         Err(err) => {
@@ -245,6 +249,11 @@ fn init_repository(
     let Some((provider, id)) = provider_and_id(parameters, true) else {
         return Ok(BTreeMap::new());
     };
+    // a remote repository's first fetch
+    if let Err(why) = own_remote_allowed(&provider, &id, true) {
+        add_error(why);
+        return Ok(BTreeMap::new());
+    }
     // the commit of .gitattributes asks what setup#GitLfs asks, before anything is made
     let content = flag(parameters, "contentRepository");
     if content {
@@ -381,6 +390,13 @@ fn import_repository(
         add_error(why);
         return Ok(BTreeMap::new());
     }
+    // no source is the repository's own remoteUrl, of any kind
+    if source.as_deref().is_none_or(|source| source.trim().is_empty()) {
+        if let Err(why) = own_remote_allowed(&provider, &id, false) {
+            add_error(why);
+            return Ok(BTreeMap::new());
+        }
+    }
     match provider.import(&id, source.as_deref()) {
         Ok((head, copied)) => {
             add_message(format!(
@@ -396,6 +412,44 @@ fn import_repository(
             Ok(BTreeMap::new())
         }
     }
+}
+
+/// The permission a caller with authorization on needs to fetch from a repository's own `remoteUrl` when it is not
+/// http(s) (Big-Reviews1 2.2): a `file://` URL or a path reads the server's files, and an ssh one runs the system ssh
+/// with the server's keys and configuration. The services that store a mirror's URL ask it (FileServices, WikiServices,
+/// IronStone BOSS) and, for every write, the GitRepositoryRemoteUrl rule (Git.eecas.xml); this holds a row written
+/// without the rule too. The fetch job's call is the framework's: it skips such a row (`fetch_due`).
+const HOST_REMOTE_PERMISSION: &str = "GIT_REPOSITORY_ADMIN";
+
+/// Whether the caller may fetch from repository `id`'s own `remoteUrl` (for `remote_only`, only a remote repository's
+/// counts): one that is http(s), or none, or with authorization disabled, or for a holder of
+/// [`HOST_REMOTE_PERMISSION`]. A repository not found is passed on, for the call itself to answer.
+fn own_remote_allowed(provider: &GitProvider, id: &str, remote_only: bool) -> Result<(), String> {
+    if internal_call() {
+        return Ok(());
+    }
+    let Ok(definition) = provider.definition(id) else {
+        return Ok(());
+    };
+    if remote_only && definition.kind != crate::RepositoryKind::Remote {
+        return Ok(());
+    }
+    let Some(url) = definition
+        .remote_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+    else {
+        return Ok(());
+    };
+    if crate::http_url(url) || moqui_core::user::has_permission(HOST_REMOTE_PERMISSION).unwrap_or(false) {
+        return Ok(());
+    }
+    // the URL is left out: a caller refused here may not have the right to read the repository's settings
+    Err(format!(
+        "git repository {id} fetches from a remoteUrl that is not https: only a holder of {HOST_REMOTE_PERMISSION} \
+         fetches it"
+    ))
 }
 
 /// The sealed permission a caller needs to import from a directory on the server or a URL that is not http(s): reading

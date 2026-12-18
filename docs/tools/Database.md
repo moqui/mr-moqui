@@ -99,8 +99,16 @@ links; a view's or a data document's has Related, which opens its main entity in
   Authorization, validation, ECAs and the audit log apply.
 - **Only edited fields are sent**, and a refused row rolls back every other. The answer lists each refused row and its
   field errors, and the grid keeps the edits so they can be fixed and saved again.
+- **A value is read as its field's type**, or its row is refused: a number as your language writes it or as `1234.5`
+  (`1,5` is no number in English), a whole number with no fraction, a date as `2026-12-31`, a text no longer than the field
+  takes. A key that is there already and two changes of one row are refused too.
 - **Not saved in the grid:** views, data document definitions, encrypted fields (shown masked), key fields of an
   update and `lastUpdatedStamp`.
+
+**Before a save.** `check#DataGridChanges` takes the same changes and writes nothing: the rows that would be refused, each
+other row before and after, with the values as they will be stored, the entity rules that run with it, and the rows that
+refer to one to be deleted (that there are others, for records the user may not see). Assist's
+`grid_save` shows its user that ([Assist](../ai/Assist.md#sheets-and-data-grids)).
 
 **Conflicts.**
 
@@ -133,19 +141,26 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   data sheet can also be a search dataset's documents, in CalcGrid and in Calc: see [CalcGrid and access
   profiles](#calcgrid-and-access-profiles).
 - **A spreadsheet file** opens as a workbook from the File dialog (Open as a workbook): every sheet, and for an xlsx
-  its formulas, styles and names, calculated by the engine. An xls, xlsb or ods opens as its values with its formulas
-  typed over them, in a pass of their own, and calculated by the engine, with no styles: an xls's and an xlsb's where
-  calamine decodes them as the file has them (not one it cannot decode, which on an xlsb sheet is passed by and the
-  rest read, nor one that names another sheet, which calamine 0.38 writes with another column, nor an xlsb area with
+  its formulas, styles and names, calculated by the engine. An xlsb or ods opens as its values with its formulas
+  typed over them, in a pass of their own, and calculated by the engine, with no styles: an xlsb's where
+  calamine decodes them as the file has them (not one it cannot decode, which is passed by and the
+  rest read, nor one that names another sheet, which calamine 0.38 writes with another column, nor an area with
   relative columns, nor a mixed reference, `$A1` or `A$1`, whose `$` it puts on the other part), and an ods's
   OpenFormula (`of:=SUM([.A1:.A3])`) translated to Excel's (`SUM(A1:A3)`, `COM.MICROSOFT.` dropped from a function's
   name; a reference across sheets or to another file is not); a cell whose formula is not taken keeps the file's
   value, as one the engine does not take does (a parse error, or a function or name it does not know, which would be
   `#NAME?`: an ods's `ORG.OPENOFFICE.` functions, any defined name), counted in the log. An xlsx the engine does not take opens as values. A
-  sheet that cannot be read (or spans more than 10 million cells) is left out, logged and named to the opener, and the
+  sheet that cannot be read (or spans more than 2 million cells) is left out, logged and named to the opener, and the
   file is refused only when no sheet can be read; a sheet whose formulas cannot be read opens with its values. The
   sheets are written into the workbook one at a time; an xlsx or xlsb sheet is also read from the file only then,
-  while an xls or ods file is parsed whole when it opens.
+  while an ods file is parsed whole when it opens, after a read of its `content.xml` has refused one whose repeated
+  rows and cells would make more than 2 million cells or 64 MiB of text; any workbook, the engine's xlsx too, is refused first
+  when an XML part does not parse or it holds more than 100,000 of a kind of style, 1,048,576 shared strings, 10,000
+  sheets or 100,000 defined names or relationships, the engine's xlsx also past 2 million cells; it is checked once
+  for both readers, and at most 4 books are read at once across the server (2 for one user, 1 for background text
+  extraction). An xls (Excel 97-2003) is refused, to be
+  saved as xlsx or ods: it too is parsed whole, and a few bytes of it can name a long string many times or span a
+  sheet's whole grid (`crates/moqui-core/src/service/spreadsheet_guard.rs`).
 - **The view** (`js/WebrootCalc.js`) holds no data: the server answers the cells in view and a margin
   (`get#CalcCells`, at most 20,000 cells a request, with the merged cells that meet them), so a jump to a far row loads
   nothing between. Sheet tabs are below the sheet, a data sheet marked; the document's charts are below those. A cell
@@ -209,6 +224,7 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   own other tabs as "You, in another tab", and an edit there as "You edited in another tab"); an
   edit by one is drawn in the others' sheets at once (the notification socket tells them, `calc:` frames, see
   [Qvt-Client](../ui/Qvt-Client.md#calcgrid-rooms)). An author edits a document they read; its owner saves it.
+  A save keeps the group it is shared with unless another, or none, is chosen.
 
   ![Dashboards › CalcGrid as John Doe sees it while Hannah Okafor has the document open: her selection outlined in her colour, her name by the sheet tabs, and her unsaved edit in G3](../images/calcgrid-together.png)
 - **Undo is each person's own** (Ctrl+Z, Ctrl+Y): it takes back the person's own last edit since the document was
@@ -229,6 +245,9 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   took `=SUM(Orders!B2:B101)`, and a cell of a row the refresh took away as `#REF!`, as the workbook's own formula would
   be. A conditional format's formulas stay as taken, as the live rules do: the engine moves only the rules of the sheet
   whose rows move, and a data sheet holds none.
+- **Assist's edits** ([Assist](../ai/Assist.md#sheets-and-data-grids)) are in the log as "Assist for" their person, apart from
+  the person's own undo. One of them is taken back on its own (`takeBack#CalcEdit`, `room_takeback.rs`), after a save too,
+  with the cells found where rows, columns and sheets moved them and what was changed since left as it is.
 - **Unsaved edits are kept** in the log until the document is saved: they outlast a restart and everyone leaving, and
   the status line says how many there are. Save document makes a version of everything up to then; Discard takes
   every unsaved edit back, everyone's. A version saved outside CalcGrid (a definition restored, a git pull) begins the
@@ -253,7 +272,10 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   calculation took longer than `calc@slow-ms` (250 ms; [Conf settings](#conf-settings)); the server then logs one line
   naming the document (or the room of one not saved) and the time. An edit's rows of the log, and those of the others
   it follows, are applied under the log's lock and calculated once after it, so no editor waits on another's edit's
-  calculation; a save still calculates the stored form under the lock.
+  calculation; a save still calculates the stored form under the lock. A text that a
+  formula makes is at most 32,767 characters, as in Excel, and an array that does not fit in memory, a function with more
+  steps than it can take, a LAMBDA that calls itself too deeply, or a formula nested more than 256 levels deep is an error
+  in its cell alone.
 - **In the terminal** (`moqui tui`, over SSH, the browser's terminal): the grid's list of records has a link to Calc,
   and `?mode=calc` (or a document's `definitionId`) shows the workbook as a sheet, the `calcgrid` component
   ([TUI](../ui/TUI.md#components)): the cells that fit, the formula bar, the sheet tabs and who else has it open,

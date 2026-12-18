@@ -35,7 +35,7 @@ use crate::common::{
 /// A Java Moqui checkout's add-on component directory (`context::layout::JAVA_DIRS`).
 const JAVA_COMPONENT: &str = moqui_core::context::layout::JAVA_DIRS[2];
 
-const CONF: &str = r#"<llm-facade><mcp server-enabled="true" approval-wait="2" tools-ttl-ms="60000"/></llm-facade>
+const CONF: &str = r#"<llm-facade><mcp server-enabled="true" approval-wait-seconds="2" tools-ttl-ms="60000"/></llm-facade>
     <screen-facade><screen location="component://webroot/screen/webroot/apps.xml">
         <subscreens-item name="mcpscreens" menu-title="MCP Screens" location="component://mcpscreens/screen/McpScreens.xml"/>
     </screen></screen-facade>"#;
@@ -1041,7 +1041,7 @@ fn screen_writes(factory: &Arc<ExecutionContextFactory>, ann: &Caller, address: 
     assert_eq!(waited["resultType"], "input_required", "{waited}");
     assert!(
         started.elapsed() >= std::time::Duration::from_millis(1500),
-        "a retry during a hand-off waits approval-wait: {:?}",
+        "a retry during a hand-off waits approval-wait-seconds: {:?}",
         started.elapsed()
     );
     let body = format!("enumTypeId=MCP_SCREEN&description=Saved+by+the+user&moquiSessionToken={session}");

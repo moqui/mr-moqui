@@ -24,7 +24,7 @@
  *     renamed and deleted. Each edit is sent to the server, which answers the
  *     room's new state (emitted as changed, for the holder of room to take); the cells are then asked again. A data
  *     sheet is not edited. It also emits selection (sheet, row, column, lastRow, lastColumn and the range's name).
- *     A saved document's room (room.shared) is edited together: the sheet joins it on the notification socket
+ *     A saved document's room (room.shared) is edited together, and one not saved yet by its person's agent too: the sheet joins it on the notification socket
  *     ($root.notificationClient, frames with calc: join, select, leave; docs/ui/Qvt-Client.md, CalcGrid rooms), shows
  *     the others' places (a coloured outline and their names; its own user's other tabs as "You, in another tab"), sends
  *     its own, and on another's edit reads the room's state again (stateUrl) and its cells; with revertUrl an author
@@ -34,7 +34,7 @@
  *     completions(text, caret, tables, functions), rangeName(range, sheetName), pasteRows(text), copyText(rows, range),
  *     tableName(sheetName), peerColor(index), receive(peers, seq, frame), peerCells(peers, sheet), isOwn, peerLabel, peerTitle and changedText (a peer as the view's user names it),
  *     fillOp(sheet, source, target, rowAt, columnAt), canPoint(text, caret), referenceText(range, target, from),
- *     putReference(text, from, to, reference); and takeFillHandle(table, onFill), holdFocus(table, holding), rowHeight(row),
+ *     putReference(text, from, to, reference), shownState(room, range, sheet); and takeFillHandle(table, onFill), holdFocus(table, holding), rowHeight(row),
  *     setRowHeight(row, height) and frozenAt(target), which take Tabulator 6.7's fill handle, focus, rows and frozen rows
  *     (its internals, pinned by the spec).
  */
@@ -42,7 +42,7 @@
     "use strict";
 
     const moqui = root.moqui || (root.moqui = {});
-    const L = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const L = (text) => moqui.t(text);
     const calc = moqui.calc = moqui.calc || {};
 
     /** How many rows beyond the ones in view are asked for, each way. */
@@ -627,6 +627,10 @@
         return cells;
     };
 
+    /** The sheet shown as Assist's tools name it: its room and its saved document, the cells selected, the edits not saved. */
+    calc.shownState = (room, range, sheet) => (!room || !room.roomId ? {} : { roomId: room.roomId, documentId: room.definitionId || "", sheetTitle: room.title || "",
+        selectedRange: calc.rangeName(range, sheet ? sheet.name : ""), unsavedEdits: room.definitionId ? Number(room.unsaved) || 0 : "never saved" });
+
     calc.sheet = {
         name: "CalcSheet",
         props: { room: { type: Object, required: true }, cellsUrl: { type: String, required: true }, height: { type: String, default: "62vh" },
@@ -637,7 +641,7 @@
             // the transitions that answer the room's state (read again on another's edit) and discard the unsaved edits
             stateUrl: { type: String, default: "" }, revertUrl: { type: String, default: "" } },
         emits: ["gone", "sheet", "changed", "selection"],
-        template: '<div class="m-calc-sheet">'
+        template: '<div class="m-calc-sheet"><m-screen-context :state="shownState"></m-screen-context>'
             + '<div v-if="editable" class="row items-center q-gutter-xs q-mb-xs m-calc-toolbar">'
             + '<q-btn flat dense round size="sm" icon="undo" aria-label="Undo" :disable="!room.canUndo" @click="edit([{op: \'undo\'}])"><q-tooltip>Undo</q-tooltip></q-btn>'
             + '<q-btn flat dense round size="sm" icon="redo" aria-label="Redo" :disable="!room.canRedo" @click="edit([{op: \'redo\'}])"><q-tooltip>Redo</q-tooltip></q-btn>'
@@ -771,6 +775,8 @@
             activeSheet() { return this.sheets.find((sheet) => sheet.index === this.sheetIndex) || null; },
             activeIsData() { return !!(this.activeSheet && this.activeSheet.data); },
             activeName() { return calc.rangeName(this.active); },
+            // what Assist is told of the sheet shown (m-screen-context): the names its tools take (tools/template/CalcTools.js)
+            shownState() { return calc.shownState(this.room, this.active, this.activeSheet); },
             colors() { return calc.COLORS; },
             numberFormats() { return calc.NUMBER_FORMATS; },
             borderKinds() { return calc.BORDER_KINDS; },
@@ -827,7 +833,7 @@
                 const client = this.$root && this.$root.notificationClient, room = this.room;
                 if (this.socket && room && this.socket.roomId === room.roomId) return;
                 this.disconnect();
-                if (!client || !client.registerListener || !room || !room.shared) return;
+                if (!client || !client.registerListener || !room) return;
                 const roomId = room.roomId, join = () => client.send({ calc: "join", room: roomId, client: this.clientId });
                 this.socket = { client, roomId,
                     off: client.registerListener("calc:" + roomId, (frame) => this.frame(frame)),

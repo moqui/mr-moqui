@@ -3339,6 +3339,26 @@ fn the_git_depth_writes_on_scratch_repositories() {
     );
     vcs("commit#Changes", &[("summary", "Eleven")]).unwrap();
 
+    // a hunk would pass by a filter that keeps a secret out of git: the whole file is staged, and a staged hunk comes back
+    git(&site, &["config", "filter.hide.clean", "sed s/password=.*/password=/"]);
+    std::fs::write(site.join(".git/info/attributes"), "notes.txt filter=hide\n").unwrap();
+    let before = std::fs::read_to_string(&notes).unwrap();
+    std::fs::write(&notes, format!("{before}password=hunter2\n")).unwrap();
+    for service in ["stage#Hunks", "discard#Hunks"] {
+        let refused = vcs(service, &[("path", "notes.txt"), ("hunks", "0")]).unwrap_err();
+        assert!(refused.contains("the whole file"), "{service}: {refused}");
+    }
+    assert_eq!(git(&site, &["diff", "--cached"]), "");
+    vcs("stage#Files", &[("paths", "notes.txt")]).unwrap();
+    let staged = git(&site, &["diff", "--cached"]);
+    assert!(staged.contains("+password=") && !staged.contains("hunter2"), "{staged}");
+    vcs("unstage#Hunks", &[("path", "notes.txt"), ("hunks", "0")]).unwrap();
+    assert_eq!(git(&site, &["diff", "--cached"]), "");
+    vcs("discard#Files", &[("paths", "notes.txt")]).unwrap();
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), before);
+    git(&site, &["config", "--unset", "filter.hide.clean"]);
+    std::fs::remove_file(site.join(".git/info/attributes")).unwrap();
+
     // a branch made, renamed and deleted; the branches list it with its upstream state
     vcs("create#Branch", &[("branch", "feature/x"), ("switch", "false")]).unwrap();
     vcs("rename#Branch", &[("branch", "feature/x"), ("newName", "feature/y")]).unwrap();

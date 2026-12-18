@@ -235,8 +235,13 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   `AcctgTrans` write, a framework entity, `service=".*"`) without a narrow `<condition>`.
 - **Nothing for tests in production files.** Test entities, services, SECAs and scripts under `test/` are not loaded by
   `entity/` or `service/` files; a spec makes its own data and faults.
-- Sequenced ids (`entity-sequenced-id-primary`, the `create#` services), not `ec.user.randomString`; status and kind
-  fields are `StatusItem` or `Enumeration` ids with relationships, not free text.
+- Sequenced ids (`entity-sequenced-id-primary`, the `create#` services, `value.setSequencedIdPrimary()` or
+  `ec.entity.sequencedIdPrimary(entityName)` where the id is needed before the create), not `ec.user.randomString`;
+  status and kind fields are `StatusItem` or `Enumeration` ids with relationships, not free text. A random id is kept
+  only for a public record, one the public sees by its id in a URL (a forum post, an attachment, a poll, a paging
+  cursor), whose id should neither be guessed nor show volume, and for a secret one, whose id works as a credential (an
+  invitation, an export, a token in a link). Every other record is sequenced, and is reached by its id only through a
+  scope check. The forum's are sorted in ForumCore.js (`id`, `seqId`).
 
 ### Heavy work: scripts or Rust
 
@@ -267,9 +272,18 @@ to Rust:
   return operations[op](parameters)
   ```
 
-- Put shared helpers in one library module (`ProductsLib.js`: `find`/`one`/`rows`/`rowsIn`, `ms`, `dateText`,
-  `blankToNull`, `enumOptions`, `page`), not a copy in each file. Copies drift: Products had three versions of the
-  empty-value check and two date conversions with different results.
+- **Use the script library, never a copy.** The helpers every module wants (`blank`, `text`/`textOrNull`, `dec`,
+  `toMillis`, `nowMillis`, `dayText`, `yes`, `likeText`, `find`/`one`/`rows`/`rowsIn`, `enumText`, `statusText`,
+  `refusal`, `page`, `call`, `probe`) are the framework's `ScriptLib.js`, imported by destructuring, under the file's
+  own name where it differs: `const {blank, textOrNull: text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")`
+  ([JS-Globals, The script library](JS-Globals.md#the-script-library)). Do not define a local `blank`, `text` or `ms`:
+  `moqui lint --scripts` refuses a new copy (`script-lib-copy`). A helper with another meaning gets another name, and so
+  does a read or call that keeps artifact authorization on (the library's turn it off). The library's `denied(text)`
+  returns the error for the caller to throw; Mantle's `EntityLib.denied(reason, message)` throws by itself, so never
+  trade one for the other without changing the calls.
+  Copies drift: Products had three versions of the empty-value check and two date conversions with different results.
+- Put an app's own shared helpers in one library module (`ProductsLib.js`: `forCall`, `blankToNull`, `enumOptions`),
+  not a copy in each file.
 - Per-call state (the app route, cached access, record reads) lives in an object made for the call
   (`lib.forCall(appRoot)`), not in module variables.
 - Write code people read: real names for variables and functions, short lines. Products' first scripts averaged
@@ -306,7 +320,9 @@ to Rust:
   `ec.message.pushErrors()`/`popErrors()` around it ([Services](../logic/Services.md) "A probe call"). Clearing the errors
   does not clear the transaction's rollback mark.
 - Check concurrency: pass `lastUpdatedStamp` or the service's `expectedRevision` back on update so a stale write is
-  refused.
+  refused. Compare it under a lock, or two people saving at once both pass: for one row, after the caller's right to it
+  is checked, Mantle's `EntityLib.lockRevision(entity, key, expected, label)` reads it for update and refuses a changed
+  revision with `REVISION_CHANGED`.
 
 ### Conf settings
 
@@ -551,8 +567,14 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   `moqui.basic.Enumeration`, `moqui.basic.Uom`, `moqui.basic.StatusItem`), or a `*Name`/`*Text` the service returns.
 - **Amounts** with `currency-unit-field` and `align="right"`; quantities with `display format="#,##0.###"` and
   `align="right"`.
-- **States as chips:** a `render-mode` with a `qvt` text
-  `<q-chip dense square class="q-ma-none m-tonal text-${color}">` and a `tui` text built with `JSON.stringify`. A `tui`
+- **States as chips:** a `status-chip` element, never a `render-mode` with a hand-written `q-chip`: `<status-chip
+  text="${stateText}" color="${stateColor}"/>` for a state the service names and colors, `<status-chip
+  status-id="${statusId}"/>` for a StatusItem, whose description and `statusColor` it reads. It writes every mode: the
+  chip in the browser, the colored text in the terminal and the text in print, CSV, XLSX and text exports. Colors are
+  the status color map (style-guide §5.2): waiting on us `warning`, under way `primary`, in transit `info`, finished well
+  `positive`, rejected or written off `negative`, cancelled or closed with nothing left to do `grey-7`. A status's color
+  is seeded on its StatusItem (`statusColor`), not kept in an app's map; a `color` at the call is for a state that is
+  not a StatusItem, or a status that means something else in that app. Where a `render-mode` is still needed, a `tui`
   text must be JSON produced by `JSON.stringify({t: "text", text: ...})`, never JSON with `${}` pasted into it.
 - **Row actions in the row** (style-guide §4.4): inline `container-dialog`s for the common actions (Schedule, Correct,
   End), and a "More" menu for the rest; not a box of per-row forms below the list.
@@ -561,7 +583,11 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 - **Pagination comes from the service.** A list a service pages returns its `<list>PageIndex`, `PageSize`,
   `PageMaxIndex`, `PageRangeLow` and `PageRangeHigh` (`ProductsLib.page`, Accounting's `find#Records`). A short,
   bounded list (a preview's findings, an audit trail, a document's lines) is `paginate="false"`. Never set the page
-  fields by hand to fake one page: Accounting P2 had sixty such lines.
+  fields by hand to fake one page: Accounting P2 had sixty such lines. The keys are named for the list the form-list
+  shows (`list="slipRows"` reads `slipRowsCount` and `slipRowsPageMaxIndex`), not for the service's out-parameter it was
+  copied from; `moqui lint --screens` fails a paged list whose screen sets another list's keys. A list the service cuts at
+  a limit says so ("Showing the first 500"), and a list drawn with more than `screen-facade@list-warn-rows` (500) rows and
+  no page keys is logged as a warning.
 - **A row action's dialog id carries the row's key** (`EditLine_${acctgTransEntrySeqId}`); a fixed id repeats on
   every row.
 - **Columns by width.** The browser leaves out a list's lowest-priority columns as the window narrows and puts them back as

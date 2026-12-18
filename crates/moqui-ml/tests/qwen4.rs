@@ -680,7 +680,7 @@ fn decode_on_gpu() {
     println!(
         "load {:.2}s, {:.2} GiB mapped; {}",
         loading.elapsed().as_secs_f32(),
-        model.mapped_bytes as f64 / (1u64 << 30) as f64,
+        model.mapped_bytes() as f64 / (1u64 << 30) as f64,
         rss()
     );
     if std::env::var_os("MOQUI_QWEN4_COLD_ENGRAM").is_some() {

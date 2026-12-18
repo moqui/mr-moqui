@@ -462,8 +462,57 @@ fn reject(node: &MNode) -> Result<(), Error> {
     if node.has_name("service-call") && node.attribute_is("async", "distribute") {
         return Err(Error::new("async=\"distribute\" is not a host method"));
     }
+    // An async call has no results to give: its out-map was dropped and the next line read null (Big-Reviews1 4.5).
+    if node.has_name("service-call")
+        && node.has_attribute("async")
+        && !node.attribute_is("async", "false")
+        && node.attribute("out-map").is_some_and(|text| !text.is_empty())
+    {
+        return Err(Error::new(format!(
+            "service-call {}: an async call has no out-map, it gives no results",
+            node.attribute("name").unwrap_or_default()
+        )));
+    }
+    if node.has_name("service-call") {
+        reject_optional(node)?;
+    }
     for child in node.child_iter() {
         reject(&child)?;
+    }
+    Ok(())
+}
+
+/// An optional call (`optional="true"`, Big-Reviews1 4.6) runs in a transaction of its own and takes back its errors, so
+/// it goes with no `ignore-error`, no async run, no multi call and no transaction but a new one; `failure-field` is its
+/// alone.
+fn reject_optional(node: &MNode) -> Result<(), Error> {
+    let name = node.attribute("name").unwrap_or_default();
+    let refused = |why: &str| Err(Error::new(format!("service-call {name}: {why}")));
+    if !node.attribute_is("optional", "true") {
+        if node.attribute("failure-field").is_some_and(|text| !text.is_empty()) {
+            return refused("failure-field is for an optional call (optional=\"true\")");
+        }
+        return Ok(());
+    }
+    if node.attribute_is("ignore-error", "true") {
+        return refused("an optional call takes back its own errors, so it has no ignore-error");
+    }
+    if node.has_attribute("async") && !node.attribute_is("async", "false") {
+        return refused("an optional call gives its results or its failure, so it is not async");
+    }
+    // a multi call's rows run in the caller's transaction, which a failing row marks for rollback
+    if node
+        .attribute("multi")
+        .is_some_and(|multi| !multi.is_empty() && multi != "false")
+    {
+        return refused("an optional call runs in a transaction of its own, so it is not a multi call");
+    }
+    if let Some(tx) = node.attribute("transaction").filter(|text| !text.is_empty()) {
+        if tx != "force-new" && tx != "force-cache" {
+            return refused(
+                "an optional call runs in a transaction of its own: transaction is force-new or force-cache",
+            );
+        }
     }
     Ok(())
 }

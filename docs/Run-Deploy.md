@@ -843,6 +843,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `calls/transcript@max-file-mb`, `calls/transcript@workers`, `calls/transcript@file-job-days` | `256`, `1`, `7` | The most of a file or recording segment speech to text reads into memory at once (a larger WAV or Ogg Opus goes through the media helper, cut to fit, else is refused); the recordings transcribed at once, and as many files; and how long a file's transcript, made and not saved, is kept for its requester |
 | `llm-facade/constitution@compact-below-tokens` | `49152` | A model whose context window is under this gets the Constitution's rule titles in its prompt and reads a rule with the `rule` tool ([Constitution](ai/Constitution.md#agent-runs)); `0` always writes the whole text |
 | `llm-facade/limits@max-steps`, `llm-facade/limits@user-max-steps`, `llm-facade/limits@max-run-seconds`, `llm-facade/limits@user-daily-tokens`, `llm-facade/limits@user-daily-cost` | `100`, `400`, `1800`, `10000000`, `20` | An agent run's turns (its steps, and a standard model's tool calls) when its agent sets none; the most a user's Turns allowed may give their drawer and terminal runs (0 none); a run's working seconds; a user's tokens a day and their calls' cost a day at the models' prices, when no `LlmQuota` row applies (0 none). A drawer or terminal run at a limit asks whether to go on ([Assist, Turns and the window](ai/Assist.md#turns-and-the-window)) |
+| `llm-facade/limits@worker-answer-remind-hours`, `llm-facade/limits@worker-answer-days` | `24`, `7` | When a user is reminded of the answer of a local worker that waits for their decision, and when the time to decide is over and its manager is told only that it is done (0: never) ([Assist, Workers](ai/Assist.md#workers)) |
 | `llm-facade/retention@conversation-days`, `llm-facade/retention@run-days` | `365`, `90` | Agent conversations are deleted this long after their last message, and runs with no conversation this long after they ended, with what they wrote (`clean#AgentData`, daily; [Assist](ai/Assist.md#post-archive)); `0` keeps them |
 | `calls/recording@queue-frames`, `calls/recording@segment-mb`, `calls/recording@segment-minutes`, `calls/recording@max-mb` | `4096`, `64`, `30`, `2048` | The recorder's queue, when a file is cut into the next segment, and where a recording stops |
 | `calls/recording@prompt-audio`, `calls/captions@prompt-audio` | empty | WAV files a phone leg hears after the recording and captions tones ([SIP, Notices](interfaces/SIP.md#notices)) |
@@ -1224,7 +1225,13 @@ On an external Postgres the content shares the transactional database and its po
 connections, within its default `max_connections` of 100 with a few left for other clients. When
 the content shares an external transactional database, that pool holds the same 71. The embedded cluster makes room for
 both pools. Startup refuses a pool too small for the workers, and warns about one too small for the downloads' reads,
-which then read fewer at once. A cluster of servers shares the content database as it shares the
+which then read fewer at once.
+
+**The agent runs that work at once** on a server are `llm-facade/limits@max-concurrent-runs`, 8, on the shipped pools, the dev
+conf's too: a manager and its three workers, twice. A run holds no connection while its model answers, so the pools keep none for
+each; a smaller pool serves as many as leave one ordinary connection when every request, service and agent worker and every
+download read holds one (`pool-maxsize` less the reserve, less 38 and 5 with the shipped workers: 39), and the log says at the start
+when that is fewer than the conf asks for. A run past them waits in line. A cluster of servers shares the content database as it shares the
 transactional one, so it needs both external.
 
 ### Search
@@ -1819,7 +1826,7 @@ still running then holds what it decrypted, so the process ends with status 75, 
 starts it again, sealed by that file. A signal while sealed, or after the unseal and before the listener opens, ends
 the process. The unit takes the socket from `moqui-operator.socket` and sets `LimitCORE=0`; the server also turns core
 dumps off itself, and on Linux makes itself not dumpable (`PR_SET_DUMPABLE=0`, so another process of its user cannot
-read its memory) and locks the root key's page out of swap (`mlock`; a `LimitMEMLOCK` too low for it is logged). The
+read its memory; a server in the environment variable `MOQUI_AGENT_RUN`, which Dev AIDE gives an agent's command in a container, leaves that out with a warning, but for a `production` one, which takes it for an error) and locks the root key's page out of swap (`mlock`; a `LimitMEMLOCK` too low for it is logged). The
 server logs an error when it runs as root, since every child of it would be root too.
 
 #### Where secrets live
@@ -1963,7 +1970,9 @@ OpenSearch, and `podman/quadlet/` runs the single container as a systemd service
 
 On a dev instance `podman/build.sh --agent-image --chromium` makes the image that Dev Assist's specs run in
 ([Dev-AIDE, The container for agents](tools/Dev-AIDE.md#the-container-for-agents)): make it on the server's own machine, and again
-after an upgrade of its system. Without it the specs run on the machine itself, and those of a worktree with changes ask
+after an upgrade of its system. With `--rust` (1 GB more) agents also [build Rust](tools/Dev-AIDE.md#builds-of-rust) there, which takes up to 16 GB of
+memory for each build and some 20 GB of the container engine's disk for each of two build slots; make it again after a change of
+`rust-toolchain.toml`. Without it the specs run on the machine itself, and those of a worktree with changes ask
 first. On a shared dev server it is used once an administrator sets `dev-aide@agent-container` to `true`.
 
 ### Upgrading
@@ -1996,7 +2005,9 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
 4. Start the server: `sudo systemctl start moqui`. The table check adds new tables and columns (`startup-add-missing`,
    which needs the database user's right to alter tables; without it, add each new column by hand before the upgrade:
    since the Runtime-Config release, `cluster_member.listener_summary`, `VARCHAR(255)`, `ClusterMember.listenerSummary`,
-   without which a member logs once that its listener summary is not written and goes on). New seed data is not
+   without which a member logs once that its listener summary is not written and goes on; since December 2026,
+   `git_repository.trusted_remote_url`, `TEXT` on Postgres and `VARCHAR(255)` on MySQL, `GitRepository.trustedRemoteUrl`,
+   without which no repository row is written). New seed data is not
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
 
@@ -2013,6 +2024,12 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    received may still be recorded Delivered. Such a payment moves on by the reviewed services: a draft
    (`create#PaymentDraft`) by `preview#PaymentState` and `change#PaymentState`, a bill's payment by a payment run or
    `preview#Settlement` and `apply#Settlement`, and a refund by `preview#PaymentRefund` and `refund#ReviewedPayment`.
+
+   A repository mirror whose `remoteUrl` is not https or http (`file://`, ssh, `git@host:path`, a path; BOSS Code mirrors
+   from `create#Mirror` and `saveMirror`, drive and wiki mirrors take them) has no `trustedRemoteUrl` on a database made
+   before December 2026, so `fetch#AllGitRepositories` skips it, logging an error once per repository and URL, until a
+   holder of `GIT_REPOSITORY_ADMIN` (after that seed load) saves its URL again: System › Resource › Git Repositories, the
+   mirror's settings in BOSS, or the drive's or space's settings ([Attack-Surface-Git](security/Attack-Surface-Git.md)).
 
    For the record registry update, rename `user_recent_record.record_entity` to `record_entity_name`,
    keeping its primary key position. The home screen protocol still calls the parameter `recordEntity`.
@@ -2095,6 +2112,27 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    DELETE FROM instance_preference WHERE setting_key IN ('instance.defaultLocale', 'instance.defaultTimeZone');
    DELETE FROM instance_setting WHERE setting_key IN ('instance.defaultLocale', 'instance.defaultTimeZone');
    ```
+
+   Since Big-Reviews1 4.1 (December 2026) the times MR Moqui added to the conf name their unit, with no alias:
+   `web-protection/ban@seconds` is `window-seconds` and `ban@duration` is `duration-seconds`; under `llm-facade`,
+   `endpoint@connect-timeout`, `a2a/push@timeout`, `a2a@blocking-wait`, `mcp@call-timeout`, `mcp@approval-wait` and
+   `gateway@timeout` each end in `-seconds`; and `dev-aide@git-network-timeout` is `git-network-timeout-seconds`. The
+   values carry over. A conf file or an environment name (`moqui_conf__llm_facade__mcp__approval_wait`) that still sets
+   an old name is refused at boot, naming the new one: rename it in a component's `MoquiConf.xml`, `runtime/conf` and
+   `.env`.
+
+   Since Big-Reviews1 4.2 (mid December 2026) `AgentConversation.searchText` and `AgentSkill.body` are `text-very-long`,
+   no longer `text-fts`, and a `like` on any field is SQL `LIKE`. On Postgres the generated full-text columns and their
+   GIN indexes stay on a database made before, unread, and the schema compare lists the columns as extra; on MySQL the
+   FULLTEXT indexes stay. Drop them by hand when convenient (each a rewrite of a small table):
+
+   ```sql
+   -- Postgres
+   ALTER TABLE agent_conversation DROP COLUMN search_text_tsv;
+   ALTER TABLE agent_skill DROP COLUMN body_tsv;
+   ```
+
+   On MySQL, `SHOW INDEX FROM agent_conversation` and `agent_skill` name the FULLTEXT indexes to `DROP INDEX`.
 
    The data model review's second batch (late December 2026) renames and moves fields of the framework's own entities
    (the retry, lease, expiry, hash and JSON names, running state moved to companion rows such as `VoiceTrunkState`,

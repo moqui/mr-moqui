@@ -776,3 +776,29 @@ mod flow {
         parse_skill(text).unwrap()
     }
 }
+
+/// Every skill file that the framework's repository ships reads: one that does not is logged at startup and left out, and
+/// the agent it is for never hears of it.
+#[test]
+fn every_shipped_skill_reads() {
+    let components = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components");
+    let mut read = 0;
+    for set in ["base", "dev"] {
+        for component in std::fs::read_dir(components.join(set)).unwrap().flatten() {
+            let mut folders = vec![component.path().join("skill")];
+            while let Some(folder) = folders.pop() {
+                for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        folders.push(path);
+                    } else if path.extension().is_some_and(|end| end == "md") {
+                        let skill = parse_skill(&std::fs::read_to_string(&path).unwrap());
+                        assert!(skill.is_ok(), "{}: {}", path.display(), skill.unwrap_err());
+                        read += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(read > 15, "{read} skills found");
+}

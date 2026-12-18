@@ -57,6 +57,7 @@ fn runtime_env(heap: usize, root: Option<std::path::PathBuf>, lib_roots: Vec<std
         logger: Arc::new(move |level, text| sink.lock().unwrap().push((level, text.to_string()))),
         lib_roots,
         map_weights: true,
+        others: Vec::new(),
     };
     install(&mut context, env).expect("ec.ml installs");
     TestJs { context, logs, runtime }

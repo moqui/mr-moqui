@@ -26,7 +26,7 @@ use moqui_ml_meta::catalog::{Catalog, CatalogEntry, Mode};
 use moqui_ml_meta::device::DeviceKind;
 use moqui_ml_meta::hardware::{self, Hardware};
 use moqui_ml_meta::store::{Status, Store};
-use moqui_ml_proto::types::{Fit, FitReport};
+use moqui_ml_proto::types::{Aside, Fit, FitReport, LoadedModel};
 
 use super::{add_error, EntityFacade, ExecutionContext, LocalModelRow, Value};
 use super::{
@@ -130,8 +130,9 @@ impl Here {
         format!("{} (the store)", self.store.location().join(id).display())
     }
 
-    /// What a catalog model's family says on the page: the family, and where its sessions last opened.
-    fn family_text(&self, entry: &CatalogEntry) -> String {
+    /// What a catalog model's family says on the page: the family, and where its sessions last opened: the GPUs that
+    /// hold it while it is `loaded`.
+    fn family_text(&self, entry: &CatalogEntry, loaded: Option<&LoadedModel>) -> String {
         let Some(family) = &entry.family else {
             return String::new();
         };
@@ -142,7 +143,8 @@ impl Here {
                     .fallback
                     .map(|why| format!("; fell back: {why}"))
                     .unwrap_or_default();
-                format!("family {family}, its sessions on {}{fell_back}", resolved.device.name())
+                let on = sessions_on(resolved.device, self.settings.device, loaded);
+                format!("family {family}, its sessions on {on}{fell_back}")
             }
             Some(resolved) => format!("family {family}, its sessions on {}", resolved.model),
             None => format!("family {family}"),
@@ -206,21 +208,25 @@ fn fit_fields(report: Option<&FitReport>) -> [(&'static str, Value); 4] {
 /// What the page shows of each model besides its own fields.
 struct Shared {
     device: String,
-    loaded: HashMap<String, u64>,
+    loaded: HashMap<String, LoadedModel>,
     features: HashMap<String, Vec<String>>,
     speeds: HashMap<String, Vec<String>>,
 }
 
 impl Shared {
     fn of(&self, id: &str) -> Vec<(&'static str, Value)> {
-        let memory = self.loaded.get(id).copied();
+        let loaded = self.loaded.get(id);
         vec![
-            ("loaded", Value::Bool(memory.is_some())),
+            ("loaded", Value::Bool(loaded.is_some())),
             (
                 "loadedLabel",
-                Value::string(if memory.is_some() { "Loaded" } else { "Not loaded" }),
+                Value::string(if loaded.is_some() { "Loaded" } else { "Not loaded" }),
             ),
-            ("memoryText", opt(memory.map(size_text))),
+            ("memoryText", opt(loaded.map(held_text))),
+            (
+                "asideText",
+                opt(loaded.and_then(|model| model.aside.as_ref()).map(aside_text)),
+            ),
             (
                 "featuresText",
                 Value::string(self.features.get(id).map(|f| f.join(", ")).unwrap_or_default()),
@@ -231,6 +237,49 @@ impl Shared {
             ),
         ]
     }
+}
+
+/// Where a family's sessions are, opened last on `device`: the GPUs that hold the model while it is `loaded`, as under
+/// `ml@device` `auto` the engine may have taken another with room; not loaded, no one GPU is named for it then.
+pub(super) fn sessions_on(device: DeviceKind, ml_device: DeviceKind, loaded: Option<&LoadedModel>) -> String {
+    let gpus: Vec<&str> = loaded
+        .iter()
+        .flat_map(|model| &model.gpus)
+        .map(|gpu| gpu.device.as_str())
+        .collect();
+    match device {
+        DeviceKind::Cpu => device.name(),
+        _ if !gpus.is_empty() => gpus.join(" and "),
+        _ if ml_device == DeviceKind::Auto => "a GPU".to_string(),
+        _ => device.name(),
+    }
+}
+
+/// What a loaded model holds, and where of it on GPUs: `17.1 GiB: 14.1 GiB on cuda:0, 2.0 GiB on cuda:1`.
+pub(super) fn held_text(model: &LoadedModel) -> String {
+    let gpus: Vec<String> = model
+        .gpus
+        .iter()
+        .map(|gpu| format!("{} on {}", size_text(gpu.bytes), gpu.device))
+        .collect();
+    if gpus.is_empty() {
+        return size_text(model.bytes);
+    }
+    format!("{}: {}", size_text(model.bytes), gpus.join(", "))
+}
+
+/// What a loaded model keeps in RAM for want of room on its GPUs, for which model, and what that costs its replies.
+pub(super) fn aside_text(aside: &Aside) -> String {
+    let why = match &aside.model {
+        Some(model) => format!("to make room for {model}"),
+        None => "for want of room on its GPU".to_string(),
+    };
+    let cost = match (aside.rate, aside.rate_before) {
+        (Some(now), Some(before)) => format!("{now} tokens a second, {before} before"),
+        _ => "its replies are slower for it".to_string(),
+    };
+    let (layers, of) = (aside.layers, aside.of);
+    format!("The experts of {layers} of its {of} layers are in RAM {why}: {cost}")
 }
 
 /// The settings fields of a model's row.
@@ -467,7 +516,7 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     if let Ok(engine) = &here.engine {
         for loaded in engine.engine().loaded() {
-            shared.loaded.insert(loaded.id, loaded.bytes);
+            shared.loaded.insert(loaded.id.clone(), loaded);
         }
     }
     if let (Some(registry), Some(endpoint)) = (&registry, &endpoint) {
@@ -543,7 +592,8 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
             fields.extend(shared.of(&entry.id));
             fields.extend(settings_fields(row, &device));
             fields.extend(fit_fields(fit.as_ref()));
-            fields.push(("familyText", Value::string(here.family_text(entry))));
+            let loaded = shared.loaded.get(&entry.id);
+            fields.push(("familyText", Value::string(here.family_text(entry, loaded))));
             installed.push(map(fields));
         }
         let fetch = here
@@ -609,7 +659,10 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
                 ),
             ),
             ("retry", Value::Bool(state == "failed")),
-            ("familyText", Value::string(here.family_text(entry))),
+            (
+                "familyText",
+                Value::string(here.family_text(entry, shared.loaded.get(&entry.id))),
+            ),
             ("filesLocation", opt(row.and_then(|row| row.files_location.as_ref()))),
             ("filesText", Value::string(here.files_text(&entry.id))),
         ];

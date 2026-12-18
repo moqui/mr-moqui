@@ -355,6 +355,7 @@ impl McpTool {
         spec.title = listed.name.clone();
         spec.lazy = true;
         spec.may_pause = true;
+        spec.goes_out = true;
         Self {
             spec,
             server: server.clone(),

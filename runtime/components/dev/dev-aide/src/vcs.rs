@@ -465,10 +465,7 @@ fn get_status(
     let context = Context::of(ec, Tier::View)?;
     let root = git_root(&context, parameters)?;
     let git = context.git();
-    let status = git::parse_status(&git.read(
-        &root.path,
-        &["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"],
-    )?);
+    let status = git.status(&root.path, &["--branch", "--untracked-files=all"])?;
     let branches = git::parse_branches(
         &git.read(&root.path, &["for-each-ref", git::BRANCH_FORMAT, "refs/heads"])
             .unwrap_or_default(),
@@ -488,6 +485,8 @@ fn get_status(
                 "index": entry.index.to_string(), "worktree": entry.worktree.to_string(),
                 "staged": entry.staged(), "unstaged": entry.unstaged(), "conflicted": entry.conflicted,
                 "untracked": entry.index == '?',
+                // touched, and its filter is not run to look at it: whether it is changed is not known
+                "filtered": entry.filtered,
                 "site": root.is_site_path(&entry.path),
             })
         })
@@ -725,10 +724,9 @@ fn discard_files(
     for path in &paths {
         context.may_write(root, path)?;
     }
-    let status = git::parse_status(&context.git().read(
-        &root.path,
-        &["status", "--porcelain=v2", "-z", "--untracked-files=all", "--", "."],
-    )?);
+    let status = context
+        .git()
+        .status(&root.path, &["--untracked-files=all", "--", "."])?;
     let (untracked, tracked): (Vec<String>, Vec<String>) = paths.into_iter().partition(|path| {
         status
             .entries
@@ -820,6 +818,9 @@ fn commit(
     }
     if flag(parameters, "skipHooks") {
         args.push("--no-verify");
+    }
+    if flag(parameters, "unsigned") {
+        args.push("--no-gpg-sign");
     }
     let env = author_env(context);
     let output = context.git().run(&root.path, Mode::Write, &args, &env, Some(message))?;
@@ -969,16 +970,27 @@ pub(crate) fn pull_remote(
         .filter(|path| !path.is_empty())
         .map(|path| root.path.join(path))
         .collect();
-    let report = moqui_devkit::reload_paths(&context.factory, &changed);
+    let (report, affected) = reload_changed(&context, &changed);
     out.insert("reload".into(), json_value(&report));
-    // the HEMP links and tags whose target the pull removed or renamed (plans/Dev-HEMP.md §3.5, H32)
-    let broken = moqui_devkit::index::take_broken_links(&context.factory, &changed);
+    out.extend(affected);
+    Ok(out)
+}
+
+/// Reload the files `changed` that git brought at once, and name what they broke: the HEMP links and tags whose target is
+/// removed or renamed (plans/Dev-HEMP.md §3.5, H32), and the site's extensions whose targets are.
+pub(crate) fn reload_changed(
+    context: &Context,
+    changed: &[std::path::PathBuf],
+) -> (moqui_devkit::reload::ReloadReport, Parameters) {
+    let mut out = Parameters::new();
+    let report = moqui_devkit::reload_paths(&context.factory, changed);
+    let broken = moqui_devkit::index::take_broken_links(&context.factory, changed);
     out.insert(
         "hempLinksAffected".into(),
         Value::I64(i64::try_from(broken.len()).unwrap_or(i64::MAX)),
     );
     out.insert("brokenHempLinks".into(), json_value(&broken));
-    match crate::artifacts::customizations(&context) {
+    match crate::artifacts::customizations(context) {
         Ok((extensions, broken)) => {
             let affected: Vec<&serde_json::Value> = extensions
                 .iter()
@@ -990,9 +1002,9 @@ pub(crate) fn pull_remote(
             );
             out.insert("brokenExtensions".into(), json_value(&affected));
         }
-        Err(err) => tracing::error!("Dev AIDE: the extensions were not checked after a pull: {err}"),
+        Err(err) => tracing::error!("Dev AIDE: the extensions were not checked after git changed files: {err}"),
     }
-    Ok(out)
+    (report, out)
 }
 
 /// The current branch, which a push needs.
@@ -1146,7 +1158,7 @@ fn create_branch(
     let _authz = ec.disable_authz();
     let root = git_write_root(&context, parameters, "makes branches")?;
     let name = text(parameters, "branch");
-    valid_branch(&name)?;
+    valid_new_branch(&name)?;
     let switch = text(parameters, "switch") != "false";
     let start = text(parameters, "startPoint");
     let mut args: Vec<&str> = if switch {
@@ -1189,6 +1201,16 @@ fn set_current_task(
         (!task.is_empty()).then_some(task.as_str()),
     )?;
     Ok(Parameters::new())
+}
+
+/// [`valid_branch`] for one that is made: not called like a commit's short id, which git would take for the branch.
+pub(crate) fn valid_new_branch(name: &str) -> Result<(), LibError> {
+    if name.len() >= 7 && name.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return Err(LibError::new(format!(
+            "{name} reads as a commit's id: name the branch otherwise"
+        )));
+    }
+    valid_branch(name)
 }
 
 pub(crate) fn valid_branch(name: &str) -> Result<(), LibError> {
@@ -1278,9 +1300,10 @@ fn publish_site(
     let root = git_root(&context, parameters)?;
     let site_dirs = site_dirs(root)?;
     let git = context.git();
-    let mut status_args = vec!["status", "--porcelain=v2", "-z", "--untracked-files=all", "--"];
+    let mut status_args = vec!["--untracked-files=all", "--"];
     status_args.extend(site_dirs.iter().map(String::as_str));
-    let changed: Vec<String> = git::parse_status(&git.read(&root.path, &status_args)?)
+    let changed: Vec<String> = git
+        .status(&root.path, &status_args)?
         .entries
         .into_iter()
         .filter(|entry| entry.index != '!')
@@ -1505,8 +1528,17 @@ mod tests {
 
     #[test]
     fn branch_names() {
-        for good in ["feature/due-date", "PROJ-12-due", "publish/john.doe"] {
-            assert!(valid_branch(good).is_ok(), "{good}");
+        for good in [
+            "feature/due-date",
+            "PROJ-12-due",
+            "publish/john.doe",
+            "facade",
+            "agent/1234567",
+        ] {
+            assert!(valid_branch(good).is_ok() && valid_new_branch(good).is_ok(), "{good}");
+        }
+        for id in ["57e19e7af", "ABCDEF0"] {
+            assert!(valid_branch(id).is_ok() && valid_new_branch(id).is_err(), "{id}");
         }
         for bad in ["", "-x", "a..b", "a/", "x.lock", "a b", "a;rm"] {
             assert!(valid_branch(bad).is_err(), "{bad}");

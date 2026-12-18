@@ -25,7 +25,7 @@
 use serde_json::Value as Json;
 
 use self::typed::Line;
-use super::{ApprovalRequest, TargetKind};
+use super::{ActPlace, ApprovalRequest, TargetKind};
 
 pub(crate) mod denied;
 pub mod judge;
@@ -69,6 +69,13 @@ const ACTS: &[(&str, &str, Do)] = &[
     ("vcs", "push", Do::Ask("other people get what is pushed")),
     ("vcs", "publish", Do::Ask("other people get what is pushed")),
     ("vcs", "commit", Do::Judge),
+    (
+        "vcs",
+        "land",
+        Do::Ask("it lands in the main tree, which this server runs"),
+    ),
+    ("vcs", "worktree", Do::Judge),
+    ("vcs", "merge_main", Do::Judge),
     ("propose_edit", "*", Do::Judge),
     ("try_service", "*", Do::Judge),
     ("run_tool", "*", Do::Judge),
@@ -223,6 +230,8 @@ const FELT_NOUNS: &[(&[&str], &str)] = &[
         "it changes what decides who may do what",
     ),
 ];
+/// A word of a screen tool's name that says others are invited or told by it, as `event_create` and `event_move` do.
+const FELT_TOOL_WORD: &str = "event";
 /// The first word of a verb that only looks, whatever its noun.
 const LOOKS: &[&str] = &[
     "get", "find", "list", "count", "search", "check", "preview", "validate", "compare", "view",
@@ -235,8 +244,13 @@ const MOVES: &[&str] = &[
 ];
 
 /// What is done with `request` of `tool` (the tool itself, not `run_tool`). A tool's own acts are in [`ACTS`]; what any
-/// tool does by a service, a screen or a file goes by that one, whichever tool it is.
+/// tool does by a service, a screen or a file goes by that one, whichever tool it is. Where it takes effect comes first: in the
+/// session's own worktree nothing is live, whatever file it is, and the code of a changed worktree that this machine would run
+/// is judged, unless its tool knows why the user decides.
 pub fn act_of(tool: &str, request: &ApprovalRequest) -> Act {
+    if request.place == ActPlace::Worktree {
+        return Act::Free("it stays in this conversation's own worktree, which is not live");
+    }
     let args = &request.args;
     let action = args["action"].as_str().unwrap_or_default();
     if let Some(why) = request.asks.clone().filter(|why| !why.is_empty()) {
@@ -244,6 +258,9 @@ pub fn act_of(tool: &str, request: &ApprovalRequest) -> Act {
     }
     if request.always_asks {
         return Act::Ask("it deletes files".to_string());
+    }
+    if request.place == ActPlace::WorktreeHost {
+        return Act::Judge;
     }
     if request.target_kind == TargetKind::Plan {
         return Act::Ask("a plan is yours to approve".to_string());
@@ -306,6 +323,13 @@ pub fn file_asks(shown: &str, texts: &[&str]) -> Option<String> {
         .iter()
         .any(|text| (rows || text.contains("<entity-facade-xml")) && decides(DATA, text).is_some())
         .then(|| format!("{shown} has rows that decide who may do what"))
+}
+
+/// Whether a row of data decides who may do what, or what an agent may, by what `text` says of it: its entity, the records in it
+/// and their values.
+#[must_use]
+pub fn row_decides(text: &str) -> bool {
+    decides(DATA, text).is_some()
 }
 
 /// `component://name/path`, `root:path` and a bare name alike in lower case, with a `/` before the path.
@@ -456,9 +480,13 @@ fn screen_tool_asks(request: &ApprovalRequest) -> Option<String> {
     if request.document.is_some() {
         return None;
     }
+    let tool = args["tool"].as_str().unwrap_or_default();
+    if tool.split('_').any(|word| word == FELT_TOOL_WORD) {
+        return Some("other people are invited or told by it".to_string());
+    }
     // chat_send as chatSend: felt reads the words of a service's verb
     let mut name = String::new();
-    for word in args["tool"].as_str().unwrap_or_default().split('_') {
+    for word in tool.split('_') {
         let mut chars = word.chars();
         if let Some(first) = chars.next() {
             name.push(first.to_ascii_uppercase());

@@ -73,6 +73,7 @@ mod listeners;
 pub mod mail_capture;
 pub mod mesh_admin;
 pub mod model_image;
+pub mod optional;
 mod outbox;
 pub mod overlay;
 pub mod pool;
@@ -133,7 +134,8 @@ pub use pool::{start_pools, PoolStatus, RunnerStats, ServicePools};
 #[cfg(feature = "http")]
 pub use remote::shared_http_client;
 pub use request_pool::{
-    caps, check_serve_caps, spare_connections, transfer_readers, transfer_workers, RequestPool, RequestPoolStatus,
+    agent_room, caps, check_serve_caps, spare_connections, transfer_readers, transfer_workers, RequestPool,
+    RequestPoolStatus,
 };
 #[cfg(test)]
 pub(crate) use rest::install;

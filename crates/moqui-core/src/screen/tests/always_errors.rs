@@ -430,3 +430,292 @@ fn a_refusal_added_after_a_clear_stands_when_an_error_was_held_before_the_path()
     assert!(!body.contains("SECRET"), "{body}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// An error the screen's actions leave is shown in a warning box (html, qvt; an `error` node in tui). When each error is
+/// a report error (`ec.message.addReportError`: a find field's date that does not read, `FindDates.reportInvalid`), the
+/// box stands above the widgets, which still render, so the user corrects the field in place. Any other error replaces
+/// them, a plain validation error too: after one a script's own `hasError()` check (or a service-call's) leaves the rest
+/// of the actions out, a guard among them, uncounted. A guard's refusal still renders nothing of the screen
+/// (Big-Reviews1 4.7, Framework A2-2).
+#[test]
+fn a_report_error_keeps_the_widgets_and_any_other_replaces_them() {
+    let context = ExecutionContextFactory::test_context();
+    let factory = context.factory();
+    let dir = fixture("validation");
+    let screen = |actions: &str| {
+        format!(
+            "<screen require-authentication=\"false\"><actions>{actions}</actions>\
+             <widgets><form-single name=\"FindForm\"><field name=\"thruDate\"><default-field>\
+             <text-line/></default-field></field></form-single><label text=\"WIDGETS-SHOWN\"/></widgets></screen>"
+        )
+    };
+    std::fs::write(
+        dir.join("Root/Invalid.xml"),
+        screen("<script>ec.message.addReportError(\"Thru: '&lt;b&gt;2026-13-01' is not a valid date\", 'thruDate')</script>"),
+    )
+    .unwrap();
+    // a plain validation error, then a guard the script's own check leaves out: no skip is counted
+    std::fs::write(
+        dir.join("Root/Plain.xml"),
+        screen(
+            "<script>ec.message.addValidationError(null, 'thruDate', null, 'PLAIN: not a valid date'); \
+             if (ec.message.hasError()) return; ec.message.addMessage('the guard ran')</script>",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Root/Faulty.xml"),
+        screen("<message error=\"true\">FAULT: the lookup failed</message>"),
+    )
+    .unwrap();
+    let standalone = [("lastStandalone", "true")];
+    for mode in ["html", "qvt"] {
+        let box_open = if mode == "html" {
+            "<div class=\"alert m-screen-errors\" data-type=\"warning\""
+        } else {
+            "<m-container-box type=\"warning\" class=\"m-screen-errors\""
+        };
+        let body = get(factory, &dir, "/Invalid", Some(mode), &standalone).body_text();
+        assert!(body.contains(box_open), "{mode}: {body}");
+        assert!(body.contains("is not a valid date"), "{mode}: {body}");
+        assert!(!body.contains("<b>2026"), "{mode}: the error text is encoded: {body}");
+        assert!(
+            body.contains("WIDGETS-SHOWN") && body.contains("thruDate"),
+            "{mode}: {body}"
+        );
+        assert!(body.find(box_open) < body.find("WIDGETS-SHOWN"), "{mode}: {body}");
+        let body = get(factory, &dir, "/Faulty", Some(mode), &standalone).body_text();
+        assert!(
+            body.contains(box_open) && body.contains("FAULT: the lookup failed"),
+            "{mode}: {body}"
+        );
+        assert!(!body.contains("WIDGETS-SHOWN"), "{mode}: {body}");
+        let body = get(factory, &dir, "/Plain", Some(mode), &standalone).body_text();
+        assert!(
+            body.contains(box_open) && body.contains("PLAIN: not a valid date"),
+            "{mode}: {body}"
+        );
+        assert!(!body.contains("WIDGETS-SHOWN"), "{mode}: {body}");
+        let body = get(factory, &dir, "/Guarded", Some(mode), &standalone).body_text();
+        assert!(body.contains("RECORD_UNAVAILABLE"), "{mode}: {body}");
+        assert!(!body.contains("SECRET"), "{mode}: {body}");
+    }
+    // tui: the error node first in the screen's array, then its widgets
+    let body = get(factory, &dir, "/Invalid", Some("tui"), &standalone).body_text();
+    let error = body.find("\"t\":\"error\"").unwrap_or_else(|| panic!("{body}"));
+    assert!(body.find("WIDGETS-SHOWN").is_some_and(|at| at > error), "{body}");
+    let body = get(factory, &dir, "/Faulty", Some("tui"), &standalone).body_text();
+    assert!(
+        body.contains("FAULT: the lookup failed") && !body.contains("WIDGETS-SHOWN"),
+        "{body}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A report error keeps the widgets only while no service call was skipped since the render started: a skipped call
+/// returns no results, and when it is a guard (an access check whose answer hides a list, as SimpleScreens'
+/// EditRateAmounts asks get#PayRateAccess) the widgets would show what it hides. Then the box stands alone, as for any
+/// other error. A skip counts whatever sets the errors aside or clears them after it (a pushErrors block that adds a
+/// validation error, a clearErrors before a new one), and a call whose own input does not validate is a skip too
+/// (Big-Reviews1 4.7 reviews).
+#[test]
+fn a_validation_error_after_which_a_service_was_skipped_replaces_the_widgets() {
+    let world = super::World::open("");
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let dir = fixture("skipped");
+    // a guard service whose input is typed
+    let services = dir.join("GuardServices.xml");
+    std::fs::write(
+        &services,
+        "<services><service verb=\"check\" noun=\"Access\" authenticate=\"false\" transaction=\"ignore\">\
+         <in-parameters><parameter name=\"amount\" type=\"BigDecimal\"/></in-parameters>\
+         <out-parameters><parameter name=\"allowed\"/></out-parameters>\
+         <actions><set field=\"allowed\" value=\"N\"/></actions></service></services>",
+    )
+    .unwrap();
+    let failures = crate::service::lint(std::slice::from_ref(&services)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    let invalid = "ec.message.addReportError('Rate Amount: abc is not a number', 'rateAmount');";
+    let guard = "<service-call name=\"create#moqui.basic.LocalizedMessage\" out-map=\"access\" \
+                 in-map=\"{original: 'GUARD', locale: 'default', localized: 'x'}\"/>";
+    // the guard called from a script, which goes on after the call as the XML actions do not
+    let scripted = "ec.service.sync().name('create#moqui.basic.LocalizedMessage')\
+                    .parameters({original: 'GUARD', locale: 'default', localized: 'x'}).call();";
+    let screens = [
+        ("SkippedGuard", format!("<script>{invalid}</script>{guard}")),
+        // the trace on EditRateAmounts: a skip in a script, then a pushErrors block adds a validation error, clears, pops
+        (
+            "PushPop",
+            format!(
+                "<script>{invalid} {scripted} ec.message.pushErrors(); \
+                 ec.message.addValidationError(null, 'whichPartyId', null, 'Party: not a valid id'); \
+                 ec.message.clearErrors(); ec.message.popErrors()</script>"
+            ),
+        ),
+        // a skip, a clearErrors, then a new validation error
+        (
+            "ClearedAfter",
+            format!("<script>{invalid} {scripted} ec.message.clearErrors(); {invalid}</script>"),
+        ),
+        // no error before: the guard's own input does not validate (a number that is not one), so it does not run
+        (
+            "OwnInput",
+            "<service-call name=\"check#Access\" out-map=\"access\" in-map=\"{amount: 'abc'}\"/>".to_string(),
+        ),
+    ];
+    for (name, actions) in &screens {
+        std::fs::write(
+            dir.join(format!("Root/{name}.xml")),
+            format!(
+                "<screen require-authentication=\"false\"><actions>{actions}</actions>\
+                 <widgets><label text=\"SECRET-RATES\"/></widgets></screen>"
+            ),
+        )
+        .unwrap();
+    }
+    for (name, _) in &screens {
+        let modes: &[&str] = if *name == "SkippedGuard" {
+            &["html", "qvt", "tui"]
+        } else {
+            &["html"]
+        };
+        for mode in modes {
+            let body = get(
+                &world.factory,
+                &dir,
+                &format!("/{name}"),
+                Some(mode),
+                &[("lastStandalone", "true")],
+            )
+            .body_text();
+            crate::context::ExecutionContext::with_current(|ec| ec.message().clear());
+            assert!(
+                body.contains("m-screen-errors") || *mode != "html",
+                "{name} {mode}: {body}"
+            );
+            assert!(!body.contains("SECRET-RATES"), "{name} {mode}: {body}");
+            assert!(!body.contains("no service named"), "{name} {mode}: {body}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An optional call that fails takes back its errors and the calls skipped under it (Big-Reviews1 4.6 with 4.7): its own
+/// input does not validate, so it does not run, yet a report error after it keeps the widgets below its box, and the
+/// actions after the call ran with its failure in its failure-field.
+#[test]
+fn a_failed_optional_call_leaves_no_skip_and_a_report_error_keeps_the_widgets() {
+    let world = super::World::open("");
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let dir = fixture("optional");
+    let services = dir.join("GuardServices.xml");
+    std::fs::write(
+        &services,
+        "<services><service verb=\"check\" noun=\"Access\" authenticate=\"false\" transaction=\"ignore\">\
+         <in-parameters><parameter name=\"amount\" type=\"BigDecimal\"/></in-parameters>\
+         <out-parameters><parameter name=\"allowed\"/></out-parameters>\
+         <actions><set field=\"allowed\" value=\"N\"/></actions></service></services>",
+    )
+    .unwrap();
+    let failures = crate::service::lint(std::slice::from_ref(&services)).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    std::fs::write(
+        dir.join("Root/Optional.xml"),
+        "<screen require-authentication=\"false\"><actions>\
+         <service-call name=\"check#Access\" optional=\"true\" failure-field=\"failure\" out-map=\"access\" \
+         in-map=\"{amount: 'abc'}\"/>\
+         <set field=\"failureKind\" from=\"failure.kind\"/>\
+         <script>ec.message.addReportError('Thru: abc is not a valid date', 'thruDate')</script>\
+         </actions><widgets><label text=\"WIDGETS-${failureKind}\"/></widgets></screen>",
+    )
+    .unwrap();
+    let body = get(
+        &world.factory,
+        &dir,
+        "/Optional",
+        Some("html"),
+        &[("lastStandalone", "true")],
+    )
+    .body_text();
+    crate::context::ExecutionContext::with_current(|ec| ec.message().clear());
+    assert!(
+        body.contains("m-screen-errors") && body.contains("is not a valid date"),
+        "{body}"
+    );
+    assert!(body.contains("WIDGETS-refusal"), "{body}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The errors are the request's: the box is written once, above the widgets of the first section that keeps them, and
+/// the sections, includes and section-iterate entries below render without another. In csv the errors are written alone,
+/// with no rows after them.
+#[test]
+fn the_errors_box_is_written_once_for_nested_sections_and_includes() {
+    let context = ExecutionContextFactory::test_context();
+    let factory = context.factory();
+    let dir = fixture("once");
+    std::fs::write(
+        dir.join("Root/Parts.xml"),
+        "<screen require-authentication=\"false\"><widgets><section name=\"Shared\">\
+         <actions><set field=\"sharedText\" value=\"SHARED-PART\"/></actions>\
+         <widgets><label text=\"${sharedText}\"/></widgets></section></widgets></screen>",
+    )
+    .unwrap();
+    let parts = dir.join("Root/Parts.xml").to_string_lossy().into_owned();
+    std::fs::write(
+        dir.join("Root/Nested.xml"),
+        format!(
+            "<screen require-authentication=\"false\"><actions>\
+             <script>ec.message.addReportError('ONCE: not a valid date', 'thruDate')</script>\
+             <set field=\"rowList\" from=\"['R1', 'R2']\"/></actions>\
+             <widgets><label text=\"OUTER-WIDGETS\"/>\
+             <section name=\"Inner\"><actions><set field=\"innerText\" value=\"INNER-WIDGETS\"/></actions>\
+             <widgets><label text=\"${{innerText}}\"/></widgets></section>\
+             <section-iterate name=\"Each\" list=\"rowList\" entry=\"row\"><widgets><label text=\"ENTRY-${{row}}\"/></widgets>\
+             </section-iterate>\
+             <section-include name=\"Shared\" location=\"{parts}\"/>\
+             <form-list name=\"Rows\" list=\"rowList\"><field name=\"rowId\"><default-field><display text=\"ROW\"/>\
+             </default-field></field></form-list></widgets></screen>"
+        ),
+    )
+    .unwrap();
+    // a nested section that clears the errors and adds its own: its error is shown, in place of its widgets
+    std::fs::write(
+        dir.join("Root/Recleared.xml"),
+        "<screen require-authentication=\"false\"><actions>\
+         <script>ec.message.addReportError('FIRST: not a valid date', 'thruDate')</script></actions>\
+         <widgets><label text=\"OUTER-WIDGETS\"/>\
+         <section name=\"Refusing\"><actions><script>ec.message.clearErrors()</script>\
+         <message error=\"true\">SECOND: the record is not available</message></actions>\
+         <widgets><label text=\"SECRET-INNER\"/></widgets></section></widgets></screen>",
+    )
+    .unwrap();
+    let standalone = [("lastStandalone", "true")];
+    for mode in ["html", "qvt", "tui"] {
+        let body = get(factory, &dir, "/Nested", Some(mode), &standalone).body_text();
+        // in tui one error node; the envelope's messages name the validation error too
+        let written = if mode == "tui" {
+            body.matches(r#"{"t":"error","text":"ONCE: not a valid date"}"#).count()
+        } else {
+            body.matches("ONCE: not a valid date").count()
+        };
+        assert_eq!(written, 1, "{mode}: {body}");
+        for shown in ["OUTER-WIDGETS", "INNER-WIDGETS", "ENTRY-R2", "SHARED-PART"] {
+            assert!(body.contains(shown), "{mode} {shown}: {body}");
+        }
+    }
+    let body = get(factory, &dir, "/Recleared", Some("html"), &standalone).body_text();
+    assert!(
+        body.contains("FIRST: not a valid date") && body.contains("OUTER-WIDGETS"),
+        "{body}"
+    );
+    assert!(body.contains("SECOND: the record is not available"), "{body}");
+    assert!(!body.contains("SECRET-INNER"), "{body}");
+    let csv = get(factory, &dir, "/Nested", Some("csv"), &standalone).body_text();
+    assert!(csv.contains("ONCE: not a valid date") && !csv.contains("ROW"), "{csv}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

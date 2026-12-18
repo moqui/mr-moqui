@@ -125,6 +125,20 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             -->
             <xs:attribute name="ignore-error" type="boolean" default="false"/>
+            <xs:attribute name="optional" type="boolean" default="false">
+                <xs:annotation><xs:documentation>A read the page can do without. It runs in a transaction of its own; when
+                    it refuses or fails, its errors are taken back, the out-map gets nothing and the actions go on. It does not see the
+                    caller's uncommitted writes and must not write or lock what the caller wrote. With errors standing
+                    before it, it does not run, they stay and the actions return. Not with ignore-error, async, multi,
+                    or a transaction other than force-new or force-cache.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="failure-field" type="xs:string">
+                <xs:annotation><xs:documentation>For an optional call: the field set to null when it worked, else to
+                    {kind, code, reason}. kind is refusal (validation and a coded throw such as RECORD_UNAVAILABLE: ...
+                    included), unauthorized, authenticationRequired, fault, or skipped (errors stood before it); code is a
+                    refusal's CODE: prefix; reason is a refusal's own words, or a fixed sentence for the others, which
+                    leave the exception's text to the log.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="multi" default="false">
                 <xs:annotation><xs:documentation>true: a multi call, once for each row of name_0, name_1 parameters. In one
                     a screen transition makes, a row value is taken only for a field of the screen's multi forms that
@@ -480,7 +494,7 @@ along with this software (see the LICENSE.md file). If not, see
                     no pageSize and pageIndex parameters. Also adds a context field called "${entity-find.@list}Count"
                     with a count of the total possible results (ie without the offset/limit). Defaults to true.</xs:documentation></xs:annotation>
             </xs:attribute>
-            <xs:attribute name="require-parameters" default="false" type="boolean">
+            <xs:attribute name="require-parameters" default="false" type="boolean-expandable">
                 <xs:annotation><xs:documentation>If true only do find if there is at least one parameter</xs:documentation></xs:annotation>
             </xs:attribute>
         </xs:complexType>
@@ -982,7 +996,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:complexType>
             <xs:simpleContent>
                 <xs:extension base="xs:string">
-                    <xs:attribute name="type" type="message-type" default="info"/>
+                    <xs:attribute name="type" type="message-type-expandable" default="info"/>
                     <xs:attribute name="public" type="boolean" default="false">
                         <xs:annotation><xs:documentation>If true make it a public message, not compatible with error (overrides this)</xs:documentation></xs:annotation>
                     </xs:attribute>
@@ -1005,7 +1019,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>Adds a message to the errors list (ec.message.errors) if error=true,
                     or the messages list (ec.message.messages) otherwise.</xs:documentation></xs:annotation>
             </xs:attribute>
-            <xs:attribute name="type" type="message-type" default="info"/>
+            <xs:attribute name="type" type="message-type-expandable" default="info"/>
             <xs:attribute name="public" type="boolean" default="false">
                 <xs:annotation><xs:documentation>If true make it a public message, not compatible with error (overrides this)</xs:documentation></xs:annotation>
             </xs:attribute>

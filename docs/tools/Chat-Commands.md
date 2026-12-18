@@ -116,7 +116,7 @@ comes back ([below](#admin-over-a-mesh)).
   that it is working, then answers when it ends. The run's approval and question cards are the node's messages too.
 - **Approvals** are decided from a browser session, as everywhere: the card in the room or the drawer. A run started
   from an unlocked mesh admin session also asks its address `confirm <n>: <summary>` for each write
-  ([below](#admin-over-a-mesh)).
+  ([below](#admin-over-a-mesh)), but for one by a tool of a screen or a landing, which is approved in Assist alone.
 - **The model.** With the agents off or no model that can take a call, one line says no model is reachable. A model
   whose endpoint cannot be reached at call time (a connect error or a timeout, nothing answered) is tried once more on
   its binding's `fallback`, else on a model of an endpoint marked `local="true"` (the same tier first); the run records
@@ -244,7 +244,8 @@ session lasts; `no 4821` declines it. A wrong number is refused, a failure, and 
 `status` run at once. A bare number goes to the room with the node only while a confirmation waits for the address.
 
 **An agent's writes.** `assist` runs inside a session; each write its run asks for, besides the card in the room, asks
-the address `confirm <n>: <the approval's summary>` (cut to 120 characters). `<n>` approves and `no <n>` denies it through
+the address `confirm <n>: <the approval's summary>` (cut to 120 characters), but for one by a tool of a screen or a
+landing, which is approved in Assist alone. `<n>` approves and `no <n>` denies it through
 `Decider::mesh` (moqui-llm: channel `mesh`, made only from the open session of the run's address while the instance is at
 `admin` and the user holds `MESH_ADMIN`, never in an agent's context or a command over a mesh, lapsing with the session),
 after the node checks the assist gate again (the trusted link among it). `decide#MeshApproval` takes only an approval

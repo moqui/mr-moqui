@@ -151,10 +151,60 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><auto-parameters entity-name="moqui.basic.UomConversion" include="all"/></in-parameters>
     </service>
 
+    <service verb="get" noun="UomConversionFactor">
+        <description>The UomConversion in effect between two units at effectiveDate: the latest row from uomId to toUomId
+            (by fromDate, then the greater uomConversionId), else the latest from toUomId to uomId, with reverse true. Its own
+            factor and offset are returned as stored, not inverted: forward multiplies by the factor and then adds the offset,
+            reverse subtracts the offset and then divides by the factor. For the same unit the factor is 1; for units no row
+            relates every output is empty and reverse false. It refuses nothing: each caller keeps its own refusal, rounding
+            and steps (convert#Uom, Mantle's prices, costs, methods, exchange rates and order stock factors).</description>
+        <in-parameters>
+            <parameter name="uomId" required="true"/>
+            <parameter name="toUomId" required="true"/>
+            <parameter name="effectiveDate" default="ec.user.nowTimestamp" type="Timestamp"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="factor" type="BigDecimal"/>
+            <parameter name="offset" type="BigDecimal"/>
+            <parameter name="uomConversionId"/>
+            <parameter name="reverse" type="Boolean"/>
+            <parameter name="fromDate" type="Timestamp"/>
+            <parameter name="conversion" type="Map"><description>The row, with any field a component adds (an exchange
+                rate's rateSource)</description></parameter>
+        </out-parameters>
+        <actions>
+            <set field="reverse" from="false"/>
+            <if condition="uomId == toUomId"><set field="factor" from="toDecimal(1)"/><return/></if>
+            <!-- reference data: the factor is read whatever the caller may read of the entity -->
+            <entity-find entity-name="moqui.basic.UomConversion" list="forwardList" disable-authz="true">
+                <date-filter valid-date="effectiveDate"/>
+                <econdition field-name="uomId"/><econdition field-name="toUomId"/>
+                <order-by field-name="-fromDate"/><order-by field-name="-uomConversionId"/>
+            </entity-find>
+            <if condition="forwardList.length"><then>
+                <set field="row" from="forwardList[0]"/>
+            </then><else>
+                <entity-find entity-name="moqui.basic.UomConversion" list="reverseList" disable-authz="true">
+                    <date-filter valid-date="effectiveDate"/>
+                    <econdition field-name="uomId" from="toUomId"/><econdition field-name="toUomId" from="uomId"/>
+                    <order-by field-name="-fromDate"/><order-by field-name="-uomConversionId"/>
+                </entity-find>
+                <if condition="!reverseList.length"><return/></if>
+                <set field="row" from="reverseList[0]"/>
+                <set field="reverse" from="true"/>
+            </else></if>
+            <set field="factor" from="row.conversionFactor"/>
+            <set field="offset" from="row.conversionOffset"/>
+            <set field="uomConversionId" from="row.uomConversionId"/>
+            <set field="fromDate" from="row.fromDate"/>
+            <set field="conversion" from="row.getMap()"/>
+        </actions>
+    </service>
     <service verb="convert" noun="Uom">
-        <description>Converts amount and returns convertedAmount. The factor is multiplied first, then the offset is added.
-            If no UomConversion record is found for uomId and toUomId tries the reverse. When converting in the reverse
-            direction the offset is subtracted first, then divided by the factor.</description>
+        <description>Converts amount and returns convertedAmount, by the conversion get#UomConversionFactor finds. The factor
+            is multiplied first, then the offset is added. If no UomConversion record is found for uomId and toUomId tries the
+            reverse. When converting in the reverse direction the offset is subtracted first, then divided by the factor.
+            Refuses units no row relates.</description>
         <in-parameters>
             <parameter name="uomId" required="true"/>
             <parameter name="toUomId" required="true"/>
@@ -169,44 +219,26 @@ along with this software (see the LICENSE.md file). If not, see
                 <set field="convertedAmount" from="amount"/>
                 <return/>
             </if>
-
-            <entity-find entity-name="moqui.basic.UomConversion" list="uomConversionList">
-                <date-filter valid-date="effectiveDate"/>
-                <econdition field-name="uomId"/><econdition field-name="toUomId"/>
-                <order-by field-name="-fromDate"/><order-by field-name="-uomConversionId"/>
-            </entity-find>
-            <if condition="uomConversionList.length">
-                <set field="uomConversion" from="uomConversionList[0]"/>
-                <set field="convertedAmount" from="amount"/>
-                <if condition="uomConversion.conversionFactor">
-                    <set field="convertedAmount" from="convertedAmount.multiply(uomConversion.conversionFactor)"/></if>
-                <if condition="uomConversion.conversionOffset">
-                    <set field="convertedAmount" from="convertedAmount.add(uomConversion.conversionOffset)"/></if>
-                <return/>
-            </if>
-            <if condition="!uomConversionList.length">
-                <!-- try going backwards -->
-                <entity-find entity-name="moqui.basic.UomConversion" list="uomConversionList">
-                    <date-filter valid-date="effectiveDate"/>
-                    <econdition field-name="uomId" from="toUomId"/><econdition field-name="toUomId" from="uomId"/>
-                    <order-by field-name="-fromDate"/><order-by field-name="-uomConversionId"/>
-                </entity-find>
-                <if condition="uomConversionList.length">
-                    <set field="uomConversion" from="uomConversionList[0]"/>
-                    <set field="convertedAmount" from="amount"/>
-                    <if condition="uomConversion.conversionOffset">
-                        <set field="convertedAmount" from="convertedAmount.subtract(uomConversion.conversionOffset)"/></if>
-                    <if condition="uomConversion.conversionFactor">
-                        <set field="convertedAmount" from="convertedAmount.divide(uomConversion.conversionFactor)"/></if>
-                    <return/>
-                </if>
-            </if>
-            <if condition="!uomConversionList.length">
+            <service-call name="org.moqui.impl.BasicServices.get#UomConversionFactor" out-map="found"
+                    in-map="{uomId:uomId, toUomId:toUomId, effectiveDate:effectiveDate}"/>
+            <if condition="!found.uomConversionId">
                 <entity-find-one entity-name="moqui.basic.Uom" value-field="uom"/>
                 <entity-find-one entity-name="moqui.basic.Uom" value-field="toUom">
                     <field-map field-name="uomId" from="toUomId"/></entity-find-one>
                 <return error="true" message="Could not convert from ${uom?.description || uomId} to ${toUom?.description || toUomId}, no UOM Conversion found."/>
             </if>
+            <set field="convertedAmount" from="amount"/>
+            <if condition="found.reverse"><then>
+                <if condition="found.offset">
+                    <set field="convertedAmount" from="convertedAmount.subtract(found.offset)"/></if>
+                <if condition="found.factor">
+                    <set field="convertedAmount" from="convertedAmount.divide(found.factor)"/></if>
+            </then><else>
+                <if condition="found.factor">
+                    <set field="convertedAmount" from="convertedAmount.multiply(found.factor)"/></if>
+                <if condition="found.offset">
+                    <set field="convertedAmount" from="convertedAmount.add(found.offset)"/></if>
+            </else></if>
         </actions>
     </service>
 

@@ -46,6 +46,9 @@ fn some_acts_always_ask() {
         ("vcs", Tool, "x", json!({"action": "push"}), true),
         ("vcs", Tool, "x", json!({"action": "publish"}), true),
         ("vcs", Tool, "x", json!({"action": "commit"}), false),
+        ("vcs", TargetKind::Landing, "x", json!({"action": "land"}), true),
+        ("vcs", Tool, "x", json!({"action": "worktree"}), false),
+        ("vcs", Tool, "x", json!({"action": "merge_main"}), false),
         ("present", Tool, "x", json!({}), true),
         ("remember", Tool, "memory", json!({}), true),
         ("save_skill", Tool, "x", json!({}), true),
@@ -441,7 +444,8 @@ fn a_screens_tool_asks_by_what_it_reaches() {
     let board = "component://basic-comms/screen/Comms/Board.xml";
     let asks = |request: &ApprovalRequest| matches!(act_of("a_tool", request), Act::Ask(_));
     let text = json!({"text": "moqui.security.UserGroup"});
-    assert!(!asks(&call(board, "event_move", json!({"to": "noon"}), None)));
+    assert!(!asks(&call(board, "row_move", json!({"to": "noon"}), None)));
+    assert!(asks(&call(board, "event_move", json!({"start": "noon"}), None)));
     assert!(asks(&call(
         "component://tools/screen/Tools/Entity.xml",
         "grid_save",
@@ -820,7 +824,7 @@ fn what_was_pasted_or_fenced_is_not_the_users_word() {
     );
     assert!(!words("Close [[record:a.Order:100|push it", &[]).contains("push"));
     let sent = asked(TargetKind::Tool, "x", json!({"task": "Do it all", "name": "b"}));
-    let action = shown::action("agent__helper", &sent, &[]);
+    let action = shown::action("delegate_task", &sent, &[]);
     assert_eq!(action["agentsWords"], json!(["name", "task"]), "{action}");
 }
 

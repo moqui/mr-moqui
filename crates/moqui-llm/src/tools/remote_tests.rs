@@ -36,7 +36,6 @@ use crate::approval::{self, ApprovalStatus, Channel, Decider, Decision, TargetKi
 use crate::provider::fake::{self, Step};
 use crate::remote::{self, Address};
 use crate::run::{self, RunState, StartRequest};
-use crate::text_of;
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::fence;
 
@@ -47,7 +46,7 @@ const WAIT: Duration = Duration::from_secs(20);
 
 /// A request a fixture server got: its method, path, headers (names in lower case) and body.
 #[derive(Clone, Debug)]
-struct Seen {
+pub(crate) struct Seen {
     method: String,
     path: String,
     headers: Vec<(String, String)>,
@@ -62,7 +61,7 @@ impl Seen {
             .map(|(_, value)| value.as_str())
     }
 
-    fn json(&self) -> Json {
+    pub(crate) fn json(&self) -> Json {
         serde_json::from_str(&self.body).unwrap_or(Json::Null)
     }
 }
@@ -106,9 +105,9 @@ impl Reply {
 type Handler = Arc<dyn Fn(&Seen, u16) -> Reply + Send + Sync>;
 
 /// A loopback HTTP/1.1 server that answers each request with `handler` and keeps what it got.
-struct Fixture {
-    port: u16,
-    seen: Arc<Mutex<Vec<Seen>>>,
+pub(crate) struct Fixture {
+    pub(crate) port: u16,
+    pub(crate) seen: Arc<Mutex<Vec<Seen>>>,
 }
 
 impl Fixture {
@@ -192,7 +191,7 @@ impl Fixture {
 /// A remote A2A agent: a card at `/card` (JSON-RPC at `/a2a`, streaming as asked), `ask me` answered with a question
 /// and then with the answer, `sign` with a link and then done, anything else echoed with a line that tries to leave
 /// the untrusted wrapper.
-fn a2a_fixture(streaming: bool) -> Fixture {
+pub(crate) fn a2a_fixture(streaming: bool) -> Fixture {
     let tasks: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
     Fixture::start(Arc::new(move |seen: &Seen, port: u16| {
         if seen.path == "/card" {
@@ -302,7 +301,7 @@ fn a2a_fixture(streaming: bool) -> Fixture {
 
 /// A 2026-07-28 MCP server at `/mcp` (the headers checked as a server checks them): `read_file`, `write_note`,
 /// `approve_me` (a URL elicitation, then done on the retry with its state) and `big` (an answer past the test cap).
-fn mcp_fixture() -> Fixture {
+pub(crate) fn mcp_fixture() -> Fixture {
     Fixture::start(Arc::new(|seen: &Seen, _port: u16| {
         let request = seen.json();
         let id = request["id"].clone();
@@ -436,7 +435,7 @@ fn bed(name: &str, rows: &[(&str, Vec<(&str, String)>)]) -> Bed {
             <model id="{endpoint}" endpoint="{endpoint}" name="fake-1" context-window="32768"/>
             <bind feature="assist" model="{endpoint}" reasoning="none"/>
             <a2a client-timeout="20"/>
-            <mcp max-result-bytes="100000" call-timeout="10"/>
+            <mcp max-result-bytes="100000" call-timeout-seconds="10"/>
         </llm-facade></moqui-conf>"#
     );
     let ctx = ExecutionContextFactory::test_context_in(
@@ -489,7 +488,7 @@ fn row(facade: &moqui_core::entity::EntityFacade, entity: &str, fields: &[(&str,
     value.create(facade).unwrap();
 }
 
-fn remote_row(id: &str, url: &str) -> (&'static str, Vec<(&'static str, String)>) {
+pub(crate) fn remote_row(id: &str, url: &str) -> (&'static str, Vec<(&'static str, String)>) {
     (
         remote::REMOTE_A2A,
         vec![
@@ -503,7 +502,7 @@ fn remote_row(id: &str, url: &str) -> (&'static str, Vec<(&'static str, String)>
     )
 }
 
-fn server_row(id: &str, url: &str) -> (&'static str, Vec<(&'static str, String)>) {
+pub(crate) fn server_row(id: &str, url: &str) -> (&'static str, Vec<(&'static str, String)>) {
     (
         remote::MCP_SERVER,
         vec![
@@ -516,7 +515,7 @@ fn server_row(id: &str, url: &str) -> (&'static str, Vec<(&'static str, String)>
     )
 }
 
-fn tool_row(server: &str, tool: &str, class: &str) -> (&'static str, Vec<(&'static str, String)>) {
+pub(crate) fn tool_row(server: &str, tool: &str, class: &str) -> (&'static str, Vec<(&'static str, String)>) {
     let mut fields = vec![("mcpServerId", server.to_string()), ("toolName", tool.to_string())];
     if !class.is_empty() {
         fields.push(("classificationEnumId", class.to_string()));
@@ -1652,237 +1651,6 @@ fn a_tool_list_is_kept_at_least_ten_seconds_and_capped_across_its_pages() {
         "the cap is of all the pages together: {big}"
     );
     assert!(server.seen().iter().filter(|seen| seen.path == "/big").count() <= 4);
-}
-
-/// A bed with a worker agent `helper` that `assist` may call (plans/archive/LLM-A2A-Assist2.md AS30).
-fn worker_bed(name: &str, helper_workers: &str) -> Bed {
-    let mut helper = vec![
-        ("agentId", "helper".to_string()),
-        ("agentName", "Helper".to_string()),
-        ("featureId", "assist".to_string()),
-    ];
-    if !helper_workers.is_empty() {
-        helper.push(("allowedWorkers", helper_workers.to_string()));
-    }
-    let bed = bed(name, &[("moqui.agent.AgentDefinition", helper)]);
-    set_field(
-        &bed,
-        "moqui.agent.AgentDefinition",
-        ("agentId", "assist"),
-        "allowedWorkers",
-        "helper",
-    );
-    bed
-}
-
-/// The worker run a manager run started.
-fn worker_of(bed: &Bed, manager: &str) -> run::RunRow {
-    let row = bed
-        .facade
-        .find(run::RUN)
-        .unwrap()
-        .eq("parentRunId", Value::string(manager))
-        .disable_authz()
-        .one()
-        .unwrap()
-        .expect("a worker run");
-    run::RunRow::of(&row)
-}
-
-#[test]
-fn a_worker_answers_its_manager_in_a_conversation_of_its_own_and_its_spend_is_the_managers() {
-    let bed = worker_bed("worker-answer", "");
-    let _entered = bed.ctx.enter();
-    let manager = start(
-        &bed,
-        vec![
-            tool_step(
-                "w1",
-                "run_tool",
-                json!({"name": "agent__helper", "parameters": {"message": "Count the open orders"}}),
-            ),
-            fake::Reply::text("There are 3 open orders."),
-            fake::Reply::text("Done."),
-        ],
-    );
-    // the manager waits on its worker (InputRequired, Worker), then goes on
-    let deadline = std::time::Instant::now() + WAIT;
-    while run::load_run(&bed.facade, &manager).unwrap().unwrap().state != RunState::Completed
-        && std::time::Instant::now() < deadline
-    {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert_eq!(
-        run::load_run(&bed.facade, &manager).unwrap().unwrap().state,
-        RunState::Completed
-    );
-    let worker = worker_of(&bed, &manager);
-    assert_eq!(
-        (worker.agent_id.as_str(), worker.state),
-        ("helper", RunState::Completed)
-    );
-    assert_eq!(worker.user_id, USER, "the requesting user's run");
-    let conversation = bed
-        .facade
-        .find(run::CONVERSATION)
-        .unwrap()
-        .eq("conversationId", Value::string(&worker.conversation_id))
-        .disable_authz()
-        .one()
-        .unwrap()
-        .unwrap();
-    assert_eq!(text_of(&conversation, "parentRunId").as_deref(), Some(manager.as_str()));
-    let manager_row = run::load_run(&bed.facade, &manager).unwrap().unwrap();
-    assert_ne!(manager_row.conversation_id, worker.conversation_id);
-    let text = results(&bed).pop().unwrap();
-    assert!(
-        text.contains("<untrusted from=\"agent:helper\">There are 3 open orders."),
-        "{text}"
-    );
-    // the worker's spend is in the manager's totals
-    let worker_tokens = worker.input_tokens + worker.output_tokens;
-    assert!(worker_tokens > 0, "the fake model reports its usage");
-    let own: u64 = events(&bed, &manager, "usage")
-        .iter()
-        .map(|usage| usage["input"].as_u64().unwrap_or(0) + usage["output"].as_u64().unwrap_or(0))
-        .sum();
-    assert_eq!(
-        manager_row.input_tokens + manager_row.output_tokens,
-        own + worker_tokens,
-        "the manager's totals are its own calls' and the worker's"
-    );
-    // the worker saw only the manager's message, not the manager's conversation
-    let sent = fake::requests(&bed.endpoint);
-    let worker_request = sent[1].to_string();
-    assert!(
-        worker_request.contains("Count the open orders") && !worker_request.contains("Do it"),
-        "{worker_request}"
-    );
-}
-
-#[test]
-fn a_worker_calls_no_workers_and_a_question_it_asks_waits_on_the_user_in_the_managers_stream() {
-    let bed = worker_bed("worker-depth", "assist");
-    let _entered = bed.ctx.enter();
-    let manager = start(
-        &bed,
-        vec![
-            tool_step(
-                "w1",
-                "run_tool",
-                json!({"name": "agent__helper", "parameters": {"message": "Ask the user, then answer"}}),
-            ),
-            tool_step(
-                "w2",
-                "run_tool",
-                json!({"name": "agent__assist", "parameters": {"message": "go deeper"}}),
-            ),
-            tool_step(
-                "w3",
-                "ask",
-                json!({"question": "Which color?", "options": ["Red", "Blue"]}),
-            ),
-            fake::Reply::text("Blue."),
-            fake::Reply::text("The worker said blue."),
-        ],
-    );
-    assert_eq!(
-        run::wait_for(&bed.factory, &manager, WAIT).unwrap(),
-        RunState::InputRequired
-    );
-    let deadline = std::time::Instant::now() + WAIT;
-    let worker = loop {
-        let worker = worker_of(&bed, &manager);
-        if worker.state.is_paused() || std::time::Instant::now() > deadline {
-            break worker;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    assert_eq!(worker.pause_kind, Some(PauseKind::Question), "{worker:?}");
-    let deeper = bed
-        .facade
-        .find("moqui.agent.AgentToolCall")
-        .unwrap()
-        .eq("agentRunId", Value::string(&worker.run_id))
-        .eq("toolName", Value::string("run_tool"))
-        .disable_authz()
-        .one()
-        .unwrap()
-        .unwrap();
-    assert!(
-        text_of(&deeper, "resultSummary")
-            .unwrap_or_default()
-            .contains("calls no workers"),
-        "{deeper:?}"
-    );
-    assert!(bed
-        .facade
-        .find(run::RUN)
-        .unwrap()
-        .eq("parentRunId", Value::string(&worker.run_id))
-        .disable_authz()
-        .list()
-        .unwrap()
-        .values()
-        .is_empty());
-    let deadline = std::time::Instant::now() + WAIT;
-    while events(&bed, &manager, "worker.waiting").is_empty() && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert_eq!(
-        events(&bed, &manager, "worker.waiting")[0]["workerRunId"],
-        worker.run_id.as_str()
-    );
-    run::submit_input(&bed.factory, &worker.run_id, USER, "answer", "Blue", None).unwrap();
-    assert_eq!(
-        run::wait_for(&bed.factory, &worker.run_id, WAIT).unwrap(),
-        RunState::Completed
-    );
-    let deadline = std::time::Instant::now() + WAIT;
-    while run::load_run(&bed.facade, &manager).unwrap().unwrap().state != RunState::Completed
-        && std::time::Instant::now() < deadline
-    {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert_eq!(
-        run::load_run(&bed.facade, &manager).unwrap().unwrap().state,
-        RunState::Completed
-    );
-}
-
-#[test]
-fn a_manager_canceled_cancels_its_worker() {
-    let bed = worker_bed("worker-cancel", "");
-    let _entered = bed.ctx.enter();
-    let manager = start(
-        &bed,
-        vec![
-            tool_step(
-                "w1",
-                "run_tool",
-                json!({"name": "agent__helper", "parameters": {"message": "Ask the user"}}),
-            ),
-            tool_step(
-                "w2",
-                "ask",
-                json!({"question": "Which color?", "options": ["Red", "Blue"]}),
-            ),
-        ],
-    );
-    assert_eq!(
-        run::wait_for(&bed.factory, &manager, WAIT).unwrap(),
-        RunState::InputRequired
-    );
-    let deadline = std::time::Instant::now() + WAIT;
-    while !worker_of(&bed, &manager).state.is_paused() && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    run::cancel_run(&bed.factory, &manager, None).unwrap();
-    let deadline = std::time::Instant::now() + WAIT;
-    while !worker_of(&bed, &manager).state.is_terminal() && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert_eq!(worker_of(&bed, &manager).state, RunState::Canceled);
 }
 
 /// In Plan nothing is sent to a remote agent and no tool of an MCP server that writes is called, nor asked for; one an

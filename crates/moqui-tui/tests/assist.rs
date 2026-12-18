@@ -263,6 +263,90 @@ fn a_card_that_does_not_fit_is_read_to_its_end_before_it_is_approved() {
     assert!(decided(), "{end}");
 }
 
+/// What the words of a screen's tool say already is kept under Details, which a choice opens in the box.
+#[test]
+fn the_details_of_a_tools_card_open_in_its_box() {
+    let (mut view, link, _) = asked("Fill it");
+    let cells = json!({"field": "cells", "label": "cells", "current": "", "proposed": "[[1]]", "folded": true});
+    let events_of = vec![
+        event(1, "run.state", json!({"runId": "r1", "state": "TASK_STATE_WORKING"})),
+        event(
+            2,
+            "approval.requested",
+            json!({"approvalId": "ap1", "runId": "r1", "toolCallId": "t1", "classification": "write",
+                "targetKind": "screen-tool", "summary": "Edit the sheet: Goods", "status": "pending", "changes": [cells],
+                "screenTool": {"screen": "CalcGrid", "preview": "Types 1 cell"}}),
+        ),
+        event(
+            3,
+            "run.state",
+            json!({"runId": "r1", "state": "TASK_STATE_INPUT_REQUIRED", "pauseKind": "approval"}),
+        ),
+    ];
+    events(&link, 0, events_of, "TASK_STATE_INPUT_REQUIRED");
+    press(&mut view, Key::Enter);
+    let pane = view.screen_text(100, 30);
+    assert!(pane.contains("> Details"), "{pane}");
+    press(&mut view, Key::Tab);
+    press(&mut view, Key::Enter);
+    let closed = view.screen_text(100, 30);
+    assert!(
+        closed.contains("| Types 1 cell") && closed.contains("[ Details ]") && !closed.contains("cells: [[1]]"),
+        "{closed}"
+    );
+    for _ in 0..2 {
+        press(&mut view, Key::Right);
+    }
+    press(&mut view, Key::Enter);
+    let open = view.screen_text(100, 30);
+    assert!(open.contains("cells: [[1]]") && !open.contains("[ Details ]"), "{open}");
+    // the Enter that opened them is held, or pressed twice: it decides nothing, and stands on what runs nothing
+    (0..40).for_each(|_| press(&mut view, Key::Enter));
+    assert!(view.session().confirm().is_some());
+    assert_eq!(view.session().confirm().unwrap().choice(), "Reject");
+    assert!(assist_calls(&link, "decide").is_empty());
+    press(&mut view, Key::Left);
+    press(&mut view, Key::Enter);
+    assert_eq!(assist_calls(&link, "decide")[0]["decision"], "approve");
+}
+
+/// The Enter that opens an approval and is held, or comes twice, approves nothing: another key comes first, or a second.
+#[test]
+fn an_enter_that_is_held_approves_nothing() {
+    let (mut view, link, _) = asked("Close it");
+    events(
+        &link,
+        0,
+        vec![
+            event(1, "run.state", json!({"runId": "r1", "state": "TASK_STATE_WORKING"})),
+            event(
+                2,
+                "approval.requested",
+                json!({"approvalId": "ap1", "runId": "r1", "toolCallId": "t1", "classification": "write",
+                    "targetKind": "screen", "summary": "Close Ship it", "status": "pending",
+                    "changes": [{"field": "statusId", "label": "Status", "current": "Open", "proposed": "Closed"}]}),
+            ),
+            event(
+                3,
+                "run.state",
+                json!({"runId": "r1", "state": "TASK_STATE_INPUT_REQUIRED", "pauseKind": "approval"}),
+            ),
+        ],
+        "TASK_STATE_INPUT_REQUIRED",
+    );
+    press(&mut view, Key::Enter);
+    view.screen_text(100, 30);
+    press(&mut view, Key::Tab);
+    press(&mut view, Key::Enter);
+    view.screen_text(100, 30);
+    (0..40).for_each(|_| press(&mut view, Key::Enter));
+    assert_eq!(view.session().confirm().unwrap().choice(), "Approve");
+    assert!(assist_calls(&link, "decide").is_empty());
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    press(&mut view, Key::Enter);
+    assert_eq!(assist_calls(&link, "decide")[0]["decision"], "approve");
+}
+
 #[test]
 fn an_approval_card_reviews_in_a_confirmation_and_reject_asks_for_feedback() {
     let (mut view, link, _) = asked("Close Ship it");
@@ -1149,13 +1233,20 @@ fn auto_approve_is_explained_once_and_a_denied_call_is_allowed_once() {
             "text": "Judged by judge-1, not tested: how well it judges is not known"}});
     let (mut view, link, _) = asked_of(agent, "/mode auto");
     press(&mut view, Key::Enter);
+    // the box wraps it where the words before it end
     let shown = view.screen_text(100, 40);
+    let words: Vec<&str> = shown.split(|ch: char| ch.is_whitespace() || ch == '│').collect();
+    let words = words
+        .into_iter()
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     assert!(
-        shown.contains("judge-1, not tested: how well it judges"),
+        words.contains("judge-1, not tested: how well it judges"),
         "who judges: {shown}"
     );
     assert!(
-        shown.contains("Turn on Auto-approve?") && shown.contains("starts in Manual."),
+        words.contains("Turn on Auto-approve?") && words.contains("starts in Manual."),
         "all of it: {shown}"
     );
     press(&mut view, Key::Enter);
@@ -1239,4 +1330,175 @@ fn auto_approve_is_explained_once_and_a_denied_call_is_allowed_once() {
         (allowed["approvalId"].as_str(), allowed["shownMode"].as_str()),
         ("ap2", "auto")
     );
+}
+
+/// The task cards of `GET conversation`: one worker at work, one that asks, and one whose answer waits for the user.
+fn workers() -> Value {
+    let card = |id: &str, title: &str, more: Value| {
+        let mut card = json!({"taskId": id, "title": title, "agentName": "Explore", "managerName": "Pip", "managerRunId": "r1", "toolCallId": format!("call{id}"), "runId": format!("r{id}"),
+            "conversationId": format!("c{id}"), "state": "working", "seconds": 130,
+            "spend": [{"modelId": "q", "inputTokens": 4000, "outputTokens": 120}], "model": {"name": "Qwen4", "local": true}});
+        card.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        card
+    };
+    let long: String = (1..=30).map(|at| format!("Line {at} of it\n")).collect();
+    let to = json!({"name": "Claude Sonnet", "at": "Anthropic (api.anthropic.com)", "local": false});
+    json!([
+        card("T1", "Read the orders", json!({"lastLine": "search orders of May"})),
+        card("T2", "Check the stock", json!({"waitsFor": "question"})),
+        card(
+            "T3",
+            "Count the staff",
+            json!({"state": "completed", "answer": {"text": long, "shown": "mark", "to": to, "images": [], "hidden": 3}})
+        ),
+        card(
+            "T4",
+            "Look up the rate",
+            json!({"state": "completed", "sentAs": "done", "timedOut": true})
+        ),
+    ])
+}
+
+/// What its workers do is in the pane as lines: each at work with its last line, one's question under its title, a finished
+/// one as a line of the thread. Keys stop one and open its thread, which is read and left by Enter; an answer is read to its
+/// end before it is sent, sent as another text, or told as done.
+#[test]
+fn the_workers_of_a_run_are_lines_with_keys_to_stop_open_and_decide() {
+    let (mut view, link, _) = asked("Plan the move");
+    let question =
+        json!({"questionId": "q1", "runId": "rT2", "text": "Which store?", "options": ["A", "B"], "freeText": false});
+    let read = |tasks: Value| {
+        json!({"conversation": {"conversationId": "c1", "title": "Plan the move", "agentId": "assist"},
+            "activeRun": {"runId": "r1", "state": "TASK_STATE_INPUT_REQUIRED", "pauseKind": "worker", "lastEventSeq": 1},
+            "items": [{"messageId": "m1", "role": "user", "runId": "r1", "parts": [{"kind": "text", "text": "Plan the move"}]},
+                {"messageId": "m2", "role": "assistant", "runId": "r1", "parts": [
+                    {"kind": "tool-call", "toolCallId": "callT1", "name": "delegate_task", "title": "delegate_task · explore: Read the orders"},
+                    {"kind": "tool-call", "toolCallId": "other", "name": "search", "title": "search · stores"}]}],
+            "tasks": tasks, "pending": {"questions": [question]}})
+    };
+    link.answer_json("/assist/conversation", BTreeMap::new(), read(workers()));
+    events(
+        &link,
+        0,
+        vec![event(1, "worker.started", json!({"taskId": "T1"}))],
+        "TASK_STATE_INPUT_REQUIRED",
+    );
+    press(&mut view, Key::Enter);
+    let shown = view.screen_text(100, 50);
+    for line in [
+        "· Read the orders: Working",
+        "Explore · 2 min · 4120 tokens · Qwen4",
+        "search orders of May",
+        "! Check the stock: Waits for you",
+        "? Which store?",
+        "! Count the staff: Waits for your decision",
+        "| Line 3 of it",
+        "Look up the rate · Done",
+        "A worker waits for you",
+    ] {
+        assert!(shown.contains(line), "{line} in\n{shown}");
+    }
+    assert!(!shown.contains("Line 4 of it"), "{shown}");
+    // the call that gave a task is said by its card alone
+    assert!(
+        shown.contains("search · stores") && !shown.contains("delegate_task"),
+        "{shown}"
+    );
+
+    // the cards: the first is the one at work
+    press(&mut view, Key::Tab);
+    press(&mut view, Key::Char('s'));
+    assert_eq!(assist_calls(&link, "cancel").last().unwrap()["runId"], "rT1");
+    // the third, after the question of the second: it opens on what sends nothing, and an Enter that is held decides nothing
+    (0..3).for_each(|_| press(&mut view, Key::Down));
+    (0..40).for_each(|_| press(&mut view, Key::Enter));
+    let shown = view.screen_text(100, 24);
+    assert!(
+        shown.contains("The answer of a worker") && shown.contains("[ Say only that it is done ]"),
+        "{shown}"
+    );
+    let answers = || assist_calls(&link, "taskAnswer");
+    assert!(answers().is_empty());
+    // neither sent nor edited before all of it was read
+    for (left, choice) in [(1, "edit"), (1, "send")] {
+        (0..left).for_each(|_| press(&mut view, Key::Left));
+        press(&mut view, Key::Enter);
+        let shown = view.screen_text(100, 24);
+        assert!(
+            shown.contains("The answer of a worker") && answers().is_empty(),
+            "{choice}: {shown}"
+        );
+    }
+    for _ in 0..4 {
+        press(&mut view, Key::PageDown);
+        view.screen_text(100, 24);
+    }
+    let shown = view.screen_text(100, 24);
+    for says in [
+        "Pip runs on Claude Sonnet, at Anthropic",
+        "3 hidden characters were taken out",
+        "0 below",
+    ] {
+        assert!(shown.contains(says), "{says} in {shown}");
+    }
+    link.answer_json(
+        "/assist/taskAnswer",
+        BTreeMap::new(),
+        json!({"taskId": "T3", "sentAs": "send"}),
+    );
+    press(&mut view, Key::Enter);
+    let sent = answers().pop().unwrap();
+    let of = |name: &str| sent.get(name).map(String::as_str);
+    assert_eq!(
+        (of("taskId"), of("as"), of("shown"), of("text")),
+        (Some("T3"), Some("send"), Some("mark"), None)
+    );
+
+    // a text of the user's in its place, begun from it: its box shows where they type, and its keys
+    press(&mut view, Key::Enter);
+    view.screen_text(100, 60);
+    press(&mut view, Key::Left);
+    press(&mut view, Key::Enter);
+    let alt_enter = KeyPress {
+        alt: true,
+        ..KeyPress::plain(Key::Enter)
+    };
+    view.on_key(&alt_enter);
+    assert_eq!(answers().len(), 1, "the answer as it is goes by Send it alone");
+    let shown = view.screen_text(100, 24);
+    assert!(
+        shown.contains("Line 30 of it") && shown.contains("Alt+Enter=Send this text"),
+        "{shown}"
+    );
+    assert!(shown.contains("lines above, 0 below"), "{shown}");
+    (0..40).for_each(|_| press(&mut view, Key::Up));
+    typed(&mut view, "Thirty: ");
+    assert!(view.screen_text(100, 24).contains("Thirty: _Line 1 of it"));
+    view.on_key(&alt_enter);
+    let sent = answers().pop().unwrap();
+    assert_eq!(sent["as"], "edit");
+    assert!(
+        sent["text"].starts_with("Thirty: Line 1 of it") && sent["text"].ends_with("Line 30 of it"),
+        "{sent:?}"
+    );
+
+    // its thread, to be read, and back
+    let thread = json!({"conversation": {"conversationId": "cT3", "title": "Count the staff", "agentId": "explore",
+        "openedFrom": {"conversationId": "c1", "title": "Plan the move", "taskId": "T3"}}, "items": []});
+    link.answer_json("/assist/conversation", BTreeMap::new(), thread);
+    press(&mut view, Key::Char('o'));
+    assert_eq!(
+        assist_calls(&link, "conversation").last().unwrap()["conversationId"],
+        "cT3"
+    );
+    while !view.screen_text(100, 40).contains("Enter=Back") {
+        press(&mut view, Key::Tab);
+    }
+    typed(&mut view, "hello");
+    press(&mut view, Key::Enter);
+    assert_eq!(
+        assist_calls(&link, "conversation").last().unwrap()["conversationId"],
+        "c1"
+    );
+    assert_eq!(assist_calls(&link, "turn").len(), 1, "nothing was written there");
 }

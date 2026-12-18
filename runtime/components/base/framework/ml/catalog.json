@@ -12,6 +12,9 @@
         "max_tokens": 8192,
         "batch_tokens": 4096
       },
+      "settings_offered": [
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
+      ],
       "repository": "Qwen/Qwen3-Embedding-0.6B",
       "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
       "files": [
@@ -78,6 +81,9 @@
         "max_tokens": 8192,
         "batch_tokens": 4096
       },
+      "settings_offered": [
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
+      ],
       "repository": "Qwen/Qwen3-Reranker-0.6B",
       "revision": "e61197ed45024b0ed8a2d74b80b4d909f1255473",
       "files": [
@@ -138,6 +144,7 @@
       "description": "Speech to text in 30 languages and 22 Chinese dialects, for recordings and live captions.",
       "script": "component://framework/ml/qwen3_asr.js",
       "settings": {
+        "gpu_working_mb": 512,
         "max_new_tokens": 512,
         "max_chunk_seconds": 30,
         "context": "",
@@ -145,6 +152,9 @@
         "stream_max_seconds": 15,
         "quantize": "q8_0"
       },
+      "settings_offered": [
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
+      ],
       "repository": "Qwen/Qwen3-ASR-0.6B",
       "revision": "5eb144179a02acc5e5ba31e748d22b0cf3e303b0",
       "files": [
@@ -246,6 +256,7 @@
       "description": "Speech to text in 30 languages and 22 Chinese dialects, more accurate than the 0.6B, for a GPU: live captions and the voice agent's hearing.",
       "script": "component://framework/ml/qwen3_asr.js",
       "settings": {
+        "gpu_working_mb": 512,
         "max_new_tokens": 512,
         "max_chunk_seconds": 30,
         "context": "",
@@ -253,6 +264,9 @@
         "stream_max_seconds": 15,
         "quantize": "q8_0"
       },
+      "settings_offered": [
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
+      ],
       "repository": "Qwen/Qwen3-ASR-1.7B",
       "revision": "7278e1e70fe206f11671096ffdd38061171dd6e5",
       "files": [
@@ -366,11 +380,15 @@
       "description": "Text to speech in 10 languages with nine preset speakers (no voice cloning), on its 12 Hz speech tokenizer.",
       "script": "component://framework/ml/qwen3_tts.js",
       "settings": {
+        "gpu_working_mb": 768,
         "voice": "ryan",
         "language": "auto",
         "push_frames": 4,
         "quantize": "q8_0"
       },
+      "settings_offered": [
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
+      ],
       "repository": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
       "revision": "85e237c12c027371202489a0ec509ded67b5e4b5",
       "files": [
@@ -524,11 +542,15 @@
       "description": "Text to speech in 10 languages with nine preset speakers (no voice cloning), on its 12 Hz speech tokenizer; more natural than the 0.6B, for a GPU.",
       "script": "component://framework/ml/qwen3_tts.js",
       "settings": {
+        "gpu_working_mb": 768,
         "voice": "ryan",
         "language": "auto",
         "push_frames": 4,
         "quantize": "q8_0"
       },
+      "settings_offered": [
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
+      ],
       "repository": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
       "revision": "0c0e3051f131929182e2c023b9537f8b1c68adfe",
       "files": [
@@ -728,7 +750,8 @@
         {"name": "top_k", "type": "integer", "min": 0, "max": 1000, "description": "Sampling from the most likely tokens only, when a call gives no top_k."},
         {"name": "top_p", "type": "number", "min": 0, "max": 1, "description": "Sampling from the tokens of this much probability, when a call gives no top_p."},
         {"name": "repetition_penalty", "type": "number", "min": 0.5, "max": 2, "unset": "1 (none)", "description": "Divides the likelihood of a repeated token, when a call gives none."},
-        {"name": "max_conversations", "title": "Kept conversations", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "Conversations whose caches are kept between turns."}
+        {"name": "max_conversations", "title": "Kept conversations", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "Conversations whose caches are kept between turns."},
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
       ],
       "agent": {
         "tier": "fast",
@@ -795,7 +818,8 @@
         {"name": "top_k", "type": "integer", "min": 0, "max": 1000, "description": "Sampling from the most likely tokens only, when a call gives no top_k."},
         {"name": "top_p", "type": "number", "min": 0, "max": 1, "description": "Sampling from the tokens of this much probability, when a call gives no top_p."},
         {"name": "repetition_penalty", "type": "number", "min": 0.5, "max": 2, "unset": "1 (none)", "description": "Divides the likelihood of a repeated token, when a call gives none."},
-        {"name": "max_conversations", "title": "Kept conversations", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "Conversations whose caches are kept between turns."}
+        {"name": "max_conversations", "title": "Kept conversations", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "Conversations whose caches are kept between turns."},
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
       ],
       "agent": {
         "tier": "fast",
@@ -814,6 +838,7 @@
       "script": "component://framework/ml/qwen4.js",
       "settings": {
         "places_itself": true,
+        "make_room": "step-aside",
         "max_tokens": 131072,
         "kv_cache": "auto",
         "second_device": "auto",
@@ -885,6 +910,7 @@
         {"name": "cpu_expert_layers", "title": "Layers with experts in RAM", "type": "integer", "min": 0, "max": 64, "unset": "as many on the GPU as fit", "description": "The layers, from the first, whose experts stay in RAM."},
         {"name": "prefill_chunk", "title": "Prompt piece (tokens)", "type": "integer", "min": 16, "max": 16384, "unset": "512", "description": "The longest piece a prompt runs in on the GPU; it bounds the GPU's working area, and how long the other callers' replies wait for a step while a prompt runs."},
         {"name": "reserve_mb", "title": "GPU memory left alone (MiB)", "type": "integer", "min": 0, "max": 65536, "unset": "512", "description": "Memory of each GPU the plan leaves for the driver and other programs."},
+        {"name": "make_room", "title": "When another model needs its GPU memory", "type": "choice", "choices": ["unload", "step-aside", "stay"], "description": "unload: an idle one is unloaded. step-aside: for a speech, embedding or reranking model it first moves the experts of as many layers to RAM as that needs, running or idle, and answers more slowly until they go back; it is unloaded where that is not enough. stay: neither."},
         {"name": "reserve_others_mb", "title": "Kept for other models (MiB)", "type": "integer", "min": 0, "max": 262144, "unset": "8192 a GPU: the 1.7B speech models and the embedder", "description": "Memory on each GPU it uses that the contexts its plan chooses leave for the other models; the first context, and contexts set here, are not held to it."},
         {"name": "engram_cache_mb", "title": "Engram row cache (MiB)", "type": "integer", "min": 0, "max": 65536, "unset": "none", "description": "RAM for a cache of the engram's rows in front of the disk, for a slow disk or little RAM."},
         {"name": "decode_threads", "title": "Decode threads", "type": "integer", "min": 0, "max": 1024, "max_of": "cpus", "unset": "a quarter of the logical CPUs", "description": "The threads a decode step's work in RAM runs on; 0 is all of them."},
@@ -916,6 +942,7 @@
       "script": "component://framework/ml/qwen4.js",
       "settings": {
         "places_itself": true,
+        "make_room": "step-aside",
         "max_tokens": 65536,
         "kv_cache": "fp8",
         "second_device": "auto",
@@ -987,6 +1014,7 @@
         {"name": "cpu_expert_layers", "title": "Layers with experts in RAM", "type": "integer", "min": 0, "max": 64, "unset": "as many on the GPU as fit", "description": "The layers, from the first, whose experts stay in RAM."},
         {"name": "prefill_chunk", "title": "Prompt piece (tokens)", "type": "integer", "min": 16, "max": 16384, "unset": "512", "description": "The longest piece a prompt runs in on the GPU; it bounds the GPU's working area, and how long the other callers' replies wait for a step while a prompt runs."},
         {"name": "reserve_mb", "title": "Memory left alone (MiB)", "type": "integer", "min": 0, "max": 65536, "unset": "512", "description": "Memory the plan leaves for the system and other programs."},
+        {"name": "make_room", "title": "When another model needs its GPU memory", "type": "choice", "choices": ["unload", "step-aside", "stay"], "description": "unload: an idle one is unloaded. step-aside: for a speech, embedding or reranking model it first moves the experts of as many layers to RAM as that needs, running or idle, and answers more slowly until they go back; it is unloaded where that is not enough. stay: neither."},
         {"name": "engram_cache_mb", "title": "Engram row cache (MiB)", "type": "integer", "min": 0, "max": 65536, "unset": "none", "description": "RAM for a cache of the engram's rows in front of the disk, for a slow disk or little RAM."},
         {"name": "decode_threads", "title": "Decode threads", "type": "integer", "min": 0, "max": 1024, "max_of": "cpus", "unset": "a quarter of the logical CPUs", "description": "The threads a decode step's work in RAM runs on; 0 is all of them."},
         {"name": "enable_thinking", "title": "Thinking", "type": "boolean", "unset": "false", "description": "Whether it thinks when a call gives no reasoning effort (the agents' reasoning levels give one)."},
@@ -1017,6 +1045,7 @@
       "script": "component://framework/ml/qwen4.js",
       "settings": {
         "places_itself": true,
+        "make_room": "step-aside",
         "max_tokens": 65536,
         "kv_cache": "fp8",
         "second_device": "auto",
@@ -1088,6 +1117,7 @@
         {"name": "cpu_expert_layers", "title": "Layers with experts in RAM", "type": "integer", "min": 0, "max": 64, "unset": "as many on the GPU as fit", "description": "The layers, from the first, whose experts stay in RAM."},
         {"name": "prefill_chunk", "title": "Prompt piece (tokens)", "type": "integer", "min": 16, "max": 16384, "unset": "512", "description": "The longest piece a prompt runs in on the GPU; it bounds the GPU's working area, and how long the other callers' replies wait for a step while a prompt runs."},
         {"name": "reserve_mb", "title": "Memory left alone (MiB)", "type": "integer", "min": 0, "max": 65536, "unset": "512", "description": "Memory the plan leaves for the system and other programs."},
+        {"name": "make_room", "title": "When another model needs its GPU memory", "type": "choice", "choices": ["unload", "step-aside", "stay"], "description": "unload: an idle one is unloaded. step-aside: for a speech, embedding or reranking model it first moves the experts of as many layers to RAM as that needs, running or idle, and answers more slowly until they go back; it is unloaded where that is not enough. stay: neither."},
         {"name": "engram_cache_mb", "title": "Engram row cache (MiB)", "type": "integer", "min": 0, "max": 65536, "unset": "none", "description": "RAM for a cache of the engram's rows in front of the disk, for a slow disk or little RAM."},
         {"name": "decode_threads", "title": "Decode threads", "type": "integer", "min": 0, "max": 1024, "max_of": "cpus", "unset": "a quarter of the logical CPUs", "description": "The threads a decode step's work in RAM runs on; 0 is all of them."},
         {"name": "enable_thinking", "title": "Thinking", "type": "boolean", "unset": "false", "description": "Whether it thinks when a call gives no reasoning effort (the agents' reasoning levels give one)."},
@@ -1118,6 +1148,7 @@
       "script": "component://framework/ml/qwen4.js",
       "settings": {
         "places_itself": true,
+        "make_room": "step-aside",
         "engram": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf",
         "max_tokens": 65536,
         "kv_cache": "fp8",
@@ -1190,6 +1221,7 @@
         {"name": "cpu_expert_layers", "title": "Layers with experts in RAM", "type": "integer", "min": 0, "max": 64, "unset": "as many on the GPU as fit", "description": "The layers, from the first, whose experts stay in RAM."},
         {"name": "prefill_chunk", "title": "Prompt piece (tokens)", "type": "integer", "min": 16, "max": 16384, "unset": "512", "description": "The longest piece a prompt runs in on the GPU; it bounds the GPU's working area, and how long the other callers' replies wait for a step while a prompt runs."},
         {"name": "reserve_mb", "title": "Memory left alone (MiB)", "type": "integer", "min": 0, "max": 65536, "unset": "512", "description": "Memory the plan leaves for the system and other programs."},
+        {"name": "make_room", "title": "When another model needs its GPU memory", "type": "choice", "choices": ["unload", "step-aside", "stay"], "description": "unload: an idle one is unloaded. step-aside: for a speech, embedding or reranking model it first moves the experts of as many layers to RAM as that needs, running or idle, and answers more slowly until they go back; it is unloaded where that is not enough. stay: neither."},
         {"name": "engram_cache_mb", "title": "Engram row cache (MiB)", "type": "integer", "min": 0, "max": 65536, "unset": "none", "description": "RAM for a cache of the engram's rows in front of the disk, for a slow disk or little RAM."},
         {"name": "decode_threads", "title": "Decode threads", "type": "integer", "min": 0, "max": 1024, "max_of": "cpus", "unset": "a quarter of the logical CPUs", "description": "The threads a decode step's work in RAM runs on; 0 is all of them."},
         {"name": "enable_thinking", "title": "Thinking", "type": "boolean", "unset": "false", "description": "Whether it thinks when a call gives no reasoning effort (the agents' reasoning levels give one)."},

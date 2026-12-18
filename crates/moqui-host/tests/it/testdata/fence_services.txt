@@ -2,7 +2,7 @@
 # by its name, and by its code where the name left a doubt. A line of the first part has services whose code does act outside the database, or writes through what does, and
 # refuses that itself where it happens: the resource facade, mail, printing, git on the disk, HTTP, the terminals, SQL, an open document. What
 # media and speech keep of a file they read is a cache of their own.
-org.moqui.calc.CalcServices: close#CalcDocument edit#CalcDocument export#CalcDocument open#CalcDocument refresh#CalcDocument revert#CalcDocument save#CalcDocument set#CalcProfile
+org.moqui.calc.CalcServices: close#CalcDocument edit#CalcDocument export#CalcDocument open#CalcDocument refresh#CalcDocument revert#CalcDocument save#CalcDocument set#CalcProfile takeBack#CalcEdit
 org.moqui.agent.RemoteAgentServices: deliver#ChatTurn store#AgentMcpServer store#AgentMcpServerTool store#AgentRemoteA2a store#AgentRemoteEndpoint test#AgentMcpServer test#AgentRemoteA2a
 org.moqui.call.SpeechServices: prepare#SpeechAudio speak#Text stream#Speech transcribe#Audio
 org.moqui.chat.ChatPushServices: queue#ReadClear run#ChatPush wake#ChatPush
@@ -20,7 +20,7 @@ org.moqui.mail.EmailClientServices: complete#OAuthSignIn discover#EmailServer ex
 org.moqui.mail.EmailServices: deliver#EdgeMail deliver#EdgeOutboundMail fail#EdgeMail fail#EdgeOutboundMail note#EdgeMailStatus poll#EmailServer roll#DkimKey send#Email send#EmailMessage send#EmailTemplate test#EmailServer
 org.moqui.media.MediaServices: make#Thumbnail probe#Media
 org.moqui.report.ReportServices: audit#Export copy#Definition create#Annotation create#BusinessDataset create#Schedule delete#Definition evaluate#Alerts export#Definitions import#Definitions index#BusinessDataset pause#OwnedAlertRules pause#OwnedSchedules pause#Schedule query#Documents reconcile#ReportRecipient restore#Definition retry#ReportRecipients run#Query run#ScheduledReport save#Definition send#Report store#BusinessDataset store#BusinessDatasetConditions store#BusinessDatasetFields store#DefinitionGitSync store#Schedule transfer#AlertRuleOwner transfer#DefinitionOwner versions#Definition
-org.moqui.resource.CollabServices: append#CollabMarkdown recheck#MeetingBoards save#CollabDocument save#MeetingBoard
+org.moqui.resource.CollabServices: append#CollabMarkdown edit#CollabBoard recheck#MeetingBoards save#CollabDocument save#MeetingBoard
 org.moqui.resource.DavServices: serve#DavRequest
 org.moqui.resource.ElFinderServices: run#Command
 org.moqui.sftp.SftpMessageServices: poll#SystemMessageSftp send#SystemMessageSftp

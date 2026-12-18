@@ -1342,7 +1342,7 @@ fn build_view(
         }
     }
     if let Some(value) = parameters.get("condition") {
-        conditions.extend(parse_conditions(value));
+        conditions.extend(parse_conditions(value)?);
     }
     let order = param(parameters, &["order-by", "orderBy", "orderByField"])
         .map(parse_order)
@@ -1524,32 +1524,49 @@ fn parse_key_map(value: &Value) -> Vec<KeyMap> {
     }
 }
 
-fn parse_conditions(value: &Value) -> Vec<Condition> {
-    match value {
+fn parse_conditions(value: &Value) -> Result<Vec<Condition>, Error> {
+    Ok(match value {
         Value::Map(map) => map
             .iter()
             .map(|(field, item)| Condition::equals(field_ref(field), item.clone()))
             .collect(),
-        Value::List(items) => items.iter().filter_map(condition_item).collect(),
+        Value::List(items) => {
+            let mut conditions = Vec::new();
+            for item in items {
+                conditions.extend(condition_item(item)?);
+            }
+            conditions
+        }
         _ => Vec::new(),
-    }
+    })
 }
 
-fn condition_item(spec: &Value) -> Option<Condition> {
-    let name = optional_string(spec, &["field-name", "fieldName", "field"])?;
-    let value = map_get(spec, &["value"])?.clone();
+/// One `{field, operator, value}` of a dynamic view's conditions; an item with no field or no value is none. The operator
+/// is an `econdition`'s (`equals` when absent), Java's `-than` and `not-equal` spellings too; another name is refused,
+/// where it was taken as `equals` (Big-Reviews1 4.2).
+fn condition_item(spec: &Value) -> Result<Option<Condition>, Error> {
+    let (Some(name), Some(value)) = (
+        optional_string(spec, &["field-name", "fieldName", "field"]),
+        map_get(spec, &["value"]).cloned(),
+    ) else {
+        return Ok(None);
+    };
     let field = match optional_string(spec, &["entity-alias", "entityAlias"]) {
         Some(alias) => FieldRef::aliased(alias, name),
         None => FieldRef::new(name),
     };
     let op = optional_string(spec, &["operator", "op"]).unwrap_or_else(|| String::from("equals"));
-    Some(match op.as_str() {
-        "not-equals" | "not-equal" => Condition::not_equals(field, value),
-        "like" => Condition::like(field, value),
-        "greater" | "greater-than" => Condition::greater(field, value),
-        "less" | "less-than" => Condition::less(field, value),
-        _ => Condition::equals(field, value),
-    })
+    let operator = match op.as_str() {
+        "not-equal" => "not-equals",
+        "greater-than" => "greater",
+        "less-than" => "less",
+        "greater-than-equal-to" => "greater-equals",
+        "less-than-equal-to" => "less-equals",
+        other => other,
+    };
+    moqui_db::sql::comparison(field, operator, value)
+        .map(Some)
+        .map_err(|err| kinded(ErrorKind::BadRequest, err.message()))
 }
 
 fn field_ref(token: &str) -> FieldRef {
@@ -2429,6 +2446,40 @@ mod tests {
             limit: find.limit_value(),
             offset: find.offset_value(),
         }
+    }
+
+    /// Big-Reviews1 4.2: a dynamic view's condition takes the find operators, `contains` too, and refuses a name it does
+    /// not know, which it used to take as `equals`.
+    #[test]
+    fn a_view_condition_takes_the_find_operators_and_refuses_another() {
+        let item = |op: &str| {
+            condition_item(&Value::Map(
+                [("field", "description"), ("value", "50%"), ("op", op)]
+                    .into_iter()
+                    .map(|(key, text)| (key.to_string(), Value::string(text)))
+                    .collect(),
+            ))
+        };
+        assert_eq!(
+            item("contains").unwrap(),
+            Some(Condition::contains("description", Value::string("50%")))
+        );
+        assert_eq!(
+            item("begins").unwrap(),
+            Some(Condition::begins("description", Value::string("50%")))
+        );
+        assert_eq!(
+            item("greater-than").unwrap(),
+            Some(Condition::greater("description", Value::string("50%")))
+        );
+        let refused = item("sounds-like").unwrap_err();
+        assert_eq!(ErrorKind::of(&refused), ErrorKind::BadRequest);
+        assert!(refused.message().contains("sounds-like"), "{}", refused.message());
+        let no_value = Value::Map(indexmap::IndexMap::from_iter([(
+            "field".to_string(),
+            Value::string("description"),
+        )]));
+        assert_eq!(condition_item(&no_value).unwrap(), None);
     }
 
     #[test]

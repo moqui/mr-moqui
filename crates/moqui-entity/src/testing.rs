@@ -14,7 +14,7 @@
 
 //! An in-memory SQL database for unit tests. It understands the statements the entity layer writes
 //! for the framework entities: single-table inserts, updates, deletes, and selects (`DISTINCT` too) with `AND`,
-//! `OR`, `IN`, `IS NULL`, `UPPER(...) LIKE UPPER(?)`, ordering, and paging, view selects that join member tables on
+//! `OR`, `IN`, `IS NULL`, `UPPER(...) LIKE UPPER(?)` (with `ESCAPE 'c'` too), ordering, and paging, view selects that join member tables on
 //! equal columns, and the sequence refill.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,6 +68,54 @@ pub struct Options {
     /// Every statement is appended here when set.
     pub tape: Option<Arc<Mutex<Vec<String>>>>,
 }
+
+/// The rows a transaction wrote or read for update, held until it ends: another that wants one waits, then reads what was
+/// committed. For a test of what threads do at the same moment.
+struct RowLocks {
+    keys: BTreeMap<String, String>,
+    /// The connection that holds a row, by table and key.
+    held: Mutex<BTreeMap<(String, String), u64>>,
+    freed: std::sync::Condvar,
+}
+
+/// The longest a row is waited for: past it two transactions wait for each other.
+const DEADLOCK: Duration = Duration::from_secs(10);
+
+impl RowLocks {
+    /// Hold `rows` of `table` for the connection `owner`, waiting for each.
+    fn take(&self, owner: u64, table: &str, rows: &[Row]) -> Result<(), Error> {
+        let Some(key) = self.keys.get(table) else {
+            return Ok(());
+        };
+        let mut wanted: Vec<String> = rows
+            .iter()
+            .filter_map(|row| row.get(key))
+            .map(moqui_lib::object::to_plain_string)
+            .collect();
+        wanted.sort();
+        let until = std::time::Instant::now() + DEADLOCK;
+        let mut held = lock(&self.held);
+        for id in wanted {
+            let at = (table.to_string(), id);
+            while held.get(&at).is_some_and(|holder| *holder != owner) {
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return Err(Error::new(format!("deadlock: {} {} was not let go", at.0, at.1)));
+                }
+                held = moqui_lib::sync::wait_timeout(&self.freed, held, left).0;
+            }
+            held.insert(at, owner);
+        }
+        Ok(())
+    }
+
+    fn free(&self, owner: u64) {
+        lock(&self.held).retain(|_, holder| *holder != owner);
+        self.freed.notify_all();
+    }
+}
+
+static NEXT_CONNECTION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 pub fn open() -> EntityFacade {
     open_at(&framework_dir())
@@ -159,26 +207,51 @@ pub fn open_at(framework_dir: &std::path::Path) -> EntityFacade {
 }
 
 pub fn open_with(framework_dir: &std::path::Path, options: Options) -> EntityFacade {
-    open_group(framework_dir, options, false)
+    open_group(framework_dir, options, false, None, CONNECTIONS)
 }
 
 /// [`open`] with a group whose transactions read one snapshot ([`EntityGroup::with_snapshot_reads`]).
 pub fn open_snapshot_reads() -> EntityFacade {
-    open_group(&framework_dir(), Options::default(), true)
+    open_group(&framework_dir(), Options::default(), true, None, CONNECTIONS)
 }
 
-fn open_group(framework_dir: &std::path::Path, options: Options, snapshot_reads: bool) -> EntityFacade {
+/// [`open`] with the rows of `tables` locked as Postgres locks them at read committed, each table named with its key
+/// column ([`RowLocks`]), and a pool of `connections`. Elsewhere nothing is locked, and a transaction reads what there was
+/// when it began.
+pub fn open_with_row_locks(tables: &[(&str, &str)], connections: u32) -> EntityFacade {
+    let locks = RowLocks {
+        keys: tables
+            .iter()
+            .map(|(table, key)| ((*table).to_string(), (*key).to_string()))
+            .collect(),
+        held: Mutex::default(),
+        freed: std::sync::Condvar::new(),
+    };
+    let options = Options::default();
+    open_group(&framework_dir(), options, false, Some(locks), connections)
+}
+
+/// The connections of a pool: room for two service workers each two force-new levels deep, three ordinary ones apiece.
+const CONNECTIONS: u32 = 8;
+
+fn open_group(
+    framework_dir: &std::path::Path,
+    options: Options,
+    snapshot_reads: bool,
+    locks: Option<RowLocks>,
+    connections: u32,
+) -> EntityFacade {
     let driver: Arc<dyn DbDriver> = Arc::new(MemDriver {
         store: Arc::new(Mutex::new(BTreeMap::new())),
         whole: Arc::default(),
         tape: options.tape,
+        locks: locks.map(Arc::new),
     });
-    // Room for two service workers each two force-new levels deep: three ordinary connections apiece.
     let transactions = TransactionManager::new(
         driver,
         PoolConfig {
             min: 0,
-            max: 8,
+            max: connections,
             reserve: 2,
             acquire_timeout: Duration::from_secs(5),
             ..Default::default()
@@ -204,6 +277,7 @@ pub fn open_with_conf(conf: &moqui_lib::node::MNode) -> EntityFacade {
         store: Arc::new(Mutex::new(BTreeMap::new())),
         whole: Arc::default(),
         tape: None,
+        locks: None,
     });
     let transactions = TransactionManager::new(
         driver,
@@ -248,6 +322,7 @@ pub fn open_groups_with_components(second: &str, dirs: &[PathBuf]) -> EntityFaca
             store: Arc::new(Mutex::new(BTreeMap::new())),
             whole: Arc::default(),
             tape: None,
+            locks: None,
         });
         TransactionManager::new(
             driver,
@@ -324,9 +399,12 @@ struct MemDriver {
     /// applies whole, as on a database. One per store, so tests on stores of their own do not wait on each other.
     whole: Arc<Mutex<()>>,
     tape: Option<Arc<Mutex<Vec<String>>>>,
+    locks: Option<Arc<RowLocks>>,
 }
 
 struct MemConn {
+    id: u64,
+    locks: Option<Arc<RowLocks>>,
     store: Arc<Mutex<Tables>>,
     whole: Arc<Mutex<()>>,
     tape: Option<Arc<Mutex<Vec<String>>>>,
@@ -361,6 +439,8 @@ impl DbCancel for NoCancel {
 impl DbDriver for MemDriver {
     fn connect(&self) -> Result<Box<dyn DbConnection>, Error> {
         Ok(Box::new(MemConn {
+            id: NEXT_CONNECTION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            locks: self.locks.clone(),
             store: Arc::clone(&self.store),
             whole: Arc::clone(&self.whole),
             tape: self.tape.clone(),
@@ -462,6 +542,7 @@ impl DbConnection for MemConn {
             self.local = None;
             self.dirty.clear();
             self.changes.clear();
+            self.unlock();
             return Err(err);
         }
         let Some(local) = self.local.take() else {
@@ -483,6 +564,8 @@ impl DbConnection for MemConn {
             };
             committed.insert(table, merged);
         }
+        drop(committed);
+        self.unlock();
         Ok(())
     }
 
@@ -492,6 +575,7 @@ impl DbConnection for MemConn {
         self.local = None;
         self.dirty.clear();
         self.changes.clear();
+        self.unlock();
         Ok(())
     }
 
@@ -516,7 +600,39 @@ impl DbConnection for MemConn {
     }
 }
 
+impl Drop for MemConn {
+    fn drop(&mut self) {
+        self.unlock();
+    }
+}
+
 impl MemConn {
+    fn unlock(&self) {
+        if let Some(locks) = &self.locks {
+            locks.free(self.id);
+        }
+    }
+
+    /// Hold the rows `stmt` writes or reads for update, where rows are locked ([`RowLocks`]).
+    fn lock_rows(&self, stmt: &Stmt, params: &[Value], for_update: bool) -> Result<(), Error> {
+        let Some(locks) = &self.locks else {
+            return Ok(());
+        };
+        let (table, pred, start) = match stmt {
+            Stmt::Update { table, columns, pred } => (table, pred, columns.len()),
+            Stmt::Delete { table, pred } => (table, pred, 0),
+            Stmt::Select(query) if for_update => (&query.table, &query.pred, 0),
+            _ => return Ok(()),
+        };
+        let mut rows = Vec::new();
+        for row in self.read_table(table) {
+            if keep(pred, &row, params, start)? {
+                rows.push(row);
+            }
+        }
+        locks.take(self.id, table, &rows)
+    }
+
     fn tape_note(&self, sql: &str) {
         if let Some(tape) = &self.tape {
             lock(tape).push(sql.to_string());
@@ -568,8 +684,20 @@ impl MemConn {
         // an autocommit statement reads its table and puts it back: one at a time, as a database applies each
         // statement whole, so two conditional updates of one row (a claim) never both apply
         let whole = Arc::clone(&self.whole);
-        let _whole = self.local.is_none().then(|| lock(&whole));
-        self.exec(stmt, params)
+        let autocommit = self.local.is_none();
+        let for_update = [" FOR UPDATE", " FOR NO KEY UPDATE"]
+            .iter()
+            .any(|lock| sql.contains(lock))
+            && !sql.contains(" SKIP LOCKED");
+        self.lock_rows(&stmt, params, for_update)?;
+        let done = {
+            let _whole = autocommit.then(|| lock(&whole));
+            self.exec(stmt, params)
+        };
+        if autocommit {
+            self.unlock();
+        }
+        done
     }
 
     /// The feed's "rows written by this transaction" query. Every row counts as written.
@@ -931,6 +1059,12 @@ impl MemConn {
     }
 
     fn read_table(&self, table: &str) -> Vec<Row> {
+        // where rows are locked, each statement reads what is committed now, and what this transaction wrote
+        if self.local.is_some() && self.locks.is_some() && table != "sequence_value_item" {
+            let mine: Vec<&Change> = self.changes.iter().filter(|change| change.table == table).collect();
+            let committed = lock(&self.store).get(table).cloned().unwrap_or_default();
+            return apply_changes(committed, &mine);
+        }
         if let Some(local) = &self.local {
             return local.get(table).cloned().unwrap_or_default();
         }
@@ -1201,26 +1335,36 @@ fn compare(left: &Value, op: Op, right: &Value) -> bool {
         Op::Gt => ordering == std::cmp::Ordering::Greater,
         Op::Le => ordering != std::cmp::Ordering::Greater,
         Op::Ge => ordering != std::cmp::Ordering::Less,
-        Op::Like => like_matches(left, right),
-        Op::NotLike => !left.is_null() && !like_matches(left, right),
+        Op::Like(escape) => like_matches(left, right, escape),
+        Op::NotLike(escape) => !left.is_null() && !like_matches(left, right, escape),
     }
 }
 
-/// SQL `LIKE` with `%` and `_`, on text.
-fn like_matches(left: &Value, pattern: &Value) -> bool {
+/// SQL `LIKE` with `%` and `_`, on text; the escape character, when there is one, makes the character after it literal.
+fn like_matches(left: &Value, pattern: &Value, escape: Option<char>) -> bool {
     let (Some(text), Some(pattern)) = (left.as_str(), pattern.as_str()) else {
         return false;
     };
-    fn walk(text: &[char], pattern: &[char]) -> bool {
+    fn walk(text: &[char], pattern: &[char], escape: Option<char>) -> bool {
         match pattern.split_first() {
             None => text.is_empty(),
-            Some(('%', rest)) => (0..=text.len()).any(|skip| walk(&text[skip..], rest)),
+            Some((symbol, rest)) if Some(*symbol) == escape => match rest.split_first() {
+                Some((literal, after)) => text
+                    .split_first()
+                    .is_some_and(|(first, tail)| first == literal && walk(tail, after, escape)),
+                None => false,
+            },
+            Some(('%', rest)) => (0..=text.len()).any(|skip| walk(&text[skip..], rest, escape)),
             Some((symbol, rest)) => text
                 .split_first()
-                .is_some_and(|(first, tail)| (*symbol == '_' || symbol == first) && walk(tail, rest)),
+                .is_some_and(|(first, tail)| (*symbol == '_' || symbol == first) && walk(tail, rest, escape)),
         }
     }
-    walk(&text.chars().collect::<Vec<_>>(), &pattern.chars().collect::<Vec<_>>())
+    walk(
+        &text.chars().collect::<Vec<_>>(),
+        &pattern.chars().collect::<Vec<_>>(),
+        escape,
+    )
 }
 
 fn cmp_values(left: &Value, right: &Value) -> std::cmp::Ordering {
@@ -1440,8 +1584,9 @@ enum Op {
     Gt,
     Le,
     Ge,
-    Like,
-    NotLike,
+    /// `LIKE`, with the `ESCAPE` character when the statement gives one.
+    Like(Option<char>),
+    NotLike(Option<char>),
 }
 
 /// A member table joined on equal columns, `ON "A"."x" = "B"."x" AND ...`.
@@ -1932,9 +2077,14 @@ fn parse_primary(cur: &mut Cur) -> Result<Pred, Error> {
     }
     if cur.eat_keyword("LIKE") {
         expect_slot(cur, upper)?;
+        let escape = if cur.eat_keyword("ESCAPE") {
+            Some(cur.char_literal()?)
+        } else {
+            None
+        };
         return Ok(Pred::Cmp {
             field,
-            op: if negated { Op::NotLike } else { Op::Like },
+            op: if negated { Op::NotLike(escape) } else { Op::Like(escape) },
             upper,
         });
     }
@@ -2077,6 +2227,19 @@ impl Cur<'_> {
         let name = self.sql[start..self.i].to_string();
         self.i += 1;
         Ok(name)
+    }
+
+    /// A one-character string literal, `'!'`.
+    fn char_literal(&mut self) -> Result<char, Error> {
+        self.expect_symbol(b'\'')?;
+        let mut chars = self.sql[self.i..].chars();
+        match (chars.next(), chars.next()) {
+            (Some(ch), Some('\'')) => {
+                self.i += ch.len_utf8() + 1;
+                Ok(ch)
+            }
+            _ => Err(self.fail("expected one character in quotes")),
+        }
     }
 
     fn expect_keyword(&mut self, word: &str) -> Result<(), Error> {

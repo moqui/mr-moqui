@@ -1491,7 +1491,7 @@ along with this software (see the LICENSE.md file). If not, see
             unreadTotal and mentionTotal add up the listed rooms. An external user (EXTERNAL_USER) gets no record room and no
             joinable room. For an agent's read (ec.user.agentId) a room find#AgentHiddenRooms hides (encrypted, with
             outside members, or for a remote member outside its open turns) is listed by name with no last message
-            text (lastMessage.snippet null, agentHidden true).</description>
+            text (lastMessage.snippet null, agentHidden true); a disappearing last message has no text either.</description>
         <in-parameters>
             <parameter name="userId"/>
             <parameter name="filter"/>
@@ -1644,6 +1644,10 @@ along with this software (see the LICENSE.md file). If not, see
                     item.agentHidden = true
                     if (item.lastMessage) item.lastMessage.snippet = null
                 }
+                // nor does one whose last message disappears
+                const expiring = new Set(ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('agentWithheld', {messageList: roomList.filter((item) => item.lastMessage?.snippet)
+                        .map((item) => ({chatRoomId: item.chatRoomId, eventSeq: item.lastMessage.eventSeq}))}).keyList || [])
+                for (const item of roomList) if (item.lastMessage && expiring.has(item.chatRoomId + ':' + item.lastMessage.eventSeq)) item.lastMessage.snippet = null
             }
             if (presenceUsers.size) {
                 const statuses = ec.service.sync().name('org.moqui.chat.ChatServices.get#UserStatuses')
@@ -1701,6 +1705,8 @@ along with this software (see the LICENSE.md file). If not, see
                     .parameter('chatRoomIdList', [chatRoomId]).call()?.hiddenRoomIdList?.length) {
                 room = Object.assign({}, room, {lastMessageSnippet: null, agentHidden: true})
             }
+            if (ec.user.agentId && room?.lastMessageSnippet && ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js')
+                    .execute('agentWithheld', {messageList: [{chatRoomId, eventSeq: room.lastMessageSeq}]}).keyList?.length) room = Object.assign({}, room, {lastMessageSnippet: null})
             member = out.member
             access = {level: out.level, isMember: out.isMember, canRead: out.canRead, canJoin: out.canJoin, canPost: out.canPost,
                 canModerate: out.canModerate, isOwner: out.isOwner, isArchived: out.isArchived}
@@ -2412,7 +2418,10 @@ along with this software (see the LICENSE.md file). If not, see
             content (its last edit's, if edited), encryptedEventSeq and encryptedSentDate the event it came in (the browser
             decrypts it as that event), encryptedReactions [{eventSeq, senderUserId, sentDate, encrypted}] its reactions that
             stand (the browser decrypts and counts them; reactions is empty), and a reply's replyTo has encrypted, sentDate
-            and no snippet.</description>
+            and no snippet.
+
+            For an agent's read (ec.user.agentId) a room find#AgentHiddenRooms hides is refused, and a disappearing message
+            (one with an expireDate) has withheld expiring and nothing of what it says.</description>
         <in-parameters>
             <parameter name="chatRoomId"/>
             <parameter name="recordEntityName"/>
@@ -2642,6 +2651,8 @@ along with this software (see the LICENSE.md file). If not, see
             }
             // view-once messages (phase 16): no files, and their state
             if (eventList.some((item) => item.viewOnce)) ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('timelineView', {chatRoomId: chatRoomId, eventList: eventList})
+            // an agent gets nothing of a disappearing message but that it is there, nor what a reply quotes of one
+            if (ec.user.agentId) ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('agentView', {eventList: eventList, repliedRows: Object.values(replied)})
         ]]></script></actions>
     </service>
 
@@ -2723,10 +2734,16 @@ along with this software (see the LICENSE.md file). If not, see
                     threadLastUserName: row.threadLastUserId ? names[row.threadLastUserId] || row.threadLastUserId : null,
                     lastSnippet: last && !last.redactedDate ? snippet(last.bodyText) : null})
             }
-            // an agent's read of a room its reads leave out (find#AgentHiddenRooms): the threads with no message text
-            if (ec.user.agentId && ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
-                    .parameter('chatRoomIdList', [chatRoomId]).call()?.hiddenRoomIdList?.length) {
-                for (const thread of threadList) Object.assign(thread, {snippet: null, lastSnippet: null, agentHidden: true})
+            // an agent's read: no text of a room kept from agents, nor of a disappearing message (ChatExpiry.js agentWithheld)
+            if (ec.user.agentId && threadList.length) {
+                const agent = ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('agentWithheld', {messageList: threadList
+                        .flatMap((thread) => [thread.eventSeq, thread.threadLastEventSeq]).filter((seq) => seq != null).map((eventSeq) => ({chatRoomId, eventSeq}))})
+                const withheld = new Set(agent.keyList)
+                for (const thread of threadList) {
+                    if (withheld.has(chatRoomId + ':' + thread.eventSeq)) thread.snippet = null
+                    if (withheld.has(chatRoomId + ':' + thread.threadLastEventSeq)) thread.lastSnippet = null
+                    if (agent.hiddenRoomIdList.length) thread.agentHidden = true
+                }
             }
             { const hidden = new Set(ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('blockedBy', {userId: ec.user.userId}).userIdList || []); if (hidden.size) threadList = threadList.filter((thread) => !hidden.has(thread.senderUserId)).map((thread) => hidden.has(thread.threadLastUserId) ? Object.assign(thread, {threadLastUserId: null, threadLastUserName: null, lastSnippet: null, lastHidden: true}) : thread) }
         ]]></script></actions>
@@ -4205,6 +4222,9 @@ along with this software (see the LICENSE.md file). If not, see
             // a view-once message's file only through open#ViewOnce and get#ViewOnceFile (phase 16)
             const kind = row.eventSeq != null ? ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('fileKind', {chatRoomId: row.chatRoomId, eventSeq: row.eventSeq}) : {}
             if (kind.viewOnce || kind.due) { missing(); return }
+            // nor a file of what is kept from an agent
+            const agent = ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('agentWithheld', {messageList: [{chatRoomId: row.chatRoomId, eventSeq: row.eventSeq}]})
+            if (agent.keyList.length || agent.hiddenRoomIdList.length) { missing(); return }
             expiring = !!kind.expiring
             location = row.location; fileName = row.fileName; contentType = row.contentType
             renditionLocation = row.renditionLocation || null
@@ -4594,9 +4614,10 @@ along with this software (see the LICENSE.md file). If not, see
             // an encrypted room: each message's ciphertext, for the browser to read its files' names and types
             const summaries = sealed ? ec.service.sync().name('org.moqui.chat.ChatServices.get#MessageSummaries').parameters({chatRoomId: chatRoomId,
                 eventSeqList: seqs}).call()?.summaryMap || {} : {}
+            const withheld = new Set(ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('agentWithheld', {messageList: seqs.map((eventSeq) => ({chatRoomId, eventSeq}))}).keyList)
             for (const row of rows) {
                 const event = events[Number(row.eventSeq)]
-                if (!event || event.redactedDate) continue
+                if (!event || event.redactedDate || withheld.has(chatRoomId + ':' + Number(row.eventSeq))) continue
                 // a view-once file is in no list, and an expiring message's not after its time (phase 16)
                 if (event.viewOnce === 'Y' || (event.expireDate != null && Number(event.expireDate) <= Number(ec.user.nowTimestamp))) continue
                 const file = {chatAttachmentId: row.chatAttachmentId, eventSeq: Number(row.eventSeq), attachmentSeq: Number(row.attachmentSeq || 0),
@@ -4629,7 +4650,8 @@ along with this software (see the LICENSE.md file). If not, see
             contentType}], encrypted, encryptedEventSeq, encryptedSentDate}. An encrypted message (C7) has no snippet and no
             file names: encrypted is the ciphertext of its current content (its last edit's, when edited) and
             encryptedEventSeq and encryptedSentDate the event it came in, as get#Timeline gives them. The caller has checked
-            the room.</description>
+            the room. One that is kept from an agent whose read this is (ChatExpiry.js agentWithheld) has withheld true and
+            no snippet, files or ciphertext.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="eventSeqList" type="List"/>
@@ -4659,6 +4681,8 @@ along with this software (see the LICENSE.md file). If not, see
             const actors = actorIds.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ActorNames')
                     .parameter('chatActorIdList', actorIds).parameter('chatRoomId', chatRoomId).call()?.actorMap || {} : {}
             const nowMillis = Number(ec.user.nowTimestamp)
+            const agentWithheld = new Set(ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('agentWithheld',
+                    {messageList: rows.map((row) => ({chatRoomId, eventSeq: row.eventSeq}))}).keyList)
             for (const row of rows) {
                 // past its time (phase 16): nothing of it is summed up
                 if (row.expireDate != null && Number(row.expireDate) <= nowMillis) continue
@@ -4667,19 +4691,20 @@ along with this software (see the LICENSE.md file). If not, see
                 const redacted = !!row.redactedDate
                 // a view-once message: no files and no ciphertext (its file's key) in any list
                 const viewOnce = row.viewOnce === 'Y'
-                const isSealed = row.encrypted === 'Y' && !redacted && !viewOnce
-                const files = redacted || viewOnce ? [] : Array.from(content.attachments || []).map((file) => ({chatAttachmentId: file.chatAttachmentId,
+                const withheld = agentWithheld.has(chatRoomId + ':' + seq)
+                const isSealed = row.encrypted === 'Y' && !redacted && !viewOnce && !withheld
+                const files = redacted || viewOnce || withheld ? [] : Array.from(content.attachments || []).map((file) => ({chatAttachmentId: file.chatAttachmentId,
                     fileName: isSealed ? null : file.fileName ?? null, contentType: isSealed ? null : file.contentType ?? null}))
                 const text = String(row.bodyText || '').replace(/\s+/g, ' ').trim()
                 const fileNames = files.map((file) => file.fileName).filter((name) => name)
-                const snippet = redacted || isSealed ? null : text ? (text.length > 100 ? text.slice(0, 99) + '…' : text)
+                const snippet = redacted || isSealed || withheld ? null : text ? (text.length > 100 ? text.slice(0, 99) + '…' : text)
                         : fileNames.length ? '📎 ' + fileNames.join(', ') : (content.forwardOf && content.forwardOf.bodyText ? String(content.forwardOf.bodyText).slice(0, 100) : '')
                 const edit = isSealed ? edits[seq] : null
                 const editContent = edit ? parse(edit.contentJson) : null
                 summaryMap[String(seq)] = {eventSeq: seq, senderUserId: row.senderUserId ?? null, senderActorId: row.senderActorId ?? null,
                     senderName: row.senderUserId ? names[row.senderUserId] || row.senderUserId : (actors[row.senderActorId]?.name ?? null),
                     sentDate: toMillis(row.sentDate), threadRootEventSeq: row.threadRootEventSeq != null ? Number(row.threadRootEventSeq) : null,
-                    redacted: redacted, snippet: snippet, attachments: files,
+                    redacted: redacted, snippet: snippet, attachments: files, ...(withheld ? {withheld: true} : {}),
                     encrypted: isSealed ? (editContent && editContent.encrypted ? editContent.encrypted : content.encrypted || null) : null,
                     encryptedEventSeq: isSealed ? (editContent && editContent.encrypted ? Number(edit.eventSeq) : seq) : null,
                     encryptedSentDate: isSealed ? (editContent && editContent.encrypted ? toMillis(edit.sentDate) : toMillis(row.sentDate)) : null}
@@ -4781,9 +4806,11 @@ along with this software (see the LICENSE.md file). If not, see
             const actorIds = Array.from(new Set(Object.values(events).filter((row) => !row.senderUserId && row.senderActorId).map((row) => row.senderActorId)))
             const actors = actorIds.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ActorNames')
                     .parameter('chatActorIdList', actorIds).parameter('chatRoomId', chatRoomId).call()?.actorMap || {} : {}
+            const withheld = new Set(ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('agentWithheld', {messageList: Object.keys(events)
+                    .map((eventSeq) => ({chatRoomId, eventSeq}))}).keyList)
             for (const row of rows) {
                 const event = events[Number(row.eventSeq)]
-                if (!event || event.redactedDate) continue
+                if (!event || event.redactedDate || withheld.has(chatRoomId + ':' + Number(row.eventSeq))) continue
                 // the cache keeps a preview by the hash; the URL is compared too, as get#LinkPreview does
                 const preview = previews[row.urlHash]
                 const shown = preview && preview.failed !== 'Y' && preview.url === row.url ? preview : null
@@ -4919,7 +4946,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!summary) continue
                 messages.push({eventSeq: seq, senderUserId: summary.senderUserId, senderActorId: summary.senderActorId, senderName: summary.senderName,
                     sentDate: summary.sentDate, threadRootEventSeq: summary.threadRootEventSeq, snippet: summary.snippet, attachments: summary.attachments,
-                    reactions: Object.values(counts[seq] || {}), latestReactionSeq: latest[seq].seq, latestReactionDate: latest[seq].date,
+                    reactions: summary.withheld ? [] : Object.values(counts[seq] || {}), latestReactionSeq: latest[seq].seq, latestReactionDate: latest[seq].date,
                     encrypted: summary.encrypted, encryptedEventSeq: summary.encryptedEventSeq, encryptedSentDate: summary.encryptedSentDate,
                     encryptedReactions: summary.encrypted ? sealedReactions[seq] || [] : []})
             }
@@ -5048,15 +5075,13 @@ along with this software (see the LICENSE.md file). If not, see
             const externalIds = Array.from(new Set(kept.filter((row) => !row.actorUserId && row.chatActorId).map((row) => row.chatActorId)))
             const actors = externalIds.length ? ec.service.sync().name('org.moqui.chat.ChatServices.get#ActorNames')
                     .parameter('chatActorIdList', externalIds).call()?.actorMap || {} : {}
-            // an agent's read: the rooms its reads leave out (find#AgentHiddenRooms) give no message text or reaction
-            const agentHidden = new Set(ec.user.agentId ? ec.service.sync().name('org.moqui.chat.ChatServices.find#AgentHiddenRooms')
-                    .parameter('chatRoomIdList', Object.keys(byRoom)).call()?.hiddenRoomIdList || [] : [])
             for (const row of kept) {
                 const room = readable[row.chatRoomId]
                 const sealed = !!room.encrypted
-                const withheld = sealed || agentHidden.has(row.chatRoomId)
                 const messageSeq = Number(row.messageEventSeq ?? row.eventSeq)
                 const summary = summaries[row.chatRoomId][String(messageSeq)] || {}
+                // nothing of what is kept from an agent (get#MessageSummaries), its reaction neither
+                const withheld = sealed || !!summary.withheld
                 const reaction = row.activityKindEnumId === 'CuaReaction' ? reactions[row.chatRoomId + ' ' + Number(row.eventSeq)] || null : null
                 items.push({chatUserActivityId: row.chatUserActivityId, kind: CODES[row.activityKindEnumId] || null, chatRoomId: row.chatRoomId, roomName: room.roomName ?? null,
                     roomTypeEnumId: room.roomTypeEnumId ?? null, eventSeq: Number(row.eventSeq), messageEventSeq: messageSeq,
@@ -5289,8 +5314,12 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="send" noun="AssistCard" allow-remote="false">
         <description>Internal (an agent member's run, plans/archive/LLM-A2A-Assist.md 4.13): a message of an agent member with a card,
-            content.assist {kind (approval, question or reply), runId, conversationId, itemId (the approval or question),
-            requesterUserId, requesterName, title, summary, rows (an approval's changes: field, label, current, proposed)
+            content.assist {kind (approval, question, reply, or waiting: a worker of the agent waits for the requester, who
+            decides in Assist), runId, conversationId, itemId (the approval or question, what the worker waits with, or the
+            message of a reply given while the run goes on),
+            requesterUserId, requesterName, title, summary, rows (an approval's changes: field, label, current, proposed; of a
+            landing and of a screen's tool what it is in numbers), inAssist (the card is short of what is approved, as those
+            two are: the requester approves it in Assist),
             or options (a question's), state (pending, then the decision: approved, rejected, executed, expired, answered;
             done for a reply), pictures (a reply's: what the agent was given to see: {name, chatAttachmentId} of a room's
             picture, {name, screen: true} of the screen that person shared in the room's call)}, the pattern of
@@ -5313,7 +5342,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).condition('encrypted', 'Y').count()) {
                 ec.message.addError(ec.l10n.localize('An agent cannot post in an encrypted room')); return }
             const kind = String(assist.kind || '')
-            if (!['approval', 'question', 'reply'].includes(kind)) { ec.message.addError(`An agent card is an approval, a question or a reply, not ${kind}`); return }
+            if (!['approval', 'question', 'reply', 'waiting'].includes(kind)) { ec.message.addError(`An agent card is an approval, a question, a reply or a wait, not ${kind}`); return }
             const html = body ? String(body) : '<p>' + escape(bodyText || assist.summary || assist.title || kind) + '</p>'
             const sent = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({chatRoomId: chatRoomId,
                 senderUserId: senderUserId, body: html, threadRootEventSeq: threadRootEventSeq ?? null}).call()
@@ -5663,6 +5692,8 @@ along with this software (see the LICENSE.md file). If not, see
                 let found = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', 'in', roomIds).condition('eventTypeEnumId', 'CetMessage')
                         .condition('redactedDate', null).condition(cf.makeCondition([cf.makeCondition('expireDate', 'equals', null),
                             cf.makeCondition('expireDate', 'greater', new Date(Number(ec.user.nowTimestamp)))], 'or'))
+                // and never by an agent, as the search index has none
+                if (ec.user.agentId) found = found.condition('expireDate', null)
                 for (const word of words) found = found.condition(cf.makeCondition('bodyText', 'like', `%${word}%`, false, true))
                 return found
             }

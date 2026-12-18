@@ -289,6 +289,7 @@ struct Joined {
 pub struct ConfirmRoom(std::sync::Mutex<(usize, usize)>);
 
 impl ConfirmRoom {
+    #[cfg(feature = "ui")]
     pub(crate) fn set(&self, room: usize, lines: usize) {
         *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (room, lines);
     }
@@ -402,6 +403,9 @@ pub struct Session {
     terminal_rows: u16,
     /// The lines an approval's box had room for when it was drawn last, and those it has.
     pub(crate) confirm_room: ConfirmRoom,
+    /// When Enter was last pressed on an approval or a worker's answer, or to open one, with no other key since: one that
+    /// is held decides nothing.
+    decision_enter: Option<Instant>,
     /// Dialogs that are not in a screen: a quick create's form, the tray, a document, an export as text.
     extras: Vec<Extra>,
     /// The tray's tab while the tray shows.
@@ -516,6 +520,7 @@ impl Session {
             columns: 0,
             terminal_rows: 0,
             confirm_room: ConfirmRoom::default(),
+            decision_enter: None,
             extras: Vec::new(),
             tray_tab: 0,
             collapsed: BTreeMap::new(),

@@ -280,7 +280,7 @@ fn bed(name: &str) -> Bed {
                 <endpoint id="{name}" protocol="fake"/>
                 <model id="{name}" endpoint="{name}" name="fake-1" context-window="32768"/>
                 <bind feature="assist" model="{name}" reasoning="none"/>
-                <mcp server-enabled="true" request-state-key="{KEY}" approval-wait="1" tools-ttl-ms="0"/>
+                <mcp server-enabled="true" request-state-key="{KEY}" approval-wait-seconds="1" tools-ttl-ms="0"/>
             </llm-facade>
         </moqui-conf>"#,
         root = dir.join("Root.xml").display()

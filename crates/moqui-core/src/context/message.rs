@@ -33,6 +33,12 @@ pub struct MessageFacade {
     error_stack: Vec<SetAside>,
     /// Errors added so far, never taken back, whatever clears or isolates them: see [`Self::errors_added`].
     added: u64,
+    /// Service calls skipped because an error was held or their input did not validate ([`Self::note_skipped_call`]),
+    /// never taken back, whatever clears, sets aside or takes the errors, as [`Self::added`]; only an optional call that
+    /// failed takes back its own ([`Self::take_back_skipped_calls`]).
+    skipped_calls: u64,
+    /// The add order ([`Self::seqs`]) of each error added as a report error ([`Self::add_report_error`]).
+    report_seqs: Vec<u64>,
 }
 
 /// The errors [`MessageFacade::push_errors`] set aside until [`MessageFacade::pop_errors`].
@@ -115,7 +121,7 @@ impl ErrorClass {
 
     /// Which of two classes decides an answer: a fault, then a sign-in refusal, then an authorization refusal, then a
     /// refusal.
-    fn rank(self) -> u8 {
+    pub(crate) fn rank(self) -> u8 {
         match self {
             Self::Fault => 3,
             Self::AuthenticationRequired => 2,
@@ -317,6 +323,13 @@ impl MessageFacade {
         &self.classes
     }
 
+    /// The errors added since `mark`, each with its class.
+    pub fn classed_since(&self, mark: ErrorMark) -> impl Iterator<Item = (&str, ErrorClass)> {
+        let errors = self.errors.get(mark.errors..).unwrap_or_default();
+        let classes = self.classes.get(mark.errors..).unwrap_or_default();
+        errors.iter().map(String::as_str).zip(classes.iter().copied())
+    }
+
     pub fn add_validation_error(&mut self, form: &str, field: &str, service: &str, message: &str) {
         if message.is_empty() {
             return;
@@ -337,6 +350,59 @@ impl MessageFacade {
 
     pub fn validation_errors(&self) -> &[ValidationError] {
         &self.validation_errors
+    }
+
+    /// A report error: a validation error a screen adds on purpose for a value of its own request it could not read (a
+    /// find field's date, BOSS's `FindDates.reportInvalid`), knowing that what it shows does not depend on that value
+    /// being right. It is a validation error in every other respect (`hasError`, the field, the box); only when each
+    /// error held is one may the screen keep its widgets below them ([`Self::only_report_errors`]).
+    pub fn add_report_error(&mut self, form: &str, field: &str, message: &str) {
+        if message.is_empty() {
+            return;
+        }
+        self.add_validation_error(form, field, "", message);
+        self.report_seqs.push(self.added);
+    }
+
+    /// Whether errors are held and each is a report error ([`Self::add_report_error`]), so a screen may still show its
+    /// widgets with them (when no service call was skipped either: [`Self::skipped_calls`]). Any other error, a
+    /// validation error a find or a service's parameters added included, replaces them.
+    pub fn only_report_errors(&self) -> bool {
+        !self.errors.is_empty() && self.seqs.iter().all(|seq| self.report_seqs.contains(seq))
+    }
+
+    /// A service call was skipped, returning no results, because an error was held or its input did not validate
+    /// (`service::call`).
+    pub fn note_skipped_call(&mut self) {
+        self.skipped_calls += 1;
+    }
+
+    /// How many service calls were ever skipped ([`Self::note_skipped_call`]): a skipped call returned no results, and a
+    /// guard service (an access check whose answer hides data) among them would let a screen's widgets show what it
+    /// hides. No clear, set-aside or take of the errors takes it back; only an optional call that failed takes back the
+    /// skips made under it ([`Self::take_back_skipped_calls`]).
+    pub fn skipped_calls(&self) -> u64 {
+        self.skipped_calls
+    }
+
+    /// The skips counted since `count`, a value of [`Self::skipped_calls`], taken back: for an optional call that
+    /// failed (`service::optional`), which gives its caller none of its results, so a call skipped under it hid nothing
+    /// the caller shows. Its caller learns of the failure from the call's answer instead.
+    pub(crate) fn take_back_skipped_calls(&mut self, count: u64) {
+        self.skipped_calls = self.skipped_calls.min(count);
+    }
+
+    /// The errors held that were added after `added`, a value of [`Self::errors_added`], with the highest such value:
+    /// what a box that showed the errors up to `added` has not shown, whatever was cleared between.
+    pub fn errors_added_after(&self, added: u64) -> (Vec<String>, u64) {
+        let texts = self
+            .errors
+            .iter()
+            .zip(&self.seqs)
+            .filter(|(_, seq)| **seq > added)
+            .map(|(text, _)| text.clone())
+            .collect();
+        (texts, self.seqs.iter().copied().max().unwrap_or(0).max(added))
     }
 
     pub fn messages(&self) -> &[String] {

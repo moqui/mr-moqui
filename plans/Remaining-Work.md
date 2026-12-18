@@ -9,7 +9,7 @@ What is not ported on purpose (JSON-RPC, the Groovy and Java runners, the databa
 ## Agents, Assist, A2A, MCP and the gateway
 
 Archived plans [LLM-A2A-Assist2](archive/LLM-A2A-Assist2.md) (AS1 to AS32, built Nov 28 to Dec 2, 2026) and, for the
-design, [LLM-A2A-Assist](archive/LLM-A2A-Assist.md). Nothing of the first release is left but the checks; A2A, MCP,
+design, [LLM-A2A-Assist](archive/LLM-A2A-Assist.md). Of the first release the self audit and the checks are left; A2A, MCP,
 remote clients and the gateway are in [Future-Plans](Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway).
 Guides [Assist](../docs/ai/Assist.md), [A2A](../docs/ai/A2A.md), [MCP](../docs/ai/MCP.md), [Gateway](../docs/ai/Gateway.md),
 [Constitution](../docs/ai/Constitution.md). Live checks and missing tests are in
@@ -22,6 +22,7 @@ Guides [Assist](../docs/ai/Assist.md), [A2A](../docs/ai/A2A.md), [MCP](../docs/a
 | Learning and chat | Nothing left of the first release: lessons from fail-then-succeed and a repeated Adjust, reactions as feedback, and manager and worker agents built Dec 2 (AS28 to AS30) | [Assist2 §2](archive/LLM-A2A-Assist2.md#2-phases) |
 | Constitution | The sales notes from the app's screens and a compact Constitution for small windows built Dec 2 (AS31, AS32); the live-model evaluation (Testing-Needed) | [Assist2 §3](archive/LLM-A2A-Assist2.md#3-the-constitution) |
 | Protocols | After the first release: A2A, MCP, remote clients and the gateway | [Future-Plans](Future-Plans.md#agents-a2a-mcp-remote-clients-and-the-gateway) |
+| Self audit | The owner's system reviewed by a model of their choice, from what people ask Assist, refuse and take back: an internal report, and as an option one to file upstream, with security problems apart. Not started; after part F of [Assist-Upgrades2](Assist-Upgrades2.md). Private conversations, its first step, can be built at any time. Three points to decide (SA3 to SA5) | [Self-Audit](Self-Audit.md) |
 
 ## Mail
 

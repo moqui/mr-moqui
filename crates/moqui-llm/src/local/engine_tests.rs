@@ -1686,3 +1686,23 @@ fn a_model_sees_images_once_its_vision_file_is_here() {
     hello.protocol.1 = moqui_ml_proto::IMAGES - 1;
     assert!(takes_no_images(&hello).unwrap().contains("./moq build"));
 }
+
+/// A family's variant on the GPU `auto` takes may go to another that has room; one tried on the CPU, set to a device by its
+/// row, or under an `ml@device` that names one, may not.
+#[test]
+fn a_familys_variant_may_go_to_another_gpu_unless_one_is_set() {
+    let scratch = Scratch::new("family-other-gpus");
+    family_catalog(&scratch);
+    let engine = engine_claiming(&scratch, "", vec![claimed_gpu(16 << 30)]);
+    let may = |own: Option<DeviceKind>, ml_device: DeviceKind, device: DeviceKind| {
+        let mut spec = engine.spec_named("tiny-tts").expect("a spec");
+        spec.device = own;
+        try_on(&mut spec, ml_device, device);
+        assert_eq!(spec.device, Some(device));
+        spec.settings["other_gpus"] == true
+    };
+    let (auto, gpu) = (DeviceKind::Auto, DeviceKind::Cuda(0));
+    assert!(may(None, auto, gpu) && may(Some(auto), auto, gpu));
+    assert!(!may(None, auto, DeviceKind::Cpu) && !may(None, gpu, gpu));
+    assert!(!may(Some(DeviceKind::Cuda(1)), auto, DeviceKind::Cuda(1)));
+}

@@ -25,10 +25,10 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- DatabaseJob.statusId and DatabaseJobStatement.statusId (§6); the runner sets them, there is no status flow -->
     <moqui.basic.StatusType statusTypeId="DatabaseJob" description="Database Job"/>
     <moqui.basic.StatusItem statusId="DbjsPending" statusTypeId="DatabaseJob" sequenceNum="1" description="Pending"/>
-    <moqui.basic.StatusItem statusId="DbjsRunning" statusTypeId="DatabaseJob" sequenceNum="2" description="Running"/>
+    <moqui.basic.StatusItem statusId="DbjsRunning" statusTypeId="DatabaseJob" sequenceNum="2" description="Running" statusColor="primary"/>
     <moqui.basic.StatusItem statusId="DbjsDone" statusTypeId="DatabaseJob" sequenceNum="3" description="Done" statusColor="positive"/>
     <moqui.basic.StatusItem statusId="DbjsFailed" statusTypeId="DatabaseJob" sequenceNum="4" description="Failed" statusColor="negative"/>
-    <moqui.basic.StatusItem statusId="DbjsCancelled" statusTypeId="DatabaseJob" sequenceNum="5" description="Cancelled" statusColor="warning"/>
+    <moqui.basic.StatusItem statusId="DbjsCancelled" statusTypeId="DatabaseJob" sequenceNum="5" description="Cancelled" statusColor="grey-7"/>
     <moqui.basic.StatusItem statusId="DbjsSkipped" statusTypeId="DatabaseJob" sequenceNum="6" description="Skipped" statusColor="warning"/>
 
     <!-- ========== Schema and jobs: a finished job tells its user (crates/moqui-tools/src/jobs.rs) ========== -->

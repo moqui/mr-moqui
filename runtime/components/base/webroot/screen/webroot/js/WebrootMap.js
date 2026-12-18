@@ -123,7 +123,7 @@
     const moqui = root.moqui || (root.moqui = {});
     const map = moqui.map = moqui.map || {};
 
-    const L = (text) => (moqui.l10n && moqui.l10n.localize ? moqui.l10n.localize(text) : text);
+    const L = (text) => moqui.t(text);
 
     // ---- pure helpers ----
 

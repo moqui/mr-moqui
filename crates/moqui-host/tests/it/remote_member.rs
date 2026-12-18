@@ -34,7 +34,7 @@ use crate::common::{exchange, http_request, merge_cookies, session_token, sign_i
 
 const CONF: &str = r#"<llm-facade>
         <a2a><push allow-http="true" allow-hosts="127.0.0.1"/></a2a>
-        <mcp server-enabled="true" approval-wait="1" tools-ttl-ms="0"/>
+        <mcp server-enabled="true" approval-wait-seconds="1" tools-ttl-ms="0"/>
     </llm-facade>"#;
 
 const DATA: &str = r#"<entity-facade-xml type="seed">

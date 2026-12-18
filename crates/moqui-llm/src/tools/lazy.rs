@@ -90,12 +90,11 @@ pub(super) fn without_screens(ctx: &TurnContext<'_>, facade: &EntityFacade, poli
     if ctx.surface == crate::prompt::Surface::Mcp {
         Catalog::for_mcp(facade, ctx.caps, policy, &ctx.agent.role_groups())
     } else {
-        Catalog::for_run(facade, ctx.caps, policy, &ctx.agent.role_groups()).with_remotes(
-            facade,
-            &ctx.agent.agent_id,
-            &ctx.user.user_id,
-            policy,
-        )
+        let here = Catalog::for_run(facade, ctx.caps, policy, &ctx.agent.role_groups());
+        if crate::run::wall::shut(ctx) {
+            return here.without_outside();
+        }
+        here.with_remotes(facade, &ctx.agent.agent_id, &ctx.user.user_id, policy)
     }
 }
 
@@ -534,6 +533,24 @@ impl AgentTool for RunTool {
         {
             return screen_tool::resume(ctx, &view);
         }
+        // a screen's tool whose Mermaid the user's page was asked for: not asked of the user yet
+        if input.kind == "wait" {
+            match prepare(ctx, &args) {
+                Ok((entry, parameters)) => {
+                    if let Target::ScreenTool(target) = &entry.target {
+                        ctx.approvals.inner_tool = Some(entry.name.clone());
+                        return screen_tool::with_shapes(ctx, &entry, target, &parameters, input);
+                    }
+                }
+                // turned off since, or gone; an add-on tool's is told below
+                Err(error) => {
+                    let of_screen = |entry: &Entry| matches!(entry.target, Target::ScreenTool(_));
+                    if catalog_of(ctx, &facade).is_ok_and(|all| all.get(&name).is_none_or(of_screen)) {
+                        return error.outcome();
+                    }
+                }
+            }
+        }
         let catalog = match catalog_of(ctx, &facade) {
             Ok(catalog) => catalog,
             Err(error) => return error.outcome(),
@@ -765,6 +782,9 @@ fn run_add_on(
     parameters: &Json,
     input: Option<&ToolInput>,
 ) -> ToolOutcome {
+    if let Some(refused) = crate::run::wall::refuse_out(ctx, tool, input) {
+        return refused;
+    }
     let repaired = super::repair::repair(parameters, &tool.spec().parameters);
     if let Err(problem) = super::schema::check_arguments(&repaired.args, &tool.spec().parameters) {
         return ToolError::new(
@@ -1202,6 +1222,8 @@ fn approval_request(
         preview: exposure.preview,
         handoff: None,
         always_asks: false,
+        place: approval::ActPlace::Live,
+        kept: Json::Null,
         plan_allows: None,
         asks: None,
         facts,
