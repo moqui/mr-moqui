@@ -941,6 +941,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lookupJson" type="text-very-long"/>
         <field name="lookupDate" type="date-time"/>
         <field name="lookupBridgeId" type="id"/>
+        <relationship type="one-nofk" title="Lookup" related="moqui.chat.ChatBridge">
+            <key-map field-name="lookupBridgeId" related="chatBridgeId"/></relationship>
     </entity>
     <entity entity-name="SmsSpamVote" package="moqui.call" use="transactional" cache="never">
         <description>A user's one vote of an outside number: SsvSpam (Report spam) or SsvNotSpam (Not spam). Each distinct

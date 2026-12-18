@@ -144,6 +144,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatAttachmentId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <field name="completedDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatAttachment"/>
         <index name="XMPP_UPLOAD_TOKEN" unique="true"><index-field name="tokenHash"/></index>
         <index name="XMPP_UPLOAD_ATTACH"><index-field name="chatAttachmentId"/></index>
     </entity>
