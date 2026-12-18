@@ -222,8 +222,8 @@ pub(crate) struct Task {
     /// The files or components that a worker that writes was given: another open task of its manager with one of them is
     /// refused.
     pub paths: Vec<String>,
-    /// Where such a worker works, as what made it there said (`worktreeText`); empty for one that works in its manager's tree.
-    pub worktree: String,
+    /// Its run waits for what it works in to be made, and is not handed on before ([`made`]).
+    pub held: bool,
     row: EntityValue,
 }
 
@@ -271,7 +271,7 @@ impl Task {
             paths: text_of(row, "pathsJson")
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or_default(),
-            worktree: text("worktreeText"),
+            held: text_of(row, "treeHeld").as_deref() == Some("Y"),
             row: row.clone(),
         }
     }
@@ -621,17 +621,36 @@ pub(super) fn begin(
     if !start.paths.is_empty() {
         row.set("pathsJson", Value::string(json!(start.paths).to_string()));
     }
+    if start.held {
+        row.set("treeHeld", Value::string("Y"));
+    }
     row.create(facade)
 }
 
-/// Keep where the worker of `task_id` works (`worktreeText`), as what made it there says.
+/// What the worker of `task_id` works in is made: keep where (`worktreeText`, when something was made), and its run is held
+/// no more.
 ///
 /// # Errors
 ///
 /// Returns an error when the row cannot be written.
-pub(crate) fn set_worktree(facade: &EntityFacade, task_id: &str, text: &str) -> Result<(), Error> {
+pub(crate) fn made(facade: &EntityFacade, task_id: &str, text: Option<&str>) -> Result<(), Error> {
     let mut task = load(facade, task_id)?.ok_or_else(|| Error::new(format!("there is no task {task_id}")))?;
-    task.set(facade, vec![("worktreeText", Value::string(text))])
+    let mut fields = vec![("treeHeld", Value::Null)];
+    if let Some(text) = text {
+        fields.push(("worktreeText", Value::string(text)));
+    }
+    task.set(facade, fields)
+}
+
+/// Whether the run `run_id` is a worker's that waits for what it works in ([`Task::held`]).
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub(crate) fn held_run(facade: &EntityFacade, run_id: &str) -> Result<bool, Error> {
+    Ok(tasks(facade, "childRunId", run_id)?
+        .iter()
+        .any(|task| task.held && task.state == TaskState::Working))
 }
 
 /// The open tasks of the conversation `conversation_id` that were given one of `paths`, or a path inside one or around one,

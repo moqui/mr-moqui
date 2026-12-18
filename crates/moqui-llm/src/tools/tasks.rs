@@ -431,11 +431,13 @@ impl AgentTool for DelegateTask {
         };
         let found = match known {
             Some(task) => {
-                // a call made again after a crash between the start and what the worker works in
-                if giving.writes && task.state == TaskState::Working && task.worktree.is_empty() {
-                    if let Err(outcome) = made_for(ctx, &facade, &giving, &task) {
-                        return outcome;
+                // a call made again after a crash between the start and what the worker works in, whose run nobody handed on
+                if task.held && task.state == TaskState::Working {
+                    match made_for(ctx, &facade, &giving, &task) {
+                        Ok(made) => said.push_str(&made),
+                        Err(outcome) => return outcome,
                     }
+                    hand_on(&facade, &task);
                 }
                 task
             }
@@ -553,11 +555,35 @@ fn made_for(
             said.push_str(&format!(", {}", made.said));
         }
     }
-    if !text.is_empty() {
-        let _lifted = fence::lift();
-        quietly(|| tasks::set_worktree(facade, &task.task_id, &text.join("\n"))).map_err(|error| unread(&error))?;
-    }
+    let _lifted = fence::lift();
+    let text = (!text.is_empty()).then(|| text.join("\n"));
+    quietly(|| tasks::made(facade, &task.task_id, text.as_deref())).map_err(|error| unread(&error))?;
     Ok(said)
+}
+
+/// Hand the held run of `task` to the pool, once what its worker works in is made. A failure is logged: the sweep takes it over.
+fn hand_on(facade: &EntityFacade, task: &Task) {
+    let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
+        return;
+    };
+    let run = match quietly(|| crate::run::load_run(facade, &task.child_run_id)) {
+        Ok(Some(run)) => run,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::error!("the run of task {} was not read: {error}", task.task_id);
+            return;
+        }
+    };
+    let started = crate::run::Started {
+        run_id: run.run_id,
+        conversation_id: run.conversation_id,
+        state: run.state,
+        queued: false,
+        existing: false,
+    };
+    if let Err(error) = crate::run::submit_started(&factory, &started) {
+        tracing::error!("the run of task {} was not handed on: {error}", task.task_id);
+    }
 }
 
 /// End the task whose worker had nothing made to work in, before its run began. A failure is logged: its run is stopped by the

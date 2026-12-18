@@ -229,7 +229,16 @@ impl TaskAdds for Trees {
         let (mut lines, mut branches) = (Vec::new(), Vec::new());
         let made = (|| {
             for main in mains_of(&context, giving.paths)? {
-                if own.iter().any(|(of, _)| *of == main) {
+                // made by a call before a crash, which kept no record of it: it is the task's all the same
+                if let Some((_, tree)) = own.iter().find(|(of, _)| *of == main) {
+                    let root = context
+                        .root(tree)
+                        .map_err(|err| ToolError::new("no_root", err.to_string()))?;
+                    let read = |args: &[&str]| git.read(&root.path, args).map(|out| out.trim().to_string());
+                    let branch = read(&["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+                    let head = read(&["rev-parse", "HEAD"]).unwrap_or_default();
+                    lines.push(format!("{} {branch} {head}", root.path.display()));
+                    branches.push(branch);
                     continue;
                 }
                 let tree = manager_tree(&context, &main).ok_or_else(|| {
@@ -507,7 +516,12 @@ pub(super) fn taken(ctx: &TurnContext<'_>, approval_id: &str, args: &Json) -> Re
     let mut made = Vec::new();
     for one in landings.iter().filter(|one| one.lands()) {
         // signed only for a person's approval: an Auto-approve take is nobody's word
-        let result = one.make(&git, &env, &message, moqui_llm::approval::decided_by_person(approval_id));
+        let result = one.make(
+            &git,
+            &env,
+            &message,
+            moqui_llm::approval::decided_by_person(approval_id),
+        );
         if let Ok(into) = context.root(&one.pair.into.id) {
             audit_git(
                 &context,

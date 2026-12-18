@@ -24,7 +24,7 @@ use super::super::model::tests::{asked, bed, down, ended, row, rows, set, start,
 use super::super::{cancel_run, load_run, wait_for, RunRow, RunState, MESSAGE, RUN};
 use super::*;
 use crate::provider::fake::{self, Step};
-use crate::tools::PauseKind;
+use crate::tools::{PauseKind, ToolOutcome};
 
 /// The rounds of a test of threads.
 const ROUNDS: usize = 12;
@@ -1173,4 +1173,101 @@ fn a_run_that_works_for_a_manager_is_settled_once_the_manager_is_gone() {
     assert_eq!(wait_for(&bed.factory, &child, WAIT).unwrap(), RunState::Completed);
     let task = &tasks_of(&bed, &run_id)[0];
     assert_eq!(task.delivery, Some(Delivery::Disposed), "no one is left to read it");
+}
+
+/// The run of a worker that writes waits for its tree, made after the task's start: the recovery sweep leaves it alone, though
+/// its lease lapsed (a crash between the two), so no step of it runs before the tree is there; one that is not held it takes.
+#[test]
+fn a_worker_held_for_its_tree_is_left_to_the_call_that_makes_it() {
+    let bed = bed("held", BINDS);
+    let _entered = bed.ctx.enter();
+    fake::script("held-a", vec![behind("held-m", "Done")]);
+    let run_id = start(&bed);
+    until(|| asked("held-a") == 1);
+    let ask = super::super::workers::Ask {
+        worker_id: "explore",
+        text: "Write it",
+        conversation_id: None,
+        task: TaskStart {
+            tool_call_id: "held-call".to_string(),
+            title: "Held".to_string(),
+            held: true,
+            ..TaskStart::default()
+        },
+    };
+    let started = super::super::workers::start(&run_id, &ask, super::super::RunLimits::default()).unwrap();
+    let task = of_call(&bed.facade, "held-call").unwrap().unwrap();
+    assert!(task.held && task.child_run_id == started.run_id);
+    let lapse = || {
+        let past = moqui_core::user::stamp_value(super::super::now_millis() - 1_000);
+        let run = bed
+            .facade
+            .find(RUN)
+            .unwrap()
+            .eq("agentRunId", Value::string(&started.run_id));
+        run.disable_authz()
+            .update_all([("leaseExpireDate".to_string(), past)])
+            .unwrap();
+    };
+    lapse();
+    let attempt = run_of(&bed, &started.run_id).attempt;
+    assert_eq!(super::super::lease::sweep(&bed.factory).unwrap(), 0);
+    assert_eq!(run_of(&bed, &started.run_id).attempt, attempt);
+    // the manager's call made again, by its id, makes what was not and hands the run on
+    fake::script("held-b", vec![fake::Reply::text("Written")]);
+    let manager = run_of(&bed, &run_id);
+    let agent = crate::run::AgentDef::load(&bed.facade, "assist").unwrap().unwrap();
+    let user = crate::run::context::UserRef {
+        user_id: USER.to_string(),
+        username: USER.to_string(),
+    };
+    let run_ref = crate::run::context::RunRef {
+        run_id: run_id.clone(),
+        conversation_id: manager.conversation_id.clone(),
+        step_seq: 1,
+    };
+    let mut budget = crate::run::Budget::default();
+    let mut sink = crate::run::EventSink::new(&bed.factory, &bed.facade, &run_id, USER);
+    let cancel = crate::provider::CancelToken::default();
+    let call = crate::run::context::ToolCallRef {
+        tool_call_id: "held-call".to_string(),
+        provider_call_id: "held-call".to_string(),
+        name: "delegate_task".to_string(),
+        classification: crate::tools::Classification::Write,
+    };
+    let mut ctx = crate::run::TurnContext {
+        run: Some(&run_ref),
+        user: &user,
+        agent: &agent,
+        surface: manager.surface,
+        caps: &manager.caps,
+        budget: &mut budget,
+        cancel: &cancel,
+        events: &mut sink,
+        screen: None,
+        approvals: crate::run::context::Approvals::new(crate::tools::ApprovalMode::Ask, true),
+        spill: crate::run::context::Spill {
+            result_cap: 8000,
+            list_limit: 0,
+            run_id: None,
+            tool_call_id: "held-call",
+        },
+        call: &call,
+    };
+    let args = json!({"agent": "explore", "title": "Held", "task": "Write it"});
+    let tool = crate::tools::tasks::DelegateTask::default();
+    let said = match crate::tools::AgentTool::call(&tool, &mut ctx, args) {
+        ToolOutcome::Done(result) => result.text,
+        other => panic!("{other:?}"),
+    };
+    assert!(
+        said.contains(&format!("Task {} is with explore", task.task_id)),
+        "{said}"
+    );
+    assert!(!of_call(&bed.facade, "held-call").unwrap().unwrap().held);
+    until(|| asked("held-b") == 1);
+    assert_eq!(tasks_of(&bed, &run_id).len(), 1);
+    cancel_run(&bed.factory, &run_id, None).unwrap();
+    fake::open_gate("held-m");
+    until(|| run_of(&bed, &run_id).state.is_terminal() && run_of(&bed, &started.run_id).state.is_terminal());
 }

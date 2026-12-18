@@ -2921,7 +2921,8 @@ surface but MCP; a worker's run has none of them.
   manager's words (`TaskAdds`, `submit_task_adds!` in `tools/tasks.rs`): Dev AIDE gives a reviewer the change it reviews. Where there is nothing to add
   it may refuse the task, with why, and no worker starts. A few words of what was added are on the call's line. For a worker that writes it also makes
   ready before the task is given (`prepares`) and makes what the worker works in once its conversation is there and before its run is handed to the
-  pool (`begun`); that failing cancels the task. Two open tasks with one of their `paths`, or one inside the other, are refused. An `@name` of a skill in a task, or in
+  pool (`begun`); that failing cancels the task. The run is held (`treeHeld`) until then: the recovery sweep leaves it alone, and the
+  call made again after a crash makes it and hands the run on. Two open tasks with one of their `paths`, or one inside the other, are refused. An `@name` of a skill in a task, or in
   what was added to it, loads nothing: it is none of the user's.
 - **A short prompt.** An agent that has none of the tools the core prompt tells of (`search`, `screen`, `discover`, `ask` and the like) is sent
   `framework/prompt/short.md` in place of that prompt and the surface's addendum: a worker that reads code, whose prompt is then its own
