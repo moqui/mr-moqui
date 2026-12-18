@@ -285,7 +285,9 @@ fn what_is_written_names_the_folders_files_once() {
 }
 
 /// A committed AGENTS.md that is a link is told as one, by the path it names, never with that path as its instructions; a
-/// root's id is told with nothing that ends a tag; an `agents.md` in any case is one.
+/// root's id is told with nothing that ends a tag; an `agents.md` in any case is one. Unix only: it makes the link with
+/// `std::os::unix`.
+#[cfg(unix)]
 #[test]
 fn a_link_is_told_as_one_and_an_id_ends_no_tag() {
     let dir = std::env::temp_dir().join(format!("agents-file-link-{}", std::process::id()));
