@@ -831,8 +831,9 @@ has a card under its answer, with its state and what it spent.
 - **They only read.** The rules of their tool policies say so, and not their prompts: the last rule offers nothing but the tools above, also of tools
   that are added later. So they work in Plan too, where an exploration belongs.
 - **A worker's task ends with the roots** it reads, each with the folders at its top, so that it names a file as the tools do
-  (`mr-moqui-base:crates/…`). A name that leads nowhere is answered with where the file is when a root has it, and an unknown
-  root or component with those there are.
+  (`mr-moqui-base:crates/…`). A name that leads nowhere is answered with the roots that have its whole path (a root or a component
+  that is not there, or a path alone), or, in a root that has no such file, with the others that have a file at that path;
+  an unknown root or component with those there are.
 - **They read your conversation's tree**: its worktree where it has one, with what is not committed, else the main tree. They write nothing there, and
   an agent of your own that Dev Assist gives work to, whose rules let it write, is refused in that worktree as well. A worktree that is removed while
   a worker reads it is gone for that worker: it says so, and reads no other tree in its place.
