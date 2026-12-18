@@ -84,27 +84,33 @@ fn grep_numbers_the_lines_and_marks_the_matches_among_those_around() {
     );
 }
 
-/// A worker's first message names the roots it reads with the folders at the top of each, and how a file there is named.
+/// A worker's first message names the roots it reads with the folders at the top of each that the tools open, and how a
+/// file there is named.
 #[test]
 fn a_workers_task_names_the_roots_and_their_folders() {
     let dir = std::env::temp_dir().join(format!("placed-{}", std::process::id()));
-    for folder in ["crates", "docs", ".git", "runtime"] {
-        std::fs::create_dir_all(dir.join(folder)).unwrap();
-    }
-    std::fs::write(dir.join("README.md"), "").unwrap();
-    let folders = top_folders(&dir);
-    std::fs::remove_dir_all(&dir).unwrap();
+    let made = |root: &str, folders: &[&str]| {
+        for folder in folders {
+            std::fs::create_dir_all(dir.join(root).join(folder)).unwrap();
+        }
+        crate::workspace::Context::root_at(root, &dir.join(root))
+    };
+    let repository = made("repo", &["crates", "docs", ".git", "runtime", "target"]);
+    std::fs::write(dir.join("repo/README.md"), "").unwrap();
+    // a runtime as a root: its database, logs, certificates and SFTP root are no tool's, and its conf the full tier's
+    let runtime = made("runtime", &["components", "conf", "db", "log", "cert", "sftp", "lib"]);
+    let many: Vec<String> = (0..20).map(|at| format!("d{at:02}")).collect();
+    let wide = made("wide", &many.iter().map(String::as_str).collect::<Vec<_>>());
+    let (_ec, context) = crate::workspace::Context::of_roots(vec![repository, runtime, wide]);
+    let folders = top_folders(&context, &context.roots[0]);
     assert_eq!(
         folders,
         ["crates", "docs", "runtime"],
-        "folders, not files or hidden ones"
+        "folders, not files, hidden ones or build output"
     );
-    let wide = std::env::temp_dir().join(format!("placed-wide-{}", std::process::id()));
-    for at in 0..20 {
-        std::fs::create_dir_all(wide.join(format!("d{at:02}"))).unwrap();
-    }
-    let most = top_folders(&wide);
-    std::fs::remove_dir_all(&wide).unwrap();
+    assert_eq!(top_folders(&context, &context.roots[1]), ["components", "lib"]);
+    let most = top_folders(&context, &context.roots[2]);
+    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(
         (most.len(), most[0].as_str(), most[TOP_FOLDERS].as_str()),
         (TOP_FOLDERS + 1, "d00", "…")

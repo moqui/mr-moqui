@@ -308,7 +308,7 @@ impl moqui_llm::tools::tasks::TaskAdds for Placed {
         let roots: Vec<RootTold> = named_roots(&context)
             .map(|root| RootTold {
                 id: root.id.clone(),
-                folders: top_folders(&redirected(&context, root).path),
+                folders: top_folders(&context, redirected(&context, root)),
                 components: root.components.iter().map(|component| component.name.clone()).collect(),
             })
             .collect();
@@ -328,15 +328,16 @@ struct RootTold {
     components: Vec<String>,
 }
 
-/// The folders at the top of `dir`, not the hidden ones, by name, at most [`TOP_FOLDERS`] and `…` for more.
-fn top_folders(dir: &std::path::Path) -> Vec<String> {
-    let mut folders: Vec<String> = std::fs::read_dir(dir)
+/// The folders at the top of `root` that the tools open, not the hidden ones, by name, at most [`TOP_FOLDERS`] and `…`
+/// for more.
+fn top_folders(context: &Context, root: &crate::roots::Root) -> Vec<String> {
+    let mut folders: Vec<String> = std::fs::read_dir(&root.path)
         .map(|entries| {
             entries
                 .flatten()
                 .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
                 .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .filter(|name| !name.starts_with('.'))
+                .filter(|name| !name.starts_with('.') && context.resolve(root, name).is_ok())
                 .collect()
         })
         .unwrap_or_default();
