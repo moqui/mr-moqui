@@ -669,6 +669,7 @@ fn rest_open(call: &mut Call<'_>) -> Result<Ret, HostError> {
         timeout,
         follow_redirects,
         deny_internal: rest_denies_internal(&request),
+        connect_timeout: None,
     })
     .map_err(|err| {
         HostError::message(format!(

@@ -339,7 +339,7 @@ fn a_time_renamed_for_its_unit_is_refused_naming_the_new_name_on_the_same_elemen
             </web-protection></webapp></webapp-list>
             <llm-facade><endpoint id="openai" connect-timeout="5"/><a2a blocking-wait="9"><push timeout="3"/></a2a>
                 <mcp call-timeout="1" approval-wait="2"/><gateway timeout="4"/></llm-facade>
-            <dev-aide git-network-timeout="300"/></moqui-conf>"#,
+            <dev-aide git-network-timeout="300" git-read-timeout="15" git-write-timeout="120"/></moqui-conf>"#,
     )
     .unwrap();
     let err = super::refuse_retired(&conf).unwrap_err().to_string();
@@ -374,6 +374,14 @@ fn a_time_renamed_for_its_unit_is_refused_naming_the_new_name_on_the_same_elemen
         (
             "dev-aide@git-network-timeout".to_string(),
             "dev-aide@git-network-timeout-seconds".to_string(),
+        ),
+        (
+            "dev-aide@git-read-timeout".to_string(),
+            "dev-aide@git-read-timeout-seconds".to_string(),
+        ),
+        (
+            "dev-aide@git-write-timeout".to_string(),
+            "dev-aide@git-write-timeout-seconds".to_string(),
         ),
     ];
     for (old, new) in &renames {

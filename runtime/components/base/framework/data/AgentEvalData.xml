@@ -21,14 +21,14 @@
     <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="EvRunning" toStatusId="EvFailed" transitionName="Fail"/>
     <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="EvRunning" toStatusId="EvCanceled" transitionName="Cancel"/>
     <moqui.basic.StatusType statusTypeId="AgentExperimentResult" description="Agent Experiment Result"/>
-    <moqui.basic.StatusItem statusId="EvrPending" statusTypeId="AgentExperimentResult" sequenceNum="1" description="Pending" statusColor="info"/>
-    <moqui.basic.StatusItem statusId="EvrRunning" statusTypeId="AgentExperimentResult" sequenceNum="2" description="Running" statusColor="info"/>
-    <moqui.basic.StatusItem statusId="EvrScored" statusTypeId="AgentExperimentResult" sequenceNum="3" description="Scored" statusColor="positive"/>
-    <moqui.basic.StatusItem statusId="EvrFailed" statusTypeId="AgentExperimentResult" sequenceNum="4" description="Failed" statusColor="negative"/>
-    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="EvrPending" toStatusId="EvrRunning" transitionName="Start"/>
-    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="EvrPending" toStatusId="EvrFailed" transitionName="Fail"/>
-    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="EvrRunning" toStatusId="EvrScored" transitionName="Score"/>
-    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="EvrRunning" toStatusId="EvrFailed" transitionName="Fail"/>
+    <moqui.basic.StatusItem statusId="AerPending" statusTypeId="AgentExperimentResult" sequenceNum="1" description="Pending" statusColor="info"/>
+    <moqui.basic.StatusItem statusId="AerRunning" statusTypeId="AgentExperimentResult" sequenceNum="2" description="Running" statusColor="info"/>
+    <moqui.basic.StatusItem statusId="AerScored" statusTypeId="AgentExperimentResult" sequenceNum="3" description="Scored" statusColor="positive"/>
+    <moqui.basic.StatusItem statusId="AerFailed" statusTypeId="AgentExperimentResult" sequenceNum="4" description="Failed" statusColor="negative"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AerPending" toStatusId="AerRunning" transitionName="Start"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AerPending" toStatusId="AerFailed" transitionName="Fail"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AerRunning" toStatusId="AerScored" transitionName="Score"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="AerRunning" toStatusId="AerFailed" transitionName="Fail"/>
 
     <moqui.agent.AgentScorer scorerId="EXACT_MATCH" scorerName="Matches expected" scorerTypeEnumId="AgstService"
             serviceName="org.moqui.agent.AgentEvalServices.score#ExactMatch" passThreshold="1"

@@ -224,28 +224,6 @@ function cleared(values, names) {
 }
 
 // ===== stage =====
-// A workbook's sheet (sheetName, else the first) as the CSV text a delimited file of it would be, so it is read, bounded
-// and hashed as one: {source, sheetName, sheetNames, rowNumbers}, or null when the bytes are not a spreadsheet. An xls
-// is refused with what to save it as. Each cell is its saved value as text (a formula is never calculated), a date ISO;
-// a sheet past the target's rows (with its header) or columns, or past its bytes as text, is refused with the limit
-// named. A long cell is left to the row's own check.
-function workbookSheet(bytes, p, bounds) {
-    const read = ec.resource.readSheet(bytes, {
-        sheetName: text(p.sheetName) || null,
-        maxBytes: bounds.maxBytes,
-        maxRows: bounds.maxRows + 1,
-        maxColumns: bounds.maxColumns,
-        maxChars: bounds.maxBytes
-    })
-    if (!read) return null
-    const quoted = cell => '"' + String(cell).replace(/"/g, '""') + '"'
-    return {
-        source: Array.from(read.rows, row => Array.from(row, quoted).join(",")).join("\n") + "\n",
-        sheetName: String(read.sheetName),
-        sheetNames: Array.from(read.sheetNames, String),
-        rowNumbers: Array.from(read.rowNumbers, Number)
-    }
-}
 function stage(target, p) {
     lib.signedIn()
     for (const permission of lib.names(target.importPermission))
@@ -268,7 +246,7 @@ function stage(target, p) {
         if (lib.validUtf8(bytes)) source = file.getString("UTF-8")
         else {
             try {
-                sheet = workbookSheet(bytes, p, bounds)
+                sheet = lib.workbookSheet(bytes, p.sheetName, bounds)
             } catch (error) {
                 return refusal("FILE_UNREADABLE", String(error?.message ?? error))
             }
@@ -848,16 +826,6 @@ const countsOf = items => ({
     failedCount: items.filter(item => item.result === "failed").length,
     skippedCount: items.filter(item => item.result === "skipped").length
 })
-// What a person checks in a file read from a workbook: which of its sheets was read, and the codes it kept as numbers.
-function sourceNote(request) {
-    if (!request.sheetName) return null
-    const names = request.sheetNames || []
-    const sheet = `${ec.l10n.localize("Read from the sheet")} "${lineText(request.sheetName, 100)}" (${names.length} sheets). `
-    const zeros = ec.l10n.localize(
-        "A code that was typed as a number in the workbook (an id, a postal code) has lost its leading zeros: check such columns."
-    )
-    return (names.length > 1 ? sheet : "") + zeros
-}
 function get(target, p) {
     const batch = batchOf(target, p.operationKey, "read")
     const hidden = hiddenFields(target)
@@ -879,7 +847,7 @@ function get(target, p) {
             fileHash: batch.row.fileHash,
             sheetName: batch.request.sheetName || null,
             sheetNames: batch.request.sheetNames || null,
-            sourceNote: sourceNote(batch.request),
+            sourceNote: lib.sourceNote(batch.request),
             headers: batch.request.headers || [],
             mapping: plain(batch.request.mapping),
             defaults: masked(plain(batch.request.defaults), hidden),

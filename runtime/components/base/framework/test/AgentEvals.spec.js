@@ -21,7 +21,7 @@ feature('a service-target experiment scores each output with the dataset scorers
   // score#ExactMatch with no groundTruth answers {score:0, reason:'No expected output'}: a fixed output to score
   const started=call(S+'start#Experiment',{datasetId:'EVAL_T_DS',serviceName:S+'score#ExactMatch',trials:1}),e=one('moqui.agent.AgentExperiment',{experimentId:started.experimentId})
   return{e,results:list('moqui.agent.AgentExperimentResult',{experimentId:e.experimentId}),scores:list('moqui.agent.AgentScore',{experimentId:e.experimentId})}},
- then({e,results,scores}){e.statusId=='EvCompleted';num(e.datasetVersion)==5;results.length==2;results.every(r=>r.statusId==='EvrScored'&&r.outputText.includes('No expected output'))
+ then({e,results,scores}){e.statusId=='EvCompleted';num(e.datasetVersion)==5;results.length==2;results.every(r=>r.statusId==='AerScored'&&r.outputText.includes('No expected output'))
   scores.length==4;scores.every(s=>s.sourceEnumId==='AgssExperiment'&&s.errorText==null);scores.filter(s=>s.scorerId==='CONTAINS').map(s=>num(s.score)).sort().join()=='0.5,1';num(e.passRate)==0.25;Math.abs(num(e.meanScore)-0.375)<1e-9},
 })
 let runId
@@ -102,7 +102,7 @@ feature("an experiment's target service runs with the starter's authorization, a
   login('eval.runner');ec.artifactExecution.disableAuthz();let started;try{started=call(S+'start#Experiment',{datasetId:'EVAL_T_DS',serviceName:S+'score#ExactMatch',trials:1})}finally{login('john.doe');ec.artifactExecution.disableAuthz()}
   login('eval.viewer');ec.artifactExecution.disableAuthz();let checked;try{checked=invoke(S+'advance#Experiments',{experimentId:started.experimentId})}finally{login('john.doe');ec.artifactExecution.disableAuthz()}
   return{results:list('moqui.agent.AgentExperimentResult',{experimentId:started.experimentId}),checked}},
- then({results,checked}){results.length==3;results.every(r=>r.statusId==='EvrFailed'&&r.outputText==null&&r.errorText.includes('not authorized'));checked.error.includes('MONITOR_EVAL_RUN')},
+ then({results,checked}){results.length==3;results.every(r=>r.statusId==='AerFailed'&&r.outputText==null&&r.errorText.includes('not authorized'));checked.error.includes('MONITOR_EVAL_RUN')},
 })
 // SEC-AI-96: an item's text may be another user's (a saved run, whose owner the item names), so an agent experiment's
 // runs are asked without approval.policy, and the agent's policy approves none of their writes, unless policyWrites=Y
@@ -129,7 +129,7 @@ feature("an agent experiment whose runs do not start ends failed",{
   call('create#moqui.agent.AgentDefinition',{agentId:'EVAL_T_DRAWER',agentName:'Drawer only',surfaces:'drawer'})
   const started=call(S+'start#Experiment',{datasetId:'EVAL_T_DS',agentId:'EVAL_T_DRAWER',trials:1})
   return{e:one('moqui.agent.AgentExperiment',{experimentId:started.experimentId}),results:list('moqui.agent.AgentExperimentResult',{experimentId:started.experimentId})}},
- then({e,results}){e.statusId=='EvFailed';results.length==3;results.every(r=>r.statusId==='EvrFailed'&&r.errorText.includes('does not serve'))},
+ then({e,results}){e.statusId=='EvFailed';results.length==3;results.every(r=>r.statusId==='AerFailed'&&r.errorText.includes('does not serve'))},
 })
 // SEC-AI-95: live scoring in the job (no user) runs a scorer of another service as whoever attached it; one whose attach
 // names no one is not run, and its runs wait; and attaching such a scorer to a dataset needs AgentAudit too

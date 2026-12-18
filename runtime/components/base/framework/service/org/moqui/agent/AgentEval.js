@@ -135,44 +135,44 @@ function start(p){
  if(!items.length)throw new Error(ec.l10n.localize('The dataset has no items'));if(items.length*trials>200)throw new Error(ec.l10n.localize('An experiment runs at most 200 items × trials'))
  const e=create('AgentExperiment',{experimentName:p.experimentName||d.datasetName+' v'+version,agentDatasetId:d.agentDatasetId,datasetVersion:version,agentId,serviceName:p.serviceName||null,trials,statusId:'EvRunning',startedByUserId:ec.user.userId,startedDate:now(),resultCount:items.length*trials,doneCount:0,failedCount:0,notes:p.notes||null})
  for(const item of items)for(let t=1;t<=trials;t++){
-  const r=create('AgentExperimentResult',{experimentId:e.experimentId,itemId:item.itemId,trialNum:t,statusId:'EvrPending'})
+  const r=create('AgentExperimentResult',{experimentId:e.experimentId,itemId:item.itemId,trialNum:t,statusId:'AerPending'})
   if(!agentId)continue
   // agent runs start now, as this user (a job run needs AgentUse and AgentAdmin); the job reads them as they end. An
   // item's text may be another user's (a saved run), so its agent's policy approves no write unless the starter said
   // policyWrites=Y: the run is asked without approval.policy, and a write it needs a person for is refused (SEC-AI-96)
   try{const runId=call('org.moqui.agent.AgentServices.start#AgentRun',{agentId,messageText:item.inputText,surface:'job',clientCaps:p.policyWrites==='Y'?null:'screen'}).runId
-   update('AgentExperimentResult',{resultId:r.resultId,agentRunId:runId,statusId:'EvrRunning',startedDate:now()})}
-  catch(err){ec.logger.error('Experiment '+e.experimentId+' item '+item.itemId+' did not start: '+err);update('AgentExperimentResult',{resultId:r.resultId,statusId:'EvrFailed',errorText:String(err).slice(0,4000),endedDate:now()})}
+   update('AgentExperimentResult',{resultId:r.resultId,agentRunId:runId,statusId:'AerRunning',startedDate:now()})}
+  catch(err){ec.logger.error('Experiment '+e.experimentId+' item '+item.itemId+' did not start: '+err);update('AgentExperimentResult',{resultId:r.resultId,statusId:'AerFailed',errorText:String(err).slice(0,4000),endedDate:now()})}
  }
  const x=one('AgentExperiment',{experimentId:e.experimentId});if(!agentId)advanceOne(x,5);else summarize(x)
  return{experimentId:e.experimentId}
 }
 function finishResult(e,r,item,output,cost,scorers){
- update('AgentExperimentResult',{resultId:r.resultId,outputText:output,cost:cost??null,statusId:'EvrScored',endedDate:now()})
+ update('AgentExperimentResult',{resultId:r.resultId,outputText:output,cost:cost??null,statusId:'AerScored',endedDate:now()})
  score(scorers,{experimentId:e.experimentId,resultId:r.resultId,itemId:r.itemId,runId:r.agentRunId,input:item?.inputText||'',output,groundTruth:item?.groundTruth,metadataJson:item?.metadataJson},'AgssExperiment')
 }
 // Reads the runs that ended, calls up to serviceLimit service targets, scores, and ends the experiment when all are done.
 function advanceOne(e,serviceLimit){
  const scorers=scorersOf({agentDatasetId:e.agentDatasetId});let calls=0
  for(const r of rows('AgentExperimentResult',{experimentId:e.experimentId})){
-  if(r.statusId!=='EvrRunning'&&r.statusId!=='EvrPending')continue
+  if(r.statusId!=='AerRunning'&&r.statusId!=='AerPending')continue
   const item=one('AgentDatasetItem',{itemId:r.itemId})
   try{
    if(r.agentRunId){const run=one('AgentRun',{agentRunId:r.agentRunId});if(!run||!TERMINAL[run.statusId])continue
-    if(run.statusId!=='AgrCompleted'){update('AgentExperimentResult',{resultId:r.resultId,statusId:'EvrFailed',errorText:(run.statusId+': '+(run.errorText||run.statusReason||'')).slice(0,4000),cost:num(run.cost),endedDate:now()});continue}
+    if(run.statusId!=='AgrCompleted'){update('AgentExperimentResult',{resultId:r.resultId,statusId:'AerFailed',errorText:(run.statusId+': '+(run.errorText||run.statusReason||'')).slice(0,4000),cost:num(run.cost),endedDate:now()});continue}
     finishResult(e,r,item,runOutput(run),num(run.cost),scorers)
-   }else if(e.serviceName&&r.statusId==='EvrPending'){if(calls++>=serviceLimit)continue
-    update('AgentExperimentResult',{resultId:r.resultId,statusId:'EvrRunning',startedDate:now()})
+   }else if(e.serviceName&&r.statusId==='AerPending'){if(calls++>=serviceLimit)continue
+    update('AgentExperimentResult',{resultId:r.resultId,statusId:'AerRunning',startedDate:now()})
     const out=asPerson(e.serviceName,{input:item?.inputText,metadata:json(item?.metadataJson)})
     finishResult(e,r,item,text(out.output??out.text??out),null,scorers)
    }
-  }catch(err){ec.logger.error('Experiment '+e.experimentId+' result '+r.resultId+' failed: '+err);update('AgentExperimentResult',{resultId:r.resultId,statusId:'EvrFailed',errorText:String(err).slice(0,4000),endedDate:now()})}
+  }catch(err){ec.logger.error('Experiment '+e.experimentId+' result '+r.resultId+' failed: '+err);update('AgentExperimentResult',{resultId:r.resultId,statusId:'AerFailed',errorText:String(err).slice(0,4000),endedDate:now()})}
  }
  summarize(one('AgentExperiment',{experimentId:e.experimentId}))
 }
 function summarize(e){
  const res=rows('AgentExperimentResult',{experimentId:e.experimentId}),scores=rows('AgentScore',{experimentId:e.experimentId}).filter(s=>s.score!=null)
- const done=res.filter(r=>r.statusId==='EvrScored').length,failed=res.filter(r=>r.statusId==='EvrFailed').length,open=res.length-done-failed
+ const done=res.filter(r=>r.statusId==='AerScored').length,failed=res.filter(r=>r.statusId==='AerFailed').length,open=res.length-done-failed
  const mean=scores.length?scores.reduce((a,s)=>a+num(s.score),0)/scores.length:null,pass=scores.length?scores.filter(s=>s.passed==='Y').length/scores.length:null
  const cost=res.reduce((a,r)=>a+(num(r.cost)||0),0),f={experimentId:e.experimentId,doneCount:done,failedCount:failed,meanScore:mean,passRate:pass,cost}
  if(open===0&&e.statusId==='EvRunning')Object.assign(f,{statusId:done?'EvCompleted':'EvFailed',endedDate:now()})
@@ -185,7 +185,7 @@ function advance(p){if(ec.user.userId)need('MONITOR_EVAL_RUN')
  return{experimentCount:list.length}
 }
 function cancel(p){need('MONITOR_EVAL_RUN');const e=one('AgentExperiment',{experimentId:p.experimentId});if(!e||e.statusId!=='EvRunning')throw new Error(ec.l10n.localize('Experiment is not running'))
- for(const r of rows('AgentExperimentResult',{experimentId:e.experimentId}))if(r.statusId==='EvrPending'||r.statusId==='EvrRunning')update('AgentExperimentResult',{resultId:r.resultId,statusId:'EvrFailed',errorText:'Canceled',endedDate:now()})
+ for(const r of rows('AgentExperimentResult',{experimentId:e.experimentId}))if(r.statusId==='AerPending'||r.statusId==='AerRunning')update('AgentExperimentResult',{resultId:r.resultId,statusId:'AerFailed',errorText:'Canceled',endedDate:now()})
  update('AgentExperiment',{experimentId:e.experimentId,statusId:'EvCanceled',endedDate:now()});return{}}
 
 // ---- live scoring: a stable sample (a hash of the run id) of each attached agent's completed runs

@@ -600,6 +600,7 @@ impl Transport for Outbound {
                 timeout: Some(get.timeout),
                 follow_redirects: false,
                 deny_internal: outbound::deny_private_network(""),
+                connect_timeout: None,
             },
             Some(&Abort::new(move || abort())),
         )
