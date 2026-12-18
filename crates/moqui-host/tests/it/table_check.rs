@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The table check on Postgres (plans/Data-Model-Review2.md step 1): the column types and the indexes it makes read back
+//! The table check on Postgres (plans/archive/Data-Model-Review2.md step 1): the column types and the indexes it makes read back
 //! as the model has them, and a later start adds what a large table lacks in the online forms.
 
 #![cfg(all(unix, feature = "embedded-postgres"))]

@@ -1,8 +1,12 @@
 # Data model review 2: what settles before 0.1.0
 
-A second review, of 2026-12-18, raised 25 points after [Data-Model-Review](archive/Data-Model-Review.md) was archived. Each
+Archived 2026-12-18, built through step 7. What it leaves is in [Remaining-Work](../Remaining-Work.md#data-model-before-010)
+(the review of relationships and foreign keys, MySQL's lock waits), [Future-Plans](../Future-Plans.md#data-model) (the edit
+checks of groups 3 to 6) and [Testing-Needed](../Testing-Needed.md#java-import) (the import on real data).
+
+A second review, of 2026-12-18, raised 25 points after [Data-Model-Review](Data-Model-Review.md) was archived. Each
 was checked against the code that day and gone over with the user. After 0.1.0 a key, a name, a type, a unique index or a
-foreign key cannot change ([Build-Test](../docs/Build-Test.md#changing-the-model-after-010)), so what freezes is settled
+foreign key cannot change ([Build-Test](../../docs/Build-Test.md#changing-the-model-after-010)), so what freezes is settled
 here. Databases made before 0.1.0 are disposable (R28): nothing migrates in place, but the Java import sets follow each
 change.
 
@@ -17,7 +21,7 @@ change.
 | 4. Mantle fields | Built December 18 |
 | 5. The sweep: shapes, lifecycles, the listed names | Built December 18 |
 | 6. Finds and locking | Finds built and the locking convention written December 18; of the [edits with no check](#edits-with-no-check), groups 1 and 2 are built |
-| 7. Close | Regression suites, lints, import evidence and both databases pass December 18; the edit checks and the import rehearsal are in [Remaining-Work](Remaining-Work.md#data-model-before-010) |
+| 7. Close | Built December 18: regression suites, lints, import evidence, the changed acceptance specs, and every data file on both databases |
 
 ## Decisions
 
@@ -55,7 +59,7 @@ Item 23: the labels were right. `nontransactional` is documented to include mast
 have it rightly; what was missing was `use="logging"`, which the real logs now have (`EntityAuditLog`, `Visit`, `LlmCall`,
 `ServiceJobRun`, `SecretAccessLog`, `DatabaseAudit`, `ArtifactAuthzFailure`, `UserLoginHistory`), and the lint goes by it. Item 7:
 a table partitioned by time in the database, its key wider than the model's, works with the model unchanged
-([Run-Deploy](../docs/Run-Deploy.md#logs-that-grow)), so no key needed a date.
+([Run-Deploy](../../docs/Run-Deploy.md#logs-that-grow)), so no key needed a date.
 
 Step 3: the extensions are read with their work effort or request in one view (`WorkEffortAndMethod`,
 `WorkEffortAndProduction`, `RequestAndOrderChange`, `RequestItemAndOrderChange`) and written through one module each
@@ -119,7 +123,7 @@ parameter is an addition, at any time.
 | 6. Service settings | `save#ServiceQueue`, `save#CaseTemplate`, `save#AssignmentRule`, `store#CallQueue`, `store#VoiceTrunk`, `store#IvrMenu`, `save#Definition` (reports), `update#DataDocument`, `update#GitRepository` | Few people edit these; the audit log has most |
 
 Built December 18: groups 1 and 2 (sales agreements had the check), by an optional `lastUpdatedStamp` that the form sends and the service compares under a lock (the
-convention in [Practices-App-Dev](../docs/dev/Practices-App-Dev.md#failure-tolerance-and-errors)), not by
+convention in [Practices-App-Dev](../../docs/dev/Practices-App-Dev.md#failure-tolerance-and-errors)), not by
 `optimistic-lock` on the entities, which status changes, totals and jobs write too.
 
 ## Order of work

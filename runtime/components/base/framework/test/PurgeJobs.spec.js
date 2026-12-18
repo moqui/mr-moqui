@@ -1,4 +1,4 @@
-// The purge jobs of visits and the audit log (plans/Data-Model-Review2.md step 2): what they keep by default, and what a
+// The purge jobs of visits and the audit log (plans/archive/Data-Model-Review2.md step 2): what they keep by default, and what a
 // retention removes.
 const VISIT = "moqui.server.Visit"
 const LOG = "moqui.entity.EntityAuditLog"

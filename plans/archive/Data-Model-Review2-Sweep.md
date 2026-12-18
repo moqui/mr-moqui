@@ -1,14 +1,14 @@
 # Data model review 2: decided changes that were not built
 
 Step 0 of [Data-Model-Review2](Data-Model-Review2.md): every change of the archived
-[domain files](archive/data-model-review/README.md) compared with the entity definitions on 2026-12-18. Four readers made
+[domain files](data-model-review/README.md) compared with the entity definitions on 2026-12-18. Four readers made
 the lists and a sample was checked by hand; counts of files are word matches, so upper bounds. Most of what the domain
 files decided is built (about 600 changes checked). What follows is not, beyond the items already in the plan. No note
 says these were dropped on purpose. Abbreviations: FC, FX, FM are Framework-Core, -Content and -Comms; the others are the
 domain files by name.
 
 **Decided by the user, 2026-12-18.** A: all of it. B: all of it. C: the fields the review's mechanical list names
-([Mechanical](archive/data-model-review/Mechanical.md)): `*Hash`, `disabled`, `comments`; the rest keep their names. D and
+([Mechanical](data-model-review/Mechanical.md)): `*Hash`, `disabled`, `comments`; the rest keep their names. D and
 E: kept as they are.
 
 ## A. Shape and meaning
@@ -70,7 +70,7 @@ Moves of facts, joins, keys, types that cut or misread data, and removals.
 
 ## D. Keys nothing shares
 
-Already in [Remaining-Work](Remaining-Work.md#data-model-before-010) as undecided: about 60 keys named with a bare word
+Already in [Remaining-Work](../Remaining-Work.md#data-model-before-010) as undecided: about 60 keys named with a bare word
 (`jobId`, `callId`, `modelId`, `environmentId`, `leaseId`, `skillId`), and `rowSeqId` on two People entities. Each domain
 file calls them free to leave.
 

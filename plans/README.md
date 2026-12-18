@@ -14,12 +14,14 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
 - The data model review is built through Step 9: [Data-Model-Review](archive/Data-Model-Review.md) (December 12 to 16,
   2026) is archived with its [domain files](archive/data-model-review/README.md), baseline and import records, after a
   whole import rehearsal on a real Java database. What is open is in [Remaining-Work](Remaining-Work.md#data-model-before-010)
-  (keys and companions to settle before 0.1.0), [Future-Plans](Future-Plans.md#data-model) and
+  (what to settle before 0.1.0), [Future-Plans](Future-Plans.md#data-model) and
   [Testing-Needed](Testing-Needed.md#java-import); the rule for changes after 0.1.0 is in
   [Build-Test](../docs/Build-Test.md#changing-the-model-after-010), the import and compatibility scripts in
   [scripts/data-model](../scripts/data-model/README.md).
-- [Data-Model-Review2](Data-Model-Review2.md) is the follow-up of 2026-12-18: 25 points (PostgreSQL types and collation,
-  indexes, the decided extensions that were not built, due dates, log tables), decided with the user, all for 0.1.0.
+- [Data-Model-Review2](archive/Data-Model-Review2.md) is the follow-up of 2026-12-18, built and archived the same day: 25 points
+  (PostgreSQL types and collation, indexes, extensions, due dates, log tables) and [what a sweep found
+  unbuilt](archive/Data-Model-Review2-Sweep.md). It leaves [the review of relationships and foreign
+  keys](Remaining-Work.md#the-review-of-relationships-and-foreign-keys), for before 0.1.0.
 
 **Three reviews of December 14 and 15**
 - [Big-Reviews1.md](Big-Reviews1.md) is the pass after the data model: the significant findings of the
