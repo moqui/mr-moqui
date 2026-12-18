@@ -298,11 +298,11 @@ fn a_call_on_two_nodes_carries_media_both_ways_and_changes_a_layer_at_the_leg_no
     let mut john = Peer::new(open_socket(http, &john_cookie), &call_id, &caller_leg);
     let mut callee = Peer::new(open_socket(leg_node.http, &callee_cookie), &call_id, &callee_leg);
     john.join_with_video();
-    // john's leg is in the origin's room before the callee's connection is told to it
-    let joined = run_until(&mut [&mut john], Duration::from_secs(10), |p| {
-        p[0].frame("joined").is_some()
+    // john's media connects at the origin before the callee joins, so before the leg node links the room
+    let connected = run_until(&mut [&mut john], Duration::from_secs(10), |p| {
+        p[0].frame("connected").is_some()
     });
-    assert!(joined, "john joins at the origin: {:?}", john.frames);
+    assert!(connected, "john connects at the origin: {:?}", john.frames);
     callee.join();
     // the layer the leg node sends depends on its estimate of the callee's link (mid or high on a busy loopback)
     let layered = |len: Option<usize>| len.is_some_and(|n| n == VIDEO_LAYER_BYTES[1] || n == VIDEO_LAYER_BYTES[2]);
@@ -341,18 +341,22 @@ fn a_call_on_two_nodes_carries_media_both_ways_and_changes_a_layer_at_the_leg_no
         .iter()
         .any(|f| f["rtc"] == json!("track") && f["callLegId"] == json!(caller_leg) && f["kind"] == json!("video")));
     // the room's frames cross the link both ways. The callee's connection is told by the leg node to the origin: the
-    // leg node links as the callee joins, before it connects. john's connection is not waited for, since it may come
-    // before the origin has the link (a frame is spread to the links the room has then); his raised hand, sent once
-    // media flows, is told by the origin to the leg node.
+    // leg node links as the callee joins, before it connects. john's connection came before the link, so the leg node
+    // asks the origin for the legs connected there as the callee joins; his raised hand, sent once media flows, is
+    // told by the origin to the leg node.
     let participant = |frames: &[serde_json::Value], leg: &str| {
         frames
             .iter()
             .any(|f| f["rtc"] == json!("participant") && f["callLegId"] == json!(leg) && f["connected"] == json!(true))
     };
     let told = run_until(&mut [&mut john, &mut callee], Duration::from_secs(10), |p| {
-        participant(&p[0].frames, &callee_leg)
+        participant(&p[0].frames, &callee_leg) && participant(&p[1].frames, &caller_leg)
     });
-    assert!(told, "the callee's connection at the origin: {:?}", john.frames);
+    assert!(
+        told,
+        "each connection told to the other node: {:?} {:?}",
+        john.frames, callee.frames
+    );
     john.send(json!({"rtc": "hand", "id": 4, "raised": true}));
     let raised = run_until(&mut [&mut john, &mut callee], Duration::from_secs(10), |p| {
         p[1].frames

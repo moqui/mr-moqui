@@ -55,6 +55,7 @@ fn driver(factory: &Arc<ExecutionContextFactory>) -> Driver<'_> {
         revoke: None,
         media: Media::default(),
         notices: RoomNotices::default(),
+        connected: HashMap::new(),
         stages: HashMap::new(),
         follows: HashMap::new(),
         presenter_guests: std::collections::HashSet::new(),
@@ -205,6 +206,52 @@ fn a_joining_leg_gets_the_stage_once() {
     let sent = take_sent();
     assert_eq!(to(&sent, 3, "stage").len(), 1);
     assert!(to(&sent, 1, "stage").is_empty());
+}
+
+/// A leg that joins after another's media connected is told of it, on this node and, on a leg node, by the call's
+/// media node's answer; a leg that left is not told of.
+#[test]
+fn a_leg_that_joins_later_is_told_who_is_connected() {
+    let ctx = ExecutionContextFactory::test_context();
+    let mut d = driver(ctx.factory());
+    add_leg(&mut d, "A", 1, true, false);
+    add_leg(&mut d, "L", 9, true, false);
+    d.event(moqui_rtc::SfuEvent::Connected {
+        key: LegKey::new(ROOM, "A"),
+        generation: 1,
+    });
+    d.command(Command::CloseLeg {
+        room: ROOM.to_string(),
+        leg: "L".to_string(),
+    });
+    take_sent();
+    let join = json!({"rtc":"join","direct":true,"boundMemberScreen":true,"boundGuest":false});
+    d.frame(route(2), ROOM, "B", 1, "", &join);
+    let told = to(&take_sent(), 2, "participant");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(
+        (&told[0]["callLegId"], &told[0]["connected"], &told[0]["to"]),
+        (&json!("A"), &json!(true), &json!("B"))
+    );
+
+    // on a leg node, the media node answers with the legs connected there (C, on another leg node), and the joiner
+    // hears of each it was not told of yet
+    d.command(Command::RoomFrame {
+        room: ROOM.to_string(),
+        from: "node-0".to_string(),
+        except: None,
+        frame: json!({"rtc":"participantState","leg":"B","connected":["A","B","C"]}),
+        notice: None,
+    });
+    let mut told: Vec<Json> = to(&take_sent(), 2, "participant")
+        .into_iter()
+        .map(|f| f["callLegId"].clone())
+        .collect();
+    told.sort_by_key(ToString::to_string);
+    assert_eq!(told, [json!("A"), json!("C")], "not its own leg");
+    // and a later joiner here is told of C too, with no answer needed
+    d.frame(route(3), ROOM, "D", 1, "", &join);
+    assert_eq!(to(&take_sent(), 3, "participant").len(), 3, "A, B and C");
 }
 
 fn screen_stage(revision: u64, leg: &str, ink_mode: &str) -> Json {
