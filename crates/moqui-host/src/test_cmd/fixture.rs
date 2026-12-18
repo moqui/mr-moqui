@@ -189,7 +189,10 @@ fn scratch_runtime(runtime: &Path) -> Result<PathBuf, Error> {
     let built = (|| -> Result<(), Error> {
         std::fs::create_dir_all(layout::set_dir(&scratch, Set::Addon))
             .map_err(io("could not create the scratch runtime"))?;
-        std::fs::create_dir_all(scratch.join("db")).map_err(io("could not create the scratch db directory"))?;
+        let cluster = scratch.join("db/embedded");
+        moqui_lib::private_fs::create_dir_all(&cluster).map_err(io("could not create the scratch db directory"))?;
+        std::fs::write(cluster.join(crate::db::embedded::SCRATCH_MARK), "")
+            .map_err(io("could not mark the scratch cluster"))?;
         copy_files(&runtime.join("conf"), &scratch.join("conf"))?;
         for set in Set::ALL {
             let dir = layout::set_dir(runtime, set);
