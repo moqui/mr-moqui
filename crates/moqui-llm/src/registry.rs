@@ -435,6 +435,14 @@ impl Registry {
                         .push(format!("LlmModel {id} cacheTtl {text} is not 1h or 5m")),
                 }
             }
+            if let Some(text) = text_of(row, "promptCacheTtl") {
+                match super::conf::prompt_cache_ttl(&text) {
+                    Some(ttl) => behavior.prompt_cache_ttl = Some(ttl),
+                    None => self
+                        .problems
+                        .push(format!("LlmModel {id} promptCacheTtl {text} is not 30m or 12h")),
+                }
+            }
             set_some(&mut behavior.image_max_side, positive(row, "imageMaxSide"));
             set_some(
                 &mut model.chars_per_token,

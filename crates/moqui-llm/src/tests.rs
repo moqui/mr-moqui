@@ -40,14 +40,14 @@ const CONF: &str = r#"<moqui-conf><llm-facade>
         <header name="anthropic-version" value="2023-06-01"/></endpoint>
     <endpoint id="bad" protocol="smoke-signals" url="http://x"/>
     <model id="local-qwen" endpoint="local" name="qwen3.8-27b" tier="balanced" context-window="32768" max-output="6144"
-            tool-mode="json" screen-size="100x30" max-tool-calls="12">
+            tool-mode="json" screen-size="100x30" max-tool-calls="12" prompt-cache-ttl="12h">
         <api-config>{"chat_template_kwargs":{"preserve_thinking":true}}</api-config>
         <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
         <reasoning level="medium">not json</reasoning>
     </model>
     <model id="hosted-sonnet" endpoint="hosted" name="claude-sonnet-5" tier="thorough" price-input="3" price-cached-input="0.3"
             price-cache-write="3.75" price-output="15" cache-ttl="5m"/>
-    <model id="unnamed" endpoint="local" tier="fast" cache-ttl="2h"/>
+    <model id="unnamed" endpoint="local" tier="fast" cache-ttl="2h" prompt-cache-ttl="1d"/>
     <model id="orphan" endpoint="nowhere" name="x"/>
     <bind feature="assist" model="local-qwen" fallback="hosted-sonnet" reasoning="medium"/>
     <bind feature="title" model="unnamed" reasoning="none"/>
@@ -103,6 +103,10 @@ fn the_conf_reads_its_entries_and_names_the_bad_ones() {
     assert_eq!(sonnet.behavior.cache_ttl, CacheTtl::FiveMinutes);
     assert_eq!(qwen.behavior.cache_ttl, CacheTtl::Hour);
     assert_eq!(conf.model("unnamed").unwrap().behavior.cache_ttl, CacheTtl::Hour);
+    // OpenAI's is sent only where set, and as 30m or 12h
+    assert_eq!(qwen.behavior.prompt_cache_ttl.as_deref(), Some("12h"));
+    assert_eq!(sonnet.behavior.prompt_cache_ttl, None);
+    assert_eq!(conf.model("unnamed").unwrap().behavior.prompt_cache_ttl, None);
 
     assert_eq!(conf.bind("assist").unwrap().reasoning, ReasoningLevel::Medium);
     assert_eq!(conf.limits.user_daily_tokens, 1000);
@@ -121,7 +125,11 @@ fn the_conf_reads_its_entries_and_names_the_bad_ones() {
         problems.contains("model unnamed cache-ttl 2h is not 1h or 5m"),
         "{problems}"
     );
-    assert_eq!(conf.problems.len(), 4, "{problems}");
+    assert!(
+        problems.contains("model unnamed prompt-cache-ttl 1d is not 30m or 12h"),
+        "{problems}"
+    );
+    assert_eq!(conf.problems.len(), 5, "{problems}");
 }
 
 /// A key sent over plain http off this machine is a problem of the conf (logged at boot), naming the scheme, host and
@@ -317,6 +325,7 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
             ("modelId", "local-qwen"),
             ("priceInput", "0.1"),
             ("cacheTtl", "5m"),
+            ("promptCacheTtl", "30m"),
             ("reasoningJson", r#"{"high":{"reasoning_effort":"high"}}"#),
         ],
     );
@@ -365,6 +374,11 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
     // a row's cache TTL overrides the conf's, either way
     assert_eq!(qwen.behavior.cache_ttl, CacheTtl::FiveMinutes);
     assert_eq!(registry.models["hosted-sonnet"].conf.behavior.cache_ttl, CacheTtl::Hour);
+    assert_eq!(
+        qwen.behavior.prompt_cache_ttl.as_deref(),
+        Some("30m"),
+        "the row's over the conf's 12h"
+    );
     assert_eq!(qwen.name, "qwen3.8-27b");
     assert_eq!(
         qwen.reasoning.keys().copied().collect::<Vec<_>>(),
@@ -565,6 +579,7 @@ fn cost_counts_cached_input_and_cache_writes_at_their_prices() {
         cached_input: 80_000,
         cache_write: 10_000,
         cache_write_1h: 0,
+        cache_write_12h: 0,
         output: 2_000,
         reasoning: 500,
     };
@@ -576,6 +591,12 @@ fn cost_counts_cached_input_and_cache_writes_at_their_prices() {
         ..usage
     };
     assert_eq!(usage::cost(&prices, &hour), Some(dec("0.135")));
+    // 6k kept twelve hours cost 2.5 times the input price: 4k at 3.75 and 6k at 7.5
+    let half_day = Usage {
+        cache_write_12h: 6_000,
+        ..usage
+    };
+    assert_eq!(usage::cost(&prices, &half_day), Some(dec("0.144")));
     // no cache prices: the input price
     let plain = Prices {
         cached_input: None,

@@ -482,9 +482,12 @@ impl ProviderEvent {
                     "output": usage.output,
                     "reasoning": usage.reasoning,
                 });
-                // only Anthropic's 1-hour cache has it
+                // only Anthropic's 1-hour cache and OpenAI's 12-hour one have them
                 if usage.cache_write_1h > 0 {
                     event["cache_write_1h"] = json!(usage.cache_write_1h);
+                }
+                if usage.cache_write_12h > 0 {
+                    event["cache_write_12h"] = json!(usage.cache_write_12h);
                 }
                 event
             }

@@ -3362,6 +3362,15 @@ long tool call, such as a container build, and over a user's pause. A 1-hour wri
 5-minute one 1.25 times (`price-cache-write`), and a call's cost counts each at its own; a read costs the same either
 way and starts the time again.
 
+`prompt-cache-ttl` (`LlmModel.promptCacheTtl`) is OpenAI's prompt cache lifetime, sent as `prompt_cache_options.ttl` on
+Chat Completions and Responses: `30m` or `12h` (Responses only; Chat Completions takes `30m`), for GPT-5.6 and later.
+Unset, nothing is sent, as a model that does not take it refuses the call. OpenAI reports its cache writes within the
+input (`cache_write_tokens`), and a call's cost counts them at `price-cache-write`; a 12-hour write costs 2.5 times the
+input price where the usage counts it apart (`cache_write_tokens_details.ttl_12h_tokens`), else it is costed at
+`price-cache-write` too. Earlier models (GPT-5.5 and before) keep their cache up to 24 hours with the deprecated
+`prompt_cache_retention`, which is no attribute: an `<api-config>` sends it (`{"prompt_cache_retention": "24h"}`), and
+for an organization without zero data retention 24 hours is already their default where they take it.
+
 System › LLM › **Models** › a model: Test (one small call), Probe Capabilities (a tiny live request for each
 capability, each verdict kept with its evidence unless an admin set one) and, after a probe, the context the model's
 server reports it runs the model with, for an OpenAI-compatible endpoint (`crates/moqui-llm/src/provider/reported.rs`):

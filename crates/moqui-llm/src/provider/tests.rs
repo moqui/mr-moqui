@@ -104,6 +104,9 @@ fn reply_summary(reply: &Reply) -> Json {
     if reply.usage.cache_write_1h > 0 {
         summary["usage"]["cache_write_1h"] = json!(reply.usage.cache_write_1h);
     }
+    if reply.usage.cache_write_12h > 0 {
+        summary["usage"]["cache_write_12h"] = json!(reply.usage.cache_write_12h);
+    }
     summary
 }
 
@@ -596,6 +599,54 @@ fn the_cache_key_is_sent_by_the_models_prompt_cache_key() {
     assert_eq!(body(&responses)["prompt_cache_key"], "100250");
     responses.model.behavior.prompt_cache_key = Some(false);
     assert!(body(&responses).get("prompt_cache_key").is_none());
+}
+
+/// OpenAI's `prompt_cache_options.ttl` goes on Chat Completions and Responses only when the model sets
+/// `prompt-cache-ttl`; the usage reads the cache writes within the input, and Responses' 12-hour ones apart.
+#[test]
+fn openai_prompt_cache_ttl_is_sent_only_when_set_and_cache_writes_are_read() {
+    for protocol in [ProtocolId::ChatCompletions, ProtocolId::Responses] {
+        let mut target = target("gpt", protocol, "https://api.openai.com");
+        let request = full_request(&target, Vec::new());
+        let encode = |target: &Target| match protocol {
+            ProtocolId::ChatCompletions => ChatCompletions.encode(&request, target).unwrap().body,
+            _ => Responses.encode(&request, target).unwrap().body,
+        };
+        assert!(encode(&target).get("prompt_cache_options").is_none(), "{protocol:?}");
+        target.model.behavior.prompt_cache_ttl = Some("12h".to_string());
+        assert_eq!(
+            encode(&target)["prompt_cache_options"],
+            json!({"ttl": "12h"}),
+            "{protocol:?}"
+        );
+    }
+
+    let usage = super::responses::usage_of(&json!({"input_tokens": 9000, "output_tokens": 50,
+        "input_tokens_details": {"cached_tokens": 4000, "cache_write_tokens": 3000,
+            "cache_write_tokens_details": {"ttl_30m_tokens": 1000, "ttl_12h_tokens": 2000}}}));
+    assert_eq!(
+        (
+            usage.input,
+            usage.cached_input,
+            usage.cache_write,
+            usage.cache_write_12h
+        ),
+        (9000, 4000, 3000, 2000)
+    );
+    let usage = super::chat_completions::usage_of(
+        &json!({"prompt_tokens": 9000, "completion_tokens": 50,
+            "prompt_tokens_details": {"cached_tokens": 4000, "cache_write_tokens": 3000}}),
+        None,
+    );
+    assert_eq!(
+        (
+            usage.input,
+            usage.cached_input,
+            usage.cache_write,
+            usage.cache_write_12h
+        ),
+        (9000, 4000, 3000, 0)
+    );
 }
 
 #[test]

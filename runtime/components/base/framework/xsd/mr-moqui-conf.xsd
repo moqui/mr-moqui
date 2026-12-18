@@ -1823,6 +1823,13 @@ along with this software (see the LICENSE.md file). If not, see
                     </xs:documentation></xs:annotation><xs:simpleType><xs:restriction base="xs:token">
                     <xs:enumeration value="1h"/><xs:enumeration value="5m"/>
                 </xs:restriction></xs:simpleType></xs:attribute>
+                <xs:attribute name="prompt-cache-ttl"><xs:annotation><xs:documentation>OpenAI's prompt cache lifetime,
+                    sent as prompt_cache_options.ttl by chat-completions and responses: 30m or 12h (Responses only; Chat
+                    Completions takes 30m). Unset sends none: a model that does not take it (before GPT-5.6) refuses the
+                    call. A 12-hour write costs 2.5 times the input price where the usage counts it apart, else it is
+                    costed at price-cache-write.</xs:documentation></xs:annotation><xs:simpleType><xs:restriction
+                    base="xs:token"><xs:enumeration value="30m"/><xs:enumeration value="12h"/>
+                </xs:restriction></xs:simpleType></xs:attribute>
                 <xs:attribute name="image-max-side" type="xs:string" default="1568"><xs:annotation><xs:documentation>The
                     long side of an image sent to the model, in pixels: a larger image is scaled down to it. 256 to
                     2576, what Claude 4.7 and later take.</xs:documentation></xs:annotation></xs:attribute>

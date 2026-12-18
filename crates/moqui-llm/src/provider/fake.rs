@@ -585,6 +585,7 @@ impl FakeReader {
                             cached_input: cached,
                             cache_write: 0,
                             cache_write_1h: 0,
+                            cache_write_12h: 0,
                             output: tokens(output),
                             reasoning: 0,
                         };
@@ -678,6 +679,7 @@ impl Decoder for FakeDecoder {
                     cached_input: count(event.get("cached_input")),
                     cache_write: count(event.get("cache_write")),
                     cache_write_1h: count(event.get("cache_write_1h")),
+                    cache_write_12h: count(event.get("cache_write_12h")),
                     output: count(event.get("output")),
                     reasoning: count(event.get("reasoning")),
                 }));

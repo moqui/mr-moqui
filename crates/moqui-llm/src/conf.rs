@@ -208,6 +208,11 @@ impl CacheTtl {
     }
 }
 
+/// OpenAI's `prompt_cache_options.ttl` as `text` gives it: `30m` or `12h`.
+pub fn prompt_cache_ttl(text: &str) -> Option<String> {
+    matches!(text, "30m" | "12h").then(|| text.to_string())
+}
+
 /// A secret that does not show in `Debug` output.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Secret(pub String);
@@ -392,6 +397,9 @@ pub struct ModelBehavior {
     pub prompt_cache_key: Option<bool>,
     /// `cache-ttl`: how long the prompt cache of an Anthropic model keeps a call's prefix, an hour unless 5m is set.
     pub cache_ttl: CacheTtl,
+    /// `prompt-cache-ttl`: OpenAI's `prompt_cache_options.ttl`, `30m` or `12h`, sent by Chat Completions and Responses;
+    /// `None` sends none (a model that does not take it refuses the call).
+    pub prompt_cache_ttl: Option<String>,
     /// `image-max-side`: the long side of an image as sent, in pixels; `None` is 1568 ([`crate::images::DEFAULT_SIDE`]),
     /// and 2576 the most ([`crate::images::STORED_SIDE`]).
     pub image_max_side: Option<u32>,
@@ -1343,6 +1351,14 @@ fn model_from(element: &MNode, problems: &mut Vec<String>) -> Result<ModelConf, 
                 "llm-facade model {id} cache-ttl {text} is not 1h or 5m; 1h is used"
             )),
         },
+    }
+    if let Some(text) = attr(element, "prompt-cache-ttl") {
+        match prompt_cache_ttl(&text) {
+            Some(ttl) => behavior.prompt_cache_ttl = Some(ttl),
+            None => problems.push(format!(
+                "llm-facade model {id} prompt-cache-ttl {text} is not 30m or 12h; none is sent"
+            )),
+        }
     }
     behavior.image_max_side = number(element, "image-max-side");
     model.chars_per_token = number(element, "chars-per-token");
