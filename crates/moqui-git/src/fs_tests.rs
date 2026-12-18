@@ -159,3 +159,65 @@ fn a_fetch_errors_text_has_no_password() {
     assert!(redacted.contains("https://***@git.example.com/own.git"), "{redacted}");
     assert!(redacted.contains("https://git.example.com/x"), "{redacted}");
 }
+
+/// A fetch's error has a kind a deploy records it by: a branch or repository the remote does not have is `NotFound`,
+/// a credential it asks for or refuses `Unauthorized`, and a connection that fails a fault.
+#[test]
+fn a_fetch_error_says_not_found_or_unauthorized() {
+    use moqui_core::context::ErrorKind;
+    let kind_of = |url: &str, branch: &str, token: Option<&str>| {
+        let dir = std::env::temp_dir().join(format!(
+            "moqui-git-fs-kind-{}-{}",
+            std::process::id(),
+            url.len() + branch.len()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let credentials = Credentials {
+            username: None,
+            token: token.map(str::to_string),
+        };
+        let err = fetch(&dir, url, branch, &credentials, false, None, &|| Ok(()))
+            .err()
+            .expect("the fetch fails");
+        let _ = std::fs::remove_dir_all(&dir);
+        (err.kind(), err.to_string())
+    };
+    // a repository with no such branch
+    let (source, _) = repo("kind-source");
+    let url = source.display().to_string();
+    let (kind, text) = kind_of(&url, "main", None);
+    assert_eq!(kind, ErrorKind::NotFound, "{text}");
+    let _ = std::fs::remove_dir_all(&source);
+    // an HTTP remote that answers 404, 401 with no token and with one, and 500
+    for (status, token, expected) in [
+        ("404 Not Found", None, ErrorKind::NotFound),
+        ("401 Unauthorized", None, ErrorKind::Unauthorized),
+        ("401 Unauthorized", Some("t0ken"), ErrorKind::Unauthorized),
+        ("403 Forbidden", None, ErrorKind::Unauthorized),
+        ("500 Internal Server Error", None, ErrorKind::General),
+    ] {
+        let port = answering(status);
+        let (kind, text) = kind_of(&format!("http://127.0.0.1:{port}/r.git"), "main", token);
+        assert_eq!(kind, expected, "{status} {token:?}: {text}");
+        assert!(!text.contains("t0ken"), "{text}");
+    }
+}
+
+/// A port whose server answers every request with `status` and nothing else.
+fn answering(status: &'static str) -> u16 {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(8) {
+            let Ok(mut stream) = stream else { continue };
+            let mut buffer = [0u8; 4096];
+            let _ = stream.read(&mut buffer);
+            let reply = format!(
+                "HTTP/1.1 {status}\r\nWWW-Authenticate: Basic realm=\"git\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    port
+}

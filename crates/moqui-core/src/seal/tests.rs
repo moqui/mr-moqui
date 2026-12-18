@@ -772,6 +772,22 @@ fn stub_systemd_creds(dir: &std::path::Path) -> String {
     path.display().to_string()
 }
 
+/// A program that refuses before it reads its input is reported by its own words, not as a pipe that broke while the
+/// input was written: in a busy run the TPM stub's "no TPM" had been lost so.
+#[cfg(unix)]
+#[test]
+fn a_program_that_refuses_before_reading_its_input_says_why() {
+    let scratch = Scratch::new();
+    let command = stub_systemd_creds(&scratch.0);
+    std::fs::write(scratch.0.join("fail"), "").unwrap();
+    // more than a pipe holds, so the write is still going when the program has ended
+    let input = vec![b'x'; 1 << 20];
+    let error = super::methods::tpm::run(&command, &["decrypt"], &input)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no TPM"), "{error}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_tpm_first_start_holds_the_shares_once_and_a_failed_unseal_waits_for_the_recovery_shares() {
