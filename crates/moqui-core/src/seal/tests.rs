@@ -788,6 +788,25 @@ fn a_program_that_refuses_before_reading_its_input_says_why() {
     assert!(error.contains("no TPM"), "{error}");
 }
 
+/// A program that ends with success without reading its input answered nothing of it: an error, never its empty output
+/// taken for the answer.
+#[cfg(unix)]
+#[test]
+fn a_program_that_succeeds_without_reading_its_input_is_an_error() {
+    let scratch = Scratch::new();
+    let path = scratch.0.join("systemd-creds");
+    std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // more than a pipe holds, so the write is still going when the program has ended
+    let input = vec![b'x'; 1 << 20];
+    let command = path.display().to_string();
+    let error = super::methods::tpm::run(&command, &["decrypt"], &input)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("ended before reading its input"), "{error}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_tpm_first_start_holds_the_shares_once_and_a_failed_unseal_waits_for_the_recovery_shares() {

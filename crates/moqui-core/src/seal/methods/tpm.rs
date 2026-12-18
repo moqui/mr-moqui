@@ -68,10 +68,11 @@ pub(crate) fn run(command: &str, args: &[&str], input: &[u8]) -> Result<Zeroizin
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|err| Error::new(format!("could not run {command}")).with_source(err))?;
+    // it ended without reading all its input: a refusal at once, which its status and error output say, or no answer
+    let mut unread = false;
     if let Some(mut stdin) = child.stdin.take() {
         match stdin.write_all(input) {
-            // it ended without reading its input (it refused at once): its status and its error output say why
-            Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => {}
+            Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => unread = true,
             Err(err) => return Err(Error::new(format!("could not write to {command}")).with_source(err)),
             Ok(()) => {}
         }
@@ -108,6 +109,10 @@ pub(crate) fn run(command: &str, args: &[&str], input: &[u8]) -> Result<Zeroizin
             args.first().copied().unwrap_or_default(),
             stderr.trim()
         )));
+    }
+    // a success with its input unread answered nothing of it
+    if unread {
+        return Err(Error::new(format!("{command} ended before reading its input")));
     }
     Ok(stdout)
 }
