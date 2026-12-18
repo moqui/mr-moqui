@@ -213,5 +213,15 @@ mod tests {
             conf.contains(&format!("agent-build-target-mb=\"{}\"", settings.agent_build_target_mb)),
             "MoquiConf.xml's agent-build-target-mb is the default"
         );
+        let xsd = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../base/framework/xsd/mr-moqui-conf.xsd"
+        );
+        let xsd = std::fs::read_to_string(xsd).unwrap();
+        let declared = format!(
+            "<xs:attribute name=\"agent-build-target-mb\" type=\"xs:string\" default=\"{}\">",
+            settings.agent_build_target_mb
+        );
+        assert!(xsd.contains(&declared), "the conf schema's default is the same");
     }
 }
