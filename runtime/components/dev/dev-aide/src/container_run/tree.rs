@@ -458,6 +458,15 @@ impl TreeCopy {
         hash_of(self.entries.iter())
     }
 
+    /// What tells the tree that a run of the specs of the component at `own` in it (`runtime/components/dev/example`) is given
+    /// from another: [`Self::hash`] without the spec files (`*.spec.js`) in the `test` folders of the other components, which such
+    /// a run never runs. Their libraries, fixtures and data stay in it, as a spec may load them. So a run counts for a landing
+    /// whose only other change is a spec of another component.
+    #[must_use]
+    pub fn spec_hash(&self, own: &str) -> String {
+        self.hash_where(|path| !others_spec(path, own))
+    }
+
     /// [`Self::hash`] of the files `listed` alone, which came from one tree to `place`.
     fn part_hash(&self, listed: &[String], place: &str) -> String {
         let targets: BTreeSet<String> = listed.iter().map(|path| below(place, path)).collect();
@@ -963,6 +972,19 @@ pub struct Made {
     pub notes: Vec<String>,
     /// The session's worktrees that are in it.
     pub worktrees: Vec<InTree>,
+}
+
+/// Whether `path` is a spec file (`*.spec.js`, of the server or the client, acceptance too) in the `test` folder of a component
+/// of the runtime's sets other than the one at `own`.
+pub(crate) fn others_spec(path: &str, own: &str) -> bool {
+    let mut parts = path.split('/');
+    let top = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next());
+    let in_test = matches!(
+        top,
+        (Some("runtime"), Some("components"), Some(_), Some(_), Some("test"))
+    );
+    let own = own.trim_end_matches('/');
+    !own.is_empty() && in_test && path.ends_with(".spec.js") && !path.starts_with(&format!("{own}/"))
 }
 
 /// Put the files `listed` of `dir`, which is in one of the worktrees of `swaps`, in `copy` at `place`, held against the

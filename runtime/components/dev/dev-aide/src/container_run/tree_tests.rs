@@ -587,3 +587,49 @@ fn a_file_that_another_thread_holds_is_found() {
     assert!(ended, "its first thread did not end, so nothing is proven");
     assert!(held, "{open:?}");
 }
+
+/// The tree a run of a component's specs is told by leaves out the spec files of the other components, which it never runs: a
+/// run counts after another component's spec changed, and not after a change of its own specs, of another component's library
+/// or fixture, which a spec may load, or of anything else.
+#[test]
+fn a_spec_runs_tree_leaves_out_the_other_components_specs() {
+    let hash = |files: &[(&str, &str)]| {
+        let mut tree = TreeCopy::unwritten(1 << 20, "agent-run-disk-mb");
+        for (path, text) in files {
+            tree.put(path, text.as_bytes()).unwrap();
+        }
+        tree.spec_hash("runtime/components/dev/example")
+    };
+    let own = "runtime/components/dev/example/test/Mine.spec.js";
+    let other = "runtime/components/base/tools/test/Theirs.spec.js";
+    let client = "runtime/components/base/tools/test/client/Theirs.spec.js";
+    let library = "runtime/components/base/tools/test/SomeLib.js";
+    let code = "runtime/components/base/tools/screen/List.xml";
+    let all = |changed: &str| {
+        let files: Vec<(&str, &str)> = [own, other, client, library, code]
+            .iter()
+            .map(|path| (*path, if *path == changed { "b" } else { "a" }))
+            .collect();
+        hash(&files)
+    };
+    let first = all("");
+    assert_eq!(all(other), first);
+    assert_eq!(all(client), first);
+    assert_eq!(hash(&[(own, "a"), (client, "a"), (library, "a"), (code, "a")]), first);
+    for changed in [own, library, code] {
+        assert_ne!(all(changed), first, "{changed}");
+    }
+    let example = "runtime/components/dev/example";
+    assert!(super::others_spec(other, example) && super::others_spec(client, example));
+    assert!(!super::others_spec(own, example));
+    assert!(!super::others_spec(library, example), "a library a spec may load");
+    assert!(
+        !super::others_spec("runtime/components/dev/example-two/x.spec.js", example),
+        "not in its test folder"
+    );
+    assert!(super::others_spec(
+        "runtime/components/dev/example-two/test/x.spec.js",
+        example
+    ));
+    assert!(!super::others_spec(other, ""), "not known: all of it counts");
+}
