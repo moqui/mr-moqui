@@ -561,6 +561,10 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="join-from-alias" type="name-plain" use="required"/>
             <xs:attribute name="relationship" type="name-full" use="required"/>
             <xs:attribute name="join-optional" type="boolean" default="false"/>
+            <xs:attribute name="filter-through" type="name-plain" use="optional">
+                <xs:annotation><xs:documentation>Use the named required member's entity filters as for member-entity
+                    filter-through.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="sub-select" type="boolean" default="false"/>
         </xs:complexType>
     </xs:element>
