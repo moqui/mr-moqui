@@ -262,7 +262,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="targetId" required="true"/>
             <parameter name="sheetName"><description>For a workbook: the sheet to read, else the first. A target whose
-                batch is its owner's is not given it.</description></parameter>
+                batch is its owner's is given it when its stage service takes it.</description></parameter>
         </in-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/DataTransferImports.js').execute('stageImport', context))</script></actions>
     </service>

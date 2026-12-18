@@ -63,6 +63,7 @@ const stepInputs = [
     "sourceText",
     "filename",
     "importFile",
+    "sheetName",
     "delimiter",
     "forceNew",
     "updateMode",
@@ -407,6 +408,58 @@ function parseDelimited(source, delimiter, bounds) {
         }))
     }
 }
+// A workbook's sheet (sheetName, else the first) as the CSV text a delimited file of it would be, so it is read, bounded
+// and hashed as one: {source, sheetName, sheetNames, rowNumbers}, or null when the bytes are not a spreadsheet. An xls
+// is refused with what to save it as. Each cell is its saved value as text (a formula is never calculated), a date ISO;
+// a sheet past the bounds' rows (with its header) or columns, or past its bytes as text, is refused with the limit
+// named. A long cell is left to the row's own check. The import wizard's batches and the owners' own importers read a
+// workbook through it, and name a row by rowNumbers[index + 1] (its row in the sheet) after parseDelimited.
+function workbookSheet(bytes, sheetName, bounds) {
+    const read = ec.resource.readSheet(bytes, {
+        sheetName: text(sheetName) || null,
+        maxBytes: bounds.maxBytes,
+        maxRows: bounds.maxRows + 1,
+        maxColumns: bounds.maxColumns,
+        maxChars: bounds.maxBytes
+    })
+    if (!read) return null
+    const quoted = cell => '"' + String(cell).replace(/"/g, '""') + '"'
+    return {
+        source: Array.from(read.rows, row => Array.from(row, quoted).join(",")).join("\n") + "\n",
+        sheetName: String(read.sheetName),
+        sheetNames: Array.from(read.sheetNames, String),
+        rowNumbers: Array.from(read.rowNumbers, Number)
+    }
+}
+// An uploaded file's text for an owner's own importer: UTF-8 text as it is, else a workbook's sheet as CSV
+// (workbookSheet, within bounds): {source, sheet}, sheet null for text. Bytes that are neither are read as UTF-8 text
+// with replacements, for the caller's parse or check to refuse. A workbook past the bounds, or an xls, throws with what
+// to change.
+function uploadedText(file, sheetName, bounds) {
+    const stream = file.getInputStream()
+    let bytes
+    try {
+        bytes = stream.readAllBytes()
+    } finally {
+        stream.close()
+    }
+    if (!validUtf8(bytes)) {
+        const sheet = workbookSheet(bytes, sheetName, bounds)
+        if (sheet) return {source: sheet.source, sheet}
+    }
+    return {source: String(file.getString("UTF-8") || ""), sheet: null}
+}
+// What a person checks in a file read from a workbook ({sheetName, sheetNames} of workbookSheet): which of its sheets was
+// read, and the codes it kept as numbers. Null for a file that was not a workbook.
+function sourceNote(read) {
+    if (!read?.sheetName) return null
+    const names = read.sheetNames || []
+    const sheet = `${ec.l10n.localize("Read from the sheet")} "${lineText(read.sheetName, 100)}" (${names.length} sheets). `
+    const zeros = ec.l10n.localize(
+        "A code that was typed as a number in the workbook (an id, a postal code) has lost its leading zeros: check such columns."
+    )
+    return (names.length > 1 ? sheet : "") + zeros
+}
 // Whether bytes are UTF-8 text.
 function validUtf8(bytes) {
     for (let index = 0; index < bytes.length; index++) {
@@ -500,6 +553,9 @@ function described(target) {
     stepApart,
     hasStep,
     parseDelimited,
+    workbookSheet,
+    uploadedText,
+    sourceNote,
     validUtf8,
     delimitedCell,
     writeDelimited,
