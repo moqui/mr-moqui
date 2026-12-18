@@ -539,8 +539,11 @@ verifies and is set up there.
 
 ## Web tabs
 
-A link from the app to another site opens in a tab of the app's window, beside the app's own first tab (a setting in
-the tabs' menu, ⋯, sends links to the system browser instead). The strip over the tabs is the app's own: the tabs, ＋
+A link from the app to another site opens in the system browser. A setting in the tabs' menu, ⋯, opens links in a tab
+of the app's window instead, beside the app's own first tab; it is off by default, and the warning beside it says why:
+the tabs' Chromium is the one the app was built with and can fall behind Chromium's security releases, so the built-in
+browser is for your MR Moqui servers and sites you trust, and your regular browser for the public internet. A new tab
+(＋) is always there. The strip over the tabs is the app's own: the tabs, ＋
 for a new one, the address line (an address, never a search), back, forward, reload, a bookmark, ◧ to show the app
 beside the page as a column, the counts of the app (each opens the column on its tray tab) and the call you are in, with
 its microphone and Leave. The menu has a new or private tab (one that keeps nothing after it closes), the bookmarks,
