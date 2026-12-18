@@ -160,6 +160,16 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
+    <!-- a plain imap or pop3 store's sign-in without TLS when the server offers no STARTTLS or STLS (storeAllowPlain): a mail
+        administrator's to allow (update#EmailAccount refuses others), with the password entered again, since it changes how the
+        password is sent (SEC-MAIL-84) -->
+    <transition name="savePlainSignIn">
+        <service-call name="org.moqui.mail.EmailClientServices.update#EmailAccount" in-map="{emailAccountId:emailAccountId,
+                storeAllowPlain:(storeAllowPlain == 'Y' ? 'Y' : 'N'), mailPassword:(mailPassword || null), refuseClearing:['mailPassword']}"/>
+        <actions><if condition="!ec.message.hasError()"><set field="runTest" value="Y"/></if></actions>
+        <default-response url="."><parameter name="emailAccountId"/><parameter name="runTest"/></default-response>
+        <error-response url="."/>
+    </transition>
     <transition name="searchUsers" read-only="true">
         <actions>
             <service-call name="org.moqui.comms.CommsServices.search#Users" in-map="{term:term}" out-map="found"/>
@@ -232,6 +242,10 @@ along with this software (see the LICENSE.md file). If not, see
         kindOptions = [{key: 'EakExternal', text: L('Personal: my own address')}, {key: 'EakShared', text: L('Shared: a team address read by several people')}]
         if (account.accountKindEnumId === 'EakHosted') kindOptions.unshift({key: 'EakHosted', text: L('Hosted here')})
         canSetQuota = deliveredHere && ec.user.hasPermission('EMAIL_ACCOUNT_HOSTED')
+        // a plain store (STARTTLS in the form's terms) that a mail administrator may let sign in without TLS
+        canAllowPlain = canManage && !isOAuth && server?.hasStore === true && server?.storeSecurity === 'starttls'
+            && ec.user.hasPermission('EMAIL_ACCOUNT_HOSTED')
+        plainForm = {emailAccountId: emailAccountId, storeAllowPlain: server?.storeAllowPlain === 'Y' ? 'Y' : 'N', mailPassword: ''}
         quotaForm = {emailAccountId: emailAccountId, quotaGb: account.quotaBytes ? String(Math.round(account.quotaBytes / 1073741824 * 100) / 100) : ''}
         kindNote = account.isShared && memberRows.length ? L('To make it personal again, remove the people who share it first, so only one is left.') : null
         // the folders a manager maps: what each is used as, and whether the sync reads it
@@ -490,6 +504,20 @@ along with this software (see the LICENSE.md file). If not, see
                                 </field-layout>
                             </form-single>
                             <label type="p" text="${smtpCaption}" style="text-caption m-muted q-mt-xs q-mb-none" condition="!isOAuth"/>
+                            <section name="PlainSignIn" condition="canAllowPlain"><widgets>
+                                <label type="p" style="text-negative text-body2 q-mt-md q-mb-xs"
+                                        text="Signing in without TLS loosens transport security: the password and the mail go over the network in plain text, where anyone on the way can read them. Allow it only for a server on a network you trust that offers no STARTTLS."/>
+                                <form-single name="AccountPlainSignIn" transition="savePlainSignIn" map="plainForm">
+                                    <field name="emailAccountId"><default-field><hidden/></default-field></field>
+                                    <field name="storeAllowPlain"><default-field title="Incoming sign-in without TLS"><drop-down>
+                                        <option key="N" text="Never: only over STARTTLS"/>
+                                        <option key="Y" text="When the server offers no STARTTLS (plain text)"/></drop-down></default-field></field>
+                                    <field name="mailPassword"><default-field title="${passwordTitle}" tooltip="A change of how the password is sent takes it again"><password size="30"/></default-field></field>
+                                    <field name="submitButton"><default-field title="Save and test"><submit confirmation="Change how this account signs in to its incoming server?"/></default-field></field>
+                                    <field-layout><field-row><field-ref name="storeAllowPlain"/><field-ref name="mailPassword"/></field-row>
+                                        <field-ref name="submitButton"/></field-layout>
+                                </form-single>
+                            </widgets></section>
                         </box-body></container-box>
                     </widgets></section>
 
