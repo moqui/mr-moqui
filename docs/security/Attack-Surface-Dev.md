@@ -246,8 +246,10 @@ with it empty a root the instance found itself, the repository of a loaded compo
 head of the root's main tree (`git show HEAD:AGENTS.md`, `owners_text`), never a working tree's, which an agent may
 have written; and in Auto-approve a change of a file that steers an agent (`AGENTS.md`, a prompt, `.claude/`) asks even in
 the session's own worktree, where other changes are free (`steers_agents`, `crates/moqui-llm/src/approval/auto.rs`). Another
-root's `AGENTS.md`, at its top or in a folder, is named as information only, and `source` answers its text wrapped as
-untrusted (`<untrusted from="repository authors">`, `source.rs` `as_read`). The text is cut at
+root's `AGENTS.md`, at its top or in a folder, or one whose working text is not the committed one, is named as
+information only, and every `source` answer of it, each page, a grep, and a folder's search that matches it, comes back
+wrapped as untrusted (`<untrusted from="repository authors">` and an `untrusted` field, `source.rs` `marked`). The
+marker covers `AGENTS.md` only: the other files of a clone reach the model as file text, as any file a tool reads does. The text is cut at
 `dev-aide@agents-file-max-chars`, and resolved through `Context::resolve`, so a root's denied places are not read.
 
 The `hosting` tool's reads run under the agent's read fence with a permit for the connected server's origin (`src/agent/hosting.rs:266`, `fence::enter_remote`), which the client checks before it lifts the fence for that GET. A successful answer reaches the model wrapped as untrusted (`hosting.rs:219`); a failure's text is the tool error's `instruction` (`hosting.rs:189`; `crates/moqui-llm/src/tools/format.rs:130`).
