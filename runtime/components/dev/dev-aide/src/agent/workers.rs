@@ -319,7 +319,12 @@ impl TaskAdds for Trees {
         }
         Ok(Some(Added {
             text: lines.join("\n"),
-            said: format!("in a worktree of its own on {}", branches.join(", ")),
+            // a manager that did not find vcs among its tools answered that it could take nothing
+            said: format!(
+                "in a worktree of its own on {}; once it ends, read its change and take it into yours with vcs, action diff then \
+                 take, task {task_id} (vcs is in the tool catalog where it is not among your tools: run_tool, name vcs)",
+                branches.join(", ")
+            ),
         }))
     }
 }
