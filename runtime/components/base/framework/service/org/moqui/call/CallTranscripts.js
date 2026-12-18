@@ -774,11 +774,26 @@ function options(p) {
   } }
 }
 
-/** get#TranscriptDocument: the document of a call's live transcript or a recording's, as it would be saved (no summary). */
+/**
+ * get#TranscriptDocument: the document of a call's live transcript or a recording's, as it would be saved (no summary). With
+ * summary, also the summary, decisions and action items alone (summaryText) by the summarize binding, as save#Transcript
+ * makes them, refused alike: noSummary with no model set up, summaryNotLocal until summaryNoticeSeen when that model is not
+ * local; a summary that fails is summaryError (Big-Reviews1 6.11, B-7: a call logged on a record with its summary).
+ */
 function getDocument(p) {
   const got = sourceDocument(p)
   if (got.refusal) return got.refusal
-  return { title: got.doc.title, document: documentOf(got.doc, got.doc.turns, null), turnCount: got.doc.turns.length }
+  const out = { title: got.doc.title, document: documentOf(got.doc, got.doc.turns, null), turnCount: got.doc.turns.length }
+  if (!(p.summary === true || p.summary === 'true')) return out
+  if (got.doc.kind === 'recording' && !got.doc.made) return refuse('notTranscribed', 'Transcribe the recording first')
+  const provider = summaryProvider()
+  if (!provider.available) return refuse('noSummary', 'No model is set up to summarize')
+  if (!provider.local && !(p.summaryNoticeSeen === true || p.summaryNoticeSeen === 'true')) {
+    return refuse('summaryNotLocal', `The summary is made by ${provider.providerLabel || 'a model'} outside this organization's own servers: confirm to send the transcript there`)
+  }
+  const made = summarize(got.doc.turns.map((turn) => `${clock(turn.offsetMs)} ${oneLine(turn.speaker)}: ${oneLine(turn.text)}`).join('\n'))
+  if (made.error) return Object.assign(out, { summaryError: made.error })
+  return Object.assign(out, { summaryText: summaryLines(made).join('\n') })
 }
 
 /** A page name or file path no page or file there has: the name, then "name (2)" and on. */

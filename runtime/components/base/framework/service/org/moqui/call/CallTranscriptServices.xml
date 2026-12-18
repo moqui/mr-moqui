@@ -55,15 +55,21 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The Markdown document of a call's live transcript (callSessionId: the call's hosts; only the
             captions kept for the transcript, never those calls/captions@store kept alone) or
             a recording's (callRecordingId: whoever may play it), as save#Transcript writes it without a summary: the call,
-            room, date and duration, the people, and the turns as hh:mm:ss Name: text.</description>
+            room, date and duration, the people, and the turns as hh:mm:ss Name: text. With summary, also summaryText, the
+            summary, decisions and action items alone by the summarize binding, refused as save#Transcript refuses it
+            (noSummary, summaryNotLocal until summaryNoticeSeen); a summary that fails is summaryError.</description>
         <in-parameters>
             <parameter name="callSessionId"/>
             <parameter name="callRecordingId"/>
+            <parameter name="summary" type="Boolean" default="false"/>
+            <parameter name="summaryNoticeSeen" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="title"/>
             <parameter name="document"/>
             <parameter name="turnCount" type="Integer"/>
+            <parameter name="summaryText"/>
+            <parameter name="summaryError"/>
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('getDocument', context))</script></actions>
