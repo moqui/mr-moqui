@@ -239,9 +239,10 @@ Reads ask no approval: `artifact`, `source`, `check`, the `vcs` and `hosting` re
 A repository's `AGENTS.md` is text the agents could take as instructions, written by whoever wrote the repository: a
 clone of another's remote can carry a prompt injection there. Only a root whose instructions are followed has its text
 put in an agent's conversation as the owner's instructions (`src/agent/agents_file.rs`): one with `instructionsTrusted`
-Y on its `DevAideRoot` row, or empty and `developed` Y (`Root::trusts_instructions`, `src/roots.rs`); a hosted root
-never by itself, and a worktree has its main tree's. `store#Root` changes `instructionsTrusted` only for an `ADMIN`
-(`require_admin`, `src/workspace.rs`), though the full tier stores the rest of the row, `developed` included. Another
+Y on its `DevAideRoot` row, which `store#Root` changes only for an `ADMIN` (`require_admin`, `src/workspace.rs`), or
+with it empty a root the instance found itself, the repository of a loaded component (`Root::trusts_instructions`,
+`src/roots.rs`). A root added in Settings, which the full tier may do, is not followed by itself, whatever its
+`developed` flag; nor is a hosted root, and a worktree has its main tree's. Another
 root's `AGENTS.md`, at its top or in a folder, is named as information only, and `source` answers its text wrapped as
 untrusted (`<untrusted from="repository authors">`, `source.rs` `as_read`). The text is cut at
 `dev-aide@agents-file-max-chars`, and resolved through `Context::resolve`, so a root's denied places are not read.

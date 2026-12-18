@@ -15,14 +15,14 @@
 use super::*;
 use crate::workspace::Context as Workspace;
 
-/// A root to make: its id, whether it is developed here, and its files with their text.
+/// A root to make: its id, whether the instance found it itself, and its files with their text.
 type Made<'a> = (&'a str, bool, &'a [(&'a str, &'a str)]);
 
-/// Roots in a directory of their own, each with the files given, `developed` as given.
+/// Roots in a directory of their own, each with the files given, found by the instance as given.
 fn roots(name: &str, made: &[Made<'_>]) -> (std::path::PathBuf, Vec<Root>) {
     let dir = std::env::temp_dir().join(format!("agents-file-{name}-{}", std::process::id()));
     let mut roots = Vec::new();
-    for (id, developed, files) in made {
+    for (id, found, files) in made {
         std::fs::create_dir_all(dir.join(id)).unwrap();
         for (file, text) in *files {
             let path = dir.join(id).join(file);
@@ -30,7 +30,7 @@ fn roots(name: &str, made: &[Made<'_>]) -> (std::path::PathBuf, Vec<Root>) {
             std::fs::write(path, text).unwrap();
         }
         let mut root = Workspace::root_at(id, &dir.join(id));
-        root.developed = *developed;
+        root.discovered = *found;
         roots.push(root);
     }
     (dir, roots)
@@ -41,11 +41,12 @@ const WIDE: Limits = Limits {
     min_window: 100_000,
 };
 
-/// A root developed here has its AGENTS.md told whole; one that is not only a line that it is there, as information; and
+/// A root the instance found has its AGENTS.md told whole; one added in Settings only a line that it is there, as
+/// information, even when it is developed here; and
 /// one with none nothing.
 #[test]
 fn a_followed_roots_file_is_told_and_another_is_named_as_information() {
-    let (dir, made) = roots(
+    let (dir, mut made) = roots(
         "told",
         &[
             ("base", true, &[(FILE, "Use the moq script.\nRun the specs.\n")]),
@@ -53,6 +54,7 @@ fn a_followed_roots_file_is_told_and_another_is_named_as_information() {
             ("plain", true, &[("README.md", "x")]),
         ],
     );
+    made[1].developed = true;
     let (_ec, context) = Workspace::of_roots(made);
     let text = told(&context, &WIDE, false).unwrap();
     assert!(
@@ -70,7 +72,7 @@ fn a_followed_roots_file_is_told_and_another_is_named_as_information() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// As an administrator set it: a developed root's turned off is information, another's turned on is told; and a session's
+/// As an administrator set it: a found root's turned off is information, another's turned on is told; and a session's
 /// worktree has its main tree's, which the roots it reads stand for.
 #[test]
 fn what_an_administrator_set_is_followed_and_a_worktree_has_its_main_trees() {

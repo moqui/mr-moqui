@@ -67,8 +67,9 @@ along with this software (see the LICENSE.md file). If not, see
             in this root, so its components are changed in place (not extended from a site component) and are not
             upstream</description></field>
         <field name="instructionsTrusted" type="text-indicator"><description>Y: its AGENTS.md is followed as the
-            repository owner's instructions by the agents of Dev Assist; N: it is information they may read. Empty: Y when
-            developed is. A worktree has its main tree's. Set by an administrator.</description></field>
+            repository owner's instructions by the agents of Dev Assist; N: it is information they may read. Empty: Y for a
+            repository of the loaded components, which the instance found itself, and N for a root added here, developed or
+            not. A worktree has its main tree's. Set by an administrator.</description></field>
         <field name="publishBranch" type="text-medium"><description>Publish pushes here: a name or a pattern with {user}
             (question 15).</description></field>
         <field name="publishBranchRequired" type="text-indicator"><description>Y hides the plain Push.</description></field>

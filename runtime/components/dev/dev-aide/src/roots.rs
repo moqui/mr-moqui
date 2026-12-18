@@ -90,6 +90,9 @@ pub struct Root {
     /// Whether its AGENTS.md is followed as the repository owner's instructions, as an administrator set it: none is
     /// [`Root::trusts_instructions`]'s rule. A worktree has its main tree's.
     pub instructions_trusted: Option<bool>,
+    /// The instance found it itself: a loaded component's repository or directory, not a root added in Settings. A
+    /// worktree has its main tree's.
+    pub discovered: bool,
 }
 
 fn path_string<S: serde::Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
@@ -124,11 +127,13 @@ impl Root {
     }
 
     /// Whether the agents follow its AGENTS.md as the repository owner's instructions: as an administrator set it, else
-    /// when it is developed here; a hosted root never by itself. Another's is information, which they may read.
+    /// when the instance found it itself, as the repository of a loaded component. A root added in Settings, by whatever
+    /// user, is followed only when an administrator says so, whether it is developed here or not. Another's is
+    /// information, which they may read.
     #[must_use]
     pub fn trusts_instructions(&self) -> bool {
         self.instructions_trusted
-            .unwrap_or(self.developed && self.hosted_branch.is_none())
+            .unwrap_or(self.discovered && self.hosted_branch.is_none())
     }
 
     /// The side of a path relative to this root: `site`, `developed` or `upstream`.
@@ -214,6 +219,8 @@ pub fn roots(
             ),
         }
     }
+    // what the instance found itself, before the conf's and Settings' roots
+    let discovered: Vec<PathBuf> = found.iter().map(|root| root.path.clone()).collect();
     let conf = canonical(&factory.runtime_dir().join("conf"));
     if conf.is_dir() && !found.iter().any(|root| conf.starts_with(&root.path)) {
         add(&mut found, conf, RootKind::Plain, None);
@@ -354,6 +361,7 @@ pub fn roots(
                 worktree_user_id: None,
                 hosted_branch: None,
                 instructions_trusted: trusted.remove(&path),
+                discovered: discovered.contains(&path),
                 kind,
                 path,
             }
@@ -387,6 +395,7 @@ fn as_worktrees(all: &mut [Root], worktrees: Worktrees) {
             root.upstream = main.upstream;
             root.developed = main.developed;
             root.instructions_trusted = main.instructions_trusted;
+            root.discovered = main.discovered;
             root.read_only = root.read_only || main.read_only;
         }
     }

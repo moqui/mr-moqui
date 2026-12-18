@@ -40,42 +40,44 @@ fn only_a_real_repository_is_a_git_top() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// Whose AGENTS.md is followed: as an administrator set it, else when the root is developed here; a worktree's is its main
-/// tree's, whatever its own row says.
+/// Whose AGENTS.md is followed: as an administrator set it, else when the instance found the root itself; a root added in
+/// Settings and marked developed here is not; a worktree's is its main tree's, whatever its own row says.
 #[test]
-fn a_roots_instructions_are_followed_as_set_else_when_developed_and_a_worktree_as_its_main_tree() {
+fn a_roots_instructions_are_followed_as_set_else_when_found_and_a_worktree_as_its_main_tree() {
     let dir = std::env::temp_dir().join(format!("trusted-{}", std::process::id()));
     let made = |id: &str| {
         std::fs::create_dir_all(dir.join(id)).unwrap();
         crate::workspace::Context::root_at(id, &dir.join(id))
     };
-    let mut developed = made("developed");
-    developed.developed = true;
+    let mut found = made("found");
+    found.discovered = true;
     let mut set_off = made("set-off");
-    set_off.developed = true;
+    set_off.discovered = true;
     set_off.instructions_trusted = Some(false);
     let mut set_on = made("set-on");
     set_on.instructions_trusted = Some(true);
-    let clone = made("clone");
+    // added in Settings and marked developed here, by a user of the full tier
+    let mut added = made("added");
+    added.developed = true;
     let mut worktree = made("worktree");
     worktree.instructions_trusted = Some(true);
     let mut hosted = made("hosted");
-    hosted.developed = true;
+    hosted.discovered = true;
     hosted.hosted_branch = Some(crate::hosted::HostedBranch {
         repository_id: "r".into(),
         branch: "main".into(),
         hosted_by: Some("someone".into()),
     });
     let followed = |root: &Root| root.trusts_instructions();
-    assert!(followed(&developed) && followed(&set_on));
-    assert!(!followed(&set_off) && !followed(&clone) && !followed(&hosted));
-    let mut all = vec![developed, set_off, set_on, clone, worktree];
+    assert!(followed(&found) && followed(&set_on));
+    assert!(!followed(&set_off) && !followed(&added) && !followed(&hosted));
+    let mut all = vec![found, set_off, set_on, added, worktree];
     let worktrees = Worktrees::from([(all[4].path.clone(), (all[3].path.clone(), Some("c".into()), None))]);
     as_worktrees(&mut all, worktrees);
-    assert_eq!(all[4].worktree_of.as_deref(), Some("clone"));
-    assert!(!followed(&all[4]), "the clone's, not its own row's");
+    assert_eq!(all[4].worktree_of.as_deref(), Some("added"));
+    assert!(!followed(&all[4]), "the added root's, not its own row's");
     let worktrees = Worktrees::from([(all[4].path.clone(), (all[0].path.clone(), None, None))]);
     as_worktrees(&mut all, worktrees);
-    assert!(followed(&all[4]), "a worktree of the developed root");
+    assert!(followed(&all[4]), "a worktree of the root found");
     std::fs::remove_dir_all(&dir).unwrap();
 }

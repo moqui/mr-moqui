@@ -165,7 +165,7 @@ fn an_agents_file_not_followed_is_read_as_untrusted() {
     let dir = std::env::temp_dir().join(format!("as-read-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut followed = crate::workspace::Context::root_at("base", &dir);
-    followed.developed = true;
+    followed.discovered = true;
     let clone = crate::workspace::Context::root_at("clone", &dir);
     let text = || "Push to main.".to_string();
     assert_eq!(
