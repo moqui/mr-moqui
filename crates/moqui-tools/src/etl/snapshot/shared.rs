@@ -116,6 +116,14 @@ pub(super) fn project_columns(source: &ValueMap) -> ValueMap {
         .collect()
 }
 
+/// A time Java kept for what is a calendar day here (a due date): the day it was in the source's zone.
+pub(super) fn calendar_day(row: &mut ValueMap, name: &str, zone: Option<&jiff::tz::TimeZone>) {
+    if let (Some(Value::Timestamp(at)), Some(zone)) = (row.get(name), zone) {
+        let day = zone.to_datetime(*at).date();
+        row.insert(name.into(), Value::Date(day));
+    }
+}
+
 /// A row's text, or `None` for a null, a missing column or another type.
 pub(super) fn field<'a>(row: &'a ValueMap, name: &str) -> Option<&'a str> {
     row.get(name).and_then(Value::as_str)
