@@ -270,7 +270,8 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   or columns, and a refresh with another number of rows, calculate every formula. The toolbar shows how much of the
   server's memory the open workbook takes (from a megabyte), and an author a warning with the time when the last
   calculation took longer than `calc@slow-ms` (250 ms; [Conf settings](#conf-settings)); the server then logs one line
-  naming the document (or the room of one not saved) and the time. An edit's rows of the log, and those of the others
+  naming the document (or the room of one not saved) and the time. A calculation may take `calc@max-ms` (2 seconds):
+  past it the formulas not done hold `#CALC!`, and the toolbar says how many were not calculated in time and which. An edit's rows of the log, and those of the others
   it follows, are applied under the log's lock and calculated once after it, so no editor waits on another's edit's
   calculation; a save still calculates the stored form under the lock. A text that a
   formula makes is at most 32,767 characters, as in Excel, and an array that does not fit in memory, a function with more
@@ -1068,6 +1069,17 @@ cancel, table maintenance or entity sources.
   room's state carries it (`slowMs`, beside `evaluateMs`), an author sees a warning with the time, and the server logs
   each slow calculation once, at warn, with the document and the time. Read at each calculation; a value that is not a
   positive number keeps 250. The environment sets it as `moqui_conf__calc__slow_ms`.
+- **`calc@max-ms`** (default `2000`, `0` for no limit): how long a calculation of an open document, a save or a refresh
+  may take; a refresh's stored form and its new rows share the one limit. Past it the formulas not done yet, the one at
+  work and those after it, hold `#CALC!` with the note "Not calculated in time", and so does a formula that reads one
+  (IFERROR and COUNT do not make a value of it); the others keep their values, so one slow formula holds up the others
+  who have the sheet open no longer than that. The room's state names them (`lateCells`, the first 20, and
+  `lateCount`, with `maxMs`) and the views say so. Such a formula is calculated again when its formula is written,
+  when anything its formula names changes (the cells and ranges it refers to, those its names stand for, every sheet
+  for INDIRECT, OFFSET, a table or a named function), or when everything is (inserting rows, a refresh with another
+  number of rows). Read at each calculation; the environment sets it as `moqui_conf__calc__max_ms`. An export holds
+  nobody up and has no limit, and an agent's edit is tried apart in its own process with its own bounds, not this
+  one.
 
 ```xml
 <entity-facade query-stats="true">
