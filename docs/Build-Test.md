@@ -1308,7 +1308,7 @@ names a file that is missing or does not match its sum.
   marked. `--skip source,server,desktop,android` leaves parts out.
 - **The Linux binaries** are built in the build image, `localhost/moqui-build` (`podman/build.sh --build-image
   --desktop`, which adds GTK 4's headers, patchelf and the Tauri CLI), through `podman/build.sh --run-in-build-image`:
-  its target directory is `target/build-image`, with the host's cargo registry, Postgres archives, CEF and embed
+  its target directory is `target/build-image`, with the host's cargo registry and git dependencies, Postgres archives, CEF and embed
   caches shared. A binary built on a host with a newer glibc (Ubuntu 26.04's 2.43) does not start on Debian 13 or
   Ubuntu 24.04, so each Linux binary of the set (the server's, its helpers', the .deb's) must need glibc 2.39 or older
   (`readelf`), and the server's must start in `debian:13-slim`.

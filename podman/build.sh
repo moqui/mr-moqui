@@ -16,7 +16,8 @@
 #                                        patchelf, the Tauri CLI) in moqui-build, for ./moq release-archives
 #   podman/build.sh --run-in-build-image CMD...   run CMD (./moq build --release, ...) in localhost/moqui-build on this
 #                                   tree, as --in-build-image builds: target/build-image its target directory, the
-#                                   host's cargo registry, Postgres archives, CEF and embed caches shared
+#                                   host's cargo registry and git dependencies, Postgres archives, CEF and embed caches
+#                                   shared
 #   podman/build.sh --agent-image [--chromium] [--rust] [--engine docker]   only localhost/moqui-agent:latest, the image
 #                                   the Dev AIDE runs an agent's specs and commands in (Containerfile.agent), on this
 #                                   host's own release, with Chromium for the browser specs and with the Rust toolchain
@@ -86,17 +87,19 @@ else
 fi
 
 # Run "$@" in localhost/moqui-build on this tree, with a target directory of its own (the host's target/ stays the
-# host's: target/build-image), the host's cargo registry, Postgres archives, CEF distributions (tauri-cef) and embed
-# cache shared; as the container's root, which rootless Podman maps to this user, so what it writes is this user's.
+# host's: target/build-image), the host's cargo registry and git dependencies (else each run clones every fork again
+# from GitHub), Postgres archives, CEF distributions (tauri-cef) and embed cache shared; as the container's root, which
+# rootless Podman maps to this user, so what it writes is this user's.
 run_in_build_image() {
     "$engine" image inspect localhost/moqui-build:latest >/dev/null 2>&1 || {
         echo "no localhost/moqui-build:latest: podman/build.sh --only-build-image first (on a host it runs on), or pull one" >&2
         exit 1
     }
     local cache=${XDG_CACHE_HOME:-$HOME/.cache}
-    mkdir -p "$root/target/build-image" "$HOME/.cargo/registry" "$HOME/.theseus" "$cache/tauri-cef" "$cache/moqui"
+    mkdir -p "$root/target/build-image" "$HOME/.cargo/registry" "$HOME/.cargo/git" "$HOME/.theseus" "$cache/tauri-cef" "$cache/moqui"
     "$engine" run --rm -u 0 -v "$root:/src" -v "$root/target/build-image:/src/target" \
-        -v "$HOME/.cargo/registry:/workspace/.cargo/registry" -v "$HOME/.theseus:/workspace/home/.theseus" \
+        -v "$HOME/.cargo/registry:/workspace/.cargo/registry" -v "$HOME/.cargo/git:/workspace/.cargo/git" \
+        -v "$HOME/.theseus:/workspace/home/.theseus" \
         -v "$cache/tauri-cef:/workspace/home/.cache/tauri-cef" -v "$cache/moqui:/workspace/home/.cache/moqui" \
         -w /src localhost/moqui-build:latest "$@"
 }
