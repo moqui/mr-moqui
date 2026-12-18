@@ -799,7 +799,7 @@ fn told() -> &'static std::sync::Mutex<std::collections::BTreeSet<String>> {
 const ACTIVE_RUN: [&str; 4] = ["AgrSubmitted", "AgrWorking", "AgrInputRequired", "AgrAuthRequired"];
 
 /// Whether a run of `conversation` is still at work.
-fn run_active(facade: &moqui_core::entity::EntityFacade, conversation: &str) -> Result<bool, LibError> {
+pub(crate) fn run_active(facade: &moqui_core::entity::EntityFacade, conversation: &str) -> Result<bool, LibError> {
     let active = facade
         .find("moqui.agent.AgentRun")?
         .eq("conversationId", Value::string(conversation))
@@ -807,6 +807,7 @@ fn run_active(facade: &moqui_core::entity::EntityFacade, conversation: &str) -> 
             "statusId",
             ACTIVE_RUN.iter().map(|status| Value::string(*status)).collect(),
         ))
+        .disable_authz()
         .count()?;
     Ok(active > 0)
 }

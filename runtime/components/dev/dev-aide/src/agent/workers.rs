@@ -362,11 +362,14 @@ fn task_trees(ctx: &TurnContext<'_>, context: &Context, task_id: &str) -> Result
             format!("Task {task_id} has no worktree: its worker worked in yours, or its work was taken or dropped."),
         ));
     }
+    // a canceled task's run may still be in a call in that tree, such as a long run of specs
+    let running = crate::worktree::run_active(&context.facade, &worker)
+        .map_err(|err| ToolError::new("unavailable", err.to_string()))?;
     Ok(TaskTrees {
         task_id: task_id.to_string(),
         title: text("title"),
         agent: text("agentId"),
-        working: text("statusId") == WORKING,
+        working: running || text("statusId") == WORKING,
         worker,
         pairs,
     })
@@ -416,7 +419,7 @@ pub(super) fn take(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome
         return Err(ToolError::new(
             "at_work",
             format!(
-                "Task {} is still at work: wait for its end (task_wait), then take it.",
+                "Task {} is still at work, or its worker is still stopping: wait for its end (task_wait), then take it.",
                 found.task_id
             ),
         ));
@@ -556,7 +559,8 @@ pub(super) fn drop_task(ctx: &TurnContext<'_>, args: &Json) -> Result<ToolOutcom
         return Err(ToolError::new(
             "at_work",
             format!(
-                "Task {} is still at work: cancel it first (task_cancel).",
+                "Task {} is still at work, or its worker is still stopping: cancel it (task_cancel), and drop it when it has \
+                 stopped (task_status).",
                 found.task_id
             ),
         ));

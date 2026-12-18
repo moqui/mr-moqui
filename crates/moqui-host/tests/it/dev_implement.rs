@@ -466,7 +466,9 @@ fn a_conflict_goes_back_and_a_task_ends_its_worktree() {
     );
     let state_of = |title: &str| task(&tasks(factory, &session.conversation), title).state.clone();
     until("two ended", || {
-        tasks(factory, &session.conversation).len() == 3
+        let all = tasks(factory, &session.conversation);
+        all.len() == 3
+            && all.iter().all(|(_, given)| given.tree.len() == 3)
             && state_of("Change") == "AgdtCompleted"
             && state_of("Crash") == "AgdtFailed"
     });
@@ -492,6 +494,8 @@ fn a_conflict_goes_back_and_a_task_ends_its_worktree() {
         ENDPOINT,
         vec![
             call("task_cancel", json!({"task": waiting.id})),
+            // its run may still be in a call in that tree
+            call("run_tool", lazy("vcs", json!({"action": "drop", "task": waiting.id}))),
             call("run_tool", lazy("vcs", json!({"action": "take", "task": one.id}))),
             call(
                 "task_send",
@@ -508,6 +512,12 @@ fn a_conflict_goes_back_and_a_task_ends_its_worktree() {
     fake::open_gate("waits");
     assert_eq!(state, run::RunState::Completed, "{results:?}");
     let at = |part: &str| results.iter().position(|result| result.contains(part));
+    assert!(
+        results
+            .iter()
+            .any(|result| result.contains("at_work") && result.contains(&waiting.id)),
+        "{results:?}"
+    );
     let conflict = at("\"conflict\"").unwrap_or_else(|| panic!("{results:?}"));
     assert!(results[conflict].contains("task_send"), "{}", results[conflict]);
     assert!(at("\"taken\"").is_some_and(|taken| taken > conflict), "{results:?}");
