@@ -83,7 +83,7 @@ A disk-backed archive in filesystem git waits on the [LFS placement item](#git-a
 | Area | Item | Source |
 |---|---|---|
 | Memory | On macOS freed memory stays in the process until the allocator is busy again: jemalloc's background threads, which return it while idle, are on for Linux (glibc) builds only (`crates/moqui/Cargo.toml`), as jemalloc has none on macOS or musl; a macOS desktop app after a large import keeps its resident size high (`dirty_decay_ms` and `muzzy_decay_ms` are the other lever, not measured) | `crates/moqui/Cargo.toml`, `scripts/moq/build.sh` |
-| Live location | Guest links: the per-client rate limit on `/location/*/read` is untested, and BOSS ShareLocation.qvue's unmount, pagehide and timer paths have no browser spec (LL6 reviews, 2026-11-27) | `runtime/components/addon/mr-mantle/service/mantle/other/LocationRecordShares.js`, mr-boss `screen/Maintenance/WorkOrders/ShareLocation.qvue` |
+| Live location | Guest links: BOSS ShareLocation.qvue's unmount, pagehide and timer paths have no browser spec (LL6 reviews, 2026-11-27) | mr-boss `screen/Maintenance/WorkOrders/ShareLocation.qvue` |
 | Offline packages | The account's Devices list shows each device's packages (`MapPackageDownload` records each download's device and revision; nothing shows it yet) | [Maps-Offline §4](archive/Maps-Offline.md#4-licensing-and-privacy) |
 
 ## Chat and presence
