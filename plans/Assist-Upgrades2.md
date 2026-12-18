@@ -717,8 +717,13 @@ From [Assist-Upgrades](archive/Assist-Upgrades.md), checked against the code on 
 | 2026-12-18 | `explorers.agent.js`: one, two and three explorers at once, and the same three by one agent | `qwen4-iq3-128k` for all, low reasoning | one explorer 117 s and passed; one agent 397 s and passed; two and three failed: the explorers did not find `crates/` (about 45 calls of guessed paths, the errors misleading), and with two the waiting manager was not woken when its explorers ended and sat until the 3600 s limit. Both are being fixed (lane 1) |
 | 2026-12-18 | `workers.agent.js`, 3 runs | `claude-opus` for the manager and every worker | 15 of 15 right (the wide search 12 or 13 of 13 facts either way); the wide search never delegated, as with Sonnet; the reviewed change gave one search to an explorer and the review to two reviewers each run: 390 to 520 s and about 1 USD a run against 95 to 155 s and 0.45 USD alone; 10.21 USD |
 | 2026-12-18 | Five real tasks from Remaining-Work, one each, by Dev Assist in a worktree of its own (a scratch `realwork` spec, committed on `agent/real-*` branches for review) | `claude-fable` | all five done, tested and committed, none landed: an unusable model a 400 in Assist and A2A (3.95 USD, 28 min), current party rows in the universal search (mr-mantle, 2.78, 18 min), BOSS's `storeAllowPlain` control (mr-boss, 3.32, 14 min), Monitor's counts of live location shares (7.01, 31 min), deploy errors by kind (6.63, 34 min); 23.69 USD. Found: a long container build outlasts Anthropic's 5-minute cache (one step 8% cached), and the build container's target size limit stops `./moq test-framework` |
+| 2026-12-18 | Four more real tasks, the same way: InboxThreads through the mail capture (mr-mantle), the Devices list's map packages, chat link removal specs, the guest read limit tested | `claude-opus` | 0.83, 6.70, 1.50 and 3.47 USD; all committed but the Devices list's screen part, whose precompiled `bundled-screens.js` (over 2 MiB) no tool of Dev Assist can write: a generated file wants its generator run in the container |
+| 2026-12-18 | `explorers.agent.js` again, after the worker fixes (a worker at a cap ends and wakes its manager; workers are told the roots) | `qwen4-iq3-128k` for all, low reasoning | 4 of 4: one explorer 174 s; two at once 153 s; three at once 188 s against the same three by one agent 229 s, about 60 tokens a second written over the three against 42 alone; the first token waited up to 17 s with three |
+| 2026-12-18 | `implement.agent.js` (H): two pieces in two components, with workers and by one agent, 3 runs, then 3 more after fixes | Sonnet manager, `qwen4-iq3-128k` explorers and implementers, Opus reviewer | first 0 of 6 (the task did not ask for workers; a spec run's hash took in other components' specs; the manager read "I decide on the landing" as wait): 3.55 USD; after fixes one agent 3 of 3 (91 to 120 s) and workers 1 of 3 (753 s), 1.85 USD; the two failures were ours, not the local model's (the manager did not find `vcs` in the catalog; no scripted answer to its question after the review), fixed |
+| 2026-12-18 | The same, 2 runs | `claude-sonnet` for the manager and writers | 4 of 4: workers 318 to 362 s and 0.60 to 0.85 USD a run, one agent 64 to 107 s and 0.22 to 0.32 USD; 1.99 USD |
+| 2026-12-18 | Does a review pass help? Three of the Opus tasks again, with AGENTS.md given by Dev AIDE (not named in the task), once without and twice with a dev-review before the commit; twelve patches (with the first Opus runs) graded blind | `claude-opus` | a reviewed run was first in all three tasks, and 4 of the 6 reviewed runs could merge as they were (the two others were cut short: one could not find a way to commit, one was stopped by the harness's time limit); the runs with AGENTS.md given ranked above the first runs in all three, none of which could merge without fixes (the base had moved too); a review cost about a third more; 18.08 USD. One run each: signs, not measurements |
 
-Paid in all so far: about 41.70 USD of the 100 agreed (the user agreed to spend up to 80 USD of credits that end Dec 18).
+Paid in all so far: about 79.70 USD of the 100 agreed (about 72 of the 80 USD of credits, ending Dec 18, that the user agreed to spend).
 
 ## Build order
 
@@ -778,7 +783,7 @@ A to D, F and G before H.
 | J5, J7 | merged 2026-12-17; IronCalc's fork pushed, `d8049aea` |
 | Approval cards and Auto-approve, the judge loaded ahead | merged 2026-12-17 |
 | G | merged 2026-12-17; evaluated |
-| H | building (E22) |
+| H | merged; evals measured (E22) |
 
 ## Settled before building
 
