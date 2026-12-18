@@ -138,7 +138,8 @@ feature("only a mail administrator sets a hosted account's quota, which clears i
 })
 
 // storeAllowPlain loosens transport security: the password goes in plain text to a server that offers no STARTTLS or STLS. Only a
-// mail administrator allows it, on an account made or changed; anyone who manages the account takes it back
+// mail administrator allows it, on an account made or changed; anyone who manages the account takes it back, and a change of
+// the store's host by anyone else takes it back too
 feature("only a mail administrator lets a plain store sign in without TLS", {
     when() {
         const run = Date.now().toString(36)
@@ -163,17 +164,21 @@ feature("only a mail administrator lets a plain store sign in without TLS", {
             account.set("ownerUserId", USER)
             account.update()
         })
+        // the user points the store elsewhere: the allowance stays with the server it was given for
+        const moved = as(USER, "update#EmailAccount", { emailAccountId: own.emailAccountId, storeHost: "127.0.0.2", mailPassword: "x" })
+        const afterMoved = allowed(own.emailAccountId)
         const takenBack = as(USER, "update#EmailAccount", { emailAccountId: own.emailAccountId, storeAllowPlain: "N", mailPassword: "x" })
         const afterTaken = allowed(own.emailAccountId)
-        return { made, byUser, afterUser, byHolder, afterHolder, takenBack, afterTaken }
+        return { made, byUser, afterUser, byHolder, afterHolder, moved, afterMoved, takenBack, afterTaken }
     },
-    then({ made, byUser, afterUser, byHolder, afterHolder, takenBack, afterTaken }) {
+    then({ made, byUser, afterUser, byHolder, afterHolder, moved, afterMoved, takenBack, afterTaken }) {
         made.error.includes("mail administrator")
         !made.emailAccountId
         byUser.error.includes("mail administrator")
         afterUser != "Y"
         byHolder.error == ""
         afterHolder == "Y"
+        moved.error == "" && afterMoved == "N"
         takenBack.error == ""
         afterTaken != "Y"
     },

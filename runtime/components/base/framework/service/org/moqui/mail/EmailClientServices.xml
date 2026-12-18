@@ -352,7 +352,8 @@ along with this software (see the LICENSE.md file). If not, see
 
             storeAllowPlain Y (a plain imap or pop3 store signs in without TLS when the server offers no STARTTLS or STLS) is
             given only by a mail administrator (EMAIL_ACCOUNT_HOSTED), since it sends the password in plain text; anyone who
-            manages the account sets it back to N.</description>
+            manages the account sets it back to N, and a change of the store's host, port or protocol by anyone else sets it
+            back to N too, so the allowance never follows the store to another server.</description>
         <in-parameters>
             <parameter name="emailAccountId" required="true"/>
             <parameter name="accountName"/>
@@ -528,6 +529,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const storeMoved = bothMoved || moved(['storeHost', 'storePort', 'storeProtocol', 'storeAllowPlain', 'mailUsername'])
                 const smtpMoved = bothMoved || moved(['smtpHost', 'smtpPort', 'smtpStartTls', 'smtpSsl', 'smtpUsername'])
                 const endpointChanged = storeMoved || smtpMoved
+                // read before the change is set on the row (below)
+                const plainLeaves = endpointOf('storeAllowPlain', after('storeAllowPlain')) === 'Y' && moved(['storeHost', 'storePort', 'storeProtocol'])
+                        && !ec.artifactExecution.authzDisabled() && !ec.user.hasPermission('EMAIL_ACCOUNT_HOSTED')
                 // the passwords this change leaves with nothing to stand for: each one not given again in it
                 const smtpOwnUser = !!String(after('smtpUsername') ?? '').trim()
                 const clears = ['mailPassword', 'smtpPassword'].filter((name) => !serverFields[name] && server.get(name) && (name === 'mailPassword'
@@ -555,6 +559,9 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 // a password is never sent to an endpoint it was not entered for
                 for (const name of clears) server.set(name, null)
+                // a mail administrator allowed plain text for one store: another host, port or protocol set by anyone else
+                // signs in with TLS again (storeAllowPlain N), so the allowance never follows the store elsewhere
+                if (plainLeaves) server.set('storeAllowPlain', 'N')
                 // no SMTP user of its own: SMTP signs in as the store does, and no other password is kept for it
                 if (!server.smtpUsername) server.set('smtpPassword', null)
                 if (creating) {
