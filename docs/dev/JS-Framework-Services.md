@@ -428,7 +428,7 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 | `create#WikiSpace` | `wikiSpaceId*`, `rootPageDirectory`, `wikiType`, `repositoryKind`, `memberList` → `wikiSpaceId`, `rootPageLocation` |
 | `move#WikiPage`, `delete#WikiPage` | `wikiPageId`, or `wikiSpaceId` and `pagePath`; `toWikiSpaceId`, `toParentPath`, `toPageName` |
 | `get#WikiSpacePages` | `wikiSpaceId*`, `currentPagePath` → `allChildFileFlatList`, `rootChildResourceList` |
-| `search#WikiPages` | `text*`, `wikiSpaceId`, `limit` → `pageList` |
+| `search#WikiPages` | `text*`, `wikiSpaceId`, `limit`, `retrieval` (`hybrid`: by meaning too where an embedding model is set up) → `pageList`, `usedIndex`, `usedMeaning` |
 | `get#WikiPageHistory`, `get#WikiPageVersionDiff`, `restore#WikiPageVersion` | The page → `versionList`, `currentVersionName`, `publishedVersionName` |
 | `get#WikiPageBacklinks`, `get#WikiPageLinks` | The page → `backlinkList` |
 | `upload#WikiPageAttachment`, `delete#WikiPageAttachment` | The page, `attachmentFile` or `filename` → `attachmentReference`; a deleted file of a `dbresource://` space goes to the trash |
@@ -492,7 +492,7 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 
 ## User interface: `org.moqui.ui`
 
-What the shell and shared widgets call. `NotificationServices` is inline actions with Rust for push, `StatusServices` is inline, `ShellServices` is Rust, and `UnitServices` runs `UnitPolicy.js`.
+What the shell and shared widgets call. `NotificationServices` is inline actions with Rust for push, `StatusServices` is inline, `ShellServices` is Rust but for `get#ScreenHelp` (a script), and `UnitServices` runs `UnitPolicy.js`.
 
 | Service | |
 |---|---|
@@ -507,6 +507,7 @@ What the shell and shared widgets call. `NotificationServices` is inline actions
 | `ShellServices.get#ShellCounts`, `publish#ShellCounts` | `userId` → `counts`; `userIdList*`: the badge counts of the shell |
 | `ShellServices.get#Providers`, `call#Providers` | `hook*`, `parameters`, `sourceId` → `providerList`; `results`, `failedParts`: the shell providers the apps declare, then those a component's conf registers (`screen-facade/shell-providers`, `sms-consent` only) |
 | `ShellServices.get#Appearance`, `set#UserScreenTheme` | `screenThemeId` → `appearance` ([Themes](../ui/Themes.md)) |
+| `ShellServices.get#ScreenHelp` | `screenPath*` → `found`, `helpList` (`title`, `text`), `truncated`: a screen's help pages for an agent (the `screen_help` tool), for a screen the user may open |
 | `StatusServices.get#StatusBar` | `statusId`, `statusTypeId`, `statusFlowId` → `current`, `stages`, `transitions`, `next` |
 | `StatusServices.get#StatusColors` | `statusIdList` → `colors` |
 | `UnitServices.get#UnitContext`, `store#Unit`, `store#UnitConversion`, `preview#UnitConversion`, `end#UnitConversion` | Units and conversions with revisions: `uomId`, `toUomId`, `conversionFactor`, `amount` → `unitRows`, `conversionRows`, `convertedAmount` |

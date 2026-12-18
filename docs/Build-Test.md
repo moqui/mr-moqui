@@ -851,6 +851,7 @@ sudo apt install build-essential pkg-config libgtk-4-dev patchelf
 brew install cmake ninja
 cargo install tauri-cli --version 3.0.0-alpha.6 --locked
 ./moq desktop build                    # target/release/bundle: .deb and .AppImage on Linux, .app and .dmg on macOS
+./moq desktop build --bundles deb      # only those named: deb, appimage or rpm on Linux, app or dmg on macOS
 ```
 
 A bundle carries the `moqui` binary for the sidecar node: `./moq desktop build` builds the Maximal release binary (the
@@ -944,7 +945,9 @@ emulator's serial, so a phone connected too is no trouble.
 
 #### Release builds and Google Play
 
-A release makes both APKs: `build --release`, then `build --release --phone` (a direct download, not for Google Play; `google-services.json` needs a client for `org.moqui.phone`). `./moq android build --release` makes an AAB and APKs for each target (`--target aarch64` for phones, `--apk` or
+A release's download is the mobile APK (`build --release --apk`, [Release archives](#release-archives)); the phone APK
+(`build --release --phone`, a direct download, not for Google Play; `google-services.json` needs a client for
+`org.moqui.phone`) is built from source. `./moq android build --release` makes an AAB and APKs for each target (`--target aarch64` for phones, `--apk` or
 `--aab` for one), minified by R8 (`gen/android/app/proguard-rules.pro` and wry's rules keep what Rust calls through
 JNI). The version name is the crate's version (`crates/moqui-mobile/Cargo.toml`, passed as the Tauri config's
 `version`) and the version code major·1000000 + minor·1000 + patch, so each release raises the crate's version. As
@@ -1255,9 +1258,42 @@ Addendum 2), with the commands for each step:
    there. It refuses unless the version checks pass and each of those repositories is clean, on its default branch
    and even with its upstream.
 4. **The builds**: a `v*` tag starts CI's `release` pipeline (`ci.xml`): the source archive, the release build and
-   archive with the ML helper's download, and the offline source check. The helpers of the other systems (Windows,
-   macOS, Linux on arm64) and the CUDA ones are built on those machines with `./moq build --release` (`--ml-helper
-   cuda`) and `./moq archive --ml-helper-downloads`, and published with their `.sha256`. The announcements follow.
+   archive with the ML helper's download, and the offline source check. The release's downloads are made with
+   `./moq release-archives` on a Linux x86-64 machine and a Mac ([Release archives](#release-archives)) and published
+   with their sums and `DOWNLOADS.md`. The announcements follow.
+
+### Release archives
+
+A release offers a small set of downloads ([Downloads](Downloads.md)); every other system, package or option is built
+from the source archive or a clone. `./moq release-archives` makes them on the machine it runs on, into
+`target/release-archives/<version>/`:
+
+| File | Made on | By |
+|---|---|---|
+| `mr-moqui-<version>-source.tar.gz` | Linux x86-64 | `./moq source-archive` |
+| `mr-moqui-<version>-linux-x86_64.tar.gz`, `moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz` | Linux x86-64, in the build image | `./moq build --release`, `./moq archive --tgz --no-data --ml-helper-downloads` |
+| `mr-moqui-desktop_<version>_amd64.deb` | Linux x86-64, in the build image | `./moq desktop build --bundles deb` |
+| `mr-moqui-mobile-<version>-android.apk` | Linux x86-64 | `./moq android build --release --apk` (the universal APK, signed) |
+| `mr-moqui-<version>-macos-aarch64.tar.gz` | macOS, Apple silicon | `./moq build --release`, `./moq archive --tgz --no-data` |
+| `mr-moqui-desktop-<version>-macos-aarch64.dmg` | macOS, Apple silicon | `./moq desktop build --bundles dmg`, not signed for 0.1.0 |
+
+Beside them: `<file>.sha256` for each, `SHA256SUMS`, and `DOWNLOADS.md`, which is [Downloads](Downloads.md) with the
+version and the commit. Copy the Mac's files beside the Linux ones and run `./moq release-archives --check <dir>`, which
+names a file that is missing or does not match its sum.
+
+- **Ready.** Each repository of the release (mr-moqui and the add-ons `addons.xml` names, which must be checked out)
+  is clean and at its tag `v<version>`; `--untagged` makes a rehearsal, with those as warnings and `DOWNLOADS.md`
+  marked. `--skip source,server,desktop,android` leaves parts out.
+- **The Linux binaries** are built in the build image, `localhost/moqui-build` (`podman/build.sh --build-image
+  --desktop`, which adds GTK 4's headers, patchelf and the Tauri CLI), through `podman/build.sh --run-in-build-image`:
+  its target directory is `target/build-image`, with the host's cargo registry, Postgres archives, CEF and embed
+  caches shared. A binary built on a host with a newer glibc (Ubuntu 26.04's 2.43) does not start on Debian 13 or
+  Ubuntu 24.04, so each Linux binary of the set (the server's, its helpers', the .deb's) must need glibc 2.39 or older
+  (`readelf`), and the server's must start in `debian:13-slim`.
+- **The APK** needs the Android prerequisites ([Android app](#android-app)) and the signing variables: an unsigned
+  release APK does not install, so the task refuses to make one.
+- **Not in the set:** the AppImage, the CUDA helper, the phone APK and the Play bundle, Linux on arm64, Windows, Intel
+  Macs, Lite and Enterprise. They build from source as described in their sections.
 
 ## Rust tests and lints
 

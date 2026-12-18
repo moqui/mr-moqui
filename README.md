@@ -31,6 +31,9 @@ under [Applications](#applications).
 
 ## Quick Start
 
+A release's builds (the server for Linux and macOS, the desktop and Android apps) and what to know before using them
+are in [Downloads](docs/Downloads.md). To build from source:
+
 ```sh
 git clone https://github.com/moqui/mr-moqui.git
 cd mr-moqui

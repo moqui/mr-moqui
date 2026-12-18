@@ -576,6 +576,7 @@ pub fn transcribe_with(target: &Target, request: &SpeechRequest<'_>) -> Result<S
         follow_redirects: false,
         // a model endpoint is the configuration's, often on this machine (a local model server)
         deny_internal: false,
+        connect_timeout: Some(target.endpoint.connect_duration()),
     })?;
     let mut text = String::new();
     std::io::Read::read_to_string(&mut std::io::Read::take(&mut response.reader, MAX_ANSWER), &mut text)

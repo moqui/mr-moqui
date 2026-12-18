@@ -28,6 +28,7 @@
     "allow-outbox-mesh",
     "allow-client-mesh",
     "allow-client-lan",
+    "allow-client-release",
     "allow-draft-get",
     "allow-draft-list",
     "allow-draft-put",

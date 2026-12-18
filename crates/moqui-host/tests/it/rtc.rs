@@ -354,6 +354,12 @@ fn a_direct_call_over_the_socket_and_the_media_port() {
     let mut john = Peer::new(open_socket(http, &john_cookie), &call_id, &caller_leg);
     let mut callee = Peer::new(open_socket(http, &callee_cookie), &call_id, &callee_leg);
     john.join();
+    // john's media connects before the callee joins
+    let connected = run_until(&mut [&mut john], Duration::from_secs(10), |p| {
+        p[0].frame("connected").is_some()
+    });
+    assert!(connected, "john connects alone: {:?}", john.frames);
+    assert_eq!(john.frame("joined").map(|f| f["generation"].clone()), Some(json!(1)));
     callee.join();
     let flowed = run_until(&mut [&mut john, &mut callee], Duration::from_secs(10), |p| {
         p.iter().all(|p| p.received >= 20)
@@ -363,8 +369,14 @@ fn a_direct_call_over_the_socket_and_the_media_port() {
         "audio both ways: john {} callee {}; frames {:?} {:?}",
         john.received, callee.received, john.frames, callee.frames
     );
-    assert_eq!(john.frame("joined").map(|f| f["generation"].clone()), Some(json!(1)));
-    assert!(john.frame("connected").is_some());
+    // the callee, who joined after john connected, is told so
+    assert!(
+        callee.frames.iter().any(|f| f["rtc"] == json!("participant")
+            && f["callLegId"] == json!(caller_leg)
+            && f["connected"] == json!(true)),
+        "john's connection told to the callee: {:?}",
+        callee.frames
+    );
     assert!(callee
         .frames
         .iter()

@@ -350,7 +350,12 @@ complete_task() {
             ;;
         opensearch-download) filter_prefix "$cur" -f --force --cache-only "$OPENSEARCH_VERSION" ;;
         chromium-download) filter_prefix "$cur" --latest --cache-only ;;
-        desktop) filter_prefix "$cur" dev build --release --no-gpl-helper ;;
+        desktop)
+            case $prev in
+                --bundles) filter_prefix "$cur" deb appimage rpm app dmg; return ;;
+            esac
+            filter_prefix "$cur" dev build --release --no-gpl-helper --bundles
+            ;;
         android) filter_prefix "$cur" emulator init dev build --release --phone --no-speech --window ;;
         test-all | test-apps | test-framework) filter_prefix "$cur" --lite --debug --release --enterprise --nobuild ;;
         test-clients) filter_prefix "$cur" client tauri mobile desktop --nobuild ;;
@@ -367,6 +372,13 @@ complete_task() {
             esac
             filter_prefix "$cur" --version --skip --dir --prior-binary --prior-ref --lite --debug --release \
                 --enterprise --nobuild
+            ;;
+        release-archives)
+            case $prev in
+                --dir | --check) echo @dirs; return ;;
+                --skip) filter_prefix "$cur" $RELEASE_ARCHIVE_PARTS; return ;;
+            esac
+            filter_prefix "$cur" --version --dir --skip --untagged --check
             ;;
         compat-check)
             case $prev in

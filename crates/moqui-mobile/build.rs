@@ -53,6 +53,7 @@ const COMMANDS: &[&str] = &[
     "outbox_mesh",
     "client_mesh",
     "client_lan",
+    "client_release",
     "draft_get",
     "draft_list",
     "draft_put",

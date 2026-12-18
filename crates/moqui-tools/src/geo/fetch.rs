@@ -196,6 +196,7 @@ pub fn download(
         // a registered source is a public host: never an internal address (a data set row has no private-network
         // switch; an installation's own mirror is an operator's file)
         deny_internal: true,
+        connect_timeout: None,
     })
     .map_err(|err| {
         LibError::new(format!(

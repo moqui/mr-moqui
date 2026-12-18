@@ -53,3 +53,19 @@ feature('a forced or locked mode takes precedence over the saved choice', {
         assert.equal(configFor({mode: false, lockedKeys: ['QUASAR_DARK']}, 'true').darkMode, false)
     }
 })
+
+// Big-Reviews1 B-12: the shell loads the find by meaning only for a signed-in user where an embedding model is set up
+feature('the find by meaning is loaded only with an embedding model, for a signed-in user', {
+    expect() {
+        const lib = runInContext(ec.resource.getLocationText('component://webroot/screen/includes/QvtConfig.js'), {
+            System: {getProperty: () => ''}
+        })
+        const of = (userId, hasEmbedder) => lib.findByMeaning({user: {userId}, search: {hasEmbedder: () => hasEmbedder},
+            logger: {warn: () => {}}})
+        assert.equal(of('UI_TEST', true), true)
+        assert.equal(of('UI_TEST', false), false)
+        assert.equal(of(null, true), false)
+        assert.equal(lib.findByMeaning({user: {userId: 'UI_TEST'}, search: {hasEmbedder: () => { throw new Error('no search') }},
+            logger: {warn: () => {}}}), false)
+    }
+})

@@ -2120,10 +2120,11 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    Since Big-Reviews1 4.1 (December 2026) the times MR Moqui added to the conf name their unit, with no alias:
    `web-protection/ban@seconds` is `window-seconds` and `ban@duration` is `duration-seconds`; under `llm-facade`,
    `endpoint@connect-timeout`, `a2a/push@timeout`, `a2a@blocking-wait`, `mcp@call-timeout`, `mcp@approval-wait` and
-   `gateway@timeout` each end in `-seconds`; and `dev-aide@git-network-timeout` is `git-network-timeout-seconds`. The
-   values carry over. A conf file or an environment name (`moqui_conf__llm_facade__mcp__approval_wait`) that still sets
-   an old name is refused at boot, naming the new one: rename it in a component's `MoquiConf.xml`, `runtime/conf` and
-   `.env`.
+   `gateway@timeout` each end in `-seconds`; and `dev-aide@git-network-timeout` is `git-network-timeout-seconds`. Later
+   in December `dev-aide@git-read-timeout` became `git-read-timeout-seconds` and `git-write-timeout` became
+   `git-write-timeout-seconds` in the same way. The values carry over. A conf file or an environment name
+   (`moqui_conf__llm_facade__mcp__approval_wait`) that still sets an old name is refused at boot, naming the new one:
+   rename it in a component's `MoquiConf.xml`, `runtime/conf` and `.env`.
 
    Since Big-Reviews1 4.2 (mid December 2026) `AgentConversation.searchText` and `AgentSkill.body` are `text-very-long`,
    no longer `text-fts`, and a `like` on any field is SQL `LIKE`. On Postgres the generated full-text columns and their
@@ -2158,6 +2159,25 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    its central server, and a mail edge node and the server it reports to, are upgraded in lockstep: the replicated
    `voiceTrunks` and `voiceFallbacks` sets and the full-mailbox mark (`EmailAccountSync.quotaFullDate`) carry the new
    names.
+
+   Since late December 2026 the statuses of an agent evaluation's results (`AgentExperimentResult`) are `AerPending`,
+   `AerRunning`, `AerScored` and `AerFailed`, no longer `Evr*`: Mantle's event registrations have `EvrPending` too, and
+   whichever data loaded last took the row. There is no conversion. On a database made before, the old rows stay; an
+   evaluation's past results keep their old status. To move them, load the seed data first (so the `Aer*` status items
+   exist), then:
+
+   ```sql
+   UPDATE agent_experiment_result SET status_id = 'Aer' || substr(status_id, 4)
+       WHERE status_id IN ('EvrPending', 'EvrRunning', 'EvrScored', 'EvrFailed');
+   DELETE FROM status_flow_transition WHERE status_id IN ('EvrRunning', 'EvrScored', 'EvrFailed')
+       OR to_status_id IN ('EvrRunning', 'EvrScored', 'EvrFailed');
+   DELETE FROM status_item WHERE status_type_id = 'AgentExperimentResult'
+       AND status_id IN ('EvrRunning', 'EvrScored', 'EvrFailed');
+   UPDATE status_item SET status_type_id = 'EventRegistration' WHERE status_id = 'EvrPending';
+   ```
+
+   `EvrPending` is kept, not deleted, since event registrations may refer to it; with Mantle, loading its seed data
+   again gives the row its own description back.
 
 A deploy marker for the dashboards can be posted from the upgrade script ([Monitoring](tools/Monitoring.md#deploy-markers-and-annotations)).
 

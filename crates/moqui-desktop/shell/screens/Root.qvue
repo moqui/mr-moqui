@@ -106,6 +106,10 @@ along with this software (see the LICENSE.md file). If not, see
                             <q-item-section avatar><q-icon name="sym_o_lan"></q-icon></q-item-section>
                             <q-item-section>{{t('Local network addresses')}}</q-item-section>
                         </q-item>
+                        <q-item v-if="releaseOffered" clickable v-close-popup class="m-shell-updates" @click="openRelease">
+                            <q-item-section avatar><q-icon name="sym_o_system_update"></q-icon></q-item-section>
+                            <q-item-section>{{t('Updates')}}</q-item-section>
+                        </q-item>
                         <q-item clickable v-close-popup @click="openPrivacy">
                             <q-item-section avatar><q-icon name="sym_o_privacy_tip"></q-icon></q-item-section>
                             <q-item-section>{{t('Privacy')}}</q-item-section>
@@ -241,6 +245,32 @@ along with this software (see the LICENSE.md file). If not, see
             <q-card-section v-if="lanBox.result" class="text-body2 m-shell-lan-result">{{lanBox.result}}</q-card-section>
             <q-card-actions align="right" class="q-gutter-xs">
                 <q-btn unelevated no-caps color="primary" :label="t('Save')" :loading="lanBox.busy" @click="saveLan"></q-btn>
+                <q-btn flat no-caps :label="t('Close')" v-close-popup></q-btn>
+            </q-card-actions>
+        </q-card>
+    </q-dialog>
+    <!-- Updates (plans/Release-Checks.md §2.3, moqui_client_tauri::release): this app's version against the latest release
+        tag of the release repository, the daily check's switch, a check now, and the newer release's page. -->
+    <q-dialog v-model="releaseBox.open">
+        <q-card class="m-shell-updates-box" style="min-width:320px;max-width:480px">
+            <q-card-section class="text-h6">{{t('Updates')}}</q-card-section>
+            <q-list v-if="releaseStatus" dense>
+                <q-item><q-item-section><q-item-label caption>{{t('This app')}}</q-item-label>{{releaseStatus.current}}</q-item-section></q-item>
+                <q-item v-if="releaseStatus.available !== false" class="m-shell-updates-latest"><q-item-section>
+                    <q-item-label caption>{{t('Latest release')}}</q-item-label>
+                    <span>{{releaseStatus.latest || t('None found yet')}}<span v-if="releaseStatus.newer" class="text-positive"> · {{t('newer than this app')}}</span></span>
+                    <q-item-label v-if="releaseStatus.lastCheckMs" caption>{{t('Checked')}} {{when(releaseStatus.lastCheckMs)}}</q-item-label>
+                </q-item-section></q-item>
+            </q-list>
+            <q-card-section v-if="releaseStatus && releaseStatus.available === false" class="q-pt-none text-body2 m-muted">{{t('This build of the app does not check for releases.')}}</q-card-section>
+            <q-card-section v-else-if="releaseStatus" class="q-pt-none">
+                <q-toggle :model-value="releaseStatus.enabled === true" class="m-shell-updates-daily" :label="t('Check for a new release once a day')" @update:model-value="(on) => releaseAction(on ? 'on' : 'off')"></q-toggle>
+                <div class="text-caption m-muted">{{t('The app asks the project\'s code repository for its release tags and sends nothing about you, your account or this device. Privacy has the details.')}}</div>
+            </q-card-section>
+            <q-card-section v-if="releaseBox.result" class="text-body2 m-shell-updates-result">{{releaseBox.result}}</q-card-section>
+            <q-card-actions align="right" class="q-gutter-xs">
+                <q-btn v-if="releaseStatus && releaseStatus.page" unelevated no-caps color="primary" class="m-shell-updates-page" :label="t('Open the release page')" @click="openReleasePage"></q-btn>
+                <q-btn v-if="releaseStatus && releaseStatus.available !== false" flat no-caps :label="t('Check now')" :loading="releaseBox.busy" @click="releaseAction('check')"></q-btn>
                 <q-btn flat no-caps :label="t('Close')" v-close-popup></q-btn>
             </q-card-actions>
         </q-card>
@@ -548,6 +578,9 @@ module.exports = {
             // the account's local addresses (plans/archive/Chat-Mesh.md §4.8): {entered, announced, remembered, pinned}, and its dialog
             lanStatus: null,
             lanBox: { open: false, entered: '', busy: false, result: '' },
+            // the account menu's Updates (moquiDesktop.release): {available, current, latest, newer, enabled, lastCheckMs, page}
+            releaseStatus: null,
+            releaseBox: { open: false, busy: false, result: '' },
             // speech on this computer (moqui.speech, plans/archive/Machine-Learning.md §2.10): whether the app has it, and its dialog
             speechBuilt: false,
             speechBox: { open: false, models: [], result: '' }
@@ -576,6 +609,8 @@ module.exports = {
         meshOffered() { return !!(this.meshStatus && this.meshStatus.available); },
         // a host that keeps local addresses, with an account signed in
         lanOffered() { const desktop = host(); return !!(desktop && typeof desktop.lan === 'function' && this.state && this.state.signedIn); },
+        // a host with the release check (the apps; a browser has none)
+        releaseOffered() { const desktop = host(); return !!(desktop && typeof desktop.release === 'function'); },
         // the radio linked and connected: offline, what is sent goes by it
         meshUp() { return !!(this.meshStatus && this.meshStatus.connected && this.meshStatus.linked); },
         meshTip() {
@@ -1693,6 +1728,25 @@ module.exports = {
                 this.lanBox.entered = ((answer && answer.entered) || []).join('\n');
                 this.lanBox.result = said || '';
             }, (err) => { this.lanBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.lanBox.busy = false; });
+        },
+        // the release check (moquiDesktop.release): the status as the dialog opens, a check now, the daily switch
+        openRelease() {
+            Object.assign(this.releaseBox, { open: true, result: '' });
+            return this.releaseAction('status');
+        },
+        releaseAction(action) {
+            this.releaseBox.busy = true;
+            if (action !== 'status') this.releaseBox.result = '';
+            return host().release(action).then((answer) => {
+                this.releaseStatus = answer || null;
+                if (action === 'check' && answer) {
+                    this.releaseBox.result = answer.newer ? t('A newer release is out.') : answer.latest ? t('This app is up to date.') : t('No release found yet.');
+                }
+            }, (err) => { this.releaseBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.releaseBox.busy = false; });
+        },
+        openReleasePage() {
+            const page = this.releaseStatus && this.releaseStatus.page;
+            if (page) host().openExternal(page).catch((err) => { this.releaseBox.result = String((err && err.message) || err); });
         },
         openDevices() {
             this.devicesOpen = true;

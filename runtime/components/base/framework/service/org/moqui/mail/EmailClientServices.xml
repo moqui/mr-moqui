@@ -237,7 +237,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="storeProtocol"><description>imaps (the default), imap, pop3s or pop3</description></parameter>
             <parameter name="storeFolder"/>
             <parameter name="storeAllowPlain"><description>Y lets a plain imap or pop3 store sign in without TLS when the
-                server offers no STARTTLS or STLS</description></parameter>
+                server offers no STARTTLS or STLS; only a mail administrator (EMAIL_ACCOUNT_HOSTED) gives it, since the
+                password then goes in plain text</description></parameter>
             <parameter name="mailUsername"/>
             <parameter name="mailPassword" allow-html="any"/>
             <parameter name="smtpUsername"/>
@@ -267,6 +268,11 @@ along with this software (see the LICENSE.md file). If not, see
             if (['EakHosted', 'EakShared'].includes(accountKindEnumId) && !storeHost && !authzOff
                     && !ec.user.hasPermission('EMAIL_ACCOUNT_HOSTED')) {
                 ec.message.addError(ec.l10n.localize('Only a mail administrator makes an account hosted here; ask one, or add an account of another server'))
+                return
+            }
+            // a plain store's sign-in without TLS loosens transport security: a mail administrator's to allow (Big-Reviews1, Joins)
+            if (storeAllowPlain === 'Y' && !authzOff && !ec.user.hasPermission('EMAIL_ACCOUNT_HOSTED')) {
+                ec.message.addError(ec.l10n.localize('Only a mail administrator lets a server sign in without TLS; ask one'))
                 return
             }
             if (!ownerUserId) ownerUserId = ec.user.userId
@@ -342,7 +348,12 @@ along with this software (see the LICENSE.md file). If not, see
             quotaBytes, the most bytes of mail the account keeps (empty for the conf's email-client mailbox-quota), is set
             only by a mail administrator (EMAIL_ACCOUNT_HOSTED). A new quota clears the account's full mark (quotaFullDate), so
             an edge node takes its mail again; the next mail checks it against the new quota and marks it again if it is
-            still full (SEC-MAIL-07).</description>
+            still full (SEC-MAIL-07).
+
+            storeAllowPlain Y (a plain imap or pop3 store signs in without TLS when the server offers no STARTTLS or STLS) is
+            given only by a mail administrator (EMAIL_ACCOUNT_HOSTED), since it sends the password in plain text; anyone who
+            manages the account sets it back to N, and a change of the store's host, port or protocol by anyone else sets it
+            back to N too, so the allowance never follows the store to another server.</description>
         <in-parameters>
             <parameter name="emailAccountId" required="true"/>
             <parameter name="accountName"/>
@@ -404,6 +415,13 @@ along with this software (see the LICENSE.md file). If not, see
                     account.set('quotaBytes', next)
                     syncState = Object.assign(syncState || {}, {quotaFullDate: null})
                 }
+            }
+            // a plain store's sign-in without TLS is a mail administrator's to allow; anyone who manages the account takes it back
+            if (given(storeAllowPlain) && (storeAllowPlain === 'Y' || storeAllowPlain === true) && !ec.artifactExecution.authzDisabled()
+                    && !ec.user.hasPermission('EMAIL_ACCOUNT_HOSTED')) {
+                const current = account.emailServerId ? ec.entity.find('moqui.basic.email.EmailServer').condition('emailServerId', account.emailServerId).one() : null
+                if (current?.storeAllowPlain !== 'Y') {
+                    ec.message.addError(ec.l10n.localize('Only a mail administrator lets a server sign in without TLS; ask one')); return }
             }
             if (isInternal) {
                 if (serverGiven.length || given(emailAddress) || given(syncWindowDays) || given(recordFilingEnumId) || given(statusId) || given(quotaBytes) ||
@@ -511,6 +529,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const storeMoved = bothMoved || moved(['storeHost', 'storePort', 'storeProtocol', 'storeAllowPlain', 'mailUsername'])
                 const smtpMoved = bothMoved || moved(['smtpHost', 'smtpPort', 'smtpStartTls', 'smtpSsl', 'smtpUsername'])
                 const endpointChanged = storeMoved || smtpMoved
+                // read before the change is set on the row (below)
+                const plainLeaves = endpointOf('storeAllowPlain', after('storeAllowPlain')) === 'Y' && moved(['storeHost', 'storePort', 'storeProtocol'])
+                        && !ec.artifactExecution.authzDisabled() && !ec.user.hasPermission('EMAIL_ACCOUNT_HOSTED')
                 // the passwords this change leaves with nothing to stand for: each one not given again in it
                 const smtpOwnUser = !!String(after('smtpUsername') ?? '').trim()
                 const clears = ['mailPassword', 'smtpPassword'].filter((name) => !serverFields[name] && server.get(name) && (name === 'mailPassword'
@@ -538,6 +559,9 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 // a password is never sent to an endpoint it was not entered for
                 for (const name of clears) server.set(name, null)
+                // a mail administrator allowed plain text for one store: another host, port or protocol set by anyone else
+                // signs in with TLS again (storeAllowPlain N), so the allowance never follows the store elsewhere
+                if (plainLeaves) server.set('storeAllowPlain', 'N')
                 // no SMTP user of its own: SMTP signs in as the store does, and no other password is kept for it
                 if (!server.smtpUsername) server.set('smtpPassword', null)
                 if (creating) {
