@@ -14,7 +14,7 @@
     // the work a task stands for, which the summary reports apart: app navigation and use, development, analysis
     const ROLES = ["nav", "dev", "analysis"];
     // the mode the conversation starts in (docs/ai/Assist.md, Modes)
-    const MODES = ["manual", "plan"];
+    const MODES = ["manual", "plan", "auto"];
 
     const A = {};
     define("__agentEval", A);
