@@ -108,7 +108,8 @@ feature("compact density draws a field that only shows a value as label and valu
 feature("compact fields keep their value inside the box; a list's text wraps and its columns fit its width", {
     expect() {
         const page = browser.newPage({ viewport: { width: 1700, height: 900 } })
-        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head>
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css">
+            <link rel="stylesheet" href="/libs/material-icons/material-icons.css"></head>
             <body><div id="app" style="width:2450px">
             <m-form id="EditInvoice" action="/update" :fields-initial="{description:'Office chairs',dueDate:'2026-12-31',settlementTermId:'Net30',quantity:'12'}" v-slot="form">
               <div class="row" style="width:1100px">
@@ -155,6 +156,12 @@ feature("compact fields keep their value inside the box; a list's text wraps and
                 <div role="gridcell" class="td"><div class="form-group"><q-btn dense no-caps label="Receive"></q-btn></div></div>
               </div></div>
             </div></div>
+            <div class="form-list-nav-row row items-center" style="width:680px">
+              <div class="col-xs-12 col-sm-6"></div><div class="col-xs-12 col-sm-6"><div class="row">
+                <q-space></q-space><m-form-go-page id-val="Pager" :max-index="185"></m-form-go-page>
+                <m-form-paginate :paginate="{count:7427,pageIndex:0,pageMaxIndex:185,pageRangeLow:1,pageRangeHigh:40}"></m-form-paginate>
+              </div></div>
+            </div>
             <div id="qvueBox" style="width:140px"><m-form-list name="Qvue" :rows="[{a:'one',b:'a longer text of a few words in its column'}]" skip-form selection>
               <template v-slot:header><div class="th">A</div><div class="th">B</div></template>
               <template v-slot:row="{fields}"><div class="td">{{fields.a}}</div><div class="td">{{fields.b}}</div></template>
@@ -168,7 +175,8 @@ feature("compact fields keep their value inside the box; a list's text wraps and
               </div></div></div></div>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
-            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},methods:{getCsrfToken(){},addNotify(){}}});
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},
+                methods:{getCsrfToken(){},addNotify(){},setParameters(params){window.pageRequest=params;}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
             ['m-form','m-text-line','m-date-time','m-drop-down','m-form-list','m-form-link','m-form-paginate','m-form-go-page'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             app.directive('m-columns', moqui.qvt.columnsDirective);
@@ -176,6 +184,24 @@ feature("compact fields keep their value inside the box; a list's text wraps and
             window.vm=moqui.webrootVue=app.mount('#app');
             </script></body></html>`)
         page.waitFor(() => !!(window.vm && document.querySelector('#EditInvoice_settlementTermId') && document.querySelector('#receive')))
+        assert.ok(page.evaluate(() => {
+            const field = document.querySelector('input[name="pageIndex"]').closest(".q-field").getBoundingClientRect()
+            const buttons = Array.from(document.querySelectorAll(".q-pagination button"))
+            return buttons.length > 4 && buttons.every(button => {
+                const rect = button.getBoundingClientRect()
+                return Math.abs(rect.top + rect.height / 2 - field.top - field.height / 2) < 4
+            })
+        }), "the pager uses the empty toolbar space and keeps page numbers on one line")
+        const pageNumber = page.locator('input[name="pageIndex"]')
+        pageNumber.fill("0")
+        pageNumber.press("Enter")
+        page.waitFor(() => document.querySelector(".m-form-go-page .q-field--error") && !window.pageRequest, {timeout: 2})
+        pageNumber.fill("2")
+        page.locator('[aria-label="Go to page"]').click()
+        page.waitFor(() => window.pageRequest && pageRequest.pageIndex === 1, {timeout: 2})
+        pageNumber.fill("3")
+        pageNumber.press("Enter")
+        page.waitFor(() => pageRequest.pageIndex === 2, {timeout: 2})
         page.waitFor(() => document.querySelector('#EditInvoice_settlementTermId').closest('.q-field').textContent.includes('Net Due in 30 Days'))
         // each field: its box (the control), its label and the top of its value's text (an input's content box, a select's chosen
         // option), rounded to the pixel

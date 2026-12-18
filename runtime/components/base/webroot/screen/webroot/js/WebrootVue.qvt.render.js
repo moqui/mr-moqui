@@ -10339,8 +10339,8 @@
               }, 8, ["id", "action"]))
             }
         } },
-        "m-form-go-page": { hash: "611ad806", make: function (Vue) {
-            const { resolveComponent: _resolveComponent, createVNode: _createVNode, withCtx: _withCtx, withModifiers: _withModifiers, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode } = Vue
+        "m-form-go-page": { hash: "2607d38b", make: function (Vue) {
+            const { resolveComponent: _resolveComponent, createVNode: _createVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_btn = _resolveComponent("q-btn")
@@ -10350,8 +10350,9 @@
               return (!_ctx.formList || (_ctx.formList.paginate && _ctx.formList.paginate.pageMaxIndex > 4))
                 ? (_openBlock(), _createBlock(_component_q_form, {
                     key: 0,
-                    onSubmit: _withModifiers(_ctx.goPage, ["prevent"]),
-                    class: "q-mx-xs"
+                    ref: "pageForm",
+                    onSubmit: _ctx.goPage,
+                    class: "m-form-go-page q-mx-xs"
                   }, {
                     default: _withCtx(() => [
                       _createVNode(_component_q_input, {
@@ -10362,10 +10363,12 @@
                         "onUpdate:modelValue": $event => ((_ctx.pageIndex) = $event),
                         type: "text",
                         name: "pageIndex",
+                        inputmode: "numeric",
                         placeholder: "Page #",
-                        style: {"width":"96px"},
+                        "aria-label": "Page number",
+                        style: {"width":"8em"},
                         "input-class": "text-center",
-                        rules: [val => /^\d*$/.test(val) || 'digits only', val => !val || ((_ctx.formList && +val <= _ctx.formList.paginate.pageMaxIndex + 1) || (_ctx.maxIndex && +val <= _ctx.maxIndex + 1)) || 'higher than max']
+                        rules: [val => /^\d*$/.test(val) || 'digits only', val => !val || +val >= 1 || 'minimum 1', val => !val || +val <= (_ctx.formList ? _ctx.formList.paginate.pageMaxIndex : _ctx.maxIndex) + 1 || 'higher than max']
                       }, {
                         append: _withCtx(() => [
                           _createVNode(_component_q_btn, {
@@ -10373,10 +10376,11 @@
                             round: "",
                             dense: "",
                             size: "sm",
-                            type: "submit",
+                            type: "button",
+                            onClick: $event => (_ctx.$refs.pageForm.submit()),
                             icon: "arrow_forward",
                             "aria-label": "Go to page"
-                          })
+                          }, null, 8, ["onClick"])
                         ]),
                         _: 1
                       }, 8, ["modelValue", "onUpdate:modelValue", "rules"])
@@ -10650,7 +10654,7 @@
               ]))
             }
         } },
-        "m-form-paginate": { hash: "9359f107", make: function (Vue) {
+        "m-form-paginate": { hash: "1c4ad297", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock } = Vue
 
             return function render(_ctx, _cache) {
@@ -10659,7 +10663,7 @@
               return (_ctx.paginate && _ctx.paginate.count > 1)
                 ? (_openBlock(), _createElementBlock("div", {
                     key: 0,
-                    class: "row no-wrap items-center"
+                    class: "m-form-pager row items-center justify-end"
                   }, [
                     _createElementVNode("span", { class: "text-caption text-grey-7 q-mx-sm" }, _toDisplayString(_ctx.paginate.pageRangeLow) + "-" + _toDisplayString(_ctx.paginate.pageRangeHigh) + " / " + _toDisplayString(_ctx.paginate.count), 1),
                     (_ctx.paginate.pageMaxIndex > 0)
@@ -12292,7 +12296,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-qapps-root": { hash: "5ac643a1", make: function (Vue) {
+        "m-qapps-root": { hash: "ada5b4c7", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, resolveDynamicComponent: _resolveDynamicComponent, vShow: _vShow } = Vue
 
             return function render(_ctx, _cache) {
@@ -13102,7 +13106,10 @@
                                           ? (_openBlock(), _createBlock(_component_q_separator, { key: 4 }))
                                           : _createCommentVNode("", true),
                                         (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.accountPlugins, (accountPlugin, accountIndex) => {
-                                          return (_openBlock(), _createBlock(_component_q_item, { key: accountIndex }, {
+                                          return (_openBlock(), _createBlock(_component_q_item, {
+                                            key: accountIndex,
+                                            class: "m-account-plugin"
+                                          }, {
                                             default: _withCtx(() => [
                                               _createVNode(_component_q_item_section, null, {
                                                 default: _withCtx(() => [
@@ -14998,7 +15005,7 @@
               }, 8, ["model-value", "onUpdate:modelValue", "title", "onOnShow", "onOnHide"]))
             }
         } },
-        "m-shell-tray": { hash: "ee4a4693", make: function (Vue) {
+        "m-shell-tray": { hash: "8e373190", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createVNode: _createVNode, createElementVNode: _createElementVNode, vShow: _vShow, withDirectives: _withDirectives, Teleport: _Teleport } = Vue
 
             return function render(_ctx, _cache) {
@@ -15034,7 +15041,7 @@
                               "onUpdate:modelValue": $event => (_ctx.$root.openTray($event)),
                               dense: "",
                               "no-caps": "",
-                              "inline-label": "",
+                              "inline-label": _ctx.$root.trayDockedTabs.length < 4,
                               "narrow-indicator": "",
                               align: "left",
                               class: "col text-grey-7",
@@ -15069,7 +15076,7 @@
                                 }), 128))
                               ]),
                               _: 1
-                            }, 8, ["model-value", "onUpdate:modelValue"]),
+                            }, 8, ["model-value", "onUpdate:modelValue", "inline-label"]),
                             (_ctx.canFloat)
                               ? (_openBlock(), _createBlock(_component_q_btn, {
                                   key: 0,

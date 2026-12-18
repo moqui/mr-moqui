@@ -21,9 +21,11 @@ feature("the tray fits its layout when a scrollbar reduces the available width",
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             const app=Vue.createApp({data(){return {trayMounted:true,trayOpen:true,trayTab:'today',trayLoaded:{},trayScroll:{},shellTray:null,
-                trayTabs:[{key:'today',label:'Today',icon:'sym_o_today'}],trayFloating:{},labels:{closeTray:'Close tray'}};},
+                trayTabs:[{key:'today',label:'Today',icon:'sym_o_today'},{key:'chat',label:'Chat',icon:'sym_o_chat'},
+                    {key:'notifications',label:'Alerts',icon:'sym_o_notifications'},{key:'dialer',label:'Call',icon:'sym_o_dialpad'}],
+                trayFloating:{},labels:{closeTray:'Close tray'}};},
                 computed:{trayDockedTabs(){return this.trayTabs;}},
-                methods:{countOf(){return 0;},countText(){return '';},openTray(key){this.trayTab=key;this.trayOpen=true;},
+                methods:{countOf(){return 12;},countText(){return '12';},openTray(key){this.trayTab=key;this.trayOpen=true;},
                     closeTray(){this.trayOpen=false;},keepTrayScroll(){},trayFloatTarget(){return null;}}});
             app.use(Quasar);app.config.globalProperties.moqui=moqui;
             app.component('m-shell-tray',moqui.qvt.components['m-shell-tray']);window.trayApp=app.mount('#app');
@@ -38,6 +40,8 @@ feature("the tray fits its layout when a scrollbar reduces the available width",
         assert.ok(first.stickyLeft >= first.canvasLeft - 1 && first.stickyRight <= first.canvasRight + 1)
         assert.ok(first.cardLeft >= first.canvasLeft - 1 && first.cardRight <= first.canvasRight + 1)
         assert.ok(first.cardWidth <= first.canvasWidth)
+        assert.ok(page.locator("#m-tray .q-tabs__content").evaluate(strip => strip.scrollWidth <= strip.clientWidth),
+            "all four tray tabs fit without an arrow covering Call")
         page.evaluate(() => {trayApp.closeTray();document.querySelector('.q-layout-container').style.width='340px';return true;})
         page.evaluate(() => {trayApp.openTray('today');return true;})
         page.waitFor(() => trayGeometry().canvasWidth === 325)

@@ -624,7 +624,7 @@ test("the root's shell: the current app and its title, the + menu, the account m
     assert.deepEqual(vm.headerCounters.map((counter) => vm.counterText(counter)), ["3", "0", "99+", "2"]);
     assert.equal(vm.countOf("notifications"), 0);
     assert.equal(vm.countOf("chat"), 0);
-    // below 600 px Mail and Messages are one button to the mail screen with the counts summed, and the tray tabs one tray button
+    // below 800 px Mail and Messages are one button to the mail screen with the counts summed, and the tray tabs one tray button
     // with theirs; the updates have no button
     vm.$q = { screen: { lt: { sm: true } } };
     vm.shellCounts = { email: 3, messages: 2, today: 1, notifications: 4 };
@@ -640,6 +640,9 @@ test("the root's shell: the current app and its title, the + menu, the account m
     vm.shellData.shell.mailScreen = "/qapps/Mail/Inbox";
     // the missed calls (the calls count) link to the theme's calls screen; below 600 px only while there are some
     vm.shellData.shell.callsScreen = "/qapps/Comms/Calls/History?outcome=missed";
+    vm.$q = { screen: { width: 700, lt: { sm: false } } };
+    assert.deepEqual(vm.headerCounters.map((counter) => counter.key), ["tray", "mail", "calls"], "a narrow toolbar keeps Calls");
+    vm.$q = { screen: { lt: { sm: true } } };
     assert.deepEqual(vm.headerCounters.map((counter) => counter.key), ["tray", "mail"], "no missed calls: no button on a phone");
     vm.shellCounts = Object.assign({}, vm.shellCounts, { calls: 2 });
     assert.deepEqual(vm.headerCounters.map((counter) => counter.key), ["tray", "mail", "calls"]);
@@ -953,7 +956,7 @@ test("the shell components compile and the header has each element of the design
     // the tray and then the call dock close the page container
     assert.match(shell, /<m-shell-tray v-if="trayTabs.length"><\/m-shell-tray>\n {8}<m-call-dock v-if="callsOn"><\/m-call-dock>\n {4}<\/q-page-container>/);
     assert.match(shell, /<m-shell-palette><\/m-shell-palette>/);
-    // the shell indicators, a chip each, at every density, the label (text) from 600 px
+    // the shell indicators, a chip each, at every density, with responsive labels
     assert.match(shell, /<q-space><\/q-space>\n\n {8}<q-chip v-for="indicator in shellIndicatorList"/);
     assert.match(shell, /<span class="m-shell-indicator-label gt-xs">\{\{indicator.text\}\}<\/span>/);
     // a handheld screen: no drawer, menu button, launcher or footer; of the header's buttons only the account; the title at every width
@@ -1237,6 +1240,19 @@ const hubApp = (activeName) => ({ name: "Hub", title: "Hub", path: "/apps/Hub", 
         { name: "Tasks", title: "Tasks", path: "/apps/Hub/Tasks", pathWithParams: "/apps/Hub/Tasks", active: activeName === "Tasks" },
         { name: "Admin", title: "Admin", path: "/apps/Hub/Admin", disableLink: true }] });
 const brief = (rows) => rows.map((row) => [row.kind, row.level, row.title, row.onPath, row.current, row.inApp]);
+
+test("the drawer keeps the app heading in view unless the current row is deep in a long menu", () => {
+    const container = { scrollTop: 100, clientHeight: 400, getBoundingClientRect: () => ({ top: 50 }) };
+    const row = (top) => ({ getBoundingClientRect: () => ({ top: 50 + top - container.scrollTop }) });
+    const show = (current) => {
+        const list = { closest: () => container, querySelector: (selector) => selector === ".m-drawer-current" ? row(current) : row(300) };
+        qvt.components["m-menu-drawer"].watch.currentKey.handler.call({ $el: list, $nextTick: (fn) => fn() });
+    };
+    show(390);
+    assert.equal(container.scrollTop, 300);
+    show(900);
+    assert.equal(container.scrollTop, 700);
+});
 
 test("the drawer lists the apps without the apps root, and nothing is open or current on the app list", () => {
     assert.deepEqual(brief(moqui.drawerRows([appsRoot("")])), [["app", 0, "Hub", false, false, false], ["app", 0, "Orders", false, false, false]]);

@@ -3516,7 +3516,7 @@
         name: "mFormPaginate",
         props: { paginate: Object, formList: Object },
         template:
-            '<div v-if="paginate && paginate.count > 1" class="row no-wrap items-center">' +
+            '<div v-if="paginate && paginate.count > 1" class="m-form-pager row items-center justify-end">' +
                 '<span class="text-caption text-grey-7 q-mx-sm">{{paginate.pageRangeLow}}-{{paginate.pageRangeHigh}} / {{paginate.count}}</span>' +
                 '<q-pagination v-if="paginate.pageMaxIndex > 0" :model-value="paginate.pageIndex + 1" @update:model-value="setIndex($event - 1)" :max="paginate.pageMaxIndex + 1" :max-pages="7"' +
                     ' direction-links boundary-links size="sm" flat active-design="unelevated" :color="$q.dark.isActive ? \'grey-4\' : \'grey-8\'" active-color="primary"></q-pagination>' +
@@ -3534,10 +3534,11 @@
         props: { idVal: { type: String, required: true }, maxIndex: Number, formList: Object },
         data() { return { pageIndex: "" }; },
         template:
-            '<q-form v-if="!formList || (formList.paginate && formList.paginate.pageMaxIndex > 4)" @submit.prevent="goPage" class="q-mx-xs">' +
-                '<q-input dense outlined hide-bottom-space v-model="pageIndex" type="text" name="pageIndex" placeholder="Page #" style="width:96px;" input-class="text-center"' +
-                    ' :rules="[val => /^\\d*$/.test(val) || \'digits only\', val => !val || ((formList && +val <= formList.paginate.pageMaxIndex + 1) || (maxIndex && +val <= maxIndex + 1)) || \'higher than max\']">' +
-                    '<template v-slot:append><q-btn flat round dense size="sm" type="submit" icon="arrow_forward" aria-label="Go to page"></q-btn></template>' +
+            '<q-form v-if="!formList || (formList.paginate && formList.paginate.pageMaxIndex > 4)" ref="pageForm" @submit="goPage" class="m-form-go-page q-mx-xs">' +
+                '<q-input dense outlined hide-bottom-space v-model="pageIndex" type="text" name="pageIndex" inputmode="numeric" placeholder="Page #" aria-label="Page number" style="width:8em;" input-class="text-center"' +
+                    ' :rules="[val => /^\\d*$/.test(val) || \'digits only\', val => !val || +val >= 1 || \'minimum 1\', val => !val || +val <= (formList ? formList.paginate.pageMaxIndex : maxIndex) + 1 || \'higher than max\']">' +
+                    // The input consumes clicks in its append slot. Submit through QForm so the arrow validates just as Enter does.
+                    '<template v-slot:append><q-btn flat round dense size="sm" type="button" @click="$refs.pageForm.submit()" icon="arrow_forward" aria-label="Go to page"></q-btn></template>' +
                 '</q-input>' +
             '</q-form>',
         methods: {
@@ -7190,8 +7191,8 @@
             currentKey() { const row = this.shownRows.find((row) => row.current); return row ? row.key : null; }
         },
         watch: {
-            // anchor the current row at the top of the drawer when it changes: the click that got here only scrolls it
-            // minimally into view (often to the bottom edge), so make "you are here" unambiguous with room above
+            // Keep the app heading and parent screens in view. In a long menu bring the current row
+            // at least halfway up the drawer so there is also room for its children.
             currentKey: {
                 immediate: true,
                 handler() {
@@ -7200,9 +7201,11 @@
                         const container = list && list.closest ? list.closest(".q-scrollarea__container") : null;
                         const item = list && list.querySelector ? list.querySelector(".m-drawer-current") : null;
                         if (!container || !item) return;
-                        const rect = item.getBoundingClientRect(), crect = container.getBoundingClientRect();
-                        const top = rect.top - crect.top + container.scrollTop;
-                        container.scrollTop = Math.max(0, top - 8);
+                        const app = list.querySelector(".m-drawer-app.m-drawer-in-app") || item;
+                        const origin = container.getBoundingClientRect().top - container.scrollTop;
+                        const top = Math.max(app.getBoundingClientRect().top,
+                            item.getBoundingClientRect().top - container.clientHeight / 2);
+                        container.scrollTop = Math.max(0, top - origin);
                     });
                 }
             }
@@ -11562,7 +11565,7 @@
             '<q-page-sticky v-if="$root.trayMounted" v-show="$root.trayOpen && $root.trayDockedTabs.length" position="right" expand class="m-tray-sticky">' +
                 '<q-card id="m-tray" flat bordered square class="m-tray column no-wrap">' +
                     '<div class="row items-center no-wrap q-pl-xs">' +
-                        '<q-tabs :model-value="$root.trayTab" @update:model-value="$root.openTray($event)" dense no-caps inline-label narrow-indicator align="left"' +
+                        '<q-tabs :model-value="$root.trayTab" @update:model-value="$root.openTray($event)" dense no-caps :inline-label="$root.trayDockedTabs.length < 4" narrow-indicator align="left"' +
                                 ' class="col text-grey-7" active-color="primary" indicator-color="primary">' +
                             '<q-tab v-for="tab in $root.trayDockedTabs" :key="tab.key" :name="tab.key" :icon="tab.icon" :label="tab.label">' +
                                 '<q-badge v-if="$root.countOf(tab.key)" color="negative" rounded floating>{{$root.countText(tab.key)}}</q-badge></q-tab>' +
@@ -11879,7 +11882,7 @@
         "\n" +
         "        <q-space></q-space>\n" +
         "\n" +
-        // the shell indicators (moqui.shellIndicators): a chip each, its label from 600 px and its icon alone below, its text as text
+        // the shell indicators (moqui.shellIndicators): a chip each, with the label in the tooltip at narrow widths
         "        <q-chip v-for=\"indicator in shellIndicatorList\" :key=\"indicator.key\" :id=\"'m-indicator-' + indicator.key\" dense square clickable\n" +
         "                class=\"m-shell-indicator q-mx-xs\" :color=\"indicator.tone\" text-color=\"white\" :icon=\"indicator.icon\" :aria-label=\"indicator.text\" @click=\"indicatorClick(indicator)\">\n" +
         "            <span class=\"m-shell-indicator-label gt-xs\">{{indicator.text}}</span>\n" +
@@ -11959,7 +11962,7 @@
         "                    <q-item-section>{{item.label}}</q-item-section>\n" +
         "                </q-item>\n" +
         "                <q-separator v-if=\"accountMenuItems.length\"></q-separator>\n" +
-        "                <q-item v-for=\"(accountPlugin, accountIndex) in accountPlugins\" :key=\"accountIndex\"><q-item-section><component :is=\"accountPlugin\"></component></q-item-section></q-item>\n" +
+        "                <q-item v-for=\"(accountPlugin, accountIndex) in accountPlugins\" :key=\"accountIndex\" class=\"m-account-plugin\"><q-item-section><component :is=\"accountPlugin\"></component></q-item-section></q-item>\n" +
         // the browser terminal (apps/Terminal.xml), when the server serves /termws
         "                <q-item v-if=\"terminalUrl\" id=\"m-account-terminal\" clickable v-close-popup @click=\"setUrl(terminalUrl)\">\n" +
         "                    <q-item-section avatar><q-icon name=\"terminal\"></q-icon></q-item-section>\n" +
@@ -13168,14 +13171,15 @@
             // the header's count buttons in their order: the ones that open the tray, in the tray's tab order (Today, Chat, Notifications),
             // then the links to screens (Mail and Messages, Missed calls), each when its theme value is set; `counts` are the shellCounts
             // keys of its badge, and the first link after a tray button has dividerBefore (a separator between the two kinds). Below
-            // 600 px Mail and Messages are one button to the mail screen with the two counts summed, and the tray tabs one tray button
+            // 800 px Mail and Messages are one button to the mail screen with the two counts summed, and the tray tabs one tray button
             // (key tray, any: it opens the tray on its last tab, whose tabs switch) with their counts summed, so a phone header does not
             // overflow. The updates count has no button: the Notifications tab shows it.
             shellIndicatorList() { return moqui.shellIndicators.list(); },
             headerCounters() {
                 const tray = (key) => this.trayTabs.find((tab) => tab.key === key);
                 const values = this.shellValues;
-                const narrow = !!(this.$q && this.$q.screen && this.$q.screen.lt.sm);
+                const screen = this.$q && this.$q.screen;
+                const narrow = screen && (screen.lt.sm || screen.width < 800);
                 const out = [];
                 const trayTabs = this.trayTabs.filter((tab) => ["today", "chat", "notifications"].indexOf(tab.key) >= 0);
                 const foldTray = narrow && trayTabs.length > 1;
@@ -13194,7 +13198,7 @@
                     if (messages) out.push(messages);
                 }
                 // the missed calls (the calls count, Comms W2), to the theme's calls screen; below 600 px only while there are some
-                if (values.callsScreen && (!narrow || this.countOf("calls") > 0)) {
+                if (values.callsScreen && (!(screen && screen.lt.sm) || this.countOf("calls") > 0)) {
                     out.push({ key: "calls", icon: "sym_o_phone_missed", label: this.labels.missedCalls, url: values.callsScreen, tray: false, counts: ["calls"] });
                 }
                 if (trayCount && out.length > trayCount) out[trayCount].dividerBefore = true;

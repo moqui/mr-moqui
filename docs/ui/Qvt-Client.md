@@ -537,10 +537,10 @@ latest counts). The header, left to right (IronStone style-guide ยง2.2, design ย
   by default) that follows it (`moqui.openLink`: an app link through `$root.setUrl`, an external one in a new window), so a quick create can
   offer the record it made and stay. A transition's `<message>` has no link; `moqui.notifyMessages` takes texts and maps alike.
 - **Today, Chat, Mail, Messages, Notifications**: each only when its theme value is set (R27). Today, Chat and Notifications open the tray on
-  their tab; Mail (`m-counter-email`) links to `shell.mailScreen` and Messages (`m-counter-messages`) to `shell.messagesScreen`. Below 600 px
+  their tab; Mail (`m-counter-email`) links to `shell.mailScreen` and Messages (`m-counter-messages`) to `shell.messagesScreen`. Below 800 px
   Mail and Messages are one button (`m-counter-mail`) to the mail screen whose badge is their sum, the tray tabs one tray button
-  (`m-counter-tray`, the Notifications icon) whose badge is their sum and that opens the tray on its last tab (its tabs switch), and the app
-  title gives way to the launcher, so a phone header holds menu, launcher, Search, `+`, the tray, Mail, the theme plugins and the account. Badges are `shellCounts.today`, `chat`,
+  (`m-counter-tray`, the Notifications icon) whose badge is their sum and that opens the tray on its last tab (its tabs switch).
+  Below 600 px the app title gives way to the launcher. Badges are `shellCounts.today`, `chat`,
   `email`, `messages` and `notifications` (a number, or a map's `total`); `updates` has no badge. Without a Notifications tab the
   notify-history menu stays. The screen history is the palette's Recent while the server lists no recent record.
 - **Account menu**: the user's avatar with their presence dot as its button; in the menu, the status (`m-user-status-menu`, below) after the user's
@@ -1593,8 +1593,8 @@ the client shows it as a native notification instead and does not start Web Push
 
 **Shell indicators** (`moqui.shellIndicators`, `WebrootVue.qvt.js`): status chips in the app bar, after its title and
 before Search, on every screen and at every density. The shell keeps them, so they stay across in-app navigation while
-screens come and go. A chip shows its icon and its text (its label and any note), the text alone below 600 px being
-its `aria-label` and tooltip, so it fits the 390 px phone header.
+screens come and go. A chip shows its icon and its text (its label and any note). Below 900 px it shows just the icon
+and keeps the text in its `aria-label` and tooltip.
 
 | Member | |
 |---|---|

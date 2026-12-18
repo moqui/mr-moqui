@@ -361,6 +361,10 @@ feature("routed shell menu items activate once from the keyboard", {
             // Observe modified clicks without opening an unrelated browser tab.
             document.addEventListener('click', event => { if (event.ctrlKey || event.metaKey) event.preventDefault(); });
             </script></body></html>`)
+        assert.ok(page.locator("#m-app-screens").evaluate(button => {
+            const style = getComputedStyle(button)
+            return parseFloat(style.paddingLeft) > 0 && style.paddingLeft === style.paddingRight
+        }), "the title and arrow have equal inset on hover")
         const openMenu = () => {
             page.evaluate(async () => { vm.appScreenMenu = window.menu; await Vue.nextTick(); return true })
             page.locator("#m-app-screens").click()
