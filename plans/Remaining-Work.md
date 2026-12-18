@@ -86,7 +86,6 @@ A disk-backed archive in filesystem git waits on the [LFS placement item](#git-a
 | Live location | Guest links: the per-client rate limit on `/location/*/read` is untested, and BOSS ShareLocation.qvue's unmount, pagehide and timer paths have no browser spec (LL6 reviews, 2026-11-27) | `runtime/components/addon/mr-mantle/service/mantle/other/LocationRecordShares.js`, mr-boss `screen/Maintenance/WorkOrders/ShareLocation.qvue` |
 | Live location | Chat links (`ChatLiveShare`): no spec of a removal after the live location message has disappeared (LL4 review, 2026-11-27); a failed `dropChatLinks` now keeps its share for the next clean | `runtime/components/base/framework/service/org/moqui/maps/LocationShares.js`, `chat/ChatLocation.js` |
 | Offline packages | The account's Devices list shows each device's packages (`MapPackageDownload` records each download's device and revision; nothing shows it yet) | [Maps-Offline §4](archive/Maps-Offline.md#4-licensing-and-privacy) |
-| Live location | Monitor shows counts of live shares (the plan's rule "Monitor shows counts only"; nothing in Monitor reads them yet) | [Location-Sharing §1](archive/Location-Sharing.md#1-rules) |
 
 ## Chat and presence
 

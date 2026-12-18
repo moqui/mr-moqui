@@ -1,6 +1,7 @@
 # Location sharing: explicitly shared live location
 
-> Archived 2026-11-27: built (LL0 to LL7); Monitor's counts, the XMPP last item for a contact who connects later and
+> Archived 2026-11-27: built (LL0 to LL7); Monitor's counts were built 2026-12-17 (System › Monitor › Live location,
+> `get#LiveShareCounts`); the XMPP last item for a contact who connects later and
 > the review minors are in [Remaining-Work](../Remaining-Work.md#maps), the checks on a real phone and with real XMPP
 > clients in [Testing-Needed](../Testing-Needed.md#maps), Check In, sealed live location in encrypted rooms, XMPP
 > federation and iOS in [Future-Plans](../Future-Plans.md#maps); guide [Maps, Live location](../../docs/tools/Maps.md).

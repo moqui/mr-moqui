@@ -1050,7 +1050,11 @@ The share count is serialized by a `moqui.server.NamedLock` row with scope `Loca
   `SHARE_NOT_FOUND` to every call, an administrator's included, and a household's organizer, a group's owner or a
   manager has no reader of them either. The generic entity tools, entity REST, entity-auto services and the agents'
   `data` tool refuse the seven entities, an administrator's included (`moqui-entity` `sensitive.rs`). Positions never
-  go to a log, a telemetry attribute, an error message, a notification row or a cache.
+  go to a log, a telemetry attribute, an error message, a notification row or a cache. Monitor shows counts only
+  ([Monitoring](Monitoring.md), System › Monitor › Live location): `get#LiveShareCounts` answers how many shares are on
+  now, how many of them have a guest link that was not taken out or a chat link (a share with both is in both counts)
+  and how many end within the hour, and nothing of any share. It is not one of `LocationShareServices`: it runs under
+  the System app's screens and is refused to every other signed-in user, a share's owner included.
 - **What the server's operator can still reach.** These services keep a share from other users, not from whoever runs
   the server: an administrator who signs in as the person (`ADMIN_LOGIN_AS`) sees what that person sees; a holder of the
   Tools SQL runner reads the tables; a holder of the sealed script permission (`GROOVY_SHELL_WEB`), or any server
@@ -1472,6 +1476,9 @@ device's rounded up and its time to the minute; an ended share hidden, 410 to a 
 a trail kept only when chosen, deleted by its owner and purged past its days; the audit rows with no position; a link's
 token answered once and only its digest kept), with the generic tools' refusal of the seven entities in Rust
 (`moqui-entity` `sensitive.rs`) and the agents' `data` tool's (`moqui-llm` `core_tests.rs`).
+Monitor's counts are `tools/test/MonitorLiveShares.spec.js` (the counts by kind and by end, a stopped share and one
+past its end left out, an ongoing share's end, the screen's one render with nothing of a share in it, and the service
+refused to a share's owner).
 The acceptance walk `LocationShareWalk` (`./moq accept tools --spec LocationShareWalk`, its fixture
 `LocationShareWalkFixtures`) is the whole of it in three browsers: a share started from Browse's Share my location
 with a group and the chip saying so, seen in Shared with me with its marker moved by push, extended, a member taken out
