@@ -195,6 +195,13 @@
         <in-parameters><parameter name="datasetId"/><parameter name="status"/></in-parameters>
         <out-parameters><parameter name="datasets" type="List"/></out-parameters>
     </service>
+    <service verb="check" noun="DocumentGoverned" type="rust" allow-remote="false" location="moqui_core::report::check_document_governed">
+        <description>Whether a business dataset (shipped or saved) reads a data document (governed), so a reader of the
+            document outside the report engine refuses it to anyone but an administrator of it, as the engine does: Tools'
+            DocumentExport.json, which another component's report screen includes (Big-Reviews1 D-1). Changes nothing.</description>
+        <in-parameters><parameter name="dataDocumentId" required="true"/></in-parameters>
+        <out-parameters><parameter name="governed" type="Boolean"/></out-parameters>
+    </service>
     <service verb="validate" noun="BusinessDataset" type="rust" location="moqui_core::report::validate_business_dataset">
         <description>The admission checks of one business dataset for its steward: its document in a registered DataFeed, its
             index built (and not older than its last field change), its rowFilterService a registered scope policy.</description>
