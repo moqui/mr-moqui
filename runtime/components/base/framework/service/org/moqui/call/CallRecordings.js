@@ -50,7 +50,7 @@ const ms = (value) => {
 const nowMs = () => ms(ec.user.nowTimestamp)
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields).list())
+const rows = (entity, fields) => Array.from(find(entity).condition(fields).orderByKey().list())
 
 function refuse(reasonCode, text) {
   ec.message.addError(ec.l10n.localize(text))
@@ -699,7 +699,7 @@ function find_(p) {
   if (!me) return { recordingList: [], recordingListCount: 0 }
   // the calls the user hosts, by the rule of isHost: an admitted host, or the owner of the call's link
   const hosted = Array.from(find(PARTICIPANT).condition({ userId: me, roleEnumId: 'CprHost', admissionStatusId: 'CasAdmitted' }).selectField('callSessionId')
-    .orderBy('-callParticipantId').limit(500).list()).map((x) => x.callSessionId)
+    .orderBy('-lastUpdatedStamp,-callParticipantId').limit(500).list()).map((x) => x.callSessionId)
   const linked = Array.from(find(LINK).condition('ownerUserId', me).selectField('callLinkId').limit(200).list()).map((l) => l.callLinkId)
   if (linked.length) {
     for (const s of find(SESSION).condition('callLinkId', 'in', linked).selectField('callSessionId').limit(500).list()) hosted.push(s.callSessionId)

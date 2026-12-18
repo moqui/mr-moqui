@@ -3221,7 +3221,11 @@ fn a_screen_context_reaches_the_terminal_as_its_record_and_its_state() {
         .map(|nodes| nodes.iter().filter(|node| node["t"] == json!("context")).collect())
         .unwrap_or_default();
     assert_eq!(records.len(), 2, "{body}");
-    assert_eq!(records[1]["state"], json!({"unsaved": "2", "order": "SO10023"}), "{body}");
+    assert_eq!(
+        records[1]["state"],
+        json!({"unsaved": "2", "order": "SO10023"}),
+        "{body}"
+    );
     assert_eq!(records[0]["state"], Json::Null, "{body}");
     assert_eq!(records[0]["entity"], json!("moqui.test.Order"), "{body}");
     assert_eq!(records[0]["record"], json!("SO10023"), "{body}");

@@ -111,6 +111,7 @@ pub(crate) static FIND: HostClass = HostClass {
             condition
         ),
         method!("EntityFind", "orderBy", [Value], None, leaf, order_by),
+        method!("EntityFind", "orderByKey", [], None, leaf, order_by_key),
         method!(
             "EntityFind",
             "conditionToField",
@@ -838,6 +839,11 @@ fn order_by(call: &mut Call<'_>) -> Result<Ret, HostError> {
         }
         find
     })
+}
+
+/// The primary key as the order: a read with no order of its own gives its rows in the same order each time.
+fn order_by_key(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    chain(call, EntityFind::order_by_key)
 }
 
 /// The integer of a `limit` or `offset` argument, `what`. A number is itself. Text is what an entity-find's

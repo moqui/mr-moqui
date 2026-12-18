@@ -942,7 +942,10 @@ fn deliver_signal(message: &TopicMessage) {
                         local: body.get("local").and_then(Json::as_bool).unwrap_or(false),
                         assist: body.get("assist").and_then(Json::as_bool).unwrap_or(false),
                         keep: body.get("keep").and_then(Json::as_bool).unwrap_or(false),
-                        transcript: body.get("transcript").filter(|transcript| transcript.is_object()).cloned(),
+                        transcript: body
+                            .get("transcript")
+                            .filter(|transcript| transcript.is_object())
+                            .cloned(),
                     };
                     crate::rtc::captions::start(&factory, &room, options);
                     return;
@@ -955,14 +958,22 @@ fn deliver_signal(message: &TopicMessage) {
                 Some("startAgent") => {
                     let list = |name: &str| {
                         body.get(name).and_then(Json::as_array).map(|items| {
-                            items.iter().filter_map(Json::as_str).map(str::to_string).collect::<Vec<_>>()
+                            items
+                                .iter()
+                                .filter_map(Json::as_str)
+                                .map(str::to_string)
+                                .collect::<Vec<_>>()
                         })
                     };
                     let options = crate::rtc::agent::StartOptions {
                         call: text("callSessionId"),
                         leg: text("callLegId"),
                         event_service: Some(text("eventService")).filter(|name| !name.is_empty()),
-                        session: body.get("session").and_then(Json::as_object).cloned().unwrap_or_default(),
+                        session: body
+                            .get("session")
+                            .and_then(Json::as_object)
+                            .cloned()
+                            .unwrap_or_default(),
                         events: list("events"),
                         room_events: list("roomEvents"),
                         user: Some(text("userId")).filter(|id| !id.is_empty()),
@@ -1001,7 +1012,10 @@ fn deliver_signal(message: &TopicMessage) {
                             keep: true,
                         }
                     } else {
-                        Command::ToRoom { room: room.clone(), frame }
+                        Command::ToRoom {
+                            room: room.clone(),
+                            frame,
+                        }
                     }
                 }
                 // the Assist presenter's notice to every leg, kept for later ones until it ends, and whether guests get

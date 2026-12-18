@@ -196,7 +196,7 @@ function outcomeOf(run, job, nowMs) {
     }
 }
 const recentRuns = (job, nowMs) =>
-    Array.from(find(JOB_RUN, {jobName: BACKUP_JOB}).orderBy("-jobRunId").limit(runsRead).list())
+    Array.from(find(JOB_RUN, {jobName: BACKUP_JOB}).orderBy("-lastUpdatedStamp,-jobRunId").limit(runsRead).list())
         .map(row => outcomeOf(map(row), job, nowMs))
         .sort((a, b) => (b.startedDate ?? 0) - (a.startedDate ?? 0) || String(b.jobRunId).localeCompare(String(a.jobRunId)))
 

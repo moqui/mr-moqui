@@ -68,7 +68,7 @@ const ms = (value) => {
 const nowMs = () => ms(ec.user.nowTimestamp)
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
+const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).orderByKey().list())
 const {yes, blank, calendarDateText} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high)
 const property = (name, fallback) => {
@@ -1332,7 +1332,7 @@ function dialerData() {
   const ids = voice('myCallerIds', {})
   const recent = []
   const participants = Array.from(find('moqui.call.CallParticipant').condition('userId', me).selectField('callSessionId')
-    .orderBy('-callParticipantId').limit(60).list()).map((x) => x.callSessionId)
+    .orderBy('-lastUpdatedStamp,-callParticipantId').limit(60).list()).map((x) => x.callSessionId)
   if (participants.length) {
     for (const leg of find('moqui.call.CallLeg').condition('callSessionId', 'in', participants).condition('legTypeEnumId', 'CltPstn')
       .orderBy('-offeredDate').limit(60).list()) {

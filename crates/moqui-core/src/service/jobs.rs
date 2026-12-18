@@ -1044,7 +1044,9 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
     crate::entity::fence::check_effect(crate::entity::fence::Effect::AsyncCall, job_name)?;
     moqui_lib::proposal::refuse(&format!("The job {job_name}")).map_err(Error::new)?;
     if facade.sim_active() {
-        return Err(Error::new(format!("The job {job_name} is not run from a sim: its run would be real")));
+        return Err(Error::new(format!(
+            "The job {job_name} is not run from a sim: its run would be real"
+        )));
     }
     let job = facade
         .find(SERVICE_JOB)?

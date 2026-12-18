@@ -1273,7 +1273,9 @@ pub fn retry(store: &Store, id: &str, now_ms: i64) -> Result<bool, String> {
     }
     if op.state == OutboxState::Conflict {
         // the payload as it is now, the fault rounds above taken off it
-        let mut payload = store.outbox_get(id).map_or_else(|| payload_of(&op), |now| payload_of(&now));
+        let mut payload = store
+            .outbox_get(id)
+            .map_or_else(|| payload_of(&op), |now| payload_of(&now));
         match op.kind.as_str() {
             MAIL_STATE => {
                 for target in payload["targets"].as_array_mut().into_iter().flatten() {

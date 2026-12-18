@@ -49,11 +49,11 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 pub use crate::catalog::Mode;
-pub use moqui_ml_proto::types::{Aside, GpuHeld};
 pub use engine::{
     DeviceMemory, DownloadPolicy, Engine, EngineConfig, EngineHooks, Fit, FitReport, Isolation, LoadedModel, ModelSpec,
     OnGpu, OpenBounds, Pending, Refusal, Session,
 };
+pub use moqui_ml_proto::types::{Aside, GpuHeld};
 
 /// PCM samples into a model: 16 kHz mono for speech to text and voice activity.
 #[derive(Debug, Clone, PartialEq)]

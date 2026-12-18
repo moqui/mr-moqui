@@ -43,9 +43,9 @@ pub use statement::{
     add_column, count, count_with, create_fk_index, create_foreign_key, create_index, create_table, delete,
     drop_fts_index, field_sql_type, foreign_key_index_name, foreign_key_indexes, foreign_key_name, fts_column_name,
     fts_index_name, fts_index_sql, fts_old_index_name, index_is_partial, index_is_unique, index_marks, insert,
-    insert_if_missing, insert_or_update, insert_rows, online_create_index, online_drop_index, online_foreign_key, select, select_head,
-    select_with, select_with_head, supports_insert_if_missing, supports_insert_rows, supports_upsert, update, Lock,
-    SelectOptions, TableShadow,
+    insert_if_missing, insert_or_update, insert_rows, online_create_index, online_drop_index, online_foreign_key,
+    select, select_head, select_with, select_with_head, supports_insert_if_missing, supports_insert_rows,
+    supports_upsert, update, Lock, SelectOptions, TableShadow,
 };
 pub use view::{count_view, select_view, select_view_with};
 

@@ -43,7 +43,8 @@ enum Does {
 }
 
 /// What a manager does with its workers, which an agent without any has no tool for.
-const WORKERS: &str = "giving work asks nothing and is not judged: each act of the worker's asks or is judged by itself";
+const WORKERS: &str =
+    "giving work asks nothing and is not judged: each act of the worker's asks or is judged by itself";
 const IN_RULES: &str = "a row of some_acts_always_ask";
 
 fn table() -> Vec<(&'static str, Does)> {

@@ -73,7 +73,7 @@ const ms = (value) => {
 const nowMs = () => ms(ec.user.nowTimestamp)
 const find = (entity) => ec.entity.find(entity).disableAuthz()
 const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields).list())
+const rows = (entity, fields) => Array.from(find(entity).condition(fields).orderByKey().list())
 /** A desk or soft phone's leg (V4), which the SIP engine rings and answers; a user's own legs in the browser are the others. */
 const isDeviceLeg = (leg) => leg.legTypeEnumId === 'CltSipDevice'
 /** A user's own leg in a browser: not a phone's (V4) nor a number dialed for them (V3), nor a native screen share's. */
@@ -530,7 +530,7 @@ function recordingChange(callSessionId, change, callLegId) {
 function updatePresence(userIds) {
   for (const userId of new Set(userIds.filter((id) => id))) {
     const participantIds = Array.from(find(PARTICIPANT).condition('userId', userId).selectField('callParticipantId')
-      .orderBy('-callParticipantId').limit(100).list()).map((p) => p.callParticipantId)
+      .orderBy('-lastUpdatedStamp,-callParticipantId').limit(100).list()).map((p) => p.callParticipantId)
     let inCall = false
     if (participantIds.length) {
       const sessionIds = Array.from(find(LEG).condition('callParticipantId', 'in', participantIds)
@@ -2035,7 +2035,7 @@ function active() {
   const me = currentUser()
   if (!me) return { callList: [] }
   const participants = Array.from(find(PARTICIPANT).condition('userId', me).selectField('callParticipantId')
-    .selectField('callSessionId').orderBy('-callParticipantId').limit(100).list())
+    .selectField('callSessionId').orderBy('-lastUpdatedStamp,-callParticipantId').limit(100).list())
   if (!participants.length) return { callList: [] }
   const sessions = Array.from(find(SESSION).condition('callSessionId', 'in', participants.map((x) => x.callSessionId))
     .condition('statusId', '!=', 'CssEnded').orderBy('-startedDate').limit(10).list())

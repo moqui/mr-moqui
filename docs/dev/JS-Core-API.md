@@ -582,6 +582,7 @@ full key as `condition(field, value)`, never in the key's map.
 | `requireSearchFormParameters(require)` | The find gives nothing unless the search form inputs give a condition |
 | `selectField(fields)`, `selectFields(fields)` | The fields to read: comma separated text or a list |
 | `orderBy(fields)` | Comma separated text or a list; `-` before a field is descending, `^` ignores case |
+| `orderByKey()` | The primary key as the order, after any given before; nothing for a view. For a read whose first of several rows must be the same one each time |
 | `limit(limit)`, `offset(offset)` | The page; null is none |
 | `offset(pageIndex, pageSize)` | The offset `pageIndex * pageSize`; does not set the limit |
 | `distinct(flag)` | Distinct rows |

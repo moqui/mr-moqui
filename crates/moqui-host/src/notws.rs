@@ -234,7 +234,11 @@ pub(crate) struct Bucket {
 
 /// Take one from the bucket of `key` in `buckets`; false when it is empty. The map keeps at most 4,096 keys: past that
 /// the full ones (unused for a minute) go.
-pub(crate) fn take<K: std::hash::Hash + Eq + Clone>(buckets: &Mutex<HashMap<K, Bucket>>, key: &K, capacity: u32) -> bool {
+pub(crate) fn take<K: std::hash::Hash + Eq + Clone>(
+    buckets: &Mutex<HashMap<K, Bucket>>,
+    key: &K,
+    capacity: u32,
+) -> bool {
     let capacity = f64::from(capacity.max(1));
     let now = std::time::Instant::now();
     let mut buckets = lock(buckets);
@@ -500,7 +504,9 @@ pub(crate) fn key_user(
     client: String,
 ) -> Result<(Option<String>, bool), CoreError> {
     let owner = Arc::clone(&factory);
-    let rx = factory.request_pool().try_submit(owner, move || key_login(&key, &client))?;
+    let rx = factory
+        .request_pool()
+        .try_submit(owner, move || key_login(&key, &client))?;
     match rx.recv() {
         Ok(result) => result,
         Err(_) => Err(CoreError::new("request worker stopped")),

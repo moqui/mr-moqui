@@ -398,6 +398,8 @@ interface EntityFind<N extends string = string> {
     getEntityName(): string;
     /** Comma separated fields, or a list of them; `-` descending, `^` case-insensitive. */
     orderBy(fields: string | string[]): EntityFind<N>;
+    /** The primary key as the order, after any given before; nothing for a view. */
+    orderByKey(): EntityFind<N>;
     /** One field against another. */
     conditionToField(field: string, operator: string, toField: string): EntityFind<N>;
     /** `searchFormMap` over the context, or over the map named in it. */

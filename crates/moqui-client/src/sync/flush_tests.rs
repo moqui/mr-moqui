@@ -1646,7 +1646,9 @@ fn a_faulted_thread_keeps_its_undo_by_its_row_key_and_gets_its_row_back_when_giv
             sort_ms: 1,
             row: json!({ "threadId": id, "isUnread": true }).to_string(),
         };
-        locked.put_mail_threads(&[row("T1", "email:T1"), row("T2", "email:ROW2")]).unwrap();
+        locked
+            .put_mail_threads(&[row("T1", "email:T1"), row("T2", "email:ROW2")])
+            .unwrap();
     }
     let targets = json!([{ "store": "email", "threadId": "T1", "rowKey": "email:T1" },
         { "store": "email", "threadId": "T2", "rowKey": "email:ROW2" }]);
@@ -1673,7 +1675,8 @@ fn a_faulted_thread_keeps_its_undo_by_its_row_key_and_gets_its_row_back_when_giv
         if round == 1 {
             let undo = outbox::payload_of(&kept)["undo"].clone();
             assert!(
-                undo.as_array().is_some_and(|rows| rows.len() == 1 && rows[0]["threadId"] == "email:ROW2"),
+                undo.as_array()
+                    .is_some_and(|rows| rows.len() == 1 && rows[0]["threadId"] == "email:ROW2"),
                 "{undo}"
             );
         }
@@ -1681,7 +1684,10 @@ fn a_faulted_thread_keeps_its_undo_by_its_row_key_and_gets_its_row_back_when_giv
     }
     let failed = store.lock().unwrap().outbox_get(&op.id).unwrap();
     assert_eq!(failed.state, OutboxState::Failed);
-    assert!(outbox::payload_of(&failed)["undo"].is_null(), "the undo went with the rows put back");
+    assert!(
+        outbox::payload_of(&failed)["undo"].is_null(),
+        "the undo went with the rows put back"
+    );
     let rows = store.lock().unwrap().mail_threads("view=inbox", None, 10);
     assert_eq!(
         rows.iter().map(|row| row.thread_id.as_str()).collect::<Vec<_>>(),
@@ -1724,9 +1730,21 @@ fn failed_threads_that_name_none_of_the_operation_put_its_rows_back() {
             { "key": "email:ELSEWHERE", "message": "lock wait timeout", "fault": true }] })),
     );
     run_md5(&server, &store, NOW + 1);
-    let failed = store.lock().unwrap().outbox_get(&op.id).expect("kept, not taken as made");
+    let failed = store
+        .lock()
+        .unwrap()
+        .outbox_get(&op.id)
+        .expect("kept, not taken as made");
     assert_eq!(failed.state, OutboxState::Failed);
-    assert!(failed.error.as_deref().unwrap_or("").contains("Not made"), "{:?}", failed.error);
-    assert_eq!(store.lock().unwrap().mail_threads("view=inbox", None, 10).len(), 1, "the row is back");
+    assert!(
+        failed.error.as_deref().unwrap_or("").contains("Not made"),
+        "{:?}",
+        failed.error
+    );
+    assert_eq!(
+        store.lock().unwrap().mail_threads("view=inbox", None, 10).len(),
+        1,
+        "the row is back"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
