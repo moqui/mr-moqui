@@ -305,6 +305,69 @@ pub fn user_level(factory: &ExecutionContextFactory) -> Level {
     }
 }
 
+/// The scope of the client events the server writes for a user's work ([`emit`]).
+pub const SERVER_SCOPE: &str = "moqui.client.server";
+
+/// The attributes of the server's own event `name` at `level`: the declared ones of `attributes` whose values pass
+/// the same rules as a client's ([`admit_documents`]), with `otel.event.name`. `None` when the event is not declared
+/// or its level is above `level`, so nothing is written.
+#[must_use]
+pub fn server_event(registry: &Registry, level: Level, name: &str, attributes: &[(&str, Value)]) -> Option<Document> {
+    let event = registry.event(name)?;
+    if event.level > level {
+        return None;
+    }
+    let mut kept = Document::default();
+    for (key, value) in attributes {
+        let passes = event.attributes.contains(*key)
+            && match event.enums.get(*key) {
+                Some(values) => value.as_str().is_some_and(|value| values.contains(value)),
+                None => value_passes(value, registry.max_string),
+            };
+        if passes {
+            kept.insert((*key).to_string(), value.clone());
+        }
+    }
+    kept.insert("otel.event.name".into(), Value::string(name));
+    Some(kept)
+}
+
+/// Write the server's client event `name` for the signed-in user's work (docs/tools/Monitoring.md, Client events:
+/// `moqui.form.validation`, `moqui.search`, `moqui.export`) as a log record with its event name, held to the
+/// registry and to the user's level ([`server_event`]). Nothing is read or written with the ceiling `off`, with no
+/// one signed in, or for an event that is not declared.
+pub fn emit(factory: &ExecutionContextFactory, name: &str, attributes: &[(&str, Value)]) {
+    if ceiling(factory) == Level::Off || super::is_suppressed() {
+        return;
+    }
+    if !matches!(crate::user::current_user_id(), Ok(Some(_))) {
+        return;
+    }
+    let registry = registry(factory);
+    if registry.event(name).is_none() {
+        return;
+    }
+    let Some(kept) = server_event(&registry, user_level(factory), name, attributes) else {
+        return;
+    };
+    let mut record = super::LogRecord::new(9, "INFO", "");
+    record.scope_name = SERVER_SCOPE.into();
+    record.attributes = kept;
+    super::for_factory(factory).record_log(record);
+}
+
+/// The bucket of a search's result count for `moqui.search.results`: `0`, `1`, `2-10`, `11-100` or `>100`.
+#[must_use]
+pub fn results_bucket(total: u64) -> &'static str {
+    match total {
+        0 => "0",
+        1 => "1",
+        2..=10 => "2-10",
+        11..=100 => "11-100",
+        _ => ">100",
+    }
+}
+
 /// Who sent a batch and what it may send.
 pub struct Sender<'a> {
     /// The sender's level: the ceiling for an ingest key, the user's for a browser.

@@ -1940,6 +1940,12 @@ fn has_exception(document: &Document) -> bool {
         || document.contains_key("exception.stacktrace")
 }
 
+/// A client's crash or ANR event (`app.crash`, `device.anr`; docs/tools/Monitoring.md, Client events), which is an
+/// error to group as a server's is, though an ANR has no exception type of its own.
+fn client_crash(document: &Document) -> bool {
+    matches!(string_field(document, "event_name"), "app.crash" | "device.anr")
+}
+
 fn document_bytes(document: &Document) -> usize {
     fn value_bytes(value: &Value) -> usize {
         128_usize.saturating_add(match value {
@@ -2230,7 +2236,7 @@ fn export_batch(
     use std::panic::{catch_unwind, AssertUnwindSafe};
     if index == "otel_spans" || index == "otel_logs" {
         for document in &mut batch {
-            if !has_exception(document) {
+            if !has_exception(document) && !client_crash(document) {
                 continue;
             }
             let error = error_document(document);
@@ -2331,7 +2337,11 @@ fn regex_for_fingerprint() -> &'static regex::Regex {
 }
 
 fn error_document(span: &Document) -> Document {
-    let kind = text(span, "exception.type");
+    // a client's ANR is grouped by its event name: it carries no exception type
+    let kind = match text(span, "exception.type") {
+        kind if kind.is_empty() && client_crash(span) => text(span, "event_name"),
+        kind => kind,
+    };
     let message = if span.contains_key("exception.message") {
         text(span, "exception.message")
     } else {

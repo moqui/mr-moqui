@@ -46,7 +46,7 @@ pub(crate) fn clean(
     let mut known = BTreeSet::new();
     // As Java, every parameter is checked and each that fails is a validation error for its field, so a form shows
     // them all beside their fields; the service does not run when there is one.
-    let mut failed: Vec<(String, String)> = Vec::new();
+    let mut failed: Vec<Failed> = Vec::new();
     let mut scope = DefaultScope::default();
     for param in declared.iter() {
         // `required="disabled"` is, as the XSD says, as if the parameter did not exist, so validating drops it. Java
@@ -75,19 +75,23 @@ pub(crate) fn clean(
                 params.insert(param.name.clone(), value);
             }
             Ok(None) => {}
-            Err(messages) => failed.extend(messages.into_iter().map(|message| (param.name.clone(), message))),
+            Err(messages) => failed.extend(
+                messages
+                    .into_iter()
+                    .map(|(rule, message)| (param.name.clone(), rule, message)),
+            ),
         }
     }
     if !failed.is_empty() {
         let joined = failed
             .iter()
-            .map(|(field, message)| format!("{message} (for field {field})"))
+            .map(|(field, _, message)| format!("{message} (for field {field})"))
             .collect::<Vec<_>>()
             .join("; ");
         crate::context::ExecutionContext::with_current(|ec| {
             let mut messages = ec.message();
-            for (field, message) in &failed {
-                messages.add_validation_error("", field, &def.name, message);
+            for (field, rule, message) in &failed {
+                messages.add_validation_error_rule("", field, &def.name, rule, message);
             }
         });
         return Err(Error::of_kind(crate::context::ErrorKind::Validation, joined));
@@ -107,9 +111,12 @@ pub(crate) fn clean(
     Ok(params)
 }
 
+/// A parameter that did not validate: its path, the rule that refused it and the message.
+type Failed = (String, &'static str, String);
+
 /// Java's `nestedParameterClean` for a `Map` parameter with nested `<parameter>` elements: each entry is cleaned and
 /// checked as a parameter, named `parent.child` in an error. Validating, only the declared entries are kept.
-fn nested(param: &ParamDef, value: Value, path: &str, failed: &mut Vec<(String, String)>, validate: bool) -> Value {
+fn nested(param: &ParamDef, value: Value, path: &str, failed: &mut Vec<Failed>, validate: bool) -> Value {
     let Value::Map(input) = value else {
         return value;
     };
@@ -127,7 +134,7 @@ fn nested(param: &ParamDef, value: Value, path: &str, failed: &mut Vec<(String, 
             continue;
         }
         let child_path = format!("{path}.{}", child.name);
-        match clean_param(child, &source, &mut scope, validate) {
+        match clean_param_ruled(child, &source, &mut scope, validate) {
             Ok(Some(value)) => {
                 let value = nested(child, value, &child_path, failed, validate);
                 out.insert(child.name.clone(), value);
@@ -137,7 +144,11 @@ fn nested(param: &ParamDef, value: Value, path: &str, failed: &mut Vec<(String, 
                     out.insert(child.name.clone(), value.clone());
                 }
             }
-            Err(messages) => failed.extend(messages.into_iter().map(|message| (child_path.clone(), message))),
+            Err(messages) => failed.extend(
+                messages
+                    .into_iter()
+                    .map(|(rule, message)| (child_path.clone(), rule, message)),
+            ),
         }
     }
     Value::Map(out)
@@ -148,12 +159,12 @@ fn nested(param: &ParamDef, value: Value, path: &str, failed: &mut Vec<(String, 
 /// value or a failed conversion stops there, and each check that fails is a message of its own. As Java,
 /// `validate="false"` skips the required, HTML and declared checks but still converts.
 /// The value of the parameter `param` in `params`, cleaned: `Ok(None)` leaves the parameter as it was.
-fn clean_param(
+fn clean_param_ruled(
     param: &ParamDef,
     params: &BTreeMap<String, Value>,
     scope: &mut DefaultScope,
     validate: bool,
-) -> Result<Option<Value>, Vec<String>> {
+) -> Result<Option<Value>, Vec<(&'static str, String)>> {
     clean_value(
         param,
         params.get(&param.name).cloned(),
@@ -162,6 +173,18 @@ fn clean_param(
         validate,
         &mut None,
     )
+}
+
+/// [`clean_param_ruled`] with the messages alone, as the parameter tests read them.
+#[cfg(test)]
+fn clean_param(
+    param: &ParamDef,
+    params: &BTreeMap<String, Value>,
+    scope: &mut DefaultScope,
+    validate: bool,
+) -> Result<Option<Value>, Vec<String>> {
+    clean_param_ruled(param, params, scope, validate)
+        .map_err(|failures| failures.into_iter().map(|(_, message)| message).collect())
 }
 
 /// [`clean_param`] of `current`, the parameter's value taken out of `params`. When the result does not carry `current`
@@ -173,10 +196,10 @@ fn clean_value(
     scope: &mut DefaultScope,
     validate: bool,
     kept: &mut Option<Value>,
-) -> Result<Option<Value>, Vec<String>> {
+) -> Result<Option<Value>, Vec<(&'static str, String)>> {
     let mut defaulted = None;
     if is_blank(current.as_ref()) {
-        defaulted = default_for(param, params, scope).map_err(|err| vec![err.message().to_string()])?;
+        defaulted = default_for(param, params, scope).map_err(|err| vec![("default", err.message().to_string())])?;
     }
     let current = match &defaulted {
         Some(value) => Some(value.clone()),
@@ -184,7 +207,7 @@ fn clean_value(
     };
     if validate && param.required == Required::True && is_blank(current.as_ref()) {
         *kept = current;
-        return Err(vec![localized("Field cannot be empty")]);
+        return Err(vec![("required", localized("Field cannot be empty"))]);
     }
     let Some(value) = current else {
         return Ok(None);
@@ -212,21 +235,26 @@ fn clean_value(
         // Java parses a number by its format and adds this error when it does not read
         let message = not_converted(param, &value);
         *kept = Some(value);
-        return Err(vec![message]);
+        return Err(vec![("type", message)]);
     } else if let Some(converted) = crate::l10n::convert_checked(&value, &param.java_type) {
         converted
     } else {
         let message = not_converted(param, &value);
         *kept = Some(value);
-        return Err(vec![message]);
+        return Err(vec![("type", message)]);
     };
     if !validate {
         return Ok(Some(value));
     }
-    let mut failures = Vec::new();
-    let value = clean_html(param, value, &mut failures);
+    let mut html = Vec::new();
+    let value = clean_html(param, value, &mut html);
+    let mut failures: Vec<(&'static str, String)> = html.into_iter().map(|message| ("html", message)).collect();
     for check in &param.checks {
-        failures.extend(apply_check(check, &value));
+        failures.extend(
+            apply_check(check, &value)
+                .into_iter()
+                .map(|message| (check.rule(), message)),
+        );
     }
     if failures.is_empty() {
         Ok(Some(value))

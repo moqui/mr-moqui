@@ -193,6 +193,46 @@ pub struct SearchPage {
     pub total_relation: TotalRelation,
 }
 
+/// A search of a user's work as a `moqui.search` client event (docs/tools/Monitoring.md, Client events) and on its
+/// span: the scope (the index, else the first document's), the bucket of the result count and whether the count is of
+/// bounded candidates only, never the query. Not for a telemetry index, which the server's own screens search.
+fn note_search(target: &Target, mappings: &[Arc<DocumentMapping>], page: &SearchPage) {
+    if mappings.iter().any(|mapping| {
+        telemetry::is_telemetry_index(&mapping.document_id) || telemetry::is_telemetry_index(&mapping.physical_name)
+    }) {
+        return;
+    }
+    let scope = match target {
+        Target::Index(name) => name.clone(),
+        Target::Documents(_) => mappings
+            .first()
+            .map(|mapping| {
+                mapping
+                    .index_name
+                    .clone()
+                    .unwrap_or_else(|| mapping.document_id.clone())
+            })
+            .unwrap_or_default(),
+    };
+    let bucket = crate::telemetry::client::results_bucket(page.total);
+    let partial = page.total_relation != TotalRelation::Eq;
+    crate::context::ExecutionContext::with_current(|ec| {
+        if ec.top_span_recording() {
+            ec.set_top_span_attribute("moqui.search.results", Value::string(bucket));
+            ec.set_top_span_attribute("moqui.search.partial", Value::Bool(partial));
+        }
+        crate::telemetry::client::emit(
+            ec.factory(),
+            "moqui.search",
+            &[
+                ("moqui.search.scope", Value::String(scope)),
+                ("moqui.search.results", Value::string(bucket)),
+                ("moqui.search.partial", Value::Bool(partial)),
+            ],
+        );
+    });
+}
+
 /// What [`SearchPage::total`] counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TotalRelation {
@@ -1055,6 +1095,7 @@ impl SearchFacade {
                 hit.body.shift_remove(telemetry::ATTRIBUTE_VALUES);
             }
         }
+        note_search(target, &mappings, &page);
         Ok(page)
     }
 
