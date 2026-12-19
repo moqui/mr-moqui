@@ -15,7 +15,7 @@
 //! Semantic retrieval: embeddings of document text, stored beside each document, and searched by
 //! nearest neighbor.
 //!
-//! The model is behind [`Embedder`]. No model is built in; nothing calls a model server unless it is
+//! The model is behind [`Embedder`]. The built-in engine or a model endpoint runs only when
 //! configured: `embedder="llm"` (or `llm:<modelId>`) is the LLM embedder
 //! (`moqui_llm::embed::LlmEmbedder`, in a host with the `llm` feature), which calls the `/v1/embeddings` of
 //! the model the `llm-facade` binds to the `embed` feature (or names), a local embedding model in
@@ -45,6 +45,7 @@ pub use crate::entity::vector::{Embedder, HashEmbedder, SharedEmbedder, Shortene
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SemanticConf {
     pub enabled: bool,
+    pub allow_remote: bool,
     pub dimensions: usize,
     /// `halfvec` (16-bit, half the storage) or `vector`.
     pub representation: String,
@@ -69,6 +70,7 @@ impl Default for SemanticConf {
     fn default() -> Self {
         Self {
             enabled: false,
+            allow_remote: false,
             dimensions: 1024,
             representation: "halfvec".to_string(),
             max_chars: 2000,
@@ -96,6 +98,7 @@ impl SemanticConf {
                 .filter(|value| !value.is_empty())
         };
         let mut conf = Self {
+            allow_remote: text("allow-remote").as_deref() == Some("true"),
             enabled: text("enabled").is_some_and(|value| value == "true"),
             ..Self::default()
         };
@@ -132,6 +135,7 @@ impl SemanticConf {
     /// What of the conf the facade embeds by.
     pub fn settings(&self) -> SemanticSettings {
         SemanticSettings {
+            allow_remote: self.allow_remote,
             query_prefix: self.query_prefix.clone(),
             document_prefix: self.document_prefix.clone(),
             max_chars: self.max_chars,
@@ -142,6 +146,7 @@ impl SemanticConf {
 /// How the facade makes the text it embeds: [`SemanticConf`]'s prefixes and character limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SemanticSettings {
+    pub allow_remote: bool,
     /// Text put before a query. Empty leaves the query to the embedder ([`Embedder::embed_query`]).
     pub query_prefix: String,
     /// Text put before a document or a ranked text.
@@ -155,6 +160,7 @@ impl Default for SemanticSettings {
         Self {
             query_prefix: String::new(),
             document_prefix: String::new(),
+            allow_remote: false,
             max_chars: crate::entity::vector::DEFAULT_MAX_CHARS,
         }
     }

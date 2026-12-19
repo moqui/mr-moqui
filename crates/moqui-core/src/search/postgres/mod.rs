@@ -504,6 +504,18 @@ impl PostgresBackend {
             .map(|store| self.shape_signature(mapping, &store.column_type()))
     }
 
+    fn embedding_column(conn: &mut dyn DbConnection, table: &str) -> Result<Option<String>, Error> {
+        Ok(conn
+            .query(
+                "SELECT format_type(a.atttypid, a.atttypmod) AS kind FROM pg_attribute a \
+             WHERE a.attrelid = to_regclass(?) AND a.attname = 'embedding' AND NOT a.attisdropped",
+                &[Value::string(table)],
+            )?
+            .first()
+            .and_then(|row| row.get("kind"))
+            .map(to_plain_string))
+    }
+
     /// The vector columns of a table.
     fn vector_columns(store: &VectorStore) -> [String; 3] {
         [
@@ -557,15 +569,7 @@ impl PostgresBackend {
         let Some(store) = self.vectors_for(mapping) else {
             return Ok(Vec::new());
         };
-        let have = conn
-            .query(
-                "SELECT format_type(a.atttypid, a.atttypmod) AS kind FROM pg_attribute a \
-                 WHERE a.attrelid = to_regclass(?) AND a.attname = 'embedding' AND NOT a.attisdropped",
-                &[Value::string(table)],
-            )?
-            .first()
-            .and_then(|row| row.get("kind"))
-            .map(to_plain_string);
+        let have = Self::embedding_column(conn, table)?;
         let want = store.column_type();
         let mut out = Vec::new();
         // the type may come back with its schema before it
@@ -1090,6 +1094,127 @@ pub(crate) fn generated_doc_id() -> String {
     id
 }
 
+impl PostgresBackend {
+    fn ensure_mapping(&self, mapping: &DocumentMapping, rebuild: bool) -> Result<(), Error> {
+        let signature = self.signature(mapping);
+        if self.registered(&mapping.document_id)?.as_deref() == Some(signature.as_str()) {
+            self.maintain(mapping, true);
+            return Ok(());
+        }
+        // Feed workers index documents of one type at once; only one makes the table.
+        let _ensuring = lock(&self.ensuring);
+        lock(&self.known).remove(&mapping.document_id);
+        lock(&self.absent).remove(&mapping.document_id);
+        let current = self.registered(&mapping.document_id)?;
+        if current.as_deref() == Some(signature.as_str()) {
+            self.maintain(mapping, true);
+            return Ok(());
+        }
+        let table = self.table(mapping);
+        let registry = format!("{}.document_index", ident(&self.schema));
+        let statements = self.create_statements(mapping);
+        let base = self.shape_signature(mapping, "");
+        let advisory = format!("{}.{}", self.schema, mapping.physical_name);
+        let register = format!(
+            "INSERT INTO {registry} (document_id, index_name, physical_name, signature) VALUES (?, ?, ?, ?) \
+             ON CONFLICT (document_id) DO UPDATE SET index_name = EXCLUDED.index_name, \
+             physical_name = EXCLUDED.physical_name, signature = EXCLUDED.signature, created_at = now()"
+        );
+        let register_params = [
+            Value::string(&mapping.document_id),
+            mapping.index_name.clone().map_or(Value::Null, Value::String),
+            Value::string(&mapping.physical_name),
+            Value::string(&signature),
+        ];
+        // Only cache the requested shape when the stored table actually has it.
+        let current_shape = self.tx.with_reserve(|conn| {
+            ddl_transaction(conn, &table, |conn| {
+                // Another process may be making it: wait for it, then look again.
+                conn.query("SELECT pg_advisory_xact_lock(hashtext(?))", &[Value::string(&advisory)])?;
+                let rows = conn.query(
+                    &format!("SELECT signature FROM {registry} WHERE document_id = ?"),
+                    &[Value::string(&mapping.document_id)],
+                )?;
+                let have = rows.first().and_then(|row| row.get("signature")).map(to_plain_string);
+                if have.as_deref() == Some(signature.as_str()) {
+                    return Ok(true);
+                }
+                let exists = conn
+                    .query("SELECT to_regclass(?)::text AS existing", &[Value::string(&table)])?
+                    .first()
+                    .and_then(|row| row.get("existing"))
+                    .is_some_and(|value| !value.is_null());
+                let telemetry = super::telemetry::is_telemetry_index(&mapping.document_id)
+                    || super::telemetry::is_telemetry_index(&mapping.physical_name);
+                // The old signature hashed the *previous* vector type. Recover that type from the database,
+                // even when this startup changed dimensions or disabled semantic search.
+                let same_shape = have.as_deref().is_some_and(|old| old == base || old.starts_with(&format!("{base}+v")));
+                let old_vectors = if exists && have.is_some() && !same_shape {
+                    Self::embedding_column(conn, &table)?.is_some_and(|kind| {
+                        let kind = kind.rsplit('.').next().unwrap_or(&kind);
+                        have.as_deref() == Some(self.shape_signature(mapping, kind).as_str())
+                    })
+                } else { false };
+                if exists && (old_vectors || (same_shape && !telemetry)) {
+                    // Only the vector setup changed (semantic search turned on or off, another vector type): the
+                    // documents stay, and those whose vector is gone are embedded again.
+                    let changes = self.vector_changes(conn, mapping, &table)?;
+                    for statement in &changes {
+                        conn.execute(statement, &[])?;
+                    }
+                    conn.execute(&register, &register_params)?;
+                    tracing::info!(document = %mapping.document_id, statements = changes.len(),
+                        "the vector columns of the search table follow the semantic setup; its documents are kept");
+                    return Ok(true);
+                }
+                if !rebuild {
+                    // An unrelated field change leaves a built, stale index. The dataset reports
+                    // that it needs rebuilding. Never drop its documents from an existence check.
+                    return Ok(false);
+                }
+                if telemetry {
+                    if exists {
+                        // Telemetry history is never dropped: a mapping that only gained fields gets their columns.
+                        if let Some(additions) = self.telemetry_additions(conn, mapping, &table)? {
+                            for statement in &additions {
+                                conn.execute(statement, &[])?;
+                            }
+                            conn.execute(&register, &register_params)?;
+                            tracing::info!(document = %mapping.document_id, columns = additions.len(), "telemetry index gained fields");
+                            return Ok(true);
+                        }
+                    }
+                    if !rows.is_empty() || exists {
+                        return Err(Error::new(format!(
+                            "telemetry index {} mapping changed; existing history is preserved. Apply an explicit non-destructive schema migration and update the search registry before retrying",
+                            mapping.document_id
+                        )));
+                    }
+                }
+                if current.is_some() {
+                    tracing::warn!(
+                        document = %mapping.document_id,
+                        "search store shape changed; the table is rebuilt and must be reindexed"
+                    );
+                }
+                conn.execute(&format!("DROP TABLE IF EXISTS {table}"), &[])?;
+                for statement in &statements {
+                    conn.execute(statement, &[])?;
+                }
+                conn.execute(&register, &register_params)?;
+                Ok(true)
+            })
+        })?;
+        if !current_shape {
+            return Ok(());
+        }
+        lock(&self.known).insert(mapping.document_id.clone(), signature);
+        self.forget_partitioning(mapping);
+        self.maintain(mapping, true);
+        Ok(())
+    }
+}
+
 impl SearchBackend for PostgresBackend {
     fn upsert_counter(
         &self,
@@ -1327,126 +1452,22 @@ impl SearchBackend for PostgresBackend {
     }
 
     fn ensure_index(&self, mapping: &DocumentMapping) -> Result<(), Error> {
-        let signature = self.signature(mapping);
-        if self.registered(&mapping.document_id)?.as_deref() == Some(signature.as_str()) {
-            self.maintain(mapping, true);
-            return Ok(());
-        }
-        // Feed workers index documents of one type at once; only one makes the table.
-        let _ensuring = lock(&self.ensuring);
-        lock(&self.known).remove(&mapping.document_id);
-        lock(&self.absent).remove(&mapping.document_id);
-        let current = self.registered(&mapping.document_id)?;
-        if current.as_deref() == Some(signature.as_str()) {
-            self.maintain(mapping, true);
-            return Ok(());
-        }
-        let table = self.table(mapping);
-        let registry = format!("{}.document_index", ident(&self.schema));
-        let statements = self.create_statements(mapping);
-        let base = self.shape_signature(mapping, "");
-        let legacy = self.legacy_signature(mapping);
-        let advisory = format!("{}.{}", self.schema, mapping.physical_name);
-        let register = format!(
-            "INSERT INTO {registry} (document_id, index_name, physical_name, signature) VALUES (?, ?, ?, ?) \
-             ON CONFLICT (document_id) DO UPDATE SET index_name = EXCLUDED.index_name, \
-             physical_name = EXCLUDED.physical_name, signature = EXCLUDED.signature, created_at = now()"
-        );
-        let register_params = [
-            Value::string(&mapping.document_id),
-            mapping.index_name.clone().map_or(Value::Null, Value::String),
-            Value::string(&mapping.physical_name),
-            Value::string(&signature),
-        ];
-        // True when this call made the table; false when another made it first.
-        self.tx.with_reserve(|conn| {
-            ddl_transaction(conn, &table, |conn| {
-                // Another process may be making it: wait for it, then look again.
-                conn.query("SELECT pg_advisory_xact_lock(hashtext(?))", &[Value::string(&advisory)])?;
-                let rows = conn.query(
-                    &format!("SELECT signature FROM {registry} WHERE document_id = ?"),
-                    &[Value::string(&mapping.document_id)],
-                )?;
-                let have = rows.first().and_then(|row| row.get("signature")).map(to_plain_string);
-                if have.as_deref() == Some(signature.as_str()) {
-                    return Ok(false);
-                }
-                let exists = conn
-                    .query("SELECT to_regclass(?)::text AS existing", &[Value::string(&table)])?
-                    .first()
-                    .and_then(|row| row.get("existing"))
-                    .is_some_and(|value| !value.is_null());
-                let telemetry = super::telemetry::is_telemetry_index(&mapping.document_id)
-                    || super::telemetry::is_telemetry_index(&mapping.physical_name);
-                if exists && have.is_some() && have == legacy {
-                    // Made before signatures told the vector columns apart, with the columns of today: the table
-                    // is as it should be. It gets the indexes the embedding job reads by and its new signature.
-                    if let Some(store) = self.vectors_for(mapping) {
-                        for statement in Self::vector_indexes(mapping, &table, store).iter().skip(1) {
-                            conn.execute(statement, &[])?;
-                        }
-                    }
-                    conn.execute(&register, &register_params)?;
-                    return Ok(true);
-                }
-                if exists
-                    && !telemetry
-                    && have
-                        .as_deref()
-                        .is_some_and(|have| have == base || have.starts_with(&format!("{base}+v")))
-                {
-                    // Only the vector setup changed (semantic search turned on or off, another vector type): the
-                    // documents stay, and those whose vector is gone are embedded again.
-                    let changes = self.vector_changes(conn, mapping, &table)?;
-                    for statement in &changes {
-                        conn.execute(statement, &[])?;
-                    }
-                    conn.execute(&register, &register_params)?;
-                    tracing::info!(document = %mapping.document_id, statements = changes.len(),
-                        "the vector columns of the search table follow the semantic setup; its documents are kept");
-                    return Ok(true);
-                }
-                if telemetry {
-                    if exists {
-                        // Telemetry history is never dropped: a mapping that only gained fields gets their columns.
-                        if let Some(additions) = self.telemetry_additions(conn, mapping, &table)? {
-                            for statement in &additions {
-                                conn.execute(statement, &[])?;
-                            }
-                            conn.execute(&register, &register_params)?;
-                            tracing::info!(document = %mapping.document_id, columns = additions.len(), "telemetry index gained fields");
-                            return Ok(true);
-                        }
-                    }
-                    if !rows.is_empty() || exists {
-                        return Err(Error::new(format!(
-                            "telemetry index {} mapping changed; existing history is preserved. Apply an explicit non-destructive schema migration and update the search registry before retrying",
-                            mapping.document_id
-                        )));
-                    }
-                }
-                if current.is_some() {
-                    tracing::warn!(
-                        document = %mapping.document_id,
-                        "search store shape changed; the table is rebuilt and must be reindexed"
-                    );
-                }
-                conn.execute(&format!("DROP TABLE IF EXISTS {table}"), &[])?;
-                for statement in &statements {
-                    conn.execute(statement, &[])?;
-                }
-                conn.execute(&register, &register_params)?;
-                Ok(true)
-            })
-        })?;
-        lock(&self.known).insert(mapping.document_id.clone(), signature);
-        self.forget_partitioning(mapping);
-        self.maintain(mapping, true);
-        Ok(())
+        self.ensure_mapping(mapping, true)
     }
 
     fn index_exists(&self, mapping: &DocumentMapping) -> Result<bool, Error> {
-        Ok(self.registered(&mapping.document_id)?.is_some())
+        let Some(stored_shape) = self.registered(&mapping.document_id)? else {
+            return Ok(false);
+        };
+        if self.vectors_for(mapping).is_none() {
+            return Ok(true);
+        }
+        let expected_shape = self.signature(mapping);
+        if stored_shape != expected_shape {
+            // The first read or fill after a restart may precede every write. Never rebuild a table on a read.
+            self.ensure_mapping(mapping, false)?;
+        }
+        Ok(true)
     }
 
     fn index_documents(&self, mapping: &DocumentMapping, documents: &[(String, Document)]) -> Result<usize, Error> {

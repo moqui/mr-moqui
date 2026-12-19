@@ -14,7 +14,7 @@
 
 //! Semantic storage and retrieval of the search store on Postgres with `pgvector`. The first test runs on embedded
 //! Postgres, which has pgvector built in (`scripts/pg-payload.sh pgvector`); a build made without it
-//! (`MOQUI_PGVECTOR=0`) skips the test. The second runs the same checks on a server Postgres and is ignored unless
+//! (`MOQUI_PGVECTOR=0`) checks its absence. The second runs the same checks on a server Postgres and is ignored unless
 //! `PGVECTOR_URL` names one (`postgresql://host:port/database`, with `PGVECTOR_USER` and `PGVECTOR_PASSWORD`;
 //! `?sslmode=disable` for a local server). The embedder is the development hash embedder, so these check storage,
 //! the stale guard, the worker's queries and their indexes, the nearest-neighbor search and its filter, and what a
@@ -49,10 +49,6 @@ fn embeddings_are_stored_guarded_and_searched_on_embedded_postgres() {
     use moqui_core::driver::DbDriver;
     use moqui_host::db::embedded::EmbeddedCluster;
 
-    let Some((_, version)) = moqui_host::db::embedded::pgvector() else {
-        eprintln!("this build has no pgvector for embedded Postgres (MOQUI_PGVECTOR=0); skipped");
-        return;
-    };
     let _shared = crate::common::shared();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -64,12 +60,23 @@ fn embeddings_are_stored_guarded_and_searched_on_embedded_postgres() {
     let (cluster, driver) = EmbeddedCluster::start(&cluster_dir, 20).unwrap();
     let driver: Arc<dyn DbDriver> = Arc::new(driver);
     let tx = TransactionManager::new(driver, pool()).unwrap();
-    let installed = checks(&tx, "search_semantic");
-    assert_eq!(
-        format!("{}.{}.{}", installed.0, installed.1, installed.2),
-        version,
-        "the database has the pgvector this build carries"
+    let available = column(
+        &tx,
+        "SELECT default_version FROM pg_available_extensions WHERE name = 'vector'",
+        &[],
     );
+    println!("embedded PostgreSQL offers pgvector {available:?}");
+    if let Some((_, version)) = moqui_host::db::embedded::pgvector() {
+        assert_eq!(available, [version]);
+        let installed = checks(&tx, "search_semantic");
+        assert_eq!(
+            format!("{}.{}.{}", installed.0, installed.1, installed.2),
+            version,
+            "the database has the pgvector this build carries"
+        );
+    } else {
+        assert!(available.is_empty(), "a fresh install without the extension");
+    }
     drop(tx);
     drop(cluster);
     let _ = std::fs::remove_dir_all(&cluster_dir);
@@ -315,7 +322,7 @@ fn checks(tx: &TransactionManager, schema: &str) -> (u32, u32, u32) {
 
     // Another vector size: the documents stay, the column changes, and every document waits for its new vector.
     let backend = open(Some(32), "halfvec");
-    backend.ensure_index(&items).unwrap();
+    assert!(backend.index_exists(&items).unwrap());
     assert!(
         backend.get_document(&items, "A").unwrap().is_some(),
         "documents are kept"
@@ -339,7 +346,7 @@ fn checks(tx: &TransactionManager, schema: &str) -> (u32, u32, u32) {
         .unwrap();
     drop(backend);
     let backend = open(Some(32), "halfvec");
-    backend.ensure_index(&items).unwrap();
+    assert!(backend.index_exists(&items).unwrap());
     assert_eq!(backend.embedding_backlog(&items, stamp).unwrap(), 1);
     assert_eq!(embed_all(&backend, &items, &small, stamp), 1);
 
@@ -358,7 +365,7 @@ fn checks(tx: &TransactionManager, schema: &str) -> (u32, u32, u32) {
     );
     drop(backend);
     let backend = open(Some(32), "halfvec");
-    backend.ensure_index(&items).unwrap();
+    assert!(backend.index_exists(&items).unwrap());
     assert_eq!(kinds(&indexes(&items)), ["hnsw", "model", "wait"]);
     assert_eq!(backend.embedding_backlog(&items, stamp).unwrap(), 0, "vectors are kept");
     assert_ne!(
@@ -367,13 +374,19 @@ fn checks(tx: &TransactionManager, schema: &str) -> (u32, u32, u32) {
             &format!("SELECT signature FROM \"{schema}\".document_index WHERE document_id = ?"),
             &[Value::string(&items.document_id)],
         ),
-        [legacy]
+        std::slice::from_ref(&legacy)
     );
     drop(backend);
 
-    // Another representation: the column changes again, and the documents are still there.
+    // Upgrade directly from the legacy signature to a different representation, with no intervening write.
+    column(
+        tx,
+        &format!("UPDATE \"{schema}\".document_index SET signature = ? WHERE document_id = ?"),
+        &[Value::string(&legacy), Value::string(&items.document_id)],
+    );
     let backend = open(Some(32), "vector");
-    backend.ensure_index(&items).unwrap();
+    assert!(backend.index_exists(&items).unwrap());
+    assert!(backend.get_document(&items, "A").unwrap().is_some());
     assert_eq!(column_type(&items), ["vector(32)"]);
     assert_eq!(backend.embedding_backlog(&items, stamp).unwrap(), 3);
     assert_eq!(embed_all(&backend, &items, &small, stamp), 3);
@@ -381,6 +394,20 @@ fn checks(tx: &TransactionManager, schema: &str) -> (u32, u32, u32) {
     let hits = backend.semantic_search(&mappings, &vector, stamp, None, 1).unwrap();
     assert_eq!(hits[0].id, "C");
 
+    // A dataset that changed ordinary fields still reports its existing index as built.
+    // Checking it must neither clear the old rows nor register the new shape as up to date.
+    let mut changed = items.clone();
+    changed.root.fields.insert(
+        "extra".into(),
+        FieldMapping {
+            kind: FieldKind::Keyword,
+            sortable: false,
+        },
+    );
+    assert!(backend.index_exists(&changed).unwrap());
+    assert!(backend.get_document(&items, "A").unwrap().is_some());
+    backend.ensure_index(&changed).unwrap();
+    assert!(backend.get_document(&changed, "A").unwrap().is_none());
     backend.drop_index(&items).unwrap();
     version
 }

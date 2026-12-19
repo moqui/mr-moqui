@@ -58,7 +58,7 @@ fn refusal(extra: &str) -> String {
 #[test]
 fn a_vector_field_is_not_among_the_fields_and_no_select_reads_it() {
     let (model, dialects) = load(&note(FILLED)).unwrap();
-    assert_eq!(model.problems(), [String::new(); 0]);
+    assert!(model.problems().is_empty(), "{:?}", model.problems());
     let entity = model.entity("test.Note").unwrap();
     let postgres = dialects.get("postgres").unwrap();
     assert!(entity.field("embedding").is_none());
@@ -120,15 +120,10 @@ fn the_columns_and_indexes_of_a_vector_field() {
         VectorColumns::of(embedding, postgres).all(),
         ["embedding", "embedding_model", "embedding_at", "embedding_hash"]
     );
-    assert_eq!(
-        vector_add_sql(entity, embedding, postgres, "halfvec(1024)", "TIMESTAMPTZ").unwrap(),
-        [
-            "ALTER TABLE \"note\" ADD COLUMN IF NOT EXISTS \"embedding\" halfvec(1024)",
-            "ALTER TABLE \"note\" ADD COLUMN IF NOT EXISTS \"embedding_model\" VARCHAR(255)",
-            "ALTER TABLE \"note\" ADD COLUMN IF NOT EXISTS \"embedding_at\" TIMESTAMPTZ",
-            "ALTER TABLE \"note\" ADD COLUMN IF NOT EXISTS \"embedding_hash\" VARCHAR(32)",
-        ]
-    );
+    let added = vector_add_sql(entity, embedding, postgres, "halfvec(1024)", "TIMESTAMPTZ").unwrap();
+    assert_eq!(added.len(), 5);
+    assert_eq!(added[0].matches("ADD COLUMN").count(), 4);
+    assert!(added[1..].iter().all(|sql| sql.contains("moqui-vector:derived:")));
     assert!(vector_add_sql(entity, embedding, postgres, "halfvec(8); DROP TABLE x", "TIMESTAMPTZ").is_err());
     assert_eq!(
         vector_drop_sql(entity, embedding, postgres),
@@ -170,8 +165,19 @@ fn the_columns_and_indexes_of_a_vector_field() {
     assert!(vector_index_sql(entity, embedding, postgres, "x) ; drop").is_err());
 
     let query = vector_type_query(entity, embedding, postgres, None);
-    assert!(query.sql.ends_with("AND n.nspname = current_schema()"), "{}", query.sql);
-    assert_eq!(query.params, [Value::string("note"), Value::string("embedding")]);
+    assert!(query.sql.contains("AND n.nspname = current_schema()"), "{}", query.sql);
+    assert_eq!(query.params.len(), 7);
+    let collision = note(&format!(r#"{FILLED}<field name="embeddingModel" type="text-medium"/>"#));
+    let (bad, _) = load(&collision).unwrap();
+    let bad = bad.entity("test.Note").unwrap();
+    assert!(vector_add_sql(
+        bad,
+        bad.vector("embedding").unwrap(),
+        postgres,
+        "halfvec(8)",
+        "TIMESTAMPTZ"
+    )
+    .is_err());
 }
 
 #[test]
@@ -284,6 +290,7 @@ fn the_job_reads_waiting_rows_and_writes_only_the_vector_columns() {
         hash: Some("00ff"),
         at: Value::string("stamp"),
         guard: true,
+        scope: None,
     };
     let update = update_vector(entity, embedding, postgres, &key, &write).unwrap();
     assert_eq!(
@@ -292,6 +299,15 @@ fn the_job_reads_waiting_rows_and_writes_only_the_vector_columns() {
          \"embedding_at\" = ? WHERE \"note_id\" = ? AND \"last_updated_stamp\" IS NOT DISTINCT FROM ?"
     );
     assert_eq!(update.params.len(), 6);
+    let scope = Condition::equals("title", Value::string("visible"));
+    let scoped = VectorWrite {
+        scope: Some(&scope),
+        guard: false,
+        ..write.clone()
+    };
+    let update = update_vector(entity, embedding, postgres, &key, &scoped).unwrap();
+    assert!(update.sql.contains(" AND (\"title\" = ?)"), "{}", update.sql);
+    assert_eq!(update.params.last(), Some(&Value::string("visible")));
     // no text to embed: no vector, and the row no longer waits
     let empty = VectorWrite {
         literal: None,

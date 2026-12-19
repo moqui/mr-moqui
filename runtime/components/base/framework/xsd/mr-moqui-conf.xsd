@@ -1687,6 +1687,9 @@ along with this software (see the LICENSE.md file). If not, see
                     and are found by meaning as their new vectors are made. The embedder also ranks the texts of a
                     page's semantic find (rank#Texts, docs/ui/Semantic-Find.md), on any backend and without
                     pgvector.</xs:documentation></xs:annotation>
+                <xs:attribute name="allow-remote" type="boolean" default="false"><xs:annotation><xs:documentation>
+                    Permit a remote model to receive search text and indexed documents, including scheduled fills.
+                    </xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="enabled" type="boolean" default="false"/>
                 <xs:attribute name="dimensions" type="xs:positiveInteger" default="1024"><xs:annotation><xs:documentation>
                     The embedder's vector size.</xs:documentation></xs:annotation></xs:attribute>
@@ -2161,8 +2164,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:annotation><xs:documentation>How the vectors of the entities' type="vector" fields are made and
                         stored (docs/data/Vector-Search.md). A field names a profile with embed-profile; with no profile
                         named "default" in the conf, the default is 1024 dimensions as halfvec with the
-                        search-facade's embedder. A changed dimensions or representation drops and adds the fields'
-                        columns at the next start and their rows are embedded again; a changed embedder, shorten,
+                        search-facade's embedder. A change in size or representation rebuilds framework-filled
+                        fields only. Application-filled fields require explicit migration. A changed embedder, shorten,
                         document-prefix or max-chars changes the stamp, and the rows are embedded again as the job
                         reaches them, found by nearest only once they are.</xs:documentation></xs:annotation>
                     <xs:attribute name="name" type="xs:string" use="required"/>

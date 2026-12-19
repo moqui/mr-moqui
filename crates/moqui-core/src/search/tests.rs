@@ -175,6 +175,9 @@ impl SearchBackend for EmbedStore {
 struct PickyModel;
 
 impl semantic::Embedder for PickyModel {
+    fn is_local(&self) -> bool {
+        true
+    }
     fn model(&self) -> &str {
         "picky"
     }
@@ -269,6 +272,9 @@ impl KindModel {
 }
 
 impl semantic::Embedder for KindModel {
+    fn is_local(&self) -> bool {
+        true
+    }
     fn model(&self) -> &str {
         "kind"
     }
@@ -332,6 +338,7 @@ fn documents_and_queries_are_embedded_under_one_stamp() {
 
     // A document prefix and a shorter limit make other vectors, so another stamp; the query prefix does not.
     facade.set_semantic(semantic::SemanticSettings {
+        allow_remote: false,
         query_prefix: "Query: ".to_string(),
         document_prefix: "passage: ".to_string(),
         max_chars: 6,
@@ -360,6 +367,11 @@ fn documents_and_queries_are_embedded_under_one_stamp() {
         ..facade.semantic_settings()
     });
     assert_eq!(facade.embedding_stamp().unwrap(), stamp);
+
+    // One invalid document definition does not strand a healthy type behind it.
+    let mixed = Target::Documents(vec!["missing-document".into(), telemetry::LOGS.into()]);
+    assert_eq!(facade.embed_pending(&mixed, 10).unwrap(), 1);
+    assert_eq!(facade.embedding_backlog(&mixed).unwrap(), [(telemetry::LOGS.into(), 1)]);
 
     // The older call sets the prefixes and leaves the limit.
     facade.set_prefixes("", "");
@@ -564,6 +576,12 @@ fn only_the_sites_index_is_embedded_without_the_callers_rule() {
         let facade = SearchFacade::new(store as Arc<dyn SearchBackend>, crate::testing::open());
         facade.set_embedder(Some(Arc::clone(&model) as semantic::SharedEmbedder));
         let target = Target::Documents(vec![telemetry::LOGS.to_string()]);
+        assert_eq!(facade.embed_pending(&target, 10).unwrap(), 0);
+        assert_eq!(asked(), (0, 0));
+        facade.set_semantic(semantic::SemanticSettings {
+            allow_remote: true,
+            ..Default::default()
+        });
         let by = |retrieval: fn(hybrid::HybridOptions) -> Retrieval| {
             let mut request = SearchRequest::new(Query::MatchAll);
             request.retrieval = retrieval(hybrid::HybridOptions {

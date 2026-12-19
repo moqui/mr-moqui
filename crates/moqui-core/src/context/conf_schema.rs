@@ -353,6 +353,7 @@ pub static CATALOG: &[Unit] = &[
         ("query-max-clauses", Class::Live),
     ])
     .children(&[
+        single("semantic", Class::Restart("the search embedder is attached at boot")),
         single("cluster", Class::Restart("the search backend is attached at boot"))
             .secrets(&[("password", Secret::Kept)]),
     ]),

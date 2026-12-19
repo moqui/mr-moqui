@@ -165,7 +165,8 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 if (query) limits.push(query);
                 // by meaning too only for plain words (or a given text), in relevance order, with semantic search on
-                const plainWords = /^[\p{L}\p{N}\s'.,-]+$/u.test(queryString || "");
+                const plainWords = /^[\p{L}\p{N}\s'.,-]+$/u.test(queryString || "")
+                        && !/(?:^|\s)(?:-|(?:AND|OR|NOT)(?:\s|$))/iu.test(queryString);
                 const meaningText = retrievalText || (plainWords ? queryString : null);
                 const hybrid = retrieval === "hybrid" && !!meaningText && !(orderByFields && orderByFields.length)
                         && ec.search.capabilities().includes("semantic");
@@ -173,7 +174,10 @@ along with this software (see the LICENSE.md file). If not, see
                     const allLimits = filter ? [filter].concat(limits) : limits;
                     result = ec.search.search(Object.assign({}, target, {query: clauses[0],
                             filter: allLimits.length ? {bool: {all: allLimits}} : null, retrieval: "hybrid", text: meaningText,
-                            highlight: highlightFields, offset: fromOffset, limit: sizeLimit}));
+                            highlight: highlightFields, offset: 0, limit: Math.min(10000, Math.max(50, fromOffset + sizeLimit))}));
+                    // The backend total counts word matches. Include the fused candidates we can page through.
+                    result.total = Math.max(result.total, result.hits.length);
+                    result.hits = result.hits.slice(fromOffset, fromOffset + sizeLimit);
                 } else {
                     result = ec.search.search(Object.assign({}, target, {query: {bool: {all: clauses.concat(limits)}}, filter: filter,
                             sort: orderByFields, highlight: highlightFields, offset: fromOffset, limit: sizeLimit}));
@@ -194,9 +198,10 @@ along with this software (see the LICENSE.md file). If not, see
 
             documentListCount = result.total;
             documentListPageMaxIndex = documentListCount > 0 ? Math.trunc((documentListCount - 1) / documentListPageSize) : 0;
-            documentListPageRangeLow = documentListPageIndex * documentListPageSize + 1;
-            documentListPageRangeHigh = (documentListPageIndex * documentListPageSize) + documentListPageSize;
-            if (documentListPageRangeHigh > documentListCount) documentListPageRangeHigh = documentListCount;
+            if (documentList.length) {
+                documentListPageRangeLow = fromOffset + 1;
+                documentListPageRangeHigh = fromOffset + documentList.length;
+            }
         ]]></script></actions>
     </service>
 

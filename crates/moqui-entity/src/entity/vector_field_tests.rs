@@ -166,3 +166,38 @@ fn a_profile_takes_a_remote_embedder_only_when_it_allows_one() {
     let unknown = facade.install_vector_embedder("no-such-profile", std::sync::Arc::new(HashEmbedder::new(16)));
     assert!(unknown.is_err());
 }
+
+#[test]
+fn source_order_and_revision_invalidate_derived_vectors() {
+    struct Revision(&'static str);
+    impl Embedder for Revision {
+        fn model(&self) -> &str {
+            "same-model"
+        }
+        fn signature(&self) -> String {
+            format!("{}#{}", self.model(), self.0)
+        }
+        fn dimensions(&self) -> usize {
+            1024
+        }
+        fn embed(&self, _: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+            unreachable!()
+        }
+    }
+    let mut target = super::VectorTarget {
+        field: super::VectorField {
+            name: "embedding".into(),
+            column_name: "EMBEDDING".into(),
+            profile: "default".into(),
+            embed_from: vec!["title".into(), "body".into()],
+            index: true,
+        },
+        profile: EmbeddingProfile::named("default"),
+        embedder: Some(std::sync::Arc::new(Revision("one"))),
+        version: (1, 0, 0),
+    };
+    let original = target.stamp().unwrap();
+    assert_ne!(original, target.source_stamp(&Revision("two")));
+    target.field.embed_from.reverse();
+    assert_ne!(original, target.stamp().unwrap());
+}

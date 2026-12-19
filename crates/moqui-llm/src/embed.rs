@@ -557,6 +557,8 @@ pub struct LlmEmbedder {
     facade: EntityFacade,
     with: EmbedWith,
     name: String,
+    /// The engine starts after search, so the catalog revision is read when stamping or embedding.
+    built_in: Option<super::conf::ModelConf>,
     /// The configured dimensions, else those of the last vectors.
     dimensions: AtomicUsize,
     timeout: Duration,
@@ -570,15 +572,19 @@ impl LlmEmbedder {
     /// An embedder calling the model `with` names. `dimensions` is what the caller stores (the search facade's
     /// `dimensions`); `None` is what the model answers.
     pub fn new(llm: Arc<LlmFacade>, facade: EntityFacade, with: EmbedWith, dimensions: Option<usize>) -> Self {
-        let (name, local) = match llm.registry(&facade).resolve(&Self::want(&with)) {
-            Ok(target) => (name_of(&target), stays_local(&target)),
+        let (name, local, built_in) = match llm.registry(&facade).resolve(&Self::want(&with)) {
+            Ok(target) => (
+                name_of(&target),
+                stays_local(&target),
+                crate::local::is_local(&target).then_some(target.model),
+            ),
             Err(error) => {
                 tracing::error!("the LLM embedder ({with:?}) has no model yet: {error}");
                 let name = match &with {
                     EmbedWith::Feature(feature) => format!("llm:{feature}"),
                     EmbedWith::Model(model) => format!("llm:{model}"),
                 };
-                (name, false)
+                (name, false, None)
             }
         };
         Self {
@@ -586,6 +592,7 @@ impl LlmEmbedder {
             facade,
             with,
             name,
+            built_in,
             dimensions: AtomicUsize::new(dimensions.unwrap_or(0)),
             timeout: REQUEST_TIMEOUT,
             local,
@@ -651,11 +658,12 @@ impl LlmEmbedder {
             )));
         }
         let as_query = kind == crate::local::EmbedKind::Query && crate::local::is_local(&target);
+        let signature = self.signature();
         let key = |text: &str| {
             if as_query {
-                format!("{QUERY_KEY}{text}")
+                format!("{signature}{QUERY_KEY}{text}")
             } else {
-                text.to_string()
+                format!("{signature}\0{text}")
             }
         };
         let missing: Vec<String> = {
@@ -704,6 +712,15 @@ impl LlmEmbedder {
 impl Embedder for LlmEmbedder {
     fn model(&self) -> &str {
         &self.name
+    }
+
+    fn signature(&self) -> String {
+        let revision = self.built_in.as_ref().map(crate::local::revision).unwrap_or_default();
+        if revision.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{}#{:016x}", self.name, moqui_lib::codec::fnv1a(revision.as_bytes()))
+        }
     }
 
     fn dimensions(&self) -> usize {

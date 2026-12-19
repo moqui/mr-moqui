@@ -162,7 +162,13 @@ fn embedder_of(
         name,
         semantic.dimensions,
         semantic.shorten,
-    )
+    ).filter(|embedder| {
+        if semantic.allow_remote || embedder.is_local() {
+            return true;
+        }
+        tracing::error!("Search embedder {name} is remote. Set search-facade/semantic@allow-remote to true to permit remote processing. Search remains lexical.");
+        false
+    })
 }
 
 /// Give each `embedding-profile` of the `entity-facade` that a `type="vector"` field uses its embedder, so the fill
@@ -212,7 +218,9 @@ pub fn build_embedder(
     dimensions: usize,
     shorten: bool,
 ) -> Option<moqui_core::search::semantic::SharedEmbedder> {
-    use moqui_core::search::semantic::{HashEmbedder, SharedEmbedder, Shortened};
+    use moqui_core::search::semantic::HashEmbedder;
+    #[cfg(feature = "llm")]
+    use moqui_core::search::semantic::{SharedEmbedder, Shortened};
     if name == "hash" {
         return Some(Arc::new(HashEmbedder::new(dimensions)));
     }

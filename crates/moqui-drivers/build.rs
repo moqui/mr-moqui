@@ -97,6 +97,11 @@ fn stage_pgvector(out_dir: &std::path::Path, pg_version: &str, target: &str) {
         std::fs::write(&out, bytes).unwrap_or_else(|err| panic!("could not write {}: {err}", out.display()));
         println!("cargo:rustc-env=MOQUI_PGVECTOR_VERSION={version}");
     };
+    println!("cargo:rerun-if-env-changed=MOQUI_PGVECTOR");
+    if std::env::var("MOQUI_PGVECTOR").as_deref() == Ok("0") {
+        write(&[], "");
+        return;
+    }
     let named = std::env::var_os("MOQUI_PGVECTOR_ARCHIVE").map(PathBuf::from);
     if version.is_empty() && named.is_none() {
         write(&[], "");

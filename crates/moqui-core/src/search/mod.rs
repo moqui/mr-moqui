@@ -570,7 +570,8 @@ impl SearchFacade {
     }
 
     pub fn embedder(&self) -> Option<semantic::SharedEmbedder> {
-        read(&self.embedder).clone()
+        let model = read(&self.embedder).clone()?;
+        (model.is_local() || read(&self.semantic).allow_remote).then_some(model)
     }
 
     /// Set the text put before a query, and before a document, when it is embedded: the instructions the model was
@@ -665,19 +666,15 @@ impl SearchFacade {
         let settings = self.semantic_settings();
         let stamp = settings.stamp(&*embedder);
         let mut stored = 0;
-        for id in self.target_documents(target)? {
-            let mapping = self.mapping(&id)?;
-            if !self.backend.index_exists(&mapping)? {
-                continue;
-            }
-            let pending = self.backend.pending_embeddings(&mapping, &stamp, batch)?;
+        self.for_embedding_targets(target, |mapping| {
+            let pending = self.backend.pending_embeddings(mapping, &stamp, batch)?;
             if pending.is_empty() {
-                continue;
+                return Ok(());
             }
             let texts: Vec<String> = pending
                 .iter()
                 .map(|item| {
-                    let text = semantic::embedding_text(&mapping, &item.body, settings.max_chars);
+                    let text = semantic::embedding_text(mapping, &item.body, settings.max_chars);
                     format!("{}{text}", settings.document_prefix)
                 })
                 .collect();
@@ -695,7 +692,7 @@ impl SearchFacade {
                     Ok(vector) => {
                         if self
                             .backend
-                            .store_embedding(&mapping, &item.id, &item.seen, &stamp, &vector)?
+                            .store_embedding(mapping, &item.id, &item.seen, &stamp, &vector)?
                         {
                             stored += 1;
                         }
@@ -704,12 +701,45 @@ impl SearchFacade {
                         tracing::warn!(document = %mapping.document_id, id = %item.id, error = %reason,
                             "embedding failed; the document is skipped until it is indexed again");
                         self.backend
-                            .mark_embedding_failed(&mapping, &item.id, &item.seen, &stamp)?;
+                            .mark_embedding_failed(mapping, &item.id, &item.seen, &stamp)?;
                     }
                 }
             }
-        }
+            Ok(())
+        })?;
         Ok(stored)
+    }
+
+    // A broken index must not starve every type after it. Surface a total failure to the job runner.
+    fn for_embedding_targets(
+        &self,
+        target: &Target,
+        mut visit: impl FnMut(&DocumentMapping) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let mut succeeded = false;
+        let mut failure = None;
+        for id in self.target_documents(target)? {
+            let result = self.mapping(&id).and_then(|mapping| {
+                if !self.backend.index_exists(&mapping)? {
+                    return Ok(false);
+                }
+                visit(&mapping)?;
+                Ok(true)
+            });
+            match result {
+                Ok(visited) => succeeded |= visited,
+                Err(error) => {
+                    tracing::error!(document = %id, %error, "Cannot process document embeddings");
+                    failure = Some(error);
+                }
+            }
+        }
+        if !succeeded {
+            if let Some(error) = failure {
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 
     /// How many documents of each document type of `target` wait for an embedding ([`Self::embed_pending`] would
@@ -727,16 +757,13 @@ impl SearchFacade {
             return Ok(Vec::new());
         }
         let mut out = Vec::new();
-        for id in self.target_documents(target)? {
-            let mapping = self.mapping(&id)?;
-            if !self.backend.index_exists(&mapping)? {
-                continue;
-            }
-            let waiting = self.backend.embedding_backlog(&mapping, &stamp)?;
+        self.for_embedding_targets(target, |mapping| {
+            let waiting = self.backend.embedding_backlog(mapping, &stamp)?;
             if waiting > 0 {
-                out.push((id, waiting));
+                out.push((mapping.document_id.clone(), waiting));
             }
-        }
+            Ok(())
+        })?;
         Ok(out)
     }
 

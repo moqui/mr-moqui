@@ -1018,7 +1018,7 @@ impl EntityFind {
         let _authz = self.authz_guard();
         let _artifact = EntityArtifact::push(&self.facade, &self.entity_name, "view", operation)?;
         cache::sim_check_find(&self.facade, &self.entity_name)?;
-        if self.sim_view_schema(false)?.is_some() {
+        if self.facade.sim_active() {
             return Err(Error::new(format!(
                 "a nearest find of {} cannot run in a simulation",
                 self.entity_name

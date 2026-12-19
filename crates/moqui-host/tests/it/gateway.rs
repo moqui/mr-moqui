@@ -439,7 +439,7 @@ fn conf(port: u16, hang: u16) -> String {
         <alias name="secret" model="gw-chat"/>
     </gateway>
 </llm-facade>
-<search-facade><semantic enabled="true" dimensions="4" embedder="llm"/></search-facade>"#
+<search-facade><semantic enabled="true" dimensions="4" embedder="llm" allow-remote="true"/></search-facade>"#
     )
 }
 

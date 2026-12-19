@@ -57,17 +57,8 @@ fn found(params: &[(&str, Value)]) -> Vec<String> {
     }
 }
 
-#[test]
-fn the_embedding_job_fills_vectors_and_a_search_can_ask_for_both_kinds() {
-    if !crate::common::own_process() {
-        return;
-    }
-    if moqui_host::db::embedded::pgvector().is_none() {
-        eprintln!("skipped: this build has no pgvector for embedded Postgres");
-        return;
-    }
-    moqui_host::logging::install();
-    let fixture = format!(
+fn document_fixture() -> String {
+    format!(
         r#"<entity-facade-xml type="seed">
       <moqui.basic.EnumerationType enumTypeId="EJ_MATERIAL" description="Embedding job rows"/>
       <moqui.basic.Enumeration enumId="EJ_WALNUT" enumTypeId="EJ_MATERIAL" enumCode="Walnut table" description="A dining table of solid walnut wood" sequenceNum="1"/>
@@ -82,7 +73,20 @@ fn the_embedding_job_fills_vectors_and_a_search_can_ask_for_both_kinds() {
       <moqui.entity.document.DataDocumentField dataDocumentId="{DOCUMENT}" fieldSeqId="05" fieldPath="sequenceNum" fieldType="long"/>
       <moqui.entity.document.DataDocumentUserGroup dataDocumentId="{DOCUMENT}" userGroupId="ADMIN"/>
     </entity-facade-xml>"#
-    );
+    )
+}
+
+#[test]
+fn the_embedding_job_fills_vectors_and_a_search_can_ask_for_both_kinds() {
+    if !crate::common::own_process() {
+        return;
+    }
+    if moqui_host::db::embedded::pgvector().is_none() {
+        eprintln!("skipped: this build has no pgvector for embedded Postgres");
+        return;
+    }
+    moqui_host::logging::install();
+    let fixture = document_fixture();
     let gate = common::start_with_conf_properties(
         "search-embed-job",
         Some(&fixture),
@@ -171,6 +175,27 @@ fn the_embedding_job_fills_vectors_and_a_search_can_ask_for_both_kinds() {
         ("retrieval", Value::string("hybrid")),
     ]);
     assert_eq!(syntax, ["EJ_WALNUT"]);
+    for query in ["wood -oak", "wood AND walnut", "wood NOT oak", "walnut OR steel"] {
+        let lexical = found(&[("queryString", Value::string(query))]);
+        let hybrid = found(&[
+            ("queryString", Value::string(query)),
+            ("retrieval", Value::string("hybrid")),
+        ]);
+        assert_eq!(hybrid, lexical, "{query}");
+    }
+    let page = call(
+        "org.moqui.search.SearchServices.search#DataDocuments",
+        &[
+            ("indexName", Value::string(INDEX)),
+            ("queryString", Value::string("walnut")),
+            ("retrieval", Value::string("hybrid")),
+            ("pageIndex", Value::I64(1)),
+            ("pageSize", Value::I64(1)),
+        ],
+    );
+    assert!(number(&page, "documentListCount") > 1);
+    assert_eq!(number(&page, "documentListPageRangeLow"), 2);
+    assert_eq!(number(&page, "documentListPageRangeHigh"), 2);
     let ordered = found(&[
         ("queryString", Value::string("wood")),
         ("retrieval", Value::string("hybrid")),
@@ -185,4 +210,175 @@ fn the_embedding_job_fills_vectors_and_a_search_can_ask_for_both_kinds() {
         ("retrievalText", Value::string("walnut dining table")),
     ]);
     assert_eq!(apart.first().map(String::as_str), Some("EJ_WALNUT"), "{apart:?}");
+}
+
+/// Opt-in model measurements. Each size starts a fresh helper and database.
+#[cfg(feature = "ml")]
+mod qwen {
+    use super::*;
+    use crate::vector_field::{embed, near, COMPONENT, DATA, ENTITIES, SERVICES};
+    use moqui_core::entity::vector_field::{NearestInput, NearestQuery, VectorInput};
+    use std::time::Instant;
+
+    #[test]
+    #[ignore = "needs local Qwen3 embedding weights, ML helper and pgvector"]
+    fn qwen_search_1024() {
+        measure(1024);
+    }
+    #[test]
+    #[ignore = "needs local Qwen3 embedding weights, ML helper and pgvector"]
+    fn qwen_search_512() {
+        measure(512);
+    }
+    #[test]
+    #[ignore = "needs local Qwen3 embedding weights, ML helper and pgvector"]
+    fn qwen_search_256() {
+        measure(256);
+    }
+
+    fn measure(dim: usize) {
+        if !common::own_process() {
+            return;
+        }
+        let helper = moqui_llm::local::remote::built_helper().expect("build moqui-ml-helper");
+        let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../runtime/models")
+            .canonicalize()
+            .unwrap();
+        let files = [
+            ("components/addon/vector-test/component.xml", COMPONENT),
+            ("components/addon/vector-test/entity/VectorTestEntities.xml", ENTITIES),
+            ("components/addon/vector-test/service/vectest/VecServices.xml", SERVICES),
+        ];
+        let conf = format!(
+            r#"
+            <llm-facade enabled="true"><model id="localVector" endpoint="local" name="qwen3-embedding-0.6b"/>
+                <bind feature="embed" model="localVector"/></llm-facade>
+            <search-facade><semantic enabled="true" embedder="llm" dimensions="{dim}" shorten="{shorten}"/></search-facade>
+            <entity-facade>
+                <embedding-profile name="default" dimensions="{dim}"/>
+                <embedding-profile name="small" dimensions="{dim}"/>
+            </entity-facade>"#,
+            shorten = dim < 1024
+        );
+        let fixture = document_fixture().replace("</entity-facade-xml>", DATA.split_once('>').unwrap().1);
+        let gate = common::start_with_conf_files(
+            &format!("qwen-{dim}"),
+            Some(&fixture),
+            &conf,
+            &[
+                ("moqui_conf__ml__models_location", models.to_str().unwrap()),
+                ("moqui_conf__ml__helper", helper.to_str().unwrap()),
+            ],
+            &files,
+        );
+        let factory = gate.server.factory();
+        let ec = factory.new_context();
+        let _entered = ec.enter();
+        moqui_core::user::internal_login_user("john.doe").unwrap();
+        let _setup = ec.disable_authz();
+        let entity = factory.entity().unwrap();
+        let facade = search::installed(factory).unwrap();
+        let model = facade.embedder().expect("local model");
+        assert!(model.is_local());
+        let stamp = facade.embedding_stamp().unwrap();
+        assert!(stamp.contains("qwen3-embedding-0.6b"), "{stamp}");
+        let text = ["A seat for the backyard".to_owned()];
+        let document = model.embed(&text).unwrap().remove(0);
+        let query = model.embed_query(&text).unwrap().remove(0);
+        assert_eq!(document.len(), dim);
+        assert_eq!(query.len(), dim);
+        assert_ne!(document, query);
+        let status = moqui_llm::local::engine::active()
+            .unwrap()
+            .engine()
+            .status()
+            .expect("ML helper status");
+        println!("QWEN loaded={:?}", status.loaded);
+        assert!(status.loaded.iter().any(|m| m.id == "qwen3-embedding-0.6b"));
+        let ids = IDS.map(str::to_owned);
+        let docs = moqui_core::entity::document::documents_by_ids(&entity, DOCUMENT, &ids).unwrap();
+        assert_eq!(facade.index_documents(&docs).unwrap(), IDS.len());
+        let target = search::Target::Documents(vec![DOCUMENT.into()]);
+        let start = Instant::now();
+        let n = facade.embed_pending(&target, 10).unwrap();
+        println!("QWEN dim={dim} stamp={stamp} documents={n} fill={:?}", start.elapsed());
+        assert_eq!(n, 4);
+        assert!(facade.embedding_backlog(&target).unwrap().is_empty());
+        let start = Instant::now();
+        let filled = embed();
+        println!("QWEN entities={filled:?} fill={:?}", start.elapsed());
+        assert_eq!(number(&filled, "embedded"), 4);
+        assert_eq!(number(&filled, "pending"), 0);
+        let mut correct = 0;
+        for (words, id) in [
+            ("seating for the backyard", "OAK"),
+            ("lighting for my study", "GLASS"),
+            ("industrial storage rack", "STEEL"),
+            ("walnut", "WALNUT"),
+        ] {
+            let lexical = found(&[("queryString", Value::string(words))]);
+            let start = Instant::now();
+            let hybrid = found(&[
+                ("queryString", Value::string(words)),
+                ("retrieval", Value::string("hybrid")),
+            ]);
+            let elapsed = start.elapsed();
+            let nearest = near(&entity, words).0;
+            println!("QWEN {words:?} expected={id} lexical={lexical:?} hybrid={hybrid:?} latency={elapsed:?} nearest={nearest:?}");
+            if hybrid.first() == Some(&format!("EJ_{id}")) {
+                correct += 1;
+            }
+            assert!(hybrid.contains(&format!("EJ_{id}")));
+            assert_eq!(nearest.len(), 4);
+        }
+        assert!(correct >= 2);
+        let note = "vectest.VecNote";
+        let query = NearestQuery {
+            field: "custom".into(),
+            input: NearestInput::Vector(document.clone()),
+            limit: Some(1),
+            min_score: None,
+        };
+        assert!(entity
+            .set_vector(
+                note,
+                &[("noteId".into(), Value::string("OAK"))],
+                "custom",
+                &VectorInput::Vector(document)
+            )
+            .unwrap());
+        let (rows, scores) = entity
+            .find(note)
+            .unwrap()
+            .eq("kind", Value::string("wood"))
+            .nearest(query)
+            .nearest_list()
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(scores[0] > 0.999);
+
+        // A stopped helper must leave the work retryable and ordinary writes usable.
+        moqui_llm::local::engine::stop();
+        let update = |title| {
+            let mut row = entity.make_value(note).unwrap();
+            row.set("noteId", Value::string("OAK"));
+            row.set("title", Value::string(title));
+            row.update(&entity).unwrap();
+        };
+        update("A new title after shutdown");
+        let result = entity.embed_pending_vectors(note, "embedding", 10);
+        println!("QWEN stopped helper fill={result:?}");
+        assert!(result.is_err() || result.unwrap().failed > 0);
+        update("A normal write after a failed fill");
+        assert!(entity.vector_backlog(note, "embedding").unwrap() > 0);
+        // Use an uncached query. A cached query vector remains useful during a model outage.
+        assert_eq!(
+            found(&[
+                ("queryString", Value::string("warehouse")),
+                ("retrieval", Value::string("hybrid"))
+            ]),
+            ["EJ_STEEL"]
+        );
+    }
 }

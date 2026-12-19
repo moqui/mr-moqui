@@ -41,6 +41,11 @@ the extension, which needs a role allowed to create it; otherwise an administrat
 
 ## Embedders
 
+Search uses local models by default. Set `allow-remote="true"` on `search-facade/semantic` only if the provider
+may receive user queries, ranked text and the contents of every indexed document type. This includes scheduled
+and manual embedding jobs. A blocked remote model leaves lexical search available. Entity profiles have their
+own independent permission.
+
 An embedder turns text into a vector. A conf names one by `embedder`:
 
 | `embedder` | What it is |
@@ -58,9 +63,10 @@ normalized again, which is how a model trained for it (Qwen3 is) gives 256 or 51
 cost in quality. `representation` is `halfvec` (16-bit floats, the default, indexed up to 4000 dimensions) or `vector`
 (32-bit, indexed up to 2000).
 
-Every stored vector is marked with a stamp of what made it: the embedder's signature, and the document prefix and text
-limit when they are not the defaults. A changed model or profile changes the stamp, rows under the old stamp stop
-matching, and the fill jobs embed them again. Nothing has to be cleared by hand.
+The framework stamps derived vectors with the model signature, document prefix and text limit. The signature
+includes the built-in model revision when available. Entity fields also record the ordered list of source fields.
+A change to any of these inputs excludes old vectors from matching and queues them for the next fill.
+Applications manage the meaning and compatibility of the vectors they supply.
 
 ## Search documents
 
@@ -111,8 +117,18 @@ through the fill job, `setVector` and `nearest`. It is for a plain entity, not a
 field beside the table's own: the vector (`<COLUMN>`, the profile's type such as `halfvec(1024)`), the stamp it was
 made under (`<COLUMN>_MODEL`), the row's `lastUpdatedStamp` when it was made (`<COLUMN>_AT`) and a hash of the embedded
 text (`<COLUMN>_HASH`); and an HNSW index, an index on the stamp, and for a framework-filled field a partial index on
-the rows that wait. When the profile's `dimensions` or `representation` changes, the four columns are dropped and added
-again at the next start and every row waits for the job.
+the rows that wait. The framework marks the columns it creates with PostgreSQL column comments. It refuses
+overlapping names and leaves unrecognized columns untouched.
+
+The framework checks column names for overlap and marks all four columns with ownership comments. A partial
+set, missing comments or a change between application and framework ownership requires explicit migration.
+Inspect those columns before migrating. The framework leaves them in place.
+
+When the profile's `dimensions` or `representation` changes, the framework can rebuild its own `embed-from`
+columns and queue every row again. For application-supplied vectors the existing values stay in place.
+The field reports that it needs explicit migration and refuses reads and writes through the vector API.
+Restore the previous profile to regain access, or create a separate field with the new profile, repopulate it
+from the application's source, verify the results and switch consumers before retiring the old one.
 
 **Profiles.** The conf says how vectors are made:
 
@@ -228,6 +244,19 @@ not be made. A `nearest` find or `setVector` on a field that is not available is
 - Cosine distance only.
 - A stale row is found by its old vector until the job has embedded it again.
 - `vector-index` changed from `hnsw` to `none` leaves the existing index in place.
-- The `llm` embedder's signature is the model's name: a model replaced under the same name is not seen as a change.
-  Give the profile another `document-prefix` (or rename the model) to have rows embedded again.
+- A gateway model replaced under the same name may have no revision information. Rename the model or change
+  `document-prefix` to queue a fresh fill.
 - The new script functions are not on the allow-list of the screen preview's host paths.
+
+## Verify with a local model
+
+With the local ML helper built, the catalog files for Qwen3-Embedding-0.6B in
+`runtime/models/qwen3-embedding-0.6b` and pgvector embedded, run the three opt-in measurements with
+
+```sh
+cargo test -p moqui-host --test it -- qwen_search_ --ignored --nocapture --test-threads=1
+```
+
+Set `MOQUI_ML_HELPER` to the helper executable when it lives outside the build directory. Each test uses
+a temporary database and reports the loaded model, device allocation, fill times and query rankings.
+The four examples catch a missing semantic branch. Use representative data before choosing dimensions.

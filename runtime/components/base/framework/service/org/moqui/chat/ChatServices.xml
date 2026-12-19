@@ -5700,6 +5700,8 @@ along with this software (see the LICENSE.md file). If not, see
                     return
                 }
                 total = Number(result.total || 0)
+                // The search total counts word matches. Include at least the visible page of semantic matches.
+                if (retrieval === 'hybrid' && result.hits.length) total = Math.max(total, offset + result.hits.length)
                 for (const hit of result.hits) {
                     const body = hit.body || {}
                     const highlights = hit.highlights && hit.highlights.bodyText

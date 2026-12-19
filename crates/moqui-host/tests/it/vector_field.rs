@@ -25,8 +25,8 @@ use moqui_lib::object::{to_plain_string, Value};
 use std::collections::BTreeMap;
 
 const ENTITY: &str = "vectest.VecNote";
-const COMPONENT: &str = r#"<component name="vector-test"/>"#;
-const ENTITIES: &str = r#"<entities>
+pub(super) const COMPONENT: &str = r#"<component name="vector-test"/>"#;
+pub(super) const ENTITIES: &str = r#"<entities>
     <entity entity-name="VecNote" package="vectest">
         <field name="noteId" type="id" is-pk="true"/>
         <field name="title" type="text-medium"/>
@@ -37,7 +37,7 @@ const ENTITIES: &str = r#"<entities>
     </entity>
 </entities>
 "#;
-const SERVICES: &str = r#"<services>
+pub(super) const SERVICES: &str = r#"<services>
     <service verb="find" noun="NearNotes">
         <in-parameters><parameter name="queryText"/><parameter name="kind"/>
             <parameter name="most" type="Integer" default="3"/></in-parameters>
@@ -70,7 +70,13 @@ const SERVICES: &str = r#"<services>
     </service>
 </services>
 "#;
-const DATA: &str = r#"<entity-facade-xml type="seed">
+pub(super) const DATA: &str = r#"<entity-facade-xml type="seed">
+    <moqui.security.ArtifactGroup artifactGroupId="VEC_WOOD"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="VEC_WOOD" artifactName="vectest.VecNote" artifactTypeEnumId="AT_ENTITY" nameIsPattern="N"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="VEC_WOOD" userGroupId="ALL_USERS" artifactGroupId="VEC_WOOD" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+    <moqui.security.EntityFilterSet entityFilterSetId="VEC_WOOD"/>
+    <moqui.security.EntityFilter entityFilterId="VEC_WOOD" entityFilterSetId="VEC_WOOD" entityName="vectest.VecNote" filterMap="({kind:'wood'})"/>
+    <moqui.security.ArtifactAuthzFilter artifactAuthzId="VEC_WOOD" entityFilterSetId="VEC_WOOD"/>
     <vectest.VecNote noteId="WALNUT" kind="wood" title="Walnut table" body="A dining table of solid walnut wood"/>
     <vectest.VecNote noteId="OAK" kind="wood" title="Oak bench" body="A garden bench of oak wood"/>
     <vectest.VecNote noteId="STEEL" kind="metal" title="Steel shelf" body="A warehouse shelf of welded steel"/>
@@ -79,7 +85,7 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
 "#;
 const CONF: &str = r#"<entity-facade>
     <embedding-profile name="default" embedder="hash" dimensions="64"/>
-    <embedding-profile name="small" embedder="hash" dimensions="8" representation="vector"/>
+    <embedding-profile name="small" embedder="hash" dimensions="8" representation="vector" allow-remote="true"/>
 </entity-facade>"#;
 
 fn call(name: &str, params: &[(&str, Value)]) -> BTreeMap<String, Value> {
@@ -132,7 +138,7 @@ fn field_entry(field: &str) -> BTreeMap<String, Value> {
         .unwrap_or_else(|| panic!("{field} is not in {out:?}"))
 }
 
-fn embed() -> BTreeMap<String, Value> {
+pub(super) fn embed() -> BTreeMap<String, Value> {
     call(
         "org.moqui.EntityServices.embed#PendingVectors",
         &[
@@ -156,7 +162,7 @@ fn result(run: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
     }
 }
 
-fn near(entity: &EntityFacade, text: &str) -> (Vec<String>, Vec<f64>) {
+pub(super) fn near(entity: &EntityFacade, text: &str) -> (Vec<String>, Vec<f64>) {
     let (rows, scores) = entity
         .find(ENTITY)
         .unwrap()
@@ -460,6 +466,60 @@ fn a_vector_field_is_filled_found_by_nearest_and_follows_its_profile() {
             !texts(&cleared, "idList").contains(&"WALNUT".to_string()),
             "{cleared:?}"
         );
+        // An application may be allowed a remote model, but it may only embed this caller's
+        // text under the caller's own policy. A background write would bypass the refusal.
+        struct Restricted(std::sync::atomic::AtomicUsize);
+        impl moqui_core::entity::vector::Embedder for Restricted {
+            fn model(&self) -> &str {
+                "restricted"
+            }
+            fn dimensions(&self) -> usize {
+                8
+            }
+            fn embed(&self, _: &[String]) -> Result<Vec<Vec<f32>>, moqui_lib::error::Error> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Err(moqui_lib::error::Error::new("caller restricted"))
+            }
+            fn embed_for_site_index(&self, _: &[String]) -> Result<Vec<Vec<f32>>, moqui_lib::error::Error> {
+                panic!("user text sent to the site index")
+            }
+        }
+        let restricted = std::sync::Arc::new(Restricted(std::sync::atomic::AtomicUsize::new(0)));
+        entity.install_vector_embedder("small", restricted.clone()).unwrap();
+        let write = || {
+            entity.set_vector(
+                ENTITY,
+                &[("noteId".into(), Value::string("OAK"))],
+                "custom",
+                &VectorInput::Text("private".into()),
+            )
+        };
+        assert!(write().unwrap_err().message().contains("caller restricted"));
+        entity.set_sim_active(true);
+        assert!(write().unwrap_err().message().contains("simulation"));
+        assert_eq!(restricted.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+        let clear = entity.set_vector(
+            ENTITY,
+            &[("noteId".into(), Value::string("OAK"))],
+            "custom",
+            &VectorInput::Clear,
+        );
+        let fill = entity.embed_pending_vectors(ENTITY, "embedding", 1);
+        let read = entity
+            .find(ENTITY)
+            .unwrap()
+            .nearest(NearestQuery {
+                field: "embedding".into(),
+                input: NearestInput::Text("oak".into()),
+                limit: None,
+                min_score: None,
+            })
+            .nearest_list();
+        entity.set_sim_active(false);
+        for err in [clear.unwrap_err(), fill.unwrap_err(), read.unwrap_err()] {
+            assert!(err.message().contains("simulation"), "{err}");
+        }
+
         // What is refused: a vector of another length, and setting the field the framework fills.
         let wrong = entity.set_vector(
             ENTITY,
@@ -491,6 +551,32 @@ fn a_vector_field_is_filled_found_by_nearest_and_follows_its_profile() {
         assert!(message.contains("no vector field title"), "{message}");
     }
 
+    {
+        let factory = gate.server.factory();
+        let ec = factory.new_context();
+        let _entered = ec.enter();
+        moqui_core::user::session::set_user("vec_tester", "vec_tester");
+        let entity = factory.entity().unwrap();
+        let hits = near(&entity, "copper kettle").0;
+        assert!(
+            !hits.is_empty() && hits.iter().all(|id| matches!(id.as_str(), "OAK" | "WALNUT")),
+            "{hits:?}"
+        );
+        let clear = |name: &str, id: &str| {
+            entity
+                .set_vector(
+                    name,
+                    &[("noteId".into(), Value::string(id))],
+                    "custom",
+                    &VectorInput::Clear,
+                )
+                .unwrap()
+        };
+        assert!(!clear(ENTITY, "STEEL"));
+        assert!(!clear("VecNote", "STEEL"));
+        assert!(clear("VecNote", "WALNUT"));
+    }
+
     // The profile's dimensions change in the conf: after a restart the column has the new type, every row waits
     // again, and the job fills them under the new size.
     let conf_path = gate.runtime.join("conf/MoquiDevConf.xml");
@@ -499,6 +585,46 @@ fn a_vector_field_is_filled_found_by_nearest_and_follows_its_profile() {
         conf.contains(r#"dimensions="64""#),
         "the test's profile is in the runtime conf"
     );
+    // An incompatible application field stays intact and unavailable until migrated or reverted.
+    std::fs::write(&conf_path, conf.replace(r#"dimensions="8""#, r#"dimensions="16""#)).unwrap();
+    let gate = gate.restart();
+    {
+        let factory = gate.server.factory();
+        let ec = factory.new_context();
+        let _entered = ec.enter();
+        moqui_core::user::internal_login_user("john.doe").unwrap();
+        let _setup = ec.disable_authz();
+        let entity = factory.entity().unwrap();
+        let status = field_entry("custom");
+        assert_eq!(to_plain_string(&status["available"]), "false");
+        assert!(to_plain_string(&status["reason"]).contains("migration"), "{status:?}");
+        assert!(entity
+            .set_vector(
+                ENTITY,
+                &[("noteId".into(), Value::string("OAK"))],
+                "custom",
+                &VectorInput::Clear
+            )
+            .is_err());
+        assert!(entity
+            .find(ENTITY)
+            .unwrap()
+            .nearest(NearestQuery {
+                field: "custom".into(),
+                input: NearestInput::Text("oak".into()),
+                limit: None,
+                min_score: None
+            })
+            .nearest_list()
+            .is_err());
+        assert!(entity
+            .find(ENTITY)
+            .unwrap()
+            .eq("noteId", Value::string("OAK"))
+            .one()
+            .unwrap()
+            .is_some());
+    }
     std::fs::write(&conf_path, conf.replace(r#"dimensions="64""#, r#"dimensions="32""#)).unwrap();
     let gate = gate.restart();
     let factory = gate.server.factory();

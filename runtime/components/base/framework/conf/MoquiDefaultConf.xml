@@ -1202,6 +1202,7 @@
             runtime/opensearch (unless it has a pid file, a node run outside the server) and stop it on shutdown; false
             never starts it. start-wait: how many seconds startup waits for that node to answer. -->
         <cluster url="http://127.0.0.1:9200" user="" password="" index-prefix="" run="true" start-wait="120"/>
+        <semantic enabled="false" allow-remote="false" dimensions="1024" representation="halfvec" max-chars="2000" shorten="false"/>
         <!-- Search by meaning on the postgres backend (docs/data/Vector-Search.md). Off unless a conf adds it; it needs
             the pgvector extension, which embedded Postgres has, and an embedder. For Qwen3-Embedding-0.6B on the
             built-in engine, bound to the llm-facade's embed feature:

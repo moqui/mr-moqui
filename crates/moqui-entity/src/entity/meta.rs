@@ -1312,8 +1312,8 @@ fn ensure_fts(
 
 /// The columns and indexes of the entity's `type="vector"` fields (docs/data/Vector-Search.md): added where the
 /// database is Postgres with `pgvector`, with the type of the field's embedding profile. A column of another type (the
-/// profile's size or representation changed) is dropped with its companions and made again, since no stored vector can
-/// be kept. Without `pgvector` nothing is made and the field is marked as not available, which is no error: the feature
+/// profile's size or representation changed) is rebuilt only for framework-owned, derived vectors.
+/// Application-filled columns need explicit migration. Without `pgvector` nothing is made and the field is marked as not available, which is no error: the feature
 /// is absent there.
 fn ensure_vector(
     facade: &EntityFacade,
@@ -1330,7 +1330,7 @@ fn ensure_vector(
             (
                 moqui_db::sql::Statement,
                 Vec<String>,
-                String,
+                Option<String>,
                 Vec<(String, String)>,
                 String,
             ),
@@ -1368,7 +1368,9 @@ fn ensure_vector(
                 Ok((
                     vector_type_query(entity, vector, dialect, None),
                     add,
-                    vector_drop_sql(entity, vector, dialect),
+                    vector
+                        .framework_filled()
+                        .then(|| vector_drop_sql(entity, vector, dialect)),
                     vector_index_sql(entity, vector, dialect, &profile.operator_class())?,
                     column_type,
                 ))
@@ -1434,19 +1436,27 @@ fn ensure_vector(
         let mut statements: Vec<String> = Vec::new();
         match actual.as_deref() {
             Some(actual) if actual == column_type && !missing_index => {}
-            Some(actual) if actual == column_type => statements.extend(add.iter().cloned()),
+            Some(actual) if actual == column_type => {}
+            Some(actual) if drop.is_none() || !(actual.starts_with("halfvec(") || actual.starts_with("vector(")) => {
+                let reason = format!(
+                    "Existing storage ({actual}) is incompatible with {column_type}. Explicit migration required"
+                );
+                tracing::error!("{what}: {reason}");
+                facade.vector_problem(&full_name, &field, reason);
+                continue;
+            }
             Some(actual) => {
                 tracing::warn!(
                     "The column of {what} is {actual} and its embedding profile says {column_type}: dropping its \
                      vectors, which are embedded again"
                 );
-                statements.push(drop);
+                statements.extend(drop);
                 statements.extend(add.iter().cloned());
             }
             None => statements.extend(add.iter().cloned()),
         }
         let adds = !statements.is_empty();
-        if adds {
+        if adds || missing_index {
             statements.extend(indexes.iter().map(|(_, sql)| sql.clone()));
         }
         // The columns, then their indexes: a statement runs only after the one before it.

@@ -66,6 +66,32 @@ impl VectorColumns {
         }
     }
 
+    /// Refuse collisions after dialect rewriting, including hidden companion columns.
+    pub fn check(&self, entity: &EntityDefinition, dialect: &Dialect) -> Result<(), Error> {
+        let names = self.all();
+        for (i, name) in names.iter().enumerate() {
+            if name.len() > 63
+                || names[..i].contains(name)
+                || entity
+                    .fields
+                    .iter()
+                    .any(|f| physical_column_name(dialect, &f.column_name) == *name)
+                || entity
+                    .vectors
+                    .iter()
+                    .filter(|v| Self::of(v, dialect).all().contains(name))
+                    .count()
+                    != 1
+            {
+                return Err(Error::new(format!(
+                    "Unsafe or overlapping vector column {}.{name}",
+                    entity.full_name
+                )));
+            }
+        }
+        Ok(())
+    }
+
     pub fn all(&self) -> [&str; 4] {
         [&self.vector, &self.model, &self.at, &self.hash]
     }
@@ -94,8 +120,17 @@ impl VectorIndexNames {
     }
 }
 
-/// `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` for the four columns. `vector_type` is the profile's (`halfvec(1024)`);
-/// `stamp_type` is the SQL type of the entity's `lastUpdatedStamp`.
+// Only columns created together for this field and fill mode may be rebuilt automatically.
+fn owner(field: &VectorField) -> String {
+    let kind = if field.framework_filled() {
+        "derived"
+    } else {
+        "application"
+    };
+    format!("moqui-vector:{kind}:{:016x}", fnv1a(field.name.as_bytes()))
+}
+
+/// Create the four columns as a unit. Never claim a column that existed before this statement.
 pub fn vector_add_sql(
     entity: &EntityDefinition,
     field: &VectorField,
@@ -106,20 +141,22 @@ pub fn vector_add_sql(
     check_type(vector_type)?;
     let table = quote_physical_ident(dialect, &entity.table_name);
     let columns = VectorColumns::of(field, dialect);
-    Ok([
-        (&columns.vector, vector_type),
-        (&columns.model, MODEL_TYPE),
-        (&columns.at, stamp_type),
-        (&columns.hash, HASH_TYPE),
-    ]
-    .iter()
-    .map(|(column, sql_type)| {
-        format!(
-            "ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {} {sql_type}",
+    columns.check(entity, dialect)?;
+    let additions = columns
+        .all()
+        .into_iter()
+        .zip([vector_type, MODEL_TYPE, stamp_type, HASH_TYPE])
+        .map(|(column, sql_type)| format!("ADD COLUMN {} {sql_type}", quote_ident(dialect, column)))
+        .collect::<Vec<_>>();
+    let mut statements = vec![format!("ALTER TABLE {table} {}", additions.join(", "))];
+    let mark = owner(field);
+    for column in columns.all() {
+        statements.push(format!(
+            "COMMENT ON COLUMN {table}.{} IS '{mark}'",
             quote_ident(dialect, column)
-        )
-    })
-    .collect())
+        ));
+    }
+    Ok(statements)
 }
 
 /// The statement that drops the four columns, and with them their indexes: how a field whose profile changed size or
@@ -205,8 +242,7 @@ fn pending_predicate(entity: &EntityDefinition, field: &VectorField, dialect: &D
     )
 }
 
-/// `SELECT format_type(...)` of a column: binds the table and the column name as the database stores them. One row
-/// when the column is there, its text the type with its size (`halfvec(1024)`).
+/// Inspect all four columns, including their ownership. A partial or foreign set needs a manual migration.
 pub fn vector_type_query(
     entity: &EntityDefinition,
     field: &VectorField,
@@ -215,14 +251,24 @@ pub fn vector_type_query(
 ) -> Statement {
     let columns = VectorColumns::of(field, dialect);
     let mut out = Writer::new(dialect);
+    out.push("SELECT CASE WHEN count(*) = 4 AND bool_and(coalesce(col_description(a.attrelid,a.attnum), '') = ");
+    out.bind(Value::string(owner(field)));
+    out.push(") THEN max(format_type(a.atttypid, a.atttypmod)) FILTER (WHERE a.attname = ");
+    out.bind(Value::string(&columns.vector));
     out.push(
-        "SELECT format_type(a.atttypid, a.atttypmod) AS column_type FROM pg_attribute a \
+        ") ELSE 'unowned' END AS column_type FROM pg_attribute a \
          JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
          WHERE NOT a.attisdropped AND a.attnum > 0 AND c.relname = ",
     );
     out.bind(Value::string(physical_name(dialect, &entity.table_name)));
-    out.push(" AND a.attname = ");
-    out.bind(Value::string(columns.vector));
+    out.push(" AND a.attname IN (");
+    for (i, column) in columns.all().iter().enumerate() {
+        if i > 0 {
+            out.push(", ");
+        }
+        out.bind(Value::string(*column));
+    }
+    out.push(")");
     match schema {
         Some(schema) => {
             out.push(" AND n.nspname = ");
@@ -230,6 +276,7 @@ pub fn vector_type_query(
         }
         None => out.push(" AND n.nspname = current_schema()"),
     }
+    out.push(" HAVING count(*) > 0");
     out.finish()
 }
 
@@ -426,6 +473,7 @@ pub struct VectorWrite<'a> {
     /// still has that stamp, so a vector of an older text never lands on a newer row.
     pub at: Value,
     pub guard: bool,
+    pub scope: Option<&'a Condition>,
 }
 
 /// `UPDATE table SET <the four columns> WHERE <primary key>`: writes no entity field, so the row's own stamp, its audit
@@ -474,6 +522,18 @@ pub fn update_vector(
         }
         out.push(&format!("{} = ", quote_column(dialect, &definition.column_name)));
         out.bind(value.clone());
+    }
+    if let Some(scope) = write.scope {
+        let mut filter = Writer::new(dialect);
+        filter.condition(scope, &|field| {
+            Ok(super::statement::entity_column(entity, dialect, field))
+        })?;
+        let clause = filter.finish();
+        if !clause.sql.is_empty() {
+            out.push(" AND (");
+            out.append(clause);
+            out.push(")");
+        }
     }
     if write.guard {
         let stamp = entity

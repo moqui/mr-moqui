@@ -153,7 +153,18 @@ impl VectorTarget {
     pub fn stamp(&self) -> Option<String> {
         self.embedder
             .as_ref()
-            .map(|embedder| self.profile.stamp(embedder.as_ref()))
+            .map(|embedder| self.source_stamp(embedder.as_ref()))
+    }
+
+    // A different source list or order changes the embedded text even on rows nobody has rewritten.
+    fn source_stamp(&self, embedder: &dyn super::vector::Embedder) -> String {
+        let stamp = self.profile.stamp(embedder);
+        if self.field.framework_filled() {
+            let sources = self.field.embed_from.join(",");
+            format!("{stamp}:{:016x}", fnv1a(sources.as_bytes()))
+        } else {
+            stamp
+        }
     }
 
     /// The vector of a query text, by the profile's query prefix or else the embedder's own way with a query.
@@ -389,6 +400,11 @@ impl EntityFacade {
     /// Returns an error that says why the field is not available: no such field, a database other than Postgres, no
     /// `pgvector` extension, a profile the conf does not have, or columns that are not there with the profile's type.
     pub(crate) fn vector_target(&self, entity: &str, field: &str) -> Result<VectorTarget, Error> {
+        if self.sim_active() {
+            return Err(Error::new(format!(
+                "Vector operations on {entity}.{field} cannot run in a simulation"
+            )));
+        }
         let (full_name, vector, dialect_name, group) = self.with_entity(entity, |definition, dialect, _| {
             if definition.is_view {
                 return Err(Error::new(format!(
@@ -401,6 +417,9 @@ impl EntityFacade {
                 .cloned()
                 .ok_or_else(|| Error::new(format!("{} has no vector field {field}", definition.full_name)))?;
             let supported = vector_dialect(dialect);
+            if supported {
+                moqui_db::sql::VectorColumns::of(&vector, dialect).check(definition, dialect)?;
+            }
             Ok((
                 definition.full_name.clone(),
                 vector,
@@ -499,7 +518,7 @@ impl EntityFacade {
             Ok((Some(_), None)) => Err("its columns are not in the table; the table check adds them".to_string()),
             Ok((Some(version), Some(column))) if column == profile.column_type() => Ok(version),
             Ok((Some(_), Some(column))) => Err(format!(
-                "its column is {column} and embedding-profile {} says {}; the table check makes it again",
+                "its column is {column} and embedding-profile {} says {}; check ownership and migrate incompatible application vectors explicitly",
                 profile.name,
                 profile.column_type()
             )),
@@ -549,7 +568,7 @@ impl EntityFacade {
     pub fn embed_pending_vectors(&self, entity: &str, field: &str, limit: usize) -> Result<VectorFill, Error> {
         let target = self.vector_target(entity, field)?;
         let embedder = target.embedder()?.clone();
-        let stamp = target.profile.stamp(embedder.as_ref());
+        let stamp = target.source_stamp(embedder.as_ref());
         let limit = if limit == 0 {
             VECTOR_FILL_LIMIT
         } else {
@@ -591,7 +610,7 @@ impl EntityFacade {
                 ..VectorFill::default()
             };
             // (key, the row's stamp, text hash, text): the rows that need the model
-            let mut waiting: Vec<(Vec<(String, Value)>, Value, String, String)> = Vec::new();
+            let mut waiting = Vec::new();
             // The writes of the rows that need no model, and whether each is an empty text (else unchanged text).
             // Every group of writes commits in a transaction of its own (`write_apart`), so no row of the table is
             // held locked while the model works or while the caller's transaction stays open.
@@ -626,6 +645,7 @@ impl EntityFacade {
                         hash: None,
                         at,
                         guard: true,
+                        scope: None,
                     };
                     plain.push((update_vector(definition, &target.field, dialect, &key, &write)?, true));
                     continue;
@@ -700,6 +720,7 @@ impl EntityFacade {
                             hash: Some(if literal.is_some() { hash.as_str() } else { FAILED_HASH }),
                             at: at.clone(),
                             guard: true,
+                            scope: None,
                         };
                         updates.push((
                             update_vector(definition, &target.field, dialect, key, &write)?,
@@ -740,13 +761,40 @@ impl EntityFacade {
         field: &str,
         input: &VectorInput,
     ) -> Result<bool, Error> {
+        // As for a find, authorize the full name even when a script uses the short name.
+        let full_name = self.with_entity(entity, |definition, _, _| {
+            let wanted: Vec<&str> = definition
+                .fields
+                .iter()
+                .filter(|field| field.is_pk)
+                .map(|field| field.name.as_str())
+                .collect();
+            if wanted.is_empty()
+                || wanted.len() != key.len()
+                || !wanted.iter().all(|name| key.iter().any(|(given, _)| given == name))
+            {
+                return Err(Error::new(format!(
+                    "a vector of {} is set by its whole primary key: {}",
+                    definition.full_name,
+                    wanted.join(", ")
+                )));
+            }
+            Ok(definition.full_name.clone())
+        })?;
+        let entity = full_name.as_str();
+        let _artifact = EntityArtifact::push(self, entity, "update", "setVector")?;
         let target = self.vector_target(entity, field)?;
         if target.field.framework_filled() {
             return Err(Error::new(format!(
                 "{entity}.{field} has embed-from: the framework fills it from those fields, and it is not set by hand"
             )));
         }
-        let _artifact = EntityArtifact::push(self, entity, "update", "setVector")?;
+        // Apply the update artifact's row scope in the UPDATE itself, including clears.
+        let scope = if crate::hooks::entered() && !(crate::hooks::get().authz_disabled)() {
+            (crate::hooks::get().entity_filters)(entity, None)
+        } else {
+            None
+        };
         let (literal, stamp, hash) = match input {
             VectorInput::Clear => (None, None, None),
             VectorInput::Vector(vector) => {
@@ -759,8 +807,7 @@ impl EntityFacade {
                 if cut.is_empty() {
                     (None, None, None)
                 } else {
-                    let vectors =
-                        embedder.embed_for_site_index(&[format!("{}{cut}", target.profile.document_prefix)])?;
+                    let vectors = embedder.embed(&[format!("{}{cut}", target.profile.document_prefix)])?;
                     let vector = target.one_vector(vectors)?;
                     (
                         Some(vector_literal(&vector)),
@@ -772,19 +819,6 @@ impl EntityFacade {
         };
         let vector_type = target.profile.column_type();
         self.with_group(entity, |definition, dialect, _, tx| {
-            let wanted: Vec<&str> = definition
-                .fields
-                .iter()
-                .filter(|field| field.is_pk)
-                .map(|field| field.name.as_str())
-                .collect();
-            if wanted.len() != key.len() || !wanted.iter().all(|name| key.iter().any(|(given, _)| given == name)) {
-                return Err(Error::new(format!(
-                    "a vector of {} is set by its whole primary key: {}",
-                    definition.full_name,
-                    wanted.join(", ")
-                )));
-            }
             let write = VectorWrite {
                 literal: literal.as_deref(),
                 vector_type: &vector_type,
@@ -792,6 +826,7 @@ impl EntityFacade {
                 hash: hash.as_deref(),
                 at: now_stamp(tx),
                 guard: false,
+                scope: scope.as_ref(),
             };
             let update = update_vector(definition, &target.field, dialect, key, &write)?;
             Ok(execute_tx(tx, &update.sql, &update.params)? > 0)
