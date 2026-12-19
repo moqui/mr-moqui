@@ -115,6 +115,7 @@ pub(crate) fn in_context<T>(server: &moqui_host::Server, body: impl FnOnce(&Enti
 /// Grant the test handler to `_EDGE_`, as a comms phase's seed data does for its own handlers.
 pub(crate) fn grant_handler(server: &moqui_host::Server) {
     in_context(server, |facade| {
+        moqui_core::user::internal_login_user("john.doe").unwrap();
         let mut member = facade.make_value("moqui.security.ArtifactGroupMember").unwrap();
         member.set("artifactGroupId", Value::string("EDGE_DELEGATE"));
         member.set("artifactName", Value::string(HANDLER));

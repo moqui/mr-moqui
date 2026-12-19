@@ -101,6 +101,9 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserGroupMember userGroupId="MCP_CALLERS" userId="MCP_ANN" fromDate="1265184000000"/>
     <moqui.security.UserGroupMember userGroupId="MCP_CALLERS" userId="MCP_BOB" fromDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupId="MCP_CALLERS" userPermissionId="AgentUse" fromDate="1265184000000"/>
+    <!-- Through Comms they set up their own drives. The MCP calls have no inherited screen grant. -->
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="MCP_ANN" fromDate="0"/>
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="MCP_BOB" fromDate="0"/>
     <!-- bob may use the Dashboards app (its report services): report resources are his, not ann's -->
     <moqui.security.UserGroup userGroupId="MCP_DASH" description="Dashboards users"/>
     <moqui.security.UserGroupMember userGroupId="MCP_DASH" userId="MCP_BOB" fromDate="1265184000000"/>
@@ -353,35 +356,36 @@ fn wiki_pages(factory: &Arc<ExecutionContextFactory>) {
     let context = factory.new_context();
     let _entered = context.enter();
     moqui_core::user::internal_login_user("bob.mcp").unwrap();
-    let _authz = context.disable_authz();
-    let call = |name: &str, parameters: Json| {
-        let parameters = moqui_lib::json::from_json(&parameters);
-        let moqui_lib::object::Value::Map(map) = parameters else {
-            unreachable!()
+    crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", || {
+        let call = |name: &str, parameters: Json| {
+            let parameters = moqui_lib::json::from_json(&parameters);
+            let moqui_lib::object::Value::Map(map) = parameters else {
+                unreachable!()
+            };
+            moqui_core::service::call::sync_checked(
+                name,
+                &map.into_iter().collect(),
+                &moqui_core::service::call::CallOptions::default(),
+            )
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
         };
-        moqui_core::service::call::sync_checked(
-            name,
-            &map.into_iter().collect(),
-            &moqui_core::service::call::CallOptions::default(),
-        )
-        .unwrap_or_else(|error| panic!("{name}: {error}"));
-    };
-    call(
-        "org.moqui.resource.WikiServices.create#WikiSpace",
-        json!({"wikiSpaceId": "MCPOPEN", "description": "Open"}),
-    );
-    call(
-        "org.moqui.resource.WikiServices.update#WikiPage",
-        json!({"wikiSpaceId": "MCPOPEN", "pageName": "Guide", "pageText": "# Guide\n\nRead the guide.\n"}),
-    );
-    call(
-        "org.moqui.resource.WikiServices.create#WikiSpace",
-        json!({"wikiSpaceId": "MCPSECRT", "description": "Secret", "restrictView": "Y"}),
-    );
-    call(
-        "org.moqui.resource.WikiServices.update#WikiPage",
-        json!({"wikiSpaceId": "MCPSECRT", "pageName": "Plans", "pageText": "# Plans\n\nSecret.\n"}),
-    );
+        call(
+            "org.moqui.resource.WikiServices.create#WikiSpace",
+            json!({"wikiSpaceId": "MCPOPEN", "description": "Open"}),
+        );
+        call(
+            "org.moqui.resource.WikiServices.update#WikiPage",
+            json!({"wikiSpaceId": "MCPOPEN", "pageName": "Guide", "pageText": "# Guide\n\nRead the guide.\n"}),
+        );
+        call(
+            "org.moqui.resource.WikiServices.create#WikiSpace",
+            json!({"wikiSpaceId": "MCPSECRT", "description": "Secret", "restrictView": "Y"}),
+        );
+        call(
+            "org.moqui.resource.WikiServices.update#WikiPage",
+            json!({"wikiSpaceId": "MCPSECRT", "pageName": "Plans", "pageText": "# Plans\n\nSecret.\n"}),
+        );
+    })
 }
 
 /// A text file of `username`'s personal drive at `path`: its drive id.
@@ -389,26 +393,27 @@ fn drive_file(factory: &Arc<ExecutionContextFactory>, username: &str, path: &str
     let context = factory.new_context();
     let _entered = context.enter();
     moqui_core::user::internal_login_user(username).unwrap();
-    let _authz = context.disable_authz();
-    let options = moqui_core::service::call::CallOptions::default();
-    let drives = moqui_core::service::call::sync_checked(
-        "org.moqui.resource.FileServices.get#UserDrives",
-        &std::collections::BTreeMap::new(),
-        &options,
-    )
-    .unwrap();
-    let drive_id = drives
-        .get("personalDriveId")
-        .map(moqui_lib::object::to_plain_string)
-        .expect("a personal drive");
-    let parameters: std::collections::BTreeMap<String, moqui_lib::object::Value> =
-        [("driveId", drive_id.as_str()), ("path", path), ("text", text)]
-            .into_iter()
-            .map(|(key, value)| (key.to_string(), moqui_lib::object::Value::string(value)))
-            .collect();
-    moqui_core::service::call::sync_checked("org.moqui.resource.FileServices.save#Text", &parameters, &options)
-        .unwrap_or_else(|error| panic!("save#Text: {error}"));
-    drive_id
+    crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", || {
+        let options = moqui_core::service::call::CallOptions::default();
+        let drives = moqui_core::service::call::sync_checked(
+            "org.moqui.resource.FileServices.get#UserDrives",
+            &std::collections::BTreeMap::new(),
+            &options,
+        )
+        .unwrap();
+        let drive_id = drives
+            .get("personalDriveId")
+            .map(moqui_lib::object::to_plain_string)
+            .expect("a personal drive");
+        let parameters: std::collections::BTreeMap<String, moqui_lib::object::Value> =
+            [("driveId", drive_id.as_str()), ("path", path), ("text", text)]
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), moqui_lib::object::Value::string(value)))
+                .collect();
+        moqui_core::service::call::sync_checked("org.moqui.resource.FileServices.save#Text", &parameters, &options)
+            .unwrap_or_else(|error| panic!("save#Text: {error}"));
+        drive_id
+    })
 }
 
 fn login_key(factory: &Arc<ExecutionContextFactory>, username: &str) -> String {
@@ -1332,6 +1337,7 @@ fn another_project(ann: &Caller, factory: &Arc<ExecutionContextFactory>, address
         let _entered = context.enter();
         let _authz = context.disable_authz();
         let facade = factory.entity().unwrap();
+        moqui_core::user::internal_login_user("john.doe").unwrap();
         let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
         member.set("userGroupId", moqui_lib::object::Value::string("ADMIN"));
         member.set("userId", moqui_lib::object::Value::string("MCP_ANN"));

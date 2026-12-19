@@ -636,11 +636,12 @@ fn end_terminal_session_of(parameters: &BTreeMap<String, Value>, _facade: &Entit
         if !reason.is_empty() {
             audit.insert("changeReason".to_string(), Value::string(&reason));
         }
-        let written = ExecutionContext::with_current(|ec| {
-            let _authz = ec.disable_authz();
-            moqui_core::service::sync("create#moqui.entity.EntityAuditLog", &audit)
-        });
-        if let Some(Err(err)) = written {
+        // may_administer checked the operation. Only this server-built audit row needs an internal write.
+        let options = moqui_core::service::call::CallOptions {
+            disable_authz: true,
+            ..Default::default()
+        };
+        if let Err(err) = moqui_core::service::call::sync_with("create#moqui.entity.EntityAuditLog", &audit, &options) {
             tracing::error!(
                 "terminal session {id}: the audit row of its end was not written: {}",
                 err.message()

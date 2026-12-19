@@ -567,6 +567,35 @@ fn an_inheritable_service_allow_covers_the_entity_operations_it_makes() {
 }
 
 #[test]
+fn an_inherited_always_grant_stays_with_its_caller_across_login_changes() {
+    let world = world();
+    let _entered = world.context.enter();
+    session::set_user("first", "first");
+    let parent = "test.Parent#Run";
+    grant(&world, "ALWAYS_PARENT", "AT_SERVICE", parent, "AUTHZT_ALWAYS", "Y");
+    grant(&world, "DENIED_CHILD", "AT_ENTITY", ENTITY, "AUTHZT_DENY", "N");
+    world
+        .context
+        .push_checked("AT_SERVICE", parent, "all", Authz::Required, Tarpit::Skip, None)
+        .unwrap();
+    let child = || super::authorize_unrecorded("AT_SERVICE", "test.Child#Run", "all").is_ok();
+    let read = || super::authorize_unrecorded("AT_ENTITY", ENTITY, "view").is_ok();
+    assert!(child() && read(), "the caller inherits even over a deny");
+    session::set_user("second", "second");
+    assert!(!child() && !read(), "a new caller needs independent grants");
+    session::clear_login();
+    assert!(!child() && !read(), "logout ends inheritance too");
+    world.context.pop().unwrap();
+
+    // A screen's anonymous grant deliberately covers a sign-in under that screen.
+    world.context.push("AT_XML_SCREEN", "public.xml", "view");
+    world.context.grant_anonymous(crate::context::AnonymousAccess::All, None);
+    session::set_user("second", "second");
+    assert!(child() && !read(), "anonymous ALLOW still respects a deny");
+    world.context.pop().unwrap();
+}
+
+#[test]
 fn a_deny_on_the_stack_stops_a_plain_allow_above_it() {
     let world = world();
     let _entered = world.context.enter();

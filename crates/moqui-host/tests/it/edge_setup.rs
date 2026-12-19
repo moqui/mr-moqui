@@ -125,18 +125,20 @@ fn facade(gate: &Gate) -> EntityFacade {
     gate.server.factory().entity().unwrap()
 }
 
-/// A service on `gate`'s server as john.doe, with authorization off; it must add no errors.
+/// A service on `gate`'s server as john.doe from System. It must add no errors.
 fn call(gate: &Gate, name: &str, parameters: &[(&str, Value)]) -> BTreeMap<String, Value> {
     let factory = gate.server.factory();
     let context = factory.new_context();
     let _entered = context.enter();
     moqui_core::user::internal_login_user("john.doe").unwrap();
-    let _authz = context.disable_authz();
     let parameters: BTreeMap<String, Value> = parameters
         .iter()
         .map(|(name, value)| ((*name).to_string(), value.clone()))
         .collect();
-    let out = moqui_core::service::sync(name, &parameters).unwrap_or_else(|err| panic!("{name}: {err}"));
+    let out = crate::common::through_screen("component://tools/screen/System.xml", || {
+        moqui_core::service::sync(name, &parameters)
+    })
+    .unwrap_or_else(|err| panic!("{name}: {err}"));
     let errors =
         moqui_core::context::ExecutionContext::with_current(|ec| ec.message().errors().to_vec()).unwrap_or_default();
     assert!(errors.is_empty(), "{name}: {errors:?}");

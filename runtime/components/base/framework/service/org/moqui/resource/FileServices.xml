@@ -1289,8 +1289,10 @@ along with this software (see the LICENSE.md file). If not, see
             if (!files.length) { ec.message.addError(ec.l10n.localize('No files to upload')); return }
             if (!['replace', 'keepBoth', 'skip'].includes(conflictPolicy)) { ec.message.addError(`Unknown conflict policy ${conflictPolicy}`); return }
             if (asInternal && !ec.artifactExecution.authzDisabled()) { ec.message.addError('asInternal is for internal calls'); return }
-            const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess')
-                    .parameters({driveId: driveId, path: path, internal: asInternal === true}).call()
+            // Only a checked record path or public share arrives with the internal flag and authorization disabled.
+            const lookup = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess')
+                    .parameters({driveId: driveId, path: path, internal: asInternal === true})
+            const access = (asInternal === true ? lookup.disableAuthz() : lookup).call()
             if (!access.drive || (access.level < 1 && !access.canUpload)) { ec.message.addError(ec.l10n.localize('Folder not found')); return }
             if (!access.canUpload) { ec.message.addError(ec.l10n.localize('You may not upload to this folder')); return }
             if (!access.canWrite) conflictPolicy = 'keepBoth'

@@ -51,8 +51,12 @@ use crate::edge_web::{authority, down, issue, pair_node, wait_status, wait_until
 use crate::xmpp::{as_user, call, get, next_where, stanza, tls_over, Client, DirectTls, Raw, WAIT};
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
-    <moqui.security.UserAccount userId="EDGE_XMPP_ANN" username="edge.ann" userFullName="Ann Outside"/>
-    <moqui.security.UserAccount userId="EDGE_XMPP_BEN" username="edge.ben" userFullName="Ben Outside"/>
+    <moqui.security.UserAccount userId="EDGE_XMPP_ANN" username="edge.ann" userFullName="Ann Outside"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="EDGE_XMPP_ANN" fromDate="0"/>
+    <moqui.security.UserAccount userId="EDGE_XMPP_BEN" username="edge.ben" userFullName="Ben Outside"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="EDGE_XMPP_BEN" fromDate="0"/>
 </entity-facade-xml>"#;
 
 const STREAM: &str = "<?xml version='1.0'?><stream:stream xmlns='jabber:client' \
@@ -211,18 +215,8 @@ fn outside_xmpp_clients_chat_through_the_edge_nodes_tunnel_ports() {
             .unwrap_or_else(|why| panic!("the probe (direct {direct}): {why}"));
         assert!(reached.contains("moqui.local"), "{reached}");
     }
-    let password = |username: &str| {
-        as_user(&factory, username, || {
-            get(
-                &call(
-                    "org.moqui.impl.UserServices.create#UserAppPassword",
-                    &[("name", Value::string("phone")), ("scope", Value::string("xmpp"))],
-                ),
-                "password",
-            )
-        })
-    };
-    let (ann_password, ben_password) = (password("edge.ann"), password("edge.ben"));
+    let ann_password = crate::xmpp::app_password(&factory, "edge.ann", "phone");
+    let ben_password = crate::xmpp::app_password(&factory, "edge.ben", "phone");
 
     rt.block_on(async {
         // ---- Ben: the STARTTLS tunnel, SASL2 with SCRAM-SHA-256-PLUS (the local node's exporter) and Bind 2 ----

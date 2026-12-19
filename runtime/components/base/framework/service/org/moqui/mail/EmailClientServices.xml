@@ -2549,7 +2549,9 @@ along with this software (see the LICENSE.md file). If not, see
                     .conditionDate('fromDate', 'thruDate', null).selectField('userId').list()) users.add(row.userId)
             if (!users.size) return
             ec.message.pushErrors()
-            ec.service.sync().name('org.moqui.ui.ShellServices.publish#ShellCounts').parameter('userIdList', Array.from(users)).call()
+            const publish = ec.service.sync().name('org.moqui.ui.ShellServices.publish#ShellCounts').parameter('userIdList', Array.from(users))
+            if (ec.artifactExecution.authzDisabled()) publish.disableAuthz()
+            publish.call()
             if (ec.message.hasError()) ec.logger.warn(`Could not publish the shell counts of email accounts ${ids.join(', ')}: ${ec.message.errorsString}`)
             ec.message.clearErrors()
             ec.message.popErrors()
@@ -4323,7 +4325,7 @@ along with this software (see the LICENSE.md file). If not, see
                             .condition(cf.makeCondition('snoozedThruDate', 'greater', now)).selectField('emailMessageId').list())
                             .map((row) => row.emailMessageId)
                     if (snoozed.length) {
-                        ec.service.sync().name('org.moqui.mail.EmailClientServices.unsnooze#Thread').parameter('emailMessageIdList', snoozed).call()
+                        ec.service.sync().name('org.moqui.mail.EmailClientServices.unsnooze#Thread').parameter('emailMessageIdList', snoozed).disableAuthz().call()
                         if (!ec.message.hasError()) wokenCount++
                     }
                 } catch (err) {
@@ -4334,7 +4336,7 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.popErrors()
             }
             if (wokenCount) ec.service.sync().name('org.moqui.mail.EmailClientServices.publish#AccountCounts')
-                    .parameter('emailAccountIdList', [emailAccountId]).call()
+                    .parameter('emailAccountIdList', [emailAccountId]).disableAuthz().call()
         ]]></script></actions>
     </service>
 
@@ -4821,8 +4823,9 @@ along with this software (see the LICENSE.md file). If not, see
             const ruleRows = (conditionsJson ? [] : Array.from(ec.entity.find('moqui.basic.email.EmailRule').condition(cf.makeCondition(reach, 'or'))
                     .orderBy('sequenceNum').orderBy('emailRuleId').list()))
                     .filter((row) => emailRuleId ? row.emailRuleId === emailRuleId : row.disabled !== 'Y')
-            const ruleLines = ruleRows.length ? ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailRuleLines')
-                    .parameter('emailRuleIdList', ruleRows.map((row) => row.emailRuleId)).call().lineMap : {}
+            const lines = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailRuleLines')
+            if (authzOff) lines.disableAuthz()
+            const ruleLines = ruleRows.length ? lines.parameter('emailRuleIdList', ruleRows.map((row) => row.emailRuleId)).call().lineMap : {}
             for (const row of ruleRows) {
                 try {
                     const conditions = Array.from(ruleLines[row.emailRuleId]?.conditionList ?? [])
@@ -5933,7 +5936,7 @@ along with this software (see the LICENSE.md file). If not, see
                 // at most so many replies an hour from an account, whoever the senders are (SEC-MAIL-05: backscatter)
                 const allowed = ec.service.sync().throwOnError(true).name('org.moqui.public.AccountServices.record#Attempt')
                         .parameters({input: {key: 'mail-auto-reply:' + emailAccountId, limit: REPLIES_PER_HOUR, windowMillis: 3600000}})
-                        .requireNewTransaction(true).call().result.allowed
+                        .requireNewTransaction(true).disableAuthz().call().result.allowed
                 if (!allowed) {
                     ec.logger.warn(`No automatic reply of email account ${emailAccountId} to message ${message.emailMessageId}: it sent ${REPLIES_PER_HOUR} in the last hour`)
                     skippedCount++

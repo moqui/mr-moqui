@@ -728,16 +728,18 @@ fn spaces_are_made_and_cloned_on_a_git_repository_with_or_without_history() {
     );
     {
         // a mirror's credential goes in username and accessToken, not in its URL (SEC-GIT-16)
-        let _authz = ctx.disable_authz();
-        refused(
-            "create#WikiSpace",
-            &[
-                ("wikiSpaceId", text("MIRC")),
-                ("repositoryKind", text("remote")),
-                ("remoteUrl", text("https://bot:t0ken@example.com/docs.git")),
-            ],
-            "user or password",
-        );
+        let input = BTreeMap::from([
+            ("wikiSpaceId".into(), text("MIRC")),
+            ("repositoryKind".into(), text("remote")),
+            ("remoteUrl".into(), text("https://bot:t0ken@example.com/docs.git")),
+        ]);
+        let options = moqui_core::service::call::CallOptions {
+            disable_authz: true,
+            ..Default::default()
+        };
+        moqui_core::service::call::sync_with(&format!("{WIKI}.make#WikiSpaceStorage"), &input, &options).unwrap();
+        let message = errors();
+        assert!(message.contains("user or password"), "{message}");
     }
     refused(
         "create#WikiSpace",

@@ -651,6 +651,11 @@ fn decide(
     pass: &Pass<'_>,
 ) -> Result<(bool, AuthInfo), Error> {
     let is_entity = artifact_type == AT_ENTITY;
+    // A login or logout below a parent must not carry the previous user's authority into a new
+    // session. Only a frame explicitly marked anonymous for any identity spans that change.
+    let last = last.filter(|parent| {
+        parent.user_id == "_NA_" || with_session(|session| session.user_id().unwrap_or_default() == parent.user_id)
+    });
     let inherited = |info: &mut AuthInfo| {
         if let Some(last) = last {
             *info = last.clone();
@@ -786,7 +791,6 @@ fn decide(
         }
         if let Some(last) = last {
             if last.inheritable
-                && (last.user_id == "_NA_" || last.user_id == user_id)
                 && (last.action.as_deref() == Some(AUTHZA_ALL) || last.action.as_deref() == Some(action_id))
                 && last.authz_type.as_deref() != Some(AUTHZT_DENY)
             {

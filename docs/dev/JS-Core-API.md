@@ -945,7 +945,7 @@ Service calls, jobs and the HTTP client.
 | `name(verb, noun)`, `name(path, verb, noun)` | `verb#noun` and `path.verb#noun` |
 | `parameters(map)` | Adds the entries of a map or an entity value. `parameters(ec.context)` reads the service's in-parameters from the context |
 | `parameter(name, value)` | Adds one parameter |
-| `disableAuthz()` | The call and what it runs are not checked by authorization |
+| `disableAuthz()` | Skips artifact authorization for this synchronous call. Nested calls by a signed-in user still require authorization |
 | `requireNewTransaction(flag)` | The service runs in a transaction of its own, the caller's suspended |
 | `ignoreTransaction(flag)` | The call begins no transaction |
 | `transactionTimeout(seconds)` | The timeout of a transaction the call begins |
@@ -962,6 +962,10 @@ Service calls, jobs and the HTTP client.
 | `getCurrentParameters()` | The parameters set so far |
 | `call()` | Runs the service. Sync: the out-parameters as a map. Async: starts it on a service worker and returns null |
 | `callFuture()` | Starts the service on a service worker and returns a future |
+
+For work queued by a signed-in user, the service must be authorized at submission and again at execution.
+This applies to asynchronous calls, calls registered on commit or rollback, and jobs started by the user.
+A disabled caller cannot delegate that bypass to a worker. See [service authorization](JS-Service-Scripts.md#authorization).
 
 A sync `call()` does not throw for a failed service. The failure is in `ec.message` and the result is the results as
 they were, or null for an error of the call itself (an unknown service). An authorization failure is thrown. Check

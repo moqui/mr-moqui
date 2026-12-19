@@ -59,6 +59,8 @@ fn data(user_key: &PrivateKey) -> String {
     <moqui.security.UserGroupPermission userGroupId="SHELL_ONLY" userPermissionId="SSH_SHELL" fromDate="1265184000000"/>
     <moqui.security.UserAccount userId="NO_SSH" username="no.ssh" userFullName="No SSH"
         currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <!-- A Files user without SSH_SFTP can check their drive's trash through Comms. -->
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="NO_SSH" fromDate="1265184000000"/>
 
     <moqui.service.message.SystemMessageType systemMessageTypeId="SshOut" description="Out by SFTP"
         sendServiceName="org.moqui.sftp.SftpMessageServices.send#SystemMessageSftp"
@@ -121,7 +123,7 @@ fn sync(name: &str, parameters: &[(&str, Value)]) -> (BTreeMap<String, Value>, S
         .iter()
         .map(|(name, value)| ((*name).to_string(), value.clone()))
         .collect();
-    let result = moqui_core::service::sync(name, &parameters).unwrap_or_default();
+    let result = moqui_core::service::sync(name, &parameters).unwrap_or_else(|err| panic!("{name}: {err}"));
     let errors = moqui_core::context::ExecutionContext::with_current(|ctx| {
         let text = ctx.message().errors().join("\n");
         ctx.message().clear();
@@ -340,18 +342,23 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
     assert!(drives.ls_files("/My files/Reports").unwrap().is_empty());
     drives.close();
     moqui_core::user::internal_login_user("no.ssh").unwrap();
-    let (drives_out, _) = sync("org.moqui.resource.FileServices.get#UserDrives", &[]);
-    let drive_id = to_plain_string(drives_out.get("personalDriveId").unwrap());
-    let (trash, errors) = sync(
-        "org.moqui.resource.FileServices.list#Trash",
-        &[("driveId", Value::string(drive_id))],
-    );
+    let (trash, errors) = crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", || {
+        let (drives_out, _) = sync("org.moqui.resource.FileServices.get#UserDrives", &[]);
+        let drive_id = to_plain_string(drives_out.get("personalDriveId").unwrap());
+        sync(
+            "org.moqui.resource.FileServices.list#Trash",
+            &[("driveId", Value::string(drive_id))],
+        )
+    });
     moqui_core::user::internal_login_user("john.doe").unwrap();
     assert!(errors.is_empty(), "{errors}");
     assert!(format!("{trash:?}").contains("q.csv"), "{trash:?}");
 
     // The moqui-sftp services: a queued message goes out by SFTP, and the poll brings it back in.
-    let (_, errors) = sync(
+    let call = |name: &str, parameters: &[(&str, Value)]| {
+        crate::common::through_screen("component://tools/screen/System.xml", || sync(name, parameters))
+    };
+    let (_, errors) = call(
         "store#moqui.service.message.SystemMessageRemote",
         &[
             ("systemMessageRemoteId", Value::string("SshSelf")),
@@ -363,7 +370,7 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
         ],
     );
     assert_eq!(errors, "");
-    let (queued, errors) = sync(
+    let (queued, errors) = call(
         "org.moqui.impl.SystemMessageServices.queue#SystemMessage",
         &[
             ("systemMessageTypeId", Value::string("SshOut")),
@@ -374,7 +381,7 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
     );
     assert_eq!(errors, "");
     let sent_id = to_plain_string(queued.get("systemMessageId").unwrap());
-    let (_, errors) = sync(
+    let (_, errors) = call(
         "org.moqui.impl.SystemMessageServices.send#ProducedSystemMessage",
         &[("systemMessageId", Value::string(&sent_id))],
     );
@@ -413,7 +420,7 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
         .unwrap()
         .is_some());
 
-    let (polled, errors) = sync(
+    let (polled, errors) = call(
         "org.moqui.sftp.SftpMessageServices.poll#SystemMessageSftp",
         &[
             ("systemMessageTypeId", Value::string("SshIn")),

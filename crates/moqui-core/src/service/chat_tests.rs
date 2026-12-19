@@ -66,9 +66,8 @@ const STUBS: &str = r#"<services>
             <parameter name="senderUserId"/><parameter name="body" allow-html="any"/><parameter name="bodyText" allow-html="any"/>
             <parameter name="threadRootEventSeq" type="Integer"/></in-parameters>
         <actions><script><![CDATA[
-            ec.artifactExecution.disableAuthz()
             ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({chatRoomId: chatRoomId,
-                senderUserId: agentUserId, body: '<p>echo: ' + bodyText + '</p>', threadRootEventSeq: threadRootEventSeq}).call()
+                senderUserId: agentUserId, body: '<p>echo: ' + bodyText + '</p>', threadRootEventSeq: threadRootEventSeq}).disableAuthz().call()
         ]]></script></actions>
     </service>
 </services>"#;

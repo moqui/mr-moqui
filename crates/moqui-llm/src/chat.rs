@@ -133,12 +133,27 @@ fn out(entries: impl IntoIterator<Item = (&'static str, Value)>) -> BTreeMap<Str
 /// Call a chat service with `parameters`; its error messages are taken back out and returned as the error.
 pub(crate) fn chat_call(verb_noun: &str, parameters: &Json) -> Result<BTreeMap<String, Value>, Error> {
     let name = format!("{CHAT}.{verb_noun}");
+    // /chatAssistCard runs outside an app screen. Check the authenticated decider's access
+    // to the approval's room. The service still determines membership and moderation.
+    let decider_access = verb_noun == "get#RoomAccess"
+        && moqui_core::user::current_user_id()?.is_some_and(|id| parameters["userId"].as_str() == Some(id.as_str()));
     let parameters: BTreeMap<String, Value> = match moqui_lib::json::from_json(parameters) {
         Value::Map(map) => map.into_iter().collect(),
         _ => BTreeMap::new(),
     };
     let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
-    let result = moqui_core::service::sync(&name, &parameters);
+    // Only the engine's posts and card updates act for the agent. A remote member's
+    // send#TextMessage still needs its own grant.
+    let options = moqui_core::service::call::CallOptions {
+        disable_authz: (decider_access
+            || matches!(
+                verb_noun,
+                "send#Message" | "signal#Typing" | "send#AssistCard" | "update#AssistCard"
+            ))
+            && ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false),
+        ..Default::default()
+    };
+    let result = moqui_core::service::call::sync_with(&name, &parameters, &options);
     let errors: Vec<String> = mark
         .and_then(|mark| ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark)))
         .unwrap_or_default();
