@@ -147,6 +147,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     </script></pre-actions>
     <actions>
+        <!-- the water behind the html page; the tui render has no footer, so the script is not sent there -->
+        <script>footer_scripts.add("/js/login-water.js")</script>
         <!-- handle returnTo parameter. The pages the user got are on the screen history, so a Login reached directly
             goes back to the page before it without any more here. -->
         <if condition="returnTo"><then>
