@@ -14,7 +14,8 @@
 
 //! Qwen4's vision tower on the real `mmproj` file against llama.cpp's (plans/Qwen4-Local.md, Vision), opt-in since the
 //! file is 1.8 GB: `cargo test -p moqui-ml --release --test qwen4_vision -- --ignored --nocapture`, with
-//! `--features cuda` for a GPU. `MOQUI_QWEN4_MMPROJ` names the file.
+//! `--features cuda` for CUDA or `--features metal,accelerate` with `MOQUI_QWEN4_VISION_DEVICES=metal` on a Mac.
+//! `MOQUI_QWEN4_MMPROJ` names the file.
 //!
 //! `testdata/qwen4/vision_small.*` is an image and llama.cpp's recording of it, what `agrees_with_llama_cpp` checks;
 //! `testdata/gen/qwen4_vision.*` make it, and larger ones for `trace_against_llama_cpp`: every part against the recording
@@ -350,7 +351,7 @@ fn goes_with_its_body() {
     }
 }
 
-/// How near a GPU's tower, its weights and attention at f16, is to the one at f32 (which is the published arithmetic to
+/// How near a GPU's tower with f16 weights is to the one at f32 (which is the published arithmetic to
 /// 1e-5) over the tokens of `MOQUI_QWEN4_VISION_IMAGES`: pages of small text are the hard ones.
 #[test]
 #[ignore = "needs the mmproj file, a GPU and images"]
