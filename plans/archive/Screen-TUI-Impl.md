@@ -742,6 +742,10 @@ As built, below the first sketch.
   - The account menu item is static in the shell (`WebrootVue.qvt.js`), shown when `qapps.xml` gives `terminalUrl`,
     which it does while the host sets `webapp_terminal_endpoint` (`webapp_terminal`, default true).
 
+On 2026-12-19 in Safari on macOS 27.2.1, the command line at `/qapps/Terminal` took individual keys,
+Backspace and Return to run `help`. Pasting `status` ran it once on Return. Up and Return ran it again
+with the same instance and user.
+
 ### 4.5 Headless
 
 The same interpreter draws through `PipelineHarness` at a given size with a `FakeLink` or the in-process link. This gives the client snapshot tests (section 6) and a `moqui tui --snapshot <path> --size 180x50` command that prints the screen text. That command is useful for CI and for checking a design without a terminal.

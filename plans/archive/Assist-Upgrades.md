@@ -514,6 +514,14 @@ acceptance walk.
 
 ## H. Screenshots, and where else vision is used
 
+The server's browser passed on Linux and on macOS (M1 Pro, 2026-12-19). On the Mac all three
+`presenter_worker` tests ran with no skips. Chromium returned the cropped element and the full light, dark and
+phone-width pages with private fields covered, refused an unprovable capture and left no profile behind.
+Both `AssistPicture` client checks passed in Chrome. Those simulate the desktop capture. In the installed
+Mac app itself, "Share this tab with Assist" opened a picture preview without a screen picker on System home
+in process and the edge wizard in sidecar mode.
+Cancel left the composer empty. No picture was sent.
+
 A page cannot photograph itself. The ways to get a picture of "the current browser content":
 
 | Way | Gives | Costs |
