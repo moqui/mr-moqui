@@ -43,7 +43,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use node::{Event, Node};
 use tauri::menu::{Menu, MenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
@@ -337,10 +337,10 @@ pub(crate) fn show_main(app: &AppHandle) {
     }
 }
 
-/// The tray icon: Show brings the window back, Restart node stops and starts the node, the node item switches its
-/// mode, Services and ports opens the page that turns the node's listeners on, Developer tools makes the node a dev
-/// instance with the Dev AIDE (a build with `devtools`), the client item makes the app a client of a server (or a node
-/// again), Quit stops the node and quits. A client has no node items and no backups.
+/// The tray icon: Show, or a left click on the icon, brings the window back, Restart node stops and starts the node, the
+/// node item switches its mode, Services and ports opens the page that turns the node's listeners on, Developer tools
+/// makes the node a dev instance with the Dev AIDE (a build with `devtools`), the client item makes the app a client of a
+/// server (or a node again), Quit stops the node and quits. A client has no node items and no backups.
 fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show MR Moqui", true, None::<&str>)?;
     // the quick viewer (plans/archive/Autofill-Tools.md §3.7), also on its global key
@@ -403,11 +403,31 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
                 let _ = os::on_menu_event(app, id) || backup::on_menu_event(app, id) || updates::on_menu_event(app, id);
             }
         });
+    // a left click shows the window, as the menu's first item does; on macOS it opens the menu, as menu bar icons do
+    if cfg!(not(target_os = "macos")) {
+        tray = tray.show_menu_on_left_click(false).on_tray_icon_event(|tray, event| {
+            if shows_main(&event) {
+                show_main(tray.app_handle());
+            }
+        });
+    }
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
     Ok(())
+}
+
+/// Whether a tray icon's event is the left click that shows the window: once a click, when the button goes up.
+fn shows_main(event: &TrayIconEvent) -> bool {
+    matches!(
+        event,
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        }
+    )
 }
 
 /// The tray item that shows where the node runs, in process or as the `moqui` sidecar; choosing it switches.

@@ -13,7 +13,8 @@ a remote server (configuration 3, MD3 and MD4).
 - The window shows a splash page, then the node's `/qapps`. Links to other sites, and `mailto:`, `tel:` and `sip:`
   links, open in the system browser or handler.
 - Closing the window hides it to the tray, which a notification says the first time (`closed-told` in the config
-  directory). Quit (tray menu or ⌘Q) stops the node and its Postgres.
+  directory); a left click on the tray icon (on macOS the menu's Show MR Moqui) brings it back. Quit (tray menu or ⌘Q)
+  stops the node and its Postgres.
 
 The `client` mode is configuration 3, a client of a remote server with no node here that keeps each account's data for
 offline use ([Client of a server](#client-of-a-server)). The checks on installed apps that close MD1 to MD4 are in
