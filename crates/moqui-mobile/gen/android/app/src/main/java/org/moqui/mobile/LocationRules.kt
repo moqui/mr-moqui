@@ -262,13 +262,15 @@ object LocationRules {
     }
 
     /**
-     * The end as the phone words it when the server gave none: "15:30" today, "Fri 09:00" another day (the server's
-     * `untilWords` does the same in the owner's zone).
+     * The end as the phone words it, in the phone's own clock (h24: Android's 24-hour setting): "15:30" or "3:30 PM"
+     * today, "Fri 09:00" or "Fri 9:00 AM" another day. The phone words it itself, not with the server's `untilText`,
+     * so the question and the notification use the same clock as the rest of the phone.
      */
-    fun untilFallback(thruMs: Long, nowMs: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String {
+    fun untilFallback(thruMs: Long, nowMs: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault(), h24: Boolean = true): String {
         val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).apply { timeZone = zone }
         val sameDay = day.format(java.util.Date(thruMs)) == day.format(java.util.Date(nowMs))
-        val format = java.text.SimpleDateFormat(if (sameDay) "HH:mm" else "EEE HH:mm", java.util.Locale.getDefault())
+        val clock = if (h24) "HH:mm" else "h:mm a"
+        val format = java.text.SimpleDateFormat(if (sameDay) clock else "EEE $clock", java.util.Locale.getDefault())
         format.timeZone = zone
         return format.format(java.util.Date(thruMs))
     }

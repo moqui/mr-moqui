@@ -129,7 +129,7 @@ object LocationStops {
             return
         }
         LocationShare.ensureChannel(context)
-        val notification = NotificationCompat.Builder(context, LocationShare.CHANNEL)
+        val notification = NotificationCompat.Builder(context, LocationShare.channelId(context))
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle(context.getString(R.string.location_stopping_title))
             .setContentText(context.getString(R.string.location_stopping_text))
@@ -150,7 +150,7 @@ object LocationStops {
         LocationShare.ensureChannel(context)
         val until = LocationRules.untilFallback(thruMs, System.currentTimeMillis())
         val text = context.getString(R.string.location_stop_unconfirmed, until)
-        val notification = NotificationCompat.Builder(context, LocationShare.CHANNEL)
+        val notification = NotificationCompat.Builder(context, LocationShare.channelId(context))
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle(context.getString(R.string.location_stop_unconfirmed_title))
             .setContentText(text)

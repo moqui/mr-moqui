@@ -438,6 +438,8 @@ class MainActivity : TauriActivity() {
    * the notifications' when those are missing too.
    */
   internal fun askForCallsOnce() {
+    // a build without calls (MOQUI_ANDROID_CALLS=false): nothing is asked here; each feature asks for what it uses
+    if (!BuildConfig.CALLS) return
     val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
     if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
     val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
