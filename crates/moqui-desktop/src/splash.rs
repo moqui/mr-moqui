@@ -156,9 +156,8 @@ pub(crate) async fn node_unlock_save(app: AppHandle, webview: tauri::Webview) ->
         return Err("no recovery shares are shown".to_string());
     };
     let text = zeroize::Zeroizing::new(format!(
-        "MR Moqui: the recovery shares of this computer's node\n\nAny {threshold} of them open the node when the OS \
-         wallet no longer holds its passphrase (another computer, a wallet reset). Keep them apart from the computer, \
-         and from each other.\n\n{}\n",
+        "MR Moqui: the recovery shares of this computer's node\n\nIf you lose the passphrase or reset this computer's \
+         wallet, any {threshold} of these shares can open the node. Keep them separately, away from this computer.\n\n{}\n",
         shares.join("\n")
     ));
     let documents = app.path().document_dir().ok().filter(|path| path.is_dir());
