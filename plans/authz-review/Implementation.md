@@ -1,6 +1,6 @@
 # Authorization review implementation
 
-This record follows the December 18, 2026 decisions in [the review](../Authz-Review.md). The review and the two patches were supplied separately. The repositories have independent histories. Commit identifiers below belong to the named repository.
+This record follows the December 18, 2026 decisions in [the review](../archive/Authz-Review.md). The review and the two patches were supplied separately. The repositories have independent histories. Commit identifiers below belong to the named repository.
 
 ## Decisions and deployment
 
