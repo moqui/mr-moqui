@@ -24,8 +24,8 @@
 //! - the norm after the blocks, four patches joined, and two layers with a GELU between (the exact one: see [`Tower`]).
 //!
 //! The patches go in the order of their tokens, the four of a token together. The weights are held at f16 on a GPU, which
-//! loses nothing to speak of (3e-8 of them) and halves their memory, and attention runs at f16 there, where it is three
-//! times as fast. Everything else is f32: a product's matrix is widened for the product. With all of it at f16, a few
+//! loses nothing to speak of (3e-8 of them) and halves their memory. Attention runs at f16 there except on Metal
+//! (see [`attention_layout`]). Everything else is f32: a product's matrix is widened for the product. With all of it at f16, a few
 //! tokens of pages of small text came out far off (a cosine of 0.85), for a quarter less time on a large image
 //! (plans/Qwen4-Local.md §8).
 //!
@@ -115,7 +115,7 @@ pub struct Tower {
     pub name: Option<String>,
     pub width: usize,
     pub device: Device,
-    /// The dtype the matrices are held at and attention runs at; the rest is f32.
+    /// The dtype the matrices are held at. Attention follows it except on Metal.
     pub dtype: DType,
 }
 
@@ -123,7 +123,7 @@ pub struct Tower {
 #[derive(Debug, Clone)]
 pub struct TowerOptions {
     pub device: Device,
-    /// The dtype of the matrices held and of attention: f32 or f16; `None` is f32 on the CPU and f16 on a GPU.
+    /// The dtype of the matrices held: f32 or f16; `None` is f32 on the CPU and f16 on a GPU.
     pub dtype: Option<DType>,
 }
 
@@ -175,6 +175,17 @@ fn of_body(mmproj: &Path, name: Option<&str>, width: usize, body: &Body) -> Resu
 pub fn room(tokens: usize, dtype: DType) -> u64 {
     let scores = (SCORES * dtype.size_in_bytes() * 2) as u64;
     scores + (128 << 20) + tokens as u64 * (256 << 10)
+}
+
+/// On Metal, rounding attention to f16 took block 26 beyond the error bound against llama.cpp
+/// (`qwen4_vision::agrees_with_llama_cpp`). Keep the projections at f32 and fit the wider scores in the
+/// same number of bytes that [`room`] set aside for them.
+fn attention_layout(dtype: DType, metal: bool) -> (DType, usize) {
+    if metal && dtype == DType::F16 {
+        (DType::F32, SCORES / 2)
+    } else {
+        (dtype, SCORES)
+    }
 }
 
 impl Tower {
@@ -424,11 +435,6 @@ impl Tower {
         room(tokens, self.dtype)
     }
 
-    /// `x` at the dtype of attention.
-    fn narrowed(&self, x: &Tensor) -> Result<Tensor> {
-        x.to_dtype(self.dtype).op(OP, &[("x", x)])
-    }
-
     /// The image's patches, a row of normalized values each, in the order of their tokens: `(patches, 768)`.
     fn patches(&self, image: &Prepared) -> Result<Tensor> {
         let (rows, cols) = image.grid();
@@ -536,15 +542,15 @@ impl Tower {
                 .contiguous()
         };
         let part = |i: usize| part(i).op(OP, &[("qkv", &qkv)]);
-        let rotated = |t: Tensor| -> Result<Tensor> {
-            self.narrowed(&rope(&t, &angles.0, &angles.1, RopeStyle::Half, CosSinLayout::Pairs)?)
-        };
-        let (q, k, v) = (rotated(part(0)?)?, rotated(part(1)?)?, self.narrowed(&part(2)?)?);
+        let (dtype, scores) = attention_layout(self.dtype, self.device.is_metal());
+        let cast = |t: Tensor| t.to_dtype(dtype).op(OP, &[("x", &t)]);
+        let rotated = |t: Tensor| cast(rope(&t, &angles.0, &angles.1, RopeStyle::Half, CosSinLayout::Pairs)?);
+        let (q, k, v) = (rotated(part(0)?)?, rotated(part(1)?)?, cast(part(2)?)?);
         drop(qkv);
         let out = if self.device.is_cpu() {
             attend_on_cpu(&q, &k, &v)?
         } else {
-            attend_in_steps(&q, &k, &v, SCORES)?
+            attend_in_steps(&q, &k, &v, scores)?
         };
         let out =
             (|| out.transpose(1, 2)?.contiguous()?.reshape((n, d))?.to_dtype(DType::F32))().op(OP, &[("out", &out)])?;

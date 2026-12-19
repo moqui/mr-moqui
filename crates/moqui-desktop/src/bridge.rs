@@ -296,7 +296,7 @@ pub(crate) fn focus_script(focused: bool) -> String {
 
 /// Tell the main window's page whether the user sees it (focused, not hidden to the tray).
 pub(crate) fn tell_focus(app: &AppHandle, focused: bool) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview("main") {
         if let Err(err) = window.eval(focus_script(focused)) {
             tracing::debug!("The window was not told of its focus: {err}");
         }
@@ -313,7 +313,7 @@ pub(crate) fn open_in_page(app: &AppHandle, link: &str) {
         crate::client::open_page(app, &url);
         return;
     }
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview("main") {
         let quoted = serde_json::to_string(url.as_str()).unwrap_or_else(|_| "\"/\"".to_string());
         let _ = window.eval(format!(
             "window.moqui && window.moqui.openLink ? window.moqui.openLink({quoted}) : (window.location.href = {quoted})"
@@ -432,7 +432,7 @@ pub(crate) fn set_counts(app: AppHandle, counts: HashMap<String, f64>) {
         let _ = tray.set_title(badge(total).as_deref());
         let _ = tray.set_tooltip(Some(tooltip(state.0, state.1)));
     }
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_window("main") {
         // macOS and Linux; Windows has an overlay icon instead, not set here
         let _ = window.set_badge_count((total > 0).then(|| total.min(i64::MAX as u64) as i64));
     }

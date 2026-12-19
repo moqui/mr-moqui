@@ -193,6 +193,7 @@ fn closed_note() -> &'static str {
 /// Show the node's page at `path` in the main window; its login page comes first when nobody is signed in.
 pub(crate) fn open_node_page(app: &AppHandle, path: &str) {
     crate::show_main(app);
+    crate::browser::show_app_page(app);
     let Some(mut page) = state().node.clone() else {
         return;
     };

@@ -167,7 +167,14 @@ details.menu li.menu-group:not(:first-child) { margin-top: 4px; border-top: 1px 
 
 /* ---------- containers ---------- */
 
-.row { display: flex; flex-wrap: wrap; margin: 0 -15px; }
+.row { display: flex; flex-wrap: wrap; }
+/* Only grid rows offset the padding of their columns. Shared screens also use nested rows
+   for actions, where negative margins would push the first button off the page. */
+.row:where(:not(:has(> :not(.col)))) { margin: 0 -15px; }
+.row.items-center { align-items: center; }
+.row.q-gutter-xs { gap: 4px; }
+.row.q-gutter-sm { gap: 8px; }
+.row:has(> .col-auto) > .col { flex: 1 1 auto; min-width: 0; padding: 0; }
 /* a column's own --xs..--lg come from its style attribute; reset here, a column in a column does not take its parent's */
 .row > .col { --xs: initial; --sm: initial; --md: initial; --lg: initial; --c: var(--xs, 12); flex: 0 0 calc(var(--c) * 100% / 12); max-width: calc(var(--c) * 100% / 12); padding: 0 15px; }
 @media (min-width: 768px) { .row > .col { --c: var(--sm, var(--xs, 12)); } }

@@ -90,8 +90,9 @@ the node's router in this process (`moqui_host::in_process`), on worker threads 
   `moqui_client::bridge::Sockets` as a client's) and opened in process with the window's cookies; the terminal's binary
   frames cross the page bridge in base64.
 - **Event streams** cannot pass a scheme that answers whole bodies: 503, so the Assist drawer polls its `events.json`.
-- **Ports:** the tray's "Services and ports…" opens System › Conf › Services and ports, where HTTP, HTTPS and SSH are turned
-  on while the node runs, for a browser or another device; the window stays on the scheme. They are off, and on this
+- **Ports:** the tray's "Services and ports…" opens System › Conf › Services and ports. To change a listener, the
+  administrator needs `LISTENER_CONTROL` (choose "Also join Administrators - Advanced" at first setup). In process,
+  HTTP, HTTPS and SSH can be turned on while the node runs and the window stays on the app scheme. They are off, and on this
   computer alone (127.0.0.1) until their address is changed there: `0.0.0.0` takes the network. The app gives these as its
   defaults (`listen_defaults`, the `moqui_conf_default__` names), so a choice, kept in `runtime/.env`, holds at the next
   start. HTTP and HTTPS share their address. HTTPS serves a self-signed certificate until one is installed.
@@ -215,6 +216,9 @@ shows, never a server's page.
   `call_mini_*` commands.
 
 ## Web tabs
+
+Choose "Web tabs…" from the tray (the menu bar icon on macOS) to open a first tab or change where links open.
+Links to other sites open in the system browser by default.
 
 `src/browser/` ([Autofill-Tools §3.1 to §3.3](../../plans/archive/Autofill-Tools.md#31-web-tabs-in-the-desktop-app)): web
 pages in child webviews `web-<n>` of the main window, under the chrome (`browser/chrome.rs`, `splash/chrome.html`, its

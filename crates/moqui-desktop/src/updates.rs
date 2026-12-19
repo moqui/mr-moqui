@@ -576,7 +576,7 @@ fn install(app: &AppHandle, version: String) {
 fn stop_node(app: &AppHandle) {
     let state = app.state::<crate::NodeState>();
     state.restarting.store(true, std::sync::atomic::Ordering::SeqCst);
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview("main") {
         let _ = window.navigate(crate::splash::url(None));
     }
     let node = lock(&state.node).take();

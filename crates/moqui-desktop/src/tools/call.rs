@@ -231,7 +231,7 @@ pub(crate) fn act(app: &AppHandle, action: &str) {
     let Some(script) = act_script(action) else {
         return;
     };
-    match app.get_webview_window("main") {
+    match app.get_webview("main") {
         Some(window) => {
             if let Err(err) = window.eval(script) {
                 tracing::warn!("The call's page was not asked to {action}: {err}");
@@ -289,7 +289,7 @@ fn changed(app: &AppHandle, started: bool) {
         let _ = window.eval(script);
     }
     let main_in_front = app
-        .get_webview_window("main")
+        .get_window("main")
         .and_then(|window| window.is_focused().ok())
         .unwrap_or(false);
     if started && !main_in_front && !dismissed {

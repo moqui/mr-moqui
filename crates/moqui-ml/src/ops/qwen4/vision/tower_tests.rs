@@ -427,6 +427,17 @@ fn a_tower_at_f16_is_nearly_the_one_at_f32() {
     assert_ne!(half.hash(&image), wide.hash(&image));
 }
 
+/// Metal needs f32 attention even with half-size weights, within the score budget of the loaded tower.
+#[test]
+fn metal_attention_keeps_precision_within_the_score_budget() {
+    for held in [DType::F16, DType::F32] {
+        let (work, count) = attention_layout(held, true);
+        assert_eq!(work, DType::F32);
+        assert_eq!(count * work.size_in_bytes(), SCORES * held.size_in_bytes());
+        assert_eq!(attention_layout(held, false), (held, SCORES));
+    }
+}
+
 /// However the queries are divided, the attention is that of all of them at once.
 #[test]
 fn attention_in_steps_is_attention() {

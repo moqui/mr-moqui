@@ -678,7 +678,7 @@ form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
    divider) is the facts with the actions (m-record-actions) at its right. From 1024px the status-bar's stages sit on one line
    with its buttons under them, both at the right; below that everything stacks at the left. */
 .m-record-header { background:var(--m-panel-bg); border:1px solid var(--m-border); border-radius:4px; padding:12px 16px; margin-bottom:8px; }
-.m-record-title h5, .m-record-title .text-h5 { margin:0 0 4px; line-height:1.5rem; }
+.m-record-title h5, .m-record-title .text-h5 { margin-block:0 4px; line-height:1.5rem; }
 .m-record-title .text-caption { line-height:1.25rem; }
 .m-record-foot { margin-top:12px; padding-top:8px; border-top:1px solid var(--m-divider); }
 @media (min-width:1024px) {

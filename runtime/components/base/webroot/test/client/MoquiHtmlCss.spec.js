@@ -42,6 +42,10 @@ feature("Java CSS metrics and untitled big-row layout are preserved", {
             <table class="form-list"><thead><tr class="nav-row"><th><nav><button id="find">Find Options</button><ul class="pagination"><li><span id="page">Page 1</span></li></ul><a id="csv" data-btn="default">CSV</a></nav></th></tr></thead></table>
             <section class="box" id="panel"><header id="panel-heading"><h5 id="panel-title">Payment Applications</h5><div class="toolbar" id="panel-toolbar"><button data-btn="primary" id="panel-action">New Payment</button></div></header><div class="body" id="panel-body">Applied Payments</div></section>
             <a data-btn="primary" id="small-action">Current PDF</a><a data-btn="plain" id="plain-action">Account</a><a data-btn="primary" data-size="lg" id="large-action">Large</a>
+            <div id="heading-row" style="width:280px;padding:0 15px"><div class="row items-center q-col-gutter-sm">
+                <div class="col">Sales</div>
+                <div class="col-auto row items-center q-gutter-xs"><button id="first-action">New opportunity</button><button>New lead</button></div>
+            </div></div>
             <div id="grid" style="width:1440px;padding:0 15px"><div class="row">
                 <div class="col" style="--lg:6" id="grid-left">
                     <div class="field"><label>Invoice Date</label><div class="widget"><input id="grid-normal"></div></div>
@@ -153,6 +157,7 @@ feature("Java CSS metrics and untitled big-row layout are preserved", {
                         inactiveBottomGap: document.querySelector("#mixed-tabs ul").getBoundingClientRect().bottom - document.getElementById("inactive-tab").getBoundingClientRect().bottom,
                         followingGap: document.getElementById("after-tabs").getBoundingClientRect().top - document.querySelector("#mixed-tabs ul").getBoundingClientRect().bottom
                     },
+                    actionInset: document.getElementById("first-action").getBoundingClientRect().left - document.getElementById("heading-row").getBoundingClientRect().left,
                     gridMetrics: {
                         columnWidth: document.getElementById("grid-left").getBoundingClientRect().width,
                         columnPadding: getComputedStyle(document.getElementById("grid-left")).padding,
@@ -206,6 +211,7 @@ feature("Java CSS metrics and untitled big-row layout are preserved", {
         assert.deepEqual(tabMetrics, { mixedHeight: 42, plainHeight: 42, wrappedHeight: 83, activeBottomGap: 0, inactiveBottomGap: 0, followingGap: 8 })
         for (const [field, offset] of Object.entries(alignmentMetrics)) assert.ok(Math.abs(offset) < 0.02, field + " alignment offset: " + offset)
         assert.deepEqual(tableMetrics, { betweenTables: 8, belowLastTable: 9, overflowWidth: 200, scrollWidth: 400, overflowX: "auto" })
+        assert.ok(result.actionInset >= 15, "wrapped actions stay within the page padding")
         assert.deepEqual(gridMetrics, { columnWidth: 720, columnPadding: "0px 15px", normalInput: 135, pairInput: 135, rightPanel: 735, tabHeight: 42, tabPadding: "10px 6px" })
         assert.deepEqual(widgetMetrics, {
             actionHeight: 30, actionFont: "12px", plainFont: "14px", largeFont: "15.4px",

@@ -300,10 +300,10 @@ impl Answers {
             crate::client::keystore::node_store(),
             prompts,
             Some(Box::new(move || {
-                if let Some(window) = app.get_webview_window("main") {
+                if let Some(window) = app.get_webview("main") {
                     let _ = window.navigate(crate::splash::unlock_url());
-                    let _ = window.show();
-                    let _ = window.set_focus();
+                    crate::browser::show_app_page(&app);
+                    crate::show_main(&app);
                 }
             })),
         )

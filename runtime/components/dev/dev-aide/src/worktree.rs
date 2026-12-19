@@ -770,12 +770,6 @@ fn end_for(context: &Context, conversation: &str) -> Result<Parameters, LibError
         return Ok(out);
     }
     let workers = crate::agent::workers::workers_of(context, conversation)?;
-    let ended = context
-        .facade
-        .find(CONVERSATION)?
-        .eq("conversationId", Value::string(conversation))
-        .one()?
-        .is_none_or(|row| row.get("statusId").map(moqui_lib::object::to_plain_string).as_deref() == Some(ARCHIVED));
     let worktrees: Vec<&Root> = context
         .roots
         .iter()
@@ -786,6 +780,15 @@ fn end_for(context: &Context, conversation: &str) -> Result<Parameters, LibError
                 .is_some_and(|of| of == conversation || workers.contains(of))
         })
         .collect();
+    // Order the archive callback, sweep and restore on the same conversation. Otherwise a slow Git
+    // check can finish after the restore and put back the notice it just cleared.
+    let ended = context
+        .facade
+        .find(CONVERSATION)?
+        .eq("conversationId", Value::string(conversation))
+        .for_no_key_update(!worktrees.is_empty())
+        .one()?
+        .is_none_or(|row| row.get("statusId").map(moqui_lib::object::to_plain_string).as_deref() == Some(ARCHIVED));
     if !ended {
         // restored: a later end tells its user again
         for root in &worktrees {
