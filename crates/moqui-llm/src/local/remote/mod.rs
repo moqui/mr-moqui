@@ -291,7 +291,7 @@ impl RemoteEngine {
     /// revision, as the log warns once: none when they agree or there was no hello yet.
     pub fn build_difference(&self) -> Option<String> {
         self.hello().and_then(|hello| {
-            link::build_difference(&hello, link::SERVER_VERSION, moqui_core::build_info::GIT_REVISION)
+            link::build_difference(&hello, link::SERVER_VERSION, moqui_core::build_info::git_revision())
         })
     }
 

@@ -121,6 +121,14 @@ for args in "-p moqui" "-p moqui --no-default-features --features enterprise" "-
         exit 1
     fi
 done
+# The built-in runtime files and the source revision are the final binary's alone (crates/moqui-embedded-data): a library
+# that linked them would be compiled again, with all above it, after each edit to a runtime file and each commit.
+echo "== cargo tree -p moqui-host: no moqui-embedded-data" >&2
+host_tree=$(cargo tree -p moqui-host --all-features --target all -e normal,build --prefix none --format '{p}')
+if grep -E '^moqui-embedded-data ' <<<"$host_tree"; then
+    echo "moqui-host links moqui-embedded-data; only crates/moqui does (docs/Build-Test.md, Embedded runtime)" >&2
+    exit 1
+fi
 # The engine's catalog, store, need and hardware detection, the helper protocol, and OpenAI's API (the gateway's and the
 # helper's serve mode's translation), alone (plans/archive/ML-Helper.md §2.1, plans/Candle-Vulkan.md §6): the server
 # links them without the engine, so none may bring candle or gemm into its tree.

@@ -727,7 +727,8 @@ fn a_generic_finds_search_form_takes_no_condition_on_an_encrypted_field() -> Res
 }
 
 fn macro_names() -> Result<Vec<String>, Error> {
-    crate::script::oxide::walker::action_macro_names(super::TEMPLATE_SUPPORT, super::XML_ACTIONS)
+    let (support, actions) = super::macro_modules()?;
+    crate::script::oxide::walker::action_macro_names(support, actions)
 }
 
 fn field_str(row: &EntityValue, name: &str) -> String {

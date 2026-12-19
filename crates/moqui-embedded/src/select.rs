@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Which runtime files are built into the binary at each [`Level`], and how they are packed: build.rs includes this
-//! file (`#[path]`), and the crate has it too, so the rules are the ones its tests check on scratch runtimes.
+//! Which runtime files are built into the binary at each [`Level`], and how they are packed: moqui-embedded-data's
+//! build.rs includes this file (`#[path]`), and the crate has it too, so the rules are the ones its tests check on
+//! scratch runtimes.
 //!
 //! Each file is deflated on its own into one blob, so one file is read without unpacking the rest, and an index lists
 //! them, one line each: `name<TAB>offset<TAB>packed length<TAB>size`, sorted by name. Both are the same for the same
@@ -22,8 +23,8 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-/// How much of the runtime is built in: the cargo features `production` and `all` of this crate (`embed-production`
-/// and `embed-all` of the binary, `./moq build --embed <level>`).
+/// How much of the runtime is built in: the cargo features `production` and `all` of moqui-embedded-data
+/// (`embed-production` and `embed-all` of the binary, `./moq build --embed <level>`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
     /// The framework and tools components less their `test/`, the webroot stub `webroot-files.txt` names, the skeleton

@@ -313,7 +313,7 @@ impl Default for Resource {
             service_name: "moqui".to_string(),
             instance_id: INSTANCE.get_or_init(|| random_hex(16)).clone(),
             version: env!("CARGO_PKG_VERSION").to_string(),
-            revision: option_env!("MOQUI_GIT_REVISION").unwrap_or("unknown").to_string(),
+            revision: crate::build_info::git_revision().to_string(),
             environment: String::new(),
             attribution_uncertain: true,
         }

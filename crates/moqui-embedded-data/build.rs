@@ -13,11 +13,12 @@
  */
 
 //! Packs the runtime files src/lib.rs embeds into `OUT_DIR` (`embedded.bin` and `embedded.idx`), at the level the
-//! features `production` and `all` select; src/select.rs has what each level takes and the format. Those two pack the
-//! whole webroot, so they need the vault's browser module built first (`scripts/vault-wasm.sh`, which `./moq build`
-//! runs before cargo; it is not kept in git): without it the build fails naming it, rather than embed no module.
+//! features `production` and `all` select; crates/moqui-embedded/src/select.rs has what each level takes and the
+//! format. Those two pack the whole webroot, so they need the vault's browser module built first
+//! (`scripts/vault-wasm.sh`, which `./moq build` runs before cargo; it is not kept in git): without it the build fails
+//! naming it, rather than embed no module. And names the source revision the binary is built from (git_revision.rs).
 //!
-//! Under the features `opensearch` and `chromium` it also names the program archives src/programs.rs embeds, from
+//! Under the features `opensearch` and `chromium` it also names the program archives src/lib.rs embeds, from
 //! `MOQUI_OPENSEARCH_ARCHIVE` and `MOQUI_CHROMIUM_ARCHIVE` or the cache that `./moq opensearch-download` and `./moq
 //! chromium-download` fill ([`cache_dir`]); they are embedded as they are, with no copy into `OUT_DIR`.
 //!
@@ -26,14 +27,18 @@
 //! once anything else changes, or when `MOQUI_EMBED_COMPONENTS` (which `./moq build` sets to the runtime's component
 //! directories) changes. The runtime is the repository's, or the one `MOQUI_EMBED_RUNTIME` names.
 
+mod git_revision;
 #[allow(dead_code)]
-#[path = "src/select.rs"]
+#[path = "../moqui-embedded/src/select.rs"]
 mod select;
 
 use std::path::{Path, PathBuf};
 
 fn main() {
+    println!("cargo:rustc-env=MOQUI_GIT_REVISION={}", git_revision::revision());
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    // the webroot list, the excludes and the skeleton are the rules', beside select.rs
+    let rules = manifest.join("../moqui-embedded");
     // `./moq build --embed production|all` names the runtime it uses (MOQUI_RUNTIME), as `./moq archive` would pack it
     println!("cargo:rerun-if-env-changed=MOQUI_EMBED_RUNTIME");
     let runtime = std::env::var_os("MOQUI_EMBED_RUNTIME")
@@ -46,14 +51,14 @@ fn main() {
     println!("cargo:rerun-if-env-changed=MOQUI_EMBED_COMPONENTS");
     println!(
         "cargo:rerun-if-changed={}",
-        manifest.join("archive-excludes.txt").display()
+        rules.join("archive-excludes.txt").display()
     );
 
     let mut watch = |path: &Path| println!("cargo:rerun-if-changed={}", path.display());
     if level.whole_webroot() {
         check_browser_libs(&runtime, level);
     }
-    let files = select::gather(&runtime, &manifest, level, &mut watch).unwrap_or_else(|err| panic!("{err}"));
+    let files = select::gather(&runtime, &rules, level, &mut watch).unwrap_or_else(|err| panic!("{err}"));
     let (blob, index) = select::pack(&files).unwrap_or_else(|err| panic!("{err}"));
 
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
@@ -135,7 +140,7 @@ fn check_component_libs(root: &Path) {
     }
 }
 
-/// Name the OpenSearch and Chromium archives to embed, under their features, for src/programs.rs: their paths in
+/// Name the OpenSearch and Chromium archives to embed, under their features, for src/lib.rs: their paths in
 /// `MOQUI_OPENSEARCH_STAGED` and `MOQUI_CHROMIUM_STAGED`, and their version and revision.
 fn stage_programs() {
     for name in [

@@ -26,6 +26,8 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+// The built-in runtime files, as crates/moqui links them.
+use moqui_embedded_data as _;
 use moqui_host::{start_server, LoadFlags};
 
 #[cfg(feature = "test-client")]

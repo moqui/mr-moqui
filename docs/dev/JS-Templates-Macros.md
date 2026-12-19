@@ -54,10 +54,10 @@ A screen limits its modes with `render-modes`. Each screen must work in `qvt` an
 ([Practices-App-Dev](Practices-App-Dev.md#languages-and-render-modes)).
 
 **Which module a render uses.** The last `<macro-template type="..." location="..."/>` of a screen on the render's
-path, else the conf's `macro-template-location`. The modules in `framework/template/screen/` are compiled into the
-binary (`include_str!` in `generate.rs`): a location that is the built-in path uses the embedded copy, so **a change
-to a built-in module needs `./moq build`**. A location that is another path and names a file that exists is read
-from that file, which is how a theme or component overrides a mode. `TemplateSupport.js` and `ScreenSupport.js` are
+path, else the conf's `macro-template-location`. The modules in `framework/template/screen/` are built into the
+binary (`crates/moqui-embedded-data`, read through `moqui_core::built_in`): a location that is the built-in path uses
+the embedded copy, so **a change to a built-in module needs `./moq build`** (a few seconds: only the binary is linked
+again). A location that is another path and names a file that exists is read from that file, which is how a theme or component overrides a mode. `TemplateSupport.js` and `ScreenSupport.js` are
 always the embedded ones.
 
 ## JavaScript module patterns

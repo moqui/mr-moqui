@@ -40,13 +40,16 @@ edge = ["moqui-host/edge"]
 vault = ["moqui-host/vault"]
 instances = ["moqui-host/instances"]
 manage = ["moqui-host/manage"]
-# The runtime built into the binary, past the framework level (docs/Build-Test.md, Embedded runtime and programs):
-# `./moq build --embed production|all`. In no package.
-embed-production = ["moqui-host/embed-production"]
-embed-all = ["moqui-host/embed-all"]
-# The OpenSearch and Chromium archives built in: `./moq build --embed-opensearch`, `--embed-chromium`. In no package.
-embed-opensearch = ["moqui-host/embed-opensearch"]
-embed-chromium = ["moqui-host/embed-chromium"]
+# How much of the runtime is built into the binary (docs/Build-Test.md, Embedded runtime and programs; `./moq build
+# --embed <level>`): with neither, the framework level (framework, tools, a webroot stub and the confs);
+# embed-production adds the whole webroot and every other base and add-on component less its tests and plans (the file set
+# of `./moq archive`); embed-all adds the tests, plans and the dev and test sets. In no package.
+embed-production = ["moqui-embedded-data/production"]
+embed-all = ["moqui-embedded-data/all"]
+# The OpenSearch and Chromium archives built in, unpacked into the install directory and run as their own processes, as
+# the embedded Postgres is: `./moq build --embed-opensearch`, `--embed-chromium`. Each is separate; in no package.
+embed-opensearch = ["moqui-embedded-data/opensearch"]
+embed-chromium = ["moqui-embedded-data/chromium"]
 # The terminal client (`moqui tui`), in every package.
 tui = ["moqui-host/tui"]
 # The dev tools (plans/archive/design-dev-aide.md 3.3), in the Maximal (the `./moq build` default) and Debug packages: the framework's file watcher and the
@@ -55,6 +58,9 @@ devtools = ["moqui-host/devtools", "dep:dev-aide", "dep:example"]
 
 [dependencies]
 moqui-host = { workspace = true }
+# The runtime files and the source revision built in (src/main.rs), here and in no library, so an edit to one or a commit
+# rebuilds only that crate and this one.
+moqui-embedded-data = { workspace = true }
 # The framework's dev components in runtime/components/dev, in the packages with the dev tools; each adds nothing unless
 # its component loads.
 dev-aide = { workspace = true, optional = true }

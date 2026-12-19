@@ -16,6 +16,7 @@
 
 pub mod backup;
 pub mod build_info;
+pub mod built_in;
 pub mod cluster;
 pub mod comms;
 pub mod context;
