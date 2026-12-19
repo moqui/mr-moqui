@@ -504,10 +504,16 @@ fn a_helper_that_never_says_it_is_ready_is_killed_and_one_before_version_4_is_no
 #[test]
 fn asks_of_an_idle_helper_hold_its_stop_off_only_while_they_wait() {
     let scratch = Scratch::new("asks");
+    // A real memory probe (vm_stat on macOS) can take longer than the polling interval under load.
+    // Keep the helper calls real but give the idle thread a predictable gap between them.
+    let hooks = EngineHooks {
+        memory: Arc::new(|_| Memory::default()),
+        ..EngineHooks::default()
+    };
     let engine = RemoteEngine::with_spawn(
         scratch.config(),
         scratch.conf("auto", Some(Duration::from_millis(300))),
-        in_process(EngineHooks::default()),
+        in_process(hooks),
     );
     assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
     // a page asking the status and a fit every 50 ms does not keep it
