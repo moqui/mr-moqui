@@ -838,7 +838,20 @@ fn authorization_is_on(
         "dbresource://moqui/etl/test/denied.csv",
         "Id,Type,Name\nEtlHost7,EtlHostType,Seven\n",
     );
+    // Leave the administrator's screen before opening Tools as the restricted user. The worker
+    // rechecks the exact grant which submitted the run.
+    context.pop().unwrap();
     moqui_core::user::internal_login_user("etl.tools").unwrap();
+    context
+        .push_checked(
+            "AT_XML_SCREEN",
+            "component://tools/screen/Tools.xml",
+            "all",
+            moqui_core::context::Authz::Required,
+            moqui_core::context::Tarpit::Skip,
+            None,
+        )
+        .expect("the restricted user may use the Tools app");
     let (queued, errors) = call_as_user(
         "run#EtlMapping",
         &[(
@@ -876,7 +889,7 @@ fn authorization_is_on(
     let (detail, _) = call_as_user("get#EtlRun", &[("runId", Value::string(&run_id))]);
     assert_eq!(to_plain_string(&run["statusId"]), "EtlrFailed", "{detail:?}");
     assert_eq!(to_plain_string(&run["loadCount"]), "0", "{detail:?}");
-    // refused by the authorization, which the worker's call had disabled
+    // The worker must observe the same entity denial as the caller.
     assert!(
         matches!(detail.get("errors"), Some(Value::List(rows)) if rows.iter().any(|row| matches!(row,
             Value::Map(row) if to_plain_string(&row["message"]).contains("not authorized")))),

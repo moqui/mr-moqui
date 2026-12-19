@@ -65,11 +65,13 @@ spec({
     setupSpec() {
         sys(() => ec.entity.makeDataLoader().location("component://framework/test/data/LocationRoomAudienceTestData.xml").load())
         make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Location room audience spec"})
-        make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Location room audience spec"})
-        make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\..*", artifactTypeEnumId: "AT_SERVICE",
-            nameIsPattern: "Y", inheritAuthz: "Y"})
-        make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
-            authzActionEnumId: "AUTHZA_ALL"})
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Location room audience spec"})
+            make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\..*", artifactTypeEnumId: "AT_SERVICE",
+                nameIsPattern: "Y", inheritAuthz: "Y"})
+            make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
+                authzActionEnumId: "AUTHZA_ALL"})
+        })
         // Both room specs share this group and its grant periods on a single worker.
         for (const userId of USERS) make("moqui.security.UserGroupMember", {
             userGroupMemberId: GROUP + "_" + userId, userGroupId: GROUP, userId, fromDate: new Date(0)

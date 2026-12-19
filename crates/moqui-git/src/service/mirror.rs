@@ -410,6 +410,10 @@ fn run_mirrors(parameters: &Parameters, _facade: &EntityFacade) -> Out {
 /// `queue#GitRepositoryMirrorPushes`: for the framework's post-receive rule: a push of each enabled mirror of the
 /// repository, soon. Out: `queuedCount`.
 fn queue_mirror_pushes(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    if !authz_disabled() {
+        add_error("queue#GitRepositoryMirrorPushes is called by the post-receive gitECA rule only");
+        return none();
+    }
     let Some((provider, id)) = provider_and_id(parameters, true) else {
         return none();
     };

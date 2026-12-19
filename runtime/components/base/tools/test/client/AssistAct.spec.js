@@ -55,13 +55,11 @@ const SCRIPTED = `<div id="ab">
 
 spec({
     setupSpec() {
-        login("john.doe", "moqui")
         page = browser.newPage({ user: "john.doe", password: "moqui", viewport: { width: 1280, height: 900 }, reducedMotion: "reduce", timeout: 30 })
         // what may only read is refused with an error answer
         page.allowProblems(/userPhoto\?userId=|setPreference|read fence|nothing\.png/)
         page.goto("/qapps/gallery/List?pageSize=6")
         page.waitFor(() => !!(window.moqui && moqui.assist && moqui.assist.vm && moqui.assist.state.bootstrap) && document.querySelectorAll("#m-canvas .tbody .tr").length > 4)
-        page.settle()
         page.evaluate(({ declared, scripted }) => {
             const assist = moqui.assist
             window.wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -69,9 +67,9 @@ spec({
             window.wrote = []
             window.stopped = []
             window.post = (value) => moqui.request("/apps/setPreference", { method: "POST", params: { preferenceKey: "AA_NET", preferenceValue: value } }).then(() => { wrote.push(value) }, () => { stopped.push(value) })
-            // no one watches here: no ripples, and no time to see an act
+            // Skip the presentation pauses. Each act still waits for requests and two stable frames.
             assist.vm.$q.config.ripple = false
-            Object.assign(assist.page.pace, { shown: 10, drawn: 90 })
+            Object.assign(assist.page.pace, { shown: 0, drawn: 0 })
             const kid = { props: { kind: String }, template: "<div>A part of its own</div>", mounted() { if (this.kind !== "user") setTimeout(() => post("kid"), 50) }, beforeUnmount() { post("kid goes") } }
             const fixtures = {
                 declared: Vue.markRaw({ template: declared }),
@@ -180,8 +178,7 @@ feature("the user's own save goes through in the middle of an act, and their key
         page.evaluate(() => { screen_.open = ""; return until(() => !document.querySelector(".q-dialog")).then(() => until(() => stopped.concat(wrote).length === 1)).then(() => { wrote.length = 0; return true }) })
         page.press("Escape")
         page.getByLabel("User draft").click()
-        page.press("a")
-        page.press("b")
+        page.keyboard.type("ab")
         // the act comes within the moment before the draft's save
         page.evaluate(() => {
             const page = moqui.assist.page, own = page.workedAt

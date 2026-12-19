@@ -76,9 +76,22 @@ pub fn run_matched_eca(
     }
     tracing::debug!(entity = entity_name, operation, before, "running matched entity eca");
     let update_or_delete = operation == "update" || operation == "delete";
+    let first_admin = if before && operation == "create" && entity_name == "moqui.security.UserGroupMember" {
+        super::initial_admin::take_membership()
+    } else {
+        None
+    };
     let mut given = given.map(|given| std::sync::Arc::new(given.clone()));
     for rule in rules {
         if rule.run_before != before {
+            continue;
+        }
+        if first_admin.is_some()
+            && matches!(
+                rule.id.as_str(),
+                "UserGroupMemberPrivileged" | "UserGroupMemberGrantGuard" | "UserGroupMemberSealed"
+            )
+        {
             continue;
         }
         // The security checks are checks, not business rules, so an earlier error does not skip them.
@@ -198,6 +211,9 @@ pub fn run_matched_eca(
                 }
             }
         }
+    }
+    if let Some(member) = first_admin {
+        member.verify(values)?;
     }
     Ok(())
 }

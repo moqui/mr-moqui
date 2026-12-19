@@ -42,12 +42,16 @@ spec({
             // mr-boss plan/impl-projects.md), which the merge decides as the reviewer, with authorization on
             const make = (entity, fields) => { const row = ec.entity.makeValue(entity); row.setFields(fields, true, null, null); row.create() }
             make("moqui.security.UserGroup", { userGroupId: "SPEC_GIT_" + RUN, description: "Spec git pushers" })
-            make("moqui.security.UserGroupMember", { userGroupId: "SPEC_GIT_" + RUN, userId: "gitReviewer", fromDate: new Date(Date.now() - 60000) })
-            make("moqui.security.ArtifactGroup", { artifactGroupId: "SPEC_GIT_" + RUN, description: "Spec repository" })
-            make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_GIT_" + RUN, artifactName: REPO, artifactTypeEnumId: "AT_GIT_REPOSITORY",
-                nameIsPattern: "N", inheritAuthz: "N" })
-            make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_GIT_" + RUN, userGroupId: "SPEC_GIT_" + RUN, artifactGroupId: "SPEC_GIT_" + RUN,
-                authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
+            // The author administers the branch rules. Both principals need authority on this repository.
+            for (const userId of ["gitAuthor", "gitReviewer"])
+                make("moqui.security.UserGroupMember", { userGroupId: "SPEC_GIT_" + RUN, userId, fromDate: new Date(Date.now() - 60000) })
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                make("moqui.security.ArtifactGroup", { artifactGroupId: "SPEC_GIT_" + RUN, description: "Spec repository" })
+                make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_GIT_" + RUN, artifactName: REPO, artifactTypeEnumId: "AT_GIT_REPOSITORY",
+                    nameIsPattern: "N", inheritAuthz: "N" })
+                make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_GIT_" + RUN, userGroupId: "SPEC_GIT_" + RUN, artifactGroupId: "SPEC_GIT_" + RUN,
+                    authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
+            })
         } finally {
             ec.artifactExecution.enableAuthz()
         }

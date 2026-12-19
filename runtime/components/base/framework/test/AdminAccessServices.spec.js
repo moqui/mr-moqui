@@ -647,3 +647,148 @@ feature("a membership proposal fills only the time before a scheduled return", {
         periods.some(row => ec.user.timestampMillis(row.fromDate) == fromDate && ec.user.timestampMillis(row.thruDate) == next)
     }
 })
+
+feature("disabled authorization cannot transfer a protected binding or change its meaning", {
+    when() {
+        const security = "moqui.security."
+        const userGroupId = unregisteredId
+        const entityFilterSetId = "SPEC_ACC_ACTIVE"
+        const artifactAuthzId = "SPEC_ACC_GLOBAL"
+        const artifactGroupId = appGroupId
+        const member = {artifactGroupId, artifactName: "SpecRoot", artifactTypeEnumId: "AT_XML_SCREEN"}
+        const binding = {artifactAuthzId, userGroupId, artifactGroupId, authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_ALL"}
+        const filter = {artifactAuthzId, entityFilterSetId}
+        const entityFilterId = "SPEC_ACC_RULE"
+        const policy = (type, fields) => make(security + type, fields)
+        const get = (type, fields) => find(security + type, fields).one()
+        return as("john.doe", () => {
+            ec.artifactExecution.disableAuthz()
+            policy("EntityFilterSet", {entityFilterSetId, organizationScope: "Active"})
+            policy("EntityFilter", {entityFilterId, entityFilterSetId, entityName: security + "UserAccount", filterMap: "({userId:'A'})"})
+            policy("ArtifactGroupMember", member)
+            policy("ArtifactAuthz", binding)
+            policy("ArtifactAuthzFilter", filter)
+            const refused = []
+            try {
+                as(adminUser, () => {
+                    ec.artifactExecution.disableAuthz()
+                    const attempts = [
+                        () => policy("UserGroupMember", {userId: adminId, userGroupId, fromDate: 0}),
+                        () => policy("UserGroupMember", {userId: targetId, userGroupId, fromDate: 0}),
+                        () => policy("ArtifactAuthz", {...binding, artifactAuthzId: "SPEC_ACC_BAD", userGroupId: "SPEC_ACC_ADMINS"}),
+                        () => get("ArtifactAuthz", {artifactAuthzId}).set("userGroupId", "SPEC_ACC_ADMINS").update(),
+                        () => get("ArtifactAuthzFilter", filter).delete(),
+                        () => get("EntityFilterSet", {entityFilterSetId}).set("organizationScope", "Member").update(),
+                        () => get("EntityFilter", {entityFilterId}).set("entityName", security + "UserGroup").update(),
+                        () => get("ArtifactGroupMember", member).delete()
+                    ]
+                    for (const attempt of attempts) {
+                        try {
+                            attempt()
+                            refused.push(false)
+                        } catch (error) {
+                            refused.push(String(error).includes("Protected authorization change"))
+                            ec.message.clearErrors()
+                        }
+                    }
+                })
+            } finally {
+                ec.artifactExecution.disableAuthz()
+                get("ArtifactAuthzFilter", filter).delete()
+                get("ArtifactAuthz", {artifactAuthzId}).delete()
+                get("ArtifactGroupMember", member).delete()
+                get("EntityFilter", {entityFilterId}).delete()
+                get("EntityFilterSet", {entityFilterSetId}).delete()
+            }
+            return {refused}
+        })
+    },
+    then({refused}) {
+        refused == [true, true, true, true, true, true, true, true]
+    }
+})
+
+feature("a registered active-only grant requires matching current authority, including through a custom group", {
+    when() {
+        const sec = "moqui.security."
+        const artifactGroupId = "SPEC_ACC_COPY"
+        const active = "SPEC_ACC_COPY_ACTIVE"
+        const member = "SPEC_ACC_COPY_MEMBER"
+        const custom = "SPEC_ACC_COPY_HOLDER"
+        const target = "SPEC_ACC_COPY_TARGET"
+        const request = {userGroupId: target, grantList: [{action: "add", artifactGroupId, bundleGroupId: bundleId}]}
+        const form = {artifactGroupId, authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_ALL"}
+        const registration = {userGroupId: bundleId, artifactGroupId}
+        const held = {artifactAuthzId: "SPEC_ACC_COPY_AUTHZ"}
+        const grant = (change = request) => as(adminUser, () => {
+            const preview = invoke(S + "preview#Grants", change)
+            return invoke(S + "apply#Grants", {...change, expectedRevision: preview.revision})
+        })
+        return as("john.doe", () => {
+            ec.artifactExecution.disableAuthz()
+            try {
+                for (const userGroupId of [custom, target]) make(sec + "UserGroup", {userGroupId, groupTypeEnumId: "UgtCustomTeam"})
+                make(sec + "UserGroupMember", {userGroupId: custom, userId: adminId, fromDate: 0})
+                make(sec + "ArtifactGroup", {artifactGroupId, authorizationArea: "SPEC"})
+                make(sec + "ArtifactGroupMember", {artifactGroupId, artifactTypeEnumId: "AT_XML_SCREEN", artifactName: "SpecCopyRoot"})
+                make(sec + "EntityFilterSet", {entityFilterSetId: active, organizationScope: "Active"})
+                make(sec + "EntityFilterSet", {entityFilterSetId: member, organizationScope: "Member"})
+                make(sec + "CapabilityBundleArtifact", {...registration, ...form})
+                make(sec + "CapabilityBundleArtifactFilter", {...registration, entityFilterSetId: active})
+                const revoked = grant()
+                ec.artifactExecution.disableAuthz()
+                make(sec + "ArtifactAuthz", {...form, ...held, userGroupId: custom, authzActionEnumId: "AUTHZA_VIEW"})
+                make(sec + "ArtifactAuthzFilter", {...held, entityFilterSetId: active})
+                const readOnly = grant()
+                ec.artifactExecution.disableAuthz()
+                find(sec + "ArtifactAuthz", held).one().set("authzActionEnumId", "AUTHZA_ALL").update()
+                make(sec + "ArtifactAuthzFilter", {...held, entityFilterSetId: member, applyCond: "true"})
+                const narrowed = grant()
+                ec.artifactExecution.disableAuthz()
+                find(sec + "ArtifactAuthzFilter", {...held, entityFilterSetId: member}).deleteAll()
+                const deny = {artifactAuthzId: "SPEC_ACC_DENY"}
+                make(sec + "ArtifactAuthz", {...form, ...deny, userGroupId: "SPEC_ACC_ADMINS", authzTypeEnumId: "AUTHZT_DENY", authzActionEnumId: "AUTHZA_VIEW"})
+                const denied = grant()
+                ec.artifactExecution.disableAuthz()
+                find(sec + "ArtifactAuthz", deny).deleteAll()
+                // Narrow the registration to member access. Taking its active rule alone would
+                // turn the target's existing binding into every-organization access.
+                const existing = {artifactAuthzId: "SPEC_ACC_EXISTING"}
+                make(sec + "ArtifactAuthz", {...form, ...existing, userGroupId: target})
+                make(sec + "CapabilityBundleArtifactFilter", {...registration, entityFilterSetId: member})
+                make(sec + "ArtifactAuthzFilter", {...held, entityFilterSetId: member})
+                const scoped = grant({userGroupId: target, grantList: [{action: "add", artifactGroupId,
+                    bundleGroupId: bundleId, entityFilterSetId: active}]})
+                ec.artifactExecution.disableAuthz()
+                find(sec + "ArtifactAuthzFilter", {...held, entityFilterSetId: member}).deleteAll()
+                find(sec + "CapabilityBundleArtifactFilter", {...registration, entityFilterSetId: member}).deleteAll()
+                find(sec + "ArtifactAuthz", existing).deleteAll()
+                const applied = grant()
+                const copied = rows(sec + "ArtifactAuthz", {artifactGroupId, userGroupId: target})
+                const filters = copied.flatMap(row => rows(sec + "ArtifactAuthzFilter", {artifactAuthzId: row.artifactAuthzId}))
+                return {revoked, readOnly, narrowed, denied, scoped, applied, filters, active}
+            } finally {
+                ec.artifactExecution.disableAuthz()
+                for (const row of rows(sec + "ArtifactAuthz", {artifactGroupId}))
+                    find(sec + "ArtifactAuthzFilter", {artifactAuthzId: row.artifactAuthzId}).deleteAll()
+                find(sec + "ArtifactAuthz", {artifactGroupId}).deleteAll()
+                find(sec + "CapabilityBundleArtifactFilter", registration).deleteAll()
+                find(sec + "CapabilityBundleArtifact", registration).deleteAll()
+                find(sec + "ArtifactGroupMember", {artifactGroupId}).deleteAll()
+                find(sec + "ArtifactGroup", {artifactGroupId}).deleteAll()
+                for (const entityFilterSetId of [member, active]) find(sec + "EntityFilterSet", {entityFilterSetId}).deleteAll()
+                find(sec + "UserGroupMember", {userGroupId: custom}).deleteAll()
+                for (const userGroupId of [target, custom]) find(sec + "UserGroup", {userGroupId}).deleteAll()
+            }
+        })
+    },
+    then({revoked, readOnly, narrowed, denied, scoped, applied, filters, active}) {
+        revoked.reasonCode == "UNREGISTERED_GRANT"
+        readOnly.reasonCode == "UNREGISTERED_GRANT"
+        narrowed.reasonCode == "UNREGISTERED_GRANT"
+        denied.reasonCode == "UNREGISTERED_GRANT"
+        scoped.reasonCode == "SEALED_GRANT"
+        applied.applied == true
+        filters.length == 1 && filters[0].entityFilterSetId == active
+    }
+})

@@ -13,10 +13,76 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <eecas xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-eca.xsd">
+    <eeca id="ArtifactGroupGrantGuard" entity="moqui.security.ArtifactGroup"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
+                .check("ArtifactGroup", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="ArtifactGroupMemberGrantGuard" entity="moqui.security.ArtifactGroupMember"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
+                .check("ArtifactGroupMember", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="ArtifactAuthzGrantGuard" entity="moqui.security.ArtifactAuthz"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
+                .check("ArtifactAuthz", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="ArtifactAuthzFilterGrantGuard" entity="moqui.security.ArtifactAuthzFilter"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
+                .check("ArtifactAuthzFilter", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="EntityFilterGrantGuard" entity="moqui.security.EntityFilter"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
+                .check("EntityFilter", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="EntityFilterSetGrantGuard" entity="moqui.security.EntityFilterSet"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
+                .check("EntityFilterSet", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="CapabilityBundleGrantGuard" entity="moqui.security.CapabilityBundle"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
+                .check("CapabilityBundle", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="CapabilityBundleArtifactGrantGuard" entity="moqui.security.CapabilityBundleArtifact"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
+                .check("CapabilityBundleArtifact", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="CapabilityBundleArtifactFilterGrantGuard" entity="moqui.security.CapabilityBundleArtifactFilter"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
+                .check("CapabilityBundleArtifactFilter", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
+    <eeca id="CapabilityBundlePermissionGrantGuard" entity="moqui.security.CapabilityBundlePermission"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
+                .check("CapabilityBundlePermission", entityValue, originalValue, eecaOperation)</script></actions>
+    </eeca>
     <eeca id="UserGroupMemberPrivileged" entity="moqui.security.UserGroupMember"
             on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
         <actions><script>UserSecurityChecks.assertPrivilegedGroupMembership(
             eecaOperation === "create" ? entityValue.userGroupId : originalValue?.userGroupId)</script></actions>
+    </eeca>
+    <eeca id="UserGroupMemberGrantGuard" entity="moqui.security.UserGroupMember"
+            on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>if (!UserSecurityChecks.seedLoadRunning())
+            ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
+                .check("UserGroupMember", entityValue, originalValue, eecaOperation)</script></actions>
     </eeca>
     <!-- a membership carries its group's grants: in a group that grants a sealed permission only a holder of it gives one (a
         change that only ends a membership sooner passes; granting a sealed permission is UserGroupPermissionSealed) -->

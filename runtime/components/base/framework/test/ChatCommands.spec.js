@@ -70,20 +70,22 @@ spec({
             const make = (entity, fields) => ec.entity.makeValue(entity).setFields(fields, true, null, null).createOrUpdate()
             make("moqui.security.UserAccount", {userId: PLAIN, username: "chat.cmd.plain", userFullName: "Plain Commander", disabled: "N"})
             make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Chat commands spec"})
-            make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat commands spec"})
-            make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\.ChatServices\\..*",
-                artifactTypeEnumId: "AT_SERVICE", nameIsPattern: "Y", inheritAuthz: "Y"})
-            make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
-                authzActionEnumId: "AUTHZA_ALL"})
-            make("moqui.security.UserGroupPermission", {userGroupId: GROUP, userPermissionId: "CHAT_COMMAND", fromDate: new Date(Date.now() - 60000)})
-            make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: PLAIN, fromDate: new Date(Date.now() - 60000)})
-            make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: "EX_JOHN_DOE", fromDate: new Date(Date.now() - 60000)})
-            // a user of chat with no CHAT_COMMAND: the chat services only
-            make("moqui.security.UserAccount", {userId: NONE, username: "chat.cmd.none", userFullName: "No Commands", disabled: "N"})
-            make("moqui.security.UserGroup", {userGroupId: GROUP + "_NONE", description: "Chat commands spec, no commands"})
-            make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP + "_NONE", userGroupId: GROUP + "_NONE", artifactGroupId: GROUP,
-                authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"})
-            make("moqui.security.UserGroupMember", {userGroupId: GROUP + "_NONE", userId: NONE, fromDate: new Date(Date.now() - 60000)})
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat commands spec"})
+                make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\.ChatServices\\..*",
+                    artifactTypeEnumId: "AT_SERVICE", nameIsPattern: "Y", inheritAuthz: "Y"})
+                make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
+                    authzActionEnumId: "AUTHZA_ALL"})
+                make("moqui.security.UserGroupPermission", {userGroupId: GROUP, userPermissionId: "CHAT_COMMAND", fromDate: new Date(Date.now() - 60000)})
+                make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: PLAIN, fromDate: new Date(Date.now() - 60000)})
+                make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: "EX_JOHN_DOE", fromDate: new Date(Date.now() - 60000)})
+                // a user of chat with no CHAT_COMMAND: the chat services only
+                make("moqui.security.UserAccount", {userId: NONE, username: "chat.cmd.none", userFullName: "No Commands", disabled: "N"})
+                make("moqui.security.UserGroup", {userGroupId: GROUP + "_NONE", description: "Chat commands spec, no commands"})
+                make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP + "_NONE", userGroupId: GROUP + "_NONE", artifactGroupId: GROUP,
+                    authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"})
+                make("moqui.security.UserGroupMember", {userGroupId: GROUP + "_NONE", userId: NONE, fromDate: new Date(Date.now() - 60000)})
+            })
             // a bridge with no adapter in this build: its sender is not verified
             make("moqui.chat.ChatBridge", {chatBridgeId: BRIDGE, typeEnumId: "CbtSms", adapterName: "chat-command-spec-missing",
                 name: "Spec unverified line", statusId: "CbsDisabled"})

@@ -478,6 +478,11 @@ fn call(call: &mut Call<'_>) -> Result<Ret, HostError> {
         }
         return Ok(Ret::Value(Value::Null));
     }
+    let _fixture = if state.options.disable_authz {
+        with_ec(crate::context::ExecutionContext::spec_call_fixture)?
+    } else {
+        None
+    };
     let called = if state.options.multi {
         crate::service::call::sync_multi(&state.name, &state.parameters, &state.options)
     } else if state.options.throw_on_error {

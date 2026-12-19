@@ -43,7 +43,7 @@ const LIBRARY: &str = "base/framework/service/org/moqui/ScriptLib.js";
 
 /// A library function: the names a copy goes by (its own first), the parameters a copy takes, the marks one of which
 /// its body has (none: any body), and whether it turns artifact authorization off (a copy is one only when its body
-/// does too: a find or a call that keeps authorization is another function under the name).
+/// does too: a find that keeps authorization is another function under the name).
 struct Helper {
     names: &'static [&'static str],
     params: (usize, usize),
@@ -69,8 +69,8 @@ const fn authz_off(names: &'static [&'static str], params: (usize, usize), marks
     }
 }
 
-/// The library functions that read or call with artifact authorization off.
-pub(super) const AUTHZ_OFF: &[&str] = &["find", "one", "oneWith", "rows", "rowsIn", "call", "probe"];
+/// The library functions that read with artifact authorization off.
+pub(super) const AUTHZ_OFF: &[&str] = &["find", "one", "oneWith", "rows", "rowsIn"];
 
 const HELPERS: &[Helper] = &[
     helper(&["blank"], (1, 1), &["trim"]),
@@ -94,6 +94,13 @@ const HELPERS: &[Helper] = &[
     ),
     helper(&["likeText"], (1, 1), &[]),
     helper(&["unique"], (1, 1), &["Set"]),
+    helper(&["checkedFind"], (1, 2), &["ec.entity.find"]),
+    helper(&["checkedOne"], (1, 2), &[".one()"]),
+    helper(&["checkedOneWith"], (3, 3), &[]),
+    helper(&["checkedRows"], (1, 2), &[".list()"]),
+    helper(&["checkedRowsIn"], (3, 4), &[]),
+    helper(&["checkedCall"], (1, 2), &["ec.service", "call("]),
+    helper(&["checkedProbe"], (1, 2), &["ec.service", "probe("]),
     authz_off(&["find"], (1, 2), &["ec.entity.find"]),
     helper(&["one"], (1, 2), &[".one()"]),
     helper(&["oneWith"], (3, 3), &[]),
@@ -113,8 +120,10 @@ const HELPERS: &[Helper] = &[
     helper(&["reasonCode"], (1, 1), &[]),
     helper(&["check"], (1, 1), &["catch"]),
     helper(&["errorsError"], (0, 0), &[]),
-    authz_off(&["call"], (1, 2), &["ec.service"]),
-    authz_off(&["probe"], (1, 3), &["ec.service"]),
+    // A raw builder with different error handling is its own operation. Catch copies of the checked
+    // library functions and keep rejecting the previous unchecked form.
+    helper(&["call"], (1, 2), &["results(ec.service", "disableAuthz"]),
+    helper(&["probe"], (1, 3), &["isolated(() => ec.service", "disableAuthz"]),
     helper(&["json"], (1, 2), &["JSON.parse"]),
 ];
 

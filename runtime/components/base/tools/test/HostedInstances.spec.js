@@ -26,13 +26,15 @@ function as(userId, transition, parameters) {
 spec({
     setupSpec() {
         ec.artifactExecution.disableAuthz()
-        for (const userId of [ADMIN_ONLY, HOLDER]) {
-            make("moqui.security.UserAccount", { userId, username: userId.toLowerCase().replace(/_/g, "."), userFullName: "Spec " + userId })
-            make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId, fromDate: ec.user.nowTimestamp })
-        }
-        make("moqui.security.UserGroup", { userGroupId: "SPEC_HI_HOLDERS", description: "Spec hosted instance holders" })
-        make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_HI_HOLDERS", userPermissionId: "INSTANCE_ADMIN", fromDate: ec.user.nowTimestamp })
-        make("moqui.security.UserGroupMember", { userGroupId: "SPEC_HI_HOLDERS", userId: HOLDER, fromDate: ec.user.nowTimestamp })
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            for (const userId of [ADMIN_ONLY, HOLDER]) {
+                make("moqui.security.UserAccount", { userId, username: userId.toLowerCase().replace(/_/g, "."), userFullName: "Spec " + userId })
+                make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId, fromDate: ec.user.nowTimestamp })
+            }
+            make("moqui.security.UserGroup", { userGroupId: "SPEC_HI_HOLDERS", description: "Spec hosted instance holders" })
+            make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_HI_HOLDERS", userPermissionId: "INSTANCE_ADMIN", fromDate: ec.user.nowTimestamp })
+            make("moqui.security.UserGroupMember", { userGroupId: "SPEC_HI_HOLDERS", userId: HOLDER, fromDate: ec.user.nowTimestamp })
+        })
         ec.artifactExecution.enableAuthz()
     },
 })

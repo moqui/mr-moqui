@@ -311,6 +311,16 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('recordingVariant', context))</script></actions>
     </service>
 
+    <service verb="wake" noun="RecordingExport" allow-remote="false">
+        <description>After commit as the requester. Only their pending export can wake the internal drain.</description>
+        <in-parameters><parameter name="callRecordingExportId" required="true"/></in-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.call.CallRecordingExport" value-field="job"/>
+            <if condition="ec.user.userId &amp;&amp; job?.userId === ec.user.userId &amp;&amp; job.statusId === 'CrePending'">
+                <service-call name="org.moqui.media.MediaServices.drain#RecordingExports" disable-authz="true"/>
+            </if>
+        </actions>
+    </service>
     <service verb="claim" noun="RecordingExport" authenticate="false" allow-remote="false">
         <description>Internal (the exports' drain, moqui-host src/media/drain.rs): the oldest waiting export whose
             requester has none running, locked and marked running: callRecordingExportId and the requester's username,

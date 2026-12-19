@@ -20,6 +20,15 @@ function sys(run) {
         if (!wasDisabled) ec.artifactExecution.enableAuthz()
     }
 }
+// The owner removes an account through Settings. The worker rechecks the screen grant after commit.
+function removeAccount(emailAccountId) {
+    ec.artifactExecution.push(root, "AT_XML_SCREEN", "AUTHZA_VIEW", true)
+    try {
+        call("org.moqui.mail.EmailClientServices.delete#EmailAccount", {emailAccountId, deleteLocalCopies: true})
+    } finally {
+        ec.artifactExecution.pop()
+    }
+}
 function render(rootLocation, path, mode, parameters) {
     let test = ec.screen.makeTest().rootScreen(rootLocation).renderMode(mode)
     if (mode === "qvt") test = test.withStaticData()
@@ -136,7 +145,7 @@ feature("a user with no party sees the mail settings, the wizard and no Internal
         }
         // the account is this run's own: its owner deletes it, so a later run starts with no mail account again
         for (const emailAccountId of [hostedAccountId, shared.emailAccountId, remote.emailAccountId])
-            if (emailAccountId) sys(() => call("org.moqui.mail.EmailClientServices.delete#EmailAccount", {emailAccountId, deleteLocalCopies: true}))
+            if (emailAccountId) removeAccount(emailAccountId)
         const deleteErrors = ec.message.hasError() ? ec.message.errorsString : ""
         ec.message.clearErrors()
         // removed now; each account and its mail are deleted after the call commits, on a service worker
@@ -653,7 +662,7 @@ feature("out of office retains user-zone date strings and supplies instants to t
         } finally {
             ec.message.clearErrors()
             // the fixture account goes with this run, deleted by its owner while still signed in
-            if (fixtureAccountId) sys(() => call("org.moqui.mail.EmailClientServices.delete#EmailAccount", {emailAccountId: fixtureAccountId, deleteLocalCopies: true}))
+            if (fixtureAccountId) removeAccount(fixtureAccountId)
             ec.message.clearErrors()
             ec.user.internalLoginUser(previousUser)
         }

@@ -33,6 +33,7 @@ const REC = P + "REC"
 const REC_ROOT = "dbresource://moqui/call/recording/" + REC
 const REC2 = P + "REC2"
 const FILE_JOB = "moqui.call.CallFileTranscript"
+const callAccess = ec.resource.script("component://framework/test/CallAccess.js")
 const cleanFileJobs = () => sys(() => ec.entity.find(FILE_JOB).condition("userId", "in", [A, B, C, D]).deleteAll())
 
 function sys(run) {
@@ -44,13 +45,12 @@ function sys(run) {
     }
 }
 const username = userId => userId.toLowerCase().replace(/_/g, ".")
-// as the screens' transitions call them (authorization off): the services check the user themselves
 function as(userId, name, parameters) {
     ec.user.internalLoginUser(username(userId))
     let out = {}
     let thrown = ""
     try {
-        out = sys(() => ec.service.sync().name(name).parameters(parameters || {}).call()) || {}
+        out = callAccess.invoke(name, parameters)
     } catch (err) {
         thrown = String(err.message || err)
     }
@@ -133,27 +133,15 @@ function silentWav(seconds) {
     view.setUint32(40, length, true)
     return bytes
 }
-/**
- * A file's transcript job, waited for until it ended (done or failed): each waiting job the drain has not taken is claimed
- * and run here, as its requester.
- */
+// Wait for the actual post-commit wake and drain. A test-side claim would hide a failed worker authorization.
 function fileTranscribed(fileTranscriptId) {
     const job = () => sys(() => ec.entity.find(FILE_JOB).condition("fileTranscriptId", fileTranscriptId).one())
     const until = Date.now() + 10000
-    while (["CrxPending", "CrxRunning"].includes(job()?.statusId) && Date.now() < until) {
-        const claimed = sys(() => call("org.moqui.call.CallTranscriptServices.claim#FileTranscript", {}))
-        if (claimed?.fileTranscriptId) {
-            ec.user.internalLoginUser(claimed.username)
-            sys(() => call("org.moqui.call.CallTranscriptServices.run#FileTranscript", {fileTranscriptId: claimed.fileTranscriptId}))
-        } else sleep(20)
-    }
+    while (["CrxPending", "CrxRunning"].includes(job()?.statusId) && Date.now() < until) sleep(20)
     return job()
 }
-/** A recording's transcript job, waited for until it ended (done or failed): run here when the drain has not taken it. */
-function transcribed(userId, callRecordingId) {
+function transcribed(callRecordingId) {
     const job = () => sys(() => ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", callRecordingId).one())
-    const claimed = sys(() => call("org.moqui.call.CallTranscriptServices.claim#RecordingTranscript", {}))
-    if (claimed?.callRecordingId == callRecordingId) as(userId, "org.moqui.call.CallTranscriptServices.run#RecordingTranscript", {callRecordingId})
     const until = Date.now() + 10000
     while (!["CrxDone", "CrxFailed"].includes(job()?.transcriptStatusId) && Date.now() < until) sleep(20)
     return job()
@@ -207,6 +195,7 @@ spec({
         for (const userId of [A, B, C, D]) {
             if (!sys(() => ec.entity.find("moqui.security.UserAccount").condition("userId", userId).one()))
                 make("moqui.security.UserAccount", {userId, username: username(userId), userFullName: "Transcript " + userId.slice(-1), disabled: "N"})
+            sys(() => callAccess.grant(userId))
         }
         endAll()
         unbind()
@@ -543,7 +532,7 @@ feature("a recording's legs are transcribed by a job on the fake engine and merg
         }
         const stranger = transcripts(C, "transcribe#Recording", {callRecordingId: REC})
         const asked = transcripts(A, "transcribe#Recording", {callRecordingId: REC})
-        const made = transcribed(A, REC)
+        const made = transcribed(REC)
         // asked again while a job is made: refused (running, which the drain never claims)
         sys(() => {
             const row = ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", REC).one()
@@ -558,7 +547,7 @@ feature("a recording's legs are transcribed by a job on the fake engine and merg
             row.update()
         })
         const askedAgain = transcripts(A, "transcribe#Recording", {callRecordingId: REC})
-        const again = transcribed(A, REC)
+        const again = transcribed(REC)
         const kept = sys(() => Array.from(ec.entity.find("moqui.call.CallTranscript").condition("callRecordingId", REC).orderBy("segment").list()))
         const doc = transcripts(B, "get#TranscriptDocument", {callRecordingId: REC})
         return {stranger, asked, made, running, seen, askedAgain, again, kept, doc}
@@ -834,7 +823,7 @@ feature("a recording with no speech is transcribed and saved; a drive the host m
             segmentPeriod: 1, segmentSeq: 1, startOffsetMs: 0, durationMs: 2000, fromDate: started, contentLocation, contentType: "audio/wav",
             byteSize: 1, processingStatusId: "CrgStored"})
         transcripts(A, "transcribe#Recording", {callRecordingId: REC2})
-        const job = transcribed(A, REC2)
+        const job = transcribed(REC2)
         const saved = transcripts(A, "save#Transcript", {callRecordingId: REC2, target: "files", filePath: "Spec/quiet.md"})
         const root = driveRoot(personalDrive(A))
         const text = sys(() => ec.resource.getLocationReference(root + "/Spec/quiet.md").getText())

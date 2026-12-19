@@ -28,6 +28,7 @@ use moqui_lib::object::{is_empty, Value};
 use moqui_lib::sync::{lock, read, write};
 
 use super::define::{Authenticate, ServiceDef, ServiceKind};
+use super::queued_authz::{Caller, Proof};
 use super::util::has_error;
 use super::validate;
 use crate::context::{AnonymousAccess, AnonymousLogin, Authz, Error, ExecutionContext, Tarpit};
@@ -388,14 +389,14 @@ impl Drop for RowsAside {
 /// What [`prepare_async`] decided for an async call.
 pub(super) enum AsyncCall {
     /// Queue the call with these parameters.
-    Run(BTreeMap<String, Value>),
+    Run(super::pool::CheckedCall),
     /// Queue nothing; a future gets this result at once.
     Skip(BTreeMap<String, Value>),
 }
 
 /// Java's `validateCall`, run as the caller before an async call is queued: an unknown or interface service is an error
 /// at once, the parameters are converted and validated, the caller must be authorized for the service, and
-/// `authUsername` is added. The worker then runs the call with authorization disabled, as Java's.
+/// `authUsername` is added. The worker checks the user and the authorizing grant again.
 ///
 /// Nothing is queued when the parameters failed validation: the errors are in the message facade and a future gets an
 /// empty result. Java queues the call anyway, without the authorization check, and its run fails the same validation.
@@ -418,6 +419,13 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
     if def.kind == ServiceKind::Interface {
         return Err(Error::new(format!("Cannot run interface service [{}]", def.name)));
     }
+    reject_queued_credentials(parameters)?;
+    let installing = ExecutionContext::with_current(Caller::trusted_load).unwrap_or(false);
+    let _checked = if !installing && crate::user::current_user_id()?.is_some() {
+        ExecutionContext::with_current(ExecutionContext::require_authz)
+    } else {
+        None
+    };
     let mut cleaned = match validate::clean(&def, std::borrow::Cow::Borrowed(parameters), facade.as_ref()) {
         Ok(cleaned) => cleaned,
         Err(err) if err.kind() == crate::context::ErrorKind::Validation => {
@@ -426,22 +434,6 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
         }
         Err(err) => return Err(err),
     };
-    // As Java: the service is pushed, which checks its authorization, and popped at once, with no artifact hit.
-    let checked = ExecutionContext::with_current(|ctx| {
-        ctx.push_checked(
-            "AT_SERVICE",
-            &def.name,
-            verb_action(&def.verb),
-            Authz::required_if(def.authenticate == Authenticate::Required),
-            Tarpit::Count,
-            None,
-        )?;
-        ctx.untrack_hit();
-        ctx.pop()
-    });
-    if let Some(Err(err)) = checked {
-        return Err(err);
-    }
     // queued from a request, an entity-auto call goes without a stamp it was given, as it would run here: the worker has
     // no request to tell it so
     if def.kind == ServiceKind::EntityAuto && from_request() {
@@ -449,13 +441,63 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
             drop_posted_stamps(facade, &def.verb, &def.noun, &mut cleaned, 0);
         }
     }
-    let username = crate::user::current_username().ok().flatten();
+    reject_queued_credentials(&cleaned)?;
+    let username = if installing {
+        None
+    } else {
+        crate::user::current_username()?
+    };
     cleaned.insert("authUsername".to_string(), username.map_or(Value::Null, Value::String));
     // The retry flag is not a declared parameter: it goes with the call to the worker's call, which takes it out.
     if let Some(retry) = parameters.get(crate::telemetry::operation::RETRY_PARAMETER) {
         cleaned.insert(crate::telemetry::operation::RETRY_PARAMETER.to_string(), retry.clone());
     }
-    Ok(AsyncCall::Run(cleaned))
+    let caller = check_queued(&def, &cleaned, Tarpit::Count, |ctx| {
+        Caller::capture(ctx, &def.name, &cleaned)
+    })?;
+    Ok(AsyncCall::Run(super::pool::CheckedCall {
+        name,
+        parameters: cleaned,
+        caller,
+    }))
+}
+
+/// A submitted map cannot carry a second login, even for a service that skips parameter validation. Check
+/// both forms before adding authUsername, which takes precedence over the nested form in a synchronous call.
+fn reject_queued_credentials(parameters: &BTreeMap<String, Value>) -> Result<(), Error> {
+    let password = parameters.get("authPassword");
+    let nested = match parameters.get("authUserAccount") {
+        Some(Value::Map(account)) => account.get("currentPassword"),
+        _ => None,
+    };
+    if [password, nested].into_iter().flatten().any(|value| !is_empty(value)) {
+        return Err(Error::new("Queued calls cannot switch user credentials"));
+    }
+    Ok(())
+}
+
+/// Temporarily push the exact service artifact. Untrack the check itself, even on a failed scope check.
+fn check_queued<T>(
+    def: &ServiceDef,
+    parameters: &BTreeMap<String, Value>,
+    tarpit: Tarpit,
+    check: impl FnOnce(&ExecutionContext) -> Result<T, Error>,
+) -> Result<T, Error> {
+    ExecutionContext::with_current(|ctx| {
+        ctx.push_checked(
+            "AT_SERVICE",
+            &def.name,
+            auth_action(def),
+            Authz::required_if(def.authenticate == Authenticate::Required),
+            tarpit,
+            Some(parameters),
+        )?;
+        ctx.untrack_hit();
+        let result = check(ctx);
+        ctx.pop()?;
+        result
+    })
+    .ok_or_else(|| Error::new("no execution context for queued call"))?
 }
 
 /// A call an edge node delegates to its local node (plans/archive/Edge-Node.md §5.2), after the checks this node can make:
@@ -520,7 +562,12 @@ pub fn sync_with(
     parameters: &BTreeMap<String, Value>,
     options: &CallOptions,
 ) -> Result<BTreeMap<String, Value>, Error> {
-    sync_input(name, std::borrow::Cow::Borrowed(parameters), options)
+    sync_input(
+        name,
+        std::borrow::Cow::Borrowed(parameters),
+        options,
+        Dispatch::Ordinary,
+    )
 }
 
 /// [`sync_with`] of parameters the caller gives up: they are validated in place, not copied first.
@@ -533,13 +580,89 @@ pub fn sync_with_owned(
     parameters: BTreeMap<String, Value>,
     options: &CallOptions,
 ) -> Result<BTreeMap<String, Value>, Error> {
-    sync_input(name, std::borrow::Cow::Owned(parameters), options)
+    sync_input(name, std::borrow::Cow::Owned(parameters), options, Dispatch::Ordinary)
+}
+
+enum Dispatch<'a> {
+    Ordinary,
+    Queued(&'a Proof),
+    Scope,
+}
+
+pub(super) fn queued_call(
+    name: &str,
+    parameters: &BTreeMap<String, Value>,
+    options: &CallOptions,
+    proof: Option<&Proof>,
+) -> Result<BTreeMap<String, Value>, Error> {
+    sync_input(
+        name,
+        std::borrow::Cow::Borrowed(parameters),
+        options,
+        proof.map_or(Dispatch::Ordinary, Dispatch::Queued),
+    )
+}
+
+/// An optional application policy binds area and organization to deferred work. The input map is private
+/// to this dispatcher. No ordinary caller can install its own scope by invoking the configured service.
+pub(super) fn queued_scope(
+    ctx: &ExecutionContext,
+    service: &str,
+    parameters: &BTreeMap<String, Value>,
+    grant: Option<&str>,
+    submitted: Option<&serde_json::Value>,
+) -> Result<Option<serde_json::Value>, Error> {
+    let Some(hook) = ctx
+        .factory()
+        .user_facade_attr("authz", "queued-context-service")
+        .filter(|hook| !hook.trim().is_empty())
+    else {
+        return Ok(None);
+    };
+    let inputs = BTreeMap::from([
+        ("serviceName".into(), Value::string(service)),
+        (
+            "parameters".into(),
+            Value::Map(parameters.clone().into_iter().collect()),
+        ),
+        ("artifactAuthzId".into(), grant.map_or(Value::Null, Value::string)),
+        (
+            "submittedScope".into(),
+            submitted.map_or(Value::Null, moqui_lib::json::from_json),
+        ),
+    ]);
+    let options = CallOptions {
+        disable_authz: true,
+        no_remember_parameters: true,
+        ignore_previous_error: true,
+        throw_on_error: true,
+        ..CallOptions::default()
+    };
+    if hook == service {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::Unauthorized,
+            "Queued context service is internal",
+        ));
+    }
+    let before = ctx.message().errors_added();
+    let result = sync_input(&hook, std::borrow::Cow::Owned(inputs), &options, Dispatch::Scope)?;
+    if ctx.message().errors_added() != before {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::Unauthorized,
+            "Queued context service refused the scope",
+        ));
+    }
+    match result.get("scope") {
+        Some(scope @ Value::Map(_)) => Ok(Some(moqui_lib::json::to_json(scope))),
+        _ => Err(Error::new(format!("Queued context service {hook} returned no scope"))),
+    }
 }
 
 fn sync_input(
     name: &str,
     parameters: std::borrow::Cow<'_, BTreeMap<String, Value>>,
     options: &CallOptions,
+    dispatch: Dispatch<'_>,
 ) -> Result<BTreeMap<String, Value>, Error> {
     // a thread whose run was ended (a job run that lost its lock or ran past its time, HL-026; a load run stopped) calls
     // no more services: its scripts end at their next step, and the Rust code it runs stops at its next call here
@@ -558,6 +681,20 @@ fn sync_input(
     let _kept = crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::keep_authz);
     // a service's own code has the whole host, also when a preview's proposed text called it (SEC-AI-102)
     let _preview = crate::script::preview::lift();
+    // A disabled outer frame does not delegate that bypass to nested services. This applies equally to
+    // Rust, JS and XML calls, including transitions and entity rules. A trusted install and a worker
+    // with no acting user still run as the system. A per-call opt-out lasts for that call only.
+    let _checked = if !options.disable_authz
+        && ExecutionContext::with_current(|ctx| {
+            ctx.authz_disabled() && ctx.top_authz_info().is_some() && !Caller::trusted_load(ctx)
+        })
+        .unwrap_or(false)
+        && crate::user::current_user_id()?.is_some()
+    {
+        ExecutionContext::with_current(ExecutionContext::require_authz)
+    } else {
+        None
+    };
     let _authz = if options.disable_authz {
         crate::context::ExecutionContext::with_current(|ctx| ctx.disable_authz())
     } else {
@@ -575,6 +712,23 @@ fn sync_input(
         (Err(err), None) => return Err(err),
     };
     let label = def.as_ref().map_or(name.as_str(), |def| def.name.as_str());
+    if matches!(dispatch, Dispatch::Scope) {
+        if delegated.is_some() {
+            return Err(Error::new("Queued context service must run locally"));
+        }
+    } else if ExecutionContext::with_current(|ctx| {
+        ctx.factory()
+            .user_facade_attr("authz", "queued-context-service")
+            .filter(|hook| !hook.trim().is_empty())
+    })
+    .flatten()
+    .is_some_and(|hook| hook == label)
+    {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::Unauthorized,
+            "Queued context service is internal",
+        ));
+    }
     // As Java's `callSingle`: with `ignorePreviousError` the errors so far are set aside until the call returns.
     let _set_aside = options.ignore_previous_error.then(ErrorsAside::push);
     if has_error() {
@@ -599,6 +753,11 @@ fn sync_input(
         }
     }
     if let Some(entry) = delegated {
+        if matches!(dispatch, Dispatch::Queued(_)) {
+            return Err(Error::new(
+                "Queued user authority cannot be transferred to another node",
+            ));
+        }
         return delegate_checked(&name, def.as_deref(), &entry, &parameters);
     }
     let Some(def) = def else {
@@ -609,6 +768,12 @@ fn sync_input(
     // Java's `currentParameters`: what a pre-validate rule sets is what is validated.
     // the credentials of the call as given, before a rule changes them (they log in after validation)
     let credentials = auth_credentials(&parameters);
+    if let Dispatch::Queued(proof) = dispatch {
+        reject_queued_credentials(&parameters)?;
+        // A service's pre-validate and pre-auth rules can have effects. Check the original parameters before
+        // those rules, then verify the actual frame again with any changes they made.
+        check_queued(&def, &parameters, Tarpit::Skip, |_| proof.verify(&def.name))?;
+    }
     let mut input = parameters;
     let mut operation_retry = options.operation_retry;
     if let Some(retry) = input.get(crate::telemetry::operation::RETRY_PARAMETER) {
@@ -684,6 +849,9 @@ fn sync_input(
     // The service goes on the artifact stack, so the entity operations it makes inherit its
     // authorization. Only a service that requires authentication needs an allow record.
     let _frame = ServiceFrame::push(&def, &cleaned, options.no_remember_parameters)?;
+    if let Dispatch::Queued(proof) = dispatch {
+        proof.verify(&def.name)?;
+    }
     let facade = facade.ok_or_else(|| Error::new("no entity facade is installed"))?;
     let guard = crate::service::semaphore::take(&def, &cleaned, &facade)?;
     let entity_name = if def.kind == ServiceKind::EntityAuto && !def.noun.is_empty() {
@@ -1000,14 +1168,7 @@ impl ServiceFrame {
         }
         let authz = Authz::required_if(def.authenticate == Authenticate::Required);
         let outcome = crate::context::ExecutionContext::with_current(|ctx| {
-            ctx.push_checked(
-                "AT_SERVICE",
-                &def.name,
-                auth_action(def),
-                authz,
-                Tarpit::Count,
-                Some(parameters),
-            )?;
+            ctx.push_sync_service(&def.name, auth_action(def), authz, parameters)?;
             let remembered = (!def.no_remember_parameters && !no_remember).then_some(parameters);
             ctx.set_hit_detail(Some(&def.service_type), remembered);
             Ok(())
@@ -1103,9 +1264,8 @@ fn register_tx_commit(
 /// rules run on a service worker, in a context and transaction of their own. A sim session never really commits, so
 /// its rules do not run.
 ///
-/// They run under the authorization the call has here, with its frame on the stack, as its other rules run inline:
-/// by the commit the frames that authorized the call (a screen transition's, say) are gone, and the rules' service
-/// calls would be decided against an empty stack. They can do no more than the call's own rules could.
+/// The worker restores the submitting actor and rechecks the original service frame before running the rules.
+/// Unattended work registered under disabled authorization retains that system context.
 ///
 /// A pattern rule runs here as at any other `when`. Java's `registerTx` compares the rule's service name, the pattern
 /// text, to the called name, so its pattern tx rules never run (an accepted difference, P7a-15).
@@ -1130,7 +1290,25 @@ fn register_tx_rules(
             &format!("the {when} rules of {service}"),
         )?;
     }
+    let caller = ExecutionContext::with_current(|ctx| {
+        // Even a service explicitly run with authorization off cannot enqueue its rules as an ungranted user.
+        // An ordinary checked service already has its authorized frame on the stack.
+        if (ctx.authz_disabled() || ctx.top_authz_info().is_some_and(|frame| frame.spec_fixture))
+            && !Caller::trusted_load(ctx)
+            && crate::user::current_user_id()?.is_some()
+        {
+            let _checked = ctx.require_authz();
+            let def = resolve(service, current_facade().as_ref())?;
+            check_queued(&def, parameters, Tarpit::Skip, |ctx| {
+                Caller::capture(ctx, service, parameters)
+            })
+        } else {
+            Caller::capture(ctx, service, parameters)
+        }
+    })
+    .ok_or_else(|| LibError::from(Error::new("no execution context for transaction rules")))??;
     let rules = super::pool::TxRules {
+        caller,
         service: service.to_string(),
         when: when.to_string(),
         parameters: parameters.clone(),
@@ -1140,14 +1318,9 @@ fn register_tx_rules(
     // Tx-commit rules are kept in the outbox, written in this transaction, so a crash before they run does not lose
     // them; their run deletes the row (HL-025). A sim session writes none.
     let outbox = match current_facade() {
-        Some(facade) if when == "tx-commit" && !sim => super::outbox::write(
-            &facade,
-            tx,
-            &rules,
-            crate::user::current_username().ok().flatten().as_deref(),
-            super::pool::current_origin().as_ref(),
-        )
-        .map_err(LibError::from)?,
+        Some(facade) if when == "tx-commit" && !sim => {
+            super::outbox::write(&facade, tx, &rules).map_err(LibError::from)?
+        }
         _ => None,
     };
     let hook = move || {
@@ -1185,20 +1358,36 @@ pub(crate) fn run_tx_rules(
         parameters,
         results,
         authz,
+        caller,
     } = rules;
-    // Under the service's frame with the authorization it had when it registered them, as its other rules run.
-    let action = resolve(service, Some(&facade)).map_or("all", |def| verb_action(&def.verb));
-    let _restored = ExecutionContext::with_current(|ctx| ctx.restore_authz(authz, "AT_SERVICE", service, action));
-    tx.run(TransactionAttribute::UseOrBegin, None, || {
-        if let Some(id) = outbox {
-            if !super::outbox::take(&facade, id).map_err(LibError::from)? {
-                tracing::info!(service = %service, when = %when, outbox = id, "the tx rules were run from the outbox already");
-                return Ok(());
+    ExecutionContext::with_current(|ctx| {
+        // The rules may change parameters. Keep the checked inputs for restoring the original scope.
+        let inputs = parameters.clone();
+        caller.with_authority(ctx, service, &inputs, |proof| {
+            let _restored;
+            let _checked;
+            if let Some(proof) = proof {
+                let def = resolve(service, Some(&facade))?;
+                _checked = ServiceFrame::push(&def, parameters, true)?;
+                proof.verify(&def.name)?;
+            } else {
+                let def = resolve(service, Some(&facade)).ok();
+                let action = def.as_deref().map_or("all", auth_action);
+                _restored = ctx.restore_authz(authz, "AT_SERVICE", service, action);
             }
-        }
-        super::seca::run_seca_rules(service, when, parameters, results.as_mut()).map_err(Into::into)
+            tx.run(TransactionAttribute::UseOrBegin, None, || {
+                if let Some(id) = outbox {
+                    if !super::outbox::take(&facade, id).map_err(LibError::from)? {
+                        tracing::info!(service = %service, when = %when, outbox = id, "the tx rules were run from the outbox already");
+                        return Ok(());
+                    }
+                }
+                super::seca::run_seca_rules(service, when, parameters, results.as_mut()).map_err(Into::into)
+            })
+            .map_err(Into::into)
+        })
     })
-    .map_err(Into::into)
+    .ok_or_else(|| Error::new("no execution context for transaction rules"))?
 }
 
 /// Java's `ServiceCallSpecial.registerOnCommit` and `registerOnRollback`: run `name` asynchronously once the
@@ -1207,9 +1396,8 @@ pub(crate) fn run_tx_rules(
 /// The call is checked now, as an async call made here is ([`prepare_async`]): its input is validated and the caller
 /// must be authorized for it, against the artifact stack in place, whose screen or service may authorize it by
 /// inheritance. When the transaction ends those frames are gone (a screen transition commits after its screens are
-/// popped), so the call is queued then as the user who registered it without a second check, and runs with
-/// authorization disabled, as every checked async call does. A call refused here is an error and nothing is
-/// registered; in a sim session nothing is registered either, since its transaction never really commits.
+/// popped), so the worker rechecks the granting artifact and service as the user who registered the call. A call
+/// refused here is an error and nothing is registered. A sim session registers nothing because it never commits.
 ///
 /// # Errors
 ///
@@ -1229,12 +1417,11 @@ pub fn register_on_end(name: &str, parameters: &BTreeMap<String, Value>, on_comm
     // a value leased from a vault stays in its operation: never a queued call's parameter (Vault-Instances §3.7)
     crate::vault_hooks::refuse_leased(&format!("call of {name} at the end of the transaction"), parameters)
         .map_err(Error::from)?;
-    let parameters = match prepare_async(&name, parameters)? {
-        AsyncCall::Run(parameters) => parameters,
+    let call = match prepare_async(&name, parameters)? {
+        AsyncCall::Run(call) => call,
         // A sim session, or input that failed validation, whose errors are in the message facade.
         AsyncCall::Skip(_) => return Ok(()),
     };
-    let call = super::pool::CheckedCall::new(name, parameters);
     let hook = move || {
         let name = call.name.clone();
         if let Err(err) = factory.service_pools().submit_checked(&factory, call) {

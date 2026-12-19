@@ -69,22 +69,24 @@ spec({
         makeUser(OWNER, "AGENT_CODE_USERS")
         makeUser(OTHER, "AGENT_CODE_USERS")
         makeUser(STRANGER, null)
-        sys(() => {
-            if (ec.entity.find("moqui.security.UserGroup").condition("userGroupId", ADMIN_GROUP).count() == 0) {
-                const group = ec.entity.makeValue("moqui.security.UserGroup")
-                group.setFields({userGroupId: ADMIN_GROUP, description: "Spec Agent Code and settings administrators"}, true, null, null)
-                group.create()
-                for (const userPermissionId of ["AgentCodeUse", "AgentCodeAdmin", "ADMIN_SETTINGS_MANAGE"]) {
-                    const grant = ec.entity.makeValue("moqui.security.UserGroupPermission")
-                    grant.setFields({userGroupId: ADMIN_GROUP, userPermissionId, fromDate: ec.user.nowTimestamp}, true, null, null)
-                    grant.setSequencedIdPrimary()
-                    grant.create()
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            sys(() => {
+                if (ec.entity.find("moqui.security.UserGroup").condition("userGroupId", ADMIN_GROUP).count() == 0) {
+                    const group = ec.entity.makeValue("moqui.security.UserGroup")
+                    group.setFields({userGroupId: ADMIN_GROUP, description: "Spec Agent Code and settings administrators"}, true, null, null)
+                    group.create()
+                    for (const userPermissionId of ["AgentCodeUse", "AgentCodeAdmin", "ADMIN_SETTINGS_MANAGE"]) {
+                        const grant = ec.entity.makeValue("moqui.security.UserGroupPermission")
+                        grant.setFields({userGroupId: ADMIN_GROUP, userPermissionId, fromDate: ec.user.nowTimestamp}, true, null, null)
+                        grant.setSequencedIdPrimary()
+                        grant.create()
+                    }
                 }
-            }
+            })
+            // the users group gives the services, the spec group the permissions
+            makeUser(ADMIN, "AGENT_CODE_USERS")
+            makeUser(ADMIN, ADMIN_GROUP)
         })
-        // the users group gives the services, the spec group the permissions
-        makeUser(ADMIN, "AGENT_CODE_USERS")
-        makeUser(ADMIN, ADMIN_GROUP)
         clean()
     },
     cleanupSpec() {

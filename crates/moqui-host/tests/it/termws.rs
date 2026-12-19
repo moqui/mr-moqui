@@ -1192,6 +1192,8 @@ fn run_as_person_refuses_a_user_with_no_os_account_and_an_administrator_names_on
             }
         }
         taker.create(&facade).unwrap();
+        // The renamed account still holds the administrative grants it assigns.
+        moqui_core::user::internal_login_user("john.renamed").unwrap();
         // the same groups, so the new account may open host sessions and is refused for its OS account alone
         let groups = facade
             .find("moqui.security.UserGroupMember")

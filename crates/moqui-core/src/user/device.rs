@@ -429,7 +429,7 @@ pub fn display_account_refusal(facade: &EntityFacade, user_id: &str) -> Result<O
     let privileged = crate::service::privileged_groups();
     let sealed = crate::service::sealed_permissions();
     for group in super::preference::user_group_ids(Some(user_id))? {
-        if privileged.contains(&group) {
+        if privileged.contains(&group) || !crate::service::protected_grants(facade, &group)?.is_empty() {
             return Ok(Some(format!("the display account is in the privileged group {group}")));
         }
         let grants = facade

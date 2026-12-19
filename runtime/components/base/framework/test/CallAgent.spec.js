@@ -10,6 +10,7 @@ const AGENT = "CALL_AGENT_SPEC_AGENT"
 const NODE = "call-agent-spec-node"
 const JOIN = "org.moqui.call.CallAgentServices.join#AgentLeg"
 const LEG = "moqui.call.CallLeg"
+const callAccess = ec.resource.script("component://framework/test/CallAccess.js")
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -24,7 +25,9 @@ function as(userId, name, parameters) {
     let out = {}
     let thrown = ""
     try {
-        out = sys(() => ec.service.sync().name(name.includes(".") ? name : "org.moqui.call.CallServices." + name).parameters(parameters || {}).call()) || {}
+        // The agent joins after commit under the authority of the caller's Comms screen.
+        if (name === "start#Call") out = callAccess.invoke("org.moqui.call.CallServices.start#Call", parameters)
+        else out = sys(() => ec.service.sync().name(name.includes(".") ? name : "org.moqui.call.CallServices." + name).parameters(parameters || {}).call()) || {}
     } catch (err) {
         thrown = String(err.message || err)
     }
@@ -63,6 +66,7 @@ spec({
     stepwise: true,
     setupSpec() {
         for (const id of [A, B, AGENT]) makeUser(id)
+        sys(() => callAccess.grant(A))
         endAll()
         sys(() => {
             ec.entity.find("moqui.security.UserPreference").condition({userId: AGENT, preferenceKey: "moqui.call.agentService"}).deleteAll()

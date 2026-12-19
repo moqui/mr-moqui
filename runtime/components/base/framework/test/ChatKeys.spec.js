@@ -494,8 +494,9 @@ feature("a revoke of a device with keys needs a recent sign-in, refused with the
 
 feature("an account with a second factor confirms who it is with the password and then the code", {
     when() {
-        // D gets single-use codes: a second factor
-        const codes = sys(() => call("org.moqui.impl.UserServices.create#SingleUseAuthcCodes", {userId: D, numberOfCodes: 2})).singleUseCodes
+        // D creates a second factor after a real sign-in, then starts a separate, unconfirmed session.
+        ec.user.logoutUser()
+        const codes = asFresh(D, "org.moqui.impl.UserServices.create#SingleUseAuthcCodes", {userId: D, numberOfCodes: 2}).singleUseCodes
         ec.user.logoutUser()
         ec.user.internalLoginUser(username(D))
         try {

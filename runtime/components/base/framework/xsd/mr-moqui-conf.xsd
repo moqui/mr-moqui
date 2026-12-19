@@ -1157,6 +1157,11 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:complexType><xs:attribute name="name" type="xs:string" use="required"/></xs:complexType>
                 </xs:element>
             </xs:choice>
+            <xs:attribute name="queued-context-service" type="xs:string" default="">
+                <xs:annotation><xs:documentation>Local service that captures application scope on submission and
+                    reconstructs it before executing delegated work. Its scope map must match on both calls.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="privileged-groups" type="xs:string" default="ADMIN,ADMIN_ADV,SYSMSG_RECEIVE"><xs:annotation><xs:documentation>
                 Comma separated UserGroup IDs. UserGroupMember create, update and delete for these groups is allowed
                 only if the caller is already a member (seed/install and disableAuthz skip the check). An administrator

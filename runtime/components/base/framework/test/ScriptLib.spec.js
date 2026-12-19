@@ -77,7 +77,7 @@ feature("the library is an inert module, kept for the run, and gives Refusals.js
     expect() {
         lib() === lib()
         lib().denied === ec.resource.script("component://framework/service/org/moqui/Refusals.js").denied
-        Object.keys(lib()).length == 36
+        Object.keys(lib()).length == 43
     }
 })
 
@@ -314,8 +314,19 @@ feature("refusals and calls: refusal, denied, reasonCode, check, call, probe and
             }
         }
         const deniedError = denied("PERMISSION_DENIED: X is required")
-        const echoed = call("org.moqui.impl.BasicServices.echo#Data", {textIn1: "a"})
-        const failed = thrown(() => probe("org.moqui.impl.BasicServices.echo#Data", {numberIn: "not a number"}))
+        const username = ec.user.username
+        ec.user.internalLoginUser("john.doe")
+        // A real inheritable screen grant covers the service and its probe.
+        ec.artifactExecution.push("component://tools/screen/System.xml", "AT_XML_SCREEN", "AUTHZA_ALL", true)
+        let echoed, failed
+        try {
+            echoed = call("org.moqui.impl.BasicServices.echo#Data", {textIn1: "a"})
+            failed = thrown(() => probe("org.moqui.impl.BasicServices.echo#Data", {numberIn: "not a number"}))
+        } finally {
+            ec.artifactExecution.pop()
+            if (username) ec.user.internalLoginUser(username)
+            else ec.user.logoutUser()
+        }
         const leftErrors = ec.message.hasError()
         ec.message.addError("SOMETHING_WRONG: the error")
         const collected = errorsError().message
@@ -352,5 +363,81 @@ feature("refusals and calls: refusal, denied, reasonCode, check, call, probe and
         failed == true
         leftErrors == false
         collected.includes("SOMETHING_WRONG")
+    }
+})
+
+feature("checked reads keep the key, match and empty-set semantics of the script helpers", {
+    given() { ec.artifactExecution.disableAuthz() },
+    cleanup() { ec.artifactExecution.enableAuthz() },
+    expect() {
+        const {checkedFind, checkedOne, checkedOneWith, checkedRows, checkedRowsIn} = lib()
+        const entity = "moqui.basic.Enumeration"
+        const key = {enumId: "ENTCO_LESS"}
+        const comparison = {enumTypeId: "ComparisonOperator"}
+        checkedFind(entity, key).count() == 1
+        checkedOne(entity, key)?.enumTypeId == "ComparisonOperator"
+        checkedOneWith(entity, key, comparison)?.enumId == key.enumId
+        checkedOneWith(entity, key, {enumTypeId: null}) == null
+        checkedRows(entity, comparison).length > 5
+        checkedRowsIn(entity, "enumId", ["ENTCO_LESS", "ENTCO_GREATER"], comparison).length == 2
+        checkedRowsIn(entity, "enumId", []).length == 0
+    }
+})
+
+feature("checked calls refuse an ungranted write and a refused probe restores the caller's error frame", {
+    when() {
+        const {call, probe, checkedCall, checkedProbe, checkedOne} = lib()
+        const userId = "SPEC_SCRIPT_RESTRICTED"
+        const username = ec.user.username
+        const testId = "SPEC_SCRIPT_PROBE"
+        const disabled = ec.artifactExecution.disableAuthz()
+        const change = fn => {
+            try {
+                fn("create#moqui.test.TestEntity", {testId})
+                return false
+            } catch (_) {
+                return true
+            }
+        }
+        try {
+            ec.entity.makeValue("moqui.security.UserAccount").setAll({userId, username: userId}).createOrUpdate()
+            ec.user.internalLoginUser(userId)
+            ec.artifactExecution.enableAuthz()
+            let readRefused = false
+            try {
+                checkedOne("moqui.basic.Enumeration", {enumId: "ENTCO_LESS"})
+            } catch (error) {
+                readRefused = String(error).includes("not authorized")
+            }
+            ec.message.clearErrors()
+            const refused = change(checkedCall)
+            ec.message.clearErrors()
+            const defaultRefused = change(call)
+            ec.message.clearErrors()
+            ec.message.addError("outer")
+            const blocked = change(checkedProbe)
+            const defaultBlocked = change(probe)
+            const errors = ec.message.getErrorsString().trim()
+            ec.message.clearErrors()
+            const written = ec.entity.find("moqui.test.TestEntity").condition("testId", testId).disableAuthz().one()
+            return {readRefused, refused, defaultRefused, blocked, defaultBlocked, errors, written: !!written}
+        } finally {
+            ec.message.clearErrors()
+            ec.artifactExecution.disableAuthz()
+            if (username) ec.user.internalLoginUser(username)
+            else ec.user.logoutUser()
+            ec.entity.find("moqui.test.TestEntity").condition("testId", testId).deleteAll()
+            ec.entity.find("moqui.security.UserAccount").condition("userId", userId).deleteAll()
+            if (!disabled) ec.artifactExecution.enableAuthz()
+        }
+    },
+    then({readRefused, refused, defaultRefused, blocked, defaultBlocked, errors, written}) {
+        readRefused == true
+        refused == true
+        defaultRefused == true
+        blocked == true
+        defaultBlocked == true
+        errors == "outer"
+        written == false
     }
 })

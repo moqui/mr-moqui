@@ -64,10 +64,12 @@ spec({
         if (!exampleInstalled) return
         sys(() => {
             group(GALLERY_GROUP, () => {
-                const authz = ec.entity.makeValue("moqui.security.ArtifactAuthz")
-                authz.setFields({artifactAuthzId: GALLERY_GROUP, userGroupId: GALLERY_GROUP, artifactGroupId: "EXAMPLE_GALLERY",
-                    authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"}, true, null, null)
-                authz.create()
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    const authz = ec.entity.makeValue("moqui.security.ArtifactAuthz")
+                    authz.setFields({artifactAuthzId: GALLERY_GROUP, userGroupId: GALLERY_GROUP, artifactGroupId: "EXAMPLE_GALLERY",
+                        authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"}, true, null, null)
+                    authz.create()
+                })
             })
             group(EXTERNAL_GROUP, () => {
                 const grant = ec.entity.makeValue("moqui.security.UserGroupPermission")

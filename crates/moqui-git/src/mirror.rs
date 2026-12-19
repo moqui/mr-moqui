@@ -26,8 +26,9 @@
 //! it: a push of a mirror whose `credentialUserId` no longer has it pauses the mirror instead of using the credential.
 //! The push holds the mirror's lease and checks it again right before it records its outcome.
 
-use moqui_core::context::Error;
+use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::{Condition, EntityValue};
+use moqui_core::service::call::{sync_checked, CallOptions};
 use moqui_lib::object::Value;
 
 use crate::server::push::{self, RefMap, SshUrl};
@@ -186,21 +187,40 @@ impl GitProvider {
     /// Ask for a push of one mirror now: its `nextAttemptDate` is now, and the push is started on the service pool
     /// (when the pool cannot take it, the queue's next run pushes it).
     pub(crate) fn request_mirror_push(&self, mirror_id: &str) -> Result<(), Error> {
+        let entity = self.entity()?;
         {
             let _rows = rows_guard();
-            self.entity()?
+            // An administrator may queue a disabled mirror. The worker rechecks enabled status
+            // before contacting the destination, including when a mirror was disabled after queuing.
+            let marked = entity
                 .find(GIT_REPOSITORY_MIRROR)?
                 .eq("mirrorId", Value::string(mirror_id))
                 .update_all([("nextAttemptDate".to_string(), stamp(now_millis()))])?;
+            if marked == 0 {
+                return Err(Error::new(format!("no push mirror {mirror_id}")));
+            }
         }
-        let parameters = [("mirrorId".to_string(), Value::string(mirror_id))]
-            .into_iter()
-            .collect();
-        if let Err(err) = moqui_core::service::call::async_call(RUN_SERVICE, &parameters) {
-            tracing::info!(
-                mirror = mirror_id,
-                "a push mirror is left to the queue's next run: {err}"
-            );
+        // Only the repository administrator or its post-receive rule can mark this row. Wake the
+        // existing queue after commit, passing just its ID. The worker reloads the destination and
+        // checks the credential owner's rights and outbound policy. The minute job covers a lost wake.
+        let factory = ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))
+            .ok_or_else(|| Error::new("no execution context"))?;
+        let id = mirror_id.to_string();
+        let wake = move || {
+            factory.service_pools().spawn("git push mirror", move || {
+                let options = CallOptions {
+                    disable_authz: true,
+                    ..CallOptions::default()
+                };
+                let parameters = [("mirrorId".to_string(), Value::string(id))].into_iter().collect();
+                sync_checked(RUN_SERVICE, &parameters, &options).map(|_| ())
+            });
+        };
+        let transactions = entity.transactions_for(GIT_REPOSITORY_MIRROR)?;
+        if transactions.in_transaction() {
+            transactions.on_commit(wake)?;
+        } else {
+            wake();
         }
         Ok(())
     }

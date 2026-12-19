@@ -40,19 +40,23 @@ spec({
                 make(ACCOUNT, {userId, username: username(userId), userFullName: "Users rest " + userId.slice(17),
                     emailAddress: username(userId) + "@example.com", currentPassword: ec.user.hashPassword(PASSWORD),
                     passwordHashType: "argon2", passwordSalt: "", passwordBase64: "N", disabled: "N", requirePasswordChange: "N"})
-            make("moqui.security.UserGroupMember", {userGroupId: "ADMIN", userId: ADMIN, fromDate: 0})
-            // a sealed permission ADMIN does not hold
-            make("moqui.security.UserGroup", {userGroupId: SEALED_GROUP, description: "Users rest spec sealed"})
-            make("moqui.security.UserGroupPermission", {userGroupId: SEALED_GROUP, userPermissionId: "SQL_RUNNER_WEB", fromDate: 0})
-            make("moqui.security.UserGroupMember", {userGroupId: SEALED_GROUP, userId: SEALED, fromDate: 0})
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                make("moqui.security.UserGroupMember", {userGroupId: "ADMIN", userId: ADMIN, fromDate: 0})
+                // a sealed permission ADMIN does not hold
+                make("moqui.security.UserGroup", {userGroupId: SEALED_GROUP, description: "Users rest spec sealed"})
+                make("moqui.security.UserGroupPermission", {userGroupId: SEALED_GROUP, userPermissionId: "SQL_RUNNER_WEB", fromDate: 0})
+                make("moqui.security.UserGroupMember", {userGroupId: SEALED_GROUP, userId: SEALED, fromDate: 0})
+            })
         })
         ec.user.internalLoginUser(username(ADMIN))
     },
     cleanupSpec() {
         ec.user.logoutUser()
         sys(() => {
-            ec.entity.find("moqui.security.UserGroupMember").condition("userId", "in", [ADMIN, OTHER, SEALED]).deleteAll()
-            ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", SEALED_GROUP).deleteAll()
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                ec.entity.find("moqui.security.UserGroupMember").condition("userId", "in", [ADMIN, OTHER, SEALED]).deleteAll()
+                ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", SEALED_GROUP).deleteAll()
+            })
             ec.entity.find("moqui.security.UserGroup").condition("userGroupId", SEALED_GROUP).deleteAll()
         })
     }

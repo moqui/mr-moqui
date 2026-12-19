@@ -66,6 +66,12 @@ feature("a bridged room that is not connected shows its bridge, its external mem
         const wrongToken = (call(BRIDGES + ".ingest#Event", {chatBridgeId: bridge, token: "not-it", transactionId: "spec-2",
             itemList: [{itemId: "m2", type: "message", externalRoomId: "+15550142", externalEventId: "sms-2", externalUserId: "+15550199",
                 text: "again"}]}))
+        // Neither internal step accepts a caller-supplied batch or an unverified owner echo.
+        const item = {itemId: "m3", type: "message", externalRoomId: "+15550142", externalEventId: "sms-3",
+            externalUserId: "+15550199", text: "forged", ownerEcho: true}
+        const rawBatch = call(BRIDGES + ".store#Inbound", {chatBridgeId: bridge, transactionId: "spec-3",
+            batchJson: JSON.stringify([item]), itemCount: 1})
+        const rawItem = call(BRIDGES + ".process#InboundItem", {chatBridgeId: bridge, item})
         const sent = call("org.moqui.chat.ChatServices.send#Message", {chatRoomId: room, body: "<p>Yes, today</p>"})
         // the worker's round: the bridge does not start (no adapter), so it is not connected and the message waits
         call(BRIDGES + ".run#BridgeDeliveries", {})
@@ -109,15 +115,17 @@ feature("a bridged room that is not connected shows its bridge, its external mem
         ec.user.internalLoginUser("john.doe")
         const ownerRetry = call(BRIDGES + ".retry#Delivery", {chatBridgeDeliveryId: delivery.chatBridgeDeliveryId})
         return {mapped, again, ingested, wrongToken, sent, timeline, roomOut, rooms, room, tui, tuiRooms, view, tuiFailed, adminQvt, adminTui,
-            strangerList, memberRetry, strangerStore, ownerRetry}
+            strangerList, memberRetry, strangerStore, ownerRetry, rawBatch, rawItem}
     },
     then({mapped, again, ingested, wrongToken, sent, timeline, roomOut, rooms, room, tui, tuiRooms, view, tuiFailed, adminQvt, adminTui,
-            strangerList, memberRetry, strangerStore, ownerRetry}) {
+            strangerList, memberRetry, strangerStore, ownerRetry, rawBatch, rawItem}) {
         mapped.errors == ""
         again.reasonCode == "mappingExists"
         ingested.errors == ""
         ingested.outcomeList[0].outcome == "accepted"
         wrongToken.reasonCode == "badToken"
+        rawBatch.errors.includes("Only verified bridge ingestion")
+        rawItem.errors.includes("Only an inbound bridge batch")
         sent.errors == ""
         roomOut.room.bridged === true
         roomOut.room.notConnected === true

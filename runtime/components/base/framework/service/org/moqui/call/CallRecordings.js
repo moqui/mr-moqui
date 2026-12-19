@@ -1113,7 +1113,8 @@ function exportRecording(p) {
     format, segmentPeriod: period, statusId: 'CrePending', progress: 0, durationMs: shape.durationMs, createdDate: ec.user.nowTimestamp,
   }, true, null, null)
   row.create()
-  ec.service.special().name('org.moqui.media.MediaServices.drain#RecordingExports').registerOnCommit()
+  ec.service.special().name('org.moqui.call.CallRecordingServices.wake#RecordingExport')
+    .parameter('callRecordingExportId', row.callRecordingExportId).registerOnCommit()
   return { callRecordingExportId: row.callRecordingExportId, export: exportView(row) }
 }
 

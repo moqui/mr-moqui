@@ -1276,7 +1276,7 @@ fn run_component_specs(
             });
             continue;
         }
-        let context = factory.new_context();
+        let context = factory.new_spec_context();
         let entered = context.enter();
         let result = run_spec(spec, &options, &mut |case| {
             println!("{}", report::case_line(&spec.name, case));

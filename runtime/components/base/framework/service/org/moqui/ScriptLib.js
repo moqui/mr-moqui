@@ -9,8 +9,8 @@
 // `moqui lint --scripts` refuses a new local copy of one of these functions (script-lib-copy). Keep `L` local in each
 // file: a label table of `L("...")` is inert only with its own `L`.
 //
-// The entity reads (find, one, oneWith, rows, rowsIn) turn artifact authorization off: the caller checks its own
-// permission first. A read that must keep authorization on uses ec.entity.find itself.
+// The checked helpers keep the caller's authorization and row filters. Older entity reads disable authorization
+// and require the caller to enforce scope. Use the checked forms for new reads.
 const refusals = ec.resource.script("component://framework/service/org/moqui/Refusals.js")
 
 // ----- text and values -----
@@ -124,24 +124,32 @@ const rowInEffect = (candidates, date = null, rank = () => 0) =>
         .filter(row => active(row, date))
         .sort((a, b) => rank(b) - rank(a) || (toMillis(b.fromDate) ?? 0) - (toMillis(a.fromDate) ?? 0))[0] || null
 
-// ----- entity reads, without artifact authorization: the caller checks first -----
+// ----- entity reads -----
+
+const checkedFind = (entity, conditions = {}) => ec.entity.find(entity).condition(conditions)
+const checkedOne = (entity, conditions) => checkedFind(entity, conditions).one()
+const checkedOneWith = (entity, key, match) => matching(checkedOne(entity, key), match)
+const checkedRows = (entity, conditions) => Array.from(checkedFind(entity, conditions).orderByKey().list())
+const checkedRowsIn = (entity, field, values, conditions = {}) => matchingRows(checkedFind, entity, field, values, conditions)
+
+// Older reads without artifact authorization. The caller checks first.
 
 const find = (entity, conditions = {}) => ec.entity.find(entity).condition(conditions).disableAuthz()
 const one = (entity, conditions) => find(entity, conditions).one()
 // The row of a whole primary key when it also has the values of match (its owner, parent, type), else null. Beside the
 // whole key one() leaves a map's other fields out, so they are checked on the row. A missing value matches no row.
-const oneWith = (entity, key, match) => {
-    const row = one(entity, key)
-    return row && Object.entries(match).every(([name, value]) => value != null && row[name] === value) ? row : null
-}
+const matching = (row, match) =>
+    row && Object.entries(match).every(([name, value]) => value != null && row[name] === value) ? row : null
+const oneWith = (entity, key, match) => matching(one(entity, key), match)
 // The rows in the order of their key, so the first of several is the same one each time (an order's first part, a shipment's
 // first segment); a view has no key of its own, and a find that needs another order says it.
 const rows = (entity, conditions) => Array.from(find(entity, conditions).orderByKey().list())
 // The rows whose field is one of values (and that match conditions); none for no values.
-const rowsIn = (entity, field, values, conditions = {}) => {
+const matchingRows = (query, entity, field, values, conditions) => {
     const list = Array.from(values || [])
-    return list.length ? Array.from(find(entity, conditions).condition(field, "in", list).orderByKey().list()) : []
+    return list.length ? Array.from(query(entity, conditions).condition(field, "in", list).orderByKey().list()) : []
 }
+const rowsIn = (entity, field, values, conditions = {}) => matchingRows(find, entity, field, values, conditions)
 // A row as a plain map.
 const map = row => (row?.getMap ? row.getMap() : Object.assign({}, row || {}))
 // The fields of a row it has, as a plain map.
@@ -227,25 +235,27 @@ function check(test) {
 // The errors a call left, as an error to throw of their class: a refusal (4xx, not retried) when none of them is a
 // fault, a sign-in or authorization refusal keeping its kind, and a plain error when one is a fault.
 const errorsError = () => Object.assign(new Error(ec.message.getErrorsString()), ec.message.errorMark())
-// A service called without artifact authorization (the caller checks first): its results, its errors thrown.
-const call = (name, parameters = {}) => {
-    const out = ec.service.sync().name(name).parameters(parameters).disableAuthz().call() || {}
+// Service results, with message errors thrown so callers do not mistake a failed call for an empty result.
+function results(builder) {
+    const out = builder.call() || {}
     if (ec.message.hasError()) throw errorsError()
     return out
 }
-// A call whose failure is expected and independent: in a transaction and error frame of its own, its errors thrown and
-// cleared from the caller's.
-function probe(name, parameters) {
+// An expected failure is isolated in a transaction and message frame of its own. Never retry a denied call.
+function isolated(builder) {
     ec.message.pushErrors()
     try {
-        const result = ec.service.sync().name(name).parameters(parameters).disableAuthz().requireNewTransaction(true).call() || {}
-        if (ec.message.hasError()) throw errorsError()
-        return result
+        return results(builder().requireNewTransaction(true))
     } finally {
         ec.message.clearErrors()
         ec.message.popErrors()
     }
 }
+
+const call = (name, parameters = {}) => results(ec.service.sync().name(name).parameters(parameters))
+const probe = (name, parameters = {}) => isolated(() => ec.service.sync().name(name).parameters(parameters))
+const checkedCall = (name, parameters = {}) => call(name, parameters)
+const checkedProbe = (name, parameters = {}) => probe(name, parameters)
 
 ;({
     blank,
@@ -266,6 +276,13 @@ function probe(name, parameters) {
     dayNumber,
     active,
     rowInEffect,
+    checkedFind,
+    checkedOne,
+    checkedOneWith,
+    checkedRows,
+    checkedRowsIn,
+    checkedCall,
+    checkedProbe,
     find,
     one,
     oneWith,

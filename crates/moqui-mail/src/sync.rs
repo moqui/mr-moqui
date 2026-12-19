@@ -1514,7 +1514,7 @@ pub(super) fn publish_counts(account_id: &str) {
         "emailAccountIdList".to_string(),
         Value::List(vec![Value::string(account_id)]),
     );
-    if let Err(err) = moqui_core::service::sync(&format!("{SERVICES}.publish#AccountCounts"), &parameters) {
+    if let Err(err) = sync_step("publish#AccountCounts", &parameters) {
         tracing::warn!("Could not publish the counts of email account {account_id}: {err}");
     }
     let _ = take_errors_string();
@@ -3149,7 +3149,7 @@ fn remove_vanished(session: &mut Session<'_>, report: &mut SyncReport) {
         }
         let mut parameters = BTreeMap::new();
         parameters.insert("emailMessageIdList".to_string(), Value::List(vec![Value::string(&id)]));
-        let deleted = moqui_core::service::sync(&format!("{SERVICES}.delete#LocalMessages"), &parameters);
+        let deleted = sync_step("delete#LocalMessages", &parameters);
         let failed = match deleted {
             Err(err) => Some(err.message().to_string()),
             Ok(_) => take_errors_string(),
@@ -3159,7 +3159,7 @@ fn remove_vanished(session: &mut Session<'_>, report: &mut SyncReport) {
                 "Email message {id} of account {} left the server and is kept, a record refers to it: {text}",
                 session.account.id
             );
-            let detached = moqui_core::service::sync(&format!("{SERVICES}.detach#LocalMessages"), &parameters);
+            let detached = sync_step("detach#LocalMessages", &parameters);
             if let Some(text) = detached
                 .err()
                 .map(|err| err.message().to_string())
@@ -3191,6 +3191,19 @@ fn eca_due(account: &AccountInfo, arrived: Option<i64>) -> bool {
     arrived.is_none_or(|millis| millis >= last.saturating_sub(ECA_MARGIN_MILLIS))
 }
 
+/// Only the mail synchronizer's own steps on the account and messages it resolved may act
+/// under its internal guard. An ordinary caller still needs the service grant and account access.
+fn sync_step(
+    step: &str,
+    parameters: &BTreeMap<String, Value>,
+) -> Result<BTreeMap<String, Value>, moqui_core::context::Error> {
+    let options = moqui_core::service::call::CallOptions {
+        disable_authz: ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false),
+        ..Default::default()
+    };
+    moqui_core::service::call::sync_with(&format!("{SERVICES}.{step}"), parameters, &options)
+}
+
 /// The account's rules on its new Inbox mail; a rule that fails is the rules' to log.
 pub(super) fn run_rules(account_id: &str, ids: &[String]) {
     if ids.is_empty() {
@@ -3202,7 +3215,7 @@ pub(super) fn run_rules(account_id: &str, ids: &[String]) {
         "emailMessageIdList".to_string(),
         Value::List(ids.iter().map(Value::string).collect()),
     );
-    if let Err(err) = moqui_core::service::sync(&format!("{SERVICES}.run#EmailRules"), &parameters) {
+    if let Err(err) = sync_step("run#EmailRules", &parameters) {
         tracing::error!("Email rules of account {account_id} failed: {err}");
     }
     if let Some(text) = take_errors_string() {
@@ -3220,7 +3233,7 @@ pub(super) fn run_rules_in_frame(account_id: &str, ids: &[String]) -> Result<(),
         "emailMessageIdList".to_string(),
         Value::List(ids.iter().map(Value::string).collect()),
     );
-    let ran = moqui_core::service::sync(&format!("{SERVICES}.run#EmailRules"), &parameters);
+    let ran = sync_step("run#EmailRules", &parameters);
     let left = take_errors_string();
     if let Err(err) = ran {
         return Err(LibError::new(err.message()));
@@ -3245,7 +3258,7 @@ pub(super) fn after_new_mail(account_id: &str, ids: &[String]) {
             "emailMessageIdList".to_string(),
             Value::List(ids.iter().map(Value::string).collect()),
         );
-        if let Err(err) = moqui_core::service::sync(&format!("{SERVICES}.{service}"), &parameters) {
+        if let Err(err) = sync_step(service, &parameters) {
             tracing::error!("{service} on the new mail of email account {account_id} failed: {err}");
         }
         if let Some(text) = take_errors_string() {

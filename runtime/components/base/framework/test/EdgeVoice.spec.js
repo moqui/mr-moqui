@@ -126,7 +126,7 @@ let trunkId = null
 spec({
     stepwise: true,
     setupSpec() {
-        makeUser(ADMIN, "ADMIN")
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => makeUser(ADMIN, "ADMIN"))
         makeUser(A)
         clean()
         trunkId = as(ADMIN, "org.moqui.call.VoiceServices.store#VoiceTrunk", {name: "Edge spec trunk", host: "sip.example.com"}).voiceTrunkId

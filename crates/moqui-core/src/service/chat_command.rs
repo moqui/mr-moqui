@@ -1339,7 +1339,6 @@ pub fn post_node_line(room_id: &str, text: &str) -> Result<(), String> {
 
 /// A message of the node in the room.
 fn post(room_id: &str, text: &str, preformatted: bool) -> Result<(), String> {
-    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let mut parameters = BTreeMap::new();
     parameters.insert("chatRoomId".to_string(), Value::string(room_id));
     parameters.insert("senderUserId".to_string(), Value::string(NODE_USER_ID));
@@ -1347,7 +1346,13 @@ fn post(room_id: &str, text: &str, preformatted: bool) -> Result<(), String> {
     // an answer may hold what a command read: shown in the room only, never in a snippet, a push or the search index
     parameters.insert("privateText".to_string(), Value::Bool(true));
     let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
-    let called = crate::service::sync("org.moqui.chat.ChatServices.send#Message", &parameters);
+    // Only the server can send private text as the node. The command itself runs as its sender.
+    let options = super::call::CallOptions {
+        disable_authz: true,
+        no_remember_parameters: true,
+        ..super::call::CallOptions::default()
+    };
+    let called = super::call::sync_with("org.moqui.chat.ChatServices.send#Message", &parameters, &options);
     let errors = mark
         .and_then(|mark| ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark)))
         .unwrap_or_default();

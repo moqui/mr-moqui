@@ -46,8 +46,12 @@ use tokio_xmpp::xmlstream::{initiate_stream, PendingFeaturesRecv, StreamHeader, 
 use tokio_xmpp::Stanza;
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
-    <moqui.security.UserAccount userId="XMPP_ANN" username="xmpp.ann" userFullName="Ann Xmpp"/>
-    <moqui.security.UserAccount userId="XMPP_BEN" username="xmpp.ben" userFullName="Ben Xmpp"/>
+    <moqui.security.UserAccount userId="XMPP_ANN" username="xmpp.ann" userFullName="Ann Xmpp"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="XMPP_ANN" fromDate="0"/>
+    <moqui.security.UserAccount userId="XMPP_BEN" username="xmpp.ben" userFullName="Ben Xmpp"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="XMPP_BEN" fromDate="0"/>
 </entity-facade-xml>"#;
 
 pub(crate) const WAIT: Duration = Duration::from_secs(5);
@@ -57,7 +61,10 @@ pub(crate) fn call(name: &str, parameters: &[(&str, Value)]) -> BTreeMap<String,
         .iter()
         .map(|(key, value)| ((*key).to_string(), value.clone()))
         .collect();
-    let out = moqui_core::service::sync(name, &parameters).unwrap_or_else(|err| panic!("{name}: {err}"));
+    let out = crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", || {
+        moqui_core::service::sync(name, &parameters)
+    })
+    .unwrap_or_else(|err| panic!("{name}: {err}"));
     let errors = moqui_core::context::ExecutionContext::with_current(|ec| {
         let mut message = ec.message();
         let errors = message.errors().to_vec();
@@ -67,6 +74,24 @@ pub(crate) fn call(name: &str, parameters: &[(&str, Value)]) -> BTreeMap<String,
     .unwrap_or_default();
     assert!(errors.is_empty(), "{name}: {errors:?}");
     out
+}
+
+/// Creating an app password needs a recent sign-in. The XMPP client uses only that scoped password.
+pub(crate) fn app_password(
+    factory: &Arc<moqui_core::context::ExecutionContextFactory>,
+    username: &str,
+    name: &str,
+) -> String {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::user::login_user(username, "moqui").unwrap();
+    get(
+        &call(
+            "org.moqui.impl.UserServices.create#UserAppPassword",
+            &[("name", Value::string(name)), ("scope", Value::string("xmpp"))],
+        ),
+        "password",
+    )
 }
 
 pub(crate) fn as_user<T>(
@@ -350,24 +375,8 @@ fn xmpp_clients_sign_in_chat_with_the_web_page_the_archive_upload_publish_and_re
     let factory = Arc::clone(gate.server.factory());
 
     // app passwords (made with their SCRAM verifiers) and a room of the two
-    let ann_password = as_user(&factory, "xmpp.ann", || {
-        get(
-            &call(
-                "org.moqui.impl.UserServices.create#UserAppPassword",
-                &[("name", Value::string("phone")), ("scope", Value::string("xmpp"))],
-            ),
-            "password",
-        )
-    });
-    let ben_password = as_user(&factory, "xmpp.ben", || {
-        get(
-            &call(
-                "org.moqui.impl.UserServices.create#UserAppPassword",
-                &[("name", Value::string("laptop")), ("scope", Value::string("xmpp"))],
-            ),
-            "password",
-        )
-    });
+    let ann_password = app_password(&factory, "xmpp.ann", "phone");
+    let ben_password = app_password(&factory, "xmpp.ben", "laptop");
     let room = as_user(&factory, "xmpp.ann", || {
         get(
             &call(

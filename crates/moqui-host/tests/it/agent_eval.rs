@@ -636,6 +636,7 @@ fn a_plain_user_runs_an_agent(factory: &Arc<ExecutionContextFactory>) {
         let _entered = context.enter();
         let _authz = context.disable_authz();
         let facade = factory.entity().unwrap();
+        moqui_core::user::internal_login_user("john.doe").unwrap();
         let rows: [(&str, &[(&str, &str)]); 5] = [
             (
                 "moqui.security.UserAccount",

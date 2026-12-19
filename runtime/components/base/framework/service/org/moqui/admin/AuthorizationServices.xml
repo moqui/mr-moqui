@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="check" noun="AdminService" allow-remote="false" transaction="ignore">
+        <description>Decide the audit and backup service grants for the signed-in user. Custom groups may hold
+            only the read permission or only the run permission. A service's own checks still protect it under
+            an inherited always-allow or a caller running with authorization disabled.</description>
+        <in-parameters>
+            <parameter name="userId"/>
+            <parameter name="artifactTypeEnumId"/>
+            <parameter name="artifactName"/>
+            <parameter name="authzActionEnumId"/>
+        </in-parameters>
+        <out-parameters><parameter name="authzTypeEnumId"/></out-parameters>
+        <actions><script><![CDATA[
+            authzTypeEnumId = 'AUTHZT_DENY'
+            if (!userId || userId !== ec.user.userId || artifactTypeEnumId !== 'AT_SERVICE') return
+            const may = permission => ec.user.hasPermission(permission)
+            let allowed = false
+            switch (artifactName) {
+                case 'org.moqui.admin.AuditServices.find#Changes':
+                case 'org.moqui.admin.AuditServices.call#ChangeSource':
+                    allowed = authzActionEnumId === 'AUTHZA_VIEW' && may('ADMIN_AUDIT_VIEW')
+                    break
+                case 'org.moqui.admin.AuditServices.find#SecretAccess':
+                    allowed = authzActionEnumId === 'AUTHZA_VIEW' && may('ADMIN_ACCESS_VIEW')
+                    break
+                case 'org.moqui.admin.BackupServices.get#Coverage':
+                case 'org.moqui.admin.BackupServices.find#Archives':
+                    allowed = authzActionEnumId === 'AUTHZA_VIEW' && (may('ADMIN_BACKUP_VIEW') || may('ADMIN_BACKUP_RUN'))
+                    break
+                case 'org.moqui.admin.BackupServices.run#Backup':
+                    allowed = authzActionEnumId === 'AUTHZA_ALL' && may('ADMIN_BACKUP_RUN')
+                    break
+            }
+            if (allowed) authzTypeEnumId = 'AUTHZT_ALLOW'
+        ]]></script></actions>
+    </service>
+</services>

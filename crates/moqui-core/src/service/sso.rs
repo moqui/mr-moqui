@@ -24,7 +24,7 @@
 //! nothing. The login replaces the session id. A failure is logged and the browser goes back to `/Login`, as in Java.
 //!
 //! Bounded delegation (mr-boss plan/design-admin.md §1.1, §6; impl-admin P10), which a sign-in obeys whoever wrote the
-//! flow's rows, since the sync writes with authorization off and the security EECAs skip such writes:
+//! flow's rows. The membership rules still apply when sync disables artifact authorization.
 //! - an existing account that no provider id is linked to is linked only by the flow's rule
 //!   (`AuthFlow.accountLinkEnumId`): `AflVerifiedEmail`, the provider's verified email address equal to the
 //!   account's; any other value, or none, links no existing account. An account in a privileged group, or in a group
@@ -897,7 +897,9 @@ fn add_member(facade: &EntityFacade, group: &str, user_id: &str, now: &Value) ->
 /// Whether a sign-in may give a membership in the group: never a privileged group, and never one that grants a sealed
 /// permission now or later (the effective lists of `user-facade` `authz`), the two things only a member or a holder gives.
 fn sso_may_give(facade: &EntityFacade, group: &str) -> Result<bool, LibError> {
-    if super::security_checks::privileged_groups().contains(group) {
+    if super::security_checks::privileged_groups().contains(group)
+        || !super::protected_grants(facade, group)?.is_empty()
+    {
         return Ok(false);
     }
     let sealed = super::security_checks::sealed_permissions();

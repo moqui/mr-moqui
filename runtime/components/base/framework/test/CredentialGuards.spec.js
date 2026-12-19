@@ -65,6 +65,7 @@ const inDate = (factorId) => {
 
 spec({
     setupSpec() {
+        ec.user.internalLoginUser("john.doe")
         sys(() => {
             for (const userId of [OWNER, OTHER, ADMIN, SEALED]) {
                 if (one("moqui.security.UserAccount", {userId}) == null)
@@ -107,6 +108,7 @@ spec({
         })
     },
     cleanupSpec() {
+        ec.user.internalLoginUser("john.doe")
         sys(() => {
             for (const userId of [OWNER, OTHER, ADMIN, SEALED]) {
                 ec.entity.find("moqui.security.UserAuthcFactor").condition("userId", userId).deleteAll()
@@ -122,8 +124,12 @@ feature("a signed-in session's code does not stand in for the old password; issu
         ec.user.logoutUser()
         signIn(OWNER)
         // single use codes the owner had before, to try as the code of a password change
-        const issued = sys(() => ec.service.sync().name(USER + "create#SingleUseAuthcCodes").parameters({userId: OWNER, numberOfCodes: 2}).call())
-        const byCode = call("update#Password", {userId: OWNER, oldPassword: "not-it", code: String(issued.singleUseCodes[0]),
+        const existing = [ec.user.randomCode(8), ec.user.randomCode(8)]
+        existing.forEach((code, index) => make("moqui.security.UserAuthcFactor", {
+            factorId: OWNER + "_CODE_" + index, userId: OWNER, factorTypeEnumId: "UafSingleUse",
+            factorOption: ec.user.singleUseCodeHash(code), fromDate: ec.user.nowTimestamp, needsValidation: "N"
+        }))
+        const byCode = call("update#Password", {userId: OWNER, oldPassword: "not-it", code: existing[0],
             newPassword: "Taken-9!x", newPasswordVerify: "Taken-9!x"})
         const codesRefused = call("create#SingleUseAuthcCodes", {userId: OWNER, numberOfCodes: 3})
         const endRefused = call("invalidate#UserAuthcFactorEntry", {userId: OWNER, factorId: EMAIL})
@@ -131,7 +137,7 @@ feature("a signed-in session's code does not stand in for the old password; issu
         const emailAfterRefusal = inDate(EMAIL)
         // the owner has a second factor: the password, then one of the codes
         confirm()
-        const confirmed = call("org.moqui.sso.RecentAuthServices.reauthenticate#User", {code: String(issued.singleUseCodes[1])})
+        const confirmed = call("org.moqui.sso.RecentAuthServices.reauthenticate#User", {code: existing[1]})
         const codes = call("create#SingleUseAuthcCodes", {userId: OWNER, numberOfCodes: 3})
         const ended = call("invalidate#UserAuthcFactorEntry", {userId: OWNER, factorId: EMAIL})
         return {byCode, unchanged: passwordIs(OWNER, PASSWORD), codesRefused, endRefused, addRefused, emailAfterRefusal, confirmed,

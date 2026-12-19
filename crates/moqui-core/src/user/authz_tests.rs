@@ -492,6 +492,14 @@ fn an_allow_whose_filter_map_fails_does_not_allow() {
         &[("filterMap", "{orderId: 'O1'}")],
     );
     session::set_user("nobody", "nobody");
+    let empty = std::collections::BTreeMap::new();
+    for missing in [None, Some(&empty)] {
+        let err = world
+            .context
+            .push_checked("AT_SERVICE", service, "all", Authz::Required, Tarpit::Skip, missing)
+            .expect_err("a probe or a call without the parameter does not match a filtered grant");
+        assert!(err.to_string().contains("not authorized"), "{err}");
+    }
     world
         .context
         .push_checked(
@@ -556,6 +564,35 @@ fn an_inheritable_service_allow_covers_the_entity_operations_it_makes() {
     assert!(world.facade.find(ENTITY).unwrap().list().is_err());
     world.context.pop().unwrap();
     // A deny below the stack keeps a plain allow from applying.
+}
+
+#[test]
+fn an_inherited_always_grant_stays_with_its_caller_across_login_changes() {
+    let world = world();
+    let _entered = world.context.enter();
+    session::set_user("first", "first");
+    let parent = "test.Parent#Run";
+    grant(&world, "ALWAYS_PARENT", "AT_SERVICE", parent, "AUTHZT_ALWAYS", "Y");
+    grant(&world, "DENIED_CHILD", "AT_ENTITY", ENTITY, "AUTHZT_DENY", "N");
+    world
+        .context
+        .push_checked("AT_SERVICE", parent, "all", Authz::Required, Tarpit::Skip, None)
+        .unwrap();
+    let child = || super::authorize_unrecorded("AT_SERVICE", "test.Child#Run", "all").is_ok();
+    let read = || super::authorize_unrecorded("AT_ENTITY", ENTITY, "view").is_ok();
+    assert!(child() && read(), "the caller inherits even over a deny");
+    session::set_user("second", "second");
+    assert!(!child() && !read(), "a new caller needs independent grants");
+    session::clear_login();
+    assert!(!child() && !read(), "logout ends inheritance too");
+    world.context.pop().unwrap();
+
+    // A screen's anonymous grant deliberately covers a sign-in under that screen.
+    world.context.push("AT_XML_SCREEN", "public.xml", "view");
+    world.context.grant_anonymous(crate::context::AnonymousAccess::All, None);
+    session::set_user("second", "second");
+    assert!(child() && !read(), "anonymous ALLOW still respects a deny");
+    world.context.pop().unwrap();
 }
 
 #[test]
@@ -1463,6 +1500,8 @@ fn permitted_own_asks_with_authorization_required_when_a_caller_disabled_it() {
     let _disabled = world.context.disable_authz();
     session::set_user("holder", "holder");
     assert!(own("test.Own#Held"), "the holder's own grant");
+    assert!(super::permitted_own_grant("AT_SERVICE", "test.Own#Held", "all", Some("OWN_HELD")).unwrap());
+    assert!(!super::permitted_own_grant("AT_SERVICE", "test.Own#Held", "all", Some("OTHER")).unwrap());
     session::set_user("nobody", "nobody");
     assert!(!own("test.Own#Held"), "no record of the user's allows it");
     assert!(!own("test.Own#Denied"), "a deny refuses");

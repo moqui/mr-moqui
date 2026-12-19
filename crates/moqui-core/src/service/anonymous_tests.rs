@@ -67,7 +67,10 @@ const SERVICES: &str = r#"<services>
     </service>
     <service verb="anon" noun="Register" authenticate="anonymous-all">
         <in-parameters><parameter name="id" required="true"/></in-parameters>
-        <actions><script>ec.service.special().name("probe#Anon").parameters({id: id}).registerOnCommit()</script></actions>
+        <actions><script>
+            ec.service.special().name("probe#Anon").parameters({id: id}).registerOnCommit()
+            ec.service.special().name("anon#All").parameters({id: id + "-public"}).registerOnCommit()
+        </script></actions>
     </service>
 </services>"#;
 
@@ -238,16 +241,17 @@ fn an_anonymous_service_that_fails_ends_its_login() {
     assert_clean(&ctx, None);
 }
 
-/// A call registered on commit under an anonymous-all frame is checked against that frame's grant when registered, and
-/// runs after the frame is gone.
+/// An anonymous-all frame permits registration. Only a service with its own anonymous access may run once the
+/// frame is gone. The worker must not inherit the submitter's temporary grant.
 #[test]
-fn a_call_registered_under_an_anonymous_frame_runs_after_it() {
+fn a_call_registered_under_an_anonymous_frame_needs_its_own_access_after_it() {
     let (facade, ctx, _dir) = anonymous_context();
     let _entered = ctx.enter();
     super::sync("anon#Register", &id("REG")).unwrap();
     assert!(ctx.message().errors().is_empty(), "{:?}", ctx.message().errors());
     ctx.factory().run_pending();
-    assert_eq!(medium(&ctx, &facade, "REG").as_deref(), Some("anonymous"));
+    assert_eq!(medium(&ctx, &facade, "REG"), None);
+    assert_eq!(medium(&ctx, &facade, "REG-public").as_deref(), Some("anonymous"));
     assert_clean(&ctx, None);
 }
 

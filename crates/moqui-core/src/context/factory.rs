@@ -587,6 +587,17 @@ impl ExecutionContextFactory {
     }
 
     pub fn new_context(self: &Arc<Self>) -> ExecutionContext {
+        self.context_for_spec(false)
+    }
+
+    /// Only the server test runner creates a fixture context, one per JS spec. A request, a worker,
+    /// and another context from this factory have no fixture grant, even during a test run.
+    #[doc(hidden)]
+    pub fn new_spec_context(self: &Arc<Self>) -> ExecutionContext {
+        self.context_for_spec(true)
+    }
+
+    fn context_for_spec(self: &Arc<Self>, server_spec: bool) -> ExecutionContext {
         ExecutionContext {
             state: Rc::new(ContextState {
                 factory: Arc::clone(self),
@@ -594,6 +605,8 @@ impl ExecutionContextFactory {
                 artifacts: RefCell::new(ArtifactStack::new()),
                 session: RefCell::new(crate::user::Memory::default()),
                 user_context: RefCell::new(std::collections::BTreeMap::new()),
+                install_worker: std::cell::Cell::new(false),
+                spec_fixture: server_spec.then(RefCell::default),
                 agent_origin: RefCell::new(None),
                 listener_origin: RefCell::new(None),
                 shared_map: RefCell::new(indexmap::IndexMap::default()),
@@ -1358,6 +1371,10 @@ struct ContextState {
     /// `ec.user.context`: values for this execution context's user, such as the organizations `setup#UserOrganizationInfo`
     /// finds, that entity filter maps read.
     user_context: RefCell<std::collections::BTreeMap<String, moqui_lib::object::Value>>,
+    /// A continuation of an unrestricted data file, set on its own worker context by the queue only.
+    install_worker: std::cell::Cell<bool>,
+    /// An explicit disableAuthz in the JS spec itself binds its fixture grant to one signed-in actor.
+    spec_fixture: Option<RefCell<Option<String>>>,
     /// The agent run this context works for ([`AgentOrigin`]), which entity hooks deep in a service call read.
     agent_origin: RefCell<Option<AgentOrigin>>,
     /// The listener this context's work came over when no request of its own says so: the SSH server's terminal
@@ -1408,6 +1425,20 @@ impl ExecutionContext {
     /// The `ec.user.context` map.
     pub fn user_context(&self) -> RefMut<'_, std::collections::BTreeMap<String, moqui_lib::object::Value>> {
         self.state.user_context.borrow_mut()
+    }
+
+    pub(crate) fn install_worker(&self) -> bool {
+        self.state.install_worker.get()
+    }
+
+    pub(crate) fn enter_install_worker(&self) -> impl Drop + '_ {
+        struct Install<'a>(&'a std::cell::Cell<bool>, bool);
+        impl Drop for Install<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.1);
+            }
+        }
+        Install(&self.state.install_worker, self.state.install_worker.replace(true))
     }
 
     /// The agent run this context works for: a step job of an agent run sets it after its login, so a trigger's entity
@@ -1563,13 +1594,68 @@ impl ExecutionContext {
         tarpit: Tarpit,
         parameters: Option<&std::collections::BTreeMap<String, moqui_lib::object::Value>>,
     ) -> Result<(), Error> {
+        self.push_frame_checked((artifact_type, name, action), authz, tarpit, parameters, false)
+    }
+
+    /// Ordinary synchronous service dispatch. Queue checks, permission probes and manual pushes
+    /// take the normal path even in a spec.
+    pub(crate) fn push_sync_service(
+        &self,
+        name: &str,
+        action: &str,
+        authz: Authz,
+        parameters: &std::collections::BTreeMap<String, moqui_lib::object::Value>,
+    ) -> Result<(), Error> {
+        self.push_frame_checked(
+            ("AT_SERVICE", name, action),
+            authz,
+            Tarpit::Count,
+            Some(parameters),
+            true,
+        )
+    }
+
+    fn push_frame_checked(
+        &self,
+        (artifact_type, name, action): (&str, &str, &str),
+        authz: Authz,
+        tarpit: Tarpit,
+        parameters: Option<&std::collections::BTreeMap<String, moqui_lib::object::Value>>,
+        sync_service: bool,
+    ) -> Result<(), Error> {
         let StackAuthz {
-            last,
+            mut last,
             ancestor_deny,
             authz_disabled,
         } = self.stack_authz_state();
         // A frame of an isolated check asks whether the user may (a menu item, a link), it is not a use: Java's isAccess.
         let is_access = !self.state.artifacts.borrow().in_isolated_check();
+        if let Some(actor) = &self.state.spec_fixture {
+            // An ordinary inherited ALLOW, after the user's real grant or denial. The spec is
+            // below a nested call only. Do not replace a real grant or a narrowed session.
+            if is_access
+                && !ancestor_deny
+                && (sync_service || artifact_type == "AT_ENTITY")
+                && self.top_authz_info().is_some()
+                && last.as_ref().is_none_or(|frame| frame.authz_type.is_none())
+                && self.agent_origin().is_none()
+                && crate::user::session::device_scope().is_none()
+                && !crate::user::session::identity_held()
+                && crate::user::withhold::withheld().is_none()
+            {
+                if let Some(id) = actor.borrow().as_deref() {
+                    if crate::user::current_user_id()?.as_deref() == Some(id) {
+                        let mut fixture = AuthInfo {
+                            spec_fixture: true,
+                            granted: Some(true),
+                            ..AuthInfo::default()
+                        };
+                        fixture.anonymous_all(id);
+                        last = Some(fixture);
+                    }
+                }
+            }
+        }
         // The decision reads entities, which push their own frames, so no borrow is held here.
         let permit = crate::user::Permit {
             requires_authz: authz == Authz::Required,
@@ -1603,7 +1689,8 @@ impl ExecutionContext {
         let artifacts = self.state.artifacts.borrow();
         let (last, ancestor_deny) = artifacts.authz_state();
         StackAuthz {
-            last,
+            // Never offer a fixture to permission probes or work registered for later.
+            last: last.filter(|frame| !frame.spec_fixture),
             ancestor_deny,
             authz_disabled: artifacts.authz_disabled(),
         }
@@ -1791,7 +1878,14 @@ impl ExecutionContext {
     /// and a guard taken here under a guard of Rust code (a service called with authorization disabled, such as the
     /// shell counts service) would outlive that guard and leave the whole context unchecked.
     pub fn script_disable_authz(&self) -> bool {
-        if self.authz_disabled() {
+        let disabled = self.authz_disabled();
+        if let Some(actor) = &self.state.spec_fixture {
+            // A disabled Rust guard can never start a spec fixture.
+            if (!disabled || self.state.script_authz.borrow().is_some()) && self.top_authz_info().is_none() {
+                *actor.borrow_mut() = crate::user::current_user_id().ok().flatten();
+            }
+        }
+        if disabled {
             return true;
         }
         *self.state.script_authz.borrow_mut() = Some(self.disable_authz());
@@ -1801,8 +1895,36 @@ impl ExecutionContext {
     /// Java's `enableAuthz()` for a script: drops the guard of [`Self::script_disable_authz`]. A guard Rust code
     /// holds stays in force.
     pub fn script_enable_authz(&self) {
+        if self.state.spec_fixture.is_some() && self.top_authz_info().is_none() {
+            self.end_spec_fixture();
+        }
         let guard = self.state.script_authz.borrow_mut().take();
         drop(guard);
+    }
+
+    pub(crate) fn end_spec_fixture(&self) {
+        if let Some(actor) = &self.state.spec_fixture {
+            actor.borrow_mut().take();
+        }
+    }
+
+    /// A spec running with its root script guard held can change the actor of its fixture.
+    /// A login in a service, under a one-call bypass or on a device ends that fixture instead.
+    pub(crate) fn spec_login(&self, user_id: &str) {
+        if let Some(actor) = &self.state.spec_fixture {
+            let root = self.state.script_authz.borrow().is_some() && self.top_authz_info().is_none();
+            *actor.borrow_mut() = root.then(|| user_id.to_string());
+        }
+    }
+
+    /// Only the server spec's own synchronous JS builder can start a one-call fixture.
+    pub(crate) fn spec_call_fixture(&self) -> Option<SpecCallFixture> {
+        let actor = self.state.spec_fixture.as_ref()?;
+        if self.authz_disabled() || self.top_authz_info().is_some() || self.in_service_body() {
+            return None;
+        }
+        *actor.borrow_mut() = crate::user::current_user_id().ok().flatten();
+        Some(SpecCallFixture(self.handle()))
     }
 
     /// Java's `disableEntityEca`: entity ECA rules do not run for writes of this context until
@@ -1926,6 +2048,15 @@ impl ExecutionContext {
         ExecutionContext {
             state: Rc::clone(&self.state),
         }
+    }
+}
+
+/// Limit a spec's per-call disable to that synchronous call, including on failure.
+pub(crate) struct SpecCallFixture(ExecutionContext);
+
+impl Drop for SpecCallFixture {
+    fn drop(&mut self) {
+        self.0.end_spec_fixture();
     }
 }
 

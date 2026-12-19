@@ -280,11 +280,13 @@ feature("a folder drive's named export goes under runtime/drive-export; any othe
         }
         // the drive services as a screen grants them
         make("moqui.security.UserGroup", { userGroupId: GROUP, description: "Files spec export" })
-        make("moqui.security.ArtifactGroup", { artifactGroupId: GROUP, description: "Files spec export" })
-        make("moqui.security.ArtifactGroupMember", { artifactGroupId: GROUP, artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "Y",
-            nameIsPattern: "Y", artifactName: "org\\.moqui\\.resource\\.FileServices\\..*" })
-        make("moqui.security.ArtifactAuthz", { artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP,
-            authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactGroup", { artifactGroupId: GROUP, description: "Files spec export" })
+            make("moqui.security.ArtifactGroupMember", { artifactGroupId: GROUP, artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "Y",
+                nameIsPattern: "Y", artifactName: "org\\.moqui\\.resource\\.FileServices\\..*" })
+            make("moqui.security.ArtifactAuthz", { artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP,
+                authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
+        })
         make("moqui.security.UserGroupMember", { userGroupId: GROUP, userId: "filesOwner", fromDate: 0 })
         ec.user.internalLoginUser("filesOwner")
         const exported = (targetLocation) => {
@@ -309,9 +311,11 @@ feature("a folder drive's named export goes under runtime/drive-export; any othe
             up: exported("spec/../../conf/files-export.zip"),
         }
         ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", GROUP).deleteAll()
-        ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", GROUP).deleteAll()
-        ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", GROUP).deleteAll()
-        ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", GROUP).deleteAll()
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", GROUP).deleteAll()
+            ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", GROUP).deleteAll()
+            ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", GROUP).deleteAll()
+        })
         ec.entity.find("moqui.security.UserGroup").condition("userGroupId", GROUP).deleteAll()
         return outcome
     },
@@ -342,11 +346,13 @@ feature("a git drive's viewer exports it under runtime/git-export; one who may n
         for (const id of ["filesViewer", "filesStranger"]) user(id)
         // the drive services as a screen grants them, to the viewer and to a user who is no member of the drive
         make("moqui.security.UserGroup", { userGroupId: GROUP, description: "Files spec git export" })
-        make("moqui.security.ArtifactGroup", { artifactGroupId: GROUP, description: "Files spec git export" })
-        make("moqui.security.ArtifactGroupMember", { artifactGroupId: GROUP, artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "Y",
-            nameIsPattern: "Y", artifactName: "org\\.moqui\\.resource\\.FileServices\\..*" })
-        make("moqui.security.ArtifactAuthz", { artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP,
-            authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactGroup", { artifactGroupId: GROUP, description: "Files spec git export" })
+            make("moqui.security.ArtifactGroupMember", { artifactGroupId: GROUP, artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "Y",
+                nameIsPattern: "Y", artifactName: "org\\.moqui\\.resource\\.FileServices\\..*" })
+            make("moqui.security.ArtifactAuthz", { artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP,
+                authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
+        })
         for (const id of ["filesViewer", "filesStranger"]) make("moqui.security.UserGroupMember", { userGroupId: GROUP, userId: id, fromDate: 0 })
         ec.user.internalLoginUser("filesOwner")
         files("add#DriveMember", { driveId: gitDriveId, userId: "filesViewer", permissionEnumId: "RdpView" })
@@ -370,9 +376,11 @@ feature("a git drive's viewer exports it under runtime/git-export; one who may n
         }
         ec.user.internalLoginUser("filesOwner")
         ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", GROUP).deleteAll()
-        ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", GROUP).deleteAll()
-        ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", GROUP).deleteAll()
-        ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", GROUP).deleteAll()
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", GROUP).deleteAll()
+            ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", GROUP).deleteAll()
+            ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", GROUP).deleteAll()
+        })
         ec.entity.find("moqui.security.UserGroup").condition("userGroupId", GROUP).deleteAll()
         return outcome
     },

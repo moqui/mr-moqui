@@ -30,7 +30,15 @@ function attempt(name, parameters) {
     let out = {}
     let thrown = ""
     try {
-        out = sys(() => call(name, parameters || {})) || {}
+        // The send registers a worker. Replay must be authorized by the real app grant.
+        if (name.endsWith(".send#Compose") || parameters?.operation === "send#Compose") {
+            ec.artifactExecution.push(root, "AT_XML_SCREEN", "AUTHZA_VIEW", true)
+            try {
+                out = call(name, parameters) || {}
+            } finally {
+                ec.artifactExecution.pop()
+            }
+        } else out = sys(() => call(name, parameters || {})) || {}
     } catch (err) {
         thrown = String(err.message || err)
     }

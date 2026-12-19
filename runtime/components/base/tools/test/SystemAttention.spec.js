@@ -58,11 +58,13 @@ spec({
                 make("moqui.security.UserGroup", {userGroupId: GROUP, description: "The attention service only (SystemAttention spec)"})
                 make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: USER, fromDate})
                 // the service alone, not inherited: what it reads is not this group's
-                make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "SystemAttention spec"})
-                make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: SERVICE, artifactTypeEnumId: "AT_SERVICE",
-                    inheritAuthz: "N"})
-                make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, artifactGroupId: GROUP, userGroupId: GROUP,
-                    authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW"})
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "SystemAttention spec"})
+                    make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: SERVICE, artifactTypeEnumId: "AT_SERVICE",
+                        inheritAuthz: "N"})
+                    make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, artifactGroupId: GROUP, userGroupId: GROUP,
+                        authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW"})
+                })
             }
             if (ec.entity.find("moqui.service.job.ServiceJob").condition("jobName", JOB).count() === 0) {
                 make("moqui.service.job.ServiceJob", {jobName: JOB, description: "SystemAttention spec", paused: "Y",

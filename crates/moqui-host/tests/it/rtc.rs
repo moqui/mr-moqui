@@ -279,11 +279,26 @@ pub(crate) fn run_until(peers: &mut [&mut Peer], wait: Duration, done: impl Fn(&
     false
 }
 
+/// The caller opens a call through Comms. Its target and block checks are services under that
+/// screen. Creating test accounts and driving internal media operations are separate fixtures.
+pub(crate) fn with_call_screen<T>(name: &str, body: impl FnOnce() -> T) -> T {
+    if matches!(
+        name,
+        "org.moqui.call.CallServices.start#Call"
+            | "org.moqui.call.CallRecordingServices.start#Recording"
+            | "org.moqui.call.CallRecordingServices.stop#Recording"
+    ) {
+        crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", body)
+    } else {
+        body()
+    }
+}
+
 pub(crate) fn call(name: &str, parameters: &[(&str, Value)]) -> std::collections::BTreeMap<String, Value> {
     let parameters = parameters.iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect();
     let _authz =
         moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
-    let out = moqui_core::service::sync(name, &parameters).unwrap();
+    let out = with_call_screen(name, || moqui_core::service::sync(name, &parameters)).unwrap();
     moqui_core::context::ExecutionContext::with_current(|ec| {
         assert!(ec.message().errors().is_empty(), "{name}: {:?}", ec.message().errors());
     });

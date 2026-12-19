@@ -49,7 +49,7 @@
         <description>Dismiss a regression, or open a dismissed one again.</description>
         <in-parameters><parameter name="regressionId" required="true"/><parameter name="statusId" required="true"/></in-parameters>
         <out-parameters><parameter name="regression" type="Map"/></out-parameters></service>
-    <service verb="list" noun="Incidents" type="rust" location="moqui_core::monitor::list_incidents">
+    <service verb="list" noun="Incidents" authz-action="view" type="rust" location="moqui_core::monitor::list_incidents">
         <in-parameters><parameter name="statusId"><description>open (the default: Open, Mitigating, Monitoring and
             Reopened), all, or one status</description></parameter><parameter name="serviceName"/></in-parameters>
         <out-parameters><parameter name="incidents" type="List"/></out-parameters></service>

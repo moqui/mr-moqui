@@ -30,19 +30,23 @@ const writeAs = (username, entityName, fields) => {
 const cleanup = () => {
     ec.artifactExecution.disableAuthz()
     ec.entity.find("moqui.basic.email.EmailTemplate").condition("emailTemplateId", "like", "SPEC_SS_%").deleteAll()
-    ec.entity.find("moqui.security.EntityFilter").condition("entityFilterId", "like", "SPEC_SS_%").deleteAll()
-    ec.entity.find("moqui.security.EntityFilterSet").condition("entityFilterSetId", "SPEC_SS_SET").deleteAll()
+    ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+        ec.entity.find("moqui.security.EntityFilter").condition("entityFilterId", "like", "SPEC_SS_%").deleteAll()
+        ec.entity.find("moqui.security.EntityFilterSet").condition("entityFilterSetId", "SPEC_SS_SET").deleteAll()
+    })
     ec.entity.find("moqui.screen.SubscreensItem").condition("screenLocation", "component://spec/StoredScript.xml").deleteAll()
     ec.entity.find("moqui.screen.ScreenDocument").condition("screenLocation", "component://spec/StoredScript.xml").deleteAll()
     ec.entity.find("moqui.resource.wiki.WikiSpace").condition("wikiSpaceId", "like", "SPEC_SS_%").deleteAll()
     ec.entity.find("moqui.basic.LocalizedMessage").condition("original", "like", "Spec stored %").deleteAll()
     ec.entity.find("moqui.basic.email.EmailTextBlock").condition("emailTextBlockId", "like", "SPEC_SS_%").deleteAll()
-    for (const userId of [adminId, dbaId]) {
-        ec.entity.find("moqui.security.UserGroupMember").condition("userId", userId).deleteAll()
-        ec.entity.find("moqui.security.UserAccount").condition("userId", userId).deleteAll()
-    }
-    ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "SPEC_SS_DBA_GROUP").deleteAll()
-    ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "SPEC_SS_DBA_GROUP").deleteAll()
+    ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+        for (const userId of [adminId, dbaId]) {
+            ec.entity.find("moqui.security.UserGroupMember").condition("userId", userId).deleteAll()
+            ec.entity.find("moqui.security.UserAccount").condition("userId", userId).deleteAll()
+        }
+        ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "SPEC_SS_DBA_GROUP").deleteAll()
+        ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "SPEC_SS_DBA_GROUP").deleteAll()
+    })
     ec.artifactExecution.enableAuthz()
 }
 
@@ -52,14 +56,18 @@ spec({
         ec.artifactExecution.disableAuthz()
         // an ADMIN who is not in ADMIN_ADV, so without DATABASE_ADMIN
         make("moqui.security.UserAccount", { userId: adminId, username: "spec.ss.admin", userFullName: "Spec Stored Script" })
-        make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: adminId, fromDate: ec.user.nowTimestamp })
-        // an ADMIN with DATABASE_ADMIN through a group of its own
-        make("moqui.security.UserAccount", { userId: dbaId, username: "spec.ss.dba", userFullName: "Spec Stored Script DBA" })
-        make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: dbaId, fromDate: ec.user.nowTimestamp })
-        make("moqui.security.UserGroup", { userGroupId: "SPEC_SS_DBA_GROUP", description: "Spec stored script DBA" })
-        make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_SS_DBA_GROUP", userPermissionId: "DATABASE_ADMIN", fromDate: ec.user.nowTimestamp })
-        make("moqui.security.UserGroupMember", { userGroupId: "SPEC_SS_DBA_GROUP", userId: dbaId, fromDate: ec.user.nowTimestamp })
-        make("moqui.security.EntityFilterSet", { entityFilterSetId: "SPEC_SS_SET", description: "Spec stored script" })
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: adminId, fromDate: ec.user.nowTimestamp })
+            // an ADMIN with DATABASE_ADMIN through a group of its own
+            make("moqui.security.UserAccount", { userId: dbaId, username: "spec.ss.dba", userFullName: "Spec Stored Script DBA" })
+            make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: dbaId, fromDate: ec.user.nowTimestamp })
+            make("moqui.security.UserGroup", { userGroupId: "SPEC_SS_DBA_GROUP", description: "Spec stored script DBA" })
+            make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_SS_DBA_GROUP", userPermissionId: "DATABASE_ADMIN", fromDate: ec.user.nowTimestamp })
+            make("moqui.security.UserGroupMember", { userGroupId: "SPEC_SS_DBA_GROUP", userId: dbaId, fromDate: ec.user.nowTimestamp })
+        })
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.EntityFilterSet", { entityFilterSetId: "SPEC_SS_SET", description: "Spec stored script" })
+        })
         ec.artifactExecution.enableAuthz()
     },
     cleanupSpec() { cleanup() },

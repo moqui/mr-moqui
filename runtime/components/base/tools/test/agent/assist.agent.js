@@ -151,19 +151,23 @@ agentSpec({
                     description: "Change a user group's description, type or allowed IPs.", lockVersion: 1 })
                 // a tool call has no screen above it to inherit from: the user needs the entity's permission itself, to
                 // view the record the approval card shows (read as the user) and to update it
-                make("moqui.security.ArtifactGroup", { artifactGroupId: "AGENT_EVAL_TOOL", description: "Agent eval tool" })
-                make("moqui.security.ArtifactGroupMember", { artifactGroupId: "AGENT_EVAL_TOOL",
-                    artifactName: "moqui.security.UserGroup", artifactTypeEnumId: "AT_ENTITY", nameIsPattern: "N" })
-                make("moqui.security.ArtifactAuthz", { artifactAuthzId: "AGENT_EVAL_TOOL", userGroupId: "ADMIN",
-                    artifactGroupId: "AGENT_EVAL_TOOL", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_UPDATE" })
-                make("moqui.security.ArtifactAuthz", { artifactAuthzId: "AGENT_EVAL_TOOL_VIEW", userGroupId: "ADMIN",
-                    artifactGroupId: "AGENT_EVAL_TOOL", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW" })
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    make("moqui.security.ArtifactGroup", { artifactGroupId: "AGENT_EVAL_TOOL", description: "Agent eval tool" })
+                    make("moqui.security.ArtifactGroupMember", { artifactGroupId: "AGENT_EVAL_TOOL",
+                        artifactName: "moqui.security.UserGroup", artifactTypeEnumId: "AT_ENTITY", nameIsPattern: "N" })
+                    make("moqui.security.ArtifactAuthz", { artifactAuthzId: "AGENT_EVAL_TOOL", userGroupId: "ADMIN",
+                        artifactGroupId: "AGENT_EVAL_TOOL", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_UPDATE" })
+                    make("moqui.security.ArtifactAuthz", { artifactAuthzId: "AGENT_EVAL_TOOL_VIEW", userGroupId: "ADMIN",
+                        artifactGroupId: "AGENT_EVAL_TOOL", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW" })
+                })
             },
             cleanup() {
-                remove("moqui.security.ArtifactAuthz", "artifactAuthzId", "AGENT_EVAL_TOOL_VIEW")
-                remove("moqui.security.ArtifactAuthz", "artifactAuthzId", "AGENT_EVAL_TOOL")
-                remove("moqui.security.ArtifactGroupMember", "artifactGroupId", "AGENT_EVAL_TOOL")
-                remove("moqui.security.ArtifactGroup", "artifactGroupId", "AGENT_EVAL_TOOL")
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    remove("moqui.security.ArtifactAuthz", "artifactAuthzId", "AGENT_EVAL_TOOL_VIEW")
+                    remove("moqui.security.ArtifactAuthz", "artifactAuthzId", "AGENT_EVAL_TOOL")
+                    remove("moqui.security.ArtifactGroupMember", "artifactGroupId", "AGENT_EVAL_TOOL")
+                    remove("moqui.security.ArtifactGroup", "artifactGroupId", "AGENT_EVAL_TOOL")
+                })
                 remove("moqui.agent.AgentToolExposure", "toolName", "update_user_group")
                 remove("moqui.security.UserGroup", "userGroupId", "AGENT_EVAL_TOOL")
             },
@@ -229,14 +233,18 @@ agentSpec({
                     userFullName: "Agent Eval Viewer" })
                 // AgentUse alone, which each step of a run checks: the agent runs, and the screen is refused
                 make("moqui.security.UserGroup", { userGroupId: "AGENT_EVAL_AGENTS", description: "Agent eval: agents only" })
-                make("moqui.security.UserGroupPermission", { userGroupId: "AGENT_EVAL_AGENTS", userPermissionId: "AgentUse",
-                    fromDate: new Date(0) })
-                make("moqui.security.UserGroupMember", { userGroupId: "AGENT_EVAL_AGENTS", userId: "AGENT_EVAL_VIEWER",
-                    fromDate: new Date(0) })
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    make("moqui.security.UserGroupPermission", { userGroupId: "AGENT_EVAL_AGENTS", userPermissionId: "AgentUse",
+                        fromDate: new Date(0) })
+                    make("moqui.security.UserGroupMember", { userGroupId: "AGENT_EVAL_AGENTS", userId: "AGENT_EVAL_VIEWER",
+                        fromDate: new Date(0) })
+                })
             },
             cleanup() {
-                remove("moqui.security.UserGroupMember", "userId", "AGENT_EVAL_VIEWER")
-                remove("moqui.security.UserGroupPermission", "userGroupId", "AGENT_EVAL_AGENTS")
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    remove("moqui.security.UserGroupMember", "userId", "AGENT_EVAL_VIEWER")
+                    remove("moqui.security.UserGroupPermission", "userGroupId", "AGENT_EVAL_AGENTS")
+                })
                 remove("moqui.security.UserGroup", "userGroupId", "AGENT_EVAL_AGENTS")
                 remove("moqui.security.UserAccount", "userId", "AGENT_EVAL_VIEWER")
             },
