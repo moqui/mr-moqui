@@ -12,11 +12,18 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.hardware.TriggerEvent
+import android.hardware.TriggerEventListener
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.location.LocationRequest
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -37,15 +44,27 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
+ * An app's own rule for each fix before it is kept for a share sent from this phone, privacy zones for one: the class
+ * the string `location_fix_filter` names (empty, so none, by default), made once with no arguments. It gets the share's
+ * account and id and the fix as [LocationShareService] makes it (latitude, longitude, time, accuracy, heading, speed,
+ * battery), and answers the fix to keep, changed or not, or null to keep none for that share. It runs on the storage
+ * thread for every fix: keep it quick and quiet (no position in a log).
+ */
+interface LocationFixFilter {
+    fun filter(context: Context, account: String, shareId: String, fix: JSONObject): JSONObject?
+}
+
+/**
  * Live location sent from this phone (plans/archive/Location-Sharing.md §3.4): a share the person started, or took over with
  * Send from this device, on the Maps page, sent by [LocationShareService], a foreground service of type location, also
  * while the app is in the background, with its notification ("Sharing your location with Sam until 15:30", Stop) for as
- * long as it runs. It is started only from the page's Share while the app is in front ([start], the host command
- * `location_share_start`), so the app has no background location permission, and only once the person said Send in the
+ * long as it runs. It is started from the page's Share while the app is in front ([start], the host command
+ * `location_share_start`), and again for the same shares after a phone restart only when the person allowed location
+ * all the time ([booted]), and only once the person said Send in the
  * app's own dialog, whose words (whom with, until when) are the server's: that dialog, not the page, is the control. The page asks [allow] first, which gives
  * the reason before Android's question. Each fix goes to Rust (`Native.reportLocation`, the host command
  * `report_location`) on this object's own thread ([work]), never the native code's shared one, which pushes and a
- * call's hang-up use; Rust keeps the newest point and sends it with the account's device key within 15 seconds. A share
+ * call's hang-up use; Rust sends each batch with the account's device key within 15 seconds. A share
  * stops at its end, on a 410 or 404, when another device sends it, at a sign-out or removal of its account
  * ([forgetAccount]), on Stop, when notifications are turned off and when the location permission is taken away; Stop
  * and notifications off stop it on the server too, durably ([LocationStops]). No position is logged.
@@ -59,7 +78,24 @@ object LocationShare {
     /** The notification was dismissed (Android 14+ lets the person): it is shown again while the shares are sent. */
     internal const val ACTION_REPOST = "org.moqui.mobile.LOCATION_REPOST"
     const val ASK_LOCATION = 4
+    /** "Allow all the time", asked after a share starts ([keepOn]): its answer needs nothing more. */
+    const val ASK_BACKGROUND = 41
     private const val PREFS = "moqui-location"
+    /** The shares sent from here, kept for a phone restart ([save]). */
+    private const val SAVED = "active"
+    /** Only one Resume dialog, even if the app briefly loses focus. */
+    private var resuming = false
+    internal const val RESTART_ID = 7308
+    /**
+     * The intent action of the notification's extra button: an app built from this code names it with the string
+     * `location_notification_action` (empty, so none, by default). The button opens the app's activity with this
+     * action, and the app's own code (a shell extension) acts on it, so the person acts in the app, never in the
+     * notification alone.
+     */
+    const val ACTION_EXTRA = "org.moqui.mobile.LOCATION_EXTRA"
+    private val held = LocationRules.Consent()
+    // A pending confirmation cannot resurrect a share after Stop or sign-out.
+    private var revision = 0L
     /** The longest [allow] waits for the person's answer. */
     private const val ASK_WAIT_S = 60L
 
@@ -76,7 +112,17 @@ object LocationShare {
         val audience: String,
         /** The end as the server words it in the owner's zone: "15:30", or "Fri 09:00" when not today. */
         val untilText: String,
+        /** It runs until its owner stops it: its server moves its end forward, so the phone does not end it at [thruMs]. */
+        val ongoing: Boolean = false,
+        /** The share as Rust gave it ([of]), kept so a phone restart sends it again ([LocationShare.restore]). */
+        val json: String = "",
+        val keepTrail: Boolean = false,
+        val audienceVersion: Long = 0,
+        val fromMs: Long = 0,
+        val generation: Any = Any(),
     ) {
+        val scope get() = LocationRules.Scope(account, shareId, audience, audienceVersion, approximate, keepTrail, ongoing, thruMs)
+        val stopDeadline get() = if (ongoing) Long.MAX_VALUE else thruMs
         val key: String get() = LocationRules.stopKey(account, shareId)
 
         companion object {
@@ -85,7 +131,8 @@ object LocationShare {
                 val o = JSONObject(json)
                 Sent(
                     o.getString("account"), o.getString("shareId"), o.getLong("thruDate"), o.optBoolean("approximate"),
-                    o.getLong("intervalSeconds") * 1000L, o.optString("audience"), o.optString("untilText")
+                    o.getLong("intervalSeconds") * 1000L, o.optString("audience"), o.optString("untilText"),
+                    o.optBoolean("ongoing"), json, o.optBoolean("keepTrail"), o.optLong("audienceVersion"), o.optLong("fromDate")
                 )
             } catch (err: Exception) {
                 Log.w(TAG, "Not a share to send: ${err.message}")
@@ -95,6 +142,54 @@ object LocationShare {
     }
 
     private val shares = LinkedHashMap<String, Sent>()
+
+    @Volatile private var fixFilter: LocationFixFilter? = null
+    @Volatile private var fixFilterNamed: Boolean? = null
+
+    /**
+     * The fix (JSON text) as it is kept for `share`: through the app's [LocationFixFilter] when its build names one
+     * ([LocationRules.filtered]); null keeps none. A named filter that does not load keeps no fix at all.
+     */
+    internal fun filtered(context: Context, share: Sent, fix: String, original: Long): LocationQueue.Kept? {
+        val named = fixFilterNamed ?: synchronized(this) {
+            fixFilterNamed ?: context.getString(R.string.location_fix_filter).trim().let { name ->
+                if (name.isNotEmpty()) fixFilter = try {
+                    Class.forName(name).getDeclaredConstructor().newInstance() as LocationFixFilter
+                } catch (err: Throwable) {
+                    Log.e(TAG, "The fix filter $name did not load: no fix is kept", err)
+                    null
+                }
+                (name.isNotEmpty()).also { fixFilterNamed = it }
+            }
+        }
+        val filter = fixFilter
+        val result = LocationRules.filtered(named, filter?.let { f -> { text: String ->
+            f.filter(context, share.account, share.shareId, JSONObject(text))?.toString()
+        } }, fix) ?: return null
+        // Rebuild a fresh record. A filter cannot change the timestamp, add private fields,
+        // or bypass the share's precision even if Android supplied a precise position.
+        return runCatching {
+            val answer = JSONObject(result)
+            fun number(name: String) = (answer.get(name) as Number).toDouble()
+            val lat = number("latitude")
+            val lon = number("longitude")
+            if (original < share.fromMs || !LocationRules.validFix(lat, lon, number("time"), original, System.currentTimeMillis())) return null
+            val (latitude, longitude) = if (share.approximate) LocationRules.cell(lat, lon) else lat to lon
+            val time = if (share.approximate) maxOf(share.fromMs, original / 60_000 * 60_000) else original
+            val out = JSONObject().put("latitude", latitude).put("longitude", longitude).put("time", time)
+            for ((name, max) in mapOf("accuracy" to 1e7, "heading" to 360.0, "speed" to 1000.0, "battery" to 100.0)) {
+                if (!answer.has(name)) continue
+                val value = number(name)
+                if (value !in 0.0..max) return null
+                when {
+                    name == "battery" -> if (value % 1.0 == 0.0) out.put(name, value.toInt()) else return null
+                    !share.approximate -> out.put(name, value)
+                    name == "accuracy" -> out.put(name, maxOf(1_000.0, kotlin.math.ceil(value / 1_000) * 1_000))
+                }
+            }
+            LocationQueue.Kept(time, out.toString())
+        }.getOrNull()
+    }
 
     /**
      * The shares whose audience grew after the person's Send (a script, or another device, adding people or a group):
@@ -115,8 +210,18 @@ object LocationShare {
      * A share no longer sent from here: Rust's reporter goes with it (`Native.forgetLocation`), so the page's status
      * and Rust agree. Whether it was sent.
      */
-    internal fun remove(key: String): Boolean {
-        val gone = synchronized(this) { shares.remove(key) } ?: return false
+    @Synchronized
+    internal fun remove(key: String, context: Context? = app): Boolean {
+        revision++
+        LocationRules.parseStopKey(key)?.let { held.revoke(it.first) }
+        val gone = shares.remove(key)
+        paused.remove(key)
+        context?.let {
+            save(it, key)
+            LocationQueue.drop(it.applicationContext, key)
+            if (paused.isEmpty()) it.getSystemService(NotificationManager::class.java)?.cancel(PAUSED_ID)
+        }
+        if (gone == null) return false
         try {
             Native.forgetLocation(gone.account, gone.shareId)
         } catch (err: Throwable) {
@@ -124,6 +229,92 @@ object LocationShare {
         }
         return true
     }
+
+    /** The application, once a share was started or restored: where the shares and their fixes are kept. */
+    @Volatile private var app: Context? = null
+
+    /**
+     * The shares sent from here kept in the app's preferences, so a phone restart, or a process Android ended, sends
+     * them again ([restore]). Only what the server said of each (`read_share`), never a position.
+     */
+    @Synchronized
+    private fun save(context: Context, removed: String? = null) {
+        val kept = (stored(context) + sent()).associateBy { it.key }
+        val list = JSONArray()
+        kept.values.forEach { if (it.key != removed && it.json.isNotEmpty()) list.put(it.json) }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(SAVED, list.toString()).apply()
+    }
+
+    /** The shares kept by [save] that have not ended on the phone at `nowMs`. */
+    @Synchronized
+    internal fun saved(context: Context, nowMs: Long = System.currentTimeMillis()): List<Sent> {
+        val (expired, live) = stored(context).partition { LocationRules.endsHere(it.ongoing, it.thruMs, nowMs) }
+        expired.forEach { remove(it.key, context) }
+        return live
+    }
+
+    private fun stored(context: Context): List<Sent> {
+        val text = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(SAVED, null) ?: return emptyList()
+        val list = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
+        return (0 until list.length()).mapNotNull { Sent.of(list.optString(it)) }
+    }
+
+    /**
+     * The shares the person had on before a phone restart or the end of the process (`why`): sent from here again, each
+     * begun again in Rust with the audience the person confirmed, which the server checks on each report (a changed
+     * audience pauses it, as any report does). The shares restored.
+     */
+    @Synchronized
+    internal fun restore(context: Context, why: String): List<Sent> {
+        val appContext = context.applicationContext
+        app = appContext
+        val kept = saved(appContext)
+        if (kept.isEmpty()) return emptyList()
+        if (!Native.ensure(appContext)) {
+            Log.w(TAG, "The shares were not restored ($why): the native code did not start")
+            return emptyList()
+        }
+        val restored = ArrayList<Sent>()
+        for (share in kept) {
+            if (synchronized(this) { shares.containsKey(share.key) }) continue
+            val begun = try {
+                Native.beginLocation(share.json)
+            } catch (err: Throwable) {
+                Log.w(TAG, "Rust did not take share ${share.shareId} again ($why): ${err.message}")
+                false
+            }
+            if (!begun) continue
+            synchronized(this) { shares[share.key] = share }
+            restored.add(share)
+        }
+        if (restored.isNotEmpty()) Log.i(TAG, "${restored.size} shares are sent again ($why)")
+        return restored
+    }
+
+    /**
+     * Android refused the service (started from the background with no "Allow all the time"): the shares are no longer
+     * sent now, but stay kept, and the next app open asks to resume them ([appOpened]).
+     */
+    internal fun unload() {
+        val gone = synchronized(this) { shares.values.toList().also { shares.clear() } }
+        for (share in gone) runCatching { Native.forgetLocation(share.account, share.shareId) }
+    }
+
+    /** The end of a share as its server last answered it (an ongoing share's moves forward). */
+    internal fun moved(key: String, thruMs: Long) {
+        val changed = synchronized(this) {
+            val share = shares[key] ?: return
+            if (thruMs <= share.thruMs) return
+            shares[key] = share.copy(thruMs = thruMs, json = runCatching { JSONObject(share.json).put("thruDate", thruMs).toString() }.getOrDefault(share.json))
+            true
+        }
+        if (changed) app?.let { save(it) }
+    }
+
+    /** Whether the phone may read the location with the app in the background ("Allow all the time"). */
+    fun background(context: Context): Boolean = permitted(context) &&
+        (Build.VERSION.SDK_INT < 29 ||
+            context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED)
 
     /** The share sent from here by its key, as it is now; null once it is no longer sent. */
     @Synchronized
@@ -169,7 +360,7 @@ object LocationShare {
 
     internal fun notificationsShown(context: Context): Boolean {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
-        val channel = context.getSystemService(NotificationManager::class.java)?.getNotificationChannel(CHANNEL)
+        val channel = context.getSystemService(NotificationManager::class.java)?.getNotificationChannel(channelId(context))
         return channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE
     }
 
@@ -233,23 +424,33 @@ object LocationShare {
         val app = context.applicationContext
         val share = Sent.of(json) ?: return "unavailable"
         ensureChannel(app)
-        if (!LocationRules.mayStart(foreground, permitted(app), notificationsShown(app))) {
+        val before = synchronized(this) { revision }
+        val consented = held.take(share.scope, System.currentTimeMillis())
+        if (!LocationRules.mayStart(foreground || consented, permitted(app), notificationsShown(app))) {
             Log.i(TAG, "Share ${share.shareId} is not sent by the service: the app is not in front, or location or notifications are off")
             return "unavailable"
         }
-        if (!confirm(app, share)) {
+        if (!consented && !confirm(app, share)) {
             Log.i(TAG, "Share ${share.shareId} is not sent from this phone: the person said Not now")
             return "declined"
         }
         // sent from now on, no longer paused (a share whose audience changed, confirmed again from the page)
+        this.app = app
         val nonePaused = synchronized(this) {
+            if (before != revision) return "declined"
+            val previous = shares[share.key] ?: stored(app).find { it.key == share.key }
+            if (previous != null && previous.scope != share.scope) LocationQueue.drop(app, share.key)
             shares[share.key] = share
             paused.remove(share.key)
             paused.isEmpty()
         }
+        save(app)
         if (nonePaused) app.getSystemService(NotificationManager::class.java)?.cancel(PAUSED_ID)
         return try {
             ContextCompat.startForegroundService(app, Intent(app, LocationShareService::class.java))
+            // after the share started: what keeps it on through a restart and the phone's battery saving, each said
+            // first in the app's own words
+            confirming { keepOn(app) }
             "started"
         } catch (err: Exception) {
             Log.w(TAG, "The location service did not start: ${err.message}")
@@ -267,7 +468,8 @@ object LocationShare {
     private fun confirm(context: Context, share: Sent): Boolean {
         val activity = CallManager.appActivity() ?: return false
         val whom = LocationRules.confirmWhom(share.audience) ?: context.getString(R.string.location_confirm_whom_default)
-        val until = share.untilText.ifBlank { LocationRules.untilFallback(share.thruMs, System.currentTimeMillis()) }
+        val until = if (share.ongoing) context.getString(R.string.location_until_stopped)
+            else LocationRules.untilFallback(share.thruMs, System.currentTimeMillis(), h24 = android.text.format.DateFormat.is24HourFormat(context))
         val text = context.getString(
             if (share.approximate) R.string.location_confirm_text_approximate else R.string.location_confirm_text, whom, until
         )
@@ -336,6 +538,7 @@ object LocationShare {
      * A share whose audience grew after the person's Send (`audienceChanged`): no longer sent, kept to confirm, and a
      * notification asks the person to open the app, where [confirmPaused] asks again with the server's words.
      */
+    @Synchronized
     internal fun pause(context: Context, share: Sent) {
         if (!remove(share.key)) return
         synchronized(this) { paused[share.key] = share }
@@ -344,7 +547,7 @@ object LocationShare {
             PendingIntent.getActivity(context, 2, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
         val text = context.getString(R.string.location_paused_text)
-        val notification = NotificationCompat.Builder(context, CHANNEL)
+        val notification = NotificationCompat.Builder(context, channelId(context))
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle(context.getString(R.string.location_paused_title))
             .setContentText(text)
@@ -376,7 +579,7 @@ object LocationShare {
             val dir = Native.dataDir(app)
             val keys = synchronized(this) { paused.keys.toList() }
             for (key in keys) {
-                val was = synchronized(this) { paused.remove(key) } ?: continue
+                val was = synchronized(this) { paused[key] } ?: continue
                 val read = try {
                     JSONObject(Native.readLocationShare(dir, was.account, was.shareId) ?: "{}")
                 } catch (err: Throwable) {
@@ -386,29 +589,33 @@ object LocationShare {
                 val share = json?.let { Sent.of(it) }
                 when (LocationRules.readOutcome(read.optString("state"), share != null)) {
                     "gone" -> {
+                        synchronized(this) { paused.remove(key, was) }
                         Log.i(TAG, "Share ${was.shareId} is no longer this device's to send: let go")
                         continue
                     }
                     "retry" -> {
                         // no network, no client or no answer: kept, asked again at the next resume
                         Log.i(TAG, "Share ${was.shareId} was not read again: kept paused")
-                        synchronized(this) { paused.putIfAbsent(key, was) }
                         continue
                     }
                 }
-                if (share == null) continue
+                if (share == null || share.key != key || synchronized(this) { paused[key] !== was }) continue
                 if (!notificationsShown(app) || !permitted(app) || !confirm(app, share)) {
+                    if (!synchronized(this) { paused.remove(key, was) }) continue
                     Log.i(TAG, "Share ${share.shareId}'s new audience was not confirmed: it stops")
-                    LocationStops.add(app, share.account, share.shareId, share.thruMs)
+                    LocationStops.add(app, share.account, share.shareId, share.stopDeadline)
                     continue
                 }
-                try {
-                    Native.beginLocation(json)
-                } catch (err: Throwable) {
-                    Log.w(TAG, "Rust did not take share ${share.shareId} again: ${err.message}")
-                    continue
+                val resumed = synchronized(this) {
+                    if (paused[key] !== was || !runCatching { Native.beginLocation(json) }.getOrDefault(false)) false
+                    else {
+                        paused.remove(key)
+                        shares[key] = share
+                        save(app)
+                        true
+                    }
                 }
-                synchronized(this) { shares[share.key] = share }
+                if (!resumed) continue
                 try {
                     ContextCompat.startForegroundService(app, Intent(app, LocationShareService::class.java))
                 } catch (err: Exception) {
@@ -420,17 +627,191 @@ object LocationShare {
         }
     }
 
+    /**
+     * After a share starts, with the app in front: the two settings that keep it on, each explained in the app's own
+     * dialog before Android's screen, and each asked only while it is not given. "Allow all the time" (location in the
+     * background) lets a phone restart send the share again; leaving the app out of battery optimization keeps Android,
+     * and the phone maker's own battery saving, from stopping it in the background. Not now leaves it as it is; the
+     * share is sent either way while the phone stays on.
+     */
+    private fun keepOn(context: Context) {
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!background(app) && Build.VERSION.SDK_INT >= 29) {
+            if (ask(app, R.string.location_background_title, R.string.location_background_text)) {
+                val bg = Manifest.permission.ACCESS_BACKGROUND_LOCATION
+                val activity = CallManager.appActivity()
+                Handler(Looper.getMainLooper()).post {
+                    try {
+                        // asked once by Android's own dialog (on Android 11+ it opens the app's location setting);
+                        // after that, the app's settings, where the person chooses Allow all the time
+                        if (activity != null && (!prefs.getBoolean("askedBackground", false) || activity.shouldShowRequestPermissionRationale(bg))) {
+                            prefs.edit().putBoolean("askedBackground", true).apply()
+                            activity.requestPermissions(arrayOf(bg), ASK_BACKGROUND)
+                        } else fix(app)
+                    } catch (err: Exception) {
+                        Log.w(TAG, "The background location question did not open: ${err.message}")
+                    }
+                }
+            }
+        }
+        val power = app.getSystemService(android.os.PowerManager::class.java)
+        if (power != null && !power.isIgnoringBatteryOptimizations(app.packageName)) {
+            if (ask(app, R.string.location_battery_title, R.string.location_battery_text)) {
+                try {
+                    app.startActivity(
+                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${app.packageName}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (err: Exception) {
+                    // a phone with no such screen: the list of apps, where the person finds this one
+                    try {
+                        app.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) {
+                        Log.w(TAG, "The battery optimization setting did not open: ${err.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    /** The app's own question, Continue or Not now, on the app in front; whether the person said Continue. */
+    private fun ask(context: Context, title: Int, text: Int): Boolean {
+        val activity = CallManager.appActivity() ?: return false
+        val waiting = CountDownLatch(1)
+        var yes = false
+        Handler(Looper.getMainLooper()).post {
+            if (activity.isFinishing || activity.isDestroyed) {
+                waiting.countDown()
+                return@post
+            }
+            val label = context.applicationInfo.loadLabel(context.packageManager).toString()
+            ObscuredTouches.show(
+                android.app.AlertDialog.Builder(activity)
+                    .setTitle(title)
+                    .setMessage(context.getString(text, label))
+                    .setPositiveButton(R.string.ask_continue) { _, _ -> yes = true }
+                    .setNegativeButton(R.string.ask_not_now, null)
+                    .setOnDismissListener { waiting.countDown() }
+            )
+        }
+        waiting.await(ASK_WAIT_S * 5, TimeUnit.SECONDS)
+        return yes
+    }
+
+    /**
+     * A phone restart ([LocationBoot]): the shares that were on are sent again when the app may read the location in
+     * the background, with a notice that says so; else they wait, a notice says so, and the next app open asks to
+     * resume them ([appOpened]).
+     */
+    internal fun booted(context: Context) {
+        val app = context.applicationContext
+        val kept = saved(app)
+        if (kept.isEmpty()) return
+        ensureChannel(app)
+        val resumed = background(app) && notificationsShown(app) && restore(app, "restart").isNotEmpty() && try {
+            ContextCompat.startForegroundService(app, Intent(app, LocationShareService::class.java))
+            true
+        } catch (err: Exception) {
+            Log.w(TAG, "The location service did not start after a restart: ${err.message}")
+            unload()
+            false
+        }
+        notice(
+            app,
+            if (resumed) R.string.location_restart_resumed_title else R.string.location_restart_paused_title,
+            if (resumed) R.string.location_restart_resumed_text else R.string.location_restart_paused_text
+        )
+        Log.i(TAG, if (resumed) "Sharing resumed after a phone restart" else "Sharing waits for the app after a phone restart")
+    }
+
+    private fun notice(context: Context, title: Int, text: Int) {
+        val open = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+            PendingIntent.getActivity(context, 3, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        }
+        val words = context.getString(text)
+        val notification = NotificationCompat.Builder(context, channelId(context))
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle(context.getString(title))
+            .setContentText(words)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(words))
+            .setAutoCancel(true)
+            .apply { if (open != null) setContentIntent(open) }
+            .build()
+        try {
+            context.getSystemService(NotificationManager::class.java)?.notify(RESTART_ID, notification)
+        } catch (err: SecurityException) {
+            Log.i(TAG, "The restart notice is not shown: ${err.message}")
+        }
+    }
+
+    /**
+     * The app in front ([MainActivity.onResume]) after a phone restart that could not send the shares again: a dialog
+     * says so, with Resume (sent again from now, the app in front) and the reason (Allow all the time). Once.
+     */
+    fun appOpened(activity: android.app.Activity) {
+        val app = activity.applicationContext
+        val kept = saved(app).filter { current(it.key) == null }
+        if (kept.isEmpty() || resuming) return
+        // Also cover process death without a boot broadcast or a sticky service restart.
+        resuming = true
+        app.getSystemService(NotificationManager::class.java)?.cancel(RESTART_ID)
+        ObscuredTouches.show(
+            android.app.AlertDialog.Builder(activity)
+                .setOnDismissListener { resuming = false }
+                .setTitle(R.string.location_restart_paused_title)
+                .setMessage(R.string.location_restart_notice)
+                .setPositiveButton(R.string.location_resume) { _, _ ->
+                    if (permitted(app) && notificationsShown(app) && restore(app, "app open").isNotEmpty()) {
+                        try {
+                            ContextCompat.startForegroundService(app, Intent(app, LocationShareService::class.java))
+                            confirming { keepOn(app) }
+                        } catch (err: Exception) {
+                            Log.w(TAG, "The location service did not start again: ${err.message}")
+                            unload()
+                        }
+                    }
+                }
+                .setNegativeButton(R.string.location_stop) { _, _ ->
+                    // the person chose Stop: each share stopped on its server, durably
+                    for (share in kept) {
+                        stop(app, share.account, share.shareId)
+                        LocationStops.add(app, share.account, share.shareId, share.stopDeadline)
+                    }
+                }
+        )
+    }
+
+    /** How many fixes wait for a network, each share of `account` sent from here by its id (a page of the app asks). */
+    @JvmStatic
+    fun waiting(context: Context, account: String): JSONObject {
+        val out = JSONObject()
+        for (share in sent().filter { it.account == account }) out.put(share.shareId, LocationQueue.count(share.key))
+        return out
+    }
+
+    /** Native code only, after the person has approved this exact share on a native screen. */
+    @JvmStatic
+    fun consentHeld(share: Sent, untilMs: Long) = held.hold(share.scope, untilMs, System.currentTimeMillis())
+
+    @JvmStatic
+    fun consentEnd(account: String) = held.revoke(account)
+
     /** The page stopped a share, or it is sent elsewhere now (`location_share_stop`): no longer sent from here. */
     @JvmStatic
     fun stop(context: Context, account: String, shareId: String) {
-        if (remove(LocationRules.stopKey(account, shareId))) changed(context.applicationContext)
+        if (remove(LocationRules.stopKey(account, shareId), context.applicationContext)) changed(context.applicationContext)
+        if (sent().isEmpty()) context.applicationContext.getSystemService(NotificationManager::class.java)?.cancel(RESTART_ID)
     }
 
     /** `account` is signed out or removed: none of its shares is sent from here. */
     @JvmStatic
+    @Synchronized
     fun forgetAccount(context: Context, account: String) {
-        val keys = sent().filter { it.account == account }.map { it.key }
-        keys.forEach { remove(it) }
+        revision++
+        held.revoke(account)
+        val keys = (stored(context) + sent() + paused.values).distinctBy { it.key }.filter { it.account == account }.map { it.key }
+        keys.forEach { remove(it, context.applicationContext) }
         if (keys.isNotEmpty()) changed(context.applicationContext)
     }
 
@@ -438,11 +819,15 @@ object LocationShare {
      * The person's Stop, notifications turned off, or the permission gone while the process lives on: every share sent
      * from here is no longer sent, and is stopped on its server, durably ([LocationStops]: tried until the server confirms, with a "Stopping" notification until then).
      */
+    @Synchronized
     internal fun stopAll(context: Context) {
-        val sent = sent()
+        revision++
+        held.revoke()
+        app = context.applicationContext
+        val sent = (sent() + paused.values + stored(context)).distinctBy { it.key }
         for (share in sent) {
             remove(share.key)
-            LocationStops.add(context, share.account, share.shareId, share.thruMs)
+            LocationStops.add(context, share.account, share.shareId, share.stopDeadline)
         }
         if (sent.isNotEmpty()) Log.i(TAG, "Stop: ${sent.size} shares are no longer sent, and are stopped on their servers")
     }
@@ -478,8 +863,29 @@ object LocationShare {
         }
     }
 
+    /**
+     * The notifications' channel. An app whose build names an extra button ([ACTION_EXTRA]) uses a channel of default
+     * importance with no sound or vibration: Android shows a low-importance notification nowhere on the lock screen,
+     * and the button is for the person with a locked phone too.
+     */
+    internal fun channelId(context: Context): String =
+        if (context.getString(R.string.location_notification_action).isBlank()) CHANNEL else LOCK_CHANNEL
+
+    internal const val LOCK_CHANNEL = "location-sharing-lock"
+
     internal fun ensureChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (channelId(context) == LOCK_CHANNEL) {
+            if (manager.getNotificationChannel(LOCK_CHANNEL) == null) manager.createNotificationChannel(
+                NotificationChannel(LOCK_CHANNEL, context.getString(R.string.channel_location), NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = context.getString(R.string.channel_location_about)
+                    setSound(null, null)
+                    enableVibration(false)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+                }
+            )
+            return
+        }
         if (manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, context.getString(R.string.channel_location), NotificationManager.IMPORTANCE_LOW).apply {
@@ -504,54 +910,80 @@ object LocationShare {
             PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
         val last = sent.maxByOrNull { it.thruMs }
-        val until = last?.untilText?.ifBlank { null } ?: LocationRules.untilFallback(last?.thruMs ?: System.currentTimeMillis(), System.currentTimeMillis())
-        val text = LocationRules.notificationText(sent.map { it.audience }, until)
-        return NotificationCompat.Builder(context, CHANNEL)
+        val until = if (sent.isNotEmpty() && sent.all { it.ongoing }) context.getString(R.string.location_until_stopped)
+            else LocationRules.untilFallback(last?.thruMs ?: System.currentTimeMillis(), System.currentTimeMillis(),
+                h24 = android.text.format.DateFormat.is24HourFormat(context))
+        val waiting = LocationRules.waitingText(sent.sumOf { LocationQueue.count(it.key) })
+        val text = LocationRules.notificationText(sent.map { it.audience }, until) + (waiting?.let { "\n$it" } ?: "")
+        return NotificationCompat.Builder(context, channelId(context))
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle(context.getString(R.string.location_sharing_title))
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .apply { if (open != null) setContentIntent(open) }
             .setDeleteIntent(serviceIntent(context, ACTION_REPOST, 1))
             .addAction(0, context.getString(R.string.location_stop), serviceIntent(context, ACTION_STOP, 0))
+            .apply { extraAction(context)?.let { addAction(0, context.getString(R.string.location_notification_action), it) } }
             .build()
+    }
+
+    /** The app's own button on the notification ([ACTION_EXTRA]), when its build names one. */
+    private fun extraAction(context: Context): PendingIntent? {
+        if (context.getString(R.string.location_notification_action).isBlank()) return null
+        val open = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
+        open.action = ACTION_EXTRA
+        open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return PendingIntent.getActivity(context, 5, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 }
 
 /**
  * The foreground service of type location that sends the shares of [LocationShare] (plans/archive/Location-Sharing.md §3.4):
  * Android's LocationManager (no Google Play services), at the interval and accuracy [LocationRules] choose from the
- * shares (a few seconds moving, longer still, an approximate share's own interval at a low-power, approximate
- * accuracy), each fix handed to Rust on the location thread, at most one report a share queued or under way, and what
- * it came to read back: a stopped share goes, a point that waits is sent again when its wait is over. A check each half
- * minute ends a share at its end, every share when the permission is gone, and every share (stopped on its server) when
- * notifications are off, else posts the notification again. Started only by [LocationShare.start]; not sticky, so a
- * process Android ended does not start it again in the background.
+ * shares: a fix every few seconds while the phone moves, one every few minutes at balanced accuracy once it was still
+ * for two minutes, and fast again as soon as the significant motion sensor (where the phone has one) or a fix says it
+ * moves. Each fix, with the battery level, is first kept in [LocationQueue] (encrypted, a week at most), then sent in
+ * the order it was taken: one batch of what waits, or one at a time to a server with no batch transition, on the
+ * location thread; a fix the server took is let go, none is sent twice, and a network that comes back sends what waits
+ * at once. A check each half minute ends a share at its end (an ongoing share's end is the server's), every share when
+ * the permission is gone, and every share (stopped on its server) when notifications are off, else posts the
+ * notification again, with the number of positions waiting to send. Started by [LocationShare.start], by a phone
+ * restart ([LocationBoot]) and by Android again after it ended the process (sticky), each time with the shares the
+ * person had on.
  */
 class LocationShareService : Service(), LocationListener {
     companion object {
         const val ACTION_CHANGED = "org.moqui.mobile.LOCATION_CHANGED"
         private const val CHECK_MS = 30_000L
+        /** The most fixes of a share in one batch (`report#Positions` takes 500). */
+        private const val BATCH = 500
     }
 
     private val main = Handler(Looper.getMainLooper())
     private var manager: LocationManager? = null
     private var asked: Triple<String, Long, String>? = null
     private var moving = true
+    /** When a fix or the motion sensor last showed the phone moving. */
+    private var movedAt = System.currentTimeMillis()
     private var last: Location? = null
-    private var inForeground = false
-    private val waiting = HashSet<String>()
-    /** The shares with a report under way, and the newest fix that came meanwhile for each (one queued at most). */
+    @Volatile private var inForeground = false
+    /** The shares with a report under way. */
     private val inFlight = HashSet<String>()
-    private val queued = HashMap<String, String>()
+    /** The shares whose next send is set for later (a wait the server or the interval asked). */
+    private val scheduled = HashMap<String, Runnable>()
+    /** The shares whose server has no batch transition: their fixes go one at a time. */
+    private val single = HashSet<String>()
+    private var network: ConnectivityManager.NetworkCallback? = null
+    private var motion: TriggerEventListener? = null
     private val check = object : Runnable {
         override fun run() {
             checkShares()
-            main.postDelayed(this, CHECK_MS)
+            if (inForeground) main.postDelayed(this, CHECK_MS)
         }
     }
 
@@ -564,7 +996,16 @@ class LocationShareService : Service(), LocationListener {
             end()
             return START_NOT_STICKY
         }
+        // started again by Android after it ended the process: the shares the person had on, when the app may still
+        // read the location in the background
+        if (intent == null && LocationShare.sent().isEmpty() && LocationShare.background(this) && LocationShare.notificationsShown(this)) {
+            LocationShare.restore(this, "service restart")
+        }
         val sent = LocationShare.sent()
+        if (sent.isNotEmpty() && (!LocationShare.permitted(this) || !LocationShare.notificationsShown(this))) {
+            dropAll()
+            return START_NOT_STICKY
+        }
         if (!inForeground) {
             // in the foreground at once, as Android asks of a service started for the foreground, even to end
             try {
@@ -578,7 +1019,7 @@ class LocationShareService : Service(), LocationListener {
             } catch (err: Exception) {
                 // Android refused (not started from the app in front, or no permission): nothing is sent from here
                 Log.w(LocationShare.TAG, "The location service could not run: ${err.message}")
-                sent.forEach { LocationShare.remove(it.key) }
+                LocationShare.unload()
                 end()
                 return START_NOT_STICKY
             }
@@ -590,9 +1031,11 @@ class LocationShareService : Service(), LocationListener {
         // a change, a dismissed notification (ACTION_REPOST) or a new share: the notification again, and the fixes
         post(sent)
         listen()
+        watchNetwork()
+        for (share in sent) flush(share.key)
         main.removeCallbacks(check)
         main.postDelayed(check, CHECK_MS)
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     private fun post(sent: List<LocationShare.Sent>) {
@@ -615,7 +1058,10 @@ class LocationShareService : Service(), LocationListener {
             return
         }
         val interval = LocationRules.serviceIntervalMs(sent.map { it.approximate to it.intervalMs }, moving)
-        val quality = LocationRules.quality(exact)
+        // still: balanced accuracy (Wi-Fi and cell), the GPS off between fixes, when the motion sensor can wake it;
+        // without the sensor a fix at the still interval is what shows the phone moving again
+        val motionSensor = getSystemService(SensorManager::class.java)?.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION) != null
+        val quality = if (moving) LocationRules.quality(exact) else LocationRules.stillQuality(exact, motionSensor)
         if (asked == Triple(provider, interval, quality)) return
         try {
             lm.removeUpdates(this)
@@ -628,34 +1074,113 @@ class LocationShareService : Service(), LocationListener {
                 lm.requestLocationUpdates(provider, interval, 0f, this, Looper.getMainLooper())
             }
             asked = Triple(provider, interval, quality)
+            Log.i(LocationShare.TAG, "Location asked every ${interval / 1000} s (${if (moving) "moving" else "still"})")
         } catch (err: SecurityException) {
             // a provider this permission does not reach: wait for one (a provider turned on), as with none; the
             // half-minute check stops the shares once the permission is gone
             Log.i(LocationShare.TAG, "The location provider $provider is not allowed: the shares wait for one")
             asked = null
         }
+        if (!moving) armMotion() else disarmMotion()
+    }
+
+    /** Still: the significant motion sensor says when the phone moves again, and the fixes speed up at once. */
+    private fun armMotion() {
+        if (motion != null) return
+        val sensors = getSystemService(SensorManager::class.java) ?: return
+        val sensor = sensors.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION) ?: return
+        val listener = object : TriggerEventListener() {
+            override fun onTrigger(event: TriggerEvent?) {
+                main.post {
+                    motion = null
+                    movedAt = System.currentTimeMillis()
+                    if (!moving) {
+                        Log.i(LocationShare.TAG, "Significant motion: the fixes speed up")
+                        moving = true
+                        listen()
+                    }
+                }
+            }
+        }
+        if (sensors.requestTriggerSensor(listener, sensor)) motion = listener
+    }
+
+    private fun disarmMotion() {
+        val listener = motion ?: return
+        motion = null
+        getSystemService(SensorManager::class.java)?.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)?.let {
+            getSystemService(SensorManager::class.java)?.cancelTriggerSensor(listener, it)
+        }
+    }
+
+    /** A network that comes back sends at once what waits, rather than at the next retry. */
+    private fun watchNetwork() {
+        if (network != null) return
+        val connectivity = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(net: Network) {
+                main.post {
+                    for (share in LocationShare.sent()) {
+                        scheduled.remove(share.key)?.let { main.removeCallbacks(it) }
+                        flush(share.key)
+                    }
+                }
+            }
+        }
+        try {
+            connectivity.registerDefaultNetworkCallback(callback)
+            network = callback
+        } catch (err: Exception) {
+            Log.i(LocationShare.TAG, "The network is not watched: ${err.message}")
+        }
+    }
+
+    /** The battery level now, a whole percent; null when the phone does not say. */
+    private fun battery(): Int? {
+        val level = getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: return null
+        return level.takeIf { it in 0..100 }
     }
 
     override fun onLocationChanged(location: Location) {
         val before = last
         last = location
-        val nowMoving = LocationRules.moving(
+        val now = System.currentTimeMillis()
+        val movedNow = LocationRules.moving(
             if (location.hasSpeed()) location.speed.toDouble() else null,
             before?.let { LocationRules.metres(it.latitude, it.longitude, location.latitude, location.longitude) }
         )
+        if (movedNow) movedAt = now
+        val nowMoving = movedNow || !LocationRules.still(movedAt, now)
         if (nowMoving != moving) {
             moving = nowMoving
             listen()
         }
-        val fix = JSONObject()
-            .put("latitude", location.latitude)
-            .put("longitude", location.longitude)
-            .put("time", location.time)
-        if (location.hasAccuracy()) fix.put("accuracy", location.accuracy.toDouble())
-        if (location.hasBearing()) fix.put("heading", location.bearing.toDouble())
-        if (location.hasSpeed()) fix.put("speed", location.speed.toDouble())
-        for (share in LocationShare.sent()) report(share, fix.toString())
+        val time = location.time
+        if (!LocationRules.validFix(location.latitude, location.longitude, time.toDouble(), time, now)) return
+        val fix = JSONObject().put("latitude", location.latitude).put("longitude", location.longitude).put("time", time)
+        if (location.hasAccuracy() && location.accuracy.isFinite()) fix.put("accuracy", location.accuracy.toDouble())
+        if (location.hasBearing() && location.bearing.isFinite()) fix.put("heading", location.bearing.toDouble())
+        if (location.hasSpeed() && location.speed.isFinite()) fix.put("speed", location.speed.toDouble())
+        battery()?.let { fix.put("battery", it) }
+        val text = fix.toString()
+        for (share in LocationShare.sent()) {
+            LocationQueue.submit {
+                if (!active(share)) return@submit
+                val kept = LocationShare.filtered(applicationContext, share, text, time) ?: return@submit
+                LocationQueue.store(applicationContext).add(share.key, kept, share.keepTrail)
+                main.post {
+                    if (active(share)) {
+                        flush(share.key)
+                        post(LocationShare.sent())
+                    }
+                }
+            }
+        }
     }
+
+    private fun active(share: LocationShare.Sent): Boolean =
+        inForeground && LocationShare.current(share.key)?.generation === share.generation &&
+            System.currentTimeMillis() < share.stopDeadline
 
     @Deprecated("Android's own, before API 29")
     override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
@@ -671,37 +1196,60 @@ class LocationShareService : Service(), LocationListener {
     }
 
     /**
-     * A fix (empty: a point that waited) of `share` to Rust on the location thread, what it came to read here. While a
-     * report of the share is under way the newest fix waits ([LocationRules.queueFix]), so reports never pile up.
+     * What waits for `key`'s share sent to Rust on the location thread: the oldest fixes as one batch, or the oldest
+     * alone to a server with no batch transition; what the server took is let go, and the next send set for when the
+     * interval or the server's wait is over. One report a share under way at most.
      */
-    private fun report(share: LocationShare.Sent, fix: String) {
-        val key = share.key
-        if (key in inFlight) {
-            LocationRules.queueFix(queued, key, fix)
-            return
-        }
-        inFlight.add(key)
-        val dir = Native.dataDir(this)
+    private fun flush(key: String) {
+        if (key in inFlight || key in scheduled) return
+        val share = LocationShare.current(key) ?: return
+        val one = key in single
         val app = applicationContext
-        LocationShare.work {
-            Native.ensure(app)
-            val outcome = try {
-                JSONObject(Native.reportLocation(dir, share.account, share.shareId, fix) ?: "{}")
-            } catch (err: Exception) {
-                JSONObject()
+        inFlight.add(key)
+        LocationQueue.submit {
+            val kept = if (active(share)) LocationQueue.store(app).peek(key, if (one) 1 else BATCH, share.keepTrail) else emptyList()
+            if (kept.isEmpty()) {
+                main.post {
+                    inFlight.remove(key)
+                    if (inForeground && LocationQueue.count(key) > 0 && LocationShare.current(key)?.let { active(it) } == true) flush(key)
+                }
+                return@submit
             }
-            main.post {
-                inFlight.remove(key)
-                // the share as it is now (its end may have changed), or none once it is no longer sent
-                LocationShare.current(key)?.let { took(it, outcome) }
-                queued.remove(key)?.let { next -> LocationShare.current(key)?.let { report(it, next) } }
+            val payload = if (one) kept.first().json else kept.joinToString(",", "[", "]") { it.json }
+            LocationShare.work {
+                val outcome = try {
+                    if (!active(share) || !Native.ensure(app)) JSONObject()
+                    else JSONObject(Native.reportLocation(Native.dataDir(app), share.account, share.shareId, payload) ?: "{}")
+                } catch (err: Exception) {
+                    JSONObject()
+                }
+                LocationQueue.submit {
+                    if (active(share)) {
+                        val first = kept.first().time
+                        when (outcome.optString("state")) {
+                            "sent" -> LocationQueue.store(app).taken(key, outcome.optLong("through", first).coerceAtMost(kept.last().time))
+                            "dropped" -> LocationQueue.store(app).taken(key, first)
+                        }
+                    }
+                    main.post {
+                        inFlight.remove(key)
+                        if (active(share)) took(share, outcome)
+                        else if (inForeground && LocationShare.current(key)?.generation !== share.generation) flush(key)
+                    }
+                }
             }
         }
     }
 
     private fun took(share: LocationShare.Sent, outcome: JSONObject) {
+        val key = share.key
         val state = outcome.optString("state")
-        val reason = LocationRules.stopReason(share.thruMs, System.currentTimeMillis(), true, true, state, outcome.optString("reason"))
+        val thru = outcome.optLong("thruDate", 0L)
+        if (thru > 0) LocationShare.moved(key, thru)
+        val now = LocationShare.current(key) ?: share
+        val reason = LocationRules.stopReason(
+            if (now.ongoing) Long.MAX_VALUE else now.thruMs, System.currentTimeMillis(), true, true, state, outcome.optString("reason")
+        )
         if (reason == "audienceChanged") {
             // the audience grew after the person's Send: not sent until they confirm it in the app
             Log.i(LocationShare.TAG, "Share ${share.shareId}'s audience grew: paused until the person confirms it")
@@ -711,23 +1259,38 @@ class LocationShareService : Service(), LocationListener {
         }
         if (reason != null) {
             Log.i(LocationShare.TAG, "Share ${share.shareId} is no longer sent from here: $reason")
-            if (LocationShare.remove(share.key)) changedHere()
+            if (LocationShare.remove(key)) changedHere()
             return
         }
-        // a point waits (the interval, a 429, no network): sent again when the wait is over, once a share
-        if (state == "waiting" && waiting.add(share.key)) {
-            val key = share.key
-            main.postDelayed({
-                waiting.remove(key)
-                LocationShare.current(key)?.let { report(it, "") }
-            }, outcome.optLong("waitMs", 5_000L).coerceIn(0L, 3_600_000L))
+        if (state == "unsupported") {
+            Log.i(LocationShare.TAG, "Share ${share.shareId}'s server takes no batch: one position at a time")
+            single.add(key)
+            flush(key)
+            return
         }
+        val left = LocationQueue.count(key)
+        post(LocationShare.sent())
+        if (left == 0) return
+        // what is left goes when the wait is over: the server's, or the share's interval
+        val wait = if (state == "waiting") outcome.optLong("waitMs", 5_000L) else share.intervalMs
+        later(key, wait.coerceIn(0L, 3_600_000L))
+    }
+
+    private fun later(key: String, waitMs: Long) {
+        scheduled.remove(key)?.let { main.removeCallbacks(it) }
+        val run = Runnable {
+            scheduled.remove(key)
+            flush(key)
+        }
+        scheduled[key] = run
+        main.postDelayed(run, waitMs)
     }
 
     /**
-     * Each share at its end; every share once the permission is gone; and the notification: with notifications off
-     * (Android 13+ lets the person turn them off during a share) every share is stopped on its server, since none is
-     * sent without it showing; else it is posted again, so a dismissed one comes back.
+     * Each share at its end (not an ongoing one: its server moves its end); every share once the permission is gone;
+     * and the notification: with notifications off (Android 13+ lets the person turn them off during a share) every
+     * share is stopped on its server, since none is sent without it showing; else it is posted again, so a dismissed
+     * one comes back. Still or moving again, by the time since the phone last moved.
      */
     private fun checkShares() {
         val now = System.currentTimeMillis()
@@ -739,8 +1302,8 @@ class LocationShareService : Service(), LocationListener {
         }
         var gone = false
         for (share in LocationShare.sent()) {
-            val reason = LocationRules.stopReason(share.thruMs, now, true, true, null, null) ?: continue
-            Log.i(LocationShare.TAG, "Share ${share.shareId} is no longer sent from here: $reason")
+            if (!LocationRules.endsHere(share.ongoing, share.thruMs, now)) continue
+            Log.i(LocationShare.TAG, "Share ${share.shareId} is no longer sent from here: ended")
             gone = LocationShare.remove(share.key) || gone
         }
         if (LocationRules.notificationCheck(LocationShare.notificationsShown(this)) == "stop") {
@@ -748,6 +1311,10 @@ class LocationShareService : Service(), LocationListener {
             LocationShare.stopAll(this)
             end()
             return
+        }
+        if (moving && LocationRules.still(movedAt, now)) {
+            moving = false
+            listen()
         }
         if (gone) changedHere() else post(LocationShare.sent())
     }
@@ -770,29 +1337,46 @@ class LocationShareService : Service(), LocationListener {
         listen()
     }
 
-    private fun end() {
+    private fun release() {
+        inForeground = false
         main.removeCallbacksAndMessages(null)
         try {
             manager?.removeUpdates(this)
         } catch (_: Exception) {
         }
+        disarmMotion()
+        network?.let { callback -> runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) } }
+        network = null
+    }
+
+    private fun end() {
+        release()
         asked = null
         inFlight.clear()
-        queued.clear()
-        waiting.clear()
+        scheduled.clear()
         stopForeground(STOP_FOREGROUND_REMOVE)
         inForeground = false
         stopSelf()
+        // and the restart's "Location sharing resumed" notice: it said the shares are sent, which they no longer are
         getSystemService(NotificationManager::class.java)?.cancel(LocationShare.NOTIFICATION_ID)
+        getSystemService(NotificationManager::class.java)?.cancel(LocationShare.RESTART_ID)
     }
 
     override fun onDestroy() {
-        main.removeCallbacksAndMessages(null)
-        try {
-            manager?.removeUpdates(this)
-        } catch (_: Exception) {
-        }
+        release()
         getSystemService(NotificationManager::class.java)?.cancel(LocationShare.NOTIFICATION_ID)
         super.onDestroy()
+    }
+}
+
+/**
+ * A phone restart, or an update of the app (which ends its process): the shares the person had on are sent again
+ * ([LocationShare.booted]), or wait for the next app open with a notice that says why.
+ */
+class LocationBoot : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED && LocationShare.sent().isNotEmpty()) return
+        LocationShare.booted(context)
     }
 }

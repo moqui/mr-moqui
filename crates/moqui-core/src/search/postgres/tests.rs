@@ -364,6 +364,30 @@ fn a_day_partitioned_table_conflicts_on_its_key_and_does_not_set_it() {
     );
     assert!(!statement.contains(r#""f_start" = EXCLUDED"#), "{statement}");
     assert!(statement.contains(r#""f_name" = EXCLUDED."f_name""#), "{statement}");
+
+    let sql = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let tx = TransactionManager::new(
+        Arc::new(Recording(Arc::clone(&sql))),
+        crate::transaction::PoolConfig {
+            min: 0,
+            max: 2,
+            reserve: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let backend = PostgresBackend::open(tx, None).unwrap();
+    let create_metrics = backend.create_statements_for(&metrics, "\"search\".\"otel_metrics\"", None);
+    assert!(
+        create_metrics
+            .iter()
+            .any(|stmt| stmt.contains(r#"("f_granularity", "f_bucket_start")"#)),
+        "expected composite (granularity, bucket_start) index: {create_metrics:?}"
+    );
+    assert!(
+        !create_metrics.iter().any(|stmt| stmt.contains("USING gin (all_text)")),
+        "otel_metrics should skip all_text GIN index: {create_metrics:?}"
+    );
 }
 
 /// A database with no rows that records the statements it is sent.
@@ -444,9 +468,9 @@ fn a_search_statement_runs_under_its_own_time_limit() {
         text: "SELECT 1".to_string(),
         params: Vec::new(),
     };
-    super::bounded_query(&tx, &sql).unwrap();
+    super::bounded_query(&tx, &sql, &[]).unwrap();
     assert_eq!(
-        *lock(&seen),
+        std::mem::take(&mut *lock(&seen)),
         [
             "SELECT setting FROM pg_settings WHERE name = 'statement_timeout'",
             "SET LOCAL statement_timeout = '10000'",
@@ -454,4 +478,88 @@ fn a_search_statement_runs_under_its_own_time_limit() {
             "SET LOCAL statement_timeout TO DEFAULT"
         ]
     );
+
+    // A nearest-neighbor statement also runs with the index settings of its limit, for that statement alone.
+    super::bounded_query(&tx, &sql, &semantic_settings((1, 0, 0), 120)).unwrap();
+    assert_eq!(
+        *lock(&seen),
+        [
+            "SELECT setting FROM pg_settings WHERE name = 'statement_timeout'",
+            "SET LOCAL statement_timeout = '10000'",
+            "SET LOCAL hnsw.ef_search = '120'",
+            "SET LOCAL hnsw.iterative_scan = 'strict_order'",
+            "SELECT 1",
+            "SET LOCAL hnsw.ef_search TO DEFAULT",
+            "SET LOCAL hnsw.iterative_scan TO DEFAULT",
+            "SET LOCAL statement_timeout TO DEFAULT"
+        ]
+    );
+}
+
+/// The index looks at as many candidates as the search wants hits, within what pgvector allows, and from 0.8 it goes
+/// on scanning when a filter removed candidates, so a filtered search still finds its full count.
+#[test]
+fn the_index_settings_follow_the_limit_and_the_pgvector_version() {
+    let ef = |version, k| semantic_settings(version, k);
+    assert_eq!(ef((0, 7, 4), 10), [("hnsw.ef_search", "40".to_string())]);
+    assert_eq!(
+        ef((0, 8, 0), 200),
+        [
+            ("hnsw.ef_search", "200".to_string()),
+            ("hnsw.iterative_scan", "strict_order".to_string())
+        ]
+    );
+    assert_eq!(ef((1, 0, 0), 5000)[0], ("hnsw.ef_search", "1000".to_string()));
+}
+
+/// The vector columns and their three indexes: the columns carry the type, and the index names are short, apart
+/// per kind, and made from the table's name, so they are found again on any later start.
+#[test]
+fn vector_columns_and_indexes_are_named_from_the_table() {
+    let mapping = mapping("TestDoc", "test_doc");
+    let small = VectorStore {
+        representation: "halfvec".into(),
+        dimensions: 256,
+    };
+    let large = VectorStore {
+        representation: "halfvec".into(),
+        dimensions: 1024,
+    };
+    assert_ne!(
+        PostgresBackend::vector_columns(&small),
+        PostgresBackend::vector_columns(&large)
+    );
+    assert_eq!(PostgresBackend::vector_columns(&large)[0], "embedding halfvec(1024)");
+    let names: Vec<String> = ["hnsw", "wait", "model"]
+        .iter()
+        .map(|kind| PostgresBackend::vector_index_name(&mapping, kind))
+        .collect();
+    assert!(
+        names.iter().all(|name| name.len() <= 63 && name.starts_with("emb_")),
+        "{names:?}"
+    );
+    assert_eq!(names.iter().collect::<std::collections::BTreeSet<_>>().len(), 3);
+    assert_ne!(
+        names[0],
+        PostgresBackend::vector_index_name(&self::mapping("TestDoc", "other_doc"), "hnsw")
+    );
+    let indexes = PostgresBackend::vector_indexes(&mapping, "\"search\".\"test_doc\"", &large);
+    assert_eq!(indexes.len(), 3);
+    assert!(
+        indexes
+            .iter()
+            .all(|sql| sql.starts_with("CREATE INDEX IF NOT EXISTS \"emb_")),
+        "{indexes:?}"
+    );
+    assert!(
+        indexes[0].contains("USING hnsw (embedding halfvec_cosine_ops)"),
+        "{}",
+        indexes[0]
+    );
+    assert!(
+        indexes[1].contains("WHERE embedding_indexed_at IS DISTINCT FROM indexed_at"),
+        "{}",
+        indexes[1]
+    );
+    assert!(indexes[2].contains("(embedding_model)"), "{}", indexes[2]);
 }

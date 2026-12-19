@@ -97,6 +97,36 @@ pub struct FieldDefinition {
     pub deprecated: bool,
 }
 
+/// The dictionary type of a vector field ([`VectorField`]).
+pub const VECTOR_TYPE: &str = "vector";
+
+/// A `type="vector"` field (docs/data/Vector-Search.md): an embedding of the row, kept in a column the framework adds
+/// beside the table where the database has `pgvector`, and found with a nearest find. It is not among
+/// [`EntityDefinition::fields`], so no select, write, cache, form, export or service parameter carries it. Its size and
+/// model come from the embedding profile it names, in the conf.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VectorField {
+    pub name: String,
+    /// `column-name`, or the upper-case underscored field name (before database folding). Its three companion columns
+    /// are this name with `_MODEL`, `_AT` and `_HASH`.
+    pub column_name: String,
+    /// `embed-profile`: the conf's `embedding-profile` of that name; `default` when the field names none.
+    pub profile: String,
+    /// `embed-from`: the text fields of the entity the framework embeds, in this order. Empty: the application sets
+    /// the vector.
+    pub embed_from: Vec<String>,
+    /// `vector-index`: false only for `none`, which leaves out the nearest-neighbor index (an exact scan).
+    pub index: bool,
+}
+
+impl VectorField {
+    /// Whether the framework fills the vector (the field names source fields).
+    #[must_use]
+    pub fn framework_filled(&self) -> bool {
+        !self.embed_from.is_empty()
+    }
+}
+
 impl FieldDefinition {
     /// Provenance on a stored row. A similarly named key or business field of another type is unaffected.
     pub fn is_creation_stamp(&self) -> bool {
@@ -239,6 +269,8 @@ pub struct EntityDefinition {
     pub is_view: bool,
     pub short_alias: Option<String>,
     pub fields: Vec<FieldDefinition>,
+    /// The `type="vector"` fields, which are not among `fields` ([`VectorField`]).
+    pub vectors: Vec<VectorField>,
     pub relationships: Vec<Relationship>,
     pub indexes: Vec<IndexDefinition>,
     pub masters: Vec<MasterDefinition>,
@@ -286,6 +318,11 @@ impl EntityDefinition {
 
     pub fn field(&self, name: &str) -> Option<&FieldDefinition> {
         self.fields.iter().find(|field| field.name == name)
+    }
+
+    /// The `type="vector"` field of this name ([`VectorField`]).
+    pub fn vector(&self, name: &str) -> Option<&VectorField> {
+        self.vectors.iter().find(|vector| vector.name == name)
     }
 
     /// Primary key field names. For a view, the aliases of member primary keys.
@@ -961,8 +998,8 @@ fn parse_entity(
     let create_only = is_true(node, "create-only");
     let enable_audit_log = optional_attr(node, "enable-audit-log");
     let no_update_stamp = is_true(node, "no-update-stamp");
-    let mut fields = if is_view {
-        Vec::new()
+    let (mut fields, vectors) = if is_view {
+        (Vec::new(), Vec::new())
     } else {
         parse_fields(
             node,
@@ -992,6 +1029,7 @@ fn parse_entity(
     for field in &mut fields {
         field.java_type = java_of(&field.field_type);
     }
+    check_vectors(node, &full_name, &fields, &vectors, no_update_stamp)?;
     let relationships = node
         .children_named("relationship")
         .iter()
@@ -1096,6 +1134,7 @@ fn parse_entity(
         is_view,
         short_alias: optional_attr(node, "short-alias"),
         fields,
+        vectors,
         relationships,
         indexes,
         masters,
@@ -1189,8 +1228,9 @@ fn parse_fields(
     entity_audit: Option<&str>,
     dictionary: &HashSet<&str>,
     legacy_names: bool,
-) -> Result<Vec<FieldDefinition>, Error> {
+) -> Result<(Vec<FieldDefinition>, Vec<VectorField>), Error> {
     let mut fields = Vec::new();
+    let mut vectors = Vec::new();
     for child in node.named_iter("field") {
         let name = require_attr(&child, "name")?;
         let field_type = require_attr(&child, "type")?;
@@ -1199,6 +1239,18 @@ fn parse_fields(
                 &child,
                 format!("field {name} type {field_type} is not a dictionary type"),
             ));
+        }
+        if field_type == VECTOR_TYPE {
+            vectors.push(parse_vector_field(&child, name, legacy_names)?);
+            continue;
+        }
+        for attribute in ["embed-from", "embed-profile", "vector-index"] {
+            if child.attribute(attribute).is_some() {
+                return Err(located(
+                    &child,
+                    format!("field {name} has {attribute}, which is for a field of type vector"),
+                ));
+            }
         }
         let audit_identity = is_true(&child, "audit-identity");
         if audit_identity && is_true(&child, "encrypt") {
@@ -1230,7 +1282,113 @@ fn parse_fields(
             deprecated: is_true(&child, "deprecated"),
         });
     }
-    Ok(fields)
+    Ok((fields, vectors))
+}
+
+/// A `type="vector"` field. It holds a derived value in a column of its own kind, so what makes a field a key, a
+/// secret, a logged or a required value is refused on it.
+fn parse_vector_field(child: &MNode, name: String, legacy_names: bool) -> Result<VectorField, Error> {
+    for attribute in ["is-pk", "encrypt", "not-null", "enable-localization", "audit-identity"] {
+        if is_true(child, attribute) {
+            return Err(located(child, format!("vector field {name} cannot have {attribute}")));
+        }
+    }
+    if child.attribute_is("enable-audit-log", "true") || child.attribute_is("enable-audit-log", "update") {
+        return Err(located(
+            child,
+            format!("vector field {name} cannot have enable-audit-log"),
+        ));
+    }
+    for attribute in ["default", "index"] {
+        if child.attribute(attribute).is_some() {
+            return Err(located(child, format!("vector field {name} cannot have {attribute}")));
+        }
+    }
+    let index = match optional_attr(child, "vector-index").as_deref() {
+        None | Some("hnsw") => true,
+        Some("none") => false,
+        Some(other) => {
+            return Err(located(
+                child,
+                format!("vector field {name} has vector-index {other}; it is hnsw or none"),
+            ))
+        }
+    };
+    let embed_from: Vec<String> = optional_attr(child, "embed-from")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|field| !field.is_empty())
+        .map(str::to_string)
+        .collect();
+    let profile = optional_attr(child, "embed-profile").unwrap_or_else(|| "default".to_string());
+    if profile.is_empty()
+        || !profile
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(located(
+            child,
+            format!("vector field {name} has embed-profile {profile:?}; a profile name is letters, digits, - and _"),
+        ));
+    }
+    Ok(VectorField {
+        column_name: optional_attr(child, "column-name").unwrap_or_else(|| default_sql_name(&name, legacy_names)),
+        name,
+        profile,
+        embed_from,
+        index,
+    })
+}
+
+/// A vector field's name is no other field's, and each field it is embedded from is a plain text field of the entity:
+/// not a key's only meaning, not encrypted, and not one whose text reaches no model (`ai-opt-out`). A field the
+/// framework fills needs the entity's `lastUpdatedStamp`, which says when a row's text changed.
+fn check_vectors(
+    node: &MNode,
+    full_name: &str,
+    fields: &[FieldDefinition],
+    vectors: &[VectorField],
+    no_update_stamp: bool,
+) -> Result<(), Error> {
+    for (index, vector) in vectors.iter().enumerate() {
+        let name = &vector.name;
+        if fields.iter().any(|field| field.name == *name) || vectors[..index].iter().any(|other| other.name == *name) {
+            return Err(located(node, format!("entity {full_name} has two fields named {name}")));
+        }
+        if vector.framework_filled() && no_update_stamp {
+            return Err(located(
+                node,
+                format!(
+                    "vector field {name} of {full_name} has embed-from, which needs lastUpdatedStamp, and the entity has                      no-update-stamp"
+                ),
+            ));
+        }
+        for source in &vector.embed_from {
+            let Some(field) = fields.iter().find(|field| field.name == *source) else {
+                return Err(located(
+                    node,
+                    format!("vector field {name} of {full_name} is embedded from {source}, which is no field of it"),
+                ));
+            };
+            let why = if field.encrypt {
+                Some("is encrypted")
+            } else if field.ai_opt_out {
+                Some("is ai-opt-out")
+            } else if field.java_type != "String" {
+                Some("is not text")
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                return Err(located(
+                    node,
+                    format!("vector field {name} of {full_name} cannot be embedded from {source}, which {why}"),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Java `EntityJavaUtil.camelCaseToUnderscored`: split before *each* upper-case

@@ -470,7 +470,10 @@
         the dumps as they are; a physical backup is not sealed; SEC-CLI-114). Keep the identity apart from the
         backups: without it they do not restore. An encrypted mirror (mirrorEncrypt) seals such a dump again, to its
         own recipient. -->
-    <database-backup scheduled="" dir="" recipient=""/>
+    <!-- cron: the job's cron expression, set at each boot ("0 0 5 * * ?" is 5 am in the instance's time zone); empty
+        keeps the job's own. exclude-table-data: pg_dump patterns of the tables a dump keeps no rows of; empty is the bulk
+        telemetry tables (search.otel_spans*, otel_logs*, otel_metrics*, browser_replays*), "none" dumps every row. -->
+    <database-backup scheduled="" dir="" recipient="" cron="" exclude-table-data="" alert-webhook=""/>
 
     <!-- Default Properties: only set if there is no Java property or environment variable of the same name (or with underscores replaced by dots) -->
 
@@ -606,8 +609,18 @@
         <cache name="maps.provider.slots" type="local" expire-time-live="5" max-elements="20000" value-type="String"/>
     </cache-list>
     <!-- sample-ratio: the share of traces whose spans below the request or job root are kept, decided from the trace id.
-        At 0 every root span is kept, and the whole trace of an error or a slow root (the tail rule); 1 keeps every span. -->
+        At 0 the trace of an error or a slow root is kept (the tail rule); 1 keeps every span.
+        The volume rules bound what the tail rule keeps (docs/tools/Monitoring.md, Volume): root-sample-ratio of the
+        fast, successful request and job roots are stored (a visit's requests at visit-root-sample-ratio; a failed root
+        always); a root keeps a failed or slow trace whole once each kept-trace-interval-seconds, and at most
+        kept-traces-per-hour are kept whole, later ones keeping their failed and slow spans; a kept trace stores at most
+        kept-trace-spans child spans (failed, then slowest) and leaves out its statements that succeeded faster than
+        slow-statement-ms.
+        Retention deletes in batches of retention-batch-rows for at most retention-max-minutes an index. -->
     <telemetry enabled="true" sample-ratio="0" interval-seconds="60"
+            root-sample-ratio="0.01" visit-root-sample-ratio="0.1" kept-trace-interval-seconds="3600" kept-traces-per-hour="4"
+            kept-trace-spans="32" slow-statement-ms="10"
+            retention-batch-rows="5000" retention-max-minutes="30"
             queue-records="8192" queue-bytes="33554432" tail-traces="1024" tail-trace-spans="512"
             span-retention-days="7" log-retention-days="7" error-retention-days="90"
             minute-retention-days="7" hour-retention-days="90" day-retention-days="730" annotation-retention-days="730"
@@ -1202,6 +1215,14 @@
             runtime/opensearch (unless it has a pid file, a node run outside the server) and stop it on shutdown; false
             never starts it. start-wait: how many seconds startup waits for that node to answer. -->
         <cluster url="http://127.0.0.1:9200" user="" password="" index-prefix="" run="true" start-wait="120"/>
+        <semantic enabled="false" allow-remote="false" dimensions="1024" representation="halfvec" max-chars="2000" shorten="false"/>
+        <!-- Search by meaning on the postgres backend (docs/data/Vector-Search.md). Off unless a conf adds it; it needs
+            the pgvector extension, which embedded Postgres has, and an embedder. For Qwen3-Embedding-0.6B on the
+            built-in engine, bound to the llm-facade's embed feature:
+              <semantic enabled="true" embedder="llm" dimensions="1024" representation="halfvec"/>
+            and for the same model cut to shorter vectors on a large store:
+              <semantic enabled="true" embedder="llm" dimensions="512" shorten="true"/>
+            The seeded job embed_PendingDocuments_frequent then fills the documents' vectors. -->
     </search-facade>
 
     <!-- The models of the agents and the LLM services (crates/moqui-core/src/llm, plans/archive/LLM-A2A-Assist.md section 6).
@@ -2203,6 +2224,14 @@
         <load-data location="component://framework/data/MapsOvertureData.xml"/>
         <load-data location="component://framework/data/MapsProjectionData.xml"/>
         <load-data location="component://framework/data/MapsLocationData.xml"/>
+        <!-- How the vectors of the entities' type="vector" fields are made and stored (docs/data/Vector-Search.md). A
+            field names a profile with embed-profile. With no profile named default, the default is 1024 dimensions as
+            halfvec with the search-facade's embedder, local embedders only. Examples, for a runtime or component
+            conf:
+              <embedding-profile name="default" embedder="llm" dimensions="1024"/>
+              <embedding-profile name="large-table" embedder="llm" dimensions="512" shorten="true"/>
+              <embedding-profile name="hosted" embedder="llm:some-model" dimensions="1536" allow-remote="true"/>
+            The seeded job embed_PendingVectors_frequent fills the fields that name embed-from. -->
     </entity-facade>
     <database-list>
         <dictionary-type type="id" java-type="String" default-sql-type="VARCHAR(40)"/>
@@ -2232,6 +2261,11 @@
         <dictionary-type type="text-very-long" java-type="String" default-sql-type="CLOB"/>
         <!-- text-fts is a string column with the full-text index of the database fts-style; its LIKE is SQL LIKE. Storage matches text-very-long per database. -->
         <dictionary-type type="text-fts" java-type="String" default-sql-type="CLOB"/>
+        <!-- vector is an embedding of the row for nearest finds (docs/data/Vector-Search.md). It is not a column of
+            this dictionary: its SQL type (halfvec or vector with a size) comes from the entity-facade embedding-profile
+            the field names, the framework adds the column beside the table on Postgres with pgvector, and no select or
+            write of the entity carries it. -->
+        <dictionary-type type="vector" java-type="String" default-sql-type="TEXT"/>
 
         <dictionary-type type="binary-very-long" java-type="Blob" default-sql-type="BLOB"/>
 

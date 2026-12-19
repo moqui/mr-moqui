@@ -232,6 +232,9 @@ feature("A01 the login form posts to the login path", {
     when() { return { body: session().get("/Login").text } },
     then({ body }) {
         body.includes("Login/login")
+        body.includes("Login/resetPassword")
+        body.includes("Login/changePassword")
+        body.includes("/js/login-water.js")
         !body.toLowerCase().includes("javascript:")
     },
 })

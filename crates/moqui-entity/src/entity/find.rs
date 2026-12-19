@@ -17,8 +17,8 @@
 use std::sync::{Arc, Mutex};
 
 use moqui_db::sql::{
-    count_view, count_with, select_view_with, select_with, select_with_head, Condition, ConditionValues, FieldRef,
-    LimitOffset, Lock, OrderBy, SelectOptions,
+    count_view, count_with, select_nearest, select_view_with, select_with, select_with_head, Condition,
+    ConditionValues, FieldRef, LimitOffset, Lock, Nearest, OrderBy, SelectOptions, NEAREST_SCORE,
 };
 use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, Value};
@@ -31,6 +31,7 @@ use super::field_rw;
 use super::params::{entity_columns, map_row, view_columns};
 use super::sim_view;
 use super::value::{EntityArtifact, EntityList, EntityValue};
+use super::vector_field::{nearest_settings, query_nearest, NearestInput, NearestQuery, NEAREST_LIMIT, NEAREST_MOST};
 use crate::driver::DbRow;
 use crate::transaction::TransactionManager;
 
@@ -89,6 +90,8 @@ pub struct EntityFind {
     /// Set by [`Self::generic_input`]: the entity of this find came from a request (entity REST, a Service REST entity
     /// resource, a generic tool), so `search_form_map` takes no condition at all on an encrypted field.
     pub(super) generic_input: bool,
+    /// Set by [`Self::nearest`]: the find reads the rows nearest to a vector, nearest first.
+    nearest: Option<NearestQuery>,
 }
 
 /// A condition of a find that Java keeps in its `simpleAndMap` ([`EntityFind::simple`]).
@@ -134,6 +137,7 @@ impl EntityFind {
             bulk_chunk: None,
             simple: Vec::new(),
             generic_input: false,
+            nearest: None,
         }
     }
 
@@ -503,6 +507,7 @@ impl EntityFind {
     /// so a miss pushes nothing and counts no hit; the find that runs then does.
     fn cached_list(&self, operation: &str) -> Result<Option<EntityList>, Error> {
         if self.bypasses_cache()
+            || self.nearest.is_some()
             || (self.require_search_parameters && !self.has_search_parameters)
             || !self.facade.with_model(|model| model.entity(&self.entity_name).is_ok())
         {
@@ -525,6 +530,9 @@ impl EntityFind {
         if self.require_search_parameters && !self.has_search_parameters {
             (crate::hooks::get().note_no_search_params)();
             return Ok(EntityList::new(Vec::new()));
+        }
+        if let Some(nearest) = &self.nearest {
+            return self.nearest_internal(nearest, operation).map(|(list, _)| list);
         }
         // The view frame is what authorizes the read, and the filters come from its record.
         let _authz = self.authz_guard();
@@ -949,8 +957,188 @@ impl EntityFind {
         (crate::hooks::get().entity_filters)(&self.entity_name, condition)
     }
 
+    /// Read the rows nearest to a vector of the entity's `type="vector"` field `field` (docs/data/Vector-Search.md),
+    /// nearest first, among the rows the find's conditions and the user's entity filters leave. [`Self::list`] then
+    /// returns them in that order and [`Self::nearest_list`] returns them with their scores. Such a find reads its
+    /// own entity's table: it is not for a view-entity, and it takes no order, offset, distinct, having or row lock,
+    /// and is read as a list only (no count, iterator or one). It is never cached.
+    #[must_use]
+    pub fn nearest(mut self, query: NearestQuery) -> Self {
+        self.nearest = Some(query);
+        self
+    }
+
+    /// The nearest part of the find, when it has one.
+    pub fn nearest_query(&self) -> Option<&NearestQuery> {
+        self.nearest.as_ref()
+    }
+
+    /// The rows of a [`Self::nearest`] find with the score of each (its cosine similarity to the query: 1 for the
+    /// same direction, 0 for none in common), in the same order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the find has no nearest part, when the vector field is not available (the message says
+    /// why: no pgvector, another database, no such profile), and the errors of a list find.
+    pub fn nearest_list(&self) -> Result<(EntityList, Vec<f64>), Error> {
+        let Some(nearest) = &self.nearest else {
+            return Err(Error::new(format!(
+                "the find of {} has no nearest part; call nearest first",
+                self.entity_name
+            )));
+        };
+        if self.require_search_parameters && !self.has_search_parameters {
+            (crate::hooks::get().note_no_search_params)();
+            return Ok((EntityList::new(Vec::new()), Vec::new()));
+        }
+        self.nearest_internal(nearest, "list")
+    }
+
+    fn nearest_internal(&self, nearest: &NearestQuery, operation: &str) -> Result<(EntityList, Vec<f64>), Error> {
+        let refused = if self.distinct {
+            Some("distinct")
+        } else if !self.having.is_empty() {
+            Some("a having condition")
+        } else if self.lock.is_locking() {
+            Some("a row lock")
+        } else if self.offset.is_some_and(|offset| offset > 0) {
+            Some("an offset")
+        } else if !self.order.is_empty() {
+            Some("an order; its rows come nearest first")
+        } else {
+            None
+        };
+        if let Some(refused) = refused {
+            return Err(Error::new(format!(
+                "a nearest find of {} cannot have {refused}",
+                self.entity_name
+            )));
+        }
+        // The view frame is what authorizes the read, and the filters come from its record.
+        let _authz = self.authz_guard();
+        let _artifact = EntityArtifact::push(&self.facade, &self.entity_name, "view", operation)?;
+        cache::sim_check_find(&self.facade, &self.entity_name)?;
+        if self.facade.sim_active() {
+            return Err(Error::new(format!(
+                "a nearest find of {} cannot run in a simulation",
+                self.entity_name
+            )));
+        }
+        let target = self.facade.vector_target(&self.entity_name, &nearest.field)?;
+        if !self.facade.table_ready(&self.entity_name) {
+            return Ok((EntityList::new(Vec::new()), Vec::new()));
+        }
+        let vector = match &nearest.input {
+            NearestInput::Vector(vector) => {
+                target.check_length(vector)?;
+                vector.clone()
+            }
+            NearestInput::Text(text) if text.trim().is_empty() => {
+                return Ok((EntityList::new(Vec::new()), Vec::new()));
+            }
+            NearestInput::Text(text) => target.embed_query(text)?,
+        };
+        let literal = super::vector::vector_literal(&vector);
+        let vector_type = target.profile.column_type();
+        // a framework-filled field compares only the rows embedded by the model in use now
+        let stamp = target.field.framework_filled().then(|| target.stamp()).flatten();
+        let limit = nearest
+            .limit
+            .or_else(|| self.limit.and_then(|limit| usize::try_from(limit).ok()))
+            .unwrap_or(NEAREST_LIMIT)
+            .clamp(1, NEAREST_MOST);
+        let condition = self.combined();
+        let plan = self
+            .facade
+            .with_read_group(&self.entity_name, false, |entity, dialect, model, tx| {
+                let (condition, checks) = field_rw::encrypt_condition(&self.facade, entity, condition.clone())?;
+                let select_fields: Vec<String> = self
+                    .select_fields
+                    .iter()
+                    .filter(|name| entity.has_field(name))
+                    .cloned()
+                    .collect();
+                // as a list find: a field a blind check compares, and the key an encrypted field is bound to
+                let mut hidden: Vec<String> = Vec::new();
+                if !select_fields.is_empty() {
+                    for check in &checks {
+                        if !select_fields.contains(&check.name) && !hidden.contains(&check.name) {
+                            hidden.push(check.name.clone());
+                        }
+                    }
+                    let with_checked: Vec<String> = select_fields.iter().chain(hidden.iter()).cloned().collect();
+                    hidden.extend(field_rw::key_names_for(entity, &with_checked));
+                }
+                let all: Vec<String> = select_fields.iter().chain(hidden.iter()).cloned().collect();
+                let wanted = |name: &str| all.is_empty() || all.iter().any(|field| field == name);
+                let fields: Vec<FieldRef> = entity
+                    .fields
+                    .iter()
+                    .filter(|field| wanted(&field.name))
+                    .map(|field| FieldRef::new(&field.name))
+                    .collect();
+                let statement = select_nearest(
+                    entity,
+                    dialect,
+                    &fields,
+                    condition.as_ref(),
+                    &Nearest {
+                        field: &target.field,
+                        vector_type: &vector_type,
+                        literal: &literal,
+                        stamp: stamp.as_deref(),
+                        min_score: nearest.min_score,
+                        limit,
+                    },
+                )?;
+                let mut columns = entity_columns(entity, model);
+                columns.retain(|(name, _)| wanted(name));
+                Ok(ReadPlan {
+                    sql: statement.sql,
+                    params: statement.params,
+                    columns: columns.into(),
+                    hidden,
+                    checks,
+                    tx: tx.clone(),
+                })
+            })?;
+        let settings = nearest_settings(target.version, limit);
+        let mut rows = query_nearest(&plan.tx, &plan.sql, &plan.params, &settings)?;
+        self.record_query(&plan.sql);
+        after_statement(&self.facade, &plan.tx, false);
+        cache::note_db_read(&plan.tx);
+        // the score is no field of the entity: taken out of each row before the row becomes a value
+        let mut scores = Vec::with_capacity(rows.len());
+        for row in &mut rows {
+            let score = match row.columns.iter().position(|(name, _)| name.as_ref() == NEAREST_SCORE) {
+                Some(at) => {
+                    let (_, value) = row.columns.remove(at);
+                    moqui_lib::object::to_plain_string(&value).parse::<f64>().unwrap_or(0.0)
+                }
+                None => 0.0,
+            };
+            scores.push(score);
+        }
+        // a row a blind check drops would shift the scores, so each row is converted with its score beside it
+        let mut values = Vec::with_capacity(rows.len());
+        let mut kept = Vec::with_capacity(rows.len());
+        for (row, score) in rows.into_iter().zip(scores) {
+            if let Some(value) = self.rows_to_values(&plan, vec![row])?.pop() {
+                values.push(value);
+                kept.push(score);
+            }
+        }
+        Ok((self.attach_l10n(EntityList::new(values)), kept))
+    }
+
     /// `condition` is [`Self::combined`], which the caller has made already.
     fn plan(&self, count_only: bool, condition: Option<Condition>) -> Result<ReadPlan, Error> {
+        if self.nearest.is_some() {
+            return Err(Error::new(format!(
+                "a nearest find of {} is read as a list: it has no count, one or iterator",
+                self.entity_name
+            )));
+        }
         let page = LimitOffset {
             limit: self.limit,
             offset: self.offset,

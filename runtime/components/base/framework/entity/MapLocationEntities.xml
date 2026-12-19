@@ -184,6 +184,8 @@ along with this software (see the LICENSE.md file). If not, see
             minute for an approximate share)</description></field>
         <field name="receivedDate" type="date-time" ai-opt-out="true"><description>When this server took it, for
             location@min-interval-seconds</description></field>
+        <field name="batteryLevel" type="number-integer"><description>The battery of the device that sent it, 0 to 100
+            percent, when the device gave one</description></field>
         <field name="positionSource" type="text-short"><description>mesh: from its owner's mesh radio's advert
             (report#MeshPosition), observedDate the advert's time; empty: from the device or page that sends the
             share</description></field>
@@ -217,6 +219,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="accuracy" type="number-float" ai-opt-out="true"/>
         <field name="heading" type="number-float" ai-opt-out="true"/>
         <field name="speed" type="number-float" ai-opt-out="true"/>
+        <field name="batteryLevel" type="number-integer"><description>The battery of the device that sent it, 0 to 100
+            percent, when the device gave one</description></field>
         <field name="receivedDate" type="date-time" ai-opt-out="true"><description>When the server received it: a viewer reads the trail
             from when the audience first reached them on, by this time, never the device's (plans/archive/Location-Sharing.md
             §3.4)</description></field>

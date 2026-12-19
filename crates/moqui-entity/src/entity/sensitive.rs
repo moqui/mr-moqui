@@ -130,6 +130,9 @@ const AUDIT_ENTITY_KEYS: &[&str] = &[
     // link digests, the latest position (and the XMPP app's, kept apart) and the trail, which only
     // org.moqui.maps.LocationServices reads and writes, for the owner and the current audience; no generic tool, REST
     // resource or agent reads them, an ADMIN's included
+    // The run services enforce ownership and read-only administrator access, including for the outputs.
+    "agentrunrecord",
+    "agentrunoutput",
     "locationshare",
     "locationshareaudience",
     "locationshareaudiencemember",
@@ -768,6 +771,10 @@ mod tests {
         assert!(!is_secret_config_entity("moqui.database.DatabaseConnection"));
         assert!(is_restricted_generic_entity("moqui.database.DatabaseConnection"));
         assert!(!is_audit_entity("moqui.entity.EntityAuditLog"));
+        for name in ["moqui.agent.code.AgentRunRecord", "moqui.agent.code.AgentRunOutput"] {
+            assert!(is_restricted_generic_entity(name));
+            assert!(is_generic_write_refused(name));
+        }
         // shared live locations: only their own services read them, never a generic read, an ADMIN's included
         for name in [
             "moqui.maps.LocationShare",

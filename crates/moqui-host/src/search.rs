@@ -142,7 +142,7 @@ fn attach_backend(
             let facade = SearchFacade::new(Arc::new(backend), entity.clone());
             if conf.semantic.enabled {
                 facade.set_embedder(embedder_of(factory, &conf.semantic));
-                facade.set_prefixes(&conf.semantic.query_prefix, &conf.semantic.document_prefix);
+                facade.set_semantic(conf.semantic.settings());
             }
             moqui_core::search::install(factory, facade);
             Ok((store, "Postgres"))
@@ -150,32 +150,100 @@ fn attach_backend(
     }
 }
 
-/// The embedder `semantic embedder` names: `hash` (development only), or `llm` / `llm:<modelId>`, the LLM embedder
-/// over the model the `llm-facade` binds to `embed` (or names), which calls that model's `/v1/embeddings`. Another
-/// name, or `llm` in a build without the `llm` feature, is logged and installs none.
+/// The embedder the search conf names, for the search store's vectors.
 fn embedder_of(
     factory: &ExecutionContextFactory,
     semantic: &moqui_core::search::semantic::SemanticConf,
 ) -> Option<moqui_core::search::semantic::SharedEmbedder> {
     let name = semantic.embedder.as_deref()?;
+    build_embedder(
+        factory,
+        "search-facade semantic",
+        name,
+        semantic.dimensions,
+        semantic.shorten,
+    ).filter(|embedder| {
+        if semantic.allow_remote || embedder.is_local() {
+            return true;
+        }
+        tracing::error!("Search embedder {name} is remote. Set search-facade/semantic@allow-remote to true to permit remote processing. Search remains lexical.");
+        false
+    })
+}
+
+/// Give each `embedding-profile` of the `entity-facade` that a `type="vector"` field uses its embedder, so the fill
+/// job and a `nearest` find by text can embed (docs/data/Vector-Search.md). A profile with no `embedder` attribute
+/// takes the search facade's. A profile whose embedder cannot be made, has another length, or is not local while the
+/// profile does not allow a remote one, is logged and left with none: its fields then store and compare vectors the
+/// application gives, and their text is not embedded. Call it after [`attach_search`].
+pub fn attach_vector_embedders(factory: &ExecutionContextFactory, entity: &EntityFacade) {
+    let used: std::collections::BTreeSet<String> = entity.with_model(|model| {
+        model
+            .entities()
+            .iter()
+            .flat_map(|definition| definition.vectors.iter().map(|vector| vector.profile.clone()))
+            .collect()
+    });
+    for profile in entity.embedding_profiles() {
+        if !used.contains(&profile.name) {
+            continue;
+        }
+        let whose = format!("entity-facade embedding-profile {}", profile.name);
+        let embedder = match profile.embedder.as_deref() {
+            Some(name) => build_embedder(factory, &whose, name, profile.dimensions, profile.shorten),
+            None => moqui_core::search::installed(factory).and_then(|search| search.embedder()),
+        };
+        let Some(embedder) = embedder else {
+            tracing::warn!(
+                "{whose} has no embedder (none is named and the search-facade has none, or the one named could not be \
+                 made): its vector fields are not filled from text"
+            );
+            continue;
+        };
+        if let Err(err) = entity.install_vector_embedder(&profile.name, embedder) {
+            tracing::error!("{whose}: {}; its vector fields are not filled from text", err.message());
+        }
+    }
+}
+
+/// The embedder `name` says, making vectors of `dimensions`: `hash` (the offline stand-in, of any size), or `llm` /
+/// `llm:<modelId>` (a model of the `llm-facade`, in a build with the llm feature). With `shorten`, the model is asked
+/// for its own full vectors, and each is cut to the first `dimensions` values and scaled to unit length again (for
+/// models trained so the front of a vector stands alone, Qwen3-Embedding among them); the embedder's name then ends
+/// in `@<dimensions>`, so the cut vectors are never compared with the full ones. `whose` names the conf for the log.
+pub fn build_embedder(
+    factory: &ExecutionContextFactory,
+    whose: &str,
+    name: &str,
+    dimensions: usize,
+    shorten: bool,
+) -> Option<moqui_core::search::semantic::SharedEmbedder> {
+    use moqui_core::search::semantic::HashEmbedder;
+    #[cfg(feature = "llm")]
+    use moqui_core::search::semantic::{SharedEmbedder, Shortened};
     if name == "hash" {
-        return Some(Arc::new(moqui_core::search::semantic::HashEmbedder::new(
-            semantic.dimensions,
-        )));
+        return Some(Arc::new(HashEmbedder::new(dimensions)));
     }
     #[cfg(feature = "llm")]
     if let Some(with) = moqui_llm::embed::EmbedWith::parse(name) {
-        let embedder = moqui_llm::embed::LlmEmbedder::for_factory(factory, with, Some(semantic.dimensions));
-        if embedder.is_none() {
-            tracing::error!(
-                "search-facade semantic embedder {name}: the llm-facade is off, so no embedder is installed"
-            );
-        }
-        return embedder.map(|embedder| Arc::new(embedder) as moqui_core::search::semantic::SharedEmbedder);
+        let asked = (!shorten).then_some(dimensions);
+        let Some(embedder) = moqui_llm::embed::LlmEmbedder::for_factory(factory, with, asked) else {
+            tracing::error!("{whose} embedder {name}: the llm-facade is off, so no embedder is installed");
+            return None;
+        };
+        let embedder: SharedEmbedder = Arc::new(embedder);
+        return Some(if shorten {
+            Arc::new(Shortened::new(embedder, dimensions))
+        } else {
+            embedder
+        });
     }
     #[cfg(not(feature = "llm"))]
-    let _ = factory;
-    tracing::error!("search-facade semantic embedder {name} is not hash, llm or llm:<modelId> (in a build with the llm feature); no embedder is installed");
+    let _ = (factory, shorten);
+    tracing::error!(
+        "{whose} embedder {name} is not hash, llm or llm:<modelId> (in a build with the llm feature); no embedder is \
+         installed"
+    );
     None
 }
 
@@ -291,7 +359,7 @@ fn attach_opensearch(
     // The backend stores no vectors; the embedder ranks texts a caller holds (rankTexts).
     if conf.semantic.enabled {
         facade.set_embedder(embedder_of(factory, &conf.semantic));
-        facade.set_prefixes(&conf.semantic.query_prefix, &conf.semantic.document_prefix);
+        facade.set_semantic(conf.semantic.settings());
     }
     moqui_core::search::install(factory, facade);
     Ok(store)

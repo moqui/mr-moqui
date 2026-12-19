@@ -198,10 +198,12 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     ChatNotifications.foreground = true
-    // a live location share is started only from the app in front (LocationShare.start); one paused for an audience
+    // a live location share normally starts in front (LocationShare.start); one paused for an audience
     // that grew after the person's Send is asked again here
     LocationShare.foreground = true
     LocationShare.confirmPaused(this)
+    // a share a phone restart could not resume (no "Allow all the time"): said once, with Resume
+    LocationShare.appOpened(this)
     // the screen off at the ear follows the app coming to the front
     CallAudio.changed(null)
     // the contacts allowed in Android's settings while the app was away: the page names its phone rooms again
@@ -436,6 +438,8 @@ class MainActivity : TauriActivity() {
    * the notifications' when those are missing too.
    */
   internal fun askForCallsOnce() {
+    // a build without calls (MOQUI_ANDROID_CALLS=false): nothing is asked here; each feature asks for what it uses
+    if (!BuildConfig.CALLS) return
     val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
     if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
     val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }

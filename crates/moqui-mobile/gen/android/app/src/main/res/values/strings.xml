@@ -98,11 +98,26 @@
     <string name="channel_location_about">Shown while the app sends your location for a share you started</string>
     <string name="location_sharing_title">Sharing your location</string>
     <string name="location_stop">Stop</string>
+    <!-- The app's own extra button on the sharing notification (LocationShare.ACTION_EXTRA): none when empty. -->
+    <string name="location_notification_action" translatable="false"></string>
+    <!-- The app's own rule for each fix before it is kept for a share (LocationFixFilter): a class name, none when empty. -->
+    <string name="location_fix_filter" translatable="false"></string>
     <string name="location_confirm_title">Share your location from this phone?</string>
     <string name="location_confirm_send">Send</string>
     <string name="location_confirm_text">Send your location from this phone to %1$s until %2$s? It goes on while the app is in the background, with a notification and Stop.</string>
     <string name="location_confirm_text_approximate">Send about where you are (to within about 1 km) from this phone to %1$s until %2$s? It goes on while the app is in the background, with a notification and Stop.</string>
     <string name="location_confirm_whom_default">the people you chose</string>
+    <string name="location_until_stopped">you stop it</string>
+    <string name="location_background_title">Keep sharing after a restart?</string>
+    <string name="location_background_text">If the phone restarts, %1$s can start sharing again by itself only with location set to Allow all the time. Android opens the setting next: choose Allow all the time. Without it, you resume sharing when you next open the app.</string>
+    <string name="location_battery_title">Keep sharing when the phone saves battery?</string>
+    <string name="location_battery_text">Battery saving can stop %1$s in the background, and then your location is not sent. Android asks next: choose Allow. Some phones also have their own battery setting: open Settings, Apps, %1$s, Battery, and choose Unrestricted. Sharing uses little battery: positions come every few minutes while the phone is still.</string>
+    <string name="location_restart_resumed_title">Location sharing resumed</string>
+    <string name="location_restart_resumed_text">The phone restarted. Your location is shared again, as before.</string>
+    <string name="location_restart_paused_title">Location sharing is paused</string>
+    <string name="location_restart_paused_text">The phone restarted, and nobody sees your location now. Open the app to resume sharing.</string>
+    <string name="location_restart_notice">The phone restarted, so your location was not sent since then. Resume sharing now? To resume by itself after a restart, set location to Allow all the time in the app\'s settings.</string>
+    <string name="location_resume">Resume</string>
     <string name="location_paused_title">Who sees your location changed</string>
     <string name="location_paused_text">People were added to a location share since you said Send, so this phone stopped sending it. Open the app to confirm who sees it now.</string>
     <string name="location_stop_unconfirmed_title">Your server was not told the share stopped</string>

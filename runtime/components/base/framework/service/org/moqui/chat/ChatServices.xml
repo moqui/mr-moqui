@@ -5584,9 +5584,13 @@ along with this software (see the LICENSE.md file). If not, see
             relevance; without search, the text of the messages (newest first). A room out of the user's sight (a member
             filter: spam, blocked, a held text) is left out unless includeFiltered (the Spam view's search) or chatRoomId
             names it. Each found message: chatRoomId, eventSeq, roomName, senderUserId, senderName, sentDate, snippet and
-            highlight (with search).</description>
+            highlight (with search). retrieval hybrid also finds messages by meaning, fused with the words, when the
+            install has an embedding model (the search's semantic and hybrid capabilities), else by the words alone; the
+            rooms are the search's filter on every branch, and the count is of the messages the words match.</description>
         <in-parameters>
             <parameter name="searchText" required="true"/>
+            <parameter name="retrieval" default-value="lexical"><description>lexical (the words), or hybrid (by meaning too,
+                where an embedding model is set up)</description></parameter>
             <parameter name="chatRoomId"/>
             <parameter name="includeFiltered" type="Boolean" default="false"/>
             <parameter name="limit" type="Integer" default="20"/>
@@ -5685,13 +5689,19 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!allowed.length) return
                 let result
                 try {
-                    result = ec.search.search({documentType: 'MoquiChatEvent', query: {text: {terms: text, fields: 'all', match: 'prefix'}},
-                        filter: {bool: {any: allowed}}, offset: offset, limit: size, highlight: ['bodyText']})
+                    // by meaning too only when asked, on an install that has it; the rooms stay the filter of every branch
+                    const capabilities = retrieval === 'hybrid' ? Array.from(ec.search.capabilities() || []).map(String) : []
+                    const request = {documentType: 'MoquiChatEvent', query: {text: {terms: text, fields: 'all', match: 'prefix'}},
+                        filter: {bool: {any: allowed}}, offset: offset, limit: size, highlight: ['bodyText']}
+                    if (capabilities.includes('hybrid') && capabilities.includes('semantic')) { request.retrieval = 'hybrid'; request.text = text }
+                    result = ec.search.search(request)
                 } catch (err) {
                     ec.message.addMessage(`Invalid search: ${text} (${err && err.message ? err.message : err})`, 'danger')
                     return
                 }
                 total = Number(result.total || 0)
+                // The search total counts word matches. Include at least the visible page of semantic matches.
+                if (retrieval === 'hybrid' && result.hits.length) total = Math.max(total, offset + result.hits.length)
                 for (const hit of result.hits) {
                     const body = hit.body || {}
                     const highlights = hit.highlights && hit.highlights.bodyText

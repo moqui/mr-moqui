@@ -30,7 +30,12 @@
 //! ec.search.documentTypes(target) -> document ids; a target is a type name or an options map
 //! ec.search.indexExists({indexName | documentType}) -> boolean
 //! ec.search.isAvailable(), ec.search.backendName()
-//! ec.search.embedPending({indexName | documentType, batch, maxChars}) -> embeddings stored
+//! ec.search.embedPending({indexName | documentType, batch}) -> embeddings stored, at most `batch` for each document
+//!     type; with no index or type, every document type that has an index. The text is cut at the conf's semantic
+//!     max-chars (a maxChars option is not read: the limit is in the stamp of each vector)
+//! ec.search.embeddingBacklog({indexName | documentType}) -> [{documentType, pending}] of the types with documents
+//!     waiting for an embedding (every type when none is named); empty when semantic search is off
+//! ec.search.embeddingStamp() -> the stamp of the vectors made now (the model and how the text is made), or null
 //! ec.search.hasEmbedder() -> whether an embedding model is installed (rankTexts needs one)
 //! ec.search.rankTexts({query, texts, limit}) -> [{index, score, meaning, words}], best first (search::rank); an
 //!     empty query embeds the texts for later calls and ranks none
@@ -71,6 +76,8 @@ pub(super) static SEARCH: HostClass = HostClass {
         method!("ec.search", "backendName", [], backend_name),
         method!("ec.search", "capabilities", [], capabilities),
         method!("ec.search", "embedPending", [Value], None, embed_pending),
+        method!("ec.search", "embeddingBacklog", [Value], None, embedding_backlog),
+        method!("ec.search", "embeddingStamp", [], embedding_stamp),
         method!("ec.search", "rankTexts", [Value], None, rank_texts),
         method!("ec.search", "hasEmbedder", [], has_embedder),
         method!("ec.search", "flatten", [Value], flatten),
@@ -274,15 +281,51 @@ fn fresh_by(map: &moqui_lib::object::ValueMap) -> Option<std::time::Instant> {
     )
 }
 
+/// The target of an embedding call: the index or types it names, or every document type when it names none.
+fn embed_target(map: &moqui_lib::object::ValueMap) -> Result<Target, HostError> {
+    let named = ["documentType", "documentTypes", "indexName"].iter().any(|name| {
+        map.get(*name)
+            .is_some_and(|value| !to_plain_string(value).trim().is_empty())
+    });
+    if named {
+        target_of(map)
+    } else {
+        facade()?.every_document().map_err(HostError::Lib)
+    }
+}
+
 fn embed_pending(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let map = options_arg(call)?;
-    let target = target_of(&map)?;
+    let target = embed_target(&map)?;
     let batch = number(map.get("batch"), 100);
-    let max_chars = number(map.get("maxChars"), 2000);
-    let stored = facade()?
-        .embed_pending(&target, batch, max_chars)
-        .map_err(HostError::Lib)?;
+    let stored = facade()?.embed_pending(&target, batch).map_err(HostError::Lib)?;
     Ok(count(stored))
+}
+
+fn embedding_backlog(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let map = options_arg(call)?;
+    let target = embed_target(&map)?;
+    let list = facade()?
+        .embedding_backlog(&target)
+        .map_err(HostError::Lib)?
+        .into_iter()
+        .map(|(document_type, pending)| {
+            let mut entry = indexmap::IndexMap::default();
+            entry.insert("documentType".to_string(), Value::string(document_type));
+            entry.insert(
+                "pending".to_string(),
+                Value::I64(i64::try_from(pending).unwrap_or(i64::MAX)),
+            );
+            Value::Map(entry)
+        })
+        .collect();
+    Ok(Ret::Value(Value::List(list)))
+}
+
+fn embedding_stamp(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(Ret::Value(
+        facade()?.embedding_stamp().map_or(Value::Null, Value::string),
+    ))
 }
 
 fn has_embedder(_: &mut Call<'_>) -> Result<Ret, HostError> {

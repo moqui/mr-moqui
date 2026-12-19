@@ -32,6 +32,7 @@ fn fix(latitude: f64, observed_ms: i64) -> Fix {
         heading: None,
         speed: Some(1.5),
         observed_ms,
+        battery: None,
     }
 }
 
@@ -477,4 +478,72 @@ fn a_taken_report_gives_the_shares_end_and_the_newest_is_kept() {
         Outcome::Dropped
     );
     assert_eq!(reporter.thru_ms(), Some(130_000_000));
+}
+
+/// A batch of the fixes kept with no network: one form with every position in order and the device's time, the
+/// battery with each; taken up to the server's throughDate, then the interval; the same rules as a report for the
+/// share's stops; a server with no batch transition says so; and a batch refused as a whole is let go.
+#[test]
+fn a_batch_sends_the_kept_fixes_in_order_and_is_let_go_up_to_the_servers_through() {
+    let mut reporter = Reporter::new("100", INTERVAL);
+    reporter.set_audience_version(3);
+    let mut first = fix(40.1, 1_000);
+    first.battery = Some(80);
+    let fixes = [first, fix(40.2, 2_000), fix(40.3, 3_000)];
+    let form = reporter.batch(&fixes, 10_000).expect("a batch goes now");
+    let field = |name: &str| form.iter().find(|(field, _)| field == name).map(|(_, value)| value.clone());
+    assert_eq!(field("shareId").as_deref(), Some("100"));
+    assert_eq!(field("audienceVersion").as_deref(), Some("3"));
+    let positions: Value = serde_json::from_str(&field("positions").expect("positions")).expect("JSON");
+    let times: Vec<i64> = positions.as_array().expect("a list").iter().map(|p| p["observedDate"].as_i64().unwrap()).collect();
+    assert_eq!(times, vec![1_000, 2_000, 3_000]);
+    assert_eq!(positions[0]["batteryLevel"], json!(80));
+    assert!(positions[1].get("batteryLevel").is_none());
+    // a report under way: no second batch
+    assert_eq!(reporter.batch(&fixes, 10_000), Err(BatchOutcome::Waiting(INTERVAL)));
+    let taken = json!({ "statusCode": 200, "taken": 3, "throughDate": 3_000, "thruDate": 86_400_000 });
+    assert_eq!(
+        reporter.answered_batch(Ok((200, taken)), 10_000, false),
+        BatchOutcome::Taken { through_ms: 3_000, taken: 3 }
+    );
+    assert_eq!(reporter.thru_ms(), Some(86_400_000));
+    // the interval before the next
+    assert_eq!(reporter.batch(&fixes, 12_000), Err(BatchOutcome::Waiting(3_000)));
+    // no answer: the same positions again after the retry wait
+    reporter.batch(&fixes, 15_000).expect("a batch goes again");
+    assert_eq!(reporter.answered_batch(Err("offline".into()), 15_000, false), BatchOutcome::Waiting(INTERVAL));
+    // a 429 waits its retryAfterSeconds
+    reporter.batch(&fixes, 20_000).expect("a batch goes again");
+    let limited = json!({ "statusCode": 429, "reasonCode": "RATE_LIMITED", "retryAfterSeconds": 2 });
+    assert_eq!(reporter.answered_batch(Ok((200, limited)), 20_000, false), BatchOutcome::Waiting(2_000));
+    // refused as a whole: let go up to its newest time
+    reporter.batch(&fixes, 30_000).expect("a batch goes again");
+    let refused = json!({ "statusCode": 400, "reasonCode": "BAD_BATCH" });
+    assert_eq!(
+        reporter.answered_batch(Ok((200, refused)), 30_000, false),
+        BatchOutcome::Taken { through_ms: 3_000, taken: 0 }
+    );
+    // an older server: no batch transition
+    reporter.batch(&fixes, 40_000).expect("a batch goes again");
+    assert_eq!(reporter.answered_batch(Ok((404, Value::Null)), 40_000, false), BatchOutcome::Unsupported);
+    // the share ended: stopped, and no batch after
+    reporter.batch(&fixes, 50_000).expect("a batch goes again");
+    let ended = json!({ "statusCode": 410, "reasonCode": "SHARE_ENDED" });
+    assert_eq!(reporter.answered_batch(Ok((200, ended)), 50_000, false), BatchOutcome::Stopped(Stopped::Ended));
+    assert_eq!(reporter.batch(&fixes, 60_000), Err(BatchOutcome::Stopped(Stopped::Ended)));
+}
+
+/// A batch holds at most BATCH_MAX positions, and the battery is read from the native code's JSON only in range.
+#[test]
+fn a_batch_holds_at_most_its_maximum_and_the_battery_is_read_in_range() {
+    let mut reporter = Reporter::new("100", INTERVAL);
+    let many: Vec<Fix> = (0..(BATCH_MAX as i64 + 20)).map(|i| fix(40.0, 1_000 + i)).collect();
+    let form = reporter.batch(&many, 10_000).expect("a batch goes now");
+    let positions = form.iter().find(|(field, _)| field == "positions").map(|(_, value)| value.clone()).unwrap();
+    let positions: Value = serde_json::from_str(&positions).unwrap();
+    assert_eq!(positions.as_array().unwrap().len(), BATCH_MAX);
+    let read = |battery: Value| Fix::from_json(&json!({ "latitude": 1.0, "longitude": 2.0, "time": 5, "battery": battery })).unwrap().battery;
+    assert_eq!(read(json!(55)), Some(55));
+    assert_eq!(read(json!(101)), None);
+    assert_eq!(read(json!(-1)), None);
 }

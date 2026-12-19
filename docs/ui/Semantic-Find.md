@@ -10,6 +10,9 @@ The `/qapps` shell loads `MoquiFind.js` for a signed-in user only where an embed
 (`ec.search.hasEmbedder()`, `QvtConfig.js` `findByMeaning`); elsewhere Ctrl+F stays the browser's own find. A page that
 turns it on attaches it to its text when `moqui.find` is there: BOSS's Knowledge reader attaches it to the page it shows.
 
+**Permission.** The search embedder must be local unless `search-facade/semantic` explicitly sets
+`allow-remote="true"`. That permission includes scheduled indexing of stored documents.
+
 **What goes to the model.** The embedder is whatever `search-facade semantic` names (below), which may be a remote
 endpoint. The find sends it the sentences of the text it is attached to (a Knowledge page the user reads) and what the user
 types; BOSS's Knowledge search (the framework's `search#WikiPages` with `retrieval: hybrid`) sends it the words of each
@@ -122,6 +125,8 @@ sentences, the sentence wanted was first with the prefixes and fifth without the
 
 `semantic enabled="true"` on the Postgres backend also tries `CREATE EXTENSION vector`. Without pgvector, stored
 semantic search stays off and a warning says so; the find still works, because it stores nothing.
+Stored vectors, the job that fills them and the `vector` entity field are in
+[Vector-Search.md](../data/Vector-Search.md).
 
 ## Test
 

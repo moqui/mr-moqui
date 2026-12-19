@@ -68,7 +68,7 @@ async fn a_screen_request_has_a_root_span_with_identity_and_health_is_independen
     }
     let exporter = Arc::new(Capture::default());
     let telemetry = Arc::new(Telemetry::from_conf(
-        "<moqui-conf><telemetry sample-ratio=\"0\" export-interval=\"10\"/></moqui-conf>",
+        "<moqui-conf><telemetry sample-ratio=\"0\" root-sample-ratio=\"1\" visit-root-sample-ratio=\"1\" export-interval=\"10\"/></moqui-conf>",
         Resource::default(),
     ));
     telemetry.set_exporter(exporter.clone());
@@ -176,7 +176,7 @@ async fn a_token_routes_token_stays_out_of_the_request_root() {
     }
     let exporter = Arc::new(Capture::default());
     let telemetry = Arc::new(Telemetry::from_conf(
-        "<moqui-conf><telemetry sample-ratio=\"0\"/></moqui-conf>",
+        "<moqui-conf><telemetry sample-ratio=\"0\" root-sample-ratio=\"1\" visit-root-sample-ratio=\"1\"/></moqui-conf>",
         Resource::default(),
     ));
     telemetry.set_exporter(exporter.clone());
@@ -317,7 +317,7 @@ async fn request_roots_keep_real_errors_and_name_the_page_without_joining_its_tr
     }
     let exporter = Arc::new(Capture::default());
     let telemetry = Arc::new(Telemetry::from_conf(
-        "<moqui-conf><telemetry sample-ratio=\"0\"/></moqui-conf>",
+        "<moqui-conf><telemetry sample-ratio=\"0\" root-sample-ratio=\"1\" visit-root-sample-ratio=\"1\"/></moqui-conf>",
         Resource::default(),
     ));
     telemetry.set_exporter(exporter.clone());
@@ -431,7 +431,7 @@ async fn streamed_request_roots_finish_on_consumption_failure_or_cancellation() 
     }
     let capture = Arc::new(Capture::default());
     let telemetry = Arc::new(Telemetry::from_conf(
-        "<moqui-conf><telemetry sample-ratio=\"0\"/></moqui-conf>",
+        "<moqui-conf><telemetry sample-ratio=\"0\" root-sample-ratio=\"1\" visit-root-sample-ratio=\"1\"/></moqui-conf>",
         Resource::default(),
     ));
     telemetry.set_exporter(capture.clone());

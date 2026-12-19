@@ -157,6 +157,34 @@
         }
     };
 
+    // <nearest field="embedding" text-from="queryText" limit="10" min-score="0.3" score-list="scores"/> in an
+    // entity-find: the rows nearest to a text or a vector in a type="vector" field, nearest first, among the rows the
+    // find's conditions leave (docs/data/Vector-Search.md). The find is then a list read only: it has no order of its
+    // own, no page, no cursor and no cache.
+    const nearestCall = (node) => {
+        const near = child(node, "nearest");
+        if (!near) return "";
+        const refused = ["search-form-inputs", "order-by", "limit-range", "limit-view", "use-iterator"]
+            .filter((name) => child(node, name));
+        if (refused.length > 0) {
+            throw new Error(`entity-find with nearest cannot have ${refused.join(", ")}: its rows come nearest first, up to its limit`);
+        }
+        if (attr(node, "cache") === "true") throw new Error("entity-find with nearest cannot be cached");
+        if (has(near, "text-from") && has(near, "vector-from")) {
+            throw new Error("nearest takes text-from or vector-from, not both");
+        }
+        if (!has(near, "text-from") && !has(near, "vector-from")) {
+            throw new Error("nearest needs text-from or vector-from");
+        }
+        const options = joinPresent([
+            has(near, "text-from") && `text: ${attr(near, "text-from")}, `,
+            has(near, "vector-from") && `vector: ${attr(near, "vector-from")}, `,
+            has(near, "limit") && `limit: ${countExpr(attr(near, "limit"))}, `,
+            has(near, "min-score") && `minScore: ${countExpr(attr(near, "min-score"))}, `
+        ]);
+        return `.nearest(${literalOrExpand(attr(near, "field"))}, { ${options}})`;
+    };
+
     const findPrefix = (node) => {
         const cached = attr(node, "cache") === "true";
         return joinPresent([
@@ -167,7 +195,8 @@
             // The fields a form-list shows, set by the screen on the copy of its entity-find (not a schema attribute).
             has(node, "form-select-fields") && `.selectFormFields(${jsString(attr(node, "form-select-fields"))})`,
             childrenNamed(node, "order-by").map((kid) => `.orderBy(${literalOrExpand(attr(kid, "field-name"))})`).join(""),
-            node.children.map((kid) => findCondition(kid, cached)).join("")
+            node.children.map((kid) => findCondition(kid, cached)).join(""),
+            node.name === "entity-find" && nearestCall(node)
         ]);
     };
 
@@ -378,7 +407,7 @@
         // Elements a parent macro reads directly render nothing themselves.
         ...noops([
             "condition", "then", "else", "else-if", "search-form-inputs", "default-parameters", "select-field",
-            "order-by", "limit-range", "limit-view", "use-iterator", "field-map"
+            "order-by", "limit-range", "limit-view", "use-iterator", "field-map", "nearest"
         ]),
         "actions": stmt((node) => unraw(js`
             (function() {
@@ -610,12 +639,17 @@
                 ${list}PageRangeLow = ${list}PageIndex * ${list}PageSize + 1;
                 ${list}PageRangeHigh = Math.min(${list}PageIndex * ${list}PageSize + ${list}PageSize, ${list}Count);
             ` : "";
+            // The scores of a nearest find's rows, in the rows' order, when its nearest element names a list for them.
+            const near = child(node, "nearest");
+            const scoreLines = near && has(near, "score-list")
+                ? `${attr(near, "score-list")} = ${list}_xafind.nearestScores();` : "";
             // Keep the find in context too: later screen sections read its executed SQL.
             return js`
                 ${list}_xafind = ${findPrefix(node)};
                 ${sfi ? searchFormLines(list, sfi, node) : ""}
                 ${pageLines}
                 ${list} = ${run};
+                ${scoreLines}
                 ${dateFilters}
                 ${pageAfter}
             `;

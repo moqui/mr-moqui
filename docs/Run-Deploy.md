@@ -1282,7 +1282,18 @@ leaving the cargo artifacts alone, then loads and saves. Stop the server before 
 The job `backup_EmbeddedDatabase_daily` backs up the embedded clusters while the server runs. It is paused in the seed
 data; set it running on System › Operations › Jobs, or with `moqui_conf__database_backup__scheduled=true`, which each boot applies
 (`false` pauses it). It runs daily at 02:00 and keeps 7 daily, 5 weekly and 12 monthly archives, and every yearly one,
-in `runtime/db/backup`, or the directory in `database-backup@dir`.
+in `runtime/db/backup`, or the directory in `database-backup@dir`. `database-backup@cron` sets the job's cron expression at
+each boot, such as `moqui_conf__database_backup__cron="0 0 5 * * ?"` for 05:00 in the instance's time zone; the Jobs
+screen does not edit this seed job's schedule.
+
+- **Failure alerts**: set the secret `database-backup@alert-webhook` to a public HTTPS URL to receive a JSON POST
+  with `event` set to `backup_failed`, the `backupErrors` count and a `mirrorFailed` flag. Empty disables delivery.
+  The sender follows no redirects and waits up to five seconds for a 2xx response. Diagnostics stay on the server.
+
+- **Telemetry rows left out**: a dump keeps the definitions of the bulk telemetry tables (`search.otel_spans*`,
+  `otel_logs*`, `otel_metrics*`, `browser_replays*`) and none of their rows, as they are kept only days and can be most of
+  the database. `database-backup@exclude-table-data` sets other `pg_dump --exclude-table-data` patterns, comma-separated,
+  or `none` to dump every row. A physical backup copies every table.
 
 - **Modes**: `backupMode=dump`, the default, writes a `pg_dump` file of each database: `moqui-<stamp>-d.dump` and
   `moqui_content-<stamp>-d.dump`, with the same stamp. `incremental` takes `pg_basebackup` fulls and block

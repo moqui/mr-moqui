@@ -28,7 +28,8 @@ use moqui_db::sql::{
     add_column, create_fk_index, create_foreign_key, create_index, create_table, drop_fts_index, field_sql_type,
     foreign_key_index_name, foreign_key_indexes, foreign_key_name, fts_index_name, fts_index_sql, fts_old_index_name,
     index_is_unique, is_mysql, is_sqlite, legacy_name, online_create_index, online_drop_index, online_foreign_key,
-    physical_column_name, physical_name, quote_ident,
+    physical_column_name, physical_name, quote_ident, vector_add_sql, vector_dialect, vector_drop_sql,
+    vector_index_sql, vector_type_query,
 };
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -1012,6 +1013,7 @@ fn apply_steps(
         ensure_columns(facade, conn, name, &mut counts);
         ensure_indexes(facade, conn, name, &existing, &online, &mut counts);
         ensure_fts(facade, conn, name, &existing, &mut counts);
+        ensure_vector(facade, conn, group, name, &existing, &mut counts);
     }
     if !skip_fk {
         if counts.tables_created > 0 {
@@ -1304,6 +1306,184 @@ fn ensure_fts(
         if sql.iter().all(|sql| run_statement(conn, sql, &what, counts)) && creates {
             counts.fts += 1;
             tracing::info!("Created full-text index on field {field} of entity {name}");
+        }
+    }
+}
+
+/// The columns and indexes of the entity's `type="vector"` fields (docs/data/Vector-Search.md): added where the
+/// database is Postgres with `pgvector`, with the type of the field's embedding profile. A column of another type (the
+/// profile's size or representation changed) is rebuilt only for framework-owned, derived vectors.
+/// Application-filled columns need explicit migration. Without `pgvector` nothing is made and the field is marked as not available, which is no error: the feature
+/// is absent there.
+fn ensure_vector(
+    facade: &EntityFacade,
+    conn: &mut dyn DbConnection,
+    group: &str,
+    name: &str,
+    existing: &HashSet<String>,
+    counts: &mut Counts,
+) {
+    // (field, type query, add, drop, indexes with names, profile type): what each field needs, or why it has none
+    type Plan = (
+        String,
+        Result<
+            (
+                moqui_db::sql::Statement,
+                Vec<String>,
+                Option<String>,
+                Vec<(String, String)>,
+                String,
+            ),
+            String,
+        >,
+    );
+    let plans = facade.with_entity(name, |entity, dialect, model| {
+        let mut plans: Vec<Plan> = Vec::new();
+        if entity.vectors.is_empty() {
+            return Ok((entity.full_name.clone(), true, plans));
+        }
+        if !vector_dialect(dialect) {
+            for vector in &entity.vectors {
+                plans.push((
+                    vector.name.clone(),
+                    Err(format!(
+                        "its database is {}, and vector fields need Postgres with the pgvector extension",
+                        dialect.name
+                    )),
+                ));
+            }
+            return Ok((entity.full_name.clone(), false, plans));
+        }
+        let stamp_type = EntityFacade::vector_stamp_type(entity, dialect, model);
+        for vector in &entity.vectors {
+            let Some(profile) = facade.embedding_profile(&vector.profile) else {
+                plans.push((
+                    vector.name.clone(),
+                    Err(format!("embedding-profile {} is not in the conf", vector.profile)),
+                ));
+                continue;
+            };
+            let column_type = profile.column_type();
+            let built = vector_add_sql(entity, vector, dialect, &column_type, &stamp_type).and_then(|add| {
+                Ok((
+                    vector_type_query(entity, vector, dialect, None),
+                    add,
+                    vector
+                        .framework_filled()
+                        .then(|| vector_drop_sql(entity, vector, dialect)),
+                    vector_index_sql(entity, vector, dialect, &profile.operator_class())?,
+                    column_type,
+                ))
+            });
+            plans.push((vector.name.clone(), built.map_err(|err| err.message().to_string())));
+        }
+        Ok((entity.full_name.clone(), true, plans))
+    });
+    let Ok((full_name, postgres, plans)) = plans else {
+        return;
+    };
+    if plans.is_empty() {
+        return;
+    }
+    if !postgres {
+        for (field, plan) in plans {
+            if let Err(reason) = plan {
+                facade.vector_problem(&full_name, &field, reason);
+            }
+        }
+        return;
+    }
+    if facade.pgvector_of_group(conn, group, true).is_none() {
+        tracing::warn!(
+            "Entity {full_name} has vector fields, and the database of entity group {group} has no pgvector \
+             extension: they are not available (docs/data/Vector-Search.md)"
+        );
+        for (field, _) in plans {
+            facade.vector_problem(
+                &full_name,
+                &field,
+                format!("the database of entity group {group} has no pgvector extension"),
+            );
+        }
+        return;
+    }
+    for (field, plan) in plans {
+        let (query, add, drop, indexes, column_type) = match plan {
+            Ok(plan) => plan,
+            Err(reason) => {
+                tracing::error!("Vector field {field} of entity {full_name} is not available: {reason}");
+                counts.errors += 1;
+                facade.vector_problem(&full_name, &field, reason);
+                continue;
+            }
+        };
+        let what = format!("vector field {field} of entity {full_name}");
+        let actual = match query_conn(conn, &query.sql, &query.params) {
+            Ok(rows) => rows
+                .first()
+                .and_then(|row| row.columns.first())
+                .map(|(_, value)| moqui_lib::object::to_plain_string(value)),
+            Err(err) => {
+                tracing::error!(error = %err, "Could not read the column of {what}");
+                counts.errors += 1;
+                facade.vector_problem(&full_name, &field, "its column could not be read".to_string());
+                continue;
+            }
+        };
+        let missing_index = indexes
+            .iter()
+            .any(|(index, _)| !existing.contains(&index.to_ascii_lowercase()));
+        let mut statements: Vec<String> = Vec::new();
+        match actual.as_deref() {
+            Some(actual) if actual == column_type && !missing_index => {}
+            Some(actual) if actual == column_type => {}
+            Some(actual) if drop.is_none() || !(actual.starts_with("halfvec(") || actual.starts_with("vector(")) => {
+                let reason = format!(
+                    "Existing storage ({actual}) is incompatible with {column_type}. Explicit migration required"
+                );
+                tracing::error!("{what}: {reason}");
+                facade.vector_problem(&full_name, &field, reason);
+                continue;
+            }
+            Some(actual) => {
+                tracing::warn!(
+                    "The column of {what} is {actual} and its embedding profile says {column_type}: dropping its \
+                     vectors, which are embedded again"
+                );
+                statements.extend(drop);
+                statements.extend(add.iter().cloned());
+            }
+            None => statements.extend(add.iter().cloned()),
+        }
+        let adds = !statements.is_empty();
+        if adds || missing_index {
+            statements.extend(indexes.iter().map(|(_, sql)| sql.clone()));
+        }
+        // The columns, then their indexes: a statement runs only after the one before it.
+        let mut ok = true;
+        for sql in &statements {
+            match execute_conn(conn, sql, &[]) {
+                Ok(_) => note_ddl(sql),
+                Err(err) => {
+                    tracing::error!(error = %err, sql = %sql, "Could not create {what}");
+                    counts.errors += 1;
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            if adds {
+                counts.columns += 1;
+                tracing::info!("Created the {column_type} column and indexes of {what}");
+            }
+            facade.vector_ready(&full_name, &field);
+        } else {
+            facade.vector_problem(
+                &full_name,
+                &field,
+                "its columns could not be made; see the server log".to_string(),
+            );
         }
     }
 }

@@ -29,7 +29,7 @@ use moqui_lib::object::Value;
 use crate::support::{
     add_caught, add_error, add_fault, current_user, has_permission, now_millis, out, stamp, text, Parameters,
 };
-use crate::{command, effect, environment, settings, shell, ADMIN_PERMISSION, USE_PERMISSION};
+use crate::{command, effect, environment, run_dataset, settings, shell, ADMIN_PERMISSION, USE_PERMISSION};
 
 type Out = Result<BTreeMap<String, Value>, LibError>;
 
@@ -40,7 +40,10 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, update_settings)?;
     rust_service!(map, get_descriptor)?;
     rust_service!(map, run_effects)?;
-    rust_service!(map, clean_feed)
+    rust_service!(map, clean_feed)?;
+    rust_service!(map, record_agent_run)?;
+    rust_service!(map, list_agent_runs)?;
+    rust_service!(map, get_agent_run)
 }
 
 /// The current user when Agent Code is on and they hold `permission`; else an error on the context and `None`.
@@ -215,4 +218,70 @@ fn clean_feed(_parameters: &Parameters, facade: &EntityFacade) -> Out {
         ("receipts", count(receipts)),
         ("changes", Value::I64(changes)),
     ]))
+}
+
+/// `RunDatasetServices.record#AgentRun`: persist one canonical run record and its direct outputs once.
+fn record_agent_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let Some(user_id) = user_with(USE_PERMISSION) else {
+        return Ok(BTreeMap::new());
+    };
+    let payload = json_param(parameters, "run");
+    match run_dataset::record_run(facade, &user_id, &payload) {
+        Ok(recorded) => Ok(out([
+            ("runId", Value::string(recorded.run_id)),
+            ("storedOutputs", Value::I64(recorded.stored_outputs)),
+            ("skippedDuplicates", Value::I64(recorded.skipped_duplicates)),
+        ])),
+        Err(err) => {
+            add_error(err.to_string());
+            Ok(BTreeMap::new())
+        }
+    }
+}
+
+/// `RunDatasetServices.list#AgentRuns`: list recorded runs newest first.
+fn list_agent_runs(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let Some(user_id) = user_with(USE_PERMISSION) else {
+        return Ok(BTreeMap::new());
+    };
+    let owner = (!has_permission(ADMIN_PERMISSION)).then_some(user_id.as_str());
+    let limit = parameters
+        .get("limit")
+        .and_then(|value| match value {
+            Value::I64(n) => usize::try_from(*n).ok(),
+            Value::I32(n) => usize::try_from(*n).ok(),
+            _ => None,
+        })
+        .unwrap_or(50);
+    let runs = run_dataset::list_runs(
+        facade,
+        owner,
+        text(parameters, "projectId").as_deref(),
+        text(parameters, "conversationId").as_deref(),
+        text(parameters, "statusId").as_deref(),
+        limit,
+    )?;
+    Ok(out([("runs", from_json(&serde_json::Value::Array(runs)))]))
+}
+
+/// `RunDatasetServices.get#AgentRun`: fetch one run record with all of its direct outputs.
+fn get_agent_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let Some(user_id) = user_with(USE_PERMISSION) else {
+        return Ok(BTreeMap::new());
+    };
+    let owner = (!has_permission(ADMIN_PERMISSION)).then_some(user_id.as_str());
+    let Some(run_id) = text(parameters, "runId") else {
+        add_error("runId is required");
+        return Ok(BTreeMap::new());
+    };
+    match run_dataset::get_run(facade, owner, &run_id)? {
+        Some((run, outputs)) => Ok(out([
+            ("run", from_json(&run)),
+            ("outputs", from_json(&serde_json::Value::Array(outputs))),
+        ])),
+        None => {
+            add_error(format!("run {run_id} not found"));
+            Ok(BTreeMap::new())
+        }
+    }
 }

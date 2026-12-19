@@ -179,7 +179,14 @@ fn backup_one(
         archive_name(&target.prefix, stamp, Tier::Daily, false)
     };
     let kind = if dump {
-        dump_one(dir, target, &name, request.timeout, recipient)?;
+        dump_one(
+            dir,
+            target,
+            &name,
+            request.timeout,
+            recipient,
+            &request.exclude_table_data,
+        )?;
         "dump".to_string()
     } else {
         let from = next_incremental(dir, target, request.full_every, request.chain_incrementals)?;
@@ -219,11 +226,13 @@ fn dump_one(
     name: &str,
     timeout: Duration,
     recipient: Option<&Recipient>,
+    exclude_table_data: &[String],
 ) -> Result<(), Error> {
     let partial = dir.join(format!("{name}.partial"));
     let bin = tool_bin(&target.bin_dir, "pg_dump");
     let mut args = connect_args(target);
     args.push("--format=custom".to_string());
+    args.extend(exclude_data_args(exclude_table_data));
     // sealed, the archive comes on pg_dump's stdout and only its sealed bytes are written (SEC-CLI-114)
     if recipient.is_none() {
         args.push("--file".to_string());
@@ -248,6 +257,15 @@ fn dump_one(
         return Err(Error::new(format!("publish {name}")).with_source(err));
     }
     Ok(())
+}
+
+/// The `pg_dump` arguments that keep the definitions of the tables `patterns` name and none of their rows. A pattern
+/// that names no table of the database dumped is no error.
+fn exclude_data_args(patterns: &[String]) -> Vec<String> {
+    patterns
+        .iter()
+        .map(|pattern| format!("--exclude-table-data={pattern}"))
+        .collect()
 }
 
 /// An empty file at `path` that only this user may read (`0600`), an older partial one emptied.

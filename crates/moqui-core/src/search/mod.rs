@@ -405,6 +405,11 @@ pub trait SearchBackend: Send + Sync {
     }
     fn delete_document(&self, mapping: &DocumentMapping, id: &str) -> Result<bool, Error>;
     fn delete_matching(&self, mapping: &DocumentMapping, filter: &Query) -> Result<u64, Error>;
+    /// Delete at most about `limit` documents that match `filter`, in a transaction of their own, answering how many:
+    /// fewer than `limit` says none is left. A backend that deletes by query in the store deletes them all.
+    fn delete_matching_limit(&self, mapping: &DocumentMapping, filter: &Query, _limit: usize) -> Result<u64, Error> {
+        self.delete_matching(mapping, filter)
+    }
     /// Drop the time partitions of `mapping` (of `granularity`'s, for metrics) that hold only rows before `before`,
     /// answering how many. A backend or table without them has none, and retention deletes rows instead.
     fn drop_partitions_before(
@@ -467,8 +472,9 @@ pub trait SearchBackend: Send + Sync {
     fn capabilities(&self) -> Vec<Capability> {
         Vec::new()
     }
-    /// Nearest neighbors of `vector` among documents embedded with `model` that match `filter`,
-    /// closest first, at most `k` over all of `mappings`. The score is cosine similarity.
+    /// Nearest neighbors of `vector` among documents whose embedding carries the stamp `model` (what made it:
+    /// `semantic::SemanticSettings::stamp`) that match `filter`, closest first, at most `k` over all of `mappings`.
+    /// The score is cosine similarity.
     fn semantic_search(
         &self,
         _mappings: &[Arc<DocumentMapping>],
@@ -479,7 +485,7 @@ pub trait SearchBackend: Send + Sync {
     ) -> Result<Vec<SearchHit>, Error> {
         Err(capability_error(Capability::Semantic, self.name()))
     }
-    /// Documents with no embedding of `model`, or one older than the stored body, at most `limit`.
+    /// Documents with no embedding stamped `model`, or one older than the stored body, at most `limit`.
     fn pending_embeddings(
         &self,
         _mapping: &DocumentMapping,
@@ -512,6 +518,11 @@ pub trait SearchBackend: Send + Sync {
     ) -> Result<bool, Error> {
         Err(capability_error(Capability::Semantic, self.name()))
     }
+    /// How many documents of `mapping` wait for an embedding stamped `model` ([`Self::pending_embeddings`] with no
+    /// limit, counted). 0 for a backend, or a document type, that stores no vectors.
+    fn embedding_backlog(&self, _mapping: &DocumentMapping, _model: &str) -> Result<u64, Error> {
+        Ok(0)
+    }
     /// True when this backend is an Elastic-compatible server the `/search` and `/dashboard` proxies (`ProxyServlet.js`) can reach.
     fn has_elastic_api(&self) -> bool {
         false
@@ -528,8 +539,9 @@ pub struct SearchFacade {
     generation: AtomicU64,
     /// The local embedding model, when one is installed.
     embedder: RwLock<Option<semantic::SharedEmbedder>>,
-    /// The query and document prefixes of the embedding model (`semantic query-prefix`, `document-prefix`).
-    prefixes: RwLock<(String, String)>,
+    /// How the text that is embedded is made: the prefixes of the embedding model and the character limit
+    /// (`semantic query-prefix`, `document-prefix`, `max-chars`).
+    semantic: RwLock<semantic::SemanticSettings>,
     /// The vectors of the texts [`Self::rank_texts`] ranked.
     text_vectors: Mutex<rank::VectorCache>,
 }
@@ -543,7 +555,7 @@ impl SearchFacade {
             ensured: Mutex::new(HashSet::new()),
             generation: AtomicU64::new(0),
             embedder: RwLock::new(None),
-            prefixes: RwLock::new((String::new(), String::new())),
+            semantic: RwLock::new(semantic::SemanticSettings::default()),
             text_vectors: Mutex::new(rank::VectorCache::default()),
         }
     }
@@ -563,18 +575,45 @@ impl SearchFacade {
     }
 
     pub fn embedder(&self) -> Option<semantic::SharedEmbedder> {
-        read(&self.embedder).clone()
+        let model = read(&self.embedder).clone()?;
+        (model.is_local() || read(&self.semantic).allow_remote).then_some(model)
     }
 
     /// Set the text put before a query, and before a document, when it is embedded: the instructions the model was
-    /// trained with (`semantic query-prefix` and `document-prefix`).
+    /// trained with (`semantic query-prefix` and `document-prefix`). The character limit stays as it is.
     pub fn set_prefixes(&self, query: &str, document: &str) {
-        *write(&self.prefixes) = (query.to_string(), document.to_string());
+        let mut settings = write(&self.semantic);
+        settings.query_prefix = query.to_string();
+        settings.document_prefix = document.to_string();
     }
 
-    /// `query` with the query prefix before it.
-    fn query_text(&self, query: &str) -> String {
-        format!("{}{query}", read(&self.prefixes).0)
+    /// Set how the text that is embedded is made (`search-facade semantic`: the prefixes and `max-chars`). A change
+    /// of the document prefix or the limit changes [`Self::embedding_stamp`], so the stored documents are embedded
+    /// again by [`Self::embed_pending`].
+    pub fn set_semantic(&self, settings: semantic::SemanticSettings) {
+        *write(&self.semantic) = settings;
+    }
+
+    pub fn semantic_settings(&self) -> semantic::SemanticSettings {
+        read(&self.semantic).clone()
+    }
+
+    /// The stamp stored beside the vectors made now, and the one a query is compared under: the installed embedder's
+    /// signature with the facade's document prefix and character limit. `None` with no embedder.
+    pub fn embedding_stamp(&self) -> Option<String> {
+        let embedder = self.embedder()?;
+        Some(read(&self.semantic).stamp(&*embedder))
+    }
+
+    /// The vector of the words of a search, by the query prefix or the embedder's own way with a query.
+    fn query_vector(&self, embedder: &dyn semantic::Embedder, query: &str) -> Result<Vec<f32>, Error> {
+        let prefix = read(&self.semantic).query_prefix.clone();
+        hybrid::QueryEmbedder {
+            embedder,
+            stamp: "",
+            prefix: &prefix,
+        }
+        .vector(query)
     }
 
     /// `texts` (at most [`rank::MAX_TEXTS`], each cut to [`rank::MAX_CHARS`] characters) ranked against `query` by
@@ -596,22 +635,24 @@ impl SearchFacade {
             )));
         }
         let texts: Vec<String> = texts.iter().map(|text| rank::clip(text)).collect();
-        let document_prefix = read(&self.prefixes).1.clone();
+        let document_prefix = read(&self.semantic).document_prefix.clone();
         let vectors = lock(&self.text_vectors).vectors(&*embedder, &document_prefix, &texts)?;
         let query = query.trim();
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        let query_vector = embedder
-            .embed_quick(&[self.query_text(query)])?
-            .pop()
-            .unwrap_or_default();
+        let query_vector = self.query_vector(&*embedder, query)?;
         Ok(rank::rank(query, &query_vector, &texts, &vectors, limit))
     }
 
     /// Embed documents of `target` that have no current embedding, at most `batch` per document
     /// type. Returns how many were stored. Nothing when no embedder is installed or the backend
     /// has no semantic search.
+    ///
+    /// A document is current when its vector carries [`Self::embedding_stamp`] and was made from the body that is
+    /// stored now. The text is made with the facade's document prefix and character limit
+    /// ([`Self::set_semantic`]), which are in the stamp: a change of either, or of the model, makes every document
+    /// pending again, and meanwhile a search compares only the vectors already made the new way.
     ///
     /// A document the model fails on, or gets a vector of the wrong length or with a non-finite
     /// value for, is logged and marked failed while others of its batch embed, so it does not
@@ -620,28 +661,26 @@ impl SearchFacade {
     /// # Errors
     ///
     /// Returns an error when the model fails on every document of a batch, or a store write fails.
-    pub fn embed_pending(&self, target: &Target, batch: usize, max_chars: usize) -> Result<usize, Error> {
+    pub fn embed_pending(&self, target: &Target, batch: usize) -> Result<usize, Error> {
         let Some(embedder) = self.embedder() else {
             return Ok(0);
         };
         if !self.backend.capabilities().contains(&Capability::Semantic) {
             return Ok(0);
         }
+        let settings = self.semantic_settings();
+        let stamp = settings.stamp(&*embedder);
         let mut stored = 0;
-        for id in self.target_documents(target)? {
-            let mapping = self.mapping(&id)?;
-            if !self.backend.index_exists(&mapping)? {
-                continue;
-            }
-            let pending = self.backend.pending_embeddings(&mapping, embedder.model(), batch)?;
+        self.for_embedding_targets(target, |mapping| {
+            let pending = self.backend.pending_embeddings(mapping, &stamp, batch)?;
             if pending.is_empty() {
-                continue;
+                return Ok(());
             }
             let texts: Vec<String> = pending
                 .iter()
                 .map(|item| {
-                    let text = semantic::embedding_text(&mapping, &item.body, max_chars);
-                    format!("{}{text}", read(&self.prefixes).1)
+                    let text = semantic::embedding_text(mapping, &item.body, settings.max_chars);
+                    format!("{}{text}", settings.document_prefix)
                 })
                 .collect();
             let results = embed_each(&*embedder, &texts)?;
@@ -658,7 +697,7 @@ impl SearchFacade {
                     Ok(vector) => {
                         if self
                             .backend
-                            .store_embedding(&mapping, &item.id, &item.seen, embedder.model(), &vector)?
+                            .store_embedding(mapping, &item.id, &item.seen, &stamp, &vector)?
                         {
                             stored += 1;
                         }
@@ -667,12 +706,70 @@ impl SearchFacade {
                         tracing::warn!(document = %mapping.document_id, id = %item.id, error = %reason,
                             "embedding failed; the document is skipped until it is indexed again");
                         self.backend
-                            .mark_embedding_failed(&mapping, &item.id, &item.seen, embedder.model())?;
+                            .mark_embedding_failed(mapping, &item.id, &item.seen, &stamp)?;
                     }
                 }
             }
-        }
+            Ok(())
+        })?;
         Ok(stored)
+    }
+
+    // A broken index must not starve every type after it. Surface a total failure to the job runner.
+    fn for_embedding_targets(
+        &self,
+        target: &Target,
+        mut visit: impl FnMut(&DocumentMapping) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let mut succeeded = false;
+        let mut failure = None;
+        for id in self.target_documents(target)? {
+            let result = self.mapping(&id).and_then(|mapping| {
+                if !self.backend.index_exists(&mapping)? {
+                    return Ok(false);
+                }
+                visit(&mapping)?;
+                Ok(true)
+            });
+            match result {
+                Ok(visited) => succeeded |= visited,
+                Err(error) => {
+                    tracing::error!(document = %id, %error, "Cannot process document embeddings");
+                    failure = Some(error);
+                }
+            }
+        }
+        if !succeeded {
+            if let Some(error) = failure {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// How many documents of each document type of `target` wait for an embedding ([`Self::embed_pending`] would
+    /// make): the backlog of the embedding job. Empty when no embedder is installed or the backend has no semantic
+    /// search; a type with no index, or with nothing waiting, is left out.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a count fails.
+    pub fn embedding_backlog(&self, target: &Target) -> Result<Vec<(String, u64)>, Error> {
+        let Some(stamp) = self.embedding_stamp() else {
+            return Ok(Vec::new());
+        };
+        if !self.backend.capabilities().contains(&Capability::Semantic) {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        self.for_embedding_targets(target, |mapping| {
+            let waiting = self.backend.embedding_backlog(mapping, &stamp)?;
+            if waiting > 0 {
+                out.push((mapping.document_id.clone(), waiting));
+            }
+            Ok(())
+        })?;
+        Ok(out)
     }
 
     pub fn backend(&self) -> &dyn SearchBackend {
@@ -722,6 +819,16 @@ impl SearchFacade {
             Target::Index(name) if telemetry::is_telemetry_index(name) => Ok(vec![name.clone()]),
             Target::Index(name) => document::documents_in_index(&self.entity, name),
         }
+    }
+
+    /// Every document type with an index name, as one target: what the embedding job goes through when it is given
+    /// no index or type. Telemetry indexes are not among them (they have no vectors).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the document definitions cannot be read.
+    pub fn every_document(&self) -> Result<Target, Error> {
+        document::indexed_documents(&self.entity).map(Target::Documents)
     }
 
     /// The opt-in features available: the backend's, less semantic search when no embedder is
@@ -914,6 +1021,40 @@ impl SearchFacade {
         Ok(count)
     }
 
+    /// [`Self::delete_matching`] in batches of `batch` documents, each committed on its own, so a large delete never
+    /// holds one long statement or transaction (a store's statement timeout would cancel it and keep every row). Stops
+    /// when a batch finds fewer than `batch`, or once `budget` has passed: the rest are left for the next call.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the filter does not compile or a batch fails; the batches before it stay deleted.
+    pub fn delete_matching_in_batches(
+        &self,
+        target: &Target,
+        filter: &Query,
+        batch: usize,
+        budget: std::time::Duration,
+    ) -> Result<u64, Error> {
+        not_fenced()?;
+        let batch = batch.max(1);
+        let started = std::time::Instant::now();
+        let mut count = 0;
+        for id in self.target_documents(target)? {
+            let mapping = self.mapping(&id)?;
+            if !self.backend.index_exists(&mapping)? {
+                continue;
+            }
+            loop {
+                let deleted = self.backend.delete_matching_limit(&mapping, filter, batch)?;
+                count += deleted;
+                if deleted < batch as u64 || started.elapsed() >= budget {
+                    break;
+                }
+            }
+        }
+        Ok(count)
+    }
+
     /// Drop the whole time partitions of a telemetry index before `before` (`granularity`'s, for metrics), as
     /// retention does before it deletes the rest. Answers how many; none when the store has no partitions.
     ///
@@ -1039,15 +1180,30 @@ impl SearchFacade {
             Retrieval::Lexical => self.backend.search(&mappings, request),
             Retrieval::Hybrid(options) => {
                 let embedder = self.embedder();
-                let query = self.query_text(options.text.trim());
-                hybrid::search(&*self.backend, &mappings, request, options, embedder.as_deref(), &query)
+                let settings = self.semantic_settings();
+                let stamp = embedder.as_deref().map(|embedder| settings.stamp(embedder));
+                let with = embedder
+                    .as_deref()
+                    .zip(stamp.as_deref())
+                    .map(|(embedder, stamp)| hybrid::QueryEmbedder {
+                        embedder,
+                        stamp,
+                        prefix: &settings.query_prefix,
+                    });
+                hybrid::search(&*self.backend, &mappings, request, options, with.as_ref())
             }
             Retrieval::Semantic(options) => {
                 let embedder = self
                     .embedder()
                     .ok_or_else(|| capability_error(Capability::Semantic, self.backend.name()))?;
-                let query = self.query_text(options.text.trim());
-                hybrid::semantic_search(&*self.backend, &mappings, request, options, &*embedder, &query)
+                let settings = self.semantic_settings();
+                let stamp = settings.stamp(&*embedder);
+                let with = hybrid::QueryEmbedder {
+                    embedder: &*embedder,
+                    stamp: &stamp,
+                    prefix: &settings.query_prefix,
+                };
+                hybrid::semantic_search(&*self.backend, &mappings, request, options, &with)
             }
         }?;
         for hit in &mut page.hits {

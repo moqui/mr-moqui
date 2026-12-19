@@ -33,9 +33,15 @@ Give each user a group:
 
 | Group | Permissions | For |
 |---|---|---|
-| `AGENT_CODE_USERS` | `AgentCodeUse` | Own threads, own settings |
+| `AGENT_CODE_USERS` | `AgentCodeUse` | Own threads, settings and runs |
 | `AGENT_CODE_HOSTS` | `AgentCodeUse`, `AgentCodeHost` | Run as the server's OS user (terminals, scripts, full access) |
-| `AGENT_CODE_ADMINS` | `AgentCodeUse`, `AgentCodeAdmin` | Server settings and policy |
+| `AGENT_CODE_ADMINS` | `AgentCodeUse`, `AgentCodeAdmin` | Server settings and policy, read all runs and outputs |
+
+`org.moqui.code.RunDatasetServices` records runs and their outputs. The signed-in creator owns the run. Only
+that owner can update it or append outputs, and a linked conversation must be theirs. `AgentCodeAdmin` can also
+list and read other users' runs and outputs. A project filter grants no access. Generic entity access is closed.
+`record#AgentRun` accepts up to 256 outputs and 4 MiB per request and limits the stored outputs of a run to the
+same bounds. Retrying an output with the same SHA-256 digest skips it. Build caches stay out of this dataset.
 
 `ADMIN` has `AgentCodeUse` and `AgentCodeAdmin`. `AgentCodeHost` and `AgentCodeAdmin` are sealed: only a holder grants
 them.

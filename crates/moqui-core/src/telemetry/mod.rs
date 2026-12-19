@@ -71,6 +71,7 @@ mod prometheus;
 #[cfg(feature = "telemetry")]
 mod sdk;
 mod tail;
+mod volume;
 
 /// The span attribute of a kept root that counts the spans of its trace dropped while it was recorded: by the tails
 /// (tail.rs) and by the export queue when it refused children promoted with the root. A lower bound: a span of a new
@@ -364,6 +365,23 @@ pub struct Config {
     /// roots are kept, with the whole trace of an error or a slow root (the tail rule).
     pub sample_ratio: f64,
     pub slow_root: Duration,
+    /// The share of fast, successful request and job roots stored, and of slow ones past their full trace
+    /// (`root-sample-ratio`, volume.rs). A failed root is always stored.
+    pub root_sample_ratio: f64,
+    /// [`Self::root_sample_ratio`] for a request root of a visit (`visit-root-sample-ratio`), which the Visit screens
+    /// list and count.
+    pub visit_root_sample_ratio: f64,
+    /// How long after a root key keeps a failed or slow trace whole its next one keeps only its root and its failed or
+    /// slow spans (`kept-trace-interval-seconds`); zero keeps each whole.
+    pub kept_trace_interval: Duration,
+    /// The most failed or slow traces kept whole in an hour (`kept-traces-per-hour`); zero has no bound.
+    pub kept_traces_per_hour: usize,
+    /// The most child spans a kept, unsampled trace stores (`kept-trace-spans`): its failed spans first, then its
+    /// slowest, each with its parents; zero has no bound.
+    pub kept_trace_spans: usize,
+    /// A statement span of a kept, unsampled trace that succeeded faster than this is left out (`slow-statement-ms`);
+    /// zero keeps every statement.
+    pub slow_statement: Duration,
     pub interval: Duration,
     pub artifact_types: HashMap<String, (bool, bool)>,
     /// A ratio for the spans of an artifact type (telemetry/artifact sample-ratio), in place of [`Self::sample_ratio`].
@@ -384,6 +402,12 @@ impl Default for Config {
             enabled: cfg!(feature = "telemetry"),
             sample_ratio: 0.0,
             slow_root: Duration::from_secs(1),
+            root_sample_ratio: 0.01,
+            visit_root_sample_ratio: 0.1,
+            kept_trace_interval: Duration::from_secs(3600),
+            kept_traces_per_hour: 4,
+            kept_trace_spans: 32,
+            slow_statement: Duration::from_millis(10),
             interval: Duration::from_secs(60),
             artifact_types: HashMap::from([
                 ("AT_ENTITY".into(), (false, false)),
@@ -453,6 +477,46 @@ impl Config {
                         "telemetry slow-root-ms [{text}] is not a whole number of at least 1; using {}",
                         config.slow_root.as_millis()
                     )),
+                }
+            }
+            for (name, slot) in [
+                ("root-sample-ratio", &mut config.root_sample_ratio),
+                ("visit-root-sample-ratio", &mut config.visit_root_sample_ratio),
+            ] {
+                if let Some(text) = setting(&node, name).filter(|text| !text.trim().is_empty()) {
+                    match ratio(&text) {
+                        Some(value) => *slot = value,
+                        None => config
+                            .warnings
+                            .push(format!("telemetry {name} [{text}] is not a number; using {slot}")),
+                    }
+                }
+            }
+            for (name, slot, unit) in [
+                ("kept-trace-interval-seconds", &mut config.kept_trace_interval, 1000),
+                ("slow-statement-ms", &mut config.slow_statement, 1),
+            ] {
+                if let Some(text) = setting(&node, name).filter(|text| !text.trim().is_empty()) {
+                    match text.trim().parse::<u64>() {
+                        Ok(value) => *slot = Duration::from_millis(value.saturating_mul(unit)),
+                        Err(_) => config.warnings.push(format!(
+                            "telemetry {name} [{text}] is not a whole number; using {}",
+                            slot.as_millis() / u128::from(unit)
+                        )),
+                    }
+                }
+            }
+            for (name, slot) in [
+                ("kept-traces-per-hour", &mut config.kept_traces_per_hour),
+                ("kept-trace-spans", &mut config.kept_trace_spans),
+            ] {
+                if let Some(text) = setting(&node, name).filter(|text| !text.trim().is_empty()) {
+                    match text.trim().parse::<usize>() {
+                        Ok(value) => *slot = value,
+                        Err(_) => config
+                            .warnings
+                            .push(format!("telemetry {name} [{text}] is not a whole number; using {slot}")),
+                    }
                 }
             }
             // A size that is not a whole number, or is below its floor, is warned about and the default kept.
@@ -1901,6 +1965,7 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
     let mut tail_count = 0_usize;
     let mut traces = HashMap::<String, (Instant, tail::TraceBuffer<Document>)>::new();
     let mut decisions = Recent::default();
+    let mut full_traces = volume::FullTraces::default();
     let mut counted_errors = Recent::default();
     let mut next_command = None;
     let mut last_sweep = Instant::now();
@@ -1948,6 +2013,7 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                         }
                     });
                     decisions.expire(now);
+                    full_traces.expire(now, shared.live.load().kept_trace_interval);
                     counted_errors.expire(now);
                     last_sweep = now;
                 }
@@ -1958,32 +2024,90 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                         let mandatory_root = mandatory_root(&document);
                         let root = is_root(&document);
                         let sampled = true_field(&document, "sampled");
-                        let important = has_exception(&document)
-                            || number(&document, "duration_nano") > shared.live.load().slow_root.as_nanos() as f64;
+                        let live = shared.live.load();
                         if root {
-                            let keep = sampled
-                                || important
-                                || traces.get(trace).is_some_and(|(_, buffer)| buffer.has_important());
                             let trace = trace.to_string();
-                            if let Some((_, buffer)) = traces.remove(&trace) {
+                            let buffer = traces.remove(&trace).map(|(_, buffer)| buffer);
+                            let failed = has_exception(&document)
+                                || number(&document, "http.response.status_code") >= 400.0
+                                || buffer.as_ref().is_some_and(|buffer| buffer.spans().any(has_exception));
+                            let slow = number(&document, "duration_nano") > live.slow_root.as_nanos() as f64
+                                || buffer.as_ref().is_some_and(tail::TraceBuffer::has_important);
+                            let keep = sampled || failed || slow;
+                            // the volume rules (volume.rs): whether the trace keeps its children whole, and whether
+                            // its root is stored at all
+                            let now = Instant::now();
+                            let full = sampled
+                                || (keep && {
+                                    let reason = if failed {
+                                        volume::Reason::Error
+                                    } else {
+                                        volume::Reason::Slow
+                                    };
+                                    full_traces.due(
+                                        &volume::root_key(&document, reason),
+                                        now,
+                                        live.kept_trace_interval,
+                                        live.kept_traces_per_hour,
+                                    )
+                                });
+                            let visit = string_field(&document, "kind") == "SERVER"
+                                && !string_field(&document, "moqui.visit.id").is_empty();
+                            let ratio = if visit {
+                                live.visit_root_sample_ratio
+                            } else {
+                                live.root_sample_ratio
+                            };
+                            // a request that joins a caller's trace links that trace across services
+                            let joined = string_field(&document, "kind") == "SERVER"
+                                && !string_field(&document, "parent_span_id").is_empty();
+                            let stored = sampled
+                                || failed
+                                || (keep && full)
+                                || joined
+                                || true_field(&document, "moqui.synthetic.check")
+                                || ((mandatory_root || keep) && volume::trace_sampled(&trace, ratio));
+                            if let Some(buffer) = buffer {
                                 tail_count = tail_count.saturating_sub(buffer.len());
                                 tail_bytes =
                                     tail_bytes.saturating_sub(buffer.spans().map(document_bytes).sum::<usize>());
-                                if keep {
+                                if keep && stored {
                                     // the kept root says how many spans of its trace were dropped here (MON-UI-003)
                                     add_dropped_spans(&mut document, buffer.dropped());
-                                    ready.extend(buffer.into_spans());
+                                    let spans = buffer.into_spans();
+                                    let (kept, omitted) = if sampled {
+                                        (spans, 0)
+                                    } else if full {
+                                        volume::keep_with_parents(
+                                            spans,
+                                            |span| !volume::fast_statement(span, live.slow_statement),
+                                            live.kept_trace_spans,
+                                        )
+                                    } else {
+                                        volume::keep_with_parents(
+                                            spans,
+                                            tail::Waiting::important,
+                                            live.kept_trace_spans,
+                                        )
+                                    };
+                                    volume::add_count(&mut document, volume::OMITTED_SPANS, omitted);
+                                    ready.extend(kept);
                                 }
                             }
-                            if keep {
+                            if keep && stored {
                                 add_dropped_spans(&mut document, unkept);
                             }
-                            decisions.insert(&trace, keep, Instant::now());
-                            if mandatory_root || keep {
+                            decisions.insert(&trace, keep && stored && full, now);
+                            if stored {
                                 ready.push(document);
                             }
-                        } else if sampled || decisions.get(trace) == Some(true) {
+                        } else if sampled {
                             ready.push(document);
+                        } else if decisions.get(trace) == Some(true) {
+                            // a span that ended after its kept root follows the root's statement rule
+                            if !volume::fast_statement(&document, live.slow_statement) {
+                                ready.push(document);
+                            }
                         } else if decisions.get(trace).is_some() {
                             // The root was decided without this span. An error that ends after it, such as one
                             // in work the request queued, is still kept.

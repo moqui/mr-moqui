@@ -26,6 +26,7 @@ pub mod catalog;
 mod condition;
 mod ident;
 mod statement;
+mod vector;
 mod view;
 
 use moqui_lib::error::Error;
@@ -46,6 +47,11 @@ pub use statement::{
     insert_if_missing, insert_or_update, insert_rows, online_create_index, online_drop_index, online_foreign_key,
     select, select_head, select_with, select_with_head, supports_insert_if_missing, supports_insert_rows,
     supports_upsert, update, Lock, SelectOptions, TableShadow,
+};
+pub use vector::{
+    count_pending_vectors, select_nearest, select_pending_vectors, touch_vector, update_vector, vector_add_sql,
+    vector_dialect, vector_drop_sql, vector_index_sql, vector_type_query, Nearest, PendingVectors, VectorColumns,
+    VectorIndexNames, VectorWrite, NEAREST_SCORE, VECTOR_STAMP_FIELD,
 };
 pub use view::{count_view, select_view, select_view_with};
 

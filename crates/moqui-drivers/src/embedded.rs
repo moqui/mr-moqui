@@ -36,6 +36,12 @@ mod cluster {
     /// The theseus archive of [`SHIPPED_VERSION`] that build.rs staged, psql and readline taken out. [`install`]
     /// unpacks it.
     static ARCHIVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/postgresql.tar.gz"));
+    /// pgvector for that Postgres, which build.rs staged from the file `scripts/pg-payload.sh pgvector` builds: the
+    /// extension's library, control file and SQL scripts at their paths inside the install. Empty when the build had
+    /// none; the embedded database then has no vector search (docs/data/Vector-Search.md).
+    static PGVECTOR_ARCHIVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pgvector.tar.gz"));
+    /// The pgvector version of [`PGVECTOR_ARCHIVE`], empty when there is none.
+    const PGVECTOR_VERSION: &str = env!("MOQUI_PGVECTOR_VERSION");
     const CLI_MAX_CONNECTIONS: u32 = 20;
 
     /// One theseus postmaster. The install and data directory stay under the caller's path.
@@ -1011,6 +1017,8 @@ mod cluster {
     /// that stops part way leaves no half install, and two processes that unpack at once both end with one.
     fn install(install_dir: &Path) -> Result<(), Error> {
         if install_dir.join("bin").is_dir() {
+            // an install from before this build had pgvector, or with another version of it
+            add_pgvector(install_dir);
             return Ok(());
         }
         let parent = install_dir
@@ -1020,7 +1028,7 @@ mod cluster {
             .map_err(|err| Error::new(format!("could not create {}", parent.display())).with_source(err))?;
         let unpack = parent.join(format!(".unpack-{SHIPPED_VERSION}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&unpack);
-        let unpacked = unpack_archive(&unpack);
+        let unpacked = unpack_archive(&unpack).and_then(|()| unpack_pgvector(&unpack));
         if let Err(err) = unpacked {
             let _ = std::fs::remove_dir_all(&unpack);
             return Err(err);
@@ -1067,6 +1075,88 @@ mod cluster {
                 std::fs::create_dir_all(parent).map_err(failed)?;
             }
             entry.unpack(&target).map_err(failed)?;
+        }
+        Ok(())
+    }
+
+    /// The pgvector archive built in and its version, `None` for a build without it.
+    #[must_use]
+    pub fn pgvector() -> Option<(&'static [u8], &'static str)> {
+        (!PGVECTOR_ARCHIVE.is_empty() && !PGVECTOR_VERSION.is_empty()).then_some((PGVECTOR_ARCHIVE, PGVECTOR_VERSION))
+    }
+
+    /// The `default_version` an install's `vector.control` names, `None` when it has no pgvector.
+    fn installed_pgvector(install_dir: &Path) -> Option<String> {
+        let control = std::fs::read_to_string(install_dir.join("share/extension/vector.control")).ok()?;
+        control.lines().find_map(|line| {
+            let value = line
+                .trim()
+                .strip_prefix("default_version")?
+                .trim_start()
+                .strip_prefix('=')?;
+            Some(value.trim().trim_matches('\'').to_owned())
+        })
+    }
+
+    /// Put the pgvector built in into an install that is already there, when it has none or another version. An install
+    /// this process may not write (a packaged one) stays as it is, with a warning: the start goes on, and vector search
+    /// is as that install has it.
+    fn add_pgvector(install_dir: &Path) {
+        let Some((_, version)) = pgvector() else {
+            return;
+        };
+        if installed_pgvector(install_dir).as_deref() == Some(version) {
+            return;
+        }
+        match unpack_pgvector(install_dir) {
+            Ok(()) => tracing::info!(
+                "Added pgvector {version} to the embedded Postgres in {}",
+                install_dir.display()
+            ),
+            Err(err) => tracing::warn!(
+                error = %err,
+                "Could not add pgvector {version} to the embedded Postgres in {}; vector search stays as that install has it",
+                install_dir.display()
+            ),
+        }
+    }
+
+    /// Unpack [`PGVECTOR_ARCHIVE`] over the install in `dir`. Each file is written beside its place and renamed, so a
+    /// postmaster that has the library loaded keeps its own copy, and a stop part way leaves whole files. build.rs has
+    /// checked that every entry is one of the extension's files.
+    fn unpack_pgvector(dir: &Path) -> Result<(), Error> {
+        if PGVECTOR_ARCHIVE.is_empty() {
+            return Ok(());
+        }
+        let failed = |err: std::io::Error| Error::new("could not unpack the pgvector archive").with_source(err);
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(PGVECTOR_ARCHIVE));
+        for entry in archive.entries().map_err(failed)? {
+            let mut entry = entry.map_err(failed)?;
+            if entry.header().entry_type().is_dir() {
+                continue;
+            }
+            let inner: PathBuf = entry.path().map_err(failed)?.into_owned();
+            if !inner
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+            {
+                return Err(Error::new(format!(
+                    "the pgvector archive has an entry outside its directory: {}",
+                    inner.display()
+                )));
+            }
+            let target = dir.join(&inner);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(failed)?;
+            }
+            let mut name = target.file_name().unwrap_or_default().to_os_string();
+            name.push(format!(".new-{}", std::process::id()));
+            let staged = target.with_file_name(name);
+            entry.unpack(&staged).map_err(failed)?;
+            if let Err(err) = std::fs::rename(&staged, &target) {
+                let _ = std::fs::remove_file(&staged);
+                return Err(failed(err));
+            }
         }
         Ok(())
     }
@@ -1827,7 +1917,7 @@ mod cluster {
 #[cfg(all(feature = "embedded-postgres", unix))]
 pub use cluster::remove_scratch_socket;
 #[cfg(feature = "embedded-postgres")]
-pub use cluster::{archive, process_live, stop_own_postmaster, stop_postmaster, unpack_install};
+pub use cluster::{archive, pgvector, process_live, stop_own_postmaster, stop_postmaster, unpack_install};
 #[cfg(feature = "embedded-postgres")]
 pub use cluster::{
     database_dump_path, load_save, load_save_with, save_db, save_db_to, shared_install_dir, sibling_dumps, ClusterRole,
@@ -1838,6 +1928,13 @@ pub use cluster::{
 #[cfg(not(feature = "embedded-postgres"))]
 #[must_use]
 pub fn archive() -> Option<(&'static [u8], &'static str)> {
+    None
+}
+
+/// Without embedded Postgres there is no pgvector built in.
+#[cfg(not(feature = "embedded-postgres"))]
+#[must_use]
+pub fn pgvector() -> Option<(&'static [u8], &'static str)> {
     None
 }
 

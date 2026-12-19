@@ -26,6 +26,8 @@ pub mod load_feed;
 pub mod query_rest;
 pub mod query_stats;
 pub mod sensitive;
+pub mod vector;
+pub mod vector_field;
 
 mod data_writer;
 mod dbresource;

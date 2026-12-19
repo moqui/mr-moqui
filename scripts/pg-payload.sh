@@ -7,15 +7,34 @@
 #                                           stays as .orig)
 #   scripts/pg-payload.sh check [archive...] fail on bin/psql, a readline library, or an ELF that NEEDs readline
 #   scripts/pg-payload.sh path [target]     print where the archive is kept
+#   scripts/pg-payload.sh pgvector [archive] build pgvector (the version .cargo/config.toml pins, at the commit pinned
+#                                           below) against the archive for this machine's platform and keep it beside the
+#                                           archive as pgvector-<version>-pg<version>-<target>.tar.gz; nothing to do when
+#                                           that file is there. Needs git, make and a C compiler (nmake and MSVC on
+#                                           Windows). MOQUI_PGVECTOR_SRC names a source directory or tar.gz to build
+#                                           from instead of fetching (an offline build)
+#   scripts/pg-payload.sh pgvector-path [target]   print where that file is kept
+#   scripts/pg-payload.sh pgvector-source <dir>    write the pinned pgvector source there as a tar.gz (a source release)
 # crates/moqui-drivers/build.rs embeds ~/.theseus/postgresql/postgresql-<version>-<target>.tar.gz (or MOQUI_PG_ARCHIVE) and
 # downloads nothing; it refuses an archive that still holds psql or readline, so strip runs before the first build
 # (./moq build runs it when the archive is missing). check with no arguments reads that archive and every archive
 # staged under target/. Run both on every POSTGRESQL_VERSION bump.
+#
+# pgvector (docs/data/Vector-Search.md) is not in the theseus archive. build.rs embeds the pgvector file beside the Postgres
+# archive when it is there (or MOQUI_PGVECTOR_ARCHIVE), and the embedded install unpacks it over the Postgres install; a
+# build without it has no vector search on the embedded database, and says so. ./moq build makes the file when it is
+# missing (MOQUI_PGVECTOR=0 turns that off). It is built for the platform it is built on only: a release for another
+# platform builds it there.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 version=$(sed -n 's/^POSTGRESQL_VERSION = { value = "=\([0-9.]*\)".*/\1/p' "$root/.cargo/config.toml")
 [ -n "$version" ] || { echo "POSTGRESQL_VERSION is not an exact version in .cargo/config.toml" >&2; exit 1; }
 host_target=$(rustc -vV | sed -n 's/^host: //p')
+pgvector_version=$(sed -n 's/^PGVECTOR_VERSION = { value = "\([0-9.]*\)".*/\1/p' "$root/.cargo/config.toml")
+# The commit of the pgvector tag v$pgvector_version (https://github.com/pgvector/pgvector). A tag can be moved, a commit
+# cannot: the checkout is refused when it is not this one. Change both on a pgvector version bump.
+pgvector_commit=5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc
+pgvector_url=https://github.com/pgvector/pgvector
 # On Git Bash, HOME is an MSYS path of the same directory USERPROFILE names. The build script opens
 # USERPROFILE, so the archive has to land there.
 case $(uname -s) in
@@ -152,7 +171,121 @@ check_archive() {
     return "$status"
 }
 
+pgvector_archive() {
+    echo "$cache_dir/pgvector-$pgvector_version-pg$version-$1.tar.gz"
+}
+
+# The pinned pgvector source in the new directory $1: MOQUI_PGVECTOR_SRC (a directory or a tar.gz of it, as
+# pgvector-source writes), else that one commit fetched from GitHub.
+pgvector_source() {
+    local dir=$1 from=${MOQUI_PGVECTOR_SRC:-} head
+    mkdir -p "$dir"
+    if [ -n "$from" ]; then
+        if [ -d "$from" ]; then
+            cp -R "$from/." "$dir/"
+        else
+            tar -xzf "$from" -C "$dir"
+        fi
+        [ -f "$dir/vector.control" ] || { echo "$from is not a pgvector source tree (no vector.control)" >&2; return 1; }
+        return 0
+    fi
+    command -v git >/dev/null 2>&1 || { echo "git is needed to fetch pgvector (or set MOQUI_PGVECTOR_SRC)" >&2; return 1; }
+    git -C "$dir" init -q
+    git -C "$dir" fetch -q --depth 1 "$pgvector_url" "$pgvector_commit"
+    git -C "$dir" -c advice.detachedHead=false checkout -q FETCH_HEAD
+    head=$(git -C "$dir" rev-parse HEAD)
+    [ "$head" = "$pgvector_commit" ] || { echo "pgvector checkout is $head, not the pinned $pgvector_commit" >&2; return 1; }
+}
+
+# The version the source in $1 builds, from its control file.
+pgvector_source_version() {
+    sed -n "s/^default_version *= *'\(.*\)'.*/\1/p" "$1/vector.control"
+}
+
+build_pgvector() {
+    local archive=${1:-} out src top pg_config libdir sharedir stage built
+    [ -n "$pgvector_version" ] || { echo "PGVECTOR_VERSION is not a version in .cargo/config.toml" >&2; return 1; }
+    [ -n "$archive" ] || archive=${MOQUI_PG_ARCHIVE:-$(cached_archive "$host_target")}
+    out=${MOQUI_PGVECTOR_ARCHIVE:-$(pgvector_archive "$host_target")}
+    if [ -f "$out" ]; then
+        echo "$out is there; nothing to build"
+        return 0
+    fi
+    [ -f "$archive" ] || { echo "no Postgres archive at $archive; run scripts/pg-payload.sh strip first" >&2; return 1; }
+    src=$work/pgvector-src
+    pgvector_source "$src"
+    built=$(pgvector_source_version "$src")
+    [ "$built" = "$pgvector_version" ] || {
+        echo "the pgvector source is version ${built:-unknown}, not the $pgvector_version .cargo/config.toml pins" >&2
+        return 1
+    }
+    mkdir "$work/pgvector-pg"
+    tar -xzf "$archive" -C "$work/pgvector-pg"
+    top=$(find "$work/pgvector-pg" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+    [ -n "$top" ] || { echo "$archive has no top directory" >&2; return 1; }
+    echo "building pgvector $pgvector_version for Postgres $version ($host_target)"
+    case $(uname -s) in
+        MINGW*|MSYS*|CYGWIN*)
+            # Makefile.win, with MSVC's nmake (run from a shell that has the MSVC environment). PGROOT is the Postgres
+            # install; MSYS must not rewrite nmake's slash options into paths.
+            command -v nmake >/dev/null 2>&1 || { echo "nmake (MSVC) is needed to build pgvector on Windows" >&2; return 1; }
+            (cd "$src" && export PGROOT && PGROOT=$(cygpath -w "$top") && export MSYS2_ARG_CONV_EXCL='*' \
+                && nmake /NOLOGO /F Makefile.win && nmake /NOLOGO /F Makefile.win install) >"$work/pgvector-build.log" 2>&1 \
+                || { tail -n 40 "$work/pgvector-build.log" >&2; echo "pgvector did not build" >&2; return 1; }
+            libdir=$top/lib
+            sharedir=$top/share
+            ;;
+        *)
+            pg_config=$top/bin/pg_config
+            [ -x "$pg_config" ] || { echo "$archive has no bin/pg_config" >&2; return 1; }
+            command -v make >/dev/null 2>&1 || { echo "make is needed to build pgvector" >&2; return 1; }
+            # OPTFLAGS empty: pgvector's default is -march=native, which a binary for other machines must not have.
+            # No rpath to this temporary directory, and no LLVM bitcode (it would need the clang Postgres was built with).
+            if ! make -C "$src" PG_CONFIG="$pg_config" OPTFLAGS= enable_rpath=no with_llvm=no >"$work/pgvector-build.log" 2>&1 \
+                || ! make -C "$src" PG_CONFIG="$pg_config" OPTFLAGS= enable_rpath=no with_llvm=no install >>"$work/pgvector-build.log" 2>&1; then
+                tail -n 40 "$work/pgvector-build.log" >&2
+                echo "pgvector did not build" >&2
+                return 1
+            fi
+            libdir=$("$pg_config" --pkglibdir)
+            sharedir=$("$pg_config" --sharedir)
+            ;;
+    esac
+    # The files of the extension alone, at their paths inside the Postgres install, which the embedded install unpacks
+    # over it: the library, the control file, the SQL scripts, and pgvector's license.
+    stage=$work/pgvector-stage
+    mkdir -p "$stage/${libdir#"$top/"}" "$stage/${sharedir#"$top/"}/extension" "$stage/share/doc/pgvector"
+    find "$libdir" -maxdepth 1 -type f -name 'vector.*' -exec cp -p {} "$stage/${libdir#"$top/"}/" \;
+    find "$sharedir/extension" -maxdepth 1 -type f \( -name 'vector.control' -o -name 'vector--*.sql' \) \
+        -exec cp -p {} "$stage/${sharedir#"$top/"}/extension/" \;
+    cp "$src/LICENSE" "$stage/share/doc/pgvector/LICENSE"
+    find "$stage/${libdir#"$top/"}" -type f -name 'vector.*' | grep -q . \
+        || { echo "the pgvector build left no library in $libdir" >&2; return 1; }
+    [ -f "$stage/${sharedir#"$top/"}/extension/vector.control" ] \
+        || { echo "the pgvector build left no vector.control" >&2; return 1; }
+    mkdir -p "$(dirname "$out")"
+    (cd "$stage" && tar -czf "$work/pgvector.tar.gz" -- *)
+    mv "$work/pgvector.tar.gz" "$out"
+    echo "wrote $out ($(du -h "$out" | cut -f1))"
+    tar -tzf "$out" | grep -v -e '/$' -e 'vector--' | sed 's/^/  /'
+}
+
 case "${1:-}" in
+    pgvector)
+        build_pgvector "${2:-}"
+        ;;
+    pgvector-path)
+        pgvector_archive "${2:-$host_target}"
+        ;;
+    pgvector-source)
+        [ -n "${2:-}" ] || { echo "pgvector-source needs a directory" >&2; exit 2; }
+        pgvector_source "$work/pgvector-export"
+        rm -rf "$work/pgvector-export/.git"
+        mkdir -p "$2"
+        (cd "$work/pgvector-export" && tar -czf "$work/pgvector-source.tar.gz" -- *)
+        mv "$work/pgvector-source.tar.gz" "$2/pgvector-$pgvector_version.tar.gz"
+        echo "wrote $2/pgvector-$pgvector_version.tar.gz"
+        ;;
     strip)
         strip_archive "${2:-}"
         ;;
@@ -176,7 +309,7 @@ case "${1:-}" in
         cached_archive "${2:-$host_target}"
         ;;
     *)
-        sed -n '2,11p' "$0" | sed 's/^# //'
+        sed -n '2,19p' "$0" | sed 's/^# //'
         exit 2
         ;;
 esac

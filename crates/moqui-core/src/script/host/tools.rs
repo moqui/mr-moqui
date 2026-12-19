@@ -880,7 +880,7 @@ macro_rules! tools_js {
         this.methodName = "GET"; this.uriString = null; this.headerList = []; this.bodyText = null;
         this.bodyParameterList = []; this.contentTypeText = "application/json"; this.timeoutSeconds = 30;
         this.bodyBinary = null; this.bodyMultipart = null; this.bodyFromRequest = false; this.followRedirectsFlag = true; this.denyInternalFlag = false;
-        this.allowInternalFlag = false; this.propertyHeaderList = [];
+        this.allowInternalFlag = false; this.propertyHeaderList = []; this.propertyParameterList = [];
     }
     RestClient.prototype.method = function (method) { this.methodName = String(method).toUpperCase(); return this; };
     RestClient.prototype.uri = function (uri) {
@@ -917,6 +917,13 @@ macro_rules! tools_js {
     // never on a redirect; else the call fails and nothing is sent.
     RestClient.prototype.addPropertyHeader = function (headerName, propertyName, baseUrlPropertyName) {
         this.propertyHeaderList.push([String(headerName ?? ""), String(propertyName ?? ""), String(baseUrlPropertyName ?? "")]);
+        return this;
+    };
+    // A query parameter whose value is the property propertyName, for an API that takes its key only in the URL: read
+    // by the host when the request is sent, never given to the script, sent only to a URL under the base URL in the
+    // property baseUrlPropertyName and never on a redirect, as addPropertyHeader. Logs show the URL without its query.
+    RestClient.prototype.addPropertyParameter = function (parameterName, propertyName, baseUrlPropertyName) {
+        this.propertyParameterList.push([String(parameterName ?? ""), String(propertyName ?? ""), String(baseUrlPropertyName ?? "")]);
         return this;
     };
     RestClient.prototype.contentType = function (contentType) { this.contentTypeText = String(contentType); return this; };
@@ -957,7 +964,7 @@ macro_rules! tools_js {
         const sent = host.restOpen({ method: this.methodName, uri: uri, headers: this.headerList.slice(), body: this.bodyText,
             bodyBytes: this.bodyBinary, multipart: this.bodyMultipart, bodyFromRequest: this.bodyFromRequest, followRedirects: this.followRedirectsFlag,
             timeoutSeconds: this.timeoutSeconds, denyInternal: this.denyInternalFlag, allowInternal: this.allowInternalFlag,
-            propertyHeaders: this.propertyHeaderList.slice() });
+            propertyHeaders: this.propertyHeaderList.slice(), propertyParameters: this.propertyParameterList.slice() });
         return new RestResponse(this, sent);
     };
     RestClient.prototype.call = function () {
@@ -973,7 +980,7 @@ macro_rules! tools_js {
         if (!hasHeader("accept")) headers.push(["Accept", this.contentTypeText]);
         const sent = host.restSend({ method: this.methodName, uri: uri, headers: headers, body: this.bodyText,
             timeoutSeconds: this.timeoutSeconds, denyInternal: this.denyInternalFlag, allowInternal: this.allowInternalFlag,
-            propertyHeaders: this.propertyHeaderList.slice() });
+            propertyHeaders: this.propertyHeaderList.slice(), propertyParameters: this.propertyParameterList.slice() });
         return new RestResponse(this, sent);
     };
     ec.service.rest = () => new RestClient();
@@ -2918,9 +2925,12 @@ fn rest_send(call: &mut Call<'_>) -> Result<Ret, HostError> {
         return Err(HostError::message(refused.message()));
     }
     let deny_internal = super::web::rest_denies_internal(&request);
-    // a header from a property (addPropertyHeader) goes to this URL only: sent without following a redirect
+    // a header or a query parameter from a property (addPropertyHeader, addPropertyParameter) goes to this URL only:
+    // sent without following a redirect
     let held = super::web::property_headers(&request, &url)?;
-    if !held.is_empty() {
+    let keyed = super::web::property_parameters(&request, &url)?;
+    if !held.is_empty() || keyed.is_some() {
+        let url = keyed.unwrap_or_else(|| url.clone());
         headers.extend(held);
         return rest_send_held(
             method,

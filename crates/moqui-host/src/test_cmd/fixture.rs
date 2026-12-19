@@ -560,6 +560,7 @@ fn boot(runtime: &Path, framework: &Path) -> Result<Booted, Error> {
             None
         }
     };
+    crate::search::attach_vector_embedders(&factory, &facade);
     let pdf = crate::install_pdf(&factory);
     // the SSO client, as a server has it: a spec tests a provider's configuration through it (an OAuth flow with its
     // endpoints given starts with no request; an OpenID discovery is the provider's to answer)

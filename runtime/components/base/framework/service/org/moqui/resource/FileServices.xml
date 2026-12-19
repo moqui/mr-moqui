@@ -1035,9 +1035,14 @@ along with this software (see the LICENSE.md file). If not, see
             modifiedPeriod (day, week, month, year), tagId, and modifiedByUserId. Through the MoquiDriveFile search
             document when search is available (usedIndex true), else a walk of the folders that stops at 5000 entries per
             drive. On a records drive below the manage level only what is in records the user may see (check#RecordPaths;
-            the walk does not go into the others). Newest first, at most limit.</description>
+            the walk does not go into the others). Newest first, at most limit. retrieval hybrid with a text also finds
+            files by meaning, fused with the words and the best match first, when the install has an embedding model (the
+            search's semantic and hybrid capabilities), else as without it; the drives and every other filter are the
+            search's filter on every branch, and each hit is checked again.</description>
         <in-parameters>
             <parameter name="text"/>
+            <parameter name="retrieval" default-value="lexical"><description>lexical (the words, newest first), or hybrid (by
+                meaning too, best match first, where an embedding model is set up and a text is given)</description></parameter>
             <parameter name="driveId"/>
             <parameter name="path"/>
             <parameter name="fileType"/>
@@ -1143,7 +1148,8 @@ along with this software (see the LICENSE.md file). If not, see
                             }
                         }
                     }
-                    if (needle) all.push({text: {terms: String(text).trim(), fields: ['name', 'tags', 'extractedText'], match: 'prefix'}})
+                    const words = needle ? {text: {terms: String(text).trim(), fields: ['name', 'tags', 'extractedText'], match: 'prefix'}} : null
+                    if (words) all.push(words)
                     if (path) all.push({bool: {any: [{field: {name: 'path', op: 'eq', value: path}}, {field: {name: 'path', op: 'prefix', value: path + '/'}}]}})
                     if (fileType) all.push({field: {name: 'fileType', op: 'eq', value: fileType}})
                     if (modifiedByUserId) all.push({field: {name: 'modifiedByUserId', op: 'eq', value: modifiedByUserId}})
@@ -1154,7 +1160,14 @@ along with this software (see the LICENSE.md file). If not, see
                     if (Object.keys(range).length) all.push({field: Object.assign({name: 'modifiedDate', op: 'range'}, range)})
                     // more hits when some may be in records the user may not see
                     const asked = gated.size ? Math.min(limit * 4, 1000) : limit
-                    const found = ec.search.search({documentType: 'MoquiDriveFile', query: {bool: {all: all, none: none}}, limit: asked, sort: ['-modifiedDate']})
+                    // by meaning too only when asked, with a text, on an install that has it: the words are the query and all
+                    // the rest (the drives, the excluded places, the filters) the filter, which every branch of a hybrid search takes
+                    const capabilities = words && retrieval === 'hybrid' ? Array.from(ec.search.capabilities() || []).map(String) : []
+                    const meaning = capabilities.includes('hybrid') && capabilities.includes('semantic')
+                    const found = ec.search.search(meaning
+                        ? {documentType: 'MoquiDriveFile', query: words, filter: {bool: {all: all.filter((clause) => clause !== words), none: none}},
+                            retrieval: 'hybrid', text: String(text).trim(), limit: asked}
+                        : {documentType: 'MoquiDriveFile', query: {bool: {all: all, none: none}}, limit: asked, sort: ['-modifiedDate']})
                     const rows = []
                     for (const hit of found.hits || []) {
                         const body = hit.body || {}

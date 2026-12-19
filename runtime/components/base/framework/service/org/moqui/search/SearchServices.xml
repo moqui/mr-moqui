@@ -107,6 +107,14 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="filter" type="Map"><description>A SearchFacade query map that limits the documents searched, not scored.</description></parameter>
             <parameter name="orderByFields" type="List"><parameter name="orderByField"/></parameter>
             <parameter name="highlightFields" type="List"><parameter name="highlightField"/></parameter>
+            <parameter name="retrieval" default-value="lexical"><description>lexical (the default) finds by the words of
+                queryString. hybrid also finds by meaning and fuses the two rankings, when semantic search is on
+                (search-facade/semantic with pgvector and an embedder) and no orderByFields are given; otherwise it is
+                lexical, so a caller may always ask for it. With hybrid, nestedQueryMap and query limit what may match
+                (as filter does) and do not score.</description></parameter>
+            <parameter name="retrievalText"><description>For hybrid, the text to find by meaning; by default queryString,
+                which should then be plain words (a queryString with field:value or other syntax is searched by its words
+                only, unless retrievalText is given).</description></parameter>
             <parameter name="pageIndex" type="Integer" default="0"/>
             <parameter name="pageSize" type="Integer" default="20"/>
             <parameter name="pageNoLimit" type="Boolean" default="false"/>
@@ -148,15 +156,32 @@ along with this software (see the LICENSE.md file). If not, see
             let result;
             try {
                 const clauses = [ec.search.parseQuery(queryString)];
+                const limits = [];
                 if (nestedQueryMap) {
                     for (const nestedPath of Object.keys(nestedQueryMap)) {
                         const nestedQuery = ec.search.elasticQuery(nestedQueryMap[nestedPath]);
-                        clauses.push(nestedPath && nestedPath !== "null" ? {child: {path: nestedPath, query: nestedQuery}} : nestedQuery);
+                        limits.push(nestedPath && nestedPath !== "null" ? {child: {path: nestedPath, query: nestedQuery}} : nestedQuery);
                     }
                 }
-                if (query) clauses.push(query);
-                result = ec.search.search(Object.assign({}, target, {query: {bool: {all: clauses}}, filter: filter, sort: orderByFields,
-                        highlight: highlightFields, offset: fromOffset, limit: sizeLimit}));
+                if (query) limits.push(query);
+                // by meaning too only for plain words (or a given text), in relevance order, with semantic search on
+                const plainWords = /^[\p{L}\p{N}\s'.,-]+$/u.test(queryString || "")
+                        && !/(?:^|\s)(?:-|(?:AND|OR|NOT)(?:\s|$))/iu.test(queryString);
+                const meaningText = retrievalText || (plainWords ? queryString : null);
+                const hybrid = retrieval === "hybrid" && !!meaningText && !(orderByFields && orderByFields.length)
+                        && ec.search.capabilities().includes("semantic");
+                if (hybrid) {
+                    const allLimits = filter ? [filter].concat(limits) : limits;
+                    result = ec.search.search(Object.assign({}, target, {query: clauses[0],
+                            filter: allLimits.length ? {bool: {all: allLimits}} : null, retrieval: "hybrid", text: meaningText,
+                            highlight: highlightFields, offset: 0, limit: Math.min(10000, Math.max(50, fromOffset + sizeLimit))}));
+                    // The backend total counts word matches. Include the fused candidates we can page through.
+                    result.total = Math.max(result.total, result.hits.length);
+                    result.hits = result.hits.slice(fromOffset, fromOffset + sizeLimit);
+                } else {
+                    result = ec.search.search(Object.assign({}, target, {query: {bool: {all: clauses.concat(limits)}}, filter: filter,
+                            sort: orderByFields, highlight: highlightFields, offset: fromOffset, limit: sizeLimit}));
+                }
             } catch (err) {
                 ec.message.addMessage(`Invalid search: ${queryString} (${err && err.message ? err.message : err})`, "danger");
                 return;
@@ -173,9 +198,10 @@ along with this software (see the LICENSE.md file). If not, see
 
             documentListCount = result.total;
             documentListPageMaxIndex = documentListCount > 0 ? Math.trunc((documentListCount - 1) / documentListPageSize) : 0;
-            documentListPageRangeLow = documentListPageIndex * documentListPageSize + 1;
-            documentListPageRangeHigh = (documentListPageIndex * documentListPageSize) + documentListPageSize;
-            if (documentListPageRangeHigh > documentListCount) documentListPageRangeHigh = documentListCount;
+            if (documentList.length) {
+                documentListPageRangeLow = fromOffset + 1;
+                documentListPageRangeHigh = fromOffset + documentList.length;
+            }
         ]]></script></actions>
     </service>
 
@@ -233,20 +259,64 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="embed" noun="PendingDocuments" authenticate="anonymous-all" transaction-timeout="1800">
-        <description>Embed documents that have no current embedding, for semantic and hybrid search. Does nothing unless
-            search-facade/semantic is enabled, pgvector is installed, and an embedder is installed.</description>
+        <description>Embed documents that have no current embedding, for semantic and hybrid search: those indexed or
+            changed since their vector was made, and all of them after the embedding model, its document prefix or the
+            text limit changed. Does nothing unless search-facade/semantic is enabled, pgvector is installed, and an
+            embedder is installed. With no indexName or documentType it goes through every document type that has an
+            index, which is what the seeded job embed_PendingDocuments_frequent does. One call embeds at most batch
+            documents of each type in a round, and makes rounds until nothing waits or maxRounds is reached; pending is
+            what still waits after it. A model that fails on every document of a batch is an error.</description>
         <in-parameters>
             <parameter name="indexName"/>
             <parameter name="documentType"/>
             <parameter name="batch" type="Integer" default="100"/>
+            <parameter name="maxRounds" type="Integer" default="10"/>
         </in-parameters>
-        <out-parameters><parameter name="embedded" type="Integer"/></out-parameters>
+        <out-parameters>
+            <parameter name="embedded" type="Integer"/>
+            <parameter name="pending" type="Integer"/>
+        </out-parameters>
         <actions><script><![CDATA[
             embedded = 0;
+            pending = 0;
             if (!ec.search.isAvailable() || !ec.search.capabilities().includes("semantic")) return;
-            if (!indexName && !documentType) { ec.message.addError(ec.l10n.localize("To embed documents specify indexName or documentType")); return; }
-            const target = documentType ? {documentType: documentType} : {indexName: indexName};
-            embedded = ec.search.embedPending(Object.assign({batch: batch}, target));
+            const target = documentType ? {documentType: documentType} : (indexName ? {indexName: indexName} : {});
+            const rounds = Math.max(1, Math.min(maxRounds || 10, 1000));
+            for (let round = 0; round < rounds; round++) {
+                const stored = ec.search.embedPending(Object.assign({batch: batch}, target));
+                embedded += stored;
+                if (stored === 0) break;
+            }
+            for (const waiting of ec.search.embeddingBacklog(target)) pending += waiting.pending;
+            if (embedded > 0 || pending > 0) ec.logger.info(`Embedded ${embedded} documents for semantic search, ${pending} still wait`);
+        ]]></script></actions>
+    </service>
+
+    <service verb="get" noun="EmbeddingBacklog">
+        <description>How many documents of each document type wait for an embedding, and the stamp vectors are made
+            under now (the embedding model, and the document prefix and text limit when they are not the defaults).
+            Empty with available false when semantic search is off.</description>
+        <in-parameters>
+            <parameter name="indexName"/>
+            <parameter name="documentType"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="available" type="Boolean"/>
+            <parameter name="stamp"/>
+            <parameter name="pending" type="Integer"/>
+            <parameter name="backlogList" type="List"><parameter name="backlog" type="Map">
+                <parameter name="documentType"/><parameter name="pending" type="Integer"/></parameter></parameter>
+        </out-parameters>
+        <actions><script><![CDATA[
+            available = ec.search.isAvailable() && ec.search.capabilities().includes("semantic");
+            stamp = null;
+            pending = 0;
+            backlogList = [];
+            if (!available) return;
+            stamp = ec.search.embeddingStamp();
+            const target = documentType ? {documentType: documentType} : (indexName ? {indexName: indexName} : {});
+            backlogList = ec.search.embeddingBacklog(target);
+            for (const waiting of backlogList) pending += waiting.pending;
         ]]></script></actions>
     </service>
 

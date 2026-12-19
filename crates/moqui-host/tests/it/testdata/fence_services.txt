@@ -57,6 +57,7 @@ org.moqui.chat.MeshClockServices: store#RadioClock
 org.moqui.chat.XmppServices: receive#QueuedStanza
 org.moqui.code.CommandServices: dispatch#Command dispatch#InternalCommand
 org.moqui.code.EffectServices: clean#AgentCodeFeed
+org.moqui.code.RunDatasetServices: record#AgentRun
 org.moqui.code.SettingsServices: update#Settings
 org.moqui.dev.ComponentServices: load#ComponentData scan#Components
 org.moqui.dev.DevToolsServices: rebuild#ArtifactIndex

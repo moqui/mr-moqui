@@ -425,7 +425,8 @@ mod enabled {
 
     fn telemetry(sample_ratio: f64) -> (Telemetry, Arc<Memory>) {
         let telemetry = Telemetry::from_conf(
-            &format!("<moqui-conf><telemetry sample-ratio=\"{sample_ratio}\"/></moqui-conf>"),
+            // every root stored, as these tests count them; the volume rules have their own tests
+            &format!("<moqui-conf><telemetry sample-ratio=\"{sample_ratio}\" root-sample-ratio=\"1\"/></moqui-conf>"),
             Resource::default(),
         );
         let memory = Arc::new(Memory::default());
@@ -550,7 +551,10 @@ mod enabled {
                 Err(Error::new("offline"))
             }
         }
-        let telemetry = Telemetry::from_conf("<moqui-conf/>", Resource::default());
+        let telemetry = Telemetry::from_conf(
+            r#"<moqui-conf><telemetry root-sample-ratio="1"/></moqui-conf>"#,
+            Resource::default(),
+        );
         telemetry.set_exporter(Arc::new(Failing));
         telemetry
             .start_span("business succeeded", SpanKind::Server, None)
@@ -1112,7 +1116,7 @@ fn sdk_processors_expose_every_record_to_the_core_queue_and_account_for_overload
         }
     }
     let telemetry = Telemetry::from_conf(
-        "<moqui-conf><telemetry sample-ratio=\"0\"/></moqui-conf>",
+        "<moqui-conf><telemetry sample-ratio=\"0\" root-sample-ratio=\"1\"/></moqui-conf>",
         Resource::default(),
     );
     let (entered, waiting) = std::sync::mpsc::sync_channel(1);
@@ -1686,7 +1690,7 @@ mod configured {
     /// parents it had, a grandchild's parent its child.
     #[test]
     fn spans_under_an_open_root_wait_and_go_out_only_with_a_kept_trace() {
-        let (telemetry, memory) = telemetry("<telemetry/>");
+        let (telemetry, memory) = telemetry(r#"<telemetry root-sample-ratio="1"/>"#);
         let quiet = telemetry.start_span("quiet", SpanKind::Server, None);
         telemetry
             .start_span("quiet.child", SpanKind::Internal, quiet.context())
@@ -2005,7 +2009,7 @@ mod live {
     #[test]
     fn a_sample_ratio_override_keeps_children_until_it_is_reverted() {
         let telemetry = Telemetry::from_conf(
-            r#"<moqui-conf><telemetry sample-ratio="0"/></moqui-conf>"#,
+            r#"<moqui-conf><telemetry sample-ratio="0" root-sample-ratio="1"/></moqui-conf>"#,
             Resource::default(),
         );
         let memory = Arc::new(Memory::default());
@@ -2176,6 +2180,322 @@ mod live {
             &overrides(&[("telemetry/operations@record", "none")]),
         ));
         assert!(telemetry.operation("app.Orders.place#Order", None, None).is_none());
+        telemetry.shutdown();
+    }
+}
+
+#[test]
+fn the_volume_settings_come_from_the_conf_and_bad_values_keep_the_defaults() {
+    let defaults = Config::from_conf("<moqui-conf><telemetry/></moqui-conf>");
+    assert_eq!(defaults.root_sample_ratio, 0.01);
+    assert_eq!(defaults.visit_root_sample_ratio, 0.1);
+    assert_eq!(defaults.kept_trace_interval, Duration::from_secs(3600));
+    assert_eq!(defaults.kept_traces_per_hour, 4);
+    assert_eq!(defaults.kept_trace_spans, 32);
+    assert_eq!(defaults.slow_statement, Duration::from_millis(10));
+    let config = Config::from_conf(
+        r#"<moqui-conf><telemetry root-sample-ratio="0.5" visit-root-sample-ratio="0.25"
+            kept-trace-interval-seconds="0" slow-statement-ms="0" kept-traces-per-hour="0"
+            kept-trace-spans="100"/></moqui-conf>"#,
+    );
+    assert_eq!(config.kept_traces_per_hour, 0);
+    assert_eq!(config.kept_trace_spans, 100);
+    assert_eq!(config.root_sample_ratio, 0.5);
+    assert_eq!(config.visit_root_sample_ratio, 0.25);
+    assert_eq!(config.kept_trace_interval, Duration::ZERO);
+    assert_eq!(config.slow_statement, Duration::ZERO);
+    let config = Config::from_conf(
+        r#"<moqui-conf><telemetry root-sample-ratio="most" kept-trace-interval-seconds="-1"
+            slow-statement-ms="fast" kept-trace-spans="all"/></moqui-conf>"#,
+    );
+    assert_eq!(config.root_sample_ratio, 0.01);
+    assert_eq!(config.kept_trace_interval, Duration::from_secs(3600));
+    assert_eq!(config.slow_statement, Duration::from_millis(10));
+    assert_eq!(config.kept_trace_spans, 32);
+    for name in [
+        "root-sample-ratio",
+        "kept-trace-interval-seconds",
+        "slow-statement-ms",
+        "kept-trace-spans",
+    ] {
+        assert!(
+            config.warnings.iter().any(|warning| warning.contains(name)),
+            "{name}: {:?}",
+            config.warnings
+        );
+    }
+}
+
+/// The volume rules (volume.rs) as the export applies them to the spans this server records.
+#[cfg(feature = "telemetry")]
+mod volume_rules {
+    use super::*;
+
+    #[derive(Default)]
+    struct Memory(Mutex<Vec<(String, Document)>>);
+    impl Exporter for Memory {
+        fn export(&self, index: &str, documents: Vec<Document>) -> Result<usize, Error> {
+            let count = documents.len();
+            lock(&self.0).extend(documents.into_iter().map(|document| (index.to_string(), document)));
+            Ok(count)
+        }
+    }
+
+    fn telemetry(attributes: &str) -> (Telemetry, Arc<Memory>) {
+        let telemetry = Telemetry::from_conf(
+            &format!("<moqui-conf><telemetry sample-ratio=\"0\" {attributes}/></moqui-conf>"),
+            Resource::default(),
+        );
+        let memory = Arc::new(Memory::default());
+        telemetry.set_exporter(memory.clone());
+        (telemetry, memory)
+    }
+
+    fn spans(memory: &Memory) -> Vec<Document> {
+        lock(&memory.0)
+            .iter()
+            .filter(|(index, _)| index == "otel_spans")
+            .map(|(_, document)| document.clone())
+            .collect()
+    }
+
+    fn names(memory: &Memory) -> Vec<String> {
+        spans(memory).iter().map(|span| text(span, "name")).collect()
+    }
+
+    fn attribute(span: &Document, key: &str) -> f64 {
+        match span.get("attributes") {
+            Some(Value::Map(attributes)) => number(attributes, key),
+            _ => 0.0,
+        }
+    }
+
+    /// A queued call that fails on every pass: a job root with a service frame, one failed and `statements` fast
+    /// statements under it.
+    fn failing_run(telemetry: &Telemetry, name: &str, statements: usize) {
+        let mut root = telemetry.start_span(name, SpanKind::Internal, None);
+        root.set_attribute("moqui.job.root", Value::Bool(true));
+        root.set_attribute("moqui.job.name", Value::string(name));
+        let mut service = telemetry.start_span("consume#Message", SpanKind::Internal, root.context());
+        for _ in 0..statements {
+            telemetry
+                .start_child_span("sql", SpanKind::Client, service.context().unwrap())
+                .finish();
+        }
+        let mut failed = telemetry.start_child_span("sql", SpanKind::Client, service.context().unwrap());
+        failed.set_error("foreign key refused the delete");
+        failed.finish();
+        service.set_error("message already consumed");
+        service.finish();
+        root.set_error("message already consumed");
+        root.finish();
+    }
+
+    #[test]
+    fn fast_successful_roots_are_sampled_but_failed_and_visit_roots_are_stored() {
+        let (telemetry, memory) = telemetry(r#"root-sample-ratio="0" visit-root-sample-ratio="1""#);
+        telemetry.start_span("GET", SpanKind::Server, None).finish();
+        let mut job = telemetry.start_span("poll_every_minute", SpanKind::Internal, None);
+        job.set_attribute("moqui.job.root", Value::Bool(true));
+        job.finish();
+        let mut visit = telemetry.start_span("visit page", SpanKind::Server, None);
+        visit.set_attribute("moqui.visit.id", Value::string("100001"));
+        visit.finish();
+        let mut failed = telemetry.start_span("failed request", SpanKind::Server, None);
+        failed.set_error("boom");
+        failed.finish();
+        let mut http = telemetry.start_span("unavailable", SpanKind::Server, None);
+        http.set_attribute("http.response.status_code", Value::I64(503));
+        http.finish();
+        let mut synthetic = telemetry.start_span("probe", SpanKind::Server, None);
+        synthetic.set_attribute("moqui.synthetic.check", Value::Bool(true));
+        synthetic.finish();
+        telemetry.flush();
+        let names = names(&memory);
+        assert_eq!(
+            names,
+            ["visit page", "failed request", "unavailable", "probe"],
+            "{names:?}"
+        );
+        telemetry.shutdown();
+    }
+
+    #[test]
+    fn request_totals_still_include_every_unsampled_request() {
+        let (telemetry, memory) = telemetry(r#"root-sample-ratio="0""#);
+        for _ in 0..12 {
+            telemetry.start_span("ok", SpanKind::Server, None).finish();
+            telemetry.record_duration("http.server.request.duration", 0.02, Document::default());
+        }
+        telemetry.flush();
+        assert!(spans(&memory).is_empty());
+        let count: f64 = lock(&memory.0)
+            .iter()
+            .filter(|(index, doc)| index == "otel_metrics" && text(doc, "name") == "http.server.request.duration")
+            .map(|(_, doc)| number(doc, "count"))
+            .sum();
+        assert_eq!(count, 12.0);
+        telemetry.shutdown();
+    }
+
+    #[test]
+    fn a_request_that_joins_a_callers_trace_is_stored() {
+        let (telemetry, memory) = telemetry(r#"root-sample-ratio="0""#);
+        let caller = TraceContext::extract("00-ffffffffffffffff0123456789abcdef-0123456789abcdef-01", "").unwrap();
+        telemetry.start_span("joined", SpanKind::Server, Some(caller)).finish();
+        telemetry.start_span("alone", SpanKind::Server, None).finish();
+        telemetry.flush();
+        assert_eq!(names(&memory), ["joined"]);
+        telemetry.shutdown();
+    }
+
+    #[test]
+    fn a_visit_ratio_samples_visit_roots_apart() {
+        let (telemetry, memory) = telemetry(r#"root-sample-ratio="1" visit-root-sample-ratio="0""#);
+        telemetry.start_span("GET", SpanKind::Server, None).finish();
+        let mut visit = telemetry.start_span("visit page", SpanKind::Server, None);
+        visit.set_attribute("moqui.visit.id", Value::string("100001"));
+        visit.finish();
+        telemetry.flush();
+        assert_eq!(names(&memory), ["GET"]);
+        telemetry.shutdown();
+    }
+
+    #[test]
+    fn a_repeated_failure_keeps_one_whole_trace_an_interval_and_its_failed_spans_after() {
+        let (telemetry, memory) = telemetry("");
+        // the job names differ only in digits, as a queued call's do: one root key
+        failing_run(&telemetry, "ASYNC_QUEUE_1000541", 20);
+        failing_run(&telemetry, "ASYNC_QUEUE_1000542", 20);
+        failing_run(&telemetry, "ASYNC_QUEUE_1000543", 20);
+        telemetry.flush();
+        let spans = spans(&memory);
+        let traces: Vec<Vec<&Document>> = ["ASYNC_QUEUE_1000541", "ASYNC_QUEUE_1000542", "ASYNC_QUEUE_1000543"]
+            .iter()
+            .map(|name| {
+                let root = spans.iter().find(|span| text(span, "name") == *name).expect(name);
+                let trace = text(root, "trace_id");
+                spans.iter().filter(|span| text(span, "trace_id") == trace).collect()
+            })
+            .collect();
+        // the first: root, service frame and the failed statement; its 20 fast statements are left out and counted
+        let first: Vec<String> = traces[0].iter().map(|span| text(span, "name")).collect();
+        assert_eq!(first.len(), 3, "{first:?}");
+        let root = traces[0]
+            .iter()
+            .find(|span| text(span, "name") == "ASYNC_QUEUE_1000541")
+            .unwrap();
+        assert_eq!(attribute(root, "moqui.trace.omitted_spans"), 20.0);
+        // the later ones keep the same: their failed spans with their parents, the rest counted
+        for trace in &traces[1..] {
+            assert_eq!(trace.len(), 3, "{trace:?}");
+            assert!(trace.iter().all(|span| text(span, "status_code") == "ERROR"));
+        }
+        assert_eq!(spans.len(), 9);
+        telemetry.shutdown();
+    }
+
+    #[test]
+    fn past_its_full_trace_a_failed_trace_keeps_only_its_failed_spans() {
+        let (telemetry, memory) = telemetry(r#"slow-statement-ms="0""#);
+        let run = |name: &str| {
+            let mut root = telemetry.start_span(name, SpanKind::Internal, None);
+            root.set_attribute("moqui.job.root", Value::Bool(true));
+            let frame = telemetry.start_span("ok frame", SpanKind::Internal, root.context());
+            telemetry
+                .start_child_span("sql", SpanKind::Client, frame.context().unwrap())
+                .finish();
+            frame.finish();
+            let mut failed = telemetry.start_span("failed frame", SpanKind::Internal, root.context());
+            failed.set_error("boom");
+            failed.finish();
+            root.finish();
+        };
+        run("job_1");
+        run("job_2");
+        telemetry.flush();
+        let names = names(&memory);
+        // the first whole (every statement, as slow-statement-ms is 0); the second its root and failed frame
+        assert_eq!(names.iter().filter(|name| *name == "ok frame").count(), 1, "{names:?}");
+        assert_eq!(names.iter().filter(|name| *name == "sql").count(), 1, "{names:?}");
+        assert_eq!(
+            names.iter().filter(|name| *name == "failed frame").count(),
+            2,
+            "{names:?}"
+        );
+        let second = spans(&memory)
+            .into_iter()
+            .find(|span| text(span, "name") == "job_2")
+            .unwrap();
+        assert_eq!(attribute(&second, "moqui.trace.omitted_spans"), 2.0);
+        telemetry.shutdown();
+    }
+
+    #[test]
+    fn a_kept_trace_stores_at_most_its_bound_of_spans_and_an_hour_at_most_its_bound_of_traces() {
+        let (telemetry, memory) = telemetry(r#"kept-trace-spans="4" kept-traces-per-hour="1" slow-statement-ms="0""#);
+        let run = |name: &str| {
+            let mut root = telemetry.start_span(name, SpanKind::Internal, None);
+            root.set_attribute("moqui.job.root", Value::Bool(true));
+            for _ in 0..10 {
+                telemetry
+                    .start_span("frame", SpanKind::Internal, root.context())
+                    .finish();
+            }
+            let mut failed = telemetry.start_span("failed frame", SpanKind::Internal, root.context());
+            failed.set_error("boom");
+            failed.finish();
+            root.finish();
+        };
+        run("first_job");
+        run("second_job");
+        telemetry.flush();
+        let names = names(&memory);
+        // the first: its failed frame and 3 more, 4 in all; the second, of another root, past the hour's one full
+        // trace: its failed frame only
+        assert_eq!(
+            names.iter().filter(|name| *name == "failed frame").count(),
+            2,
+            "{names:?}"
+        );
+        assert_eq!(names.iter().filter(|name| *name == "frame").count(), 3, "{names:?}");
+        let omitted = |name: &str| {
+            let root = spans(&memory)
+                .into_iter()
+                .find(|span| text(span, "name") == name)
+                .unwrap();
+            attribute(&root, "moqui.trace.omitted_spans")
+        };
+        assert_eq!(omitted("first_job"), 7.0);
+        assert_eq!(omitted("second_job"), 10.0);
+        telemetry.shutdown();
+    }
+
+    #[test]
+    fn zero_settings_keep_every_failed_trace_whole() {
+        let (telemetry, memory) = telemetry(
+            r#"kept-trace-interval-seconds="0" slow-statement-ms="0" kept-traces-per-hour="0" kept-trace-spans="0""#,
+        );
+        failing_run(&telemetry, "ASYNC_QUEUE_1", 5);
+        failing_run(&telemetry, "ASYNC_QUEUE_2", 5);
+        telemetry.flush();
+        // root, frame, 5 statements and the failed one, twice
+        assert_eq!(spans(&memory).len(), 16);
+        telemetry.shutdown();
+    }
+
+    #[test]
+    fn a_head_sampled_trace_keeps_its_fast_statements() {
+        let (telemetry, memory) = telemetry("");
+        let sampled = telemetry.start_sampled_root("check", SpanKind::Internal);
+        for _ in 0..3 {
+            telemetry
+                .start_child_span("sql", SpanKind::Client, sampled.context().unwrap())
+                .finish();
+        }
+        sampled.finish();
+        telemetry.flush();
+        assert_eq!(names(&memory), ["sql", "sql", "sql", "check"]);
         telemetry.shutdown();
     }
 }

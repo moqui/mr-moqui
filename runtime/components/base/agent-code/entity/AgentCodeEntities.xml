@@ -92,4 +92,40 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
 
+    <entity entity-name="AgentRunRecord" package="moqui.agent.code" use="transactional" cache="never">
+        <description>Canonical distilled record of one agent or evaluation run, stored once for long-term audit history.</description>
+        <field name="runId" type="id" is-pk="true"/>
+        <field name="conversationId" type="id"/>
+        <field name="parentRunId" type="id"/>
+        <field name="projectId" type="id"/>
+        <field name="userId" type="id"/>
+        <field name="purpose" type="text-long"/>
+        <field name="repoUri" type="text-medium"/>
+        <field name="branchName" type="text-medium"/>
+        <field name="commitSha" type="text-short"/>
+        <field name="reproCommand" type="text-long"/>
+        <field name="statusId" type="id"/>
+        <field name="metricsJson" type="text-very-long"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="settledDate" type="date-time"/>
+        <index name="AgentRunRecordUser"><index-field name="userId"/><index-field name="createdDate"/></index>
+        <index name="AgentRunRecordConv"><index-field name="conversationId"/></index>
+        <index name="AgentRunRecordProj"><index-field name="projectId"/><index-field name="createdDate"/></index>
+    </entity>
+
+    <entity entity-name="AgentRunOutput" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One direct output, patch, manifest, or final deliverable attached to an AgentRunRecord. Heavy build caches are rejected.</description>
+        <field name="runId" type="id" is-pk="true"/>
+        <field name="outputSeq" type="number-integer" is-pk="true"/>
+        <field name="outputKind" type="text-short"><description>direct-output, deliverable, patch, manifest</description></field>
+        <field name="relativePath" type="text-long"/>
+        <field name="contentType" type="text-medium"/>
+        <field name="sha256" type="text-medium"/>
+        <field name="byteSize" type="number-integer"/>
+        <field name="contentText" type="text-very-long"/>
+        <field name="contentLocation" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+        <relationship type="one" related="moqui.agent.code.AgentRunRecord"/>
+        <index name="AgentRunOutputSha"><index-field name="sha256"/></index>
+    </entity>
 </entities>

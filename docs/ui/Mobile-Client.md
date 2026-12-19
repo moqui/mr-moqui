@@ -844,9 +844,12 @@ for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tes
   type `location` (`FOREGROUND_SERVICE_LOCATION`), only while the app is in front (`LocationShare.foreground`), with the
   permission and notifications allowed (`LocationRules.mayStart`); `start` answers `started`, `declined` (Not now: a
   share just made is stopped, and the page sends nothing) or `unavailable` (the page sends while it is open, as a
-  browser does). So the app has no `ACCESS_BACKGROUND_LOCATION`: Android lets a foreground service started from the app
-  in front keep reading the location once the app goes to the background. The service is not sticky: a process Android
-  ended does not start it again, and the share goes stale until its end or a Stop.
+  browser does). Once sharing starts, the app explains optional `ACCESS_BACKGROUND_LOCATION` and the
+  battery optimization exemption. A sticky service can restore confirmed shares after process death. After reboot
+  or an app update, background permission and notifications allow automatic resumption. Otherwise the app offers
+  Resume or Stop on its next open. A deliberate native hold (`consentHeld`) can authorize one matching start within
+  a minute, including from the background. It binds the account, share, audience and version, precision, trail and
+  duration. A page cannot grant this consent. Stop and sign-out cancel it.
 - **The notification** (channel Location sharing, low importance, ongoing) lasts as long as the service sends: "Sharing
   your location with Sam and 2 others until 15:30" (several shares: the first's audience and the latest end), with
   Stop and a tap that opens the app. One the person dismisses (Android 14+ lets them) is posted again by its delete
@@ -868,12 +871,14 @@ for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tes
   else GPS for an exact share and the network's for an approximate one, else whichever is on, never GPS without the
   precise permission (a provider the permission does not reach waits, as with none); on Android 12+ a
   `LocationRequest` of high accuracy while an exact share is sent, else balanced. The interval is the shortest of the
-  shares': 5 seconds while the phone moves, 30 while it is still (a speed of 0.8 m/s, or 25 m from the last fix), never
-  under a share's own interval (`location@min-interval-seconds`), and an approximate share's own
-  (`location@approximate-interval-seconds`). Each fix goes to Rust on the location service's own thread (never the
-  native code's, which pushes, a call's hang-up and chat replies use), at most one report a share under way and one
-  fix waiting behind it (`LocationRules.queueFix`): `Native.reportLocation`, the host command `report_location`. A
-  `Reporter` a share keeps only the newest point not yet sent and posts it to `/qapps/reportClientLocation` through the
+  shares' intervals, at least 10 seconds for moving exact shares and five minutes after two minutes still.
+  Approximate shares use their own interval. A configured native filter runs before storage and drops a point
+  if the filter fails, produces an invalid position or changes its time. Approximate points are reduced to a cell
+  and minute. The encrypted queue keeps only the latest unsent point unless a trail was chosen, then at most
+  100,000 points for seven days. Stop, expiry or sign-out clears saved shares and their queues. A renewable share
+  keeps retrying Stop even past its old end time. On reconnection, batches of up to 500 go in order to
+  `/qapps/reportClientLocations`. Acknowledged points leave the queue. Older servers get one point at a time
+  at `/qapps/reportClientLocation`. Both use the
   client's proxy with the account's device key, so the share's device binding (`LocationShare.userLoginKeyId`) takes
   it, within 15 seconds (`moqui_client::location::POST_TIMEOUT`, not the proxy's ten minutes for a page's request: a
   half-open connection gives up and the point waits). A 429 waits `retryAfterSeconds`, a stale point or another 400 is

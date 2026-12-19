@@ -14,10 +14,83 @@ import kotlin.math.sqrt
  * of Android's providers is read, and the notification's words.
  */
 object LocationRules {
+    data class Scope(
+        val account: String, val id: String, val audience: String, val version: Long, val approximate: Boolean,
+        val trail: Boolean, val ongoing: Boolean, val thru: Long
+    )
+
+    /** One deliberate native action can stand in for one matching dialog, for at most a minute. */
+    class Consent {
+        private val held = mutableMapOf<String, Pair<Scope, Long>>()
+        @Synchronized fun hold(scope: Scope, until: Long, now: Long) {
+            held[scope.account] = scope to minOf(until, now + 60_000L)
+        }
+        @Synchronized fun take(scope: Scope, now: Long): Boolean {
+            val (allowed, end) = held.remove(scope.account) ?: return false
+            return allowed == scope && now in (end - 60_000L) until end
+        }
+        @Synchronized fun revoke(account: String? = null) {
+            if (account == null) held.clear() else held.remove(account)
+        }
+    }
+
+    /** Match LocationShares.js cellOf before any position reaches disk. */
+    fun cell(latitude: Double, longitude: Double): Pair<Double, Double> {
+        val lat = ((kotlin.math.floor(latitude / 0.01) + 0.5) * 0.01).coerceIn(-90.0, 90.0)
+        val cosine = cos(Math.toRadians(lat))
+        if (cosine <= 0.01) return lat to 0.0
+        val step = 0.01 / cosine
+        val lon = (kotlin.math.floor(longitude / step) + 0.5) * step
+        return lat to ((lon + 540.0) % 360.0 - 180.0)
+    }
+
+    fun validFix(lat: Double, lon: Double, time: Double, original: Long, now: Long): Boolean =
+        lat in -90.0..90.0 && lon in -180.0..180.0 && original > 0 && time == original.toDouble() &&
+            original in (now - QUEUE_KEEP_MS)..(now + 60_000L)
+
     /** Moving: a fix every few seconds, at least the share's own interval (location@min-interval-seconds). */
-    const val MOVING_MS = 5_000L
-    /** Still: a fix every half minute, so a still phone spends little battery and the audience still sees it is fresh. */
-    const val STILL_MS = 30_000L
+    const val MOVING_MS = 10_000L
+    /**
+     * Still: a fix every five minutes at balanced accuracy, so a still phone spends little battery (the significant
+     * motion sensor, where the phone has one, says at once when it moves again) and the audience still sees it is fresh.
+     */
+    const val STILL_MS = 300_000L
+    /** Still is only after this long with no movement, so a stop at a light does not slow the fixes. */
+    const val STILL_AFTER_MS = 120_000L
+    /** The most fixes a share keeps with no network; past it the oldest go. */
+    const val QUEUE_MAX = 100_000
+    /** The longest a fix is kept with no network: a week. */
+    const val QUEUE_KEEP_MS = 7L * 24 * 3_600_000
+
+    /**
+     * How many of the oldest fixes of a share's queue go when one is added at `nowMs`: past [QUEUE_MAX], and those older
+     * than [QUEUE_KEEP_MS]. `timeAt(i)` is the time of the i-th oldest; `size` how many there are.
+     */
+    fun queueDrop(size: Int, oldestMs: Long, nowMs: Long, timeAt: (Int) -> Long): Int {
+        var drop = maxOf(0, size - QUEUE_MAX)
+        if (oldestMs >= nowMs - QUEUE_KEEP_MS) return drop
+        while (drop < size && timeAt(drop) < nowMs - QUEUE_KEEP_MS) drop++
+        return drop
+    }
+
+    /**
+     * Whether the phone counts as still: it did not move for [STILL_AFTER_MS] (`lastMovedMs`, when a fix last showed it
+     * moving, or the motion sensor did).
+     */
+    fun still(lastMovedMs: Long, nowMs: Long): Boolean = nowMs - lastMovedMs >= STILL_AFTER_MS
+
+    /** The notification's line for the fixes that wait for a network: none when no fix waits. */
+    fun waitingText(waiting: Int): String? = when {
+        waiting <= 0 -> null
+        waiting == 1 -> "1 position waiting to send"
+        else -> "$waiting positions waiting to send"
+    }
+
+    /**
+     * Whether a share stops at its end on the phone: an ongoing one runs until a report says it ended (its server
+     * moves the end forward, also while the phone has no network).
+     */
+    fun endsHere(ongoing: Boolean, thruMs: Long, nowMs: Long): Boolean = !ongoing && nowMs >= thruMs
     /** Faster than this (metres a second) is moving: a walk is about 1.4. */
     const val MOVING_SPEED = 0.8
     /** Farther than this from the last fix (metres) is moving, for a fix with no speed. */
@@ -119,6 +192,13 @@ object LocationRules {
     fun quality(exact: Boolean): String = if (exact) "high" else "balanced"
 
     /**
+     * The accuracy asked while the phone is still. Balanced (Wi-Fi and cell, the GPS off) only when the significant
+     * motion sensor can say that the phone moves again: balanced gives no fix with no Wi-Fi or cell location (out of
+     * coverage, or a phone without a network location provider), and then only a fix could show that the phone moves.
+     */
+    fun stillQuality(exact: Boolean, motionSensor: Boolean): String = if (motionSensor) "balanced" else quality(exact)
+
+    /**
      * The periodic check of the notification: with notifications off nothing is sent (`stop`, and the shares are
      * stopped on their servers), else it is posted again (`repost`: one the person dismissed comes back).
      */
@@ -130,6 +210,17 @@ object LocationRules {
      */
     fun queueFix(queued: MutableMap<String, String>, key: String, fix: String) {
         if (fix.isNotEmpty() || !queued.containsKey(key)) queued[key] = fix
+    }
+
+    /**
+     * The fix kept for a share under an app's fix filter ([LocationFixFilter]): the fix as it is when the app names no
+     * filter; else the filter's answer, or none when it answers none, fails, or is named but did not load. A filter that
+     * fails keeps nothing, so a fix it should have hidden never leaves the phone by a fault.
+     */
+    fun filtered(named: Boolean, filter: ((String) -> String?)?, fix: String): String? = when {
+        !named -> fix
+        filter == null -> null
+        else -> try { filter(fix) } catch (err: Exception) { null }
     }
 
     /** A share's key, `account/shareId` (a share id has no `/`). */
@@ -216,13 +307,15 @@ object LocationRules {
     }
 
     /**
-     * The end as the phone words it when the server gave none: "15:30" today, "Fri 09:00" another day (the server's
-     * `untilWords` does the same in the owner's zone).
+     * The end as the phone words it, in the phone's own clock (h24: Android's 24-hour setting): "15:30" or "3:30 PM"
+     * today, "Fri 09:00" or "Fri 9:00 AM" another day. The phone words it itself, not with the server's `untilText`,
+     * so the question and the notification use the same clock as the rest of the phone.
      */
-    fun untilFallback(thruMs: Long, nowMs: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String {
+    fun untilFallback(thruMs: Long, nowMs: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault(), h24: Boolean = true): String {
         val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).apply { timeZone = zone }
         val sameDay = day.format(java.util.Date(thruMs)) == day.format(java.util.Date(nowMs))
-        val format = java.text.SimpleDateFormat(if (sameDay) "HH:mm" else "EEE HH:mm", java.util.Locale.getDefault())
+        val clock = if (h24) "HH:mm" else "h:mm a"
+        val format = java.text.SimpleDateFormat(if (sameDay) clock else "EEE $clock", java.util.Locale.getDefault())
         format.timeZone = zone
         return format.format(java.util.Date(thruMs))
     }

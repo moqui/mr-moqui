@@ -374,8 +374,13 @@ fn transcribe_live_falls_back_to_transcribe_when_unbound() {
 fn embeddings_and_the_gateway_list_come_from_the_engine() {
     let target = local_target("fake", Some(json!({"dimensions": 4})));
     assert!(crate::embed::has_embeddings(&target.endpoint));
-    let (vectors, used) =
-        crate::embed::embed_local(&target, &["one two".to_string(), "three".to_string()], &NONE).unwrap();
+    let (vectors, used) = crate::embed::embed_local(
+        &target,
+        &["one two".to_string(), "three".to_string()],
+        crate::local::EmbedKind::Document,
+        &NONE,
+    )
+    .unwrap();
     assert_eq!((vectors.len(), vectors[0].len()), (2, 4));
     assert_eq!(used.input, 3);
     let listed =

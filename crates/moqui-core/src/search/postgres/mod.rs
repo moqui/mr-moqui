@@ -69,6 +69,9 @@ pub struct PostgresBackend {
     accent: bool,
     /// Embedding storage, when semantic search is enabled and `pgvector` is installed.
     vectors: Option<VectorStore>,
+    /// The version of the `pgvector` extension in the database, read when [`Self::vectors`] is set: what a nearest
+    /// neighbor query may ask of it ([`Self::semantic_settings`]).
+    vector_version: (u32, u32, u32),
     /// Signature of each table known to exist.
     known: Mutex<HashMap<String, String>>,
     /// When each document id was last found to have no table. Trusted for [`ABSENT_TTL`], since
@@ -102,10 +105,36 @@ impl VectorStore {
     }
 }
 
-/// `[0.1,0.2,..]`, the text form `pgvector` reads.
-pub fn vector_literal(vector: &[f32]) -> String {
-    let parts: Vec<String> = vector.iter().map(|value| format!("{value}")).collect();
-    format!("[{}]", parts.join(","))
+pub use crate::entity::vector::vector_literal;
+
+/// The least `pgvector` with the `halfvec` type.
+const HALFVEC_SINCE: (u32, u32, u32) = (0, 7, 0);
+/// The least `pgvector` whose HNSW scan goes on past its first candidates until enough rows pass the filter
+/// (`hnsw.iterative_scan`).
+const ITERATIVE_SINCE: (u32, u32, u32) = (0, 8, 0);
+/// The bounds of `hnsw.ef_search`, and its default.
+const EF_SEARCH: (usize, usize) = (40, 1000);
+/// The most documents [`SearchBackend::embedding_backlog`] counts for each of its two reasons.
+const BACKLOG_CAP: u64 = 1_000_000;
+/// A document that waits for an embedding because it was never embedded or was indexed again since: the vector, or
+/// the mark of a failure, is of another body than the stored one. Written the same way in the index of the waiting
+/// documents and in each statement that reads by it, so the planner takes the index.
+const PENDING: &str = "embedding_indexed_at IS DISTINCT FROM indexed_at";
+/// A document embedded, or marked failed, from the stored body under another stamp than the one bound twice between
+/// these parts: `<` or `>` rather than `<>`, which the index of the stamps cannot answer.
+const OTHER_STAMP_START: &str = "(embedding_model < ";
+const OTHER_STAMP_MIDDLE: &str = " OR embedding_model > ";
+const OTHER_STAMP_END: &str = ") AND embedding_indexed_at IS NOT DISTINCT FROM indexed_at";
+
+/// The settings a nearest neighbor query of `k` rows runs under, each for its one statement: `hnsw.ef_search` at
+/// least `k` (the index hands back no more candidates than that, 40 by default, so a larger page came back short),
+/// and from pgvector 0.8 `hnsw.iterative_scan`, so a filter that drops candidates does not leave the page short.
+pub fn semantic_settings(version: (u32, u32, u32), k: usize) -> Vec<(&'static str, String)> {
+    let mut out = vec![("hnsw.ef_search", k.clamp(EF_SEARCH.0, EF_SEARCH.1).to_string())];
+    if version >= ITERATIVE_SINCE {
+        out.push(("hnsw.iterative_scan", "strict_order".to_string()));
+    }
+    out
 }
 
 /// A nearest-neighbor request: the query vector, the model its embeddings come from, a filter, and how many hits.
@@ -219,6 +248,7 @@ impl PostgresBackend {
             text: TextSetup::default(),
             accent: false,
             vectors: None,
+            vector_version: (0, 0, 0),
             known: Mutex::new(HashMap::new()),
             absent: Mutex::new(HashMap::new()),
             ensuring: Mutex::new(()),
@@ -231,11 +261,17 @@ impl PostgresBackend {
     }
 
     /// Store embeddings when `conf` enables semantic search and the `pgvector` extension can be
-    /// created; otherwise a warning, and no semantic capability. Enabling it rebuilds the tables.
+    /// created; otherwise a warning, and no semantic capability. Enabling it adds the vector columns to the tables
+    /// there are, keeping their documents ([`Self::vector_changes`]).
+    ///
+    /// The extension is updated to the version its files have when the database holds an older one (a newer
+    /// embedded Postgres, a package update), where this role may: a role that may not is told so and the older one
+    /// serves. `halfvec` needs pgvector 0.7.
     ///
     /// # Errors
     ///
-    /// Returns an error when the conf is enabled with zero dimensions.
+    /// Returns an error when the conf is enabled with zero dimensions, or more than an index of the representation
+    /// takes.
     pub fn with_semantic(mut self, conf: &crate::search::semantic::SemanticConf) -> Result<Self, Error> {
         if !conf.enabled {
             return Ok(self);
@@ -243,21 +279,76 @@ impl PostgresBackend {
         if conf.dimensions == 0 {
             return Err(Error::new("semantic search needs dimensions above 0"));
         }
-        let created = self
-            .tx
-            .with_reserve(|conn| conn.execute("CREATE EXTENSION IF NOT EXISTS vector", &[]));
-        match created {
-            Ok(_) => {
-                self.vectors = Some(VectorStore {
-                    representation: conf.representation.clone(),
-                    dimensions: conf.dimensions,
-                });
+        if let Some((_, most)) = crate::entity::vector::REPRESENTATIONS
+            .iter()
+            .find(|(representation, _)| *representation == conf.representation)
+        {
+            if conf.dimensions > *most {
+                return Err(Error::new(format!(
+                    "semantic search with {} dimensions: an index of {} takes at most {most}",
+                    conf.dimensions, conf.representation
+                )));
+            }
+        }
+        let version = self.tx.with_reserve(|conn| {
+            conn.execute("CREATE EXTENSION IF NOT EXISTS vector", &[])?;
+            let read = |conn: &mut dyn DbConnection| -> Result<(String, String), Error> {
+                let rows = conn.query(
+                    "SELECT e.extversion AS installed, COALESCE(a.default_version, e.extversion) AS available \
+                     FROM pg_extension e LEFT JOIN pg_available_extensions a ON a.name = e.extname \
+                     WHERE e.extname = 'vector'",
+                    &[],
+                )?;
+                let text = |name: &str| {
+                    rows.first()
+                        .and_then(|row| row.get(name))
+                        .map(to_plain_string)
+                        .unwrap_or_default()
+                };
+                Ok((text("installed"), text("available")))
+            };
+            let (installed, available) = read(conn)?;
+            if installed == available {
+                return Ok(installed);
+            }
+            match conn.execute("ALTER EXTENSION vector UPDATE", &[]) {
+                Ok(_) => {
+                    tracing::info!(from = %installed, to = %available, "pgvector was updated in the database");
+                    Ok(read(conn)?.0)
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, installed = %installed, available = %available,
+                        "pgvector in the database is older than its files and could not be updated; \
+                         ALTER EXTENSION vector UPDATE as its owner");
+                    Ok(installed)
+                }
+            }
+        });
+        match version {
+            Ok(text) => {
+                let version = crate::entity::vector::pgvector_version(&text);
+                if conf.representation == "halfvec" && version < HALFVEC_SINCE {
+                    tracing::warn!(version = %text,
+                        "pgvector is older than 0.7 and has no halfvec; semantic search is off (update pgvector, or \
+                         set semantic representation=\"vector\")");
+                } else {
+                    self.vector_version = version;
+                    self.vectors = Some(VectorStore {
+                        representation: conf.representation.clone(),
+                        dimensions: conf.dimensions,
+                    });
+                }
             }
             Err(err) => {
                 tracing::warn!(error = %err, "pgvector is not available; semantic search is off");
             }
         }
         Ok(self)
+    }
+
+    /// The version of `pgvector` in the database, when embeddings are stored.
+    pub fn vector_version(&self) -> Option<(u32, u32, u32)> {
+        self.vectors.as_ref().map(|_| self.vector_version)
     }
 
     /// Use the text search configuration `config` (default `simple`), folding accents when
@@ -363,17 +454,170 @@ impl PostgresBackend {
         Ok(self)
     }
 
-    /// The registry signature: the stored shape and everything a table derives from text setup.
-    fn signature(&self, mapping: &DocumentMapping) -> String {
+    /// The embedding storage of `mapping`'s table: none for a telemetry table, whose rows (logs, metrics, traces)
+    /// are never embedded.
+    fn vectors_for(&self, mapping: &DocumentMapping) -> Option<&VectorStore> {
+        if super::telemetry::is_telemetry_index(&mapping.document_id)
+            || super::telemetry::is_telemetry_index(&mapping.physical_name)
+        {
+            return None;
+        }
+        self.vectors.as_ref()
+    }
+
+    /// The signature of a table's own shape: the stored shape and everything a table derives from text setup. With
+    /// `vectors` empty it is the whole signature of a table with no vector columns.
+    fn shape_signature(&self, mapping: &DocumentMapping, vectors: &str) -> String {
         let text = format!(
-            "{}|config={}|fold={}|trigram={}|vectors={}",
+            "{}|config={}|fold={}|trigram={}|vectors={vectors}",
             mapping.signature(),
             self.text.config,
             self.text.fold,
             self.trigram,
-            self.vectors.as_ref().map(VectorStore::column_type).unwrap_or_default()
         );
         format!("{:016x}", moqui_lib::codec::fnv1a(text.as_bytes()))
+    }
+
+    /// The registry signature: [`Self::shape_signature`] of the table without its vector columns and, for a table
+    /// with them, `+v` and a hash of the vector column's type. The two parts are apart so a change of the vector
+    /// setup alone (semantic search turned on, another number of dimensions) is told from a change of the table's
+    /// shape: the first changes the vector columns in place and keeps the documents ([`Self::vector_changes`]), the
+    /// second rebuilds the table.
+    fn signature(&self, mapping: &DocumentMapping) -> String {
+        let base = self.shape_signature(mapping, "");
+        match self.vectors_for(mapping) {
+            None => base,
+            Some(store) => format!(
+                "{base}+v{:08x}",
+                moqui_lib::codec::fnv1a(store.column_type().as_bytes()) & 0xffff_ffff
+            ),
+        }
+    }
+
+    /// The signature a table with today's vector columns was registered with before signatures had two parts: the
+    /// one hash over the shape and the vector column type. Its table is kept as it is and registered again.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn legacy_signature(&self, mapping: &DocumentMapping) -> Option<String> {
+        self.vectors
+            .as_ref()
+            .map(|store| self.shape_signature(mapping, &store.column_type()))
+    }
+
+    fn embedding_column(conn: &mut dyn DbConnection, table: &str) -> Result<Option<String>, Error> {
+        Ok(conn
+            .query(
+                "SELECT format_type(a.atttypid, a.atttypmod) AS kind FROM pg_attribute a \
+             WHERE a.attrelid = to_regclass(?) AND a.attname = 'embedding' AND NOT a.attisdropped",
+                &[Value::string(table)],
+            )?
+            .first()
+            .and_then(|row| row.get("kind"))
+            .map(to_plain_string))
+    }
+
+    /// The vector columns of a table.
+    fn vector_columns(store: &VectorStore) -> [String; 3] {
+        [
+            format!("embedding {}", store.column_type()),
+            "embedding_model text".to_string(),
+            "embedding_indexed_at timestamptz".to_string(),
+        ]
+    }
+
+    /// The name of one of the indexes of a table's vector columns: short and of the table's name by hash, since an
+    /// index name is cut at 63 bytes.
+    fn vector_index_name(mapping: &DocumentMapping, kind: &str) -> String {
+        format!(
+            "emb_{kind}_{:016x}",
+            moqui_lib::codec::fnv1a(mapping.physical_name.as_bytes())
+        )
+    }
+
+    /// The indexes of a table's vector columns, each made only when it is not there: the HNSW index of the
+    /// embedded documents (partial: a document not yet embedded is not in it), the index of the documents waiting
+    /// for an embedding, and the index of the stamps, by which the documents of an earlier stamp are found. The last
+    /// two keep [`SearchBackend::pending_embeddings`] from reading the whole table each time the embedding job asks.
+    fn vector_indexes(mapping: &DocumentMapping, table: &str, store: &VectorStore) -> Vec<String> {
+        vec![
+            format!(
+                "CREATE INDEX IF NOT EXISTS {} ON {table} USING hnsw (embedding {}_cosine_ops) WHERE embedding IS NOT NULL",
+                ident(&Self::vector_index_name(mapping, "hnsw")),
+                store.representation
+            ),
+            format!(
+                "CREATE INDEX IF NOT EXISTS {} ON {table} (indexed_at) WHERE {PENDING}",
+                ident(&Self::vector_index_name(mapping, "wait")),
+            ),
+            format!(
+                "CREATE INDEX IF NOT EXISTS {} ON {table} (embedding_model)",
+                ident(&Self::vector_index_name(mapping, "model")),
+            ),
+        ]
+    }
+
+    /// What brings the vector columns of an existing table to the current setup, keeping its documents: nothing
+    /// when the table needs none (and columns it has stay, unused); the helper indexes when the `embedding` column
+    /// already has the wanted type; else the three columns dropped, with their indexes, and made again, so every
+    /// document waits for an embedding.
+    fn vector_changes(
+        &self,
+        conn: &mut dyn DbConnection,
+        mapping: &DocumentMapping,
+        table: &str,
+    ) -> Result<Vec<String>, Error> {
+        let Some(store) = self.vectors_for(mapping) else {
+            return Ok(Vec::new());
+        };
+        let have = Self::embedding_column(conn, table)?;
+        let want = store.column_type();
+        let mut out = Vec::new();
+        // the type may come back with its schema before it
+        let same = have
+            .as_deref()
+            .is_some_and(|have| have == want || have.ends_with(&format!(".{want}")));
+        if same {
+            out.push(format!(
+                "ALTER TABLE {table} ADD COLUMN IF NOT EXISTS embedding_model text, \
+                 ADD COLUMN IF NOT EXISTS embedding_indexed_at timestamptz"
+            ));
+            let indexed = !conn
+                .query(
+                    "SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am m ON m.oid = c.relam \
+                     JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey) \
+                     WHERE i.indrelid = to_regclass(?) AND m.amname = 'hnsw' AND a.attname = 'embedding' LIMIT 1",
+                    &[Value::string(table)],
+                )?
+                .is_empty();
+            let mut indexes = Self::vector_indexes(mapping, table, store);
+            if indexed {
+                // an index made before the indexes had names serves as it is
+                indexes.remove(0);
+            }
+            out.extend(indexes);
+            return Ok(out);
+        }
+        if have.is_some() {
+            out.push(format!(
+                "ALTER TABLE {table} DROP COLUMN IF EXISTS embedding, DROP COLUMN IF EXISTS embedding_model, \
+                 DROP COLUMN IF EXISTS embedding_indexed_at"
+            ));
+        }
+        out.push(format!(
+            "ALTER TABLE {table} {}",
+            Self::vector_columns(store)
+                .iter()
+                .map(|column| format!("ADD COLUMN {column}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        out.extend(Self::vector_indexes(mapping, table, store));
+        Ok(out)
+    }
+
+    /// The settings a nearest neighbor query of `k` rows runs under ([`semantic_settings`]).
+    fn semantic_settings(&self, k: usize) -> Vec<(&'static str, String)> {
+        semantic_settings(self.vector_version, k)
     }
 
     /// Run searches, aggregations, and `get_document` on `read`, a physical replica of this store
@@ -438,19 +682,24 @@ impl PostgresBackend {
     /// Run a read where `route` says. A replica error, such as a statement cancelled for replay,
     /// runs it again on the primary.
     fn query_on(&self, route: Route, sql: &Sql) -> Result<Vec<DbRow>, Error> {
+        self.query_on_with(route, sql, &[])
+    }
+
+    /// [`Self::query_on`] with `settings` in force for the statement alone.
+    fn query_on_with(&self, route: Route, sql: &Sql, settings: &[(&'static str, String)]) -> Result<Vec<DbRow>, Error> {
         match (route, &self.read) {
             (Route::Replica, Some(read)) => {
                 tracing::debug!(sql = %sql.text, "search query on the replica");
-                match bounded_query(read, sql) {
+                match bounded_query(read, sql, settings) {
                     Ok(rows) => Ok(rows),
                     Err(err) => {
                         tracing::warn!(error = %err, "search query failed on the replica; running it on the primary");
                         self.fallbacks.fetch_add(1, Ordering::Relaxed);
-                        self.query(sql)
+                        self.query_with(sql, settings)
                     }
                 }
             }
-            _ => self.query(sql),
+            _ => self.query_with(sql, settings),
         }
     }
 
@@ -463,8 +712,12 @@ impl PostgresBackend {
     }
 
     fn query(&self, sql: &Sql) -> Result<Vec<DbRow>, Error> {
+        self.query_with(sql, &[])
+    }
+
+    fn query_with(&self, sql: &Sql, settings: &[(&'static str, String)]) -> Result<Vec<DbRow>, Error> {
         tracing::debug!(sql = %sql.text, "search query");
-        bounded_query(&self.tx, sql)
+        bounded_query(&self.tx, sql, settings)
     }
 
     /// The signature the table of `document_id` was made with, `None` when there is no table. A
@@ -591,10 +844,18 @@ impl PostgresBackend {
                 "all_text tsvector GENERATED ALWAYS AS (jsonb_to_tsvector({config}, body, '[\"string\",\"numeric\"]')) STORED"
             ),
         ];
-        let mut indexes = vec![
-            format!("CREATE INDEX ON {table} USING gin (all_text)"),
-            format!("CREATE INDEX ON {table} (indexed_at)"),
-        ];
+        let is_metrics = mapping.document_id == crate::search::telemetry::METRICS;
+        let mut indexes = vec![format!("CREATE INDEX ON {table} (indexed_at)")];
+        if !is_metrics {
+            indexes.insert(0, format!("CREATE INDEX ON {table} USING gin (all_text)"));
+        } else {
+            // Supports rollup_metrics boundary() and period scans without full-table timeouts.
+            indexes.push(format!(
+                "CREATE INDEX ON {table} ({}, {})",
+                column("granularity"),
+                column("bucket_start")
+            ));
+        }
         for (name, field) in &mapping.root.fields {
             let Some(sql_type) = column_type(field.kind) else {
                 continue;
@@ -622,15 +883,9 @@ impl PostgresBackend {
                 ));
             }
         }
-        if let Some(store) = &self.vectors {
-            // A partial HNSW index: documents not yet embedded are not in it.
-            columns.push(format!("embedding {}", store.column_type()));
-            columns.push("embedding_model text".to_string());
-            columns.push("embedding_indexed_at timestamptz".to_string());
-            indexes.push(format!(
-                "CREATE INDEX ON {table} USING hnsw (embedding {}_cosine_ops) WHERE embedding IS NOT NULL",
-                store.representation
-            ));
+        if let Some(store) = self.vectors_for(mapping) {
+            columns.extend(Self::vector_columns(store));
+            indexes.extend(Self::vector_indexes(mapping, &table, store));
         }
         if !mapping.display.weights.is_empty() {
             // Weighted fields at their weight, then all the text at D, for cover-density ranking.
@@ -671,7 +926,16 @@ impl PostgresBackend {
     }
 }
 
-fn bounded_query(tx: &TransactionManager, sql: &Sql) -> Result<Vec<DbRow>, Error> {
+/// Run `sql` within the search's time limit, with each of `settings` (a name and a value this code made, never a
+/// caller's text) in force for the statement alone: set in the statement's transaction before it and put back to its
+/// default after it, as the time limit is.
+fn bounded_query(tx: &TransactionManager, sql: &Sql, settings: &[(&'static str, String)]) -> Result<Vec<DbRow>, Error> {
+    let set = |connection: &mut dyn DbConnection| -> Result<(), Error> {
+        for (name, value) in settings {
+            connection.execute(&format!("SET LOCAL {name} = {}", literal(value)), &[])?;
+        }
+        Ok(())
+    };
     match super::limits::remaining()? {
         // no report's budget: the search's own time limit, or the transaction's when that is shorter, set for this
         // statement in the transaction it runs in, and the earlier value put back after it (SEC-DAT-84); a contains or
@@ -691,7 +955,11 @@ fn bounded_query(tx: &TransactionManager, sql: &Sql) -> Result<Vec<DbRow>, Error
                         .filter(|earlier| *earlier > 0)
                         .map_or(ours, |earlier| earlier.min(ours));
                     connection.execute(&format!("SET LOCAL statement_timeout = '{armed}'"), &[])?;
+                    set(connection)?;
                     let rows = connection.query(&sql.text, &sql.params)?;
+                    for (name, _) in settings {
+                        connection.execute(&format!("SET LOCAL {name} TO DEFAULT"), &[])?;
+                    }
                     match earlier {
                         Some(earlier) => {
                             connection.execute(&format!("SET LOCAL statement_timeout = '{earlier}'"), &[])?
@@ -708,6 +976,7 @@ fn bounded_query(tx: &TransactionManager, sql: &Sql) -> Result<Vec<DbRow>, Error
                     &format!("SET LOCAL statement_timeout = '{}'", timeout.as_millis().max(1)),
                     &[],
                 )?;
+                set(connection)?;
                 connection.query(&sql.text, &sql.params)
             })
         }),
@@ -833,6 +1102,127 @@ pub(crate) fn generated_doc_id() -> String {
     id
 }
 
+impl PostgresBackend {
+    fn ensure_mapping(&self, mapping: &DocumentMapping, rebuild: bool) -> Result<(), Error> {
+        let signature = self.signature(mapping);
+        if self.registered(&mapping.document_id)?.as_deref() == Some(signature.as_str()) {
+            self.maintain(mapping, true);
+            return Ok(());
+        }
+        // Feed workers index documents of one type at once; only one makes the table.
+        let _ensuring = lock(&self.ensuring);
+        lock(&self.known).remove(&mapping.document_id);
+        lock(&self.absent).remove(&mapping.document_id);
+        let current = self.registered(&mapping.document_id)?;
+        if current.as_deref() == Some(signature.as_str()) {
+            self.maintain(mapping, true);
+            return Ok(());
+        }
+        let table = self.table(mapping);
+        let registry = format!("{}.document_index", ident(&self.schema));
+        let statements = self.create_statements(mapping);
+        let base = self.shape_signature(mapping, "");
+        let advisory = format!("{}.{}", self.schema, mapping.physical_name);
+        let register = format!(
+            "INSERT INTO {registry} (document_id, index_name, physical_name, signature) VALUES (?, ?, ?, ?) \
+             ON CONFLICT (document_id) DO UPDATE SET index_name = EXCLUDED.index_name, \
+             physical_name = EXCLUDED.physical_name, signature = EXCLUDED.signature, created_at = now()"
+        );
+        let register_params = [
+            Value::string(&mapping.document_id),
+            mapping.index_name.clone().map_or(Value::Null, Value::String),
+            Value::string(&mapping.physical_name),
+            Value::string(&signature),
+        ];
+        // Only cache the requested shape when the stored table actually has it.
+        let current_shape = self.tx.with_reserve(|conn| {
+            ddl_transaction(conn, &table, |conn| {
+                // Another process may be making it: wait for it, then look again.
+                conn.query("SELECT pg_advisory_xact_lock(hashtext(?))", &[Value::string(&advisory)])?;
+                let rows = conn.query(
+                    &format!("SELECT signature FROM {registry} WHERE document_id = ?"),
+                    &[Value::string(&mapping.document_id)],
+                )?;
+                let have = rows.first().and_then(|row| row.get("signature")).map(to_plain_string);
+                if have.as_deref() == Some(signature.as_str()) {
+                    return Ok(true);
+                }
+                let exists = conn
+                    .query("SELECT to_regclass(?)::text AS existing", &[Value::string(&table)])?
+                    .first()
+                    .and_then(|row| row.get("existing"))
+                    .is_some_and(|value| !value.is_null());
+                let telemetry = super::telemetry::is_telemetry_index(&mapping.document_id)
+                    || super::telemetry::is_telemetry_index(&mapping.physical_name);
+                // The old signature hashed the *previous* vector type. Recover that type from the database,
+                // even when this startup changed dimensions or disabled semantic search.
+                let same_shape = have.as_deref().is_some_and(|old| old == base || old.starts_with(&format!("{base}+v")));
+                let old_vectors = if exists && have.is_some() && !same_shape {
+                    Self::embedding_column(conn, &table)?.is_some_and(|kind| {
+                        let kind = kind.rsplit('.').next().unwrap_or(&kind);
+                        have.as_deref() == Some(self.shape_signature(mapping, kind).as_str())
+                    })
+                } else { false };
+                if exists && (old_vectors || (same_shape && !telemetry)) {
+                    // Only the vector setup changed (semantic search turned on or off, another vector type): the
+                    // documents stay, and those whose vector is gone are embedded again.
+                    let changes = self.vector_changes(conn, mapping, &table)?;
+                    for statement in &changes {
+                        conn.execute(statement, &[])?;
+                    }
+                    conn.execute(&register, &register_params)?;
+                    tracing::info!(document = %mapping.document_id, statements = changes.len(),
+                        "the vector columns of the search table follow the semantic setup; its documents are kept");
+                    return Ok(true);
+                }
+                if !rebuild {
+                    // An unrelated field change leaves a built, stale index. The dataset reports
+                    // that it needs rebuilding. Never drop its documents from an existence check.
+                    return Ok(false);
+                }
+                if telemetry {
+                    if exists {
+                        // Telemetry history is never dropped: a mapping that only gained fields gets their columns.
+                        if let Some(additions) = self.telemetry_additions(conn, mapping, &table)? {
+                            for statement in &additions {
+                                conn.execute(statement, &[])?;
+                            }
+                            conn.execute(&register, &register_params)?;
+                            tracing::info!(document = %mapping.document_id, columns = additions.len(), "telemetry index gained fields");
+                            return Ok(true);
+                        }
+                    }
+                    if !rows.is_empty() || exists {
+                        return Err(Error::new(format!(
+                            "telemetry index {} mapping changed; existing history is preserved. Apply an explicit non-destructive schema migration and update the search registry before retrying",
+                            mapping.document_id
+                        )));
+                    }
+                }
+                if current.is_some() {
+                    tracing::warn!(
+                        document = %mapping.document_id,
+                        "search store shape changed; the table is rebuilt and must be reindexed"
+                    );
+                }
+                conn.execute(&format!("DROP TABLE IF EXISTS {table}"), &[])?;
+                for statement in &statements {
+                    conn.execute(statement, &[])?;
+                }
+                conn.execute(&register, &register_params)?;
+                Ok(true)
+            })
+        })?;
+        if !current_shape {
+            return Ok(());
+        }
+        lock(&self.known).insert(mapping.document_id.clone(), signature);
+        self.forget_partitioning(mapping);
+        self.maintain(mapping, true);
+        Ok(())
+    }
+}
+
 impl SearchBackend for PostgresBackend {
     fn upsert_counter(
         &self,
@@ -919,8 +1309,17 @@ impl SearchBackend for PostgresBackend {
             filter,
             k,
         };
-        let sql = semantic_sql(&self.schema, &self.text, store, mappings, &query)?;
-        let rows = self.query_on(self.read_route(None), &sql)?;
+        // a telemetry table has no vectors: it adds no hits
+        let embedded: Vec<Arc<DocumentMapping>> = mappings
+            .iter()
+            .filter(|mapping| self.vectors_for(mapping).is_some())
+            .cloned()
+            .collect();
+        if embedded.is_empty() || k == 0 {
+            return Ok(Vec::new());
+        }
+        let sql = semantic_sql(&self.schema, &self.text, store, &embedded, &query)?;
+        let rows = self.query_on_with(self.read_route(None), &sql, &self.semantic_settings(k))?;
         rows.iter()
             .map(|row| {
                 Ok(SearchHit {
@@ -944,28 +1343,62 @@ impl SearchBackend for PostgresBackend {
         model: &str,
         limit: usize,
     ) -> Result<Vec<crate::search::semantic::PendingEmbedding>, Error> {
-        if self.vectors.is_none() {
+        if self.vectors_for(mapping).is_none() || limit == 0 {
             return Ok(Vec::new());
         }
-        // A row marked failed has the model and the index time and no vector: not pending until it is indexed again.
-        let mut sql = Sql::new(format!(
-            "SELECT doc_id, indexed_at::text AS seen, body::text AS body FROM {} \
-             WHERE embedding_model IS DISTINCT FROM ",
-            self.table(mapping)
-        ));
-        sql.param(Value::string(model)).push(&format!(
-            " OR embedding_indexed_at IS NULL OR embedding_indexed_at < indexed_at ORDER BY indexed_at LIMIT {limit}"
-        ));
-        let rows = self.query(&sql)?;
-        rows.iter()
-            .map(|row| {
-                Ok(crate::search::semantic::PendingEmbedding {
-                    id: row.get("doc_id").map(to_plain_string).unwrap_or_default(),
-                    seen: row.get("seen").map(to_plain_string).unwrap_or_default(),
-                    body: parse_body(row.get("body"))?,
+        let read = |rows: Vec<DbRow>| -> Result<Vec<crate::search::semantic::PendingEmbedding>, Error> {
+            rows.iter()
+                .map(|row| {
+                    Ok(crate::search::semantic::PendingEmbedding {
+                        id: row.get("doc_id").map(to_plain_string).unwrap_or_default(),
+                        seen: row.get("seen").map(to_plain_string).unwrap_or_default(),
+                        body: parse_body(row.get("body"))?,
+                    })
                 })
-            })
-            .collect()
+                .collect()
+        };
+        let table = self.table(mapping);
+        // Never embedded, or indexed again since: by the index of the waiting documents. A row marked failed has
+        // the stamp and the index time and no vector: not pending until it is indexed again.
+        let waiting = Sql::new(format!(
+            "SELECT doc_id, indexed_at::text AS seen, body::text AS body FROM {table} WHERE {PENDING} \
+             ORDER BY indexed_at LIMIT {limit}"
+        ));
+        let mut out = read(self.query(&waiting)?)?;
+        if out.len() < limit {
+            // Embedded, or failed, under another stamp (another model, prefix or limit): by the index of the stamps.
+            let rest = limit - out.len();
+            let mut other = Sql::new(format!(
+                "SELECT doc_id, indexed_at::text AS seen, body::text AS body FROM {table} WHERE {OTHER_STAMP_START}"
+            ));
+            other.param(Value::string(model));
+            other.push(OTHER_STAMP_MIDDLE);
+            other.param(Value::string(model));
+            other.push(&format!("{OTHER_STAMP_END} ORDER BY indexed_at LIMIT {rest}"));
+            out.extend(read(self.query(&other)?)?);
+        }
+        Ok(out)
+    }
+
+    fn embedding_backlog(&self, mapping: &DocumentMapping, model: &str) -> Result<u64, Error> {
+        if self.vectors_for(mapping).is_none() {
+            return Ok(0);
+        }
+        let table = self.table(mapping);
+        let mut sql = Sql::new(format!(
+            "SELECT (SELECT count(*) FROM (SELECT 1 FROM {table} WHERE {PENDING} LIMIT {BACKLOG_CAP}) AS w) + \
+             (SELECT count(*) FROM (SELECT 1 FROM {table} WHERE {OTHER_STAMP_START}"
+        ));
+        sql.param(Value::string(model));
+        sql.push(OTHER_STAMP_MIDDLE);
+        sql.param(Value::string(model));
+        sql.push(&format!("{OTHER_STAMP_END} LIMIT {BACKLOG_CAP}) AS o) AS waiting"));
+        let rows = self.query(&sql)?;
+        Ok(rows
+            .first()
+            .and_then(|row| row.get("waiting"))
+            .map(|value| to_plain_string(value).parse::<u64>().unwrap_or(0))
+            .unwrap_or(0))
     }
 
     fn store_embedding(
@@ -977,8 +1410,7 @@ impl SearchBackend for PostgresBackend {
         vector: &[f32],
     ) -> Result<bool, Error> {
         let store = self
-            .vectors
-            .as_ref()
+            .vectors_for(mapping)
             .ok_or_else(|| super::capability_error(Capability::Semantic, "postgres"))?;
         if vector.len() != store.dimensions {
             return Err(Error::new(format!(
@@ -1012,7 +1444,7 @@ impl SearchBackend for PostgresBackend {
         seen: &str,
         model: &str,
     ) -> Result<bool, Error> {
-        if self.vectors.is_none() {
+        if self.vectors_for(mapping).is_none() {
             return Err(super::capability_error(Capability::Semantic, "postgres"));
         }
         let statement = format!(
@@ -1028,97 +1460,22 @@ impl SearchBackend for PostgresBackend {
     }
 
     fn ensure_index(&self, mapping: &DocumentMapping) -> Result<(), Error> {
-        let signature = self.signature(mapping);
-        if self.registered(&mapping.document_id)?.as_deref() == Some(signature.as_str()) {
-            self.maintain(mapping, true);
-            return Ok(());
-        }
-        // Feed workers index documents of one type at once; only one makes the table.
-        let _ensuring = lock(&self.ensuring);
-        lock(&self.known).remove(&mapping.document_id);
-        lock(&self.absent).remove(&mapping.document_id);
-        let current = self.registered(&mapping.document_id)?;
-        if current.as_deref() == Some(signature.as_str()) {
-            self.maintain(mapping, true);
-            return Ok(());
-        }
-        let table = self.table(mapping);
-        let registry = format!("{}.document_index", ident(&self.schema));
-        let statements = self.create_statements(mapping);
-        let advisory = format!("{}.{}", self.schema, mapping.physical_name);
-        let register = format!(
-            "INSERT INTO {registry} (document_id, index_name, physical_name, signature) VALUES (?, ?, ?, ?) \
-             ON CONFLICT (document_id) DO UPDATE SET index_name = EXCLUDED.index_name, \
-             physical_name = EXCLUDED.physical_name, signature = EXCLUDED.signature, created_at = now()"
-        );
-        let register_params = [
-            Value::string(&mapping.document_id),
-            mapping.index_name.clone().map_or(Value::Null, Value::String),
-            Value::string(&mapping.physical_name),
-            Value::string(&signature),
-        ];
-        // True when this call made the table; false when another made it first.
-        self.tx.with_reserve(|conn| {
-            ddl_transaction(conn, &table, |conn| {
-                // Another process may be making it: wait for it, then look again.
-                conn.query("SELECT pg_advisory_xact_lock(hashtext(?))", &[Value::string(&advisory)])?;
-                let rows = conn.query(
-                    &format!("SELECT signature FROM {registry} WHERE document_id = ?"),
-                    &[Value::string(&mapping.document_id)],
-                )?;
-                if rows.first().and_then(|row| row.get("signature")).map(to_plain_string).as_deref()
-                    == Some(signature.as_str())
-                {
-                    return Ok(false);
-                }
-                if super::telemetry::is_telemetry_index(&mapping.document_id)
-                    || super::telemetry::is_telemetry_index(&mapping.physical_name)
-                {
-                    let exists = conn
-                        .query("SELECT to_regclass(?)::text AS existing", &[Value::string(&table)])?
-                        .first()
-                        .and_then(|row| row.get("existing"))
-                        .is_some_and(|value| !value.is_null());
-                    if exists {
-                        // Telemetry history is never dropped: a mapping that only gained fields gets their columns.
-                        if let Some(additions) = self.telemetry_additions(conn, mapping, &table)? {
-                            for statement in &additions {
-                                conn.execute(statement, &[])?;
-                            }
-                            conn.execute(&register, &register_params)?;
-                            tracing::info!(document = %mapping.document_id, columns = additions.len(), "telemetry index gained fields");
-                            return Ok(true);
-                        }
-                    }
-                    if !rows.is_empty() || exists {
-                        return Err(Error::new(format!(
-                            "telemetry index {} mapping changed; existing history is preserved. Apply an explicit non-destructive schema migration and update the search registry before retrying",
-                            mapping.document_id
-                        )));
-                    }
-                }
-                if current.is_some() {
-                    tracing::warn!(
-                        document = %mapping.document_id,
-                        "search store shape changed; the table is rebuilt and must be reindexed"
-                    );
-                }
-                conn.execute(&format!("DROP TABLE IF EXISTS {table}"), &[])?;
-                for statement in &statements {
-                    conn.execute(statement, &[])?;
-                }
-                conn.execute(&register, &register_params)?;
-                Ok(true)
-            })
-        })?;
-        lock(&self.known).insert(mapping.document_id.clone(), signature);
-        self.forget_partitioning(mapping);
-        self.maintain(mapping, true);
-        Ok(())
+        self.ensure_mapping(mapping, true)
     }
 
     fn index_exists(&self, mapping: &DocumentMapping) -> Result<bool, Error> {
-        Ok(self.registered(&mapping.document_id)?.is_some())
+        let Some(stored_shape) = self.registered(&mapping.document_id)? else {
+            return Ok(false);
+        };
+        if self.vectors_for(mapping).is_none() {
+            return Ok(true);
+        }
+        let expected_shape = self.signature(mapping);
+        if stored_shape != expected_shape {
+            // The first read or fill after a restart may precede every write. Never rebuild a table on a read.
+            self.ensure_mapping(mapping, false)?;
+        }
+        Ok(true)
     }
 
     fn index_documents(&self, mapping: &DocumentMapping, documents: &[(String, Document)]) -> Result<usize, Error> {
@@ -1260,6 +1617,26 @@ impl SearchBackend for PostgresBackend {
     fn delete_matching(&self, mapping: &DocumentMapping, filter: &Query) -> Result<u64, Error> {
         let compiler = Compiler::with_text(mapping, &self.text);
         let mut sql = Sql::new(format!("DELETE FROM {} WHERE ", self.table(mapping)));
+        sql.append(compiler.where_sql(filter)?);
+        self.tx.run(TransactionAttribute::UseOrBegin, None, || {
+            self.tx.with_connection(|conn| conn.execute(&sql.text, &sql.params))
+        })
+    }
+
+    /// Use the whole primary key. Two partitions may have matching rows with the same document id,
+    /// and deleting both for a single selected id would exceed the batch limit.
+    fn delete_matching_limit(&self, mapping: &DocumentMapping, filter: &Query, limit: usize) -> Result<u64, Error> {
+        let compiler = Compiler::with_text(mapping, &self.text);
+        let table = self.table(mapping);
+        let key = partitions::Split::of(mapping)
+            .filter(|_| self.is_partitioned(mapping))
+            .map(|split| split.conflict_target())
+            .unwrap_or_else(|| "doc_id".to_owned());
+        let mut sql = Sql::new(format!(
+            "DELETE FROM {table} WHERE ({key}) IN (SELECT {key} FROM {table} WHERE "
+        ));
+        sql.append(compiler.where_sql(filter)?);
+        sql.push(&format!(" LIMIT {}) AND ", limit.max(1)));
         sql.append(compiler.where_sql(filter)?);
         self.tx.run(TransactionAttribute::UseOrBegin, None, || {
             self.tx.with_connection(|conn| conn.execute(&sql.text, &sql.params))

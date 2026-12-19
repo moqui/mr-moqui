@@ -86,17 +86,17 @@ pub fn has_embeddings(endpoint: &EndpointConf) -> bool {
 }
 
 /// One batch on the built-in engine, within `call` and among the engine's places ([`crate::local::with_permit`]): the
-/// vectors, and the use estimated at four characters a token.
+/// vectors, and the use estimated at four characters a token. `kind` says what the texts are, for a model that
+/// embeds a search query another way than a stored document.
 pub(crate) fn embed_local(
     target: &Target,
     texts: &[String],
+    kind: crate::local::EmbedKind,
     call: &crate::local::Call<'_>,
 ) -> Result<(Vec<Vec<f32>>, Usage), ProviderError> {
     let engine = crate::local::engine_for(&target.model).map_err(|error| error.to_provider())?;
-    let vectors = crate::local::with_permit(call, || {
-        engine.embed(&target.model, texts, crate::local::EmbedKind::Document, call)
-    })
-    .map_err(|error| error.to_provider())?;
+    let vectors = crate::local::with_permit(call, || engine.embed(&target.model, texts, kind, call))
+        .map_err(|error| error.to_provider())?;
     if vectors.len() != texts.len() {
         return Err(ProviderError::new(
             ErrorClass::Server,
@@ -283,6 +283,31 @@ impl LlmFacade {
         timeout: Duration,
         deadline: Option<Instant>,
     ) -> Result<Batches, Error> {
+        self.embed_batches_as(
+            facade,
+            target,
+            texts,
+            crate::local::EmbedKind::Document,
+            timeout,
+            deadline,
+        )
+    }
+
+    /// [`Self::embed_batches`] of texts of one `kind`: stored documents, or search queries. Only the built-in engine
+    /// is told the kind (its models embed a query with an instruction); an embeddings API gets the texts as they are.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error as [`Self::embed_batches`] does.
+    pub fn embed_batches_as(
+        &self,
+        facade: &EntityFacade,
+        target: &Target,
+        texts: &[String],
+        kind: crate::local::EmbedKind,
+        timeout: Duration,
+        deadline: Option<Instant>,
+    ) -> Result<Batches, Error> {
         if !self.enabled() {
             return Err(Error::new("the llm-facade is disabled"));
         }
@@ -351,6 +376,7 @@ impl LlmFacade {
                 let outcome = embed_local(
                     target,
                     batch,
+                    kind,
                     &crate::local::Call::new(limits.deadline, None).noting(&opened),
                 );
                 record.opened(&opened);
@@ -531,9 +557,14 @@ pub struct LlmEmbedder {
     facade: EntityFacade,
     with: EmbedWith,
     name: String,
+    /// The engine starts after search, so the catalog revision is read when stamping or embedding.
+    built_in: Option<super::conf::ModelConf>,
     /// The configured dimensions, else those of the last vectors.
     dimensions: AtomicUsize,
     timeout: Duration,
+    /// Whether the model ran on this machine or a local endpoint when the embedder was made ([`Embedder::is_local`]).
+    local: bool,
+    /// Vectors by text; a query embedded by the built-in engine is kept under [`QUERY_KEY`] and its text.
     kept: Mutex<HashMap<String, Vec<f32>>>,
 }
 
@@ -541,14 +572,19 @@ impl LlmEmbedder {
     /// An embedder calling the model `with` names. `dimensions` is what the caller stores (the search facade's
     /// `dimensions`); `None` is what the model answers.
     pub fn new(llm: Arc<LlmFacade>, facade: EntityFacade, with: EmbedWith, dimensions: Option<usize>) -> Self {
-        let name = match llm.registry(&facade).resolve(&Self::want(&with)) {
-            Ok(target) => name_of(&target),
+        let (name, local, built_in) = match llm.registry(&facade).resolve(&Self::want(&with)) {
+            Ok(target) => (
+                name_of(&target),
+                stays_local(&target),
+                crate::local::is_local(&target).then_some(target.model),
+            ),
             Err(error) => {
                 tracing::error!("the LLM embedder ({with:?}) has no model yet: {error}");
-                match &with {
+                let name = match &with {
                     EmbedWith::Feature(feature) => format!("llm:{feature}"),
                     EmbedWith::Model(model) => format!("llm:{model}"),
-                }
+                };
+                (name, false, None)
             }
         };
         Self {
@@ -556,8 +592,10 @@ impl LlmEmbedder {
             facade,
             with,
             name,
+            built_in,
             dimensions: AtomicUsize::new(dimensions.unwrap_or(0)),
             timeout: REQUEST_TIMEOUT,
+            local,
             kept: Mutex::new(HashMap::new()),
         }
     }
@@ -583,11 +621,13 @@ impl LlmEmbedder {
         }
     }
 
-    /// The vectors of `texts`, by the model `target` goes to.
+    /// The vectors of `texts`, by the model `target` goes to. `kind` is what the texts are; it reaches the built-in
+    /// engine only, so only there is a query kept apart from the same text as a document.
     fn embed_by(
         &self,
         target: Result<Target, Error>,
         texts: &[String],
+        kind: crate::local::EmbedKind,
         timeout: Duration,
     ) -> Result<Vec<Vec<f32>>, Error> {
         if texts.is_empty() {
@@ -609,20 +649,43 @@ impl LlmEmbedder {
                 self.name
             )));
         }
+        if stays_local(&target) != self.local {
+            return Err(Error::new(format!(
+                "the embedder of {} was made for a model that {}, and its endpoint has changed since; make the embedder \
+                 again (a restart)",
+                self.name,
+                if self.local { "runs locally" } else { "is called over the network" }
+            )));
+        }
+        let as_query = kind == crate::local::EmbedKind::Query && crate::local::is_local(&target);
+        let signature = self.signature();
+        let key = |text: &str| {
+            if as_query {
+                format!("{signature}{QUERY_KEY}{text}")
+            } else {
+                format!("{signature}\0{text}")
+            }
+        };
         let missing: Vec<String> = {
             let kept = lock(&self.kept);
-            let mut missing: Vec<String> = texts.iter().filter(|text| !kept.contains_key(*text)).cloned().collect();
+            let mut missing: Vec<String> = texts
+                .iter()
+                .filter(|text| !kept.contains_key(&key(text)))
+                .cloned()
+                .collect();
             missing.dedup();
             missing
         };
-        let batches = self.llm.embed_batches(&self.facade, &target, &missing, timeout, None)?;
+        let batches = self
+            .llm
+            .embed_batches_as(&self.facade, &target, &missing, kind, timeout, None)?;
         {
             let mut kept = lock(&self.kept);
             if kept.len() + batches.vectors.len() > KEPT {
                 kept.clear();
             }
             for (text, vector) in missing.iter().zip(&batches.vectors) {
-                kept.insert(text.clone(), vector.clone());
+                kept.insert(key(text), vector.clone());
             }
         }
         if let Some(error) = &batches.error {
@@ -634,7 +697,7 @@ impl LlmEmbedder {
         let kept = lock(&self.kept);
         let vectors: Vec<Vec<f32>> = texts
             .iter()
-            .map(|text| kept.get(text).cloned())
+            .map(|text| kept.get(&key(text)).cloned())
             .collect::<Option<_>>()
             .ok_or_else(|| Error::new("an embedding that came back was not kept"))?;
         if let Some(first) = vectors.first() {
@@ -651,6 +714,15 @@ impl Embedder for LlmEmbedder {
         &self.name
     }
 
+    fn signature(&self) -> String {
+        let revision = self.built_in.as_ref().map(crate::local::revision).unwrap_or_default();
+        if revision.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{}#{:016x}", self.name, moqui_lib::codec::fnv1a(revision.as_bytes()))
+        }
+    }
+
     fn dimensions(&self) -> usize {
         self.dimensions.load(Ordering::Relaxed)
     }
@@ -658,23 +730,56 @@ impl Embedder for LlmEmbedder {
     /// Held to the rule of the run it is for ([`LlmFacade::resolve`]).
     fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
         let target = self.llm.resolve(&self.facade, &Self::want(&self.with));
-        self.embed_by(target, texts, self.timeout)
+        self.embed_by(target, texts, crate::local::EmbedKind::Document, self.timeout)
     }
 
     fn embed_for_site_index(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
         let target = self.llm.registry(&self.facade).resolve(&Self::want(&self.with));
-        self.embed_by(target, texts, self.timeout)
+        self.embed_by(target, texts, crate::local::EmbedKind::Document, self.timeout)
     }
 
     /// Held as [`Self::embed`] is.
     fn embed_quick(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
         let target = self.llm.resolve(&self.facade, &Self::want(&self.with));
-        self.embed_by(target, texts, QUICK_TIMEOUT.min(self.timeout))
+        self.embed_by(
+            target,
+            texts,
+            crate::local::EmbedKind::Document,
+            QUICK_TIMEOUT.min(self.timeout),
+        )
+    }
+
+    /// As [`Self::embed_quick`], and the built-in engine is told the texts are queries, so a model with a query
+    /// instruction (Qwen3-Embedding) gets it. A model behind an embeddings API gets the texts as they are: its
+    /// instruction is the `query-prefix` of the search conf or of the embedding profile.
+    fn embed_query(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+        let target = self.llm.resolve(&self.facade, &Self::want(&self.with));
+        self.embed_by(
+            target,
+            texts,
+            crate::local::EmbedKind::Query,
+            QUICK_TIMEOUT.min(self.timeout),
+        )
+    }
+
+    /// Whether the model ran on this machine (the built-in engine) or on an endpoint the conf marks `local` when the
+    /// embedder was made; a call whose endpoint is of the other kind by now is refused.
+    fn is_local(&self) -> bool {
+        self.local
     }
 
     fn retries_each(&self, _error: &Error) -> bool {
         breaker_open(&self.name).is_none()
     }
+}
+
+/// What a query is kept under, before its text, when the built-in engine embedded it as a query.
+const QUERY_KEY: &str = "q\u{1}";
+
+/// Whether a call to `target` stays on this machine or the local network: the built-in engine, or an endpoint the
+/// conf marks `local`.
+fn stays_local(target: &Target) -> bool {
+    crate::local::is_local(target) || target.endpoint.local
 }
 
 /// The LLM embedder of the `embed` feature, when the `llm-facade` is on and binds `embed` (in the conf or a

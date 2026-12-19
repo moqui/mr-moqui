@@ -1192,7 +1192,25 @@ accepted invite:
   the share keeps a trail, and goes out on the share's topic to the audience's current users only (and to its XMPP
   contacts, [Over XMPP](#over-xmpp)), never saved as a notification or pushed to a phone. The stored and answered
   `observedDate` of an approximate share is rounded down to the minute; the push itself goes out when the report comes,
-  so its arrival tells the time.
+  so its arrival tells the time. A report may carry the device's `batteryLevel` (a whole percent, 0 to 100, else 400
+  `BAD_BATTERY`), kept with the latest position and the trail point and shown to the audience with them.
+- **Batches.** A device that had no network sends what it kept in one batch: `report#Positions` (the
+  `reportClientLocations` transition) with `positions`, a JSON list of 1 to 500 `{latitude, longitude, accuracy,
+  heading, speed, batteryLevel, observedDate}` (epoch milliseconds, required). The share, device and audience checks
+  are the report's; the batch counts as one report for the interval. Each position is checked alone and taken in the
+  order of its time: one not later than the newest taken is a duplicate, so a batch sent again after a lost answer is
+  taken once; a bad one is dropped and the rest are taken. Each taken goes on a kept trail, and the newest becomes the
+  latest position and is pushed once. The answer gives `taken`, `duplicates`, `dropped` and `throughDate`, the newest
+  time the batch held, up to which the device lets go of what it kept.
+- **The Android app.** Its service keeps the latest unsent fix, or the ordered queue when the owner chose a trail (`LocationQueue.kt`: AES-GCM with a data key sealed by the
+  Android Keystore, at most 100,000 fixes or 7 days a share). Approximate fixes are reduced to a cell and minute
+  before storage. Replaying a previously stored minute cannot overwrite it. The service sends batches, or one point at a time to a
+  server without `reportClientLocations`, at once when a network comes back. Fixes come every 10 s while the phone
+  moves and every 5 min at balanced accuracy once it was still for 2 min; the significant motion sensor speeds them up
+  again. An ongoing share is not ended by the phone at its end: the server moves it. The shares sent are kept in the
+  app's preferences: a phone restart or an app update sends them again with "Allow all the time" (with a notice), or
+  else the next app open asks to resume them. After a share starts, the app asks for "Allow all the time" and to be left
+  out of battery optimization, each with its reason.
 
 ### Precision
 

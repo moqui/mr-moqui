@@ -59,6 +59,11 @@ pub(super) static PATHS: &[Path] = &[
         &TEMP_RESET_SEQUENCED_ID_PRIMARY,
     ),
     Path::function("ec.entity.getDataDocuments", &super::conditions::GET_DATA_DOCUMENTS),
+    Path::function("ec.entity.vectorStatus", &super::vectors::VECTOR_STATUS),
+    Path::function("ec.entity.vectorFields", &super::vectors::VECTOR_FIELDS),
+    Path::function("ec.entity.setVector", &super::vectors::SET_VECTOR),
+    Path::function("ec.entity.embedPendingVectors", &super::vectors::EMBED_PENDING_VECTORS),
+    Path::function("ec.entity.vectorBacklog", &super::vectors::VECTOR_BACKLOG),
     Path::object("ec.entity.conditionFactory", &super::conditions::CONDITION_FACTORY),
 ];
 
@@ -166,6 +171,8 @@ pub(crate) static FIND: HostClass = HostClass {
             result_set_concurrency
         ),
         method!("EntityFind", "havingCondition", [Value], None, leaf, having_condition),
+        method!("EntityFind", "nearest", [Text, OptValue], None, leaf, nearest),
+        method!("EntityFind", "nearestScores", [], None, leaf, nearest_scores),
         method!(
             "EntityFind",
             "searchFormMap",
@@ -645,6 +652,8 @@ pub(crate) struct FindState {
     find: Mutex<Option<EntityFind>>,
     /// The SQL the find ran, shared with its clones.
     query_texts: Arc<Mutex<Vec<String>>>,
+    /// The scores of the rows the last `list()` of a nearest find returned, in the rows' order.
+    scores: Mutex<Vec<f64>>,
 }
 
 impl FindState {
@@ -652,6 +661,7 @@ impl FindState {
         FindState {
             query_texts: find.query_texts(),
             find: Mutex::new(Some(find)),
+            scores: Mutex::new(Vec::new()),
         }
     }
 
@@ -1021,9 +1031,37 @@ fn select_form_fields(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// read may run a nested script (an authorization filter, a definition made from rows).
 fn list(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let (state, find) = take_find(call)?;
+    if find.nearest_query().is_some() {
+        // a nearest find always reads the database; its scores stay with the builder for `nearestScores()`
+        let mut found = None;
+        let lent = call.ops.lend(&mut || found = Some(find.nearest_list()));
+        put_back(&state, find);
+        lent?;
+        let (rows, scores) = found
+            .ok_or_else(|| HostError::message("entity find did not run"))?
+            .map_err(lib)?;
+        *lock(&state.scores) = scores;
+        return Ok(Ret::Value(list_of(rows)));
+    }
     let found = run_lent(call, &find, EntityFind::list_from_cache, EntityFind::list);
     put_back(&state, find);
     Ok(Ret::Value(list_of(found?)))
+}
+
+/// `nearest(field, options)`: the find reads the rows nearest to a text or a vector in the entity's vector field
+/// `field`, nearest first, among the rows its conditions leave (docs/data/Vector-Search.md). `options` is the text, the
+/// vector (an array of numbers), or `{text | vector, limit, minScore}`.
+fn nearest(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let query = super::vectors::nearest_query(&call.text_or_empty(0), &call.value_or_null(1))?;
+    chain(call, |find| find.nearest(query))
+}
+
+/// `nearestScores()`: the score of each row the last `list()` of a nearest find returned (cosine similarity, 1 for
+/// the same direction), in the rows' order; empty before a run.
+fn nearest_scores(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let state = call.this::<FindState>()?;
+    let scores = lock(&state.scores).iter().map(|score| Value::F64(*score)).collect();
+    Ok(Ret::Value(Value::List(scores)))
 }
 
 /// `one()`, a leaf as [`list`].

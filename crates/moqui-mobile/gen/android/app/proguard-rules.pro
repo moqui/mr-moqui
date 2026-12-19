@@ -115,3 +115,6 @@
     public <init>(android.content.Context, androidx.work.WorkerParameters);
     public static void start(android.content.Context);
 }
+
+# Application filters are loaded by their configured class name.
+-keep class * implements org.moqui.mobile.LocationFixFilter { public <init>(); *; }

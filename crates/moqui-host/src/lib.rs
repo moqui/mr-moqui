@@ -1833,6 +1833,8 @@ fn load_with_factory(
             None
         }
     };
+    // the embedders of the entities' vector fields (docs/data/Vector-Search.md); a profile with none takes search's
+    crate::search::attach_vector_embedders(factory, &facade);
     factory.init_tools().map_err(moqui_lib::error::Error::from)?;
     // Data-loading services may issue documents, including work delivered by their commit workers.
     let _pdf = install_pdf(factory);
@@ -2316,6 +2318,8 @@ fn boot_server_factory(
             None
         }
     };
+    // the embedders of the entities' vector fields (docs/data/Vector-Search.md); a profile with none takes search's
+    crate::search::attach_vector_embedders(&factory, &facade);
     #[cfg(feature = "embedded-postgres")]
     crate::db::backup::install(
         &facade,

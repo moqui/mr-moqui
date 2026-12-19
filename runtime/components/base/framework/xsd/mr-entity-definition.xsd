@@ -58,6 +58,17 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:enumeration value="text-long"/>
             <xs:enumeration value="text-very-long"/>
             <xs:enumeration value="text-fts"/>
+            <xs:enumeration value="vector">
+                <xs:annotation><xs:documentation>MR Moqui: an embedding of the row, compared by meaning with a find's
+                    nearest (docs/data/Vector-Search.md). Postgres with the pgvector extension only: on another
+                    database, or with no extension, the field is absent and a nearest find says so. The entity says only
+                    that the field is a vector; the conf's embedding-profile (embed-profile, default "default") says
+                    which model and how many dimensions. The field is no part of the entity's values: a find never
+                    selects it, a create or update never writes it, and it is not exported, cached or audited. With
+                    embed-from the framework fills it from those fields; without it the application sets it
+                    (ec.entity.setVector). It cannot be a primary key, encrypted, not-null, localized or audited, and
+                    has no default.</xs:documentation></xs:annotation>
+            </xs:enumeration>
             <xs:enumeration value="binary-very-long"/>
         </xs:restriction>
     </xs:simpleType>
@@ -232,6 +243,25 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="is-pk" default="false" type="boolean"/>
             <xs:attribute name="not-null" default="false" type="boolean"/>
             <xs:attribute name="encrypt" default="false" type="boolean"/>
+            <xs:attribute name="embed-from" type="xs:string">
+                <xs:annotation><xs:documentation>For type="vector": the entity's text fields the framework embeds, by
+                    name, separated by commas, joined in this order (a title first). The seeded job
+                    embed_PendingVectors_frequent then keeps the vector current: a row is embedded again after it is
+                    written, and every row after the profile's model changes. The fields must be plain text fields of
+                    this entity, not encrypted and not ai-opt-out, and the entity must keep lastUpdatedStamp. Without
+                    this attribute the application sets the vector.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="embed-profile" type="xs:string" default="default">
+                <xs:annotation><xs:documentation>For type="vector": the name of the conf's
+                    entity-facade/embedding-profile that says the model, the dimensions and how the vector is
+                    stored.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="vector-index" default="hnsw">
+                <xs:annotation><xs:documentation>For type="vector": hnsw (the default) makes a nearest-neighbor index;
+                    none leaves it out, for a small table where an exact scan is fine.</xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token">
+                    <xs:enumeration value="hnsw"/><xs:enumeration value="none"/></xs:restriction></xs:simpleType>
+            </xs:attribute>
             <xs:attribute name="audit-identity" default="false" type="boolean">
                 <xs:annotation><xs:documentation>
                     Copy this business identifier by name to businessIdentityJson on the audit rows of a write.
