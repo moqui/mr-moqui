@@ -43,6 +43,8 @@ const member = (userGroupId, userId) => {
 
 spec({
     setupSpec() {
+        // the grant below is security policy, which a full administrator alone writes, authorization off or not
+        login("john.doe")
         ec.artifactExecution.disableAuthz()
         ensureUser("MAPS_WALK_USER", "maps.walk")
         ensureUser("MAPS_WALK_PLAIN", "maps.walk.plain")

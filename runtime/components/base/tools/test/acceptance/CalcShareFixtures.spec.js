@@ -12,6 +12,8 @@ const member = (userGroupId, userId) => ensure("moqui.security.UserGroupMember",
 
 spec({
     setupSpec() {
+        // a membership of ADMIN is written by a full administrator alone, authorization off or not
+        login("john.doe")
         ec.artifactExecution.disableAuthz()
         ensure("moqui.security.UserAccount", {userId: "CALC_SHARE_WALK"}, {username: "calc.share.walk", userFullName: "Calc share walk"})
         const account = ec.entity.find("moqui.security.UserAccount").condition("userId", "CALC_SHARE_WALK").one()
