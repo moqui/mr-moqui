@@ -31,7 +31,7 @@ struct Key {
 }
 
 /// The declared parameters with `auto-parameters` expanded. An entity that is not loaded leaves a note instead.
-fn expand(
+pub(crate) fn expand(
     def: &ServiceDef,
     params: &[ParamDef],
     model: Option<&EntityModel>,

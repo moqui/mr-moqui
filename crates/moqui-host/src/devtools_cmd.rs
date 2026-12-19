@@ -892,6 +892,111 @@ pub(crate) fn dispatch_autodoc(args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
+/// The flags of `moqui surface`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SurfaceArgs {
+    component: String,
+    out: Option<PathBuf>,
+    check: bool,
+    grade: Option<PathBuf>,
+    project: Option<ProjectArg>,
+}
+
+fn parse_surface_args(args: &[String]) -> Result<SurfaceArgs, Error> {
+    let usage = || crate::usage::command_usage("surface");
+    let mut parsed = SurfaceArgs::default();
+    let mut component = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--out" => parsed.out = Some(PathBuf::from(rest.next().ok_or_else(usage)?)),
+            "--check" => parsed.check = true,
+            "--grade" => parsed.grade = Some(PathBuf::from(rest.next().ok_or_else(usage)?)),
+            other if let Some(found) = ProjectArg::parse(other, &mut rest) => {
+                parsed.project = Some(found.ok_or_else(usage)?);
+            }
+            other if other.starts_with('-') => return Err(usage()),
+            other if component.is_none() => component = Some(other.to_string()),
+            _ => return Err(usage()),
+        }
+    }
+    parsed.component = component.ok_or_else(usage)?;
+    if parsed.check && parsed.grade.is_some() {
+        return Err(Error::new("moqui surface: --check and --grade are two runs"));
+    }
+    Ok(parsed)
+}
+
+/// `moqui surface <component> [--out DIR] [--check] [--grade DIR] [--project DIR | --java DIR]`: what a component
+/// offers its callers as six sorted files of one fact a line (`moqui_devkit::surface`), from the artifact index read
+/// into memory and a model-only boot: no database. It writes them into DIR (the component's `test/surface/`), only
+/// the files whose text changed; `--check` writes nothing and fails when a file there differs from the code's;
+/// `--grade DIR` lists each fact that differs from the files in DIR with its grade and fails on a significant one.
+pub(crate) fn dispatch_surface(args: &[String]) -> Result<(), Error> {
+    use moqui_devkit::surface::{self, grade::Grade};
+    let parsed = parse_surface_args(args)?;
+    crate::logging::install_with_console(Some(tracing::Level::ERROR));
+    let factory = model_only(parsed.project.as_ref())?;
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    moqui_core::service::load_definitions()?;
+    let index = MemoryIndex::build(&factory);
+    let made = surface::generate(&factory, &index, &parsed.component)?;
+    for note in &made.notes {
+        eprintln!("surface: {note}");
+    }
+    let out = match parsed.out {
+        Some(out) => out,
+        None => factory
+            .components()
+            .iter()
+            .find(|loaded| loaded.name == parsed.component)
+            .map(|loaded| loaded.location.join("test/surface"))
+            .ok_or_else(|| Error::new(format!("no component {} is loaded", parsed.component)))?,
+    };
+    if let Some(old) = parsed.grade {
+        let graded = made.graded_against(&old);
+        for fact in &graded {
+            println!("{}", fact.line());
+        }
+        let overall = surface::grade::overall(&graded);
+        println!(
+            "surface: {} facts changed from {}: {}",
+            graded.len(),
+            old.display(),
+            overall.name()
+        );
+        if overall == Grade::Significant {
+            return Err(Error::new(
+                "moqui surface: a significant change needs the owner's approval",
+            ));
+        }
+        return Ok(());
+    }
+    if parsed.check {
+        let stale = made.stale_in(&out);
+        if !stale.is_empty() {
+            return Err(Error::new(format!(
+                "moqui surface: {} in {} differ from the code: {}",
+                stale.join(", "),
+                out.display(),
+                "the change must update them (moqui surface with the owner's approval of the difference)"
+            )));
+        }
+        println!("surface: {} matches the code", out.display());
+        return Ok(());
+    }
+    let written = made.write(&out)?;
+    println!(
+        "surface: {} files in {} ({} written)",
+        made.files.len(),
+        out.display(),
+        written.len()
+    );
+    Ok(())
+}
+
 /// The flags of `moqui refs`.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct RefsArgs {

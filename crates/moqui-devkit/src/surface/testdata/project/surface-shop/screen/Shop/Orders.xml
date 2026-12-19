@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<screen default-menu-title="Orders">
+    <parameter name="statusId"/>
+    <transition name="createOrder"><service-call name="shop.OrderServices.create#Order"/><default-response url="."/></transition>
+    <widgets>
+        <form-single name="NewOrder" transition="createOrder">
+            <field name="storeId"><default-field><text-line/></default-field></field>
+            <field name="placedDate"><default-field><date-time type="date"/></default-field></field>
+            <field name="submitButton"><default-field><submit/></default-field></field>
+        </form-single>
+    </widgets>
+</screen>
