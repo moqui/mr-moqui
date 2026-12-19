@@ -662,6 +662,8 @@ remake_appimage_without_apparmor_hook() {
         for image in "$dir"/*.AppImage; do
             [ -f "$image" ] || die "no AppImage beside $(rel "$appdir")"
             run_cmd rm -f -- "$hook" "$image" || die "could not remove the AppArmor hook"
+            # quick-sharun takes the host's /usr/share folder of the app's name with it: the .deb's, installed here
+            run_cmd rm -rf -- "${appdir:?}/share/$(basename "$appdir" .AppDir)" || die "could not remove the installed app's copy"
             (cd "$dir" && APPDIR=$appdir OUTNAME=${image##*/} run_cmd sh "$quick_sharun" --make-appimage) \
                 || die "could not remake $(rel "$image")"
             # The bundle step signed the image it made, for the updater: sign the remade one.
