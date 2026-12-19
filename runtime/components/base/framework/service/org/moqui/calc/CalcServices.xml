@@ -18,7 +18,8 @@
     <service verb="open" noun="CalcDocument" type="rust" location="moqui_calc::service::open_calc_document" transaction="ignore">
         <description>Open a document into a room: a saved one (definitionId), a new one over a data grid source (source,
             with columns, sort and filter, as get#DataGridRows takes them), or a workbook file (workbookLocation: an xlsx
-            with its formulas and styles, or xls, xlsb, ods and other xlsx as values). Each data sheet is read as the
+            with its formulas and styles, or xls, xlsb, ods and other xlsx as values), or an empty one (blank). A new one
+            over a source has an empty sheet beside its data sheet, to type in. Each data sheet is read as the
             caller, up to maxDataRows rows, and the workbook is evaluated. An uploaded workbook (workbookBytes, at most
             32 MB, inflated within 64 MiB) opens alone under the Tools app's access, or with a source as the overlay of
             a new document over it, its formulas reading the data sheet filled as the caller: under a profile only so,
@@ -32,6 +33,7 @@
             <parameter name="sort" type="List"/>
             <parameter name="filter" type="List"/>
             <parameter name="title"/>
+            <parameter name="blank" type="Boolean"><description>A new spreadsheet over no data, with one empty sheet.</description></parameter>
             <parameter name="workbookLocation"/>
             <parameter name="workbookBytes" type="byte[]"><description>An uploaded workbook's bytes (Dashboards CalcGrid calcUpload).</description></parameter>
             <parameter name="workbookName"><description>The uploaded workbook's file name, its title when none is given.</description></parameter>

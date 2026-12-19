@@ -20,6 +20,9 @@
         address): the apps in the terminal over SSH for every user, as `ssh -p 2222 john.doe@localhost` (the login
         dialog without a key); docs/ui/TUI.md "Over SSH" -->
     <ssh-server host="127.0.0.1"/>
+    <!-- Call media, off by default: chat's and Comms' audio and video calls work between browsers on this machine (UDP
+        port 10000, bound to 127.0.0.1 by the default conf); docs/interfaces/WebRTC.md -->
+    <media-server enabled="true"/>
 
 
     <!-- An external database for testing, in runtime/.env (or the environment), on local mysql8:

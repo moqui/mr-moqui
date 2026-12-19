@@ -38,7 +38,7 @@ feature("an entity's rows open in Calc as a data sheet, and the document is save
         sheet.rows[1][0] == "2"
         sheet.rows[0].includes("description")
         sheet.headers.map((title) => title.trim()).join(",") == ",A,B"
-        sheet.tabs.join(",") == "Enumeration"
+        sheet.tabs.join(",") == "Enumeration,Sheet1"
         Number(sheet.bold) >= 600
         sheet.recordsShown === false
 
@@ -151,9 +151,9 @@ feature("in Calc a sheet is added, a formula over the data is typed in the bar, 
         page.waitFor(() => { const rows = window.walkTexts(); return rows.length > 2 && rows[0].includes("enumId") })
         const dataRows = page.evaluate(() => { window.walkCount = String(window.walkTexts().filter((row) => row.some((text) => text.startsWith("ENTCO_"))).length); return Number(window.walkCount) })
         dataRows >= 3
-        // a sheet beside the data sheet
+        // one more sheet beside the data sheet
         page.evaluate(() => { document.querySelector('.m-calc-sheet button[aria-label="Add a sheet"]').click(); return true })
-        page.waitFor(() => window.walkTabs().length == 2 && window.walkTexts().length > 2 && window.walkTexts()[0].every((text, index) => index == 0 || text == ""))
+        page.waitFor(() => window.walkTabs().length == 3 && window.walkTexts().length > 2 && window.walkTexts()[0].every((text, index) => index == 0 || text == ""))
         // the formula bar: a name is completed, and the formula's value shows in the cell
         page.evaluate(() => {
             const bar = document.querySelector(".m-calc-formula")
@@ -213,7 +213,7 @@ feature("in Calc the fill handle fills down, a reference is pointed in from the 
         page.waitFor(() => { const rows = window.walkTexts(); return rows.length > 2 && rows[0].includes("enumId") })
         const dataRows = page.evaluate(() => { window.walkCount = String(window.walkTexts().filter((row) => row.some((text) => text.startsWith("ENTCO_"))).length); return Number(window.walkCount) })
         dataRows >= 3
-        page.evaluate(() => { document.querySelector('.m-calc-sheet button[aria-label="Add a sheet"]').click(); return true })
+        page.evaluate(() => { document.querySelectorAll(".m-calc-sheet .q-tab")[1].click(); return true })
         page.waitFor(() => window.walkTabs().length == 2 && window.walkTexts().length > 2 && window.walkTexts()[0].every((text, index) => index == 0 || text == ""))
 
         // 1 and 2 in A1 and A2, then the fill handle dragged from A1:A2 down to A5 fills the series
@@ -331,8 +331,8 @@ feature("two pages on one document see each other, an edit in one shows in the o
         first.evaluate(helpers)
         first.evaluate(() => { window.walkButton("Calc").click(); return true })
         first.waitFor(() => { const rows = window.walkTexts(); return rows.length > 2 && rows[0].includes("enumId") })
-        // a sheet of the author's, then the document saved: its room is the document's now
-        first.evaluate(() => { document.querySelector('.m-calc-sheet button[aria-label="Add a sheet"]').click(); return true })
+        // the author's own sheet, which a new document has, then the document saved: its room is the document's now
+        first.evaluate(() => { document.querySelectorAll(".m-calc-sheet .q-tab")[1].click(); return true })
         first.waitFor(() => window.walkTabs().length == 2 && window.walkTexts().length > 2)
         first.evaluate(() => { window.walkButton("Save document").click(); return true })
         first.waitFor(() => Array.from(document.querySelectorAll(".q-dialog .text-h6")).some((title) => title.textContent.includes("Save the document")))
@@ -402,7 +402,7 @@ feature("a share taken away stops the other person's open editor and range panel
             await post("calcDelete", { definitionId })
             const opened = await post("calcOpen", { sourceJson: JSON.stringify({ type: "entity", entityName: "moqui.basic.Enumeration", conditions: { enumTypeId: "ComparisonOperator" } }),
                 columnsJson: JSON.stringify(["enumId"]) })
-            await post("calcEdit", { roomId: opened.roomId, opsJson: JSON.stringify([{ op: "addSheet" }, { op: "renameSheet", sheet: 1, name: "Notes" },
+            await post("calcEdit", { roomId: opened.roomId, opsJson: JSON.stringify([{ op: "renameSheet", sheet: 1, name: "Notes" },
                 { op: "input", sheet: 1, row: 1, column: 1, value: "Shared range" }, { op: "input", sheet: 1, row: 2, column: 1, value: "saved value" }]) })
             const saved = await post("calcSave", { roomId: opened.roomId, title: "Walk share", definitionId, userGroupId: "CALC_SHARE_WALK" })
             return { roomId: saved.roomId, errors: saved.errors || null }

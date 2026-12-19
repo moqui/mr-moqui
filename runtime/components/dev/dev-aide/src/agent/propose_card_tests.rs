@@ -41,6 +41,7 @@ fn root(components: &Json) -> Root {
         upstream: false,
         read_only: false,
         developed: false,
+        developed_set: false,
         publish_branch: None,
         publish_branch_required: false,
         hosted: None,

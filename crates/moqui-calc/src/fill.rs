@@ -85,6 +85,23 @@ pub fn new_model(sheet: &str) -> Result<Model<'static>, Error> {
     Ok(model)
 }
 
+/// The model of a new document over the data sheet `data`: that sheet, whose rows are the database's and are not typed
+/// in, and an empty one beside it to type in, so a new document is a workbook its author can write in at once.
+///
+/// # Errors
+///
+/// Returns the engine's error for a name a sheet cannot have.
+pub fn new_document(data: &str) -> Result<Model<'static>, Error> {
+    let mut model = new_model(data)?;
+    let own = if data.eq_ignore_ascii_case("Sheet1") {
+        "Sheet2"
+    } else {
+        "Sheet1"
+    };
+    model.add_sheet(own).map_err(engine)?;
+    Ok(model)
+}
+
 /// The model of a stored workbook ([`stored_form`]).
 ///
 /// # Errors

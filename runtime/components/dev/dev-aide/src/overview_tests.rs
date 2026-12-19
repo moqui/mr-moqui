@@ -271,6 +271,7 @@ fn the_own_components_are_the_sites_and_the_developed_roots() {
         upstream: !developed,
         read_only: false,
         developed,
+        developed_set: developed,
         publish_branch: None,
         publish_branch_required: false,
         hosted: None,

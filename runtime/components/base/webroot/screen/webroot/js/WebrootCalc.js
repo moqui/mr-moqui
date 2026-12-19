@@ -23,7 +23,8 @@
  *     empty cells after it, runWidth and runNode), and sheets added,
  *     renamed and deleted. Each edit is sent to the server, which answers the
  *     room's new state (emitted as changed, for the holder of room to take); the cells are then asked again. A data
- *     sheet is not edited. It also emits selection (sheet, row, column, lastRow, lastColumn and the range's name).
+ *     sheet is not edited. On a data sheet, which is read only, an edit tried says so and offers a sheet to type in, and
+ *     with recordsLabel a button that emits records, to change the records themselves. It also emits selection (sheet, row, column, lastRow, lastColumn and the range's name).
  *     A saved document's room (room.shared) is edited together, and one not saved yet by its person's agent too: the sheet joins it on the notification socket
  *     ($root.notificationClient, frames with calc: join, select, leave; docs/ui/Qvt-Client.md, CalcGrid rooms), shows
  *     the others' places (a coloured outline and their names; its own user's other tabs as "You, in another tab"), sends
@@ -639,8 +640,10 @@
             // the transitions that edit the workbook and answer a cell's content; with editUrl the sheet is edited
             editUrl: { type: String, default: "" }, contentUrl: { type: String, default: "" },
             // the transitions that answer the room's state (read again on another's edit) and discard the unsaved edits
-            stateUrl: { type: String, default: "" }, revertUrl: { type: String, default: "" } },
-        emits: ["gone", "sheet", "changed", "selection"],
+            stateUrl: { type: String, default: "" }, revertUrl: { type: String, default: "" },
+            // the label of a button that leaves for where a data sheet's records are changed (emits records); none without it
+            recordsLabel: { type: String, default: "" } },
+        emits: ["gone", "sheet", "changed", "selection", "records"],
         template: '<div class="m-calc-sheet"><m-screen-context :state="shownState"></m-screen-context>'
             + '<div v-if="editable" class="row items-center q-gutter-xs q-mb-xs m-calc-toolbar">'
             + '<q-btn flat dense round size="sm" icon="undo" aria-label="Undo" :disable="!room.canUndo" @click="edit([{op: \'undo\'}])"><q-tooltip>Undo</q-tooltip></q-btn>'
@@ -690,9 +693,13 @@
             + '<div v-if="suggestions" class="m-calc-suggest shadow-2"><div v-for="(name, index) in suggestions.names" :key="name" class="m-calc-suggest-item"'
             + ' :class="{\'m-calc-suggest-on\': index === suggestionIndex}" @mousedown.prevent="takeSuggestion(name)">{{name}}</div></div>'
             + '</div></div>'
+            + '<div v-if="editable && activeIsData" class="row items-center q-mb-xs q-px-sm rounded-borders m-calc-data-note" style="column-gap:8px" :class="$q.dark.isActive ? \'bg-blue-grey-9\' : \'bg-blue-1\'">'
+            + '<q-icon name="table_rows" size="18px"></q-icon><span class="text-caption">{{dataNote}}</span>'
+            + '<q-btn flat dense no-caps color="primary" :label="ownSheetLabel" @click="showOwnSheet"></q-btn>'
+            + '<q-btn v-if="recordsLabel" flat dense no-caps color="primary" :label="recordsLabel" @click="$emit(\'records\')"></q-btn></div>'
             // no class binding: Vue would set the element's className, taking away Tabulator's own (tabulator,
             // tabulator-ranges) that the table's CSS and its selection's outline hang on; pointingOn is set by hand
-            + '<div ref="grid" class="m-data-grid m-calc-grid" tabindex="0" @keydown="gridKey" @keydown.capture="frozenKey" @copy.capture="frozenCopy" @paste="gridPaste" @mousedown.capture="pointDown"></div>'
+            + '<div ref="grid" class="m-data-grid m-calc-grid" tabindex="0" @keydown="gridKey" @keydown.capture="frozenKey" @copy.capture="frozenCopy" @dblclick="gridDouble" @paste="gridPaste" @mousedown.capture="pointDown"></div>'
             + '<div class="row items-center no-wrap q-mt-xs">'
             + '<q-tabs dense no-caps inline-label align="left" class="col" :model-value="sheetIndex" @update:model-value="showSheet" @mousedown.capture="tabDown">'
             + '<q-tab v-for="sheet in visibleSheets" :key="sheet.index" :name="sheet.index" :label="sheet.name" :icon="sheet.data ? \'table_rows\' : undefined">'
@@ -774,6 +781,10 @@
             editable() { return !!this.editUrl; },
             activeSheet() { return this.sheets.find((sheet) => sheet.index === this.sheetIndex) || null; },
             activeIsData() { return !!(this.activeSheet && this.activeSheet.data); },
+            // the first sheet to type in, where there is one
+            ownSheet() { return this.visibleSheets.find((sheet) => !sheet.data) || null; },
+            dataNote() { return L("{sheet} shows the rows of the database, which are read here and not typed in.").replace("{sheet}", () => (this.activeSheet || {}).name || ""); },
+            ownSheetLabel() { return this.ownSheet ? L("Type in {sheet}").replace("{sheet}", () => this.ownSheet.name) : L("Add a sheet to type in"); },
             activeName() { return calc.rangeName(this.active); },
             // what Assist is told of the sheet shown (m-screen-context): the names its tools take (tools/template/CalcTools.js)
             shownState() { return calc.shownState(this.room, this.active, this.activeSheet); },
@@ -803,7 +814,7 @@
         },
         created() {
             this.cache = new Map(); this.table = null; this.busy = false; this.again = false; this.sheetIndex = this.firstSheet(); this.contentTimer = null;
-            this.seq = Number((this.room && this.room.seq) || 0); this.socket = null; this.peerMap = new Map(); this.editingCell = false; this.rereadWaiting = false; this.editsOut = 0;
+            this.seq = Number((this.room && this.room.seq) || 0); this.socket = null; this.peerMap = new Map(); this.editingCell = false; this.editingRow = null; this.drawWaiting = false; this.rereadWaiting = false; this.editsOut = 0;
             // a reference being pointed at into the formula bar: the cell typed into (sheet, row, column), and where in the
             // bar's text the reference goes (from, to); armed once the grid of the sheet shown is pressed
             this.pointing = null; this.reselect = null; this.frozenPick = null; this.ruleShown = null; this.boxes = []; this.boxKeys = new Set(); this.widthsBuilt = []; this.rowDrawn = 0;
@@ -876,7 +887,7 @@
             markPeers() {
                 this.peerMap = calc.peerCells(this.peers, this.sheetIndex);
                 if (!this.table) return;
-                try { for (const row of this.table.getRows("visible")) row.reformat(); } catch (_) { /* rebuilt meanwhile */ }
+                try { for (const row of this.table.getRows("visible")) this.drawRow(row); } catch (_) { /* rebuilt meanwhile */ }
             },
             // the place of this view, for the others, a moment after the selection settles
             sendSelection() {
@@ -1015,12 +1026,17 @@
                 });
             },
             // the rows in view drawn again, and the frozen rows in the table's header
+            // a row drawn again, but not under an open editor, which that would take away with what is typed: once it closes
+            drawRow(row) {
+                if (this.editingRow != null && row.getData().id === this.editingRow) { this.drawWaiting = true; return; }
+                row.reformat();
+            },
             redrawRows() {
                 const table = this.table;
                 if (!table) return;
                 try {
-                    for (const row of table.getRows("visible")) row.reformat();
-                    for (let r = 1; r <= Number((this.sheet() || {}).frozenRows || 0); r++) { const frozen = table.getRow(r); if (frozen) frozen.reformat(); }
+                    for (const row of table.getRows("visible")) this.drawRow(row);
+                    for (let r = 1; r <= Number((this.sheet() || {}).frozenRows || 0); r++) { const frozen = table.getRow(r); if (frozen) this.drawRow(frozen); }
                 } catch (_) { /* rebuilt meanwhile */ }
                 // a frozen pick's outline, over cells that may have moved (a column's resize)
                 if (this.frozenPick) this.outlineFrozen();
@@ -1061,10 +1077,10 @@
                     }
                     // the sheet may have changed while the request ran: its rows are kept, and nothing of this table is drawn
                     if (this.table !== table || this.sheetIndex !== sheetIndex) return;
-                    for (const row of table.getRows("visible")) row.reformat();
+                    for (const row of table.getRows("visible")) this.drawRow(row);
                     // the frozen rows are in the table's header, not among the rows in view
                     const sheetNow = this.sheet();
-                    for (let r = 1; r <= Number((sheetNow && sheetNow.frozenRows) || 0); r++) { const frozen = table.getRow(r); if (frozen) frozen.reformat(); }
+                    for (let r = 1; r <= Number((sheetNow && sheetNow.frozenRows) || 0); r++) { const frozen = table.getRow(r); if (frozen) this.drawRow(frozen); }
                     const sheet = this.sheet();
                     this.status = sheet ? Number(sheet.rows).toLocaleString() + " rows × " + Number(sheet.columns).toLocaleString() + " columns" : "";
                 }, (err) => { moqui.handleAjaxError(err); });
@@ -1473,17 +1489,20 @@
                 const input = document.createElement("input");
                 input.className = "m-calc-cell-editor"; input.spellcheck = false; input.autocomplete = "off";
                 const shown = (vm.rows().get(at.row) || [])[at.column - 1];
-                let original = shown ? shown.text : "", typed = false, done = false;
-                vm.editingCell = true;
-                input.value = original;
+                // opened by a character typed on the cell: it replaces what is there
+                const over = vm.typedOver;
+                let original = shown ? shown.text : "", typed = over != null, done = false;
+                vm.editingCell = true; vm.editingRow = cell.getRow().getData().id;
+                input.value = typed ? over : original;
                 vm.content(at).then((text) => { original = text; if (!typed && !done) { input.value = text; input.select(); } });
-                onRendered(() => { input.focus(); input.select(); });
+                onRendered(() => { input.focus(); if (over == null) input.select(); else input.setSelectionRange(over.length, over.length); });
                 const finish = (commit) => {
                     if (done) return;
                     done = true;
-                    vm.editingCell = false;
+                    vm.editingCell = false; vm.editingRow = null;
                     const value = input.value;
                     cancel();
+                    if (vm.drawWaiting) { vm.drawWaiting = false; vm.redrawRows(); }
                     const edited = commit && value !== original ? vm.edit([{ op: "input", sheet: at.sheet, row: at.row, column: at.column, value }]) : Promise.resolve();
                     // another's edit that came while typing is read once this one is in
                     if (vm.rereadWaiting) { vm.rereadWaiting = false; edited.then(() => vm.reread()); }
@@ -1504,20 +1523,43 @@
                 return input;
             },
             // keys on the grid, not in an editor: Delete clears the selection, F2 goes to the bar, Ctrl+Z and Ctrl+Y undo and redo
+            // and a character typed replaces the cell's content, as in any spreadsheet
             gridKey(event) {
                 if (!this.editable || (event.target && /^(INPUT|TEXTAREA)$/.test(event.target.tagName))) return;
                 const command = event.ctrlKey || event.metaKey;
+                const typed = !command && !event.altKey && !event.isComposing && event.key.length === 1;
+                if (this.activeIsData && !this.pointing && (typed || ["Delete", "Backspace", "F2"].includes(event.key))) { event.preventDefault(); this.tellData(); return; }
+                if (typed && !this.pointing) { event.preventDefault(); this.typeOver(event.key); return; }
                 if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); this.clearSelection(); }
                 else if (event.key === "F2") { event.preventDefault(); if (this.$refs.bar) this.$refs.bar.focus(); }
                 else if (command && (event.key === "z" || event.key === "Z")) { event.preventDefault(); this.edit([{ op: event.shiftKey ? "redo" : "undo" }]); }
                 else if (command && (event.key === "y" || event.key === "Y")) { event.preventDefault(); this.edit([{ op: "redo" }]); }
             },
+            // the active cell opened with the character typed on it in place of its content
+            typeOver(text) {
+                const at = this.frozenCursor || this.active;
+                try {
+                    const row = this.table.getRow(at.row), cell = row && row.getCell("c" + at.column);
+                    if (!cell) return;
+                    this.typedOver = text;
+                    cell.edit(true);
+                } catch (_) { /* not a cell */ } finally { this.typedOver = null; }
+            },
+            gridDouble(event) { if (this.editable && this.activeIsData && !this.pointing && event.target && event.target.closest(".tabulator-cell")) this.tellData(); },
+            // an edit tried on a data sheet: why nothing happened, and the way to a sheet to type in
+            tellData() {
+                const actions = [{ label: this.ownSheetLabel, color: "white", handler: () => this.showOwnSheet() }];
+                if (this.recordsLabel) actions.push({ label: this.recordsLabel, color: "white", handler: () => this.$emit("records") });
+                this.$q.notify({ message: this.dataNote, color: "primary", timeout: 6000, group: "calc-data-sheet", actions });
+            },
+            showOwnSheet() { if (this.ownSheet) { this.showSheet(this.ownSheet.index); return Promise.resolve(); } return this.addSheet(); },
             // text pasted on the grid: rows of tab-separated cells, set from the active cell
             gridPaste(event) {
                 if (!this.editable || (event.target && /^(INPUT|TEXTAREA)$/.test(event.target.tagName))) return;
                 const text = event.clipboardData ? event.clipboardData.getData("text/plain") : "";
                 if (!text) return;
                 event.preventDefault();
+                if (this.activeIsData) { this.tellData(); return; }
                 this.edit([{ op: "paste", sheet: this.sheetIndex, row: this.active.row, column: this.active.column, rows: calc.pasteRows(text) }]);
             },
 

@@ -82,6 +82,27 @@ fn a_roots_instructions_are_followed_as_set_else_when_found_and_a_worktree_as_it
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The default makes a root developed here for the full tier alone: to the extend tier it is upstream, but for a root with
+/// a site component, which it writes in. A root marked in Settings is developed here for both.
+#[test]
+fn the_extend_tier_has_only_the_roots_marked_developed_here() {
+    let dir = std::env::temp_dir();
+    let made = |marked: bool, site: bool| {
+        let mut root = crate::workspace::Context::root_at("r", &dir);
+        (root.developed, root.developed_set, root.upstream) = (true, marked, false);
+        root.components = vec![RootComponent {
+            name: "app".into(),
+            path: "app".into(),
+            site,
+        }];
+        root.for_extend_tier();
+        (root.developed, root.upstream)
+    };
+    assert_eq!(made(false, false), (false, true));
+    assert_eq!(made(false, true), (false, false));
+    assert_eq!(made(true, false), (true, false));
+}
+
 /// The roots the instance finds itself are those of its loaded components (their repository, or their directory in
 /// none), and no root the conf or Settings adds: only the first are discovered.
 #[test]

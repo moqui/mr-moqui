@@ -40,6 +40,9 @@ pub struct Settings {
     pub network_git: bool,
     /// The conf's default for a `DEV_AIDE` user's "Allow editing upstream components".
     pub allow_upstream_edits: bool,
+    /// Whether a root that Settings says nothing of is developed here: every repository of a dev instance is, its
+    /// components written in place, unless `developed-default` is false or the server is shared.
+    pub developed_default: bool,
     pub git_command: String,
     pub git_read_timeout: Duration,
     pub git_network_timeout: Duration,
@@ -90,6 +93,10 @@ impl Settings {
             shared: attr("shared") == "true",
             network_git: false,
             allow_upstream_edits: attr("allow-upstream-edits") == "true",
+            developed_default: match attr("developed-default").as_str() {
+                "" => attr("shared") != "true",
+                value => value == "true",
+            },
             git_command: Some(attr("git-command"))
                 .filter(|command| !command.is_empty())
                 .unwrap_or_else(|| "git".into()),

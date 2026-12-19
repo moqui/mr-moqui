@@ -418,6 +418,7 @@ mod tests {
             upstream: false,
             read_only: false,
             developed,
+            developed_set: developed,
             publish_branch: None,
             publish_branch_required: false,
             hosted: None,

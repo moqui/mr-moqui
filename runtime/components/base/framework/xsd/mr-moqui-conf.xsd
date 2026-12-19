@@ -4126,7 +4126,13 @@ along with this software (see the LICENSE.md file). If not, see
                 upstream: read only unless a DEV_AIDE user turns on editing upstream components.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="shared" type="xs:string" default="false"><xs:annotation><xs:documentation>A team dev
                 server: network git commands are off until an admin enables them.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="allow-upstream-edits" type="xs:string" default="false"/>
+            <xs:attribute name="developed-default" type="xs:string" default=""><xs:annotation><xs:documentation>Whether a
+                repository (a root) that Settings says nothing of is developed here, its components written in place by the
+                full tier: true, false, or empty for true but on a shared dev server. False locks every component but the
+                site's: a change to one of them is then an extension in the site component.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="allow-upstream-edits" type="xs:string" default="false"><xs:annotation><xs:documentation>The
+                default of a full-tier user's Allow editing upstream components, which lifts the lock of the roots that are
+                not developed here.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="git-command" type="xs:string" default="git"/>
             <xs:attribute name="git-read-timeout-seconds" type="xs:string" default="15"><xs:annotation><xs:documentation>
                 Seconds a git read may run (was git-read-timeout).</xs:documentation></xs:annotation></xs:attribute>

@@ -1099,7 +1099,10 @@ fn the_dev_tools_over_mcp() {
         "mcp-dev",
         Some(&data),
         CONF,
-        &[("moqui_conf__instance__purpose", "dev")],
+        &[
+            ("moqui_conf__instance__purpose", "dev"),
+            ("moqui_conf__dev_aide__developed_default", "false"),
+        ],
         &FILES,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
     );

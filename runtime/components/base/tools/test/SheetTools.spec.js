@@ -57,10 +57,10 @@ feature("a sheet's tools read it, try an edit, make it whole and take it back al
         const moved = tool("sheet_edit", {roomId, seq, move: [{what: "deleteRows", sheet: "Summary", at: 3}], cells: [{range: "Summary!A3", rows: [["five was here"]]}]}, {preview: true})
         const broken = tool("sheet_edit", {roomId, seq, cells: [{range: "Summary!D1", formula: "=NOSUCH(1)"}]}, {preview: true})
         const d1 = tool("sheet_read", {roomId, range: "Summary!D1"}).cells
-        call(CALC + "edit#CalcDocument", {roomId, ops: [{op: "insertRows", sheet: 1, row: 1, count: 1}]})
+        call(CALC + "edit#CalcDocument", {roomId, ops: [{op: "insertRows", sheet: 2, row: 1, count: 1}]})
         const stale = tool("sheet_edit", {roomId, seq, cells: [{range: "Summary!D1", rows: [["x"]]}]}).refused
         // what an edit breaks on another sheet, what stays a text, and a cell the user changed after it was read
-        call(CALC + "edit#CalcDocument", {roomId, ops: [{op: "addSheet"}, {op: "renameSheet", sheet: 2, name: "Report"}, {op: "input", ref: "Report!A1", value: "=1/Summary!E1"}, {op: "input", ref: "Summary!E1", value: "4"}]})
+        call(CALC + "edit#CalcDocument", {roomId, ops: [{op: "addSheet"}, {op: "renameSheet", sheet: 3, name: "Report"}, {op: "input", ref: "Report!A1", value: "=1/Summary!E1"}, {op: "input", ref: "Summary!E1", value: "4"}]})
         const read = tool("sheet_read", {roomId}).seq
         const zero = {roomId, seq: read, cells: [{range: "Summary!E1", rows: [[0, "1,5"]]}]}
         const told = {card: tool("sheet_edit", zero, {preview: true}), answer: tool("sheet_edit", zero)}

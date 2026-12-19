@@ -236,6 +236,7 @@ pub(crate) fn gate() -> crate::common::Gate {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            ("moqui_conf__dev_aide__developed_default", "false"),
             // specs run on this machine, whatever engine it has
             ("moqui_conf__dev_aide__agent_container", "false"),
             ("moqui_conf__llm_facade__auto_approve__enabled", "true"),

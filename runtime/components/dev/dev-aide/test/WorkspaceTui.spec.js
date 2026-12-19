@@ -229,7 +229,7 @@ feature("Repositories' row of a root opens the Workspace at that root with no pa
         return {rootId, page, out, link, label, owned, rows}
     },
     then({rootId, page, out, link, label, owned, rows}) {
-        label == "Workspace spec"
+        label == "Workspace spec (developed here)"
         rows.length > 0
         rows.every(row => typeof row.upstream == "boolean" && row.upstream === owned[row.rootId])
         !out.includes("→ true")

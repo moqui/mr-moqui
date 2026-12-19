@@ -101,6 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
         </div>
     </div>
     <div v-if="readOnlyReason && source && mode === 'records'" class="text-caption q-mb-xs" :class="mutedClass">Read only: {{readOnlyReason}}</div>
+    <div v-else-if="editable && mode === 'records'" class="text-caption q-mb-xs" :class="mutedClass">Type on a cell or double click it to change it, then Save.</div>
     <div v-if="countText && mode === 'records'" class="text-caption q-mb-xs" :class="mutedClass">{{countText}}</div>
     <div v-if="!source && mode === 'records'" class="text-body2 q-pa-md" :class="mutedClass">Choose an entity to see its rows, or open a saved view.</div>
     <div v-show="mode === 'records'" ref="grid" class="m-data-grid" :class="{'m-grid-filters-hidden': !filtersShown}"></div>
@@ -109,7 +110,8 @@ along with this software (see the LICENSE.md file). If not, see
         <div v-if="calc.room && calc.room.truncated && calc.room.truncated.length" class="text-caption q-mb-xs text-warning">
             {{calc.room.truncated.join(', ')}}: only the first {{Number(calc.room.maxDataRows).toLocaleString()}} rows are in the sheet. Filter the source to see the rest.</div>
         <component v-if="calc.room && calcSheet" :is="calcSheet" :room="calc.room" :cells-url="url('calcCells')" :edit-url="url('calcEdit')" :content-url="url('calcContent')"
-                :state-url="url('calcState')" :revert-url="url('calcRevert')" @gone="calcReopen" @changed="calcChanged"></component>
+                :state-url="url('calcState')" :revert-url="url('calcRevert')" :records-label="editable ? 'Change the records' : ''" @records="setMode('records')"
+                @gone="calcReopen" @changed="calcChanged"></component>
         <div v-else-if="calc.busy" class="text-body2 q-pa-md" :class="mutedClass">Opening…</div>
         <div v-else-if="calc.unavailable" class="text-body2 q-pa-md text-warning m-calc-unavailable">{{calc.unavailable}}</div>
         <div v-else class="text-body2 q-pa-md" :class="mutedClass">Choose an entity, open a file, or open a saved document from Documents.</div>
@@ -511,6 +513,32 @@ module.exports = {
             }
             return def;
         },
+        // a character typed on the selected cell opens its editor and replaces its value, as in a spreadsheet; F2 opens it as it is
+        gridKey(event) {
+            if (!this.ready || !this.grid || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return;
+            const typed = !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing && event.key.length === 1;
+            if (!typed && event.key !== 'F2') return;
+            // the first column heads the rows: a press on it selects its row, and what is typed is for that column
+            const ranges = this.grid.modules.selectRange, range = ranges && ranges.activeRange;
+            const found = range && ranges.getCell(range.start.row, ranges.selecting === 'row' ? 0 : range.start.col);
+            const cell = found && found.getComponent ? found.getComponent() : null;
+            if (!cell) return;
+            event.preventDefault();
+            const def = cell.getColumn().getDefinition();
+            if (!def.editor || (typeof def.editable === 'function' && !def.editable(cell))) { this.tellReadOnly(cell); return; }
+            cell.edit();
+            const input = typed ? cell.getElement().querySelector('input:not([type=checkbox]), textarea') : null;
+            if (!input || (input.type === 'number' && !/[0-9.+-]/.test(event.key)) || input.type === 'datetime-local' || input.type === 'date') return;
+            input.value = event.key;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        },
+        // why the cell typed on is not changed
+        tellReadOnly(cell) {
+            const column = this.columnMeta.find((found) => found.name === cell.getField());
+            if (!column) return;
+            const reason = !this.saveEntity ? this.readOnlyReason : column.pk || column.createOnly ? 'a key is set on a new row only: use Add row' : 'this field is not changed here';
+            this.$q.notify({ message: 'Read only: ' + reason, color: 'primary', timeout: 4000, group: 'grid-read-only' });
+        },
         // Tabulator's editor of a date-time column: the value as epoch milliseconds in, a datetime-local input in the
         // browser's time, the milliseconds back out; Escape, or leaving it as it was, cancels
         dateTimeEditor(cell, onRendered, success, cancel) {
@@ -637,6 +665,7 @@ module.exports = {
                 }
             });
             this.grid.on('tableBuilt', () => { vm.ready = true; vm.pendingLayout = null; });
+            element.onkeydown = (event) => vm.gridKey(event);
             // every way a value changes (an editor, a paste, undo and redo, the API) comes here: the cell is followed until saved
             this.edits = new Map();
             this.grid.on('cellEdited', (cell) => {

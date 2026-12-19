@@ -109,6 +109,7 @@ pub(crate) fn root_of(row: &EntityValue) -> Option<Root> {
         upstream: false,
         read_only: field("readOnly") == "Y",
         developed: false,
+        developed_set: false,
         publish_branch: None,
         publish_branch_required: false,
         hosted: None,

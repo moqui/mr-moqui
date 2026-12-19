@@ -313,7 +313,8 @@ feature("the workbook is edited beside its data sheet: a formula over the data, 
             sortJson: JSON.stringify([{field: "enumId", dir: "asc"}])}, "post")
         const roomId = opened.json.roomId
         const edit = (ops) => call("calcEdit", {roomId, opsJson: JSON.stringify(ops)}, "post")
-        const edited = edit([{op: "addSheet"}, {op: "renameSheet", sheet: 1, name: "Summary"},
+        // a new document has a sheet to type in beside its data sheet
+        const edited = edit([{op: "renameSheet", sheet: 1, name: "Summary"},
             {op: "input", sheet: 1, row: 1, column: 1, value: "=COUNTA(Enumeration[enumId])"},
             {op: "input", sheet: 1, row: 2, column: 1, value: "Artifact types"},
             {op: "style", sheet: 1, row: 2, column: 1, width: 1, height: 1, path: "font.b", value: "true"}])
@@ -362,10 +363,35 @@ feature("the workbook is edited beside its data sheet: a formula over the data, 
     },
 })
 
+feature("a new document has a sheet to type in, over data or blank, and a blank one is saved and opened again", {
+    when() {
+        const ask = (name, parameters) => ec.service.sync().name("org.moqui.calc.CalcServices." + name).parameters(parameters).call() || {}
+        const over = ask("open#CalcDocument", {source})
+        ask("close#CalcDocument", {roomId: over.roomId})
+        const blank = ask("open#CalcDocument", {blank: true, title: "Blank"})
+        ask("edit#CalcDocument", {roomId: blank.roomId, ops: [{op: "input", sheet: 0, row: 1, column: 1, value: "=2*21"}]})
+        const saved = ask("save#CalcDocument", {roomId: blank.roomId, definitionId: "spec-calcgrid-blank", title: "Blank"})
+        ask("close#CalcDocument", {roomId: saved.roomId})
+        const again = ask("open#CalcDocument", {definitionId: "spec-calcgrid-blank"})
+        const block = JSON.parse(String(ask("get#CalcCells", {roomId: again.roomId, sheet: 0, row: 1, column: 1, width: 1, height: 1}).blockJson))
+        ask("close#CalcDocument", {roomId: again.roomId})
+        ec.service.sync().name("org.moqui.report.ReportServices.delete#Definition").parameters({definitionId: "spec-calcgrid-blank"}).call()
+        const named = opened => Array.from(opened.sheets || []).map(sheet => sheet.name + (sheet.data ? "*" : "")).join(",")
+        return {over: named(over), blank: named(blank), again: named(again), text: ((block.texts || [])[0] || {}).text, errors: ec.message.errorsString || ""}
+    },
+    then({over, blank, again, text, errors}) {
+        errors == ""
+        over == "Enumeration*,Sheet1"
+        blank == "Sheet1"
+        again == "Sheet1"
+        text == "42"
+    },
+})
+
 feature("a saved document is edited together: one room, edits in its log as typed, each person's own undo, the others' places, discarded edits", {
     when() {
         const opened = call("calcOpen", {sourceJson: JSON.stringify(source), columnsJson: JSON.stringify(["enumId", "description"])}, "post")
-        call("calcEdit", {roomId: opened.json.roomId, opsJson: JSON.stringify([{op: "addSheet"}, {op: "renameSheet", sheet: 1, name: "Notes"}])}, "post")
+        call("calcEdit", {roomId: opened.json.roomId, opsJson: JSON.stringify([{op: "renameSheet", sheet: 1, name: "Notes"}])}, "post")
         // saved, the scratch room is the document's room, under a new id
         const saved = call("calcSave", {roomId: opened.json.roomId, title: "Together", definitionId: "spec-calcgrid-together"}, "post")
         const roomId = saved.json.roomId
@@ -714,7 +740,7 @@ feature("a workbook uploaded under a profile is the overlay of a new document ov
         // beside a sheet of other data, written as an xlsx
         const workbook = (entityName, formulas) => {
             const room = ask("open#CalcDocument", {source: {type: "entity", entityName}}).out.roomId
-            ask("edit#CalcDocument", {roomId: room, ops: [{op: "addSheet"}, {op: "renameSheet", sheet: 1, name: "Summary"}]
+            ask("edit#CalcDocument", {roomId: room, ops: [{op: "renameSheet", sheet: 1, name: "Summary"}]
                 .concat(formulas.map((value, at) => ({op: "input", sheet: 1, row: at + 1, column: 1, value})))})
             const bytes = ask("export#CalcDocument", {roomId: room}).out.contentBytes
             ask("close#CalcDocument", {roomId: room})

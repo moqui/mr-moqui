@@ -926,7 +926,7 @@ pub fn save_problems(
 
 /// The components `moqui check --hemp` treats as written by the user (§3.4: a built-for link's target carries its tag
 /// only in one), by Dev AIDE's rule as the conf has it: the site components (`dev-aide@site-component`), every loaded
-/// one when `dev-aide@allow-upstream-edits` is true. When no site component is set, every loaded component but those
+/// one when nothing is upstream ([`upstream_locked`]). When no site component is set, every loaded component but those
 /// of the framework's own `base` set (`runtime/components/base/...`), which an application does not edit. (Dev AIDE
 /// itself also reads the site components stored in its settings and each user's upstream lock.)
 #[must_use]
@@ -940,7 +940,7 @@ pub fn writable_components(factory: &ExecutionContextFactory) -> HashSet<String>
         .map(str::to_string)
         .collect();
     if !sites.is_empty() {
-        if factory.conf_setting("dev-aide", "allow-upstream-edits") == "true" {
+        if !upstream_locked(factory) {
             return loaded.iter().map(|component| component.name.clone()).collect();
         }
         return sites;
@@ -956,6 +956,19 @@ pub fn writable_components(factory: &ExecutionContextFactory) -> HashSet<String>
         })
         .map(|component| component.name.clone())
         .collect()
+}
+
+/// Whether the conf locks the components that are not the site's, so that a change to one is an extension in the site
+/// component: `dev-aide@developed-default` is false (or empty on a shared dev server), and `dev-aide@allow-upstream-edits`
+/// does not lift it. Dev AIDE's own rule (`Settings::developed_default`), but for what its Settings store of a root.
+#[must_use]
+pub fn upstream_locked(factory: &ExecutionContextFactory) -> bool {
+    let setting = |name: &str| factory.conf_setting("dev-aide", name);
+    let developed = match setting("developed-default").as_str() {
+        "" => setting("shared") != "true",
+        value => value == "true",
+    };
+    !developed && setting("allow-upstream-edits") != "true"
 }
 
 /// The problems of `index`'s HEMP links and tags in `components`, and of the detail loops through their stories: the

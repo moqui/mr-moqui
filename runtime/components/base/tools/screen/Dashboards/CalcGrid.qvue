@@ -42,14 +42,17 @@
     <div v-else-if="unavailable" class="text-body2 q-pa-md text-warning m-calc-unavailable">{{unavailable}}</div>
     <div v-else-if="loaded && !accessOptions.length" class="text-body2 q-pa-md" :class="mutedClass">CalcGrid is not set up for you: no access profile is granted to a group of yours.</div>
     <div v-else-if="loaded" class="text-body2 q-pa-md" :class="mutedClass">
-        {{documents.length ? 'Choose a document.' : 'No document is shared with you yet.'}}<span v-if="access.canAuthor"> New starts one over your data.</span></div>
+        {{documents.length ? 'Choose a document, or start a new one.' : 'No documents yet.'}}
+        <div v-if="access.canAuthor" class="q-mt-sm q-gutter-sm">
+            <q-btn unelevated no-caps color="primary" icon="grid_on" label="Blank spreadsheet" :disable="busy" @click="openBlank"></q-btn>
+            <q-btn outline no-caps color="primary" icon="table_rows" label="Spreadsheet over your data" :disable="busy" @click="newOpen = true"></q-btn></div></div>
 
     <q-dialog v-model="newOpen">
         <q-card style="min-width:420px;max-width:90vw">
             <q-card-section><div class="text-h6">New document</div></q-card-section>
             <q-card-section class="q-pt-none q-gutter-sm">
-                <q-select dense outlined use-input fill-input hide-selected input-debounce="250" v-model="newEntity" :options="entityOptions" label="Data"
-                        emit-value map-options hint="An entity, a view or a search dataset; type part of its name" @filter="filterEntities"></q-select>
+                <q-select dense outlined use-input fill-input hide-selected input-debounce="250" v-model="newEntity" :options="entityOptions" label="Data (optional)"
+                        emit-value map-options hint="An entity, a view or a search dataset: type part of its name. None makes a blank spreadsheet" @filter="filterEntities"></q-select>
                 <q-select v-if="newDataset" dense outlined v-model="newFrom" :options="rangeOptions" emit-value map-options label="Documents of"
                         hint="The dataset's documents of this time, as you may read them"></q-select>
                 <q-input dense outlined v-model="newTitle" label="Title"></q-input>
@@ -199,13 +202,15 @@ module.exports = {
             const datasetId = this.newDataset;
             const entityName = datasetId ? '' : String(this.newEntity || '');
             const file = this.newFile;
-            if (!entityName && !datasetId && !file) return;
             this.newOpen = false;
+            if (!entityName && !datasetId && !file) { this.openBlank(); return; }
             this.closeRoom();
             const source = datasetId ? { datasetId, from: this.newFrom } : { entityName };
             if (file) { this.newFile = null; this.openUpload(file, source); return; }
             this.openWith(Object.assign(source, { title: this.newTitle || datasetId || entityName.split('.').pop() }));
         },
+        // a spreadsheet over no data: one sheet to type in
+        openBlank() { this.closeRoom(); this.openWith({ blank: true, title: this.newTitle || '' }); },
         newFileRejected() { moqui.notifyMessages(null, 'A workbook to open is an xlsx, xls, xlsb or ods file of at most 32 MB'); },
         // a new document from the workbook chosen, over the entity chosen (calcUpload, multipart): opened as calcOpen opens one
         openUpload(file, source) {
