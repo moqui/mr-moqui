@@ -178,6 +178,17 @@ object LocationRules {
         if (fix.isNotEmpty() || !queued.containsKey(key)) queued[key] = fix
     }
 
+    /**
+     * The fix kept for a share under an app's fix filter ([LocationFixFilter]): the fix as it is when the app names no
+     * filter; else the filter's answer, or none when it answers none, fails, or is named but did not load. A filter that
+     * fails keeps nothing, so a fix it should have hidden never leaves the phone by a fault.
+     */
+    fun filtered(named: Boolean, filter: ((String) -> String?)?, fix: String): String? = when {
+        !named -> fix
+        filter == null -> null
+        else -> try { filter(fix) } catch (err: Exception) { null }
+    }
+
     /** A share's key, `account/shareId` (a share id has no `/`). */
     fun stopKey(account: String, shareId: String): String = "$account/$shareId"
 

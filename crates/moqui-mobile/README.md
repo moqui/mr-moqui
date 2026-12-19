@@ -121,7 +121,10 @@ Its `MOQUI_ANDROID_RES` can name a button on the location sharing notification w
 `org.moqui.mobile.LOCATION_EXTRA`, for the extension to act on (`addOnNewIntentListener`). With a button, the
 notification uses a silent channel of default importance, so it also shows on the lock screen. Native code that already
 has the person's deliberate act (a button held down on a native screen) can call `LocationShare.consentHeld(account,
-untilMs)`: the shares the page starts for that account until then skip the second question.
+untilMs)`: the shares the page starts for that account until then skip the second question. The string
+`location_fix_filter` can name a class of the extension that implements `LocationFixFilter`: each fix the sharing
+service keeps for a share goes through it first, also after a phone restart with no page open. It answers the fix to
+send (a privacy zone's point, say) or none. A filter that fails or does not load keeps no fix.
 
 Without it the build takes `src/noExtension/java`, whose `ShellExtension` does nothing. The extension runs as the app:
 it has the app's permissions and data, and the WebView that shows the shell and every server's pages. A bridge it adds
