@@ -79,7 +79,9 @@ spec({
     stepwise: true,
     setupSpec() {
         for (const userId of USERS) make("moqui.security.UserAccount", {userId, username: username(userId), userFullName: "JMP " + userId.slice(8), disabled: "N"})
-        make("moqui.security.UserGroupMember", {userId: ADMIN, userGroupId: "ADMIN", fromDate: new Date(Date.now() - 60000)})
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.UserGroupMember", {userId: ADMIN, userGroupId: "ADMIN", fromDate: new Date(Date.now() - 60000)})
+        })
         clean()
         shared.system = systemNumber()
         make("moqui.chat.ChatBridge", {chatBridgeId: SMS, typeEnumId: "CbtSms", adapterName: "sms", name: "JMP spec SMS",

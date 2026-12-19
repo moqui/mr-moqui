@@ -128,7 +128,7 @@ let queueId = null
 spec({
     stepwise: true,
     setupSpec() {
-        makeUser(ADMIN, "ADMIN")
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => makeUser(ADMIN, "ADMIN"))
         for (const userId of [A1, A2, OUT]) makeUser(userId)
         clean()
         upsert("moqui.call.VoiceTrunk", {voiceTrunkId: TRUNK}, {name: "CQ spec trunk", host: "sip.example.invalid", transportEnumId: "VtrTls",

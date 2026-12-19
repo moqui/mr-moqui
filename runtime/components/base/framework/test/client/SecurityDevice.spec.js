@@ -9,8 +9,9 @@ const REVOKED_SECRET = "sec-device-fixed-secret-of-43-characters-00"
 const refused = (res) => res.status == 403
 let device
 
-// the session cookie's name, over https __Host-moqui.session (SEC-WEB-05)
-const SESSION_COOKIE = server.secure ? "__Host-moqui.session" : "moqui.session"
+// The session cookie of a response or a session's jar: __Host- over https, and on a dev instance with its port (.8443).
+const SESSION_COOKIE = server.secure ? /^__Host-moqui\.session(\.\d+)?$/ : /^moqui\.session(\.\d+)?$/
+const sessionCookie = (from) => (Array.isArray(from) ? from : from.cookies).find((c) => SESSION_COOKIE.test(c.name)) ?? null
 
 feature("a registration code makes one browser the device, once, with an HttpOnly SameSite=Strict cookie", {
     when() {
@@ -33,7 +34,7 @@ feature("a registration code makes one browser the device, once, with an HttpOnl
 
 feature("the device opens only its route group, signs in as no one, and its session holds no user", {
     when() {
-        const sessionCookie = device.cookies().find((cookie) => cookie.name == SESSION_COOKIE)
+        const held = sessionCookie(device.cookies())
         return {
             home: device.get("/apps/AppList"),
             page: device.get("/Device"),
@@ -43,7 +44,7 @@ feature("the device opens only its route group, signs in as no one, and its sess
             login: device.post("/rest/login", { form: { username: params.user ?? "john.doe", password: params.password ?? "moqui" }, accept: "json", csrf: false }),
             after: device.get("/apps/ScreenTree"),
             // the browser's session cookie alone, without the device cookie: nobody is signed in on it
-            sessionOnly: session().get("/apps/AppList", { headers: { Cookie: SESSION_COOKIE + "=" + (sessionCookie ? sessionCookie.value : "") } }),
+            sessionOnly: session().get("/apps/AppList", { headers: { Cookie: held ? held.name + "=" + held.value : "" } }),
             socket: ws.connect("/notws", { session: device, timeout: 5 }),
         }
     },
@@ -69,7 +70,7 @@ feature("a forged or revoked device cookie is refused and removed (#name)", {
         res.status == 403
         res.text.includes(text)
         res.cookie("moqui.device") != null && res.cookie("moqui.device").maxAge == 0
-        res.cookie(SESSION_COOKIE) == null
+        sessionCookie(res) == null
     },
 })
 

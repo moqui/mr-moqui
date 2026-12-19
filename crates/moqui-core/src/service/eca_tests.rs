@@ -28,7 +28,64 @@ use crate::user::{hash_password, login_user};
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[test]
-fn sealed_permission_create_is_stored_when_authz_is_disabled() {
+fn initial_admin_memberships_are_limited_to_one_checked_creation() {
+    use super::super::call::{sync_checked, CallOptions};
+    let config = r#"<moqui-conf><user-facade><login initial-admin-enabled="true" initial-admin-secret="abcd-efgh-jkmn-pqrs-tuvw" initial-admin-local="in-process"/></user-facade></moqui-conf>"#;
+    for advanced in [false, true] {
+        let (facade, context, _runtime) = boot_security_with_conf(Some(config));
+        let _entered = context.enter();
+        {
+            let _authz = context.disable_authz();
+            seed_entity_allow(&facade);
+            create_row(
+                &facade,
+                "moqui.security.UserAccount",
+                &[("userId", "_NA_"), ("username", "_NA_")],
+            );
+            facade.set_disable_entity_eca(true);
+            for group in ["ADMIN", "ADMIN_ADV"] {
+                permission_row(&facade, group, "ADMIN_PASSWORD")
+                    .create(&facade)
+                    .unwrap();
+            }
+            facade.set_disable_entity_eca(false);
+        }
+        let create = |username: &str, secret: &str| {
+            sync_checked(
+                "org.moqui.impl.UserServices.create#InitialAdminAccount",
+                &std::collections::BTreeMap::from([
+                    ("username".into(), Value::string(username)),
+                    ("setupSecret".into(), Value::string(secret)),
+                    ("newPassword".into(), Value::string("Initial-Admin-1")),
+                    ("newPasswordVerify".into(), Value::string("Initial-Admin-1")),
+                    ("joinAdvanced".into(), Value::Bool(advanced)),
+                ]),
+                &CallOptions::default(),
+            )
+        };
+        crate::user::with_client_ip("203.0.113.5", || {
+            let secret = "abcd-efgh-jkmn-pqrs-tuvw";
+            let denied = create("initial", "wrong").unwrap_err();
+            assert!(denied.to_string().contains("setup secret"), "{denied}");
+            context.message().clear();
+            let account = create("initial", secret).expect("create first administrator");
+            assert_eq!(member_count(&facade, "ADMIN"), 1);
+            assert_eq!(member_count(&facade, "ADMIN_ADV"), usize::from(advanced));
+            let second = create("second", secret).unwrap_err();
+            assert!(second.to_string().contains("no UserAccount"), "{second}");
+            context.message().clear();
+            let _authz = context.disable_authz();
+            let user_id = account["userId"].as_str().unwrap();
+            member_row(&facade, "SYSMSG_RECEIVE", user_id)
+                .create(&facade)
+                .expect_err("setup authority ended");
+            assert_eq!(member_count(&facade, "SYSMSG_RECEIVE"), 0);
+        });
+    }
+}
+
+#[test]
+fn sealed_permission_create_is_denied_even_when_authz_is_disabled() {
     let (facade, context, _runtime) = boot_security();
     let _entered = context.enter();
     let _authz = context.disable_authz();
@@ -36,9 +93,9 @@ fn sealed_permission_create_is_stored_when_authz_is_disabled() {
     reset_sealed_grant();
     permission_row(&facade, "ADMIN", "ADMIN_PASSWORD")
         .create(&facade)
-        .expect("create with authz disabled");
+        .expect_err("authorization bypass cannot issue a sealed permission");
     assert!(sealed_grant_entered());
-    assert_eq!(permission_count(&facade, "ADMIN", "ADMIN_PASSWORD"), 1);
+    assert_eq!(permission_count(&facade, "ADMIN", "ADMIN_PASSWORD"), 0);
 }
 
 #[test]
@@ -365,13 +422,13 @@ fn the_security_checks_run_on_each_engine() {
             .create(&facade)
             .expect("a group that is not privileged");
         let _authz = context.disable_authz();
-        member("ADMIN").create(&facade).expect("authz disabled");
+        member("ADMIN").create(&facade).expect_err("privileged membership");
         permission_row(&facade, "ADMIN", "ADMIN_PASSWORD")
             .create(&facade)
-            .expect("authz disabled");
+            .expect_err("sealed permission");
         document_field("02").create(&facade).expect("authz disabled");
-        assert!(user_in_group(&facade, "ADMIN").unwrap());
-        assert_eq!(permission_count(&facade, "ADMIN", "ADMIN_PASSWORD"), 1);
+        assert!(!user_in_group(&facade, "ADMIN").unwrap());
+        assert_eq!(permission_count(&facade, "ADMIN", "ADMIN_PASSWORD"), 0);
     }
 }
 
@@ -433,6 +490,7 @@ fn a_membership_in_a_group_granting_a_sealed_permission_needs_its_holder() {
         let _authz = context.disable_authz();
         seed_entity_allow(&facade);
         seed_user(&facade, "plain", "Secret-12");
+        facade.set_disable_entity_eca(true);
         // a group that is not privileged but grants a sealed permission, with a member; and one whose sealed grant ended
         permission_row(&facade, "CUSTOM_BACKUP", "ADMIN_BACKUP_DOWNLOAD")
             .create(&facade)
@@ -443,6 +501,7 @@ fn a_membership_in_a_group_granting_a_sealed_permission_needs_its_holder() {
         let mut ended = permission_row(&facade, "CUSTOM_ENDED", "ADMIN_PASSWORD");
         ended.set("thruDate", stamp(1_000));
         ended.create(&facade).unwrap();
+        facade.set_disable_entity_eca(false);
     }
     login_user("plain", "Secret-12").expect("login");
     let err = member_row(&facade, "CUSTOM_BACKUP", "U1")
@@ -471,10 +530,12 @@ fn a_membership_in_a_group_granting_a_sealed_permission_needs_its_holder() {
     // a holder of the sealed permission gives the membership
     {
         let _authz = context.disable_authz();
+        facade.set_disable_entity_eca(true);
         permission_row(&facade, "HOLDERS", "ADMIN_BACKUP_DOWNLOAD")
             .create(&facade)
             .unwrap();
         member_row(&facade, "HOLDERS", "U1").create(&facade).unwrap();
+        facade.set_disable_entity_eca(false);
     }
     member_row(&facade, "CUSTOM_BACKUP", "U3")
         .create(&facade)
@@ -493,9 +554,18 @@ fn grant_checks_use_the_stored_identity_for_id_only_writes() {
         let _authz = context.disable_authz();
         seed_entity_allow(&facade);
         seed_user(&facade, "plain", "Secret-12");
+        facade.set_disable_entity_eca(true);
         let mut row = member_row(&facade, "ADMIN", "U2");
         row.set("userGroupMemberId", Value::string("M"));
         row.create(&facade).unwrap();
+        create_row(
+            &facade,
+            "moqui.security.UserAccount",
+            &[("userId", "U2"), ("username", "grantor")],
+        );
+        permission_row(&facade, "ADMIN", "ADMIN_PASSWORD")
+            .create(&facade)
+            .unwrap();
         let mut grant = permission_row(&facade, "CUSTOM", "ADMIN_PASSWORD");
         grant.set("userGroupPermissionId", Value::string("P"));
         grant.create(&facade).unwrap();
@@ -503,6 +573,7 @@ fn grant_checks_use_the_stored_identity_for_id_only_writes() {
         later.set("userGroupMemberId", Value::string("L"));
         later.set("fromDate", at(4_102_444_800_000));
         later.create(&facade).unwrap();
+        facade.set_disable_entity_eca(false);
     }
     login_user("plain", "Secret-12").expect("login");
     let mut widened = facade.make_value(membership).unwrap();
@@ -516,6 +587,7 @@ fn grant_checks_use_the_stored_identity_for_id_only_writes() {
     {
         let _authz = context.disable_authz();
         // These columns remain immutable even for someone authorized to change both grants.
+        crate::user::internal_login_user("grantor").unwrap();
         for (entity, key, id, field, change) in [
             (membership, "userGroupMemberId", "L", "userId", "U1"),
             (membership, "userGroupMemberId", "L", "userGroupId", "ALL_USERS"),
@@ -528,6 +600,7 @@ fn grant_checks_use_the_stored_identity_for_id_only_writes() {
             let err = edit.update(&facade).expect_err("retargeting a grant");
             assert!(err.to_string().contains("immutable"), "{err}");
         }
+        crate::user::internal_login_user("plain").unwrap();
     }
     for (entity, key, id, check) in [
         (membership, "userGroupMemberId", "M", "membership of group ADMIN"),
@@ -554,17 +627,13 @@ fn grant_checks_use_the_stored_identity_for_id_only_writes() {
             .unwrap()
             .unwrap();
         assert!(current.get("thruDate").is_none_or(Value::is_null));
-        row.update(&facade).expect("authorized end");
+        row.update(&facade)
+            .expect_err("disabled authorization cannot end a protected grant");
         let mut key_only = facade.make_value(entity).unwrap();
         key_only.set(key, Value::string(id));
-        key_only.delete(&facade).expect("authorized delete");
-        assert!(facade
-            .find(entity)
-            .unwrap()
-            .eq(key, Value::string(id))
-            .one()
-            .unwrap()
-            .is_none());
+        key_only
+            .delete(&facade)
+            .expect_err("disabled authorization cannot delete a protected grant");
     }
 }
 
@@ -741,6 +810,8 @@ fn boot_security_with_conf(conf: Option<&str>) -> (EntityFacade, crate::context:
 }
 
 fn seed_entity_allow(facade: &EntityFacade) {
+    // Fixture construction only. Disabling authorization alone must not permit policy edits.
+    facade.set_disable_entity_eca(true);
     create_row(
         facade,
         "moqui.security.ArtifactGroupMember",
@@ -762,6 +833,7 @@ fn seed_entity_allow(facade: &EntityFacade) {
             ("authzActionEnumId", "AUTHZA_ALL"),
         ],
     );
+    facade.set_disable_entity_eca(false);
 }
 
 fn seed_user(facade: &EntityFacade, username: &str, password: &str) {

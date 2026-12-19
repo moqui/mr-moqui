@@ -281,6 +281,13 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.email.EmailTemplate emailTemplateId="ACCOUNT_SIGN_IN" description="New-device sign-in notice" emailServerId="SYSTEM"
             emailTypeEnumId="EMT_NOTIFICATION" bodyScreenLocation="classpath://screen/AccountSignInEmail.xml" webappName="webroot"
             fromAddress="" fromName="" ccAddresses="" bccAddresses="" subject="${title}" sendPartial="Y"/>
+    <!-- The sign-in notice renders as the signed-in user. The template only formats the supplied
+        notification. This grant cannot send a notice, read another account or authorize a child. -->
+    <moqui.security.ArtifactGroup artifactGroupId="AccountSignInEmail" description="Format the new-device sign-in notice"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AccountSignInEmail" artifactTypeEnumId="AT_XML_SCREEN"
+            artifactName="classpath://screen/AccountSignInEmail.xml" nameIsPattern="N" inheritAuthz="N"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="AccountSignInEmail" artifactGroupId="AccountSignInEmail"
+            userGroupId="ALL_USERS" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>
     <moqui.security.user.NotificationTopic topic="AccountSignIn" inboxEnumId="NinNotifications" description="Sign-in from a new device"
             titleTemplate="New sign-in to your account from ${clientSummary}" typeString="warning" showAlert="Y" persistOnSend="Y"
             receiveNotifications="Y" isPrivate="Y" emailNotifications="Y" emailTemplateId="ACCOUNT_SIGN_IN"/>

@@ -297,11 +297,11 @@ along with this software (see the LICENSE.md file). If not, see
                             row.createOrUpdate()
                         }
                         if (inside && !auto && statusId === 'UpsOnline') {
-                            ec.service.sync().name('org.moqui.chat.ChatServices.set#UserStatus').parameters({userId: userId, status: 'dnd'}).requireNewTransaction(true).call()
+                            ec.service.sync().name('org.moqui.chat.ChatServices.set#UserStatus').parameters({userId: userId, status: 'dnd'}).disableAuthz().requireNewTransaction(true).call()
                             if (!ec.message.hasError()) { setAuto('Y'); dndCount++ }
                         } else if (!inside && auto) {
                             if (statusId === 'UpsDnd') ec.service.sync().name('org.moqui.chat.ChatServices.set#UserStatus').parameters({userId: userId, status: 'online'})
-                                    .requireNewTransaction(true).call()
+                                    .disableAuthz().requireNewTransaction(true).call()
                             if (!ec.message.hasError()) { setAuto('N'); backCount++ }
                         }
                         if (ec.message.hasError()) ec.logger.error(`Chat do not disturb hours of user ${userId} not applied: ${ec.message.errorsString}`)

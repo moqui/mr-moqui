@@ -32,16 +32,13 @@ fn call(verb_noun: &str, parameters: &[(&str, Value)]) -> BTreeMap<String, Value
         .iter()
         .map(|(name, value)| ((*name).to_string(), value.clone()))
         .collect();
-    moqui_core::service::call::sync_checked(
-        &format!("{SERVICES}.{verb_noun}"),
-        &parameters,
-        // the Tools screens grant the services by inheritance; called alone, each checks the Tools app and
-        // DATABASE_ADMIN itself
-        &moqui_core::service::call::CallOptions {
-            disable_authz: true,
-            ..moqui_core::service::call::CallOptions::default()
-        },
-    )
+    common::through_screen("component://tools/screen/Tools.xml", || {
+        moqui_core::service::call::sync_checked(
+            &format!("{SERVICES}.{verb_noun}"),
+            &parameters,
+            &moqui_core::service::call::CallOptions::default(),
+        )
+    })
     .unwrap_or_else(|err| panic!("{verb_noun}: {err}"))
 }
 

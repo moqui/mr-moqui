@@ -99,6 +99,7 @@ spec({
             }
             securityData()
             savedFind("HW_APPLES", ITEMS, "Apples", "apple")
+            make("moqui.screen.form.FormListFindUser", {formListFindId: "HW_APPLES", userId: SPEC_USER})
             savedFind("HW_PEARS", ITEMS, "Pears", "pear")
             savedFind("HW_GUARD", GUARDED, "Guarded", "apple")
             // a find of a form in no screen under the root: no pin
@@ -230,15 +231,17 @@ feature("a user keeps the latest 50 records", {
 
 feature("the home's widgets draw as the user's pins and recent records in the terminal's render, and an empty one says None yet", {
     when() {
-        asAdmin(() => ec.entity.find(RECENT).condition("userId", ec.user.userId).deleteAll())
-        call("note#RecentRecord", {recordEntity: "spec.home.FilteredRecord", recordId: "HW1", recordTitle: "Apple one", screenPath: "homeSpec/Item/Detail",
-            screenParameters: {recordId: "HW1"}})
-        const wasDisabled = ec.artifactExecution.disableAuthz()
+        // The user's recent record is checked by rendering its screen under the same app grant.
+        ec.user.internalLoginUser("hw.spec")
         try {
+            asAdmin(() => ec.entity.find(RECENT).condition("userId", SPEC_USER).deleteAll())
+            ec.cache.getCache("moqui.home.recent.visible").clear()
+            call("note#RecentRecord", {recordEntity: "spec.home.FilteredRecord", recordId: "HW1", recordTitle: "Apple one",
+                screenPath: "homeSpec/Item/Detail", screenParameters: {recordId: "HW1"}})
             return ec.screen.makeTest().rootScreen(ROOT).renderMode("tui").render("Home", {}, "get")
         } finally {
             ec.message.clearErrors()
-            if (!wasDisabled) ec.artifactExecution.enableAuthz()
+            ec.user.internalLoginUser("john.doe")
         }
     },
     then(out) {

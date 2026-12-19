@@ -77,7 +77,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="mergeRequestNum" type="Integer"/>
         </out-parameters>
         <actions>
-            <service-call name="org.moqui.git.GitServices.get#GitRepositoryAccess" in-map="{repositoryId:repositoryId}" out-map="access"/>
             <script><![CDATA[
                 const givenNum = mergeRequestNum
                 mergeRequestId = null
@@ -87,6 +86,14 @@ along with this software (see the LICENSE.md file). If not, see
                 const pushed = !!pushedForReview
                 const isImported = !!imported
                 const authzOff = ec.artifactExecution.authzDisabled()
+                // A git push for review has repository authority without a screen or a service grant.
+                // The git server and commit#GitFiles have already checked this repository and the proposed
+                // head before calling propose#MergeRequest. Limit their internal reads to this proposal.
+                const proposal = authzOff && pushed && !isImported && Array.from(ec.artifactExecution.getStack())
+                    .filter(frame => frame.typeEnumId === 'AT_SERVICE')[1]?.name === 'org.moqui.git.GitReviewServices.propose#MergeRequest'
+                const accessCall = ec.service.sync().name('org.moqui.git.GitServices.get#GitRepositoryAccess').parameters({repositoryId})
+                const access = (proposal ? accessCall.disableAuthz() : accessCall).call()
+                if (!access || ec.message.hasError()) return
                 // an import is the repository's administrator's (the delete right) or the application's
                 if (isImported && !authzOff && !access.canDelete) {
                     ec.message.addError(ec.resource.expand('You may not import merge requests into ${repositoryId}', '', {repositoryId})); return }
@@ -137,7 +144,8 @@ along with this software (see the LICENSE.md file). If not, see
                     if (source === target) { ec.message.addError(ec.l10n.localize('The source and the target are the same branch')); return }
                 }
                 const branchesOf = (id) => {
-                    const refs = ec.service.sync().name('org.moqui.git.GitServices.get#GitRefs').parameters({repositoryId: id, refType: 'branch'}).call()
+                    const call = ec.service.sync().name('org.moqui.git.GitServices.get#GitRefs').parameters({repositoryId: id, refType: 'branch'})
+                    const refs = (proposal && id === repositoryId ? call.disableAuthz() : call).call()
                     return Array.from((refs && refs.refList) || []).map((ref) => ref.shortName)
                 }
                 const targetBranches = branchesOf(repositoryId)
@@ -250,7 +258,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (startHidden && !mr.hiddenDate) { mr.hiddenDate = now; mr.update(); noteHidden() }
                 let compare = ec.service.sync().name('org.moqui.git.GitServices.get#GitCompare')
                         .parameters({repositoryId, base: 'refs/heads/' + target, head: headRef, checkMergeable: true, includeHidden: startHidden})
-                if (startHidden) compare = compare.disableAuthz()
+                if (startHidden || proposal) compare = compare.disableAuthz()
                 const checked = compare.call()
                 if (ec.message.hasError()) return
                 if (!checked || !checked.headCommitId) { ec.message.addError(ec.l10n.localize('The source of the merge request names no commit')); return }
@@ -441,8 +449,10 @@ along with this software (see the LICENSE.md file). If not, see
                 branchRules = rules
                 const head = mr.headCommitId
                 // only the approvals of users who may push count toward the branch rules (a viewer's review is a comment)
-                const approvals = ec.service.sync().name('org.moqui.git.GitReviewServices.get#MergeRequestApprovals')
-                        .parameters({mergeRequestId}).call() || {}
+                // A hidden request reached this point only through its application's checked read.
+                const approvalQuery = ec.service.sync().name('org.moqui.git.GitReviewServices.get#MergeRequestApprovals')
+                        .parameters({mergeRequestId})
+                const approvals = (mr.hiddenDate ? approvalQuery.disableAuthz() : approvalQuery).call() || {}
                 const counted = Array.from(approvals.approverUserIdList || []).map(String)
                 approvalCount = counted.length
                 reviewerList = []

@@ -65,16 +65,18 @@ function makeUsers() {
         }
     })
     make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Chat schedule spec"})
-    make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat schedule spec"})
-    make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\..*", artifactTypeEnumId: "AT_SERVICE",
-        nameIsPattern: "Y", inheritAuthz: "Y"})
-    make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
-        authzActionEnumId: "AUTHZA_ALL"})
-    for (const userId of USERS) make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId, fromDate: new Date(T0 - 3600000)})
-    make("moqui.security.ArtifactGroup", {artifactGroupId: APP_GROUP, description: "Chat schedule spec app"})
-    make("moqui.security.ArtifactGroupMember", {artifactGroupId: APP_GROUP, artifactName: APP_SCREEN, artifactTypeEnumId: "AT_XML_SCREEN", inheritAuthz: "Y"})
-    make("moqui.security.ArtifactAuthz", {artifactAuthzId: APP_GROUP, userGroupId: GROUP, artifactGroupId: APP_GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
-        authzActionEnumId: "AUTHZA_ALL"})
+    ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+        make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat schedule spec"})
+        make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\..*", artifactTypeEnumId: "AT_SERVICE",
+            nameIsPattern: "Y", inheritAuthz: "Y"})
+        make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
+            authzActionEnumId: "AUTHZA_ALL"})
+        for (const userId of USERS) make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId, fromDate: new Date(T0 - 3600000)})
+        make("moqui.security.ArtifactGroup", {artifactGroupId: APP_GROUP, description: "Chat schedule spec app"})
+        make("moqui.security.ArtifactGroupMember", {artifactGroupId: APP_GROUP, artifactName: APP_SCREEN, artifactTypeEnumId: "AT_XML_SCREEN", inheritAuthz: "Y"})
+        make("moqui.security.ArtifactAuthz", {artifactAuthzId: APP_GROUP, userGroupId: GROUP, artifactGroupId: APP_GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
+            authzActionEnumId: "AUTHZA_ALL"})
+    })
     // A's two encryption devices, and a push device: an app's distributor whose device key is good, at an endpoint that
     // takes nothing (the worker's sends fail at once; the rows stay)
     for (const deviceId of ["DEVA1", "DEVA2", "DEVA3"]) make("moqui.chat.ChatDevice", {userId: A, deviceId, displayName: "Browser " + deviceId, createdDate: new Date(T0)})

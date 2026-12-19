@@ -86,7 +86,9 @@ const ensure = (entity, key, fields) => {
     if (one(entity, key) != null) return
     const row = ec.entity.makeValue(entity)
     row.setFields(Object.assign({}, key, fields || {}), true, null, null)
-    row.create()
+    if (entity.startsWith("moqui.security.Artifact") || entity === "moqui.security.UserGroupPermission")
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => row.create())
+    else row.create()
 }
 const ensureGroup = (userGroupId, description) => ensure("moqui.security.UserGroup", { userGroupId }, { description })
 const ensureAuthz = (artifactAuthzId, userGroupId, artifactGroupId, authzActionEnumId) =>
@@ -251,23 +253,34 @@ spec({
                 updateAccount({ userId: vaultUserId, disabled: "N", successiveFailedLogins: 0, disabledDateTime: null })
             }
             ensureGroup("SEC_VAULT_RECOVERY_GROUP", "Security test vault recovery holders")
-            ensure("moqui.security.UserGroupPermission", { userGroupId: "SEC_VAULT_RECOVERY_GROUP", userPermissionId: "VAULT_RECOVERY" },
-                { fromDate: ec.user.nowTimestamp })
-            for (const [username, password, factorId, code, group] of VAULT_RECOVERY_USERS) {
-                const vaultUserId = ensureUser({ username, password, group })
-                ensureMfa(vaultUserId, factorId, code)
-                updateAccount({ userId: vaultUserId, disabled: "N", successiveFailedLogins: 0, disabledDateTime: null })
-            }
-            // VAULT_ADMIN is sealed: granted here with authorization off, as a data load grants it
+            // VAULT_RECOVERY has no seed holder. Bootstrap only this test group in the isolated
+            // spec server, restoring the seal before testing any account or serving client traffic.
+            const selector = "user-facade/authz@sealed-permissions"
+            const sealed = ec.factory.getConfValue(selector).split(",")
+            withConf(selector, sealed.filter(id => id !== "VAULT_RECOVERY").join(","), () => {
+                ensure("moqui.security.UserGroupPermission", { userGroupId: "SEC_VAULT_RECOVERY_GROUP", userPermissionId: "VAULT_RECOVERY" },
+                    { fromDate: ec.user.nowTimestamp })
+                for (const [username, password, factorId, code, group] of VAULT_RECOVERY_USERS) {
+                    const vaultUserId = ensureUser({ username, password, group })
+                    ensureMfa(vaultUserId, factorId, code)
+                    updateAccount({ userId: vaultUserId, disabled: "N", successiveFailedLogins: 0, disabledDateTime: null })
+                }
+            })
+            if (ec.factory.getConfValue(selector) !== sealed.join(",")) throw new Error("Vault seal not restored")
+            // The administrator already holds VAULT_ADMIN. Only a holder may delegate it.
             ensureGroup("SEC_VAULT_ADMIN_GROUP", "Security test: VAULT_ADMIN")
             if (one("moqui.security.UserGroupPermission", { userGroupId: "SEC_VAULT_ADMIN_GROUP", userPermissionId: "VAULT_ADMIN" }) == null) {
-                call("create#moqui.security.UserGroupPermission", { userGroupId: "SEC_VAULT_ADMIN_GROUP", userPermissionId: "VAULT_ADMIN",
-                    fromDate: ec.user.nowTimestamp })
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    call("create#moqui.security.UserGroupPermission", { userGroupId: "SEC_VAULT_ADMIN_GROUP", userPermissionId: "VAULT_ADMIN",
+                        fromDate: ec.user.nowTimestamp })
+                })
             }
             const vaultAdminId = one("moqui.security.UserAccount", { username: "sec.vault.d" }).userId
             if (one("moqui.security.UserGroupMember", { userId: vaultAdminId, userGroupId: "SEC_VAULT_ADMIN_GROUP" }) == null) {
-                call("create#moqui.security.UserGroupMember", { userId: vaultAdminId, userGroupId: "SEC_VAULT_ADMIN_GROUP",
-                    fromDate: ec.user.nowTimestamp })
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    call("create#moqui.security.UserGroupMember", { userId: vaultAdminId, userGroupId: "SEC_VAULT_ADMIN_GROUP",
+                        fromDate: ec.user.nowTimestamp })
+                })
             }
 
             ensure("moqui.service.message.SystemMessageType", { systemMessageTypeId: "SEC_SMT_TEST" },

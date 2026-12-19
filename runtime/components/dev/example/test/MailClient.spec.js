@@ -70,6 +70,20 @@ feature("sign-in with a provider: the seeded providers and the callback page", {
 feature("an account with its folders, and the message list in threads with its cursor", {
     when() {
         for (const id of ["mailClientOwner", "mailClientStranger"]) user(id)
+        // Account cleanup runs after commit and rechecks the owner's grant to remove the account.
+        login("john.doe")
+        const userGroupId = "MAIL_CLIENT_OWNER", artifactGroupId = "MAIL_CLIENT_DELETE"
+        call("create#moqui.security.UserGroup", { userGroupId, description: "Spec mail owner" })
+        call("create#moqui.security.UserGroupMember", { userId: "mailClientOwner", userGroupId, fromDate: 0 })
+        call("create#moqui.security.ArtifactGroup", { artifactGroupId, description: "Spec mail account removal" })
+        call("create#moqui.security.ArtifactGroupMember", {
+            artifactGroupId, artifactTypeEnumId: "AT_SERVICE", artifactName: SERVICES + ".delete#EmailAccount",
+            nameIsPattern: "N", inheritAuthz: "Y"
+        })
+        call("create#moqui.security.ArtifactAuthz", {
+            artifactAuthzId: artifactGroupId, artifactGroupId, userGroupId,
+            authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_ALL"
+        })
         ec.user.internalLoginUser("mailClientOwner")
         // a link-local host is refused before a socket is opened, so the failure does not wait on the operating system
         accountId = mail("create#EmailAccount", { accountKindEnumId: "EakShared", emailAddress: "team@example.com", accountName: "Team",
@@ -216,15 +230,20 @@ feature("a send goes: kept by the mail capture instead of connecting, and sent w
 feature("removing an account deletes its mail, folders, labels and server", {
     when() {
         const serverId = ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", accountId).one().emailServerId
+        // An account removed with local copies kept has no purge request, even for its owner.
+        const kept = mail("delete#EmailAccount", { emailAccountId: accountId })
+        const stale = mail("purge#RemovedAccount", { emailAccountId: accountId, purgeRequestedDate: ec.user.nowTimestamp })
         const out = mail("delete#EmailAccount", { emailAccountId: accountId, deleteLocalCopies: true })
         // removed now; its mail and the rest go once the call commits, on a service worker (purge#RemovedAccount)
         const drained = ec.factory.waitWorkerPoolEmpty(50)
-        return { out, serverId, drained,
+        return { kept, stale, out, serverId, drained,
             messages: ec.entity.find("moqui.basic.email.EmailMessage").condition("emailAccountId", accountId).count(),
             folders: ec.entity.find("moqui.basic.email.EmailFolder").condition("emailAccountId", accountId).count(),
             account: ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", accountId).count() }
     },
-    then({ out, serverId, drained, messages, folders, account }) {
+    then({ kept, stale, out, serverId, drained, messages, folders, account }) {
+        kept.keptMessageCount == 7
+        stale.deletedCount == 0
         out.deletingMessageCount == 7
         drained == true
         messages == 0

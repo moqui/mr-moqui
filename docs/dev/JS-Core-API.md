@@ -505,7 +505,7 @@ context.
 | `pop()` | Removes the top frame |
 | `getStackNameString()` | The artifact names on the stack, top first, joined with `, ` |
 | `isPermitted(name, artifactType, action)` | Whether the user may reach one artifact |
-| `isPermittedOwn(name, artifactType, action)` | The same question of the user's own authorization records: nothing is inherited from the frames on the stack, so a screen mounted under another app's inheritable always-allow can ask whether the user holds an artifact's grant themselves (the System screens' instance administrator sections, `tools/template/AdminMount.js`). It is asked with authorization required even where a caller disabled it (a `disableAuthz()` call, a job), so a deny or no record is false there too; a job's run-as user is asked, and a call with no user is allowed only by the records of every user (`ALL_USERS`) |
+| `isPermittedOwn(name, artifactType, action, artifactAuthzId?)` | With an ID, only the winning grant with that ID counts.  The same question of the user's own authorization records: nothing is inherited from the frames on the stack, so a screen mounted under another app's inheritable always-allow can ask whether the user holds an artifact's grant themselves (the System screens' instance administrator sections, `tools/template/AdminMount.js`). It is asked with authorization required even where a caller disabled it (a `disableAuthz()` call, a job), so a deny or no record is false there too; a job's run-as user is asked, and a call with no user is allowed only by the records of every user (`ALL_USERS`) |
 | `disableAuthz()` | Authorization is not checked in this execution context until `enableAuthz()`. Returns whether it was already disabled |
 | `enableAuthz()` | Checks authorization again |
 | `authzDisabled()` | Whether authorization is disabled, by a script or by the caller (a call with `disableAuthz()`, a job); changes nothing |
@@ -945,7 +945,7 @@ Service calls, jobs and the HTTP client.
 | `name(verb, noun)`, `name(path, verb, noun)` | `verb#noun` and `path.verb#noun` |
 | `parameters(map)` | Adds the entries of a map or an entity value. `parameters(ec.context)` reads the service's in-parameters from the context |
 | `parameter(name, value)` | Adds one parameter |
-| `disableAuthz()` | The call and what it runs are not checked by authorization |
+| `disableAuthz()` | Skips artifact authorization for this synchronous call. Nested calls by a signed-in user still require authorization |
 | `requireNewTransaction(flag)` | The service runs in a transaction of its own, the caller's suspended |
 | `ignoreTransaction(flag)` | The call begins no transaction |
 | `transactionTimeout(seconds)` | The timeout of a transaction the call begins |
@@ -962,6 +962,10 @@ Service calls, jobs and the HTTP client.
 | `getCurrentParameters()` | The parameters set so far |
 | `call()` | Runs the service. Sync: the out-parameters as a map. Async: starts it on a service worker and returns null |
 | `callFuture()` | Starts the service on a service worker and returns a future |
+
+For work queued by a signed-in user, the service must be authorized at submission and again at execution.
+This applies to asynchronous calls, calls registered on commit or rollback, and jobs started by the user.
+A disabled caller cannot delegate that bypass to a worker. See [service authorization](JS-Service-Scripts.md#authorization).
 
 A sync `call()` does not throw for a failed service. The failure is in `ec.message` and the result is the results as
 they were, or null for an error of the call itself (an unknown service). An authorization failure is thrown. Check

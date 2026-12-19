@@ -68,7 +68,7 @@ org.moqui.edge.EdgeServices: add#EdgeHost add#EdgePort approve#EdgeMember clear#
 org.moqui.impl.EntityServices: rewrap#EncryptedFields send#DataDocumentNotifications
 org.moqui.impl.ExpressionServices: evaluate#DecimalExpression
 org.moqui.impl.ImageServices: convert#Image
-org.moqui.impl.UserServices: create#UserAccessToken create#UserAppPassword create#UserScopedKey create#UserSshKey delete#UserSshKey renew#UserDeviceKey revoke#UserAccessToken revoke#UserAppPassword revoke#UserDeviceKey revoke#UserHeldKey
+org.moqui.impl.UserServices: create#InitialAdminAccount create#UserAccessToken create#UserAppPassword create#UserScopedKey create#UserSshKey delete#UserSshKey renew#UserDeviceKey revoke#UserAccessToken revoke#UserAppPassword revoke#UserDeviceKey revoke#UserHeldKey
 org.moqui.maps.GeoDataServices: cancel#GeoDataImport normalize#PostalCode remove#GeoData
 org.moqui.maps.MapSourceServices: convert#Overlay generalize#Overlay
 org.moqui.monitor.MonitorServices: add#IncidentNote approve#RecoveryDecision cancel#RecoveryAction create#Incident create#IngestKey detect#Regressions receive#BrowserReplay receive#BrowserTelemetry refuse#RecoveryDecision revoke#IngestKey set#RecoveryStop store#RecoveryAdapter store#RecoveryPolicy update#Incident update#Regression

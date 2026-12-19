@@ -15,6 +15,7 @@ const CALLER = "+15557770123"
 const BOX = "moqui.call.VoicemailBox"
 const VOICEMAIL = "moqui.call.Voicemail"
 const TRANSCRIPT = "moqui.call.CallTranscript"
+const callAccess = ec.resource.script("component://framework/test/CallAccess.js")
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -27,11 +28,13 @@ function sys(run) {
 const username = (userId) => userId.toLowerCase().replace(/_/g, ".")
 function as(userId, name, parameters) {
     if (userId) ec.user.internalLoginUser(username(userId))
+    // The SIP engine has no mailbox login. Its notice belongs to the engine even after an owner changed settings.
+    else if (ec.user.userId) ec.user.logoutUser()
     let out = {}
     let thrown = ""
     try {
-        out = sys(() => ec.service.sync().name(name.includes(".") ? name : "org.moqui.call.VoicemailServices." + name)
-            .parameters(parameters || {}).call()) || {}
+        const service = name.includes(".") ? name : "org.moqui.call.VoicemailServices." + name
+        out = userId ? callAccess.invoke(service, parameters) : sys(() => ec.service.sync().name(service).parameters(parameters || {}).call()) || {}
     } catch (err) {
         thrown = String(err.message || err)
     }
@@ -47,6 +50,7 @@ function makeUser(userId) {
             account.setFields({userId, username: username(userId), userFullName: "Voicemail " + userId.slice(-1), disabled: "N"}, true, null, null)
             account.create()
         }
+        callAccess.grant(userId)
     })
 }
 function setStatus(userId, inCall) {

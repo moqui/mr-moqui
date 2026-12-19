@@ -363,7 +363,8 @@ feature("a POST runs with the session token and stores nothing without it (csrf:
 
 feature("an anonymous session cookie is HttpOnly and SameSite=Lax", {
     expect() {
-        const cookie = session().get("/Login").cookie("moqui.session")
+        // __Host- comes first over https, and the port last on a dev instance
+        const cookie = session().get("/Login").cookies.find((c) => /^(__Host-)?moqui\.session(\.\d+)?$/.test(c.name))
         cookie.httpOnly
         cookie.sameSite == "Lax"
     },

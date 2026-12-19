@@ -37,13 +37,15 @@ spec({
         ec.artifactExecution.disableAuthz()
         // an ADMIN who is not in ADMIN_ADV, so without DATABASE_ADMIN
         make("moqui.security.UserAccount", { userId: adminId, username: "spec.dx.admin", userFullName: "Spec Expression" })
-        make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: adminId, fromDate: ec.user.nowTimestamp })
-        // an ADMIN with DATABASE_ADMIN through a group of its own (granted with authorization off, as a seed load would)
-        make("moqui.security.UserAccount", { userId: dbaId, username: "spec.dx.dba", userFullName: "Spec Expression DBA" })
-        make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: dbaId, fromDate: ec.user.nowTimestamp })
-        make("moqui.security.UserGroup", { userGroupId: "SPEC_DX_DBA_GROUP", description: "Spec expression DBA" })
-        make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_DX_DBA_GROUP", userPermissionId: "DATABASE_ADMIN", fromDate: ec.user.nowTimestamp })
-        make("moqui.security.UserGroupMember", { userGroupId: "SPEC_DX_DBA_GROUP", userId: dbaId, fromDate: ec.user.nowTimestamp })
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: adminId, fromDate: ec.user.nowTimestamp })
+            // an ADMIN with DATABASE_ADMIN through a group of its own (granted with authorization off, as a seed load would)
+            make("moqui.security.UserAccount", { userId: dbaId, username: "spec.dx.dba", userFullName: "Spec Expression DBA" })
+            make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: dbaId, fromDate: ec.user.nowTimestamp })
+            make("moqui.security.UserGroup", { userGroupId: "SPEC_DX_DBA_GROUP", description: "Spec expression DBA" })
+            make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_DX_DBA_GROUP", userPermissionId: "DATABASE_ADMIN", fromDate: ec.user.nowTimestamp })
+            make("moqui.security.UserGroupMember", { userGroupId: "SPEC_DX_DBA_GROUP", userId: dbaId, fromDate: ec.user.nowTimestamp })
+        })
         make("moqui.entity.document.DataDocument", { dataDocumentId: documentId, documentName: "Spec expression", primaryEntityName: "moqui.basic.Enumeration",
             documentTitle: "Seeded ${enumId}" })
         make("moqui.entity.document.DataDocumentLink", { dataDocumentId: documentId, linkSeqId: "01", label: "Seeded ${enumId}", linkUrl: "/x?id=${enumId}" })
@@ -56,12 +58,14 @@ spec({
         ec.entity.find("moqui.entity.document.DataDocumentField").condition("dataDocumentId", documentId).deleteAll()
         ec.entity.find("moqui.entity.document.DataDocumentLink").condition("dataDocumentId", documentId).deleteAll()
         ec.entity.find("moqui.entity.document.DataDocument").condition("dataDocumentId", documentId).deleteAll()
-        for (const userId of [adminId, dbaId]) {
-            ec.entity.find("moqui.security.UserGroupMember").condition("userId", userId).deleteAll()
-            ec.entity.find("moqui.security.UserAccount").condition("userId", userId).deleteAll()
-        }
-        ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "SPEC_DX_DBA_GROUP").deleteAll()
-        ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "SPEC_DX_DBA_GROUP").deleteAll()
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            for (const userId of [adminId, dbaId]) {
+                ec.entity.find("moqui.security.UserGroupMember").condition("userId", userId).deleteAll()
+                ec.entity.find("moqui.security.UserAccount").condition("userId", userId).deleteAll()
+            }
+            ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "SPEC_DX_DBA_GROUP").deleteAll()
+            ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "SPEC_DX_DBA_GROUP").deleteAll()
+        })
         ec.artifactExecution.enableAuthz()
     },
 })

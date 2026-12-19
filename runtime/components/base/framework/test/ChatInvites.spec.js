@@ -46,11 +46,13 @@ function setup() {
             make("moqui.security.UserAccount", {userId, username: username(userId), userFullName: "Invites " + userId.slice(13), disabled: "N"})
         }
         make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Chat invites spec"})
-        make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat invites spec"})
-        make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\..*", artifactTypeEnumId: "AT_SERVICE",
-            nameIsPattern: "Y", inheritAuthz: "Y"})
-        make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
-            authzActionEnumId: "AUTHZA_ALL"})
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat invites spec"})
+            make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\..*", artifactTypeEnumId: "AT_SERVICE",
+                nameIsPattern: "Y", inheritAuthz: "Y"})
+            make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
+                authzActionEnumId: "AUTHZA_ALL"})
+        })
         for (const userId of USERS) make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId, fromDate: new Date(Date.now() - 60000)})
         make("moqui.security.UserGroup", {userGroupId: EXTERNAL_GROUP, description: "Chat invites spec external"})
         make("moqui.security.UserGroupPermission", {userGroupId: EXTERNAL_GROUP, userPermissionId: "EXTERNAL_USER", fromDate: new Date(Date.now() - 60000)})

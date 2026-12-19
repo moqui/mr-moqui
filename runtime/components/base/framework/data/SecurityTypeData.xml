@@ -201,10 +201,41 @@ along with this software (see the LICENSE.md file). If not, see
         update#EmailAccount; plans/archive/Security-Review.md SEC-MAIL-01) -->
     <moqui.security.UserPermission userPermissionId="EMAIL_ACCOUNT_HOSTED" description="Mail: make or re-address an account hosted on this server"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0057" userGroupId="ADMIN" userPermissionId="EMAIL_ACCOUNT_HOSTED" fromDate="0"/>
-    <moqui.security.ArtifactGroup artifactGroupId="ResourceOwnerServices" description="Owned resource lookup and owner change"/>
-    <moqui.security.ArtifactGroupMember artifactGroupId="ResourceOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
-            artifactName="org\.moqui\.(resource\.FileServices\.(find#OwnedDrives|transfer#DriveOwner)|mail\.EmailClientServices\.(find#OwnedEmailAccounts|transfer#EmailAccountOwner))"/>
-    <moqui.security.ArtifactAuthz artifactAuthzId="ResourceOwnerServicesALL" userGroupId="ALL_USERS" artifactGroupId="ResourceOwnerServices"
+    <!-- Move the existing grant to a new group on reload so its old unfiltered pattern cannot keep granting access.
+        Each service checks the stored owner and the recipient too. Those checks also protect calls under an inherited
+        always-allow. A permission allows a different owner and includes grants to custom groups. -->
+    <moqui.security.ArtifactGroup artifactGroupId="ScopedOwnerServices" description="Own resources or an authorized change of owner"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.resource.FileServices.find#OwnedDrives" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('DRIVE_OWNER_CHANGE') ? {} : {userId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.resource.FileServices.transfer#DriveOwner" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('DRIVE_OWNER_CHANGE') ? {} : {fromUserId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.mail.EmailClientServices.find#OwnedEmailAccounts" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('EMAIL_ACCOUNT_OWNER_CHANGE') ? {} : {userId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.mail.EmailClientServices.transfer#EmailAccountOwner" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('EMAIL_ACCOUNT_OWNER_CHANGE') ? {} : {fromUserId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.report.ReportServices.find#OwnedSchedules" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('REPORT_OWNER_CHANGE') ? {} : {userId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.report.ReportServices.pause#OwnedSchedules" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('REPORT_OWNER_CHANGE') ? {} : {userId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.report.ReportServices.find#OwnedAlertRules" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('REPORT_OWNER_CHANGE') ? {} : {userId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.report.ReportServices.pause#OwnedAlertRules" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('REPORT_OWNER_CHANGE') ? {} : {userId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.report.ReportServices.transfer#DefinitionOwner" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('REPORT_OWNER_CHANGE') ? {} : {fromUserId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.report.ReportServices.transfer#AlertRuleOwner" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('REPORT_OWNER_CHANGE') ? {} : {fromUserId: ec.user.userId}"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="ResourceOwnerServicesALL" userGroupId="ALL_USERS" artifactGroupId="ScopedOwnerServices"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
     <!-- A coordinator's call of a stored step's owner service (IdentityServices.call#OwnedResourceService; impl-admin P6 review,
         F-P6-1): not inheritable, so the coordinator's own inheritable ALLOW (Mantle's identity services') stops here and the owner

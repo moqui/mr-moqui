@@ -178,8 +178,17 @@ feature("a member taps a reply on another's message, not on their own, not a lin
     when() {
         ec.user.internalLoginUser("basic.comms.rich.reader")
         const tapped = reply({eventSeq: cardSeq, index: 0, cardIndex: 0})
+        // The same payload is refused when a room member tries to send it as the app's sender.
+        const delegated = {chatRoomId: roomId, senderUserId: SENDER, rich: CARD}
+        let spoofed
+        ec.artifactExecution.push("component://basic-comms/screen/BasicComms.xml", "AT_XML_SCREEN", "AUTHZA_VIEW", true)
+        try {
+            spoofed = run(RICH + ".send#Rich", delegated)
+        } finally {
+            ec.artifactExecution.pop()
+        }
         // an app's card (its own call): its postback is its own, and the answer says the card was an app's
-        const appCard = sys(() => run(RICH + ".send#Rich", {chatRoomId: roomId, senderUserId: SENDER, rich: CARD})).out.eventSeq
+        const appCard = sys(() => run(RICH + ".send#Rich", delegated)).out.eventSeq
         const appTapped = reply({eventSeq: appCard, index: 0, cardIndex: 0})
         const link = reply({eventSeq: cardSeq, index: 1, cardIndex: 0})
         ec.user.internalLoginUser("basic.comms.rich")
@@ -208,10 +217,12 @@ feature("a member taps a reply on another's message, not on their own, not a lin
             mapping.set("thruDate", ec.user.nowTimestamp)
             mapping.update()
         })
-        return {tapped, appTapped, link, own, noted, bridged}
+        return {tapped, spoofed, appTapped, link, own, noted, bridged}
     },
-    then({tapped, appTapped, link, own, noted, bridged}) {
+    then({tapped, spoofed, appTapped, link, own, noted, bridged}) {
         tapped.errors == ""
+        spoofed.errors.includes("A message is sent as yourself")
+        spoofed.out.eventSeq == null
         eventOf(tapped.out.eventSeq).bodyText == "Thanks"
         eventOf(tapped.out.eventSeq).senderUserId == READER
         // a member's card: its postback is "user:", and the answer names its author, not an app

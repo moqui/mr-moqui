@@ -470,8 +470,10 @@ fn work_a_command_over_a_mesh_hands_on_runs_marked_and_it_writes_no_job() {
     let call = crate::service::jobs::QueuedCall {
         service: "org.moqui.Spec.run#Thing".to_string(),
         parameters: BTreeMap::new(),
-        user_name: Some("ann".to_string()),
-        origin: crate::service::pool::current_origin(),
+        caller: crate::service::queued_authz::Caller {
+            origin: crate::service::pool::current_origin(),
+            ..Default::default()
+        },
         rules: None,
     };
     crate::service::jobs::persist_queued(ctx.factory(), &call).expect("the framework stores it");
@@ -482,11 +484,11 @@ fn work_a_command_over_a_mesh_hands_on_runs_marked_and_it_writes_no_job() {
         .unwrap()
         .values()
         .iter()
-        .find_map(|row| text_of(row, "queuedCall"))
+        .find_map(|row| Some((text_of(row, "jobName")?, text_of(row, "queuedCall")?)))
         .expect("a queued call");
-    let read = crate::service::jobs::QueuedCall::parse(&stored).unwrap();
+    let read = crate::service::jobs::QueuedCall::read(&stored.0, &call.service, &stored.1).unwrap();
     assert_eq!(
-        read.origin.and_then(|origin| origin.mesh_session).as_deref(),
+        read.caller.origin.and_then(|origin| origin.mesh_session).as_deref(),
         Some("S1")
     );
     // a closure handed to a worker sets the mark again in the worker's context

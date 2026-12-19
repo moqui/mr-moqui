@@ -102,7 +102,9 @@ feature("v5.0.0-4.4.4: a /notws upgrade without a signed-in session is refused",
     },
 })
 
-const SESSION_COOKIE = server.secure ? "__Host-moqui.session" : "moqui.session"
+// The session cookie of a response or a session's jar: __Host- over https, and on a dev instance with its port (.8443).
+const SESSION_COOKIE = server.secure ? /^__Host-moqui\.session(\.\d+)?$/ : /^moqui\.session(\.\d+)?$/
+const sessionCookie = (from) => (Array.isArray(from) ? from : from.cookies).find((c) => SESSION_COOKIE.test(c.name)) ?? null
 
 // Configuration in the matrix: webapp-list/webapp[webroot]@client-ip-header names the header a proxy in front sets, and
 // with @trusted-proxies the forwarding headers (the client address, X-Forwarded-Proto, -Host and -Port) are believed only
@@ -133,9 +135,9 @@ feature("v5.0.0-4.1.3: a client's own forwarding headers change neither its sche
         plain.status == 200
         scheme.status == 200
         // the session cookie keeps the name and flags of the request's own scheme, and HSTS comes only over https
-        plain.cookie(SESSION_COOKIE) != null
-        scheme.cookie(SESSION_COOKIE) != null
-        scheme.cookie(SESSION_COOKIE).secure == plain.cookie(SESSION_COOKIE).secure
+        sessionCookie(plain) != null
+        sessionCookie(scheme) != null
+        sessionCookie(scheme).secure == sessionCookie(plain).secure
         (scheme.header("Strict-Transport-Security") == null) == (plain.header("Strict-Transport-Security") == null)
         host.status == 401
         host.header("Access-Control-Allow-Origin") == null

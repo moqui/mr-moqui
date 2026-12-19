@@ -47,6 +47,9 @@ const BACKUP_SERVICE = "org.moqui.impl.ServerServices.backup#EmbeddedDatabase"
 const BACKUP_JOB = "backup_EmbeddedDatabase_daily"
 const DIR_PROPERTY = "database-backup@dir"
 const START = "org.moqui.admin.BackupServices.start#BackupRun"
+// A System screen's inheritable ALWAYS may have admitted the call before its conditional grant was evaluated.
+const mayRunBackup = () =>
+    ec.user.hasPermission(RUN) && ec.artifactExecution.isPermittedOwn("org.moqui.admin.BackupServices.run#Backup", "AT_SERVICE", "all")
 const LEDGER = "moqui.server.BackupRequestLedger"
 const minMinutes = 30
 const maxPerDay = 3
@@ -424,7 +427,8 @@ function getCoverage() {
         stateText = "The embedded database was backed up; the external one is its provider's, and its state is unknown here"
     }
     const requests = requestsOf(one(LEDGER, {jobName: BACKUP_JOB}))
-    const hold = ec.user.hasPermission(RUN) ? runHold(database, job, lockRow, runs, requests, nowMs) : null
+    const mayRun = mayRunBackup()
+    const hold = mayRun ? runHold(database, job, lockRow, runs, requests, nowMs) : null
     return {
         coverage: {
             database,
@@ -452,8 +456,8 @@ function getCoverage() {
             warning,
             timeZone: zone()
         },
-        canRun: ec.user.hasPermission(RUN) && !hold,
-        mayRun: ec.user.hasPermission(RUN),
+        canRun: mayRun && !hold,
+        mayRun,
         holdReasonCode: hold?.reasonCode || null,
         holdReason: hold?.reason || null,
         minMinutes,
@@ -485,7 +489,7 @@ function findArchives(p) {
 // run#Backup: ask for a backup now: one run of the backup job with its stored parameters.
 function runBackup(p) {
     lib.signedIn()
-    if (!ec.user.hasPermission(RUN)) throw new Error(RUN + " is required")
+    if (!mayRunBackup()) throw new Error(RUN + " is required")
     const reason = lib.requiredReason(p)
     return lib.once(lib.operationKey(p), "backup", BACKUP_JOB, () => {
         // requests are taken one after the other: the ledger row is locked until this one commits
@@ -499,7 +503,7 @@ function runBackup(p) {
         if (hold) return refused(hold.reasonCode, hold.reason, {requested: false})
         // the job's own run: its stored parameters and nothing of this request, recorded as every run is; started on a
         // thread of its own with no transaction, so the run's row is committed before the job runner writes to it
-        const started = ec.service.async().name(START).disableAuthz().callFuture().get(60000) || {}
+        const started = ec.service.async().name(START).callFuture().get(60000) || {}
         const jobRunId = text(started.jobRunId)
         if (!jobRunId && text(started.heldBy))
             return refused("IN_PROGRESS", ec.l10n.localize("A backup is running: a second one is not started beside it"), {
@@ -530,7 +534,7 @@ function runBackup(p) {
 // start#BackupRun: one run of the backup job, with its stored parameters. Called only by run#Backup, after its checks.
 function startBackupRun() {
     lib.signedIn()
-    if (!ec.user.hasPermission(RUN)) throw new Error(RUN + " is required")
+    if (!mayRunBackup()) throw new Error(RUN + " is required")
     if (ec.transaction.isTransactionInPlace()) throw new Error(ec.l10n.localize("A backup run is started outside a transaction"))
     if (!backupJob()) throw new Error("This instance has no backup job")
     const wasDisabled = ec.artifactExecution.disableAuthz()

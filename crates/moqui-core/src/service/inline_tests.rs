@@ -510,6 +510,11 @@ fn a_transition_multi_call_takes_rows_only_for_form_fields_and_never_for_a_pinne
 }
 
 const AUTHZ_SERVICES: &str = r#"<services>
+    <service verb="check" noun="Register">
+        <in-parameters><parameter name="authzActionEnumId"/></in-parameters>
+        <out-parameters><parameter name="authzTypeEnumId"/></out-parameters>
+        <actions><set field="authzTypeEnumId" from="authzActionEnumId === 'AUTHZA_VIEW' ? 'AUTHZT_ALLOW' : 'AUTHZT_DENY'"/></actions>
+    </service>
     <service verb="authz" noun="Whoami">
         <in-parameters>
             <parameter name="id" required="true"/>
@@ -526,6 +531,9 @@ const AUTHZ_SERVICES: &str = r#"<services>
         <actions>
             <service-call name="authz#Whoami"><field-map field-name="id" value="NESTED"/></service-call>
         </actions>
+    </service>
+    <service verb="explicit" noun="Whoami" authenticate="false">
+        <actions><service-call name="authz#Whoami" disable-authz="true" in-map="{id: 'EXPLICIT'}"/></actions>
     </service>
     <service verb="create" noun="moqui.test.TestEntity" type="entity-auto" authenticate="false">
         <in-parameters><auto-parameters include="all"/></in-parameters>
@@ -650,6 +658,7 @@ fn an_async_call_the_caller_may_not_run_is_refused_before_it_is_queued() {
     let (facade, ctx) = authz_context();
     let _entered = ctx.enter();
     crate::user::internal_login_user("asyncplain").unwrap();
+    let _disabled = ctx.disable_authz();
     let err = super::async_call("authz#Whoami", &whoami("NO1")).unwrap_err();
     assert_eq!(
         crate::context::ErrorKind::of(&err),
@@ -665,10 +674,238 @@ fn an_async_call_the_caller_may_not_run_is_refused_before_it_is_queued() {
     assert_eq!(medium(&facade, "NO2"), None);
 }
 
-/// The queue-time check passed, so the run has authorization disabled, as Java's `AsyncServiceInfo`: the service's
-/// entity write, which no one is allowed, goes through. It runs as the user who queued it, with `authUsername` added.
 #[test]
-fn an_authorized_async_call_runs_as_its_caller_with_authz_disabled() {
+fn nested_authorization_uses_the_service_answer_even_under_a_disabled_parent() {
+    for (row_type, action, answer) in [
+        ("AUTHZT_ALWAYS", "all", "AUTHZT_DENY"),
+        ("AUTHZT_DENY", "view", "AUTHZT_ALLOW"),
+    ] {
+        let (facade, ctx) = authz_context();
+        let _entered = ctx.enter();
+        let _disabled = ctx.disable_authz();
+        let mut grant = facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+        grant.set("artifactAuthzId", Value::string("REGISTER_ALLOW"));
+        grant.set("authzTypeEnumId", Value::string(row_type));
+        grant.set("authzServiceName", Value::string("check#Register"));
+        grant.update(&facade).unwrap();
+        crate::user::internal_login_user("asyncinherit").unwrap();
+        ctx.push_sync_service("authz#Register", action, crate::context::Authz::Required, &whoami("TEST"))
+            .unwrap();
+        assert_eq!(ctx.top_authz_info().unwrap().authz_type.as_deref(), Some(answer));
+        let _checked = ctx.require_authz();
+        let child = crate::user::authorize_unrecorded("AT_SERVICE", "authz#Whoami", "view");
+        assert_eq!(child.is_ok(), answer == "AUTHZT_ALLOW");
+        ctx.pop().unwrap();
+    }
+}
+
+#[test]
+fn a_spec_fixture_allows_nested_work_only_for_its_actor_and_never_a_probe_or_queue() {
+    let (facade, runtime) = authz_context();
+    let ctx = runtime.factory().new_spec_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    assert!(!ctx.script_disable_authz());
+    super::sync("call#Whoami", &BTreeMap::new()).unwrap();
+    assert!(medium(&facade, "NESTED").is_some());
+    {
+        let _checked = ctx.require_authz();
+        ctx.push("AT_SERVICE", "outer", "all");
+        ctx.push_sync_service("authz#Whoami", "all", crate::context::Authz::Required, &whoami("NO"))
+            .unwrap();
+        assert!(ctx.top_authz_info().unwrap().spec_fixture);
+        assert!(crate::user::authorize_unrecorded("AT_SERVICE", "authz#Whoami", "all").is_err());
+        assert!(super::async_call("authz#Whoami", &whoami("NO")).is_err());
+        assert!(super::register_on_end("authz#Whoami", &whoami("NO"), true).is_err());
+        ctx.pop().unwrap();
+        ctx.pop().unwrap();
+    }
+    ctx.script_enable_authz();
+    assert!(super::sync("call#Whoami", &BTreeMap::new()).is_err());
+    ctx.message().clear();
+    ctx.script_disable_authz();
+    crate::user::internal_login_user("asyncinherit").unwrap();
+    ctx.push("AT_SERVICE", "outer", "all");
+    ctx.push_sync_service("authz#Whoami", "all", crate::context::Authz::Required, &whoami("OK"))
+        .unwrap();
+    let frame = ctx.top_authz_info().unwrap();
+    assert!(frame.spec_fixture);
+    assert_eq!(frame.user_id, "asyncinherit");
+    ctx.pop().unwrap();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    ctx.pop().unwrap();
+    assert!(super::sync("call#Whoami", &BTreeMap::new()).is_err());
+    ctx.message().clear();
+    assert!(ctx.script_disable_authz(), "the spec's root guard is still held");
+    ctx.push("AT_SERVICE", "outer", "all");
+    ctx.push_sync_service("authz#Whoami", "all", crate::context::Authz::Required, &whoami("OK"))
+        .unwrap();
+    assert!(ctx.top_authz_info().unwrap().spec_fixture);
+    ctx.pop().unwrap();
+    ctx.pop().unwrap();
+}
+
+#[test]
+fn a_same_user_device_cannot_take_a_spec_fixture() {
+    let (_, runtime) = authz_context();
+    let ctx = runtime.factory().new_spec_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    ctx.script_disable_authz();
+    let device = crate::user::device::DeviceScope {
+        device_id: "display".into(),
+        route_group_id: "route".into(),
+        artifact_group_id: "kiosk".into(),
+        parameter: None,
+    };
+    crate::user::session::enter_device("asyncplain", "asyncplain", std::sync::Arc::new(device));
+    assert!(super::sync("call#Whoami", &BTreeMap::new()).is_err());
+    ctx.message().clear();
+    crate::user::session::leave_device();
+    assert!(super::sync("call#Whoami", &BTreeMap::new()).is_err());
+}
+
+#[test]
+fn only_an_explicit_root_spec_builder_can_start_a_one_call_fixture() {
+    let (facade, runtime) = authz_context();
+    let ctx = runtime.factory().new_spec_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    let script = r#"ec.service.sync().name("call#Whoami").disableAuthz().call()"#;
+    ctx.push("AT_SERVICE", "outer", "all");
+    assert!(crate::script::run_script(script).is_err());
+    ctx.pop().unwrap();
+    ctx.message().clear();
+    let nested = || {
+        let _disabled = ctx.disable_authz();
+        medium(&facade, "NESTED")
+    };
+    assert_eq!(nested(), None);
+    crate::script::run_script(script).unwrap();
+    assert!(nested().is_some());
+    let error = super::sync("call#Whoami", &BTreeMap::new()).unwrap_err();
+    assert_eq!(error.kind(), crate::context::ErrorKind::Unauthorized);
+}
+
+#[test]
+fn a_spec_fixture_never_overrides_a_deny_or_grants_a_rust_bypass() {
+    let (facade, runtime) = authz_context();
+    let ctx = runtime.factory().new_spec_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    let options = super::call::CallOptions {
+        disable_authz: true,
+        ..Default::default()
+    };
+    let error = super::call::sync_with("call#Whoami", &BTreeMap::new(), &options).unwrap_err();
+    assert_eq!(error.kind(), crate::context::ErrorKind::Unauthorized);
+    ctx.message().clear();
+    {
+        let _disabled = ctx.disable_authz();
+        let mut grant = facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+        grant.set("artifactAuthzId", Value::string("ASYNC_ALLOW"));
+        grant.set("authzTypeEnumId", Value::string("AUTHZT_DENY"));
+        grant.update(&facade).unwrap();
+    }
+    crate::user::internal_login_user("asyncok").unwrap();
+    ctx.script_disable_authz();
+    let error = super::sync("call#Whoami", &BTreeMap::new()).unwrap_err();
+    assert_eq!(error.kind(), crate::context::ErrorKind::Unauthorized, "{error}");
+    assert!(error.message().contains("authz#Whoami"), "{error}");
+    assert_eq!(medium(&facade, "NESTED"), None);
+}
+
+#[test]
+fn disabled_parent_does_not_disable_a_nested_call_for_a_user() {
+    let (facade, ctx) = authz_context();
+    let _entered = ctx.enter();
+    let _disabled = ctx.disable_authz();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    let error = super::sync("call#Whoami", &BTreeMap::new()).unwrap_err();
+    assert_eq!(error.kind(), crate::context::ErrorKind::Unauthorized, "{error}");
+    assert!(ctx.authz_disabled());
+    assert_eq!(medium(&facade, "NESTED"), None);
+    super::sync("explicit#Whoami", &BTreeMap::new()).unwrap();
+    assert!(medium(&facade, "EXPLICIT").is_some());
+    crate::user::logout().unwrap();
+    super::sync("call#Whoami", &BTreeMap::new()).unwrap();
+    assert!(medium(&facade, "NESTED").is_some(), "unattended system maintenance");
+}
+
+#[test]
+fn only_an_unrestricted_install_load_can_queue_system_work_while_signed_in() {
+    use crate::entity::load_feed::{load_entity_data, LoadOptions};
+    let (facade, ctx) = authz_context();
+    super::eca_rules::install(
+        ctx.factory(),
+        super::eca_rules::from_xml(
+            r#"<secas>
+                <seca service="authz#Register" when="tx-commit">
+                    <actions>
+                        <script>ec.user.internalLoginUser('asyncplain')</script>
+                        <service-call name="authz#Whoami" in-map="{id: 'NESTED-INSTALL'}"/>
+                    </actions>
+                </seca>
+                <seca service="authz#Whoami" when="tx-commit">
+                    <actions><service-call name="create#moqui.test.TestEntity" in-map="{testId: 'RULE-' + id, testMedium: 'done'}"/></actions>
+                </seca>
+            </secas>"#,
+            "",
+        ),
+    );
+    let _entered = ctx.enter();
+    let _disabled = ctx.disable_authz();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    let error = super::sync("authz#Whoami", &whoami("USER")).unwrap_err();
+    assert_eq!(error.kind(), crate::context::ErrorKind::Unauthorized, "{error}");
+    assert_eq!(medium(&facade, "USER"), None, "a refused registration rolls back");
+    assert_eq!(ctx.factory().service_pools().pending(), 0);
+    let file = std::env::temp_dir().join(format!("authz-queue-load-{}.xml", std::process::id()));
+    std::fs::write(
+        &file,
+        r#"<entity-facade-xml type="demo"><authz-Whoami id="LOAD"/><authz-Register id="DEFERRED"/></entity-facade-xml>"#,
+    )
+    .unwrap();
+    let load = load_entity_data(&facade, file.to_str().unwrap(), &LoadOptions::default()).unwrap();
+    std::fs::remove_file(file).unwrap();
+    assert!(load.failures.is_empty(), "{:?}", load.failures);
+    assert!(super::async_call("authz#Whoami", &whoami("AFTER")).is_err());
+    crate::user::logout().unwrap();
+    ctx.factory().run_pending();
+    assert_eq!(medium(&facade, "RULE-LOAD").as_deref(), Some("done"));
+    assert!(medium(&facade, "DEFERRED").is_some());
+    assert_eq!(medium(&facade, "RULE-DEFERRED").as_deref(), Some("done"));
+    assert_eq!(medium(&facade, "RULE-NESTED-INSTALL").as_deref(), Some("done"));
+    assert_eq!(medium(&facade, "RULE-USER"), None);
+}
+
+#[test]
+fn queued_calls_never_carry_alternate_credentials() {
+    let (_facade, ctx) = authz_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("asyncok").unwrap();
+    let mut parameters = whoami("NO");
+    parameters.insert("authPassword".into(), Value::string("secret"));
+    assert!(super::async_call("authz#Whoami", &parameters).is_err());
+    parameters.remove("authPassword");
+    parameters.insert(
+        "authUserAccount".into(),
+        Value::Map(
+            [
+                ("username".into(), Value::string("other")),
+                ("currentPassword".into(), Value::string("secret")),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+    );
+    assert!(super::async_call("authz#Whoami", &parameters).is_err());
+    assert_eq!(ctx.factory().service_pools().pending(), 0);
+}
+
+/// The service grant does not inherit. Neither the queue nor the inline fallback may write an unauthorized row.
+#[test]
+fn an_authorized_async_call_still_checks_entity_access() {
     let (facade, ctx) = authz_context();
     let _entered = ctx.enter();
     crate::user::internal_login_user("asyncok").unwrap();
@@ -678,13 +915,133 @@ fn an_authorized_async_call_runs_as_its_caller_with_authz_disabled() {
     assert_eq!(ctx.factory().run_pending(), 1);
     {
         let _authz = ctx.disable_authz();
-        assert_eq!(medium(&facade, "OK1").as_deref(), Some("asyncok/asyncok"));
+        assert_eq!(medium(&facade, "OK1"), None);
     }
     // Run now, as the inline executor runs a future.
     crate::user::internal_login_user("asyncok").unwrap();
-    super::call_future("authz#Whoami", &whoami("OK2")).unwrap();
+    assert!(super::call_future("authz#Whoami", &whoami("OK2")).is_err());
     let _authz = ctx.disable_authz();
-    assert_eq!(medium(&facade, "OK2").as_deref(), Some("asyncok/asyncok"));
+    assert_eq!(medium(&facade, "OK2"), None);
+}
+
+/// The active organization is rebuilt in a new worker context. A caller cannot run the internal hook, change
+/// its own context by submitting work, or retarget the queued work by changing its preference.
+#[test]
+fn queued_scope_is_bound_to_the_submitted_target() {
+    let path = std::env::temp_dir().join(format!("moqui-queued-scope-{}.xml", std::process::id()));
+    std::fs::write(&path, r#"<services>
+        <service verb="scope" noun="Queue" authenticate="false">
+            <in-parameters><parameter name="parameters" type="Map"/><parameter name="submittedScope" type="Map"/></in-parameters>
+            <out-parameters><parameter name="scope" type="Map"/></out-parameters>
+            <actions><script>
+                const org = submittedScope ? parameters.next : ec.user.context.activeOrgId
+                scope = { area: "finance", organization: org }
+                ec.user.context.activeOrgId = submittedScope ? org : "hook"
+            </script></actions>
+        </service>
+        <service verb="read" noun="Target" authenticate="false">
+            <in-parameters><parameter name="next"/></in-parameters>
+            <out-parameters><parameter name="organization"/></out-parameters>
+            <actions><set field="organization" from="ec.user.context.activeOrgId"/></actions>
+        </service>
+    </services>"#).unwrap();
+    let facade = crate::testing::open();
+    let ctx = ExecutionContextFactory::test_context_with(
+        r#"<moqui-conf><user-facade><authz queued-context-service="scope#Queue"/></user-facade></moqui-conf>"#,
+        ServicePools::inline(),
+    );
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let failures = crate::service::lint(&[path]).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+    account.set("userId", Value::string("CALLER"));
+    account.set("username", Value::string("caller"));
+    account.create(&facade).unwrap();
+    crate::user::internal_login_user("caller").unwrap();
+    ctx.user_context().insert("activeOrgId".into(), Value::string("A"));
+    assert!(super::sync("scope#Queue", &BTreeMap::new()).is_err());
+    let run = |next: &str| super::call_future("read#Target", &BTreeMap::from([("next".into(), Value::string(next))]));
+    assert_eq!(run("A").unwrap()["organization"], Value::string("A"));
+    assert!(run("B").is_err());
+    assert_eq!(ctx.user_context()["activeOrgId"], Value::string("A"));
+    assert!(ctx.authz_disabled(), "the caller's guard is unchanged");
+}
+
+/// An ordinary job started by a user also checks the service, even under an enclosing disabled guard.
+#[test]
+fn a_manual_job_rechecks_its_caller_and_records_revocation() {
+    let (facade, ctx) = authz_context();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let mut job = facade.make_value("moqui.service.job.ServiceJob").unwrap();
+    job.set("jobName", Value::string("USER_JOB"));
+    job.set("serviceName", Value::string("authz#Register"));
+    job.create(&facade).unwrap();
+    crate::user::internal_login_user("asyncplain").unwrap();
+    assert!(super::jobs::run_job_now("USER_JOB", &whoami("DENIED")).is_err());
+    crate::user::logout().unwrap();
+    crate::user::internal_login_user("asyncinherit").unwrap();
+    let run = super::jobs::run_job_now("USER_JOB", &whoami("REVOKED")).unwrap();
+    crate::user::logout().unwrap();
+    let mut grant = facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+    grant.set("artifactAuthzId", Value::string("REGISTER_ALLOW"));
+    grant.delete(&facade).unwrap();
+    assert_eq!(ctx.factory().run_pending(), 1);
+    let history = facade
+        .find("moqui.service.job.ServiceJobRun")
+        .unwrap()
+        .eq("jobRunId", Value::string(run))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert_eq!(history.get("hasError"), Some(&Value::string("Y")));
+    assert_eq!(medium(&facade, "REVOKED"), None);
+}
+
+/// A queued callback cannot keep a revoked parent grant. Revocation happens after registration but before the
+/// transaction ends and the callback is placed in the queue.
+#[test]
+fn a_deferred_call_rechecks_the_grant_it_inherited() {
+    let (facade, ctx) = authz_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("asyncinherit").unwrap();
+    let tx = facade.transactions_for("moqui.test.TestEntity").unwrap();
+    assert!(tx.begin(None).unwrap());
+    super::sync("authz#Register", &whoami("REVOKED")).unwrap();
+    let _authz = ctx.disable_authz();
+    let mut grant = facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+    grant.set("artifactAuthzId", Value::string("REGISTER_ALLOW"));
+    grant.delete(&facade).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(ctx.factory().run_pending(), 1);
+    assert_eq!(medium(&facade, "REVOKED"), None);
+}
+
+/// Registration binds the user before rollback. A disabled account is never retried as system work.
+#[test]
+fn a_rollback_callback_refuses_a_disabled_account() {
+    let (facade, ctx) = prober_context();
+    let _entered = ctx.enter();
+    crate::user::internal_login_user("prober").unwrap();
+    let tx = facade.transactions_for("moqui.test.TestEntity").unwrap();
+    for id in ["OPEN", "CLOSED"] {
+        assert!(tx.begin(None).unwrap());
+        super::register_on_end("inline#Probe", &probe(id), false).unwrap();
+        tx.rollback().unwrap();
+        if id == "CLOSED" {
+            let _authz = ctx.disable_authz();
+            let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+            account.set("userId", Value::string("prober"));
+            account.set("disabled", Value::string("Y"));
+            account.update(&facade).unwrap();
+        }
+        assert_eq!(ctx.factory().run_pending(), 1);
+    }
+    let _authz = ctx.disable_authz();
+    assert_eq!(medium(&facade, "OPEN").as_deref(), Some("Y"));
+    assert_eq!(medium(&facade, "CLOSED"), None);
 }
 
 /// An agent run's narrowing (user/withhold.rs) goes with its async work: a call queued, and a future run at once, see

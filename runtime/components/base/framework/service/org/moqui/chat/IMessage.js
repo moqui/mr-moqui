@@ -261,7 +261,8 @@ function receiveTapback(p) {
         sourceChatBridgeId: chatBridgeId }).disableAuthz().call() || {}
     } finally {
       if (ec.user.username !== wasUser) {
-        ec.user.logoutUser()
+        // the owner's own sessions go on (logoutLocal)
+        ec.user.logoutLocal()
         if (wasUser) ec.user.internalLoginUser(wasUser)
       }
     }

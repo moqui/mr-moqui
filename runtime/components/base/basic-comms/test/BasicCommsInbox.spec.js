@@ -70,7 +70,7 @@ function makeUser(userId, username, groupId) {
 spec({
     stepwise: true,
     setupSpec() {
-        makeUser(USER, "basic.comms.inbox", null)
+        makeUser(USER, "basic.comms.inbox", "BASIC_COMMS_USERS")
         makeUser(CLIENT, "basic.comms.inbox.client", "BOSS_PROJECT_CLIENT")
         // A local-only SMTP endpoint for MailCapture, its account, Inbox and one received message.
         store("moqui.basic.email.EmailServer", {emailServerId: ACCOUNT + "_SMTP", smtpHost: "127.0.0.1", smtpPort: "1", smtpStartTls: "N"})
@@ -299,7 +299,13 @@ feature("a refused recipient is said once, and a From the user may only read say
             ec.message.clearErrors()
             refusedRow = sys(() => ec.entity.find("moqui.basic.email.EmailMessage").condition("emailMessageId", original.emailMessageId).one())
             beforeCorrection = matching().length
-            corrected = compose("send#Compose", Object.assign({}, draftFields, {toJson: chips("pat@example.org"), ccJson: "[]", bccJson: "[]", holdSeconds: 0}))
+            // A claimed send is reauthorized against the screen grant after commit.
+            ec.artifactExecution.push("component://basic-comms/screen/BasicComms.xml", "AT_XML_SCREEN", "AUTHZA_VIEW", true)
+            try {
+                corrected = compose("send#Compose", Object.assign({}, draftFields, {toJson: chips("pat@example.org"), ccJson: "[]", bccJson: "[]", holdSeconds: 0}))
+            } finally {
+                ec.artifactExecution.pop()
+            }
             if (!ec.factory.waitWorkerPoolEmpty(30)) throw new Error("The corrected send did not finish")
             delivered = matching()
         } finally {

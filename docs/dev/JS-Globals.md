@@ -298,6 +298,8 @@ Keep `const L = text => ec.l10n.localize(text)` in each file: a table of `L("...
 | `dayNumber(day)` | The day count since 1970-01-01 of a `yyyy-MM-dd`; null for anything else |
 | `active(row, date)` | Whether a dated row is in effect at a time (now for none): `[fromDate, thruDate)`. A date given that is not a time throws, so it never counts as in effect |
 | `rowInEffect(rows, date, rank)` | The row in effect with the highest rank, then the latest start; null for none |
+| `checkedFind(entity, map)`, `checkedOne(entity, map)`, `checkedRows(entity, map)` | A find under the current authorization and entity filters, its row, its rows |
+| `checkedOneWith(entity, key, match)`, `checkedRowsIn(entity, field, values, map)` | A checked key lookup with additional values verified on the row, or a checked set lookup that returns no rows for an empty set |
 | `find(entity, map)`, `one(entity, map)`, `rows(entity, map)` | A find with artifact authorization off, its row, its rows |
 | `oneWith(entity, key, match)` | The row of a whole primary key when it also has `match`'s values (a missing value matches none) |
 | `rowsIn(entity, field, values, map)` | The rows whose field is one of the values; none for none |
@@ -307,10 +309,13 @@ Keep `const L = text => ec.l10n.localize(text)` in each file: a table of `L("...
 | `refusal(code, reason, extra)` | A refusal as an answer: `{applied: false, reasonCode, reason, ...extra}`. Not Refusals.js's `refused`, an error to throw |
 | `denied(text)` | Refusals.js's: **returns** an error, which the caller throws (`throw denied("PERMISSION_DENIED: ...")`), a 403. Mantle's `EntityLib.denied(reason, message)` throws by itself: a call written for one does nothing, or the wrong thing, with the other |
 | `reasonCode(error)`, `check(test)` | A refusal's code (`error.reason`, else the `CODE:` of its text); whether a check passes, `{allowed, reasonCode}` |
-| `call(name, parameters)`, `probe(name, parameters)`, `errorsError()` | A service called with authorization off, its errors thrown; the same in its own transaction and error frame, for an expected failure; the errors left as an error to throw |
+| `call(name, parameters)`, `checkedCall(name, parameters)` | Call with service authorization, throwing any errors recorded in the message facade |
+| `probe(name, parameters)`, `checkedProbe(name, parameters)` | The same call in its own transaction and error frame, restoring the caller's errors even on a refusal |
+| `errorsError()` | The errors left on the message facade as an error to throw |
 
-**The reads and calls turn authorization off**: the script checks its own permission first. A read or call that must
-keep authorization on calls `ec.entity.find` or `ec.service` itself, in a function of another name. `moqui lint --scripts` refuses a new local copy of one of these
+Use the checked reads for new work. The older `find`, `one`, `rows`, `oneWith` and `rowsIn` turn authorization off and
+need a separate check of the caller's access to the records. Service calls and probes keep the
+[nested service checks](JS-Service-Scripts.md#authorization). `moqui lint --scripts` refuses a new local copy of one of these
 functions ([JS-Types-Tooling](JS-Types-Tooling.md), `script-lib-copy`); the copies there were are being replaced where
 they are proved to answer the same (`plans/big-reviews1/scan/libeq.mjs`). Mantle's `EntityLib.js` keeps its own (`money`, `amount`,
 `dateText`, `partyName`, the posting operations) beside the ones it shares.

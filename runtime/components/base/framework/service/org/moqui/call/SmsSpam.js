@@ -137,7 +137,7 @@ function trustedForAll(votes) {
   return votes.notSpamAdmin || (votes.notSpam >= TRUST_VOTES && votes.notSpam > votes.spam)
 }
 
-/** Run fn as the user (username), back to whoever was signed in after. */
+/** Run fn as the user (username), back to whoever was signed in after; the user's own sessions go on (logoutLocal). */
 function asUser(username, fn) {
   const was = ec.user.username || null
   if (was === username) return fn()
@@ -145,7 +145,7 @@ function asUser(username, fn) {
     ec.user.internalLoginUser(username)
     return fn()
   } finally {
-    ec.user.logoutUser()
+    ec.user.logoutLocal()
     if (was) ec.user.internalLoginUser(was)
   }
 }

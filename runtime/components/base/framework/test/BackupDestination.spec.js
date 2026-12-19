@@ -64,17 +64,19 @@ spec({
     setupSpec() {
         sys(() => {
             // the rows System's job and connection screens write, to both
-            make("moqui.security.ArtifactGroup", {artifactGroupId: ROWS, description: "Spec backup rows"})
-            make("moqui.security.ArtifactGroupMember", {artifactGroupId: ROWS, artifactTypeEnumId: "AT_ENTITY", nameIsPattern: "Y",
-                artifactName: "moqui\\.service\\.(job|message)\\..*", inheritAuthz: "Y"})
-            for (const [key, userId] of Object.entries(users)) {
-                make("moqui.security.UserAccount", {userId, username: userId.toLowerCase().replace(/_/g, "."), userFullName: "Spec backup " + key})
-                make("moqui.security.UserGroup", {userGroupId: groups[key], description: "Spec backup " + key})
-                make("moqui.security.UserGroupMember", {userGroupId: groups[key], userId, fromDate: 0})
-                make("moqui.security.ArtifactAuthz", {artifactAuthzId: ROWS + "_" + key, userGroupId: groups[key], artifactGroupId: ROWS,
-                    authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"})
-            }
-            make("moqui.security.UserGroupPermission", {userGroupId: groups.holder, userPermissionId: "ADMIN_BACKUP_DOWNLOAD", fromDate: 0})
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                make("moqui.security.ArtifactGroup", {artifactGroupId: ROWS, description: "Spec backup rows"})
+                make("moqui.security.ArtifactGroupMember", {artifactGroupId: ROWS, artifactTypeEnumId: "AT_ENTITY", nameIsPattern: "Y",
+                    artifactName: "moqui\\.service\\.(job|message)\\..*", inheritAuthz: "Y"})
+                for (const [key, userId] of Object.entries(users)) {
+                    make("moqui.security.UserAccount", {userId, username: userId.toLowerCase().replace(/_/g, "."), userFullName: "Spec backup " + key})
+                    make("moqui.security.UserGroup", {userGroupId: groups[key], description: "Spec backup " + key})
+                    make("moqui.security.UserGroupMember", {userGroupId: groups[key], userId, fromDate: 0})
+                    make("moqui.security.ArtifactAuthz", {artifactAuthzId: ROWS + "_" + key, userGroupId: groups[key], artifactGroupId: ROWS,
+                        authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"})
+                }
+                make("moqui.security.UserGroupPermission", {userGroupId: groups.holder, userPermissionId: "ADMIN_BACKUP_DOWNLOAD", fromDate: 0})
+            })
             make("moqui.service.job.ServiceJob", {jobName: OTHER_JOB, serviceName: "org.moqui.impl.ServerServices.clean#PrintJobs", paused: "Y"})
         })
     },
@@ -82,10 +84,12 @@ spec({
         sys(() => {
             ec.entity.find(PARAMETER).condition("jobName", "in", [JOB, OTHER_JOB]).condition("parameterName", "in", ["backupDir", "daysToKeep"]).deleteAll()
             ec.entity.find("moqui.service.job.ServiceJob").condition("jobName", OTHER_JOB).deleteAll()
-            ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", groups.holder).deleteAll()
-            ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactGroupId", ROWS).deleteAll()
-            ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", ROWS).deleteAll()
-            ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", ROWS).deleteAll()
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", groups.holder).deleteAll()
+                ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactGroupId", ROWS).deleteAll()
+                ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", ROWS).deleteAll()
+                ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", ROWS).deleteAll()
+            })
             ec.entity.find("moqui.security.UserGroupMember").condition("userId", "in", Object.values(users)).deleteAll()
             ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "in", Object.values(groups)).deleteAll()
         })

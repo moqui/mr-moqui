@@ -7,7 +7,9 @@
 // localhost on any port, they fail, as they should. A preflight answers 204, and the origin is compared whole, scheme,
 // host and port (Java compares the host only). The session cookie is moqui.session, __Host-moqui.session over https.
 
-const SESSION_COOKIE = server.secure ? "__Host-moqui.session" : "moqui.session"
+// The session cookie of a response or a session's jar: __Host- over https, and on a dev instance with its port (.8443).
+const SESSION_COOKIE = server.secure ? /^__Host-moqui\.session(\.\d+)?$/ : /^moqui\.session(\.\d+)?$/
+const sessionCookie = (from) => (Array.isArray(from) ? from : from.cookies).find((c) => SESSION_COOKIE.test(c.name)) ?? null
 const TOKEN_ERROR = "Session token is missing or is not valid"
 const EVIL_ORIGIN = "https://evil.example"
 const EVIL = "https://evil.example/phish"
@@ -27,7 +29,7 @@ const account = () => {
 // test_a02_headers.py: test_session_cookie_samesite_lax
 // Does not prove: the visitor and device cookies' attributes (the device cookie's are test/client SecurityDevice's).
 feature("v5.0.0-3.3.2: the session cookie is SameSite=Lax", {
-    when() { return { cookie: session().get("/Login").cookie(SESSION_COOKIE) } },
+    when() { return { cookie: sessionCookie(session().get("/Login")) } },
     then({ cookie }) {
         cookie != null
         cookie.sameSite.toLowerCase() == "lax"
@@ -37,7 +39,7 @@ feature("v5.0.0-3.3.2: the session cookie is SameSite=Lax", {
 // test_a02_headers.py: test_session_cookie_is_httponly
 // Does not prove: that the session id never appears in a page's text, which is sampled in code, not here.
 feature("v5.0.0-3.3.4: the session cookie is HttpOnly, out of reach of page scripts", {
-    when() { return { cookie: session().get("/Login").cookie(SESSION_COOKIE) } },
+    when() { return { cookie: sessionCookie(session().get("/Login")) } },
     then({ cookie }) {
         cookie != null
         cookie.httpOnly
@@ -227,7 +229,7 @@ feature("v5.0.0-3.7.2: the sign-in does not redirect off the site under a forged
         return { page, res, split }
     },
     then({ page, res, split }) {
-        page.cookie(SESSION_COOKIE) != null
+        sessionCookie(page) != null
         res.status == 301 || res.status == 302 || res.status == 303 || res.status == 307 || res.status == 308
         !(res.location ?? "").toLowerCase().includes("evil.example")
         !(res.location ?? "").includes("/phish")

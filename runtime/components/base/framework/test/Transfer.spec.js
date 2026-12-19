@@ -128,7 +128,7 @@ const transfer = (call, targetType, targetId, mode, revision) => as(A, "transfer
 spec({
     stepwise: true,
     setupSpec() {
-        makeUser(ADMIN, "ADMIN")
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => makeUser(ADMIN, "ADMIN"))
         for (const userId of [A, B, C]) makeUser(userId)
         // D is an external user (a client's contact): the framework permission EXTERNAL_USER through a group
         sys(() => {
@@ -492,10 +492,12 @@ feature("a call-target provider refuses a transfer, an add and a call to a user 
                 const group = ec.entity.makeValue("moqui.security.UserGroup")
                 group.setFields({userGroupId: GALLERY_GROUP, description: "Xfer spec gallery"}, true, null, null)
                 group.create()
-                const authz = ec.entity.makeValue("moqui.security.ArtifactAuthz")
-                authz.setFields({artifactAuthzId: GALLERY_GROUP, userGroupId: GALLERY_GROUP, artifactGroupId: "EXAMPLE_GALLERY",
-                    authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"}, true, null, null)
-                authz.create()
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    const authz = ec.entity.makeValue("moqui.security.ArtifactAuthz")
+                    authz.setFields({artifactAuthzId: GALLERY_GROUP, userGroupId: GALLERY_GROUP, artifactGroupId: "EXAMPLE_GALLERY",
+                        authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"}, true, null, null)
+                    authz.create()
+                })
             }
         })
         makeUser(A, GALLERY_GROUP)

@@ -939,13 +939,18 @@ fn the_sso_linked_service_hears_of_a_sign_in_once_and_not_of_a_manual_link() {
         context.message().errors()
     );
 
-    // a link written by hand is no sign-in
+    // A manual link requires a recent sign-in even under a disabled parent. Confirming identity
+    // for the edit must not fire the provider's sign-in hook a second time.
     {
         let _authz = context.disable_authz();
         let mut parameters = BTreeMap::new();
         parameters.insert("userId".to_string(), Value::string(&user_id));
         parameters.insert("externalUserId".to_string(), Value::string("9999"));
-        call("org.moqui.impl.UserServices.update#UserAccount", parameters).unwrap();
+        let service = "org.moqui.impl.UserServices.update#UserAccount";
+        let refused = call(service, parameters.clone()).unwrap_err();
+        assert!(refused.message().contains("Confirm it is you"), "{refused}");
+        crate::user::note_recent_auth(&user_id);
+        call(service, parameters).unwrap();
     }
     assert_eq!(field(&account(&facade, &user_id), "externalUserId"), "9999");
     assert_eq!(calls().len(), 1);

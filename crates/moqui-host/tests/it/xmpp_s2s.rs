@@ -57,6 +57,7 @@ const WAIT: Duration = Duration::from_secs(30);
 /// `sms-jmp` bridge.
 const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserAccount userId="XMPP_ANN" username="xmpp.ann" userFullName="Ann Xmpp"/>
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="XMPP_ANN" fromDate="0"/>
     <moqui.chat.ChatBridge chatBridgeId="XMPP_JMP" typeEnumId="CbtSms" adapterName="sms-jmp" name="Ann's JMP" ownerUserId="XMPP_ANN"
         statusId="CbsNotConnected" configJson="{&quot;number&quot;:&quot;+15550100002&quot;,&quot;gateway&quot;:&quot;b.example&quot;}"/>
     <moqui.call.PhoneNumber phoneNumber="+15550100002" messagingBridgeId="XMPP_JMP" routeTypeEnumId="PnrUser" routeId="XMPP_ANN"/>

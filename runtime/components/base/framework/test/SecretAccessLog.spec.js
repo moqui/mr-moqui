@@ -80,7 +80,7 @@ feature("a read writes a line a holder of ADMIN_ACCESS_VIEW reads, with no value
     then(out) {
         out.read === PLAIN
         out.written === true
-        /ADMIN_ACCESS_VIEW/.test(out.stranger.error)
+        out.stranger.error.includes("is not authorized for AT_SERVICE [" + A + "find#SecretAccess]")
         out.reader.error === ""
         out.reader.accessList.some(line => line.pkText === "SPEC_SAL_1" && line.keyId)
         !JSON.stringify(out.reader.accessList).includes(PLAIN)

@@ -64,14 +64,21 @@ feature("a holder of ADMIN_LOGIN_AS may not name an account in a privileged grou
             make("moqui.security.UserGroup", {userGroupId: "GSU_LOGIN_AS_G", description: "Git sync spec login as"})
             make("moqui.security.UserGroupMember", {userGroupId: "GSU_LOGIN_AS_G", userId: "GSU_LOGIN_AS", fromDate: from})
             make("moqui.security.UserGroupPermission", {userGroupId: "GSU_LOGIN_AS_G", userPermissionId: "ADMIN_LOGIN_AS", fromDate: from})
+            make("moqui.security.UserAccount", {userId: "GSU_ADV", username: "gsu.advanced", userFullName: "Git sync advanced", disabled: "N"})
+            make("moqui.security.UserGroupMember", {userGroupId: "ADMIN_ADV", userId: "GSU_ADV", fromDate: from})
         })
-        // john.doe is in ADMIN, a privileged group the holder is not in (user::held_beyond)
+        // With organization filters installed, ADMIN hits the protected grant check first.
+        // ADMIN_ADV alone exercises the privileged group check in either configuration.
         const admin = storeAs("gsu.loginas", {syncId: "GSU_AS_ADMIN", userId: "EX_JOHN_DOE"})
+        const advanced = storeAs("gsu.loginas", {syncId: "GSU_AS_ADV", userId: "GSU_ADV"})
         const plain = storeAs("gsu.loginas", {syncId: "GSU_AS_SYNCER", userId: "GSU_SYNCER"})
-        return {admin, plain}
+        const denied = sys(() => ec.entity.find("moqui.report.DefinitionGitSync").condition("syncId", "in", ["GSU_AS_ADMIN", "GSU_AS_ADV"]).count())
+        return {admin, advanced, plain, denied}
     },
-    then({admin, plain}) {
-        admin.includes("privileged group ADMIN")
+    then({admin, advanced, plain, denied}) {
+        admin.includes("protected organization access through ADMIN") || admin.includes("privileged group ADMIN")
+        advanced.includes("privileged group ADMIN_ADV")
+        denied == 0
         plain == ""
     },
 })

@@ -61,20 +61,14 @@ fn backoff_millis(attempts: i64) -> i64 {
     GRACE_MILLIS.saturating_mul(1_i64 << doublings).min(MAX_BACKOFF_MILLIS)
 }
 
-/// Write `rules` (tx-commit rules of a call, with the caller `user_name` and `origin`) to the outbox in the transaction
+/// Write `rules` (tx-commit rules of a call with the original caller) to the outbox in the transaction
 /// `tx` has in place. Its id, or None when that transaction is not the outbox's (not the default group's), so the rules
 /// run from memory only, as before the outbox.
 ///
 /// # Errors
 ///
 /// Returns an error when the row cannot be written; the call's transaction then fails, as for any write in it.
-pub(crate) fn write(
-    facade: &EntityFacade,
-    tx: &TransactionManager,
-    rules: &TxRules,
-    user_name: Option<&str>,
-    origin: Option<&crate::context::AgentOrigin>,
-) -> Result<Option<String>, Error> {
+pub(crate) fn write(facade: &EntityFacade, tx: &TransactionManager, rules: &TxRules) -> Result<Option<String>, Error> {
     // the framework's own bookkeeping of a queued call: a command over a mesh keeps its mark in the stored row
     let _framework = super::mesh_admin::FrameworkWrites::enter(super::mesh_admin::QUEUE_ENTITIES);
     let outbox_tx = facade.transactions_for(OUTBOX)?;
@@ -97,7 +91,11 @@ pub(crate) fn write(
     row.set("phase", Value::string(&rules.when));
     row.set(
         "queuedCall",
-        Value::string(super::jobs::rules_json(rules, user_name, origin)),
+        Value::string(super::queued_authz::sign(
+            &format!("outbox:{id}"),
+            &rules.service,
+            super::jobs::rules_json(rules),
+        )?),
     );
     row.set("nextAttemptDate", stamp(now_millis().saturating_add(GRACE_MILLIS)));
     row.set("attemptCount", Value::I64(0));
@@ -214,16 +212,20 @@ pub(crate) fn replay(
             }
         }
         let entry = OutboxEntry { id, claimed: true };
-        let call = QueuedCall::parse(&field_text(&row, "queuedCall"));
+        let call = QueuedCall::read(
+            &format!("outbox:{}", entry.id),
+            &service,
+            &field_text(&row, "queuedCall"),
+        );
         let job = match call {
             Ok(QueuedCall {
                 parameters,
-                user_name,
-                origin,
+                caller,
                 rules: Some(rules),
                 ..
             }) => RulesJob::from_outbox(
                 TxRules {
+                    caller,
                     service: service.clone(),
                     when: rules.when,
                     parameters,
@@ -231,8 +233,6 @@ pub(crate) fn replay(
                     authz: rules.authz,
                 },
                 Arc::clone(factory),
-                user_name,
-                origin,
                 entry.clone(),
             ),
             Ok(_) => {

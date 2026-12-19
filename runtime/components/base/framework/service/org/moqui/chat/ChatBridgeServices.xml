@@ -124,7 +124,7 @@ along with this software (see the LICENSE.md file). If not, see
             let stored = null
             try {
                 stored = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.store#Inbound').parameters({chatBridgeId: chatBridgeId,
-                    transactionId: transactionId, batchJson: batchJson, itemCount: items.length}).requireNewTransaction(true).call()
+                    transactionId: transactionId, batchJson: batchJson, itemCount: items.length}).requireNewTransaction(true).disableAuthz().call()
             } catch (err) { ec.logger.warn(`Chat bridge ${chatBridgeId} transaction ${transactionId}: ${err && err.message ? err.message : err}`) }
             const storeFailed = ec.message.hasError()
             ec.message.clearErrors()
@@ -176,6 +176,11 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="created" type="Boolean"/></out-parameters>
         <actions><script><![CDATA[
             created = false
+            const parent = Array.from(ec.artifactExecution.getStack()).filter(frame => frame.typeEnumId === 'AT_SERVICE')[1]
+            if (!ec.artifactExecution.authzDisabled() || parent?.name !== 'org.moqui.chat.ChatBridgeServices.ingest#Event') {
+                ec.message.addError('Only verified bridge ingestion may store an inbound batch')
+                return
+            }
             if (ec.entity.find('moqui.chat.ChatBridgeInbound').condition('chatBridgeId', chatBridgeId).condition('transactionId', transactionId)
                     .disableAuthz().one()) return
             const row = ec.entity.makeValue('moqui.chat.ChatBridgeInbound')
@@ -244,7 +249,7 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.pushErrors()
                     try {
                         result = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.process#InboundItem').parameters({chatBridgeId: chatBridgeId,
-                            item: item && typeof item === 'object' ? item : {}}).requireNewTransaction(true).call()
+                            item: item && typeof item === 'object' ? item : {}}).requireNewTransaction(true).disableAuthz().call()
                         if (ec.message.hasError()) result = {outcome: 'rejected', reasonCode: 'refused', message: ec.message.errorsString}
                     } catch (err) {
                         result = {outcome: 'rejected', reasonCode: 'failed', message: String(err && err.message ? err.message : err)}
@@ -387,10 +392,13 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script><![CDATA[
             outcome = 'rejected'; reasonCode = null; message = null; eventSeq = null
-            // as Java scripts do: authorization back on at the end, however the script ends, so a
-            // later call on the same context (a load run's user) is not left without it
-            const authzWasDisabled = ec.artifactExecution.disableAuthz()
-            try {
+            // Only process a stored, verified batch. Its mapping and membership checks below select the
+            // actor for the internal ChatServices calls. A direct caller cannot submit its own actor or owner echo.
+            const parent = Array.from(ec.artifactExecution.getStack()).filter(frame => frame.typeEnumId === 'AT_SERVICE')[1]
+            if (!ec.artifactExecution.authzDisabled() || parent?.name !== 'org.moqui.chat.ChatBridgeServices.process#Inbound') {
+                ec.message.addError('Only an inbound bridge batch may submit an item')
+                return
+            }
             const reject = (code, text) => { outcome = 'rejected'; reasonCode = code; message = text }
             const TYPES = ['message', 'edit', 'reaction', 'redaction']
             const field = (name, max) => {
@@ -614,7 +622,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const backfill = item.backfill === true
                 out = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters(Object.assign({body: body,
                     replyToEventSeq: replyToEventSeq, chatAttachmentIdList: attachmentIds, ownerEcho: !!ownerActorId,
-                    sentDate: backfill && originMillis != null ? originMillis : null, backfill: backfill}, common)).call()
+                    sentDate: backfill && originMillis != null ? originMillis : null, backfill: backfill}, common)).disableAuthz().call()
                 if (ec.message.hasError()) return
                 eventSeq = out.eventSeq
                 // not back into the room it began in; nowhere once it has passed the most servers. append#Event wrote the
@@ -654,14 +662,14 @@ along with this software (see the LICENSE.md file). If not, see
                 if (type === 'edit') {
                     if (targetEvent.senderActorId !== actor.chatActorId) { reject('notOwn', 'Only its sender edits a message'); return }
                     out = ec.service.sync().name('org.moqui.chat.ChatServices.edit#Message').parameters(Object.assign({eventSeq: Number(target.eventSeq),
-                        body: htmlOf(text), ownerEcho: !!ownerActorId}, common)).call()
+                        body: htmlOf(text), ownerEcho: !!ownerActorId}, common)).disableAuthz().call()
                     if (ec.message.hasError()) return
                     eventSeq = out.editEventSeq
                     target.set('lastEditOriginDate', originMillis != null ? new Date(originMillis) : now)
                     target.update()
                 } else if (type === 'reaction') {
                     out = ec.service.sync().name('org.moqui.chat.ChatServices.react#Message').parameters(Object.assign({eventSeq: Number(target.eventSeq),
-                        key: key, mode: 'add'}, common)).call()
+                        key: key, mode: 'add'}, common)).disableAuthz().call()
                     if (ec.message.hasError()) return
                     eventSeq = out.reactionEventSeq
                 } else if (targetEvent.eventTypeEnumId === 'CetReaction') {
@@ -671,22 +679,19 @@ along with this software (see the LICENSE.md file). If not, see
                     let reactionKey = null
                     try { reactionKey = JSON.parse(targetEvent.contentJson || '{}').key } catch (err) { reactionKey = null }
                     out = ec.service.sync().name('org.moqui.chat.ChatServices.react#Message').parameters(Object.assign({
-                        eventSeq: Number(targetEvent.relatesToEventSeq), key: reactionKey, mode: 'remove'}, common)).call()
+                        eventSeq: Number(targetEvent.relatesToEventSeq), key: reactionKey, mode: 'remove'}, common)).disableAuthz().call()
                     if (ec.message.hasError()) return
                     eventSeq = out.reactionEventSeq
                 } else {
                     if (targetEvent.senderActorId !== actor.chatActorId) { reject('notOwn', 'Only its sender deletes a message'); return }
                     out = ec.service.sync().name('org.moqui.chat.ChatServices.redact#Message').parameters(Object.assign({eventSeq: Number(target.eventSeq),
-                        ownerEcho: !!ownerActorId}, common)).call()
+                        ownerEcho: !!ownerActorId}, common)).disableAuthz().call()
                     if (ec.message.hasError()) return
                     eventSeq = out.redactionEventSeq
                 }
             }
             if (eventSeq != null) { external.set('eventSeq', eventSeq); external.update() }
             outcome = 'accepted'
-            } finally {
-                if (!authzWasDisabled) ec.artifactExecution.enableAuthz()
-            }
         ]]></script></actions>
     </service>
 
@@ -902,9 +907,16 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="eventSeq" type="Integer" required="true"/>
         </in-parameters>
         <actions><script><![CDATA[
+            if (!ec.artifactExecution.authzDisabled()) {
+                ec.message.addError('Only the delivery worker or an internal receipt may push a delivery state')
+                return
+            }
+            // The phone's receipt can publish only its delivery's room and event. Every member sees the
+            // same update, so omit the provider error even when the phone's owner administers the bridge.
             const deliveries = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.get#EventDeliveries').parameters({chatRoomId: chatRoomId,
-                eventSeqList: [eventSeq]}).call()?.deliveryMap || {}
+                eventSeqList: [eventSeq]}).disableAuthz().call()?.deliveryMap || {}
             const delivery = deliveries[eventSeq] || deliveries[String(eventSeq)] || null
+            for (const destination of Array.from(delivery?.destinations || [])) destination.error = null
             ec.service.sync().name('org.moqui.chat.ChatServices.push#Update').parameters({chatRoomId: chatRoomId, eventSeq: eventSeq,
                 fields: {delivery: delivery}}).disableAuthz().call()
         ]]></script></actions>
@@ -1319,6 +1331,11 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             filed = false
             recordUrl = null
+            const parent = Array.from(ec.artifactExecution.getStack()).filter(frame => frame.typeEnumId === 'AT_SERVICE')[1]
+            if (!ec.artifactExecution.authzDisabled() || parent?.name !== 'org.moqui.call.SmsServices.receive#Sms') {
+                ec.message.addError('Only accepted inbound SMS may file an external conversation')
+                return
+            }
             const mapping = ec.entity.find('moqui.chat.ChatRoomBridge').condition('chatRoomBridgeId', chatRoomBridgeId).disableAuthz().one()
             if (!mapping || mapping.thruDate || mapping.filedDate) return
             const event = eventSeq != null ? ec.entity.find('moqui.chat.ChatEvent').condition({chatRoomId: mapping.chatRoomId, eventSeq: eventSeq})
@@ -1330,11 +1347,13 @@ along with this software (see the LICENSE.md file). If not, see
             if (!account) return
             const wasUser = ec.user.username
             try {
-                ec.user.internalLoginUser(account.username)
+                if (!ec.user.internalLoginUser(account.username) || ec.user.userId !== account.userId) return
+                // The webhook has no app grant. The dispatcher checks the member's app access
+                // and runs the fixed hook under that app's record filters.
                 const out = ec.service.sync().name('org.moqui.ui.ShellServices.call#Providers').parameters({hook: 'external-conversation', mutation: true,
                     parameters: {chatRoomId: mapping.chatRoomId, chatBridgeId: mapping.chatBridgeId, chatActorId: event?.senderActorId || null,
                         eventSeq: event ? Number(event.eventSeq) : null, idempotencyKey: 'conversation:' + mapping.chatRoomBridgeId}})
-                    .requireNewTransaction(true).call() || {}
+                    .disableAuthz().requireNewTransaction(true).call() || {}
                 const errors = ec.message.hasError() ? ec.message.errorsString : null
                 ec.message.clearErrors()
                 const failed = Array.from(out.failedParts || [])
@@ -1349,7 +1368,8 @@ along with this software (see the LICENSE.md file). If not, see
                 mapping.set('filedDate', ec.user.nowTimestamp)
                 mapping.update()
             } finally {
-                if (ec.user.username !== wasUser) ec.user.logoutUser()
+                // the member's own sessions go on (logoutLocal)
+                if (ec.user.username !== wasUser) ec.user.logoutLocal()
             }
         ]]></script></actions>
     </service>

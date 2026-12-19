@@ -285,8 +285,11 @@ pub(crate) fn shell_counts(user_id: &str) -> Option<moqui_lib::object::ValueMap>
         None
     };
     let parameters = BTreeMap::from([("userId".to_string(), Value::string(user_id))]);
-    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    match call_tolerant(&service, &parameters) {
+    let options = super::call::CallOptions {
+        disable_authz: true,
+        ..Default::default()
+    };
+    match call_tolerant_with(&service, &parameters, &options) {
         Ok(out) => match out.get("counts") {
             Some(Value::Map(counts)) => Some(counts.clone()),
             _ => failed("answered no counts map"),

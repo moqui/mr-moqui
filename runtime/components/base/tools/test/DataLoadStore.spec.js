@@ -44,10 +44,12 @@ spec({
         make("moqui.security.UserAccount", { userId: UPDATER, username: "spec.dls.updater", userFullName: "Spec DLS Updater" })
         make("moqui.security.UserGroup", { userGroupId: "SPEC_DLS_UPDATERS", description: "Spec Tools update holders" })
         make("moqui.security.UserGroupMember", { userGroupId: "SPEC_DLS_UPDATERS", userId: UPDATER, fromDate: ec.user.nowTimestamp })
-        make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_DLS_TOOLS_UPDATE", userGroupId: "SPEC_DLS_UPDATERS",
-            artifactGroupId: "TOOLS_APP", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_UPDATE" })
-        make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_DLS_TOOLS_VIEW", userGroupId: "SPEC_DLS_UPDATERS",
-            artifactGroupId: "TOOLS_APP", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW" })
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_DLS_TOOLS_UPDATE", userGroupId: "SPEC_DLS_UPDATERS",
+                artifactGroupId: "TOOLS_APP", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_UPDATE" })
+            make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_DLS_TOOLS_VIEW", userGroupId: "SPEC_DLS_UPDATERS",
+                artifactGroupId: "TOOLS_APP", authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_VIEW" })
+        })
         ec.artifactExecution.enableAuthz()
     },
     setup() { resetTarget() },

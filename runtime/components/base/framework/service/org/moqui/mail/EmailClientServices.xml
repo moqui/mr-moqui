@@ -670,19 +670,22 @@ along with this software (see the LICENSE.md file). If not, see
             if (!deleteLocalCopies) { keptMessageCount = messageCount; return }
             // its mail and the rest once this commits, on a service worker: an account's messages may be many
             ec.service.special().name('org.moqui.mail.EmailClientServices.purge#RemovedAccount')
-                    .parameter('emailAccountId', emailAccountId).registerOnCommit()
+                    .parameters({emailAccountId: emailAccountId, purgeRequestedDate: now}).registerOnCommit()
             deletingMessageCount = messageCount
         ]]></script></actions>
     </service>
     <service verb="purge" noun="RemovedAccount" transaction="ignore" allow-remote="false">
-        <description>Internal (authorization disabled): for delete#EmailAccount with deleteLocalCopies, registered to run
-            once the account's removal commits, as the user who removed it. Deletes the messages of a removed account
+        <description>For delete#EmailAccount with deleteLocalCopies, registered to run after commit with the authority
+            of the user who removed it. Only the current purge request may delete the messages of a removed account
             (delete#AccountMessages, a batch at a time; one another record refers to is kept, out of the account), then in
             one transaction its labels, folders, identities, rules, out-of-office, members and remote changes, the account
             itself and the server it owns when no other account uses it. Only an EasRemoved account: one in use is left as
             it is. A purge that stops part way leaves the account removed with the rest of its mail, which its owner
             deletes again (Settings, Removed accounts).</description>
-        <in-parameters><parameter name="emailAccountId" required="true"/></in-parameters>
+        <in-parameters>
+            <parameter name="emailAccountId" required="true"/>
+            <parameter name="purgeRequestedDate" type="Timestamp" required="true"/>
+        </in-parameters>
         <out-parameters>
             <parameter name="deletedCount" type="Integer"/>
             <parameter name="keptCount" type="Integer"/>
@@ -690,11 +693,11 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             deletedCount = 0
             keptCount = 0
-            if (!ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('purge#RemovedAccount is internal')); return }
             const account = ec.entity.find('moqui.basic.email.EmailAccount').condition('emailAccountId', emailAccountId).one()
             if (!account) return
-            if (account.statusId !== 'EasRemoved') {
-                ec.logger.warn(`Email account ${emailAccountId} is not removed, its mail is not deleted`)
+            if (account.statusId !== 'EasRemoved' || account.purgeRequestedDate == null
+                    || Number(account.purgeRequestedDate) !== Number(purgeRequestedDate)) {
+                ec.logger.warn(`No matching purge request for email account ${emailAccountId}, its mail is not deleted`)
                 return
             }
             const result = ec.service.sync().name('org.moqui.mail.EmailClientServices.delete#AccountMessages')
@@ -2546,7 +2549,9 @@ along with this software (see the LICENSE.md file). If not, see
                     .conditionDate('fromDate', 'thruDate', null).selectField('userId').list()) users.add(row.userId)
             if (!users.size) return
             ec.message.pushErrors()
-            ec.service.sync().name('org.moqui.ui.ShellServices.publish#ShellCounts').parameter('userIdList', Array.from(users)).call()
+            const publish = ec.service.sync().name('org.moqui.ui.ShellServices.publish#ShellCounts').parameter('userIdList', Array.from(users))
+            if (ec.artifactExecution.authzDisabled()) publish.disableAuthz()
+            publish.call()
             if (ec.message.hasError()) ec.logger.warn(`Could not publish the shell counts of email accounts ${ids.join(', ')}: ${ec.message.errorsString}`)
             ec.message.clearErrors()
             ec.message.popErrors()
@@ -3946,7 +3951,7 @@ along with this software (see the LICENSE.md file). If not, see
                 // a caller's transaction, which may hold the message it made (a rule's forward, an automatic reply): claimed
                 // in it, and sent once it commits with no transaction held during the session; a rollback sends nothing
                 const claim = ec.service.sync().name('org.moqui.mail.EmailClientServices.claim#DraftSend').parameters({
-                    emailMessageId: emailMessageId, fromStatusIdList: fromStatusIdList, toStatusId: 'ES_READY'}).call()
+                    emailMessageId: emailMessageId, fromStatusIdList: fromStatusIdList, toStatusId: 'ES_READY'}).disableAuthz().call()
                 if (ec.message.hasError()) return
                 claimed = claim.claimed === true
                 if (!claimed) return
@@ -3959,7 +3964,7 @@ along with this software (see the LICENSE.md file). If not, see
             let sendClaimDate = claimDate
             if (sendClaimDate == null) {
                 const claim = ec.service.sync().name('org.moqui.mail.EmailClientServices.claim#DraftSend').parameters({
-                    emailMessageId: emailMessageId, fromStatusIdList: fromStatusIdList, toStatusId: 'ES_READY'}).requireNewTransaction(true).call()
+                    emailMessageId: emailMessageId, fromStatusIdList: fromStatusIdList, toStatusId: 'ES_READY'}).disableAuthz().requireNewTransaction(true).call()
                 if (ec.message.hasError()) return
                 claimed = claim.claimed === true
                 if (!claimed) return
@@ -3992,7 +3997,8 @@ along with this software (see the LICENSE.md file). If not, see
             }
             // 3. the result, in a new transaction, while the claim is still the message's
             const recorded = ec.service.sync().name('org.moqui.mail.EmailClientServices.record#SendResult').parameters({
-                emailMessageId: emailMessageId, messageId: messageId, sendError: sendError, deliveryOutcome: deliveryOutcome, claimDate: sendClaimDate}).requireNewTransaction(true).call()
+                emailMessageId: emailMessageId, messageId: messageId, sendError: sendError, deliveryOutcome: deliveryOutcome, claimDate: sendClaimDate})
+                    .disableAuthz().requireNewTransaction(true).call()
             if (ec.message.hasError()) {
                 ec.logger.log('error', `The result of the send of email message ${emailMessageId} (${sendError ? 'not sent: ' + sendError : 'sent'}) could not be recorded; it waits as being sent until send#DueDrafts shows it in the Outbox: ${ec.message.errorsString}`)
                 return
@@ -4319,7 +4325,7 @@ along with this software (see the LICENSE.md file). If not, see
                             .condition(cf.makeCondition('snoozedThruDate', 'greater', now)).selectField('emailMessageId').list())
                             .map((row) => row.emailMessageId)
                     if (snoozed.length) {
-                        ec.service.sync().name('org.moqui.mail.EmailClientServices.unsnooze#Thread').parameter('emailMessageIdList', snoozed).call()
+                        ec.service.sync().name('org.moqui.mail.EmailClientServices.unsnooze#Thread').parameter('emailMessageIdList', snoozed).disableAuthz().call()
                         if (!ec.message.hasError()) wokenCount++
                     }
                 } catch (err) {
@@ -4330,7 +4336,7 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.popErrors()
             }
             if (wokenCount) ec.service.sync().name('org.moqui.mail.EmailClientServices.publish#AccountCounts')
-                    .parameter('emailAccountIdList', [emailAccountId]).call()
+                    .parameter('emailAccountIdList', [emailAccountId]).disableAuthz().call()
         ]]></script></actions>
     </service>
 
@@ -4352,7 +4358,10 @@ along with this software (see the LICENSE.md file). If not, see
             unreadCount = 0
             unreadThreadCount = 0
             accountCountMap = {}
-            const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess').parameter('userId', userId).call()
+            const accounts = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess').parameter('userId', userId)
+            // Only an internal count can resolve the shell recipient's accounts instead of the caller's.
+            if (userId && userId !== ec.user.userId && ec.artifactExecution.authzDisabled()) accounts.disableAuthz()
+            const access = accounts.call()
             if (ec.message.hasError()) return
             const accountIds = access.accountList.filter((account) => !account.isInternal).map((account) => account.emailAccountId)
             if (!accountIds.length) return
@@ -4814,8 +4823,9 @@ along with this software (see the LICENSE.md file). If not, see
             const ruleRows = (conditionsJson ? [] : Array.from(ec.entity.find('moqui.basic.email.EmailRule').condition(cf.makeCondition(reach, 'or'))
                     .orderBy('sequenceNum').orderBy('emailRuleId').list()))
                     .filter((row) => emailRuleId ? row.emailRuleId === emailRuleId : row.disabled !== 'Y')
-            const ruleLines = ruleRows.length ? ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailRuleLines')
-                    .parameter('emailRuleIdList', ruleRows.map((row) => row.emailRuleId)).call().lineMap : {}
+            const lines = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailRuleLines')
+            if (authzOff) lines.disableAuthz()
+            const ruleLines = ruleRows.length ? lines.parameter('emailRuleIdList', ruleRows.map((row) => row.emailRuleId)).call().lineMap : {}
             for (const row of ruleRows) {
                 try {
                     const conditions = Array.from(ruleLines[row.emailRuleId]?.conditionList ?? [])
@@ -5926,7 +5936,7 @@ along with this software (see the LICENSE.md file). If not, see
                 // at most so many replies an hour from an account, whoever the senders are (SEC-MAIL-05: backscatter)
                 const allowed = ec.service.sync().throwOnError(true).name('org.moqui.public.AccountServices.record#Attempt')
                         .parameters({input: {key: 'mail-auto-reply:' + emailAccountId, limit: REPLIES_PER_HOUR, windowMillis: 3600000}})
-                        .requireNewTransaction(true).call().result.allowed
+                        .requireNewTransaction(true).disableAuthz().call().result.allowed
                 if (!allowed) {
                     ec.logger.warn(`No automatic reply of email account ${emailAccountId} to message ${message.emailMessageId}: it sent ${REPLIES_PER_HOUR} in the last hour`)
                     skippedCount++
@@ -5951,7 +5961,7 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.transaction.runRequireNew(null, `The automatic reply of email account ${emailAccountId} to ${sender} failed`, () => {
                         answer.create()
                         const sent = ec.service.sync().name('org.moqui.mail.EmailClientServices.deliver#DraftMessage')
-                                .parameters({emailMessageId: answer.emailMessageId, fromStatusIdList: ['ES_DRAFT']}).call()
+                                .parameters({emailMessageId: answer.emailMessageId, fromStatusIdList: ['ES_DRAFT']}).disableAuthz().call()
                         if (ec.message.hasError()) throw new Error(ec.message.errorsString)
                         if (!sent.claimed) throw new Error(`the reply ${answer.emailMessageId} could not be claimed to send`)
                         const log = ec.entity.makeValue('moqui.basic.email.EmailOutOfOfficeSent')

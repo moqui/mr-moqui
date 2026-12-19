@@ -11,7 +11,9 @@ const account = () => {
 // Whether an answer sends the browser to the sign-in page, as it does a request with no signed-in session.
 const toSignIn = (res) => res.status == 302 && (res.location ?? "").includes("/Login")
 
-const SESSION_COOKIE = server.secure ? "__Host-moqui.session" : "moqui.session"
+// The session cookie of a response or a session's jar: __Host- over https, and on a dev instance with its port (.8443).
+const SESSION_COOKIE = server.secure ? /^__Host-moqui\.session(\.\d+)?$/ : /^moqui\.session(\.\d+)?$/
+const sessionCookie = (from) => (Array.isArray(from) ? from : from.cookies).find((c) => SESSION_COOKIE.test(c.name)) ?? null
 // The cookie of a session with `cookies`, as a Cookie header.
 const cookieHeader = (cookies) => cookies.map((c) => `${c.name}=${c.value}`).join("; ")
 
@@ -25,12 +27,12 @@ feature("v5.0.0-7.2.1: a session cookie changed by the client signs nobody in", 
         const signIn = s.formLogin(username, password)
         assert(signIn.status == 302 && !toSignIn(signIn), `the sign-in of ${username} did not succeed: HTTP ${signIn.status}`)
         const jar = s.cookies()
-        const value = (jar.find((c) => c.name == SESSION_COOKIE) ?? {}).value ?? ""
-        assert(value.includes("."), `no session cookie ${SESSION_COOKIE} after the sign-in`)
+        const { name, value } = sessionCookie(jar) ?? { name: "", value: "" }
+        assert(value.includes("."), "no session cookie after the sign-in")
         const [id, mac] = [value.slice(0, value.lastIndexOf(".")), value.slice(value.lastIndexOf(".") + 1)]
         const flip = (text) => text.slice(0, -1) + (text.slice(-1) == "A" ? "B" : "A")
-        const others = jar.filter((c) => c.name != SESSION_COOKIE)
-        const withValue = (v) => cookieHeader(others.concat([{ name: SESSION_COOKIE, value: v }]))
+        const others = jar.filter((c) => c.name != name)
+        const withValue = (v) => cookieHeader(others.concat([{ name, value: v }]))
         const get = (v) => session({ headers: { Cookie: withValue(v) } }).get("/apps/tools/Home")
         return { same: get(value), badMac: get(`${id}.${flip(mac)}`), badId: get(`${flip(id)}.${mac}`) }
     },
@@ -48,8 +50,9 @@ feature("v5.0.0-7.2.1: a session cookie changed by the client signs nobody in", 
 feature("v5.0.0-7.2.2: a session cookie the client makes up is not taken; the server issues its own", {
     when() {
         const made = "0123456789abcdef0123456789abcdef01234567.bWFkZS11cA"
-        const res = session({ headers: { Cookie: `${SESSION_COOKIE}=${made}` } }).get("/Login")
-        return { made, cookie: res.cookie(SESSION_COOKIE) }
+        const { name } = sessionCookie(session().get("/Login"))
+        const res = session({ headers: { Cookie: `${name}=${made}` } }).get("/Login")
+        return { made, cookie: sessionCookie(res) }
     },
     then({ made, cookie }) {
         cookie != null
@@ -63,7 +66,7 @@ feature("v5.0.0-7.2.2: a session cookie the client makes up is not taken; the se
 feature("v5.0.0-7.2.3: a session id is at least 128 bits, a new one for each session", {
     when() {
         const ids = [0, 1, 2].map(() => {
-            const cookie = session().get("/Login").cookie(SESSION_COOKIE)
+            const cookie = sessionCookie(session().get("/Login"))
             // the cookie is <id>.<key generation>.<mac> (plans/archive/Sealed-Secrets.md S2): the id is its first part
             return cookie == null ? "" : cookie.value.split(".")[0]
         })

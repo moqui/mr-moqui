@@ -53,30 +53,32 @@ spec({
         // both: the Tools app and the load services; the holder also LOAD_RUNNER and echo#Data, not find#Enumeration
         make("moqui.security.UserGroup", { userGroupId: "SPEC_LR_TOOLS", description: "Spec load runner tools" })
         make("moqui.security.UserGroup", { userGroupId: "SPEC_LR_HOLDERS", description: "Spec load runner holders" })
-        make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_LR_TOOLS_APP", userGroupId: "SPEC_LR_TOOLS",
-            artifactGroupId: "TOOLS_APP", authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
-        make("moqui.security.ArtifactGroup", { artifactGroupId: "SPEC_LR_SERVICES", description: "Spec load services" })
-        make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_LR_SERVICES", artifactName: "org\\.moqui\\.dev\\.LoadServices\\..*",
-            nameIsPattern: "Y", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "N" })
-        make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_LR_SERVICES", userGroupId: "SPEC_LR_TOOLS",
-            artifactGroupId: "SPEC_LR_SERVICES", authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
-        make("moqui.security.ArtifactGroup", { artifactGroupId: "SPEC_LR_ECHO", description: "Spec load echo" })
-        make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_LR_ECHO", artifactName: "org.moqui.impl.BasicServices.echo#Data",
-            nameIsPattern: "N", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "N" })
-        // set#Preference writes a row keyed by the current user: what shows whom a call ran as
-        // the dev example's fixtures that try to leave their caller's context changed
-        make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_LR_ECHO", artifactName: "example.LoadFixtureServices.leave#LoggedOutAccountDisabled",
-            nameIsPattern: "N", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "N" })
-        make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_LR_ECHO", artifactName: "example.LoadFixtureServices.leave#AuthzDisabled",
-            nameIsPattern: "N", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "N" })
-        make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_LR_ECHO", artifactName: "org.moqui.impl.UserServices.set#Preference",
-            nameIsPattern: "N", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "N" })
-        make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_LR_ECHO", userGroupId: "SPEC_LR_HOLDERS",
-            artifactGroupId: "SPEC_LR_ECHO", authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
-        make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_LR_HOLDERS", userPermissionId: "LOAD_RUNNER", fromDate: 0 })
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_LR_TOOLS_APP", userGroupId: "SPEC_LR_TOOLS",
+                artifactGroupId: "TOOLS_APP", authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
+            make("moqui.security.ArtifactGroup", { artifactGroupId: "SPEC_LR_SERVICES", description: "Spec load services" })
+            make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_LR_SERVICES", artifactName: "org\\.moqui\\.dev\\.LoadServices\\..*",
+                nameIsPattern: "Y", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "N" })
+            make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_LR_SERVICES", userGroupId: "SPEC_LR_TOOLS",
+                artifactGroupId: "SPEC_LR_SERVICES", authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
+            make("moqui.security.ArtifactGroup", { artifactGroupId: "SPEC_LR_ECHO", description: "Spec load echo" })
+            make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_LR_ECHO", artifactName: "org.moqui.impl.BasicServices.echo#Data",
+                nameIsPattern: "N", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "N" })
+            // set#Preference writes a row keyed by the current user: what shows whom a call ran as
+            // the dev example's fixtures that try to leave their caller's context changed
+            make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_LR_ECHO", artifactName: "example.LoadFixtureServices.leave#LoggedOutAccountDisabled",
+                nameIsPattern: "N", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "N" })
+            make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_LR_ECHO", artifactName: "example.LoadFixtureServices.leave#AuthzDisabled",
+                nameIsPattern: "N", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "N" })
+            make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_LR_ECHO", artifactName: "org.moqui.impl.UserServices.set#Preference",
+                nameIsPattern: "N", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "N" })
+            make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_LR_ECHO", userGroupId: "SPEC_LR_HOLDERS",
+                artifactGroupId: "SPEC_LR_ECHO", authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
+            make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_LR_HOLDERS", userPermissionId: "LOAD_RUNNER", fromDate: 0 })
+            make("moqui.security.UserGroupMember", { userGroupId: "SPEC_LR_HOLDERS", userId: holderId, fromDate: 0 })
+        })
         for (const userId of [holderId, otherId])
             make("moqui.security.UserGroupMember", { userGroupId: "SPEC_LR_TOOLS", userId, fromDate: 0 })
-        make("moqui.security.UserGroupMember", { userGroupId: "SPEC_LR_HOLDERS", userId: holderId, fromDate: 0 })
         ec.artifactExecution.enableAuthz()
     },
     setup() { ec.user.internalLoginUser("spec.lr.holder") },
@@ -87,10 +89,12 @@ spec({
         ec.entity.find("moqui.security.UserPreference").condition("userId", "in", [holderId, otherId]).deleteAll()
         ec.entity.find("moqui.basic.Enumeration").condition("enumId", "in", [REFUSED_ENUM, "SPEC_LR_AUTHZ_LEAK"]).deleteAll()
         ec.entity.find("moqui.security.UserGroupMember").condition("userId", "in", [holderId, otherId]).deleteAll()
-        ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "SPEC_LR_HOLDERS").deleteAll()
-        ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", "in", ["SPEC_LR_TOOLS_APP", "SPEC_LR_SERVICES", "SPEC_LR_ECHO"]).deleteAll()
-        ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", "in", ["SPEC_LR_SERVICES", "SPEC_LR_ECHO"]).deleteAll()
-        ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", "in", ["SPEC_LR_SERVICES", "SPEC_LR_ECHO"]).deleteAll()
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "SPEC_LR_HOLDERS").deleteAll()
+            ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", "in", ["SPEC_LR_TOOLS_APP", "SPEC_LR_SERVICES", "SPEC_LR_ECHO"]).deleteAll()
+            ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", "in", ["SPEC_LR_SERVICES", "SPEC_LR_ECHO"]).deleteAll()
+            ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", "in", ["SPEC_LR_SERVICES", "SPEC_LR_ECHO"]).deleteAll()
+        })
         ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "in", ["SPEC_LR_TOOLS", "SPEC_LR_HOLDERS"]).deleteAll()
         ec.entity.find("moqui.security.UserAccount").condition("userId", "in", [holderId, otherId]).deleteAll()
         ec.artifactExecution.enableAuthz()

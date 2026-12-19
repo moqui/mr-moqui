@@ -574,6 +574,11 @@ feature("clientConfig offers the gateway's speech only where the gateway takes t
             ec.user.loginUserKey(phone.key)
             return post("clientConfig", {}, phone.key).json.server.features.speech
         }
+        // No seeded group holds LlmGatewayUse. Temporarily remove that seal during fixture
+        // setup and cleanup only, leaving it in place for every clientConfig request.
+        const selector = "user-facade/authz@sealed-permissions"
+        const sealed = ec.factory.getConfValue(selector).split(",")
+        const fixture = action => withConf(selector, sealed.filter(id => id !== "LlmGatewayUse").join(","), () => sys(action))
         const group = "PUSHDEVICE_SPEC_GATEWAY"
         const client = "PUSHDEVICE_SPEC_GATEWAY"
         const make = (entity, fields) => {
@@ -582,7 +587,7 @@ feature("clientConfig offers the gateway's speech only where the gateway takes t
             value.create()
             return value
         }
-        const clear = () => sys(() => {
+        const clear = () => fixture(() => {
             ec.entity.find("moqui.llm.LlmApiClient").condition("llmApiClientId", client).deleteAll()
             ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", group).deleteAll()
             ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", group).deleteAll()
@@ -593,7 +598,7 @@ feature("clientConfig offers the gateway's speech only where the gateway takes t
             const off = speechOf()
             return withConf("llm-facade/gateway@enabled", "true", () => {
                 const unpermitted = speechOf()
-                sys(() => {
+                fixture(() => {
                     make("moqui.security.UserGroup", {userGroupId: group, description: "Push device spec gateway"})
                     make("moqui.security.UserGroupMember", {userGroupId: group, userId: JOHN, fromDate: 0})
                     make("moqui.security.UserGroupPermission", {userGroupId: group, userPermissionId: "LlmGatewayUse", fromDate: 0})

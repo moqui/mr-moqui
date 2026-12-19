@@ -141,11 +141,13 @@ feature("a message's links are kept for its room's Links list: on send, replaced
         clock = null
         ec.user.setEffectiveTime(null)
         const beforeRetention = linkRows(kept, old.eventSeq)
-        as(null, "clean#RoomRetention", {chatRoomId: kept})
+        // Run as the scheduled retention job, including its search index removal after commit.
+        ec.user.logoutLocal()
+        const cleaned = as(null, "clean#RoomRetention", {chatRoomId: kept})
         const afterRetention = linkRows(kept, old.eventSeq)
-        return {sent, onSend, listed, forwarded, onEdit, onRedact, sealedSent, onSealed, beforeRetention, afterRetention}
+        return {sent, onSend, listed, forwarded, onEdit, onRedact, sealedSent, onSealed, beforeRetention, cleaned, afterRetention}
     },
-    then({sent, onSend, listed, forwarded, onEdit, onRedact, sealedSent, onSealed, beforeRetention, afterRetention}) {
+    then({sent, onSend, listed, forwarded, onEdit, onRedact, sealedSent, onSealed, beforeRetention, cleaned, afterRetention}) {
         sent.errors == ""
         onSend.join(" ") == "https://example.com/guide http://example.org/page"
         listed.join(" ") == "https://one.example/ https://two.example/ https://three.example/ https://four.example/ https://example.com:8443/odd https://erp.example.com/qapps/Mail/Chat?chatRoomId=1"
@@ -155,6 +157,7 @@ feature("a message's links are kept for its room's Links list: on send, replaced
         sealedSent.errors == ""
         onSealed == 0
         beforeRetention.join(" ") == "https://example.com/old"
+        cleaned.errors == ""
         afterRetention.length == 0
     }
 })

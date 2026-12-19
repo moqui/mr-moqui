@@ -2208,7 +2208,7 @@ fn a_stamp_from_a_render_a_declared_service_or_an_async_call_is_dropped() {
     let queued = |fields: &[(&str, Value)]| match super::prepare_async("create#moqui.test.StampPlain", &params(fields))
         .unwrap()
     {
-        super::AsyncCall::Run(parameters) => parameters,
+        super::AsyncCall::Run(call) => call.parameters,
         super::AsyncCall::Skip(_) => panic!("not queued"),
     };
     call(

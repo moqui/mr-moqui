@@ -216,7 +216,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="knownType" type="Boolean"><description>One of the lists' types (or markdown)</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
-            const types = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageTypes').call()
+            const call = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageTypes')
+            const internal = ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').editorSave()
+            const types = (internal ? call.disableAuthz() : call).call()
             const SCRIPT = Array.from(types.scriptTypeList)
             // markdown is md's other name: an existing page's type, never offered for a new one
             const PLAIN = Array.from(types.plainTypeList).concat(['markdown'])
@@ -300,7 +302,10 @@ along with this software (see the LICENSE.md file). If not, see
             if (parts.some((part) => part === '.' || part === '..')) { ec.message.addError(ec.l10n.localize('A page path has no . or .. in it')); return }
             if (parts.includes('_attachments')) { ec.message.addError(ec.l10n.localize("A page's attachments are not a page")); return }
             if (wikiType) {
-                ec.service.sync().name('org.moqui.resource.WikiServices.check#WikiPageType').parameter('wikiType', wikiType).call()
+                const check = ec.service.sync().name('org.moqui.resource.WikiServices.check#WikiPageType').parameter('wikiType', wikiType)
+                const internal = ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').editorSave()
+                if (internal) check.disableAuthz().call()
+                else check.call()
                 if (ec.message.hasError()) return
             }
             const rootRef = ec.resource.getLocationReference(String(root))
@@ -971,10 +976,17 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="encodeURIComponent(pageName).replace(/%[0-9A-F]{2}/g, '_').length &gt; 240"><return error="true" message="A page name is too long"/></if>
             <if condition="pageName == wikiSpaceId"><set field="pageName" from="null"/></if>
             <if condition="parentPath == wikiSpaceId"><set field="parentPath" from="null"/></if>
+            <!-- The socket saves an existing page as the editor after checking update access. It has no
+                screen grant. Keep the page and type checks here, then write only this page's history and links. -->
+            <set field="editorSave" from="!!(wikiPageId &amp;&amp; ec.user.userId &amp;&amp; ec.artifactExecution.authzDisabled())"/>
             <!-- the type from the fixed list: a script type (a .fancy page runs as script for every viewer) only for a
                 holder of DATABASE_ADMIN (SEC-SCR-81) -->
             <if condition="!wikiType"><set field="wikiType" value="md"/></if>
-            <service-call name="org.moqui.resource.WikiServices.check#WikiPageType" in-map="{wikiType:wikiType}"/>
+            <if condition="editorSave"><then>
+                <service-call disable-authz="true" name="org.moqui.resource.WikiServices.check#WikiPageType" in-map="{wikiType:wikiType}"/>
+            </then><else>
+                <service-call name="org.moqui.resource.WikiServices.check#WikiPageType" in-map="{wikiType:wikiType}"/>
+            </else></if>
             <if condition="ec.message.hasError()"><return/></if>
             <set field="versionNote" from="versionNote ? String(versionNote).trim().substring(0, 255) : null"/>
             <!-- who the save is by: the user, or for a save made as the system the user it names (never with a user) -->
@@ -1064,7 +1076,11 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- the user may update the page (get#WikiPageAccess: view, not a mirror, restrictUpdate through WikiSpaceUser and
                 WikiPageUser rows, the space's administrators and the ADMIN group; internal work with no user and
                 authorization disabled may) -->
-            <service-call name="org.moqui.resource.WikiServices.get#WikiPageAccess" out-map="pageAccess" in-map="{wikiPageId:wikiPageId}"/>
+            <if condition="editorSave"><then>
+                <service-call disable-authz="true" name="org.moqui.resource.WikiServices.get#WikiPageAccess" out-map="pageAccess" in-map="{wikiPageId:wikiPageId}"/>
+            </then><else>
+                <service-call name="org.moqui.resource.WikiServices.get#WikiPageAccess" out-map="pageAccess" in-map="{wikiPageId:wikiPageId}"/>
+            </else></if>
             <if condition="!pageAccess.canView"><return error="true" message="Page not found"/></if>
             <if condition="pageAccess.readOnly"><return error="true" message="This space is a read-only mirror: its pages change where it is copied from"/></if>
             <if condition="!pageAccess.canUpdate"><return error="true" message="You may not change this page"/></if>
@@ -1075,8 +1091,13 @@ along with this software (see the LICENSE.md file). If not, see
 
             <!-- the page's file at its exact path (parent path and page name), never a page of that name elsewhere in the
                 space; a page not there yet is written there with wikiType as its extension -->
-            <service-call name="org.moqui.resource.WikiServices.get#WikiPageFile" out-map="fileOut"
+            <if condition="editorSave"><then>
+                <service-call disable-authz="true" name="org.moqui.resource.WikiServices.get#WikiPageFile" out-map="fileOut"
                     in-map="{rootPageLocation:rootPageLocation, pagePath:pagePath, wikiType:wikiType}"/>
+            </then><else>
+                <service-call name="org.moqui.resource.WikiServices.get#WikiPageFile" out-map="fileOut"
+                    in-map="{rootPageLocation:rootPageLocation, pagePath:pagePath, wikiType:wikiType}"/>
+            </else></if>
             <if condition="ec.message.hasError()"><return/></if>
             <set field="pageReference" from="fileOut.pageReference"/>
             <!-- a folder space whose folder is not there (a package leaves plan folders out) makes none -->
@@ -1090,8 +1111,13 @@ along with this software (see the LICENSE.md file). If not, see
                 filtered as HTML whatever wikiType says), a script page (.fancy) is written only by a holder of
                 DATABASE_ADMIN (SEC-SCR-81), and a file of another type (none, .htm, .ftl) is saved as it is, shown as
                 text by render#WikiPage -->
-            <service-call name="org.moqui.resource.WikiServices.check#WikiPageType" out-map="fileType"
+            <if condition="editorSave"><then>
+                <service-call disable-authz="true" name="org.moqui.resource.WikiServices.check#WikiPageType" out-map="fileType"
                     in-map="{location:pageReference.location}"/>
+            </then><else>
+                <service-call name="org.moqui.resource.WikiServices.check#WikiPageType" out-map="fileType"
+                    in-map="{location:pageReference.location}"/>
+            </else></if>
             <if condition="ec.message.hasError()"><return/></if>
             <set field="wikiType" from="fileType.wikiType"/>
 
@@ -1123,8 +1149,13 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             </script>
             <if condition="updatedPage">
-                <service-call name="create#moqui.resource.wiki.WikiPageHistory" in-map="{wikiPageId:wikiPageId, userId:historyUserId,
+                <if condition="editorSave"><then>
+                    <service-call disable-authz="true" name="create#moqui.resource.wiki.WikiPageHistory" in-map="{wikiPageId:wikiPageId, userId:historyUserId,
                         changeDateTime:ec.user.nowTimestamp, versionName:versionName, versionNote:versionNote}"/>
+                </then><else>
+                    <service-call name="create#moqui.resource.wiki.WikiPageHistory" in-map="{wikiPageId:wikiPageId, userId:historyUserId,
+                        changeDateTime:ec.user.nowTimestamp, versionName:versionName, versionNote:versionNote}"/>
+                </else></if>
                 <if condition="wikiType == 'excalidraw'"><script><![CDATA[
                     const attachments = pageReference.getChild('_attachments')
                     const svg = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardScene.js').preview(boardScene, attachments)
@@ -1132,7 +1163,11 @@ along with this software (see the LICENSE.md file). If not, see
                     if (versionName) attachments.getChild('_board-' + encodeURIComponent(versionName) + '.svg').putText(svg)
                 ]]></script></if>
                 <!-- the page's links: a text that cannot be read for links is logged, and the save stands -->
-                <service-call name="org.moqui.resource.WikiServices.index#WikiPageLinks" in-map="{wikiPageId:wikiPageId, pageText:pageText}"/>
+                <if condition="editorSave"><then>
+                    <service-call disable-authz="true" name="org.moqui.resource.WikiServices.index#WikiPageLinks" in-map="{wikiPageId:wikiPageId, pageText:pageText}"/>
+                </then><else>
+                    <service-call name="org.moqui.resource.WikiServices.index#WikiPageLinks" in-map="{wikiPageId:wikiPageId, pageText:pageText}"/>
+                </else></if>
             </if>
             <if condition="createdRecord">
                 <service-call name="org.moqui.resource.WikiServices.resolve#WikiPageLinksTo" in-map="{wikiPageId:wikiPageId}"/></if>
@@ -2461,8 +2496,10 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 const room = ec.entity.find('moqui.chat.ChatRoom').condition('wikiSpaceId',wikiSpaceId).one()
                 if (room) {
-                    const rights = userId && ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
-                        .parameters({chatRoomId:room.chatRoomId,userId}).call()
+                    const call = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
+                        .parameters({chatRoomId:room.chatRoomId,userId})
+                    const internal = authzOff && current && ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').editorSave()
+                    const rights = userId && (internal ? call.disableAuthz() : call).call()
                     // a room's boards are seen by whoever may read the room (a public or record room's readers too) and
                     // changed by its members who may post
                     const member = !!rights?.isMember && !rights.member?.leftDate
@@ -2956,8 +2993,10 @@ along with this software (see the LICENSE.md file). If not, see
                 const space = ec.entity.find('moqui.resource.wiki.WikiSpace').condition('wikiSpaceId', page.wikiSpaceId).useCache(true).one()
                 if (space == null || !space.rootPageLocation) return
                 // the page's file at its exact path, not a page of that name elsewhere in the space
-                const fileOut = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageFile')
-                        .parameters({rootPageLocation: space.rootPageLocation, pagePath: page.pagePath || ''}).call()
+                const call = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageFile')
+                        .parameters({rootPageLocation: space.rootPageLocation, pagePath: page.pagePath || ''})
+                const internal = ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').editorSave()
+                const fileOut = (internal ? call.disableAuthz() : call).call()
                 const pageRef = fileOut?.pageReference
                 let text = pageText
                 if (text == null) text = pageRef?.exists ? (pageRef.getText() ?? '') : ''

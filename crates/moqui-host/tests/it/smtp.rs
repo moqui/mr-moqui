@@ -89,7 +89,9 @@ fn sync(name: &str, parameters: &[(&str, Value)]) -> BTreeMap<String, Value> {
         .iter()
         .map(|(name, value)| ((*name).to_string(), value.clone()))
         .collect();
-    let result = moqui_core::service::sync(name, &parameters).unwrap();
+    let result = crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", || {
+        moqui_core::service::sync(name, &parameters).unwrap()
+    });
     let errors = moqui_core::context::ExecutionContext::with_current(|ctx| {
         let text = ctx.message().errors().join("\n");
         ctx.message().clear();

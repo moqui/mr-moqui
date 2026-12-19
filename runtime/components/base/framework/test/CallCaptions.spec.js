@@ -14,6 +14,7 @@ const SESSION = "moqui.call.CallSession"
 const LEG = "moqui.call.CallLeg"
 const MODEL = "captions-spec-whisper"
 const ENDPOINT = "captions-spec-audio"
+const callAccess = ec.resource.script("component://framework/test/CallAccess.js")
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -28,8 +29,7 @@ function as(userId, name, parameters) {
     let out = {}
     let thrown = ""
     try {
-        // as the Calls screen's transitions call them: the services check the signed-in user's part in the call
-        out = sys(() => ec.service.sync().name(name).parameters(parameters || {}).call()) || {}
+        out = callAccess.invoke(name, parameters)
     } catch (err) {
         thrown = String(err.message || err)
     }
@@ -109,7 +109,10 @@ let theCall = null
 spec({
     stepwise: true,
     setupSpec() {
-        for (const id of [A, B, C]) makeUser(id)
+        for (const id of [A, B, C]) {
+            makeUser(id)
+            sys(() => callAccess.grant(id))
+        }
         endAll()
         sys(() => call("org.moqui.call.CallServices.register#MediaNode", {instanceId: NODE, mediaAddress: "127.0.0.1:10000"}))
         const started = as(A, "org.moqui.call.CallServices.start#Call", {calleeUserIdList: [B], idempotencyKey: "captions-spec-1"})

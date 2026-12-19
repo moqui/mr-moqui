@@ -30,8 +30,15 @@ function normalPath(path) {
         .map(part => part.normalize("NFC"))
         .join("/")
 }
+// The socket may save an existing page as its editor without a screen. Only the named reads
+// under that internal save use its authorization. The page type list still checks DATABASE_ADMIN.
+function editorSave() {
+    return ec.user.userId && ec.artifactExecution.authzDisabled() && Array.from(ec.artifactExecution.getStack())
+        .some(frame => frame.typeEnumId === "AT_SERVICE" && frame.name === "org.moqui.resource.WikiServices.update#WikiPage")
+}
 function pageTypes() {
-    const types = ec.service.sync().name("org.moqui.resource.WikiServices.get#WikiPageTypes").call() || {}
+    const call = ec.service.sync().name("org.moqui.resource.WikiServices.get#WikiPageTypes")
+    const types = (editorSave() ? call.disableAuthz() : call).call() || {}
     return Array.from(types.plainTypeList || [])
         .concat(Array.from(types.scriptTypeList || []))
         .concat(["markdown"])
@@ -118,4 +125,4 @@ function hasChildPages(pageRef, folder, pageNameOf = namer()) {
     }
 }
 
-;({normalPath, pageNameOf, namer, pageOfFile, isFolderRoot, isReadme, folderText, childPages, hasChildPages})
+;({editorSave, normalPath, pageNameOf, namer, pageOfFile, isFolderRoot, isReadme, folderText, childPages, hasChildPages})

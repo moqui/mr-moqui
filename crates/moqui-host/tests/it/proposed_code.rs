@@ -145,6 +145,21 @@ fn proposed_code_reads_nothing_that_its_writer_may_not() {
     {
         let _authz = context.disable_authz();
         let facade = factory.entity().unwrap();
+        // Exercise the proposed-code sandbox even when its writer holds the service grants,
+        // including the entity-auto create used as the positive control.
+        moqui_core::user::internal_login_user("john.doe").unwrap();
+        for (kind, name) in [
+            ("AT_SERVICE", "org.moqui.dev.ComponentServices.get#ConfFile"),
+            ("AT_SERVICE", "org.moqui.devaide.WorkspaceServices.get#File"),
+            ("AT_ENTITY", "moqui.basic.EnumerationType"),
+        ] {
+            let mut grant = facade.make_value("moqui.security.ArtifactGroupMember").unwrap();
+            grant.set("artifactGroupId", moqui_lib::object::Value::string("PLAN_ENUMS"));
+            grant.set("artifactName", moqui_lib::object::Value::string(name));
+            grant.set("artifactTypeEnumId", moqui_lib::object::Value::string(kind));
+            grant.create(&facade).unwrap();
+        }
+        moqui_core::user::logout_local().unwrap();
         let mut row = facade.make_value("moqui.dev.DevAideServer").unwrap();
         for (name, value) in [("serverId", "SERVER"), ("tasksKey", "SECRET")] {
             row.set(name, moqui_lib::object::Value::string(value));

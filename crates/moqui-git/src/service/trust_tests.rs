@@ -92,7 +92,12 @@ fn services_that_trusted_their_caller_check_it() {
 
     // the framework's own: a rule's, a job's or the queue's call, with authorization disabled
     type Refused<'a> = (&'a str, Vec<(&'a str, Value)>, &'a str);
-    let refused: [Refused; 6] = [
+    let refused: [Refused; 7] = [
+        (
+            "org.moqui.git.GitServices.queue#GitRepositoryMirrorPushes",
+            vec![("repositoryId", s("site"))],
+            "gitECA rule only",
+        ),
         (
             "org.moqui.git.GitServices.queue#GitWebhookPush",
             vec![("repositoryId", s("site")), ("userId", s(READER))],

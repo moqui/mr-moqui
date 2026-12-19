@@ -335,11 +335,12 @@ fn resolve_dataset(ec: &ExecutionContext, id: &str, resolve_rows: bool) -> Resul
         }
         // a registered scope policy is the engine's own reviewed code, computed from the signed-in viewer, so the viewer
         // needs no grant of the service; any other row-filter service is called with the viewer's authorization
-        let _policy = business::registered_policy(ec, service)?.then(|| ec.disable_authz());
+        let registered = business::registered_policy(ec, service)?;
         let result = moqui_core::service::call::sync_checked(
             service,
             &policy_parameters,
             &moqui_core::service::call::CallOptions {
+                disable_authz: registered,
                 ignore_previous_error: true,
                 no_remember_parameters: true,
                 ..Default::default()

@@ -236,9 +236,13 @@ along with this software (see the LICENSE.md file). If not, see
                 } else if (visibility === 'CrvRecord' && row.recordEntityName && row.recordId) {
                     // the record's visibility is the app's: asked as the user, with the caller's authorization (another
                     // user, internal work only, is asked for as that user)
-                    const out = ec.service.sync().name('org.moqui.chat.ChatServices.check#RecordVisible')
+                    const check = ec.service.sync().name('org.moqui.chat.ChatServices.check#RecordVisible')
                             .parameters({recordEntityName: row.recordEntityName, recordId: row.recordId,
-                                userId: userId !== currentUserId ? userId : null}).call()
+                                userId: userId !== currentUserId ? userId : null})
+                    // The earlier guard allows another identity only for an internal request. The record
+                    // policy still runs as that user with authorization on.
+                    if (userId !== currentUserId && ec.artifactExecution.authzDisabled()) check.disableAuthz()
+                    const out = check.call()
                     if (out && out.recordVisible === true) level = 1
                 }
                 canJoin = level === 1 && !isArchived
@@ -269,7 +273,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
-    <service verb="check" noun="RecordVisible" type="rust" location="moqui_core::service::chat::check_record_visible" transaction="ignore">
+    <service verb="check" noun="RecordVisible" authz-action="view" type="rust" location="moqui_core::service::chat::check_record_visible" transaction="ignore">
         <description>Whether the current user may see a record, so they may read and join the room bound to it: the
             service the user's qapps theme names in STRT_RECORD_VISIBLE_SERVICE (found as the shell counts service is) is
             called as the user, with the caller's authorization and entity filters, with recordEntityName, recordId and
@@ -438,8 +442,10 @@ along with this software (see the LICENSE.md file). If not, see
             if (open.length) {
                 ec.message.pushErrors()
                 try {
+                    // The invite route has no app grant. Ask only the refusal hooks for the users left
+                    // after the relationship checks. The dispatcher resolves the sender's own apps.
                     const out = ec.service.sync().name('org.moqui.ui.ShellServices.call#Providers').parameters({hook: hookName,
-                        parameters: {userIdList: open}}).call() || {}
+                        parameters: {userIdList: open}}).disableAuthz().call() || {}
                     if (out.unavailable !== true) {
                         if (Array.from(out.failedParts || []).length) {
                             ec.logger.warn(`The ${hookName} providers failed for ${open.join(', ')}: every one is refused`)
@@ -761,8 +767,14 @@ along with this software (see the LICENSE.md file). If not, see
             if (!row) return
             const threadRoot = row.threadRootEventSeq != null ? Number(row.threadRootEventSeq) : null
             // the room's change of the message, for a reader who missed the push (it locks the room)
-            const recorded = ec.service.sync().name('org.moqui.chat.ChatServices.record#RoomChange').parameters({chatRoomId: chatRoomId,
-                eventSeq: eventSeq, change: {cause: 'update', threadRootEventSeq: threadRoot}}).call()
+            const change = ec.service.sync().name('org.moqui.chat.ChatServices.record#RoomChange').parameters({chatRoomId: chatRoomId,
+                eventSeq: eventSeq, change: {cause: 'update', threadRootEventSeq: threadRoot}})
+            // A SIM receipt reaches this internal push outside the Comms screen. Record only the
+            // change of the event resolved above, with its actual thread.
+            if (ec.artifactExecution.authzDisabled() && Array.from(ec.artifactExecution.getStack())
+                    .filter(frame => frame.typeEnumId === 'AT_SERVICE')[1]?.name === 'org.moqui.chat.ChatBridgeServices.push#DeliveryState')
+                change.disableAuthz()
+            const recorded = change.call()
             if (ec.message.hasError()) return
             const room = ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', chatRoomId).one()
             const isDirect = room.roomTypeEnumId === 'CrtDirect'
@@ -2901,7 +2913,12 @@ along with this software (see the LICENSE.md file). If not, see
                         visibilityEnumId: roomRow.visibilityEnumId, recordEntityName: roomRow.recordEntityName ?? null, recordId: roomRow.recordId ?? null,
                         agentsReadExternal: roomRow.agentsReadExternal ?? null}}
             } else {
-                access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameters({chatRoomId: chatRoomId, userId: sender}).call()
+                // A server reply can be from the node. Check that sender's own membership in this
+                // room, preserving the internal authority required by the sender check above.
+                const roomAccess = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
+                        .parameters({chatRoomId, userId: sender})
+                if (sender !== me && ec.artifactExecution.authzDisabled()) roomAccess.disableAuthz()
+                access = roomAccess.call()
                 if (ec.message.hasError()) return
                 if (!access.canRead) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
                 if (!access.isMember) { ec.message.addError(ec.l10n.localize('Join the room to post in it')); return }
@@ -3313,7 +3330,9 @@ along with this software (see the LICENSE.md file). If not, see
                     roomName: roomRow.roomName ?? null, visibilityEnumId: roomRow.visibilityEnumId, recordEntityName: roomRow.recordEntityName ?? null,
                     recordId: roomRow.recordId ?? null}}
             } else {
-                access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameters({chatRoomId: chatRoomId, userId: me}).call()
+                const roomAccess = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameters({chatRoomId, userId: me})
+                if (me !== ec.user.userId && ec.artifactExecution.authzDisabled()) roomAccess.disableAuthz()
+                access = roomAccess.call()
                 if (ec.message.hasError()) return
             }
             if (!access.canRead) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
@@ -3503,7 +3522,9 @@ along with this software (see the LICENSE.md file). If not, see
                     roomName: roomRow.roomName ?? null, visibilityEnumId: roomRow.visibilityEnumId, recordEntityName: roomRow.recordEntityName ?? null,
                     recordId: roomRow.recordId ?? null}}
             } else {
-                access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameters({chatRoomId: chatRoomId, userId: me}).call()
+                const roomAccess = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameters({chatRoomId, userId: me})
+                if (me !== ec.user.userId && ec.artifactExecution.authzDisabled()) roomAccess.disableAuthz()
+                access = roomAccess.call()
                 if (ec.message.hasError()) return
             }
             if (!access.canRead) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
@@ -3996,7 +4017,9 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('One types as oneself')); return }
                 me = userId
             }
-            const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameters({chatRoomId: chatRoomId, userId: me}).call()
+            const lookup = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameters({chatRoomId: chatRoomId, userId: me})
+            if (me !== ec.user.userId && ec.artifactExecution.authzDisabled()) lookup.disableAuthz()
+            const access = lookup.call()
             if (ec.message.hasError()) return
             if (!access.canPost) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
             const isDirect = access.room.roomTypeEnumId === 'CrtDirect'
@@ -5345,7 +5368,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!['approval', 'question', 'reply', 'waiting'].includes(kind)) { ec.message.addError(`An agent card is an approval, a question, a reply or a wait, not ${kind}`); return }
             const html = body ? String(body) : '<p>' + escape(bodyText || assist.summary || assist.title || kind) + '</p>'
             const sent = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({chatRoomId: chatRoomId,
-                senderUserId: senderUserId, body: html, threadRootEventSeq: threadRootEventSeq ?? null}).call()
+                senderUserId: senderUserId, body: html, threadRootEventSeq: threadRootEventSeq ?? null}).disableAuthz().call()
             if (ec.message.hasError()) return
             eventSeq = sent.eventSeq
             const row = ec.entity.find('moqui.chat.ChatEvent').condition('chatRoomId', chatRoomId).condition('eventSeq', eventSeq).one()

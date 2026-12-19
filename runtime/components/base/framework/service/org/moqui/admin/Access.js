@@ -80,6 +80,7 @@ function auditReason(reason, fields) {
 }
 
 // ===== the effective seals and the registry =====
+const grantGuard = ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
 const privilegedIds = () => new Set(Array.from(UserSecurityChecks.privilegedGroups()))
 const sealedIds = () => new Set(Array.from(UserSecurityChecks.sealedPermissions()))
 // The registered bundles in use: enabled rows whose group exists; a row naming a missing group is logged by name and left out.
@@ -99,9 +100,10 @@ function bundles() {
 // A bundle the actor may assign or grant from: one naming a delegable permission only by its holders, and a privileged
 // group's bundle only by a member of it, so a privileged group's permissions and bindings are not granted to another group by
 // a non-member (a custom group given BOSS_ADMIN_BACKUP's permissions would be BOSS_ADMIN_BACKUP without its membership rule).
-const delegable = (bundle, privileged = privilegedIds()) =>
+const eligible = (bundle, privileged) =>
     (!bundle.delegablePermissionId || ec.user.hasPermission(bundle.delegablePermissionId)) &&
     (!privileged.has(bundle.userGroupId) || ec.user.isInGroup(bundle.userGroupId))
+const delegable = (bundle, privileged = privilegedIds()) => eligible(bundle, privileged) && grantGuard.mayGive(bundle.userGroupId)
 // A custom group: one an access administrator created, of a registered purpose (a UserGroupType with optionIndicator Y).
 function purposes() {
     return rows("moqui.basic.Enumeration", {enumTypeId: "UserGroupType", optionIndicator: "Y"}).sort(
@@ -127,7 +129,7 @@ function ownPrivilegedRefusal(account, groupId, privileged = privilegedIds(), se
     if (!account || account.userId !== ec.user.userId || adminMember()) return null
     const sealedGrant = rows(GRANT, {userGroupId: groupId}).some(row => current(row) && sealed.has(row.userPermissionId))
     const sensitive = sensitiveBundle(groupId)
-    const unheld = unheldSensitive(groupId, sealed)
+    const unheld = grantGuard.protectedRows([groupId]).length ? "protected organization access" : unheldSensitive(groupId, sealed)
     if (!privileged.has(groupId) && !sealedGrant && !sensitive && !unheld) return null
     const what = privileged.has(groupId)
         ? " is a privileged group"
@@ -156,8 +158,9 @@ function unheldSensitive(groupId, sealed = sealedIds()) {
         row => current(row, at) && sensitivePermission(row.userPermissionId) && !ec.user.hasPermission(row.userPermissionId)
     )
     if (permission) return permission.userPermissionId
-    const filtersOf = row => new Set(rows(AUTHZ_FILTER, {artifactAuthzId: row.artifactAuthzId}).map(filter => filter.entityFilterSetId))
+    const filtersOf = row => new Set(bindingKeys(row.artifactAuthzId))
     const mine = new Set(Array.from(ec.user.getUserGroupIdSet() || []).map(String))
+    const withheld = new Set(ec.user.withheldArtifactGroupIds() || [])
     // whether a binding of type and action with the row rules filters reaches as far as row
     const reachesAs = (type, action, filters, row) => {
         if (type !== row.authzTypeEnumId && type !== "AUTHZT_ALWAYS") return false
@@ -171,7 +174,7 @@ function unheldSensitive(groupId, sealed = sealedIds()) {
         reachesAs(
             registration.authzTypeEnumId || "AUTHZT_ALLOW",
             registration.authzActionEnumId || "AUTHZA_ALL",
-            registeredFilterSetIds(registration),
+            registeredFilters(registration).map(bindingKey),
             row
         )
     const sensitiveBinding = row => {
@@ -185,7 +188,7 @@ function unheldSensitive(groupId, sealed = sealedIds()) {
         row =>
             row.authzTypeEnumId !== "AUTHZT_DENY" &&
             sensitiveBinding(row) &&
-            !rows(AUTHZ, {artifactGroupId: row.artifactGroupId}).some(held => mine.has(String(held.userGroupId)) && reaches(held, row))
+            !rows(AUTHZ, {artifactGroupId: row.artifactGroupId}).some(held => !withheld.has(held.artifactGroupId) && !held.authzServiceName && mine.has(String(held.userGroupId)) && reaches(held, row))
     )
     return binding ? "the artifact group " + binding.artifactGroupId : null
 }
@@ -213,8 +216,10 @@ function groupRefusal(group, registry = bundles(), privileged = privilegedIds())
             reason: groupId + " is a privileged group: only a member of it may change it or its members"
         }
     const bundle = registry.get(groupId)
-    if (bundle && !delegable(bundle, privileged))
+    if (bundle?.delegablePermissionId && !ec.user.hasPermission(bundle.delegablePermissionId))
         return {reasonCode: "NOT_DELEGABLE", reason: groupId + " is assigned only by holders of " + bundle.delegablePermissionId}
+    if (!grantGuard.mayGive(groupId))
+        return {reasonCode: "SEALED_GRANT", reason: groupId + " carries protected organization access"}
     if (!bundle && !isCustom(group) && !(privileged.has(groupId) && ec.user.isInGroup(groupId)))
         return {
             reasonCode: "UNREGISTERED_BUNDLE",
@@ -328,12 +333,48 @@ function findGroups(p) {
 
 // The filter sets bound to an artifact binding, and the filter sets a bundle's registered binding carries
 // (CapabilityBundleArtifactFilter rows).
+const bindingKey = filter => JSON.stringify([filter.entityFilterSetId, filter.applyCond || null])
+const bindingKeys = artifactAuthzId => rows(AUTHZ_FILTER, {artifactAuthzId}).map(bindingKey).sort()
 const filterSetIds = artifactAuthzId =>
     rows(AUTHZ_FILTER, {artifactAuthzId})
         .map(filter => filter.entityFilterSetId)
         .sort()
-const registeredFilterSetIds = registration =>
+const registeredFilters = registration =>
     rows(BUNDLE_ARTIFACT_FILTER, {userGroupId: registration.userGroupId, artifactGroupId: registration.artifactGroupId})
+// A registry entry can outlive its original grant or its filters. For an active-only binding, check the
+// authority about to be copied against a live grant of the actor, including one held through a custom group.
+// Extra row restrictions on the held grant cannot be dropped. Conditions are compared as part of each rule.
+function mayCopyBinding(definition, filters) {
+    let active = false
+    for (const filter of filters) {
+        const set = one("moqui.security.EntityFilterSet", {entityFilterSetId: filter.entityFilterSetId})
+        if (set?.organizationScope === "Member" && !filter.applyCond && !set.applyCond) return null
+        if (set?.organizationScope === "Active") active = true
+    }
+    if (!active) return null
+    if (grantGuard.fullAdmin()) return true
+    if (!ec.user.hasPermission(MANAGE) || ec.user.isPermissionWithheld("INSTANCE_ADMIN") ||
+        Array.from(ec.user.withheldArtifactGroupIds() || []).includes(definition.artifactGroupId)) return false
+    const wanted = new Set(filters.map(bindingKey))
+    const members = rows("moqui.security.ArtifactGroupMember", {artifactGroupId: definition.artifactGroupId})
+    if (!members.length) return false
+    const effective = row => members.every(member => {
+        // A pattern has no single name to probe. An ordinary allow could be overridden by a more specific denial.
+        if (member.nameIsPattern === "Y" || member.filterMap) return row.authzTypeEnumId === "AUTHZT_ALWAYS"
+        const action = definition.authzActionEnumId || "AUTHZA_ALL"
+        // An all-actions allow can still lose to a denial limited to a single action.
+        const actions = action !== "AUTHZA_ALL" ? [action] : member.artifactTypeEnumId === "AT_XML_SCREEN" ? ["AUTHZA_VIEW"]
+            : ["AUTHZA_ALL", "AUTHZA_VIEW", "AUTHZA_CREATE", "AUTHZA_UPDATE", "AUTHZA_DELETE"]
+        return actions.every(id => ec.artifactExecution.isPermittedOwn(member.artifactName, member.artifactTypeEnumId, id, row.artifactAuthzId))
+    })
+    return grantGuard.protectedRows(Array.from(ec.user.getUserGroupIdSet() || [])).some(row =>
+        row.artifactGroupId === definition.artifactGroupId && !row.authzServiceName &&
+        (row.authzTypeEnumId === "AUTHZT_ALWAYS" || row.authzTypeEnumId === (definition.authzTypeEnumId || "AUTHZT_ALLOW")) &&
+        (row.authzActionEnumId === "AUTHZA_ALL" || row.authzActionEnumId === (definition.authzActionEnumId || "AUTHZA_ALL")) &&
+        bindingKeys(row.artifactAuthzId).every(key => wanted.has(key)) && effective(row))
+}
+const registeredFilterSetIds = registration =>
+    registeredFilters(registration)
         .map(filter => filter.entityFilterSetId)
         .sort()
 // The revision of a group's grants: its permission and artifact rows as they are, with each binding's filter sets, so a preview
@@ -349,7 +390,7 @@ function grantRevision(groupId) {
                 row.artifactGroupId,
                 row.authzTypeEnumId,
                 stamp(row),
-                filterSetIds(row.artifactAuthzId).join("+")
+                bindingKeys(row.artifactAuthzId).join("+")
             ].join("|")
         )
         .sort()
@@ -758,12 +799,11 @@ function evaluate(group, changes) {
                 (!bundleGroupId || row.userGroupId === bundleGroupId) &&
                 delegableBundles.some(bundle => bundle.userGroupId === row.userGroupId)
         ) || null
+    const mayCopy = row => eligible(registry.get(row.userGroupId), privileged) &&
+        (mayCopyBinding(row, registeredFilters(row)) ?? grantGuard.mayGive(row.userGroupId))
     const registeredArtifact = (artifactGroupId, bundleGroupId) =>
         rows(BUNDLE_ARTIFACT, {artifactGroupId}).find(
-            row =>
-                registry.has(row.userGroupId) &&
-                (!bundleGroupId || row.userGroupId === bundleGroupId) &&
-                delegableBundles.some(bundle => bundle.userGroupId === row.userGroupId)
+            row => registry.has(row.userGroupId) && (!bundleGroupId || row.userGroupId === bundleGroupId) && mayCopy(row)
         ) || null
     const grants = rows(GRANT, {userGroupId: group.userGroupId})
     const authz = rows(AUTHZ, {userGroupId: group.userGroupId})
@@ -807,7 +847,7 @@ function evaluate(group, changes) {
             return result
         }
         if (change.kind === "scope")
-            return evaluateScope(change, result, refuse, {registry, delegableBundles, authz, changes, registeredArtifact})
+            return evaluateScope(change, result, refuse, {registry, mayCopy, authz, changes, registeredArtifact})
         // an artifact binding: only a registered one, added or ended with the type the bundle registers, never a deny
         const definition = registeredArtifact(change.id, change.bundleGroupId)
         result.label = one("moqui.security.ArtifactGroup", {artifactGroupId: change.id})?.description || change.id
@@ -841,7 +881,7 @@ function evaluateScope(change, result, refuse, context) {
             row =>
                 context.registry.has(row.userGroupId) &&
                 (!change.bundleGroupId || row.userGroupId === change.bundleGroupId) &&
-                context.delegableBundles.some(bundle => bundle.userGroupId === row.userGroupId) &&
+                context.mayCopy(row) &&
                 registeredFilterSetIds(row).includes(change.filterSetId)
         ) || null
     if (!definition || !set)
@@ -885,6 +925,9 @@ function evaluateScope(change, result, refuse, context) {
                 ", a row rule no registered bundle names for it; an instance administrator changes it in Tools"
         )
     const missing = bindings.filter(row => !filterSetIds(row.artifactAuthzId).includes(change.filterSetId))
+    const rule = registeredFilters(definition).find(filter => filter.entityFilterSetId === change.filterSetId)
+    if (missing.some(row => mayCopyBinding(row, rows(AUTHZ_FILTER, {artifactAuthzId: row.artifactAuthzId}).concat(rule)) === false))
+        return refuse("SEALED_GRANT", "This row rule would grant protected organization access")
     result.before = bindings.length && !missing.length ? "bound" : "not bound"
     result.after = "bound"
     if (bindings.length && !missing.length) result.noChange = true
@@ -996,7 +1039,12 @@ function applyGrants(p) {
             })) {
                 if (filterSetIds(row.artifactAuthzId).includes(change.filterSetId)) continue
                 const filter = ec.entity.makeValue(AUTHZ_FILTER)
-                filter.setFields({artifactAuthzId: row.artifactAuthzId, entityFilterSetId: change.filterSetId}, true, null, null)
+                const registered = one(BUNDLE_ARTIFACT_FILTER, {userGroupId: change.bundleGroupId,
+                    artifactGroupId: change.id, entityFilterSetId: change.filterSetId})
+                if (!registered || mayCopyBinding(row, rows(AUTHZ_FILTER, {artifactAuthzId: row.artifactAuthzId}).concat(registered)) === false)
+                    throw new Error("The registered row rule is unavailable or would grant protected organization access")
+                filter.setFields({artifactAuthzId: row.artifactAuthzId, entityFilterSetId: change.filterSetId,
+                    applyCond: registered.applyCond}, true, null, null)
                 filter.create()
                 // the filter rows are not audit-logged: the bound row rule is recorded here, none before, the set after
                 ec.service
@@ -1020,6 +1068,8 @@ function applyGrants(p) {
             if (bound) added++
         } else if (change.action === "add") {
             const definition = one(BUNDLE_ARTIFACT, {userGroupId: change.bundleGroupId, artifactGroupId: change.id})
+            const filters = registeredFilters(definition)
+            if (mayCopyBinding(definition, filters) === false) throw new Error("Protected organization access cannot be delegated")
             const value = ec.entity.makeValue(AUTHZ)
             value.setFields(
                 {
@@ -1034,9 +1084,9 @@ function applyGrants(p) {
             )
             value.setSequencedIdPrimary()
             value.create()
-            for (const filterSetId of registeredFilterSetIds(definition)) {
+            for (const {entityFilterSetId, applyCond} of filters) {
                 const filter = ec.entity.makeValue(AUTHZ_FILTER)
-                filter.setFields({artifactAuthzId: value.artifactAuthzId, entityFilterSetId: filterSetId}, true, null, null)
+                filter.setFields({artifactAuthzId: value.artifactAuthzId, entityFilterSetId, applyCond}, true, null, null)
                 filter.create()
             }
             added++

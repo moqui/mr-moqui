@@ -95,8 +95,7 @@ spec({
             make("moqui.security.UserGroup", {userGroupId, description: "Spec backups " + key})
             make("moqui.security.UserGroupMember", {userGroupId, userId: users[key], fromDate: 0})
         }
-        for (const userPermissionId of ["ADMIN_BACKUP_VIEW", "ADMIN_BACKUP_RUN"])
-            make("moqui.security.UserGroupPermission", {userGroupId: groups.run, userPermissionId, fromDate: 0})
+        make("moqui.security.UserGroupPermission", {userGroupId: groups.run, userPermissionId: "ADMIN_BACKUP_RUN", fromDate: 0})
         make("moqui.security.UserGroupPermission", {userGroupId: groups.view, userPermissionId: "ADMIN_BACKUP_VIEW", fromDate: 0})
         clearRuns()
     },
@@ -129,6 +128,12 @@ feature("coverage says what the runs recorded: only a run that wrote its archive
             invoke(B + "run#Backup", {reason: "Spec"})
         ])
         out.viewerRun = as(users.view, () => invoke(B + "run#Backup", {reason: "Spec"}))
+        out.viewerGrant = as(users.view, () => ec.artifactExecution.isPermittedOwn(B + "get#Coverage", "AT_SERVICE", "view"))
+        out.runGrant = as(users.view, () => ec.artifactExecution.isPermittedOwn(B + "run#Backup", "AT_SERVICE", "all"))
+        out.uncheckedRun = as(users.view, () => {
+            ec.artifactExecution.disableAuthz()
+            return invoke(B + "run#Backup", {reason: "Spec"})
+        })
         as(users.view, () => {
             out.never = invoke(B + "get#Coverage")
             ec.artifactExecution.disableAuthz()
@@ -164,8 +169,10 @@ feature("coverage says what the runs recorded: only a run that wrote its archive
     },
     then(out) {
         // reading needs the view permission, asking the run permission
-        for (const refused of out.stranger) assert(has(refused.error, /ADMIN_BACKUP_(VIEW|RUN) is required/), refused.error)
-        assert(has(out.viewerRun.error, /ADMIN_BACKUP_RUN is required/), out.viewerRun.error)
+        for (const refused of out.stranger) assert(has(refused.error, /not authorized for AT_SERVICE.*BackupServices/), refused.error)
+        assert(has(out.viewerRun.error, /not authorized for AT_SERVICE.*run#Backup/), out.viewerRun.error)
+        assert(out.viewerGrant === true && out.runGrant === false)
+        assert(has(out.uncheckedRun.error, /ADMIN_BACKUP_RUN is required/), out.uncheckedRun.error)
         assert(out.never.mayRun === false && out.never.canRun === false)
         // nothing has run: not a success, the seeded job paused, no mirror, and the warning there whatever the state
         const never = out.never.coverage

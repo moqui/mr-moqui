@@ -51,6 +51,7 @@ const NODE: &str = "local-s2s";
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserAccount userId="EDGE_S2S_ANN" username="edge.s2s.ann" userFullName="Ann Federated"/>
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="EDGE_S2S_ANN" fromDate="0"/>
 </entity-facade-xml>"#;
 
 fn testdata(name: &str) -> PathBuf {

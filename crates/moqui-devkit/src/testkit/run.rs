@@ -1120,7 +1120,7 @@ fn run_thread(
     args: &str,
     transaction: bool,
 ) -> Result<String, String> {
-    let context = factory.new_context();
+    let context = factory.new_spec_context();
     let _entered = context.enter();
     moqui_core::script::clear_context_stack();
     let body = || -> Result<String, moqui_lib::error::Error> {

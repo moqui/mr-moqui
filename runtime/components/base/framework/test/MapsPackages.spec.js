@@ -74,15 +74,16 @@ function as(userId, action) {
         ec.artifactExecution.disableAuthz()
     }
 }
-// signed in as the user with authorization off: the job's run, which no group is granted
-function asSignedIn(userId, action) {
-    ec.user.internalLoginUser(usernameOf(userId))
-    try {
-        return action()
-    } finally {
-        ec.message.clearErrors()
-        ec.user.internalLoginUser("john.doe")
-    }
+// Reproduce the scheduler's checked parent grant when driving a queued job directly in the spec.
+function asBuild(userId, action) {
+    return as(userId, () => {
+        ec.artifactExecution.push(S + "create#Package", "AT_SERVICE", "AUTHZA_CREATE", true)
+        try {
+            return action()
+        } finally {
+            ec.artifactExecution.pop()
+        }
+    })
 }
 // the package transition as the user, with a Range header when given
 function download(userId, packageId, revision, range) {
@@ -395,7 +396,7 @@ feature("one build at a time: a user's second refused, another user's waits its 
         out.cancel = as(OWNER, () => invoke(S + "cancel#Package", {packageId: "MAPS_PKG_CANCEL"}))
         out.asked = packageRow("MAPS_PKG_CANCEL").cancelRequested
         out.busyDelete = as(OWNER, () => invoke(S + "delete#Package", {packageId: "MAPS_PKG_CANCEL"}))
-        out.run = asSignedIn(OWNER, () => invoke(S + "build#Package", {packageId: "MAPS_PKG_CANCEL", buildKey: "SPECKEY"}))
+        out.run = asBuild(OWNER, () => invoke(S + "build#Package", {packageId: "MAPS_PKG_CANCEL", buildKey: "SPECKEY"}))
         out.cancelled = packageRow("MAPS_PKG_CANCEL").statusId
         out.cancelledFiles = buildFiles("MAPS_PKG_CANCEL")
         // the build's end gave the waiting one its turn: wait for that run to end whole (its row is Ready before it tells
@@ -421,9 +422,9 @@ feature("one build at a time: a user's second refused, another user's waits its 
         // asked for when the archive had another revision: it was registered again since; a run with a key the package
         // does not hold writes nothing. Its jobRunId is the live fake run, so no scheduler starts it beside these calls
         packageOf("MAPS_PKG_REPLACED", {jobRunId: FAKE_RUN, sourceRevisionsJson: JSON.stringify({[VISIBLE]: "an-earlier-revision"})})
-        out.strayRun = asSignedIn(OWNER, () => invoke(S + "build#Package", {packageId: "MAPS_PKG_REPLACED", buildKey: "ANOTHERKEY"}))
+        out.strayRun = asBuild(OWNER, () => invoke(S + "build#Package", {packageId: "MAPS_PKG_REPLACED", buildKey: "ANOTHERKEY"}))
         out.strayStatus = packageRow("MAPS_PKG_REPLACED").statusId
-        out.replacedRun = asSignedIn(OWNER, () => invoke(S + "build#Package", {packageId: "MAPS_PKG_REPLACED", buildKey: "SPECKEY"}))
+        out.replacedRun = asBuild(OWNER, () => invoke(S + "build#Package", {packageId: "MAPS_PKG_REPLACED", buildKey: "SPECKEY"}))
         const replaced = packageRow("MAPS_PKG_REPLACED")
         out.replaced = {statusId: replaced.statusId, statusNote: String(replaced.statusNote || ""), location: replaced.location}
         out.replacedFiles = buildFiles("MAPS_PKG_REPLACED")

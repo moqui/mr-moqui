@@ -51,9 +51,10 @@ use moqui_db::sql::{insert, update, CompareOp, Condition};
 use moqui_lib::object::{basic_convert, to_plain_string, Value};
 use moqui_lib::sync::lock;
 
-use super::call::CallOptions;
+use super::call::{AsyncCall, CallOptions};
 use super::job_lease::{LocalClaim, LocalRuns};
 use super::pool::Shared;
+use super::queued_authz::Caller;
 use super::util::{field_text, now_stamp, reserve};
 use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
 use crate::entity::{EntityFacade, EntityValue};
@@ -61,12 +62,6 @@ use crate::transaction::{TransactionAttribute, TransactionManager};
 
 /// Marks a `ServiceJob` that is a queued fire-and-forget call, not a scheduled job.
 pub(crate) const QUEUE_PREFIX: &str = "ASYNC_QUEUE_";
-/// The `ServiceJobParameter` names a queued call stored before `queuedCall` kept its caller in: the user it runs as and
-/// the agent run it works for (the origin of its writes, which the agent triggers' loop guard reads). They are not
-/// passed to the service.
-const QUEUED_USERNAME: &str = "_moquiUsername";
-const QUEUED_AGENT_ID: &str = "_originAgentId";
-const QUEUED_RUN_ID: &str = "_originRunId";
 
 const SERVICE_JOB: &str = "moqui.service.job.ServiceJob";
 const JOB_PARAMETER: &str = "moqui.service.job.ServiceJobParameter";
@@ -141,9 +136,7 @@ pub(crate) struct JobRun {
     /// The lock's `lastRunTime` before this run, restored when the run fails.
     last_run_time: Value,
     delete_when_done: bool,
-    user_name: Option<String>,
-    /// The agent run that started it, which the run works for too (the agent triggers' loop guard).
-    origin: Option<crate::context::AgentOrigin>,
+    caller: Caller,
     /// `ServiceJob.topic`: a notification of this topic is sent when the run ends.
     topic: Option<String>,
     description: Option<String>,
@@ -686,21 +679,14 @@ fn dispatch(
     let stored_call = field_text(job, "queuedCall");
     // a stored call that does not read never will: the job is paused below, not tried again on every pass
     let mut unreadable = false;
-    let submitted = if queued && !stored_call.is_empty() {
-        QueuedCall::parse(&stored_call)
+    let submitted = if queued {
+        QueuedCall::read(&job_name, &field_text(job, "serviceName"), &stored_call)
             .inspect_err(|_| unreadable = true)
-            .map(|call| (call.parameters, call.user_name, call.origin, call.rules))
+            .map(|call| (call.parameters, call.caller, call.rules))
     } else {
-        job_parameters(facade, &job_name).map(|mut parameters| {
-            let (user_name, origin) = if queued {
-                take_caller(&mut parameters)
-            } else {
-                (None, None)
-            };
-            (parameters, user_name, origin, None)
-        })
+        job_parameters(facade, &job_name).map(|parameters| (parameters, Caller::default(), None))
     };
-    let submitted = submitted.and_then(|(parameters, user_name, origin, rules)| {
+    let submitted = submitted.and_then(|(parameters, caller, rules)| {
         let run = JobRun {
             job_name: job_name.clone(),
             service_name: field_text(job, "serviceName"),
@@ -710,8 +696,7 @@ fn dispatch(
             job_run_id: run_id.clone(),
             last_run_time: ready.last_run_time,
             delete_when_done: queued,
-            user_name,
-            origin,
+            caller,
             topic: Some(field_text(job, "topic")).filter(|topic| !topic.is_empty()),
             description: Some(field_text(job, "description")).filter(|text| !text.is_empty()),
             error_history_only: history_on_error,
@@ -758,9 +743,7 @@ fn dispatch(
 pub(crate) struct QueuedCall {
     pub(crate) service: String,
     pub(crate) parameters: BTreeMap<String, Value>,
-    /// The user it runs as and the agent run it works for (the agent triggers' loop guard).
-    pub(crate) user_name: Option<String>,
-    pub(crate) origin: Option<crate::context::AgentOrigin>,
+    pub(crate) caller: Caller,
     pub(crate) rules: Option<QueuedRules>,
 }
 
@@ -796,18 +779,18 @@ struct RulesPart<'a> {
 }
 
 /// A queued call as the JSON `queuedCall` holds: [`QueuedCall::to_json`], and the outbox's rows ([`rules_json`]).
-fn call_json(
-    parameters: &BTreeMap<String, Value>,
-    user_name: Option<&str>,
-    origin: Option<&crate::context::AgentOrigin>,
-    rules: Option<RulesPart<'_>>,
-) -> String {
+fn call_json(parameters: &BTreeMap<String, Value>, caller: &Caller, rules: Option<RulesPart<'_>>) -> String {
     let mut root = serde_json::Map::new();
     root.insert("parameters".into(), json_map(parameters));
-    if let Some(user_name) = user_name.filter(|name| !name.is_empty()) {
+    match &caller.proof {
+        Some(proof) => root.insert("authority".into(), serde_json::json!(proof)),
+        None if caller.install => root.insert("system".into(), "install".into()),
+        None => root.insert("system".into(), true.into()),
+    };
+    if let Some(user_name) = caller.user_name.as_deref() {
         root.insert("userName".into(), user_name.into());
     }
-    if let Some(origin) = origin {
+    if let Some(origin) = &caller.origin {
         // an origin that carries only a narrowing, or only a mesh mark, keeps no agent
         if !origin.agent_id.is_empty() {
             root.insert("agentId".into(), origin.agent_id.clone().into());
@@ -873,19 +856,15 @@ fn withheld_from_json(json: Option<&serde_json::Value>) -> Result<Option<Arc<cra
     Ok((!withheld.is_empty()).then(|| Arc::new(withheld)))
 }
 
-/// The tx rules `rules` of a call by `user_name` in the agent run `origin`, as a queued call's JSON, which
+/// The tx rules and their caller, as a queued call's JSON, which
 /// [`QueuedCall::parse`] reads back (the outbox's `queuedCall`, HL-025).
-pub(crate) fn rules_json(
-    rules: &super::pool::TxRules,
-    user_name: Option<&str>,
-    origin: Option<&crate::context::AgentOrigin>,
-) -> String {
+pub(crate) fn rules_json(rules: &super::pool::TxRules) -> String {
     let part = RulesPart {
         when: &rules.when,
         results: rules.results.as_ref(),
         authz: &rules.authz,
     };
-    call_json(&rules.parameters, user_name, origin, Some(part))
+    call_json(&rules.parameters, &rules.caller, Some(part))
 }
 
 impl QueuedCall {
@@ -895,39 +874,62 @@ impl QueuedCall {
             results: rules.results.as_ref(),
             authz: &rules.authz,
         });
-        call_json(&self.parameters, self.user_name.as_deref(), self.origin.as_ref(), rules)
+        call_json(&self.parameters, &self.caller, rules)
+    }
+
+    /// Verify the stored envelope before parsing identity or running any part of the call.
+    pub(crate) fn read(id: &str, service: &str, text: &str) -> Result<Self, Error> {
+        Self::parse(&super::queued_authz::verify(id, service, text)?)
     }
 
     /// The call stored in `text`. The service is the job's `serviceName`, so it is left empty here.
-    pub(crate) fn parse(text: &str) -> Result<Self, Error> {
+    fn parse(text: &str) -> Result<Self, Error> {
         let json: serde_json::Value =
             serde_json::from_str(text).map_err(|err| Error::new(format!("queued call is not JSON: {err}")))?;
         let field = |name: &str| json.get(name).and_then(serde_json::Value::as_str).map(str::to_string);
         let withheld = withheld_from_json(json.get("agentWithheld")).inspect_err(|err| {
             tracing::error!(error = %err, "a queued call's narrowing does not read; the call is refused");
         })?;
+        for key in ["agentFloorScope", "userName", "when"] {
+            if json.get(key).is_some() && field(key).is_none_or(|value| value.is_empty()) {
+                return Err(Error::new(format!("invalid queued {key}")));
+            }
+        }
         let floor_scope = field("agentFloorScope");
-        let origin = match (field("agentId"), withheld) {
-            (Some(agent_id), withheld) => Some(crate::context::AgentOrigin {
+        let agent = field("agentId");
+        let origin =
+            (agent.is_some() || withheld.is_some() || floor_scope.is_some()).then(|| crate::context::AgentOrigin {
                 mesh_session: None,
-                agent_id,
+                agent_id: agent.unwrap_or_default(),
                 run_id: field("agentRunId"),
                 withheld,
                 floor_scope,
-            }),
-            (None, Some(withheld)) => Some(crate::context::AgentOrigin {
-                mesh_session: None,
-                floor_scope,
-                ..crate::context::AgentOrigin::narrowing_only(withheld)
-            }),
-            (None, None) => None,
-        };
+            });
         let origin = with_mesh(origin, field("meshSession"));
+        let user_name = field("userName");
+        // Legacy calls without trusted identity metadata cannot be re-authorized. Leave them paused for inspection.
+        let (proof, install) = match (json.get("authority"), json.get("system")) {
+            (Some(proof), None) => (
+                Some(serde_json::from_value(proof.clone()).map_err(|_| Error::new("invalid queued authority"))?),
+                false,
+            ),
+            (None, Some(serde_json::Value::String(kind)))
+                if kind == "install" && user_name.is_none() && origin.is_none() =>
+            {
+                (None, true)
+            }
+            (None, Some(serde_json::Value::Bool(true))) if user_name.is_none() => (None, false),
+            _ => return Err(Error::new("missing or ambiguous queued authority")),
+        };
         Ok(Self {
             service: String::new(),
-            parameters: map_json(json.get("parameters")).unwrap_or_default(),
-            user_name: field("userName"),
-            origin,
+            parameters: map_json(json.get("parameters")).ok_or_else(|| Error::new("invalid queued parameters"))?,
+            caller: Caller {
+                user_name,
+                origin,
+                proof,
+                install,
+            },
             rules: field("when").map(|when| QueuedRules {
                 when,
                 results: map_json(json.get("results")),
@@ -1001,7 +1003,10 @@ pub(crate) fn persist_queued(factory: &Arc<ExecutionContextFactory>, call: &Queu
         job.set("paused", Value::string("N"));
         // Queued calls go after the jobs people scheduled.
         job.set("priority", Value::I32(9));
-        job.set("queuedCall", Value::string(call.to_json()));
+        job.set(
+            "queuedCall",
+            Value::string(super::queued_authz::sign(&name, &call.service, call.to_json())?),
+        );
         job.create(&facade)?;
         Ok(())
     })?;
@@ -1059,7 +1064,24 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
     crate::vault_hooks::refuse_leased(&format!("job {job_name}"), &parameters).map_err(Error::from)?;
     refuse_secret_named(&format!("job {job_name}"), &parameters)?;
     let history_on_error = error_history_only(&job);
-    let user_id = crate::user::current_user_id().ok().flatten();
+    let user_id = crate::user::current_user_id()?;
+    if job_name.starts_with(QUEUE_PREFIX) {
+        return Err(Error::new("A queued call can run only as its original caller"));
+    }
+    let service_name = field_text(&job, "serviceName");
+    let caller =
+        if user_id.is_some() || !ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) {
+            let AsyncCall::Run(call) = super::call::prepare_async(&service_name, &parameters)? else {
+                return Err(Error::new(format!("The job {job_name} failed input validation")));
+            };
+            parameters = call.parameters;
+            call.caller
+        } else {
+            Caller {
+                origin: super::pool::current_origin(),
+                ..Caller::default()
+            }
+        };
     // before a lock is claimed, so no failure past the claim leaves it held
     let tx = facade.transactions_for(JOB_RUN)?;
     let (run_id, claim, last_run_time) = if locked {
@@ -1081,15 +1103,14 @@ fn start_now(job_name: &str, extra: &BTreeMap<String, Value>, locked: bool) -> R
     let shared = pools.shared.clone();
     let run = JobRun {
         job_name: job_name.to_string(),
-        service_name: field_text(&job, "serviceName"),
+        service_name,
         parameters,
         timeout: job_timeout(&job),
         script_limit: script_limit(&job),
         job_run_id: run_id.clone(),
         last_run_time,
         delete_when_done: false,
-        user_name: crate::user::current_username().ok().flatten(),
-        origin: super::pool::current_origin(),
+        caller,
         topic: Some(field_text(&job, "topic")).filter(|topic| !topic.is_empty()),
         description: Some(field_text(&job, "description")).filter(|text| !text.is_empty()),
         error_history_only: history_on_error,
@@ -1372,22 +1393,6 @@ pub(crate) fn run_job(job: JobRun) {
     let context = factory.new_context();
     let _entered = context.enter();
     let _authz = context.disable_authz();
-    // a run-as user whose account is disabled for good, past its end date or gone does not run (impl-admin F42): the run
-    // is recorded with the refusal instead of running with no user
-    let mut refused_user = None;
-    if let Some(user) = &job.user_name {
-        match crate::user::username_account_closed(user) {
-            Ok(true) => refused_user = Some(format!("the job's user {user} cannot sign in; the job did not run")),
-            Ok(false) => {}
-            Err(err) => tracing::warn!(job = %job.job_name, error = %err, "could not check the job's user"),
-        }
-        if refused_user.is_none() {
-            if let Err(err) = crate::user::internal_login_user(user) {
-                tracing::warn!(job = %job.job_name, error = %err, "could not log in the job's user");
-            }
-        }
-    }
-    context.set_agent_origin(job.origin.clone());
     let Some(facade) = factory.entity() else {
         return;
     };
@@ -1435,7 +1440,6 @@ pub(crate) fn run_job(job: JobRun) {
         parameters.insert("lastRunTime".to_string(), job.last_run_time.clone());
     }
     let options = CallOptions {
-        disable_authz: true,
         timeout: Some(job.timeout),
         operation_retry: job.retries,
         // the service a job row names, run with authorization off: an entity-auto one is refused where a generic write
@@ -1452,9 +1456,9 @@ pub(crate) fn run_job(job: JobRun) {
     let heap_peak = crate::script::HeapPeak::begin();
     let started = std::time::Instant::now();
     let called = match &job.rules {
-        _ if refused_user.is_some() => Err(Error::new(refused_user.clone().unwrap_or_default())),
         Some(rules) => {
             let mut rules = super::pool::TxRules {
+                caller: job.caller.clone(),
                 service: job.service_name.clone(),
                 when: rules.when.clone(),
                 parameters: job.parameters.clone(),
@@ -1464,7 +1468,7 @@ pub(crate) fn run_job(job: JobRun) {
             };
             super::call::run_tx_rules(&factory, &mut rules, None).map(|()| BTreeMap::new())
         }
-        None => super::call::sync_with(&job.service_name, &parameters, &options),
+        None => job.caller.invoke(&context, &job.service_name, &parameters, options),
     };
     let heap_peak = heap_peak.finish();
     let elapsed = started.elapsed();
@@ -1985,27 +1989,6 @@ fn job_parameters(facade: &EntityFacade, job_name: &str) -> Result<BTreeMap<Stri
             )
         })
         .collect())
-}
-
-/// Take a queued call's caller out of its job parameters: the user it runs as and the agent run it works for.
-fn take_caller(parameters: &mut BTreeMap<String, Value>) -> (Option<String>, Option<crate::context::AgentOrigin>) {
-    let mut take = |name: &str| {
-        parameters
-            .remove(name)
-            .map(|value| to_plain_string(&value))
-            .filter(|text| !text.is_empty())
-    };
-    let user_name = take(QUEUED_USERNAME);
-    let agent_id = take(QUEUED_AGENT_ID);
-    let run_id = take(QUEUED_RUN_ID);
-    let origin = agent_id.map(|agent_id| crate::context::AgentOrigin {
-        mesh_session: None,
-        agent_id,
-        run_id,
-        withheld: None,
-        floor_scope: None,
-    });
-    (user_name, origin)
 }
 
 /// `origin` with the mark of a command over a mesh it was stored under, kept so the stored work runs marked.

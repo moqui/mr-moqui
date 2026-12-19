@@ -138,12 +138,17 @@ pub(crate) struct AuthzCheck {
 /// What was authorized for an artifact frame, and whether a child frame may inherit it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AuthInfo {
+    /// Inherited only during the synchronous work of a disabled server JS spec. Never serialized.
+    pub(crate) spec_fixture: bool,
     pub(crate) user_id: String,
     pub(crate) authz_type: Option<String>,
     pub(crate) action: Option<String>,
     pub(crate) inheritable: bool,
     pub(crate) granted: Option<bool>,
     pub(crate) aacv: Option<Arc<AuthzCheck>>,
+    /// The concrete artifact name and action that matched an inheritable record. An async child rechecks this
+    /// artifact, never the record's pattern or a cached allow. Entity frames do not register deferred work.
+    pub(crate) grant_source: Option<Arc<(String, String)>>,
     /// In a session narrowed by what the user turned off for agents ([`super::withhold`]): the same frame decided
     /// without the narrowing, asked and not used. The next frame's shadow decision chains from it, the frame is
     /// inheritable only when both are, and its entity filters are those of both records ([`super::filter`]), so the
@@ -235,6 +240,7 @@ fn frame_json(info: &AuthInfo) -> serde_json::Value {
 fn frame_from_json(frame: &serde_json::Value, outer: bool) -> AuthInfo {
     let text = |name: &str| frame.get(name).and_then(serde_json::Value::as_str).map(str::to_string);
     AuthInfo {
+        spec_fixture: false,
         user_id: text("userId").unwrap_or_default(),
         authz_type: text("authzType"),
         action: text("action"),
@@ -244,6 +250,7 @@ fn frame_from_json(frame: &serde_json::Value, outer: bool) -> AuthInfo {
             .unwrap_or(false),
         granted: frame.get("granted").and_then(serde_json::Value::as_bool),
         aacv: None,
+        grant_source: None,
         unnarrowed: frame
             .get("unnarrowed")
             .filter(|_| outer)
@@ -253,14 +260,20 @@ fn frame_from_json(frame: &serde_json::Value, outer: bool) -> AuthInfo {
 }
 
 impl AuthInfo {
-    fn from_check(check: &Arc<AuthzCheck>, user_id: &str, granted: bool) -> Self {
+    fn from_check(check: &Arc<AuthzCheck>, user_id: &str, decision: &str, name: &str, action: &str) -> Self {
+        // An authorization service can replace the row's type. Children inherit the decision,
+        // including a denial recorded while the outer call itself bypassed authorization.
+        let granted = decision != AUTHZT_DENY;
         Self {
+            spec_fixture: false,
             user_id: user_id.to_string(),
-            authz_type: Some(check.authz_type.clone()),
+            authz_type: Some(decision.to_string()),
             action: Some(check.authz_action.clone()),
             inheritable: check.inherit_authz,
             granted: Some(granted),
             aacv: Some(Arc::clone(check)),
+            grant_source: (granted && check.inherit_authz && check.artifact_type != AT_ENTITY)
+                .then(|| Arc::new((name.to_string(), action.to_string()))),
             unnarrowed: None,
             withheld_by: None,
         }
@@ -459,12 +472,22 @@ fn authorize_own_as(artifact_type: &str, name: &str, action: &str, is_access: bo
 ///
 /// Returns an error when the user's authorization records cannot be read.
 pub fn permitted_own(artifact_type: &str, name: &str, action: &str) -> Result<bool, Error> {
+    permitted_own_grant(artifact_type, name, action, None)
+}
+
+/// Require the actual winning grant when a caller relies on its attached filters (for example, an area administrator).
+pub(crate) fn permitted_own_grant(
+    artifact_type: &str,
+    name: &str,
+    action: &str,
+    grant: Option<&str>,
+) -> Result<bool, Error> {
     if !context_entered() {
-        return Ok(true);
+        return Ok(grant.is_none());
     }
     // the caller's state comes back when the scope drops, whatever an authorization service run here toggles
     let _required = ExecutionContext::with_current(ExecutionContext::require_authz);
-    let (permitted, _) = is_permitted(
+    let (permitted, info) = is_permitted(
         artifact_type,
         name,
         action,
@@ -478,7 +501,7 @@ pub fn permitted_own(artifact_type: &str, name: &str, action: &str) -> Result<bo
         None,
         /* ancestor_deny */ false,
     )?;
-    Ok(permitted)
+    Ok(permitted && grant.is_none_or(|id| info.aacv.as_ref().is_some_and(|row| row.artifact_authz_id == id)))
 }
 
 /// What a push asks of [`is_permitted`].
@@ -628,6 +651,11 @@ fn decide(
     pass: &Pass<'_>,
 ) -> Result<(bool, AuthInfo), Error> {
     let is_entity = artifact_type == AT_ENTITY;
+    // A login or logout below a parent must not carry the previous user's authority into a new
+    // session. Only a frame explicitly marked anonymous for any identity spans that change.
+    let last = last.filter(|parent| {
+        parent.user_id == "_NA_" || with_session(|session| session.user_id().unwrap_or_default() == parent.user_id)
+    });
     let inherited = |info: &mut AuthInfo| {
         if let Some(last) = last {
             *info = last.clone();
@@ -743,13 +771,13 @@ fn decide(
             }
             match authz_type.as_str() {
                 AUTHZT_DENY => deny = Some(Arc::clone(check)),
-                AUTHZT_ALWAYS => return Ok((true, AuthInfo::from_check(check, &user_id, true))),
+                AUTHZT_ALWAYS => return Ok((true, AuthInfo::from_check(check, &user_id, AUTHZT_ALWAYS, name, action))),
                 AUTHZT_ALLOW if deny.is_none() && !ancestor_deny => allow = Some(Arc::clone(check)),
                 _ => {}
             }
         }
         if let Some(check) = deny {
-            info = AuthInfo::from_check(&check, &user_id, false);
+            info = AuthInfo::from_check(&check, &user_id, AUTHZT_DENY, name, action);
             if !permit.requires_authz || permit.authz_disabled {
                 return Ok((true, info));
             }
@@ -759,11 +787,10 @@ fn decide(
             return Ok((false, info));
         }
         if let Some(check) = allow {
-            return Ok((true, AuthInfo::from_check(&check, &user_id, true)));
+            return Ok((true, AuthInfo::from_check(&check, &user_id, AUTHZT_ALLOW, name, action)));
         }
         if let Some(last) = last {
             if last.inheritable
-                && (last.user_id == "_NA_" || last.user_id == user_id)
                 && (last.action.as_deref() == Some(AUTHZA_ALL) || last.action.as_deref() == Some(action_id))
                 && last.authz_type.as_deref() != Some(AUTHZT_DENY)
             {
@@ -810,16 +837,17 @@ pub(super) fn pattern_matches(pattern: &str, name: &str) -> Result<bool, String>
         .map_err(|err| format!("name pattern [{pattern}]: {err}"))
 }
 
-/// Every entry of the check's `filterMap` must equal the same parameter. Without parameters the
-/// filter does not apply, as in Java.
+/// Every entry of the check's `filterMap` must equal the same parameter. A probe without
+/// parameters cannot establish that a resource belongs to this user. An empty map is unconditional.
 fn filter_map_matches(expression: &str, parameters: Option<&BTreeMap<String, Value>>) -> Result<bool, String> {
-    let Some(parameters) = parameters else {
-        return Ok(true);
-    };
+    // A skipped script returns an empty map, which would turn a conditional grant into an unconditional one.
+    if crate::script::preview::skipped() {
+        return Err("filterMap cannot be evaluated in a nested preview".to_string());
+    }
     let wanted = crate::script::eval_map(expression).map_err(|err| format!("filterMap [{expression}]: {err}"))?;
     Ok(wanted
         .iter()
-        .all(|(key, value)| parameters.get(key).is_some_and(|actual| actual == value)))
+        .all(|(key, value)| parameters.and_then(|map| map.get(key)) == Some(value)))
 }
 
 /// The service named on an authz record may change the record's type. A call that leaves errors fails the check, where
@@ -837,7 +865,13 @@ fn authz_service_type(
     parameters.insert("authzActionEnumId".to_string(), Value::string(action_id));
     parameters.insert("artifactTypeEnumId".to_string(), Value::string(artifact_type));
     parameters.insert("artifactName".to_string(), Value::string(name));
-    let result = crate::service::call::sync_checked(service, &parameters, &Default::default())?;
+    // An authorization service is part of deciding a grant. Do not ask it to authorize itself
+    // when a nested call restores authorization inside the decision's disabled scope.
+    let options = crate::service::call::CallOptions {
+        disable_authz: true,
+        ..Default::default()
+    };
+    let result = crate::service::call::sync_checked(service, &parameters, &options)?;
     Ok(result
         .get("authzTypeEnumId")
         .map(moqui_lib::object::to_plain_string)
@@ -1196,15 +1230,24 @@ fn user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
             let all = unnarrowed_checks(facade)?;
             let withheld =
                 with_session(|session| session.authz.withheld.clone()).filter(|held| !held.artifact_groups.is_empty());
-            let Some(withheld) = withheld else {
+            let mut protected = std::collections::BTreeSet::new();
+            if super::withhold::floor_scope().is_some() {
+                for group in user_groups(facade)?.iter() {
+                    protected.extend(crate::service::protected_grants(facade, group)?);
+                }
+            }
+            if withheld.is_none() && protected.is_empty() {
                 return Ok(all);
-            };
+            }
             Ok(all
                 .iter()
                 .filter(|check| {
                     check.authz_type == AUTHZT_DENY
-                        || !check.authz_service_name.is_empty()
-                        || !withheld.artifact_groups.contains(&check.artifact_group_id)
+                        || (!protected.contains(&check.artifact_authz_id)
+                            && (!check.authz_service_name.is_empty()
+                                || withheld.as_ref().is_none_or(|held| {
+                                    !held.artifact_groups.contains(&check.artifact_group_id)
+                                })))
                 })
                 .cloned()
                 .collect())
@@ -1482,6 +1525,13 @@ pub fn held_beyond(user_id: &str) -> Result<Option<String>, Error> {
     };
     let privileged = crate::service::privileged_groups();
     for group in &groups {
+        if !crate::service::protected_grants(&facade, group)?.is_empty()
+            && (super::withhold::floor_scope().is_some()
+                || super::withhold::withheld().is_some_and(|held| !held.artifact_groups.is_empty())
+                || (!super::is_in_group(group)? && !super::is_in_group("ADMIN")?))
+        {
+            return Ok(Some(format!("The account has protected organization access through {group}")));
+        }
         if privileged.contains(group) && !super::is_in_group(group)? {
             return Ok(Some(format!(
                 "The account is in the privileged group {group}, which you are not in"

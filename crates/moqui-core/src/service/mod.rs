@@ -64,6 +64,7 @@ mod images;
 pub(crate) use images::decode_limited as decode_image;
 pub mod http_fixtures;
 pub mod info;
+mod initial_admin;
 #[cfg(test)]
 mod inline_tests;
 mod job_lease;
@@ -78,6 +79,7 @@ mod outbox;
 pub mod overlay;
 pub mod pool;
 mod protocol_admin;
+mod queued_authz;
 mod recent_auth;
 mod remote;
 mod replay_store;
@@ -152,7 +154,7 @@ pub(crate) use security_checks::{
     assert_document_condition, assert_document_expression, assert_document_template,
     assert_privileged_group_membership, assert_sealed_group_membership, assert_sealed_permission_grant,
     assert_stored_expression, assert_stored_template, assert_translation, membership_ends_sooner, privileged_groups,
-    sealed_permissions,
+    protected_grants, sealed_permissions,
 };
 pub use security_checks::{privileged_members, security_checks_run};
 pub(crate) use system_sync::receive_rest_message;

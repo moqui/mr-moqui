@@ -32,6 +32,7 @@ fn a_picture_in_files_is_read_with_the_callers_rights() {
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <entity-facade-xml type="seed">
     <moqui.security.UserAccount userId="EXTRACT_OTHER" username="extract.other" userFullName="Other" currentPassword="x" disabled="N"/>
+    <moqui.security.UserGroupMember userId="EXTRACT_OTHER" userGroupId="BASIC_COMMS_USERS" fromDate="0"/>
     <moqui.llm.LlmEndpoint llmEndpointId="{ENDPOINT}" protocol="fake" isLocal="Y"/>
     <moqui.llm.LlmModel modelId="{ENDPOINT}" llmEndpointId="{ENDPOINT}" providerModel="claude-fake" contextWindow="200000"/>
     <moqui.llm.LlmFeatureBinding featureId="extract" modelId="{ENDPOINT}" reasoningLevel="none"/>
@@ -47,7 +48,10 @@ fn a_picture_in_files_is_read_with_the_callers_rights() {
             panic!("not a map")
         };
         let parameters = parameters.into_iter().collect();
-        let (out, failed) = match moqui_core::service::sync(service, &parameters) {
+        let answer = crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", || {
+            moqui_core::service::sync(service, &parameters)
+        });
+        let (out, failed) = match answer {
             Ok(out) => (out, String::new()),
             Err(error) => (BTreeMap::new(), error.to_string()),
         };

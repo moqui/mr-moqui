@@ -701,6 +701,7 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     let world = jobs_world_with(1, 1, Some(caller_service), move |factory| {
         factory
             .register_service("test::queued_caller", move |ec, _info, parameters| {
+                assert!(!ec.authz_disabled(), "the job worker must check delegated service work");
                 let user = crate::user::current_username().ok().flatten();
                 let names = parameters.keys().cloned().collect();
                 *heard.lock().unwrap() = Some((user, ec.agent_origin(), names));
@@ -730,6 +731,8 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     });
     crate::user::withhold::set_withheld(Some(Arc::clone(&withheld)));
     let pools = world.ctx.factory().service_pools();
+    pools.call_future("see#Caller", &BTreeMap::new()).unwrap();
+    assert_eq!(seen.lock().unwrap().take().unwrap().0.as_deref(), Some("queued-caller"));
     let hold = Hold::new();
     fill_queue(pools, &hold);
     let mut params = BTreeMap::new();
@@ -752,8 +755,10 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     assert_eq!(stored.len(), 2);
     let services: Vec<String> = stored.iter().map(|job| text(job, "serviceName")).collect();
     assert!(services.contains(&"mark#Row".to_string()), "{services:?}");
-    let call: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let envelope: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let call: serde_json::Value = serde_json::from_str(envelope["body"].as_str().unwrap()).unwrap();
     assert_eq!(call["userName"], "queued-caller");
+    assert_eq!(call["authority"]["userId"], "QUEUED_CALLER");
     assert_eq!(call["agentId"], "queue-agent");
     assert_eq!(call["agentRunId"], "QUEUE_RUN_1");
     assert_eq!(call["agentWithheld"]["permissions"], serde_json::json!(["QUEUED_PERM"]));
@@ -805,6 +810,50 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     );
     assert!(names.contains(&"note".to_string()), "{names:?}");
     hold.open();
+}
+
+/// A username that was reused after submission cannot impersonate the original actor on a job worker.
+#[test]
+fn a_stored_call_refuses_a_reassigned_username() {
+    let world = jobs_world(1, 1);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    let mut account = world.facade.make_value("moqui.security.UserAccount").unwrap();
+    account.set("userId", Value::string("ORIGINAL"));
+    account.set("username", Value::string("caller"));
+    account.create(&world.facade).unwrap();
+    crate::user::internal_login_user("caller").unwrap();
+    let pools = world.ctx.factory().service_pools();
+    let hold = Hold::new();
+    fill_queue(pools, &hold);
+    pools
+        .submit("mark#Row", &BTreeMap::from([("note".into(), Value::string("REUSED"))]))
+        .unwrap();
+    crate::user::logout().unwrap();
+    account.set("username", Value::string("old"));
+    account.set("canonicalUsername", Value::string("old"));
+    account.update(&world.facade).unwrap();
+    create(
+        &world.facade,
+        "moqui.security.UserAccount",
+        &[
+            ("userId", "NEW"),
+            ("username", "caller"),
+            ("canonicalUsername", "caller"),
+        ],
+    );
+    assert_eq!(queued_jobs(&world.facade).len(), 1);
+    pools.tick();
+    wait_for("the queued call to finish", || queued_jobs(&world.facade).is_empty());
+    hold.open();
+    let row = world
+        .facade
+        .find("moqui.test.TestEntity")
+        .unwrap()
+        .eq("testId", Value::string("REUSED"))
+        .one()
+        .unwrap();
+    assert!(row.is_none());
 }
 
 /// A stored call whose narrowing does not read is refused (user/withhold.rs: never run with more than its caller had),
@@ -1123,6 +1172,7 @@ fn tx_commit_rules_whose_hook_never_ran_run_from_the_outbox_with_their_maps() {
     let mut results = BTreeMap::new();
     results.insert("note".to_string(), Value::string("done"));
     let rules = super::super::pool::TxRules {
+        caller: Default::default(),
         service: "commit#Map".to_string(),
         when: "tx-commit".to_string(),
         parameters: BTreeMap::from([
@@ -1137,17 +1187,18 @@ fn tx_commit_rules_whose_hook_never_ran_run_from_the_outbox_with_their_maps() {
     };
     let tx = world.facade.default_transactions().unwrap();
     tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
-        super::super::outbox::write(&world.facade, &tx, &rules, Some("john.doe"), None).map_err(Into::into)
+        super::super::outbox::write(&world.facade, &tx, &rules).map_err(Into::into)
     })
     .unwrap()
     .expect("the default group's transaction keeps an outbox row");
     let stored = outbox_rows(&world.facade);
     assert_eq!(stored.len(), 1);
-    let call: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let envelope: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let call: serde_json::Value = serde_json::from_str(envelope["body"].as_str().unwrap()).unwrap();
     assert_eq!(call["when"], "tx-commit");
     assert_eq!(call["parameters"]["items"]["color"], "blue");
     assert_eq!(call["results"]["note"], "done");
-    assert_eq!(call["userName"], "john.doe");
+    assert_eq!(call["system"], true);
     assert_eq!(text(&stored[0], "phase"), "tx-commit");
     let pools = world.ctx.factory().service_pools();
     assert_eq!(pools.tick().outbox_runs, 0, "not before its grace");
@@ -1173,7 +1224,8 @@ fn tx_commit_rules_that_find_the_queue_full_stay_in_the_outbox_and_run_later() {
     let stored = outbox_rows(&world.facade);
     assert_eq!(stored.len(), 1);
     assert_eq!(text(&stored[0], "serviceName"), "commit#Map");
-    let call: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let envelope: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let call: serde_json::Value = serde_json::from_str(envelope["body"].as_str().unwrap()).unwrap();
     assert_eq!(call["parameters"]["tags"][1], "b");
     // Registered with authorization disabled, the rules run so.
     assert_eq!(call["authz"]["disabled"], true);
@@ -1587,8 +1639,7 @@ fn a_queued_call_that_ran_leaves_no_job_or_run_row() {
         let call = super::super::jobs::QueuedCall {
             service: service.to_string(),
             parameters: BTreeMap::new(),
-            user_name: None,
-            origin: None,
+            caller: Default::default(),
             rules: None,
         };
         super::super::jobs::persist_queued(world.ctx.factory(), &call).unwrap();
