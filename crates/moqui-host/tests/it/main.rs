@@ -121,6 +121,7 @@ mod mantle_search;
 mod mcp;
 mod mesh_outbox;
 mod ml_engine;
+mod monitor_client_regressions;
 mod monitor_edge;
 mod monitor_grpc;
 mod monitor_operations;

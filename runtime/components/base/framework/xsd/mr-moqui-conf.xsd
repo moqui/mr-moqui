@@ -261,7 +261,11 @@ along with this software (see the LICENSE.md file). If not, see
                 the release is under watch-hours old, else the same version historical-offset-hours earlier. Error rate
                 (5xx), p95 request latency and the operation rollback rate are compared; too few samples give no
                 verdict, and gaps or lost telemetry mark a verdict degraded, never healthy. A regression at
-                incident-severity opens or joins the service's incident.</xs:documentation></xs:annotation>
+                incident-severity opens or joins the service's incident. Each client version with attempts or client
+                events in the last client-window-hours is compared too, per subject (a task, crashes, frustration, a
+                search scope): completion, crash_rate, cost_p50, frustration_rate and zero_result_rate, each with its
+                min-samples; its regressions open or join the service's client incident (source client).
+                </xs:documentation></xs:annotation>
             <xs:attribute name="enabled" type="boolean"><xs:annotation><xs:documentation>false stops the detector. Default true.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="window-minutes" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>The candidate window. Default 60.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="watch-hours" type="xs:decimal"><xs:annotation><xs:documentation>How long after a release its version is compared with the previous version. Default 24.</xs:documentation></xs:annotation></xs:attribute>
@@ -278,6 +282,20 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="incident-severity"><xs:annotation><xs:documentation>The least severity of a regression
                 that opens an incident: major (the default) or critical.</xs:documentation></xs:annotation>
                 <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="major"/><xs:enumeration value="critical"/></xs:restriction></xs:simpleType></xs:attribute>
+            <xs:attribute name="client-window-hours" type="xs:decimal"><xs:annotation><xs:documentation>A client version's candidate window, and the window before its release the version before is read over. Default 24.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="client-watch-hours" type="xs:decimal"><xs:annotation><xs:documentation>How long after its release (its marker, else when its records were first seen) a client version is compared with the version before. Default 168.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="completion-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Attempts at a task each side needs for a completion verdict. Default 50.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="completion-drop" type="xs:decimal"><xs:annotation><xs:documentation>The least fall of a task's completion (ok attempts over attempts) that is a regression; 0.05 is five points. Default 0.05.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="crash-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Active sender-days each side needs for a crash_rate verdict. Default 20.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="crash-min-senders" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>The senders of app.crash or device.anr the candidate needs for a crash regression. Default 3.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="crash-ratio" type="xs:decimal"><xs:annotation><xs:documentation>The least ratio of crashes per active sender-day that is a regression. Default 2.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="cost-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Ok attempts at a task each side needs for a cost_p50 verdict. Default 50.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="cost-ratio" type="xs:decimal"><xs:annotation><xs:documentation>The least ratio of the median time of ok attempts that is a regression. Default 1.2.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="frustration-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Active sender-days each side needs for a frustration_rate verdict. Default 20.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="frustration-min-senders" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>The senders of frustration events the candidate needs for a frustration regression. Default 5.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="frustration-ratio" type="xs:decimal"><xs:annotation><xs:documentation>The least ratio of frustration events per active sender-day that is a regression. Default 2.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="zero-result-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Searches of a scope each side needs for a zero_result_rate verdict. Default 20.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="zero-result-ratio" type="xs:decimal"><xs:annotation><xs:documentation>The least ratio of the share of searches with no result that is a regression. Default 2.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType></xs:element>
         <xs:element name="recovery" minOccurs="0"><xs:complexType>
             <xs:annotation><xs:documentation>Recovery (plans/archive/Monitoring.md, Later: Recovery): for an open incident, the
