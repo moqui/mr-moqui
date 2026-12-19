@@ -171,12 +171,16 @@ fn the_window_lays_out_the_app_the_chrome_and_the_page() {
     let menu = layout(1200.0, 800.0, true, true, true, true);
     assert_eq!((menu.chrome, menu.page), (Some(area(0.0, 0.0, 1200.0, 800.0)), None));
     assert_eq!(menu.app, column.app);
-    // with no tab there is no chrome to open
-    assert_eq!(layout(1200.0, 800.0, false, false, false, true).chrome, None);
+    // Web tabs in the tray opens the menu even before the first tab, without moving the app.
+    let first = layout(1200.0, 800.0, false, false, false, true);
+    assert_eq!(
+        (first.chrome, first.app, first.page),
+        (Some(alone.app), alone.app, None)
+    );
 }
 
 /// D8: the history keeps the newest first, at most its limit, a reload once; a bookmark toggles; the settings default
-/// to links in tabs and tabs on.
+/// to links in the system browser and tabs available.
 #[test]
 fn what_the_tabs_keep_stays_small_and_on_the_computer() {
     let mut history = Vec::new();

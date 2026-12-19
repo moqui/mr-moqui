@@ -895,7 +895,7 @@ fn restore(app: &AppHandle, dump: &Path, key: Option<&str>) {
         dump.display(),
         before.display()
     );
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview("main") {
         let _ = window.navigate(crate::splash::url(None));
     }
     let node = moqui_lib::sync::lock(&state.node).take();

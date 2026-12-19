@@ -66,7 +66,7 @@ pub(crate) struct Area {
 /// Where each webview of the main window goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Layout {
-    /// The chrome, when there are web tabs.
+    /// The chrome, when there are web tabs or its menu is open.
     pub(crate) chrome: Option<Area>,
     /// The app's own webview: the whole window, the area under the chrome, or the side panel's column.
     pub(crate) app: Area,
@@ -82,7 +82,7 @@ pub(crate) struct Layout {
 /// never hidden: a hidden page's timers slow to once a second (§9 item 6).
 pub(crate) fn layout(width: f64, height: f64, tabs: bool, page_front: bool, panel: bool, expanded: bool) -> Layout {
     let mut placed = placed(width, height, tabs, page_front, panel);
-    if expanded && tabs {
+    if expanded {
         placed.chrome = Some(Area {
             x: 0.0,
             y: 0.0,
@@ -252,6 +252,37 @@ pub(crate) fn node_port(app: &AppHandle) -> Option<u16> {
 /// Whether this run has web tabs: Chromium's sandbox is on and the user has not turned them off.
 pub(crate) fn tabs_allowed(app: &AppHandle) -> bool {
     crate::os::sandbox::web_tabs_allowed() && !root(app).is_some_and(|root| store::settings(&root).tabs_off)
+}
+
+/// A way into the tab menu before the first tab exists. Links go to the system browser by default,
+/// and the switch to open them here is itself in this menu.
+pub(crate) fn show_menu(app: &AppHandle) {
+    crate::show_main(app);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(window) = app.get_window("main") else { return };
+        if let Some(client) = app.try_state::<crate::client::Client>() {
+            if client.core.current().is_none() {
+                crate::backup::notify(&app, "Web tabs", Some("Sign in to an account first."));
+                return;
+            }
+        } else if !app
+            .get_webview("main")
+            .and_then(|view| view.url().ok())
+            .is_some_and(|page| crate::node_origin(&app).is_some_and(|node| page.origin() == node.origin()))
+        {
+            crate::backup::notify(&app, "Web tabs", Some("Wait for the node to start."));
+            return;
+        }
+        if let Err(err) = chrome::ensure(&app, &window) {
+            tracing::warn!("Could not open Web tabs: {err}");
+            return;
+        }
+        set_expanded(&app, true);
+        if let Some(menu) = app.get_webview(chrome::CHROME) {
+            let _ = menu.set_focus();
+        }
+    });
 }
 
 /// Where a link from one of the app's pages to the web goes: a web tab, or the system browser by the user's setting
@@ -523,15 +554,26 @@ pub(crate) fn close_profile_tabs(app: &AppHandle, profile: Option<&str>) {
         })
         .map(|tab| tab.id)
         .collect();
-    if ids.is_empty() {
+    // The menu can be open on this account's bookmarks and history even before its first tab.
+    if ids.is_empty() && !moqui_lib::sync::lock(&browser(app).tabs).expanded {
         return;
     }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
+        set_expanded(&handle, false);
         for id in ids {
             close(&handle, id);
         }
     });
+}
+
+/// A tray command or a seal prompt needs the app's page in front of a web tab or its menu.
+/// The caller may be on the main thread, where we cannot lay out the window.
+pub(crate) fn show_app_page(app: &AppHandle) {
+    if app.get_webview(chrome::CHROME).is_some() {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { select(&app, None) });
+    }
 }
 
 /// Bring web tab `id` in front, or the app with none.

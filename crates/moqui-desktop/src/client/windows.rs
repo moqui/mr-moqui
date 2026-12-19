@@ -167,7 +167,7 @@ pub(crate) struct DesktopShell {
 
 impl ShellHost for DesktopShell {
     fn show_shell(&self, url: &Url) {
-        if let Some(window) = self.app.get_webview_window("main") {
+        if let Some(window) = self.app.get_webview("main") {
             if let Err(err) = window.navigate(url.clone()) {
                 tracing::error!("The shell did not load: {err}");
             }
@@ -408,7 +408,7 @@ fn keep_for_shell(app: &AppHandle, path: String, poke: bool) {
         *moqui_lib::sync::lock(&state.open_pending) = Some(path);
     }
     if poke {
-        if let Some(window) = app.get_webview_window("main") {
+        if let Some(window) = app.get_webview("main") {
             if let Err(err) = window.eval(SHELL_POKE) {
                 tracing::warn!("The shell was not told of a link: {err}");
             }

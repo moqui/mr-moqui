@@ -539,11 +539,14 @@ verifies and is set up there.
 
 ## Web tabs
 
+Choose **Web tabs…** from the tray (the menu bar icon on macOS) to enter an address for a first tab or to
+open the settings. With tabs open, ＋ opens another and ⋯ opens the same settings.
+
 A link from the app to another site opens in the system browser. A setting in the tabs' menu, ⋯, opens links in a tab
 of the app's window instead, beside the app's own first tab; it is off by default, and the warning beside it says why:
 the tabs' Chromium is the one the app was built with and can fall behind Chromium's security releases, so the built-in
-browser is for your MR Moqui servers and sites you trust, and your regular browser for the public internet. A new tab
-(＋) is always there. The strip over the tabs is the app's own: the tabs, ＋
+browser is for your MR Moqui servers and sites you trust, and your regular browser for the public internet.
+The strip over the tabs is the app's own: the tabs, ＋
 for a new one, the address line (an address, never a search), back, forward, reload, a bookmark, ◧ to show the app
 beside the page as a column, the counts of the app (each opens the column on its tray tab) and the call you are in, with
 its microphone and Leave. The menu has a new or private tab (one that keeps nothing after it closes), the bookmarks,

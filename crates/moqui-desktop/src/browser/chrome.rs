@@ -116,7 +116,7 @@ pub(crate) fn stays(url: &Url, base: &Url) -> bool {
     url.origin() == base.origin() && url.path() == "/chrome.html"
 }
 
-/// The chrome's webview in `window`, made the first time a web tab opens; never on the main thread.
+/// The chrome's webview in `window`, made for the first web tab or its menu. Never on the main thread.
 pub(crate) fn ensure(app: &AppHandle, window: &Window) -> Result<(), String> {
     if app.get_webview(CHROME).is_some() {
         return Ok(());
