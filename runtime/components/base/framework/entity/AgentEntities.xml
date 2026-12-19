@@ -87,6 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sessionMaxCost" type="currency-amount"/>
         <field name="sessionCapMaxTokens" type="number-integer"/>
         <field name="sessionCapMaxCost" type="currency-amount"/>
+        <relationship type="one-nofk" related="moqui.llm.LlmFeatureBinding"/>
         <relationship type="one-nofk" title="Role" related="moqui.security.UserGroup" short-alias="roleGroup">
             <key-map field-name="roleGroupId" related="userGroupId"/></relationship>
         <relationship type="one-nofk" title="RunAs" related="moqui.security.UserAccount" short-alias="runAsUser">
@@ -96,6 +97,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentRemoteEndpoint" short-alias="remoteEndpoint"/>
         <relationship type="many" related="moqui.agent.AgentToolPolicy" short-alias="toolPolicies">
             <key-map field-name="agentId"/></relationship>
+        <relationship type="one-nofk" title="UsePermission" related="moqui.security.UserPermission">
+            <key-map field-name="usePermissionId" related="userPermissionId"/></relationship>
     </entity>
 
     <entity entity-name="AgentToolPolicy" package="moqui.agent" use="configuration" cache="true">
@@ -145,6 +148,8 @@ along with this software (see the LICENSE.md file). If not, see
             beside the tool's answer: ui://moqui/report-chart (docs/ai/MCP.md, Apps); empty for none</description></field>
         <relationship type="one" title="AgentClassification" related="moqui.basic.Enumeration" short-alias="classification">
             <key-map field-name="classificationEnumId"/></relationship>
+        <relationship type="one" title="McpApprovalMode" related="moqui.basic.Enumeration">
+            <key-map field-name="mcpApprovalModeEnumId" related="enumId"/></relationship>
     </entity>
 
     <entity entity-name="AgentConstitutionSnapshot" package="moqui.agent" use="transactional" cache="never">
@@ -252,6 +257,13 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="chatRoom"/>
         <relationship type="many" related="moqui.agent.AgentRun" short-alias="runs">
             <key-map field-name="conversationId"/></relationship>
+        <relationship type="one-nofk" title="Remote" related="moqui.agent.AgentRemoteTurn">
+            <key-map field-name="remoteTurnId" related="turnId"/></relationship>
+        <relationship type="one-nofk" title="ActiveRun" related="moqui.agent.AgentRun">
+            <key-map field-name="activeRunId" related="agentRunId"/></relationship>
+        <relationship type="one-nofk" related="moqui.llm.LlmModel"/>
+        <relationship type="one-nofk" title="ParentRun" related="moqui.agent.AgentRun">
+            <key-map field-name="parentRunId" related="agentRunId"/></relationship>
         <index name="AGENT_CONV_USER"><index-field name="userId"/><index-field name="lastMessageDate"/></index>
         <index name="AGENT_CONV_ROOM"><index-field name="chatRoomId"/><index-field name="threadRootEventSeq"/></index>
         <index name="AGENT_CONV_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
@@ -350,6 +362,13 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="parentRunId" related="agentRunId"/></relationship>
         <relationship type="many" related="moqui.agent.AgentRunStep" short-alias="steps">
             <key-map field-name="agentRunId"/></relationship>
+        <relationship type="one-nofk" title="RunAs" related="moqui.security.UserAccount">
+            <key-map field-name="runAsUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="Narrow" related="moqui.security.UserAccount">
+            <key-map field-name="narrowUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentTrigger"/>
+        <relationship type="one-nofk" title="FellBackFrom" related="moqui.llm.LlmModel">
+            <key-map field-name="fellBackFromModelId" related="modelId"/></relationship>
         <index name="AGENT_RUN_CONV"><index-field name="conversationId"/><index-field name="submittedDate"/></index>
         <index name="AGENT_RUN_USER"><index-field name="userId"/><index-field name="submittedDate"/></index>
         <index name="AGENT_RUN_STATUS"><index-field name="statusId"/><index-field name="leaseExpireDate"/></index>
@@ -433,6 +452,10 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
         <relationship type="one" title="Delivery" related="moqui.basic.StatusItem" short-alias="deliveryStatus">
             <key-map field-name="deliveryStatusId" related="statusId"/></relationship>
+        <relationship type="one-nofk" title="Parent" related="moqui.agent.AgentToolCall">
+            <key-map field-name="parentToolCallId" related="toolCallId"/></relationship>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
         <index name="AGENT_TASK_RUN"><index-field name="parentRunId"/></index>
         <index name="AGENT_TASK_ASKED"><index-field name="deliveryStatusId"/><index-field name="askedDate"/></index>
         <index name="AGENT_TASK_CONV"><index-field name="parentConversationId"/><index-field name="createdDate"/></index>
@@ -462,6 +485,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="endedDate" type="date-time"/>
         <relationship type="one" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one-nofk" related="moqui.llm.LlmCall" short-alias="call"/>
+        <relationship type="one-nofk" related="moqui.llm.LlmModel"/>
+        <relationship type="one-nofk" title="FellBackFrom" related="moqui.llm.LlmModel">
+            <key-map field-name="fellBackFromModelId" related="modelId"/></relationship>
     </entity>
 
     <entity entity-name="AgentRunEvent" package="moqui.agent" use="transactional" cache="never">
@@ -495,6 +521,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one" title="AgentInputKind" related="moqui.basic.Enumeration" short-alias="inputKind">
             <key-map field-name="inputKindEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="AGENT_INPUT_RUN"><index-field name="agentRunId"/><index-field name="consumedDate"/></index>
         <index name="AGENT_INPUT_CLIENT" unique="true"><index-field name="userId"/><index-field name="clientMessageId"/></index>
     </entity>
@@ -525,6 +552,12 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentConversation" short-alias="conversation"/>
         <relationship type="many" related="moqui.agent.AgentMessagePart" short-alias="parts">
             <key-map field-name="agentMessageId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" title="ReplayEndpoint" related="moqui.llm.LlmEndpoint">
+            <key-map field-name="replayEndpointId" related="llmEndpointId"/></relationship>
+        <relationship type="one-nofk" title="Replay" related="moqui.llm.LlmModel">
+            <key-map field-name="replayModelId" related="modelId"/></relationship>
         <index name="AGENT_MSG_SEQ" unique="true"><index-field name="conversationId"/><index-field name="messageSeq"/></index>
         <index name="AGENT_MSG_CLIENT" unique="true"><index-field name="userId"/><index-field name="clientMessageId"/></index>
         <index name="AGENT_MSG_RUN"><index-field name="agentRunId"/></index>
@@ -548,6 +581,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.agent.AgentMessage" short-alias="message"/>
         <relationship type="one" title="AgentPartKind" related="moqui.basic.Enumeration" short-alias="partKind">
             <key-map field-name="partKindEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentToolCall"/>
     </entity>
 
     <entity entity-name="AgentToolCall" package="moqui.agent" use="transactional" cache="never">
@@ -582,6 +616,10 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
         <relationship type="one" title="AgentClassification" related="moqui.basic.Enumeration" short-alias="classification">
             <key-map field-name="classificationEnumId"/></relationship>
+        <relationship type="one-nofk" title="AgentApproval" related="moqui.agent.AgentApproval"/>
+        <relationship type="one-nofk" title="Surface" related="moqui.basic.Enumeration">
+            <key-map field-name="surfaceEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="AGENT_TCALL_RUN"><index-field name="agentRunId"/><index-field name="stepSeq"/></index>
     </entity>
 
@@ -689,6 +727,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="answeredDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentToolCall"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="AGENT_QUEST_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
@@ -709,6 +749,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="endedDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentApproval"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="AGENT_HOFF_USER"><index-field name="userId"/><index-field name="statusId"/></index>
     </entity>
 
@@ -734,6 +776,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.chat.ChatAttachment" short-alias="chatAttachment"/>
         <relationship type="many" related="moqui.agent.AgentArtifactPart" short-alias="parts">
             <key-map field-name="agentArtifactId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
         <index name="AGENT_ART_CONV"><index-field name="conversationId"/></index>
         <index name="AGENT_ART_CHAT"><index-field name="chatAttachmentId"/></index>
     </entity>
@@ -812,6 +855,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="versionNum" type="number-integer"><description>The skill version that ran</description></field>
         <relationship type="one-nofk" related="moqui.agent.AgentSkill" short-alias="skill"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
         <index name="AGENT_SKUSE_SKDATE"><index-field name="skillId"/><index-field name="usedDate"/></index>
         <index name="AGENT_SKUSE_RUN"><index-field name="agentRunId"/></index>
         <index name="AGENT_SKUSE_CONV"><index-field name="conversationId"/></index>
@@ -842,6 +886,9 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
         <relationship type="one-nofk" related="moqui.agent.AgentSkill" short-alias="skill"/>
         <relationship type="one-nofk" related="moqui.agent.AgentApproval" short-alias="approval"/>
+        <relationship type="one-nofk" title="Reviewer" related="moqui.security.UserAccount">
+            <key-map field-name="reviewerUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
         <index name="AGENT_LESSON_SKILL"><index-field name="skillName"/></index>
         <index name="AGENT_LESSON_SCREEN"><index-field name="screenPath"/></index>
         <index name="AGENT_LESSON_SKID"><index-field name="skillId"/><index-field name="statusId"/></index>
@@ -861,6 +908,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="thruDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition"/>
+        <relationship type="one-nofk" title="Source" related="moqui.agent.AgentConversation">
+            <key-map field-name="sourceConversationId" related="conversationId"/></relationship>
         <index name="AGENT_MEMORY_USER"><index-field name="userId"/><index-field name="statusId"/></index>
     </entity>
 
@@ -889,6 +939,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="entityName" type="text-medium"/>
         <field name="sequenceNum" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition"/>
     </entity>
 
     <!-- ========== Triggers ========== -->
@@ -932,6 +983,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="triggerTypeEnumId"/></relationship>
         <relationship type="one-nofk" title="RunAs" related="moqui.security.UserAccount" short-alias="runAsUser">
             <key-map field-name="runAsUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.entity.document.DataDocument"/>
     </entity>
     <entity entity-name="AgentTriggerState" package="moqui.agent" use="transactional" cache="never">
         <description>What a trigger's firings did (D4: running state off the cached configuration row, so a firing does not
@@ -978,6 +1030,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="receivedDate" type="date-time"/>
         <field name="agentRunId" type="id"/>
         <relationship type="one-nofk" related="moqui.agent.AgentTrigger" short-alias="trigger"/>
+        <relationship type="one-nofk" related="moqui.entity.document.DataDocument"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
         <index name="AGENT_TREV_TRIGGER"><index-field name="triggerId"/><index-field name="agentRunId"/></index>
     </entity>
 
@@ -996,6 +1050,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="remoteTurnId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" title="Remote" related="moqui.agent.AgentRemoteTurn">
+            <key-map field-name="remoteTurnId" related="turnId"/></relationship>
         <index name="AGENT_PUSH_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
@@ -1014,6 +1071,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="deliveredDate" type="date-time"/>
         <field name="failedDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentPushConfig" short-alias="pushConfig"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
         <index name="AGENT_PUSHD_NEXT"><index-field name="deliveredDate"/><index-field name="nextAttemptDate"/></index>
     </entity>
 
@@ -1087,6 +1145,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="foldedEventSeqs" type="text-long"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="chatRoom"/>
+        <relationship type="one-nofk" title="Sender" related="moqui.security.UserAccount">
+            <key-map field-name="senderUserId" related="userId"/></relationship>
         <index name="AGENT_RTURN_TOKEN" unique="true"><index-field name="tokenHash"/></index>
         <index name="AGENT_RTURN_ROOM"><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
     </entity>
@@ -1110,6 +1170,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastUpdatedDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRemoteA2a" short-alias="remote"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentMcpServer"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentToolCall"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentApproval"/>
         <index name="AGENT_RTASK_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
@@ -1197,6 +1260,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="StartedBy" related="moqui.security.UserAccount" short-alias="startedBy">
             <key-map field-name="startedByUserId" related="userId"/></relationship>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.call.CallLeg"/>
         <index name="AGPS_CALL"><index-field name="callSessionId"/><index-field name="statusId"/></index>
     </entity>
 
@@ -1212,6 +1276,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="grantedByUserId" type="id" create-only="true"/>
         <relationship type="one" related="moqui.agent.AgentPresenterSession" short-alias="session"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="GrantedBy" related="moqui.security.UserAccount">
+            <key-map field-name="grantedByUserId" related="userId"/></relationship>
         <index name="PRESENTER_DIR_PERIOD">
             <index-field name="presenterSessionId"/><index-field name="userId"/><index-field name="fromDate"/>
         </index>
@@ -1242,6 +1308,9 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="RequestedBy" related="moqui.security.UserAccount" short-alias="requestedBy">
             <key-map field-name="requestedByUserId" related="userId"/></relationship>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
         <index name="AGPR_SESSION"><index-field name="presenterSessionId"/><index-field name="statusId"/></index>
         <index name="AGPR_RUN"><index-field name="agentRunId"/></index>
     </entity>
@@ -1345,6 +1414,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="auditDate" type="date-time"/>
         <relationship type="one-nofk" title="Auditor" related="moqui.security.UserAccount" short-alias="auditor">
             <key-map field-name="auditorUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="Target" related="moqui.security.UserAccount">
+            <key-map field-name="targetUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
+        <relationship type="one-nofk" related="moqui.llm.LlmCall"/>
         <index name="AGENT_AUDIT_DATE"><index-field name="auditDate"/></index>
     </entity>
 </entities>

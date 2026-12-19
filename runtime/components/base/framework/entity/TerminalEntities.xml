@@ -50,6 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="TERM_SESS_CONV"><index-field name="conversationId"/></index>
         <index name="TERM_SESS_FROM"><index-field name="fromDate"/></index>
         <relationship type="one" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
     </entity>
     <!-- A session its owner shared with another user (plans/archive/Terminal-Fancy2.md §4.4): to watch it (permissionEnumId TspView), or with
         TspWrite (only for a user who holds the kind's own permission) to type in it too. Revoked or ended, thruDate is set; shared
@@ -104,5 +105,6 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="TERM_REC_SESSION"><index-field name="terminalSessionId"/></index>
         <index name="TERM_REC_USER"><index-field name="userId"/></index>
         <relationship type="one" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.terminal.TerminalSession"/>
     </entity>
 </entities>

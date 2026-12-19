@@ -70,6 +70,12 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="Sender" related="moqui.security.UserAccount" short-alias="sender">
             <key-map field-name="senderUserId" related="userId"/></relationship>
         <relationship type="one" title="ChatScheduledMessageStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" title="HeldBy" related="moqui.chat.ChatDevice">
+            <key-map field-name="senderUserId" related="userId"/>
+            <key-map field-name="heldByDeviceId" related="deviceId"/></relationship>
+        <relationship type="one-nofk" title="Lease" related="moqui.chat.ChatDevice">
+            <key-map field-name="senderUserId" related="userId"/>
+            <key-map field-name="leaseDeviceId" related="deviceId"/></relationship>
         <index name="CHAT_SCHED_DUE"><index-field name="statusId"/><index-field name="sendDate"/></index>
         <index name="CHAT_SCHED_SENDER"><index-field name="senderUserId"/><index-field name="statusId"/></index>
         <seed-data>
@@ -93,6 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
     <extend-entity entity-name="ChatAttachment" package="moqui.chat">
         <field name="chatScheduledMessageId" type="id"><description>A file of a scheduled message, kept by
             clean#PendingAttachments while it waits and removed when it is cancelled</description></field>
+        <relationship type="one-nofk" related="moqui.chat.ChatScheduledMessage"/>
     </extend-entity>
 
     <entity entity-name="ChatMessageReminder" package="moqui.chat" use="transactional" cache="never">

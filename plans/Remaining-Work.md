@@ -309,65 +309,19 @@ items) and say how apps plug into the framework in §1.5. The framework items th
 
 ## Data model, before 0.1.0
 
-Both reviews are built and archived: [Data-Model-Review](archive/Data-Model-Review.md) (through Step 9, its domain files in
-[data-model-review/](archive/data-model-review/)) and [Data-Model-Review2](archive/Data-Model-Review2.md). After 0.1.0 a key, a name or
+The archived reviews cover [Data-Model-Review](archive/Data-Model-Review.md) (through Step 9, its domain files in
+[data-model-review/](archive/data-model-review/)), [Data-Model-Review2](archive/Data-Model-Review2.md) and
+[relationships and foreign keys](archive/Relationships-Review.md). After 0.1.0 a key, a name or
 a field's meaning cannot change while an older member writes ([Build-Test, Changing the model after
 0.1.0](../docs/Build-Test.md#changing-the-model-after-010)), so each item here that changes one is decided before it. The keys
 nothing shares and the use stamps of credentials and checks stay as they are (decided December 18, 2026).
 
 | Area | Item | Source |
 |---|---|---|
-| Relationships and foreign keys | A review, for an agent of its own: [the brief](#the-review-of-relationships-and-foreign-keys) below | [Data-Model-Review2](archive/Data-Model-Review2.md) step 5 |
 | MySQL | A row made in a transaction of its own that names a row its caller holds waits for the caller until the lock times out, where PostgreSQL's foreign key check passes: `create#UnsubscribeToken` under `send#UnsubscribeVerifyEmail` (the confirmation is logged as not sent). Fix it, and look for the others: every `transaction="force-new"`, `requireNewTransaction(true)` and `runRequireNew` that writes a row with a foreign key to one the caller may hold. Soon | `mr-mantle/service/mantle/party/ConsentServices.xml` |
 | Posting receipts | M6's trim of `PostingOperation` to posting's own facts: the cart, checkout and capability postings and the project cost lines keep their facts there until `OperationReceipt` can be held by a guest, a bearer or a job (its `userId` is not-null) | [M6](archive/Data-Model-Review.md#m6-one-operation-receipt-r8) |
 | Import | A shipment label's image as `RecordContent` evidence in `java-shipments` (the label rows are imported, the image is not) | [import](archive/data-model-review/import/README.md), [Database](../docs/tools/Database.md#offline-snapshot-import) |
 | Known limits | A case moved to a queue whose rules pick the agent locks the parties first, but a concurrent round-robin turn can still pick an agent locked after the case; a caller that captures two bills in one transaction must read `BILL_BUSY` itself (only the group payment does, and it checks the status after) | [status](archive/Data-Model-Review.md#status-of-steps-6-to-9-december-16) |
-
-### The review of relationships and foreign keys
-
-For an agent of its own, before 0.1.0: **a foreign key cannot be added afterwards** to a table older members write, and a
-relationship with none (`one-nofk`) can, at any time. So what must be decided now is which references get a foreign key.
-
-**Where it stands** (December 18, 2026; `moqui lint --entities` with every component, counts from the entity files):
-
-| | Mantle and the apps | Framework |
-|---|---:|---:|
-| `one` (a foreign key) | 2,889 | 659 |
-| `one-nofk` | 719 | 408 |
-| Id fields with no relationship (`id-without-relationship` in the lint's review list) | about 900 | about 420 |
-
-The 1,319 ids with none, by kind: 276 a `*UserId`, 151 a `*PartyId`, 90 a `*EnumId`, 44 a `*UomId`, 40 a `*SeqId` (part of a
-longer key), 40 generic (`recordId`, `targetRecordId`, `externalId`), 15 a status, and 663 others. By package: humanres 238,
-product 155, work 114, agent 84, marketing 77, request 66, security 64, forum 63, chat 53, call 52, resource 51, smithy 49,
-public 28, and the rest under 25 each. Accounting, orders, parties and sales were done on December 18 (256 ids) and are the
-pattern to follow.
-
-**What to decide for each id:**
-
-1. Is it a reference? A code or an outside system's id typed `id` is not, nor is an id whose entity the model does not have
-   (`billingAccountId`, `productParameterSetId`, `paymentFraudEvidenceId`). Say so in its description where it is not plain.
-   Half of a generic pair (`recordEntityName` with `recordId`, `targetRecordEntityName` with `targetRecordId`) gets none.
-2. A foreign key, `one`: what the row is about, when the row means nothing without it (the party, product, order, account,
-   facility, unit, type or status).
-3. `one-nofk`: who did something (`createdByUserId` and the like), a copy of a parent's party or record, a replaced or
-   previous row of the same entity, a record kept or purged on its own schedule (mail, visits, runs, logs), a message or job
-   written in a transaction of its own (a key to a row its caller has not committed fails), and anything across databases
-   (the `content` group).
-
-**Also look at what is there.** The same reference is declared both ways: of those to `UserAccount` 103 have a foreign key and
-242 have none, to `Party` 477 and 114, to `Enumeration` 716 and 67. Settle each rule once, list where the model departs from
-it, and say which of the departures matter: a missing key that lets a row name nothing, or a key that stops a delete, a purge
-or the import.
-
-**What a foreign key costs.** An index, unless another already starts with the same fields
-([Practices-App-Dev, Indexes](../docs/dev/Practices-App-Dev.md#indexes)); a check and a lock on the parent at each write, where
-MySQL waits and PostgreSQL does not (the row above); and an order for deletes, purges and the Java import. The lint refuses
-one to or from a log table (`log-foreign-key`) and one across databases (`cross-content-foreign-key`).
-
-**What to bring back**, before changing anything: a short list of the foreign keys worth adding, by package, each with what
-goes wrong without it; the departures to fix; and the rules, for the practices guide. The `one-nofk` ones are mechanical, can
-follow at any time, and need no list. After the changes: the entity lint, the specs of the packages touched, then
-`./moq test-framework` and `./moq test-apps`, a load of every data file on PostgreSQL and on MySQL, and the import evidence.
 
 ## Tests
 

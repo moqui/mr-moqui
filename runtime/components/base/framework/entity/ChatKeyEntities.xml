@@ -77,6 +77,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="claimedDate" type="date-time"/>
         <field name="claimedByUserId" type="id"/>
         <relationship type="one" related="moqui.chat.ChatDevice" short-alias="device"/>
+        <relationship type="one-nofk" title="ClaimedBy" related="moqui.security.UserAccount">
+            <key-map field-name="claimedByUserId" related="userId"/></relationship>
         <index name="CHAT_DEVKEY_AVAILABLE"><index-field name="userId"/><index-field name="deviceId"/>
             <index-field name="algorithm"/><index-field name="claimedDate"/></index>
     </entity>
@@ -98,6 +100,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="contentJson" type="text-very-long"/>
         <field name="queuedDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatDevice" short-alias="device"/>
+        <relationship type="one-nofk" title="Sender" related="moqui.security.UserAccount">
+            <key-map field-name="senderUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="Sender" related="moqui.chat.ChatDevice">
+            <key-map field-name="senderUserId" related="userId"/>
+            <key-map field-name="senderDeviceId" related="deviceId"/></relationship>
         <index name="CHAT_TODEV_TXN"><index-field name="senderUserId"/><index-field name="senderDeviceId"/><index-field name="txnId"/></index>
         <index name="CHAT_TODEV_QUEUED"><index-field name="queuedDate"/></index>
     </entity>

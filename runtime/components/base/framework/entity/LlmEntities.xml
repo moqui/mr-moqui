@@ -173,6 +173,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="device" type="text-short"><description>cpu, metal, cuda, vulkan or auto (an ordinal after a colon, cuda:1); empty is ml@device</description></field>
         <field name="dtype" type="text-short"><description>f32, f16 or bf16; empty is the catalog's or the file's</description></field>
         <field name="idleUnloadMinutes" type="number-integer"/>
+        <relationship type="one-nofk" title="ConfirmedBy" related="moqui.security.UserAccount">
+            <key-map field-name="confirmedByUserId" related="userId"/></relationship>
     </entity>
 
     <entity entity-name="LlmLocalModelSpeed" package="moqui.llm" use="configuration" cache="never">
@@ -185,6 +187,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="rateUnit" type="text-short"><description>texts/s, x real time or tokens/s</description></field>
         <field name="triedDate" type="date-time"/>
         <field name="triedByUserId" type="id"/>
+        <relationship type="one-nofk" title="TriedBy" related="moqui.security.UserAccount">
+            <key-map field-name="triedByUserId" related="userId"/></relationship>
     </entity>
 
     <entity entity-name="LlmModelAlias" package="moqui.llm" use="configuration" cache="true">
@@ -196,6 +200,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="featureId" type="id"/>
         <field name="description" type="text-medium"/>
         <field name="disabled" type="text-indicator"/>
+        <relationship type="one-nofk" related="moqui.llm.LlmFeatureBinding"/>
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
     </entity>
 
@@ -288,10 +293,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="currencyUomId" type="id"/>
         <field name="requestJson" type="text-very-long"/>
         <field name="responseJson" type="text-very-long"/>
+        <relationship type="one-nofk" related="moqui.llm.LlmFeatureBinding"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
         <relationship type="one-nofk" related="moqui.llm.LlmEndpoint" short-alias="endpoint"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
+        <relationship type="one-nofk" title="Client" related="moqui.llm.LlmApiClient">
+            <key-map field-name="clientId" related="llmApiClientId"/></relationship>
+        <relationship type="one-nofk" title="Currency" related="moqui.basic.Uom">
+            <key-map field-name="currencyUomId" related="uomId"/></relationship>
         <index name="LLM_CALL_USER_DATE"><index-field name="userId"/><index-field name="startDate"/></index>
         <index name="LLM_CALL_DATE"><index-field name="startDate"/></index>
         <index name="LLM_CALL_RUN"><index-field name="agentRunId"/><index-field name="stepSeq"/></index>
@@ -348,6 +358,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="rolledUpDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
+        <relationship type="one-nofk" title="Driver" related="moqui.basic.Enumeration">
+            <key-map field-name="driverEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" title="Currency" related="moqui.basic.Uom">
+            <key-map field-name="currencyUomId" related="uomId"/></relationship>
         <index name="LLM_USAGE_KEY" unique="true"><index-field name="usageKey"/></index>
         <index name="LLM_USAGE_USER_DAY"><index-field name="userId"/><index-field name="usageDate"/></index>
         <index name="LLM_USAGE_DATE"><index-field name="usageDate"/></index>

@@ -34,6 +34,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="expireDate" type="date-time"/>
         <field name="usedDate" type="date-time"/>
         <field name="pairedNodeId" type="id"/>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.edge.EdgeClient"/>
         <index name="EDGE_PAIR_CODE_HASH" unique="true"><index-field name="codeHash"/></index>
     </entity>
 
@@ -189,6 +192,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="EdgeQueueDirection" related="moqui.basic.Enumeration" short-alias="direction">
             <key-map field-name="directionEnumId"/></relationship>
         <relationship type="one" title="EdgeQueueStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.edge.EdgeClient"/>
         <index name="EDGE_QUEUE_IDEM" unique="true">
             <index-field name="pairedNodeId"/><index-field name="directionEnumId"/><index-field name="idempotencyKey"/>
         </index>
@@ -249,6 +253,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="conversationKey" type="text-medium"/>
         <field name="idempotencyKey" type="text-medium"/>
         <field name="appliedDate" type="date-time"/>
+        <relationship type="one-nofk" title="Direction" related="moqui.basic.Enumeration">
+            <key-map field-name="directionEnumId" related="enumId"/></relationship>
         <index name="EDGE_RECEIPT_APPLIED"><index-field name="appliedDate"/></index>
     </entity>
 
@@ -288,6 +294,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
         <field name="finishedDate" type="date-time"/>
         <relationship type="one" title="EdgeMailDeliveryStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.edge.EdgeClient"/>
+        <relationship type="one-nofk" related="moqui.edge.EdgeQueueItem"/>
         <index name="EDGE_MAIL_DUE"><index-field name="statusId"/><index-field name="nextAttemptDate"/></index>
         <index name="EDGE_MAIL_ITEM"><index-field name="pairedNodeId"/><index-field name="queueItemId"/></index>
         <seed-data>
@@ -376,6 +384,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fileSize" type="number-integer"/>
         <field name="expireDate" type="date-time"/>
         <field name="createdDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.edge.EdgeClient"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatBridge"/>
         <index name="EDGE_MEDIA_EXPIRE"><index-field name="expireDate"/></index>
     </entity>
 

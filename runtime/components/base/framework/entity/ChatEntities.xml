@@ -99,6 +99,10 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="chatRoomId"/></relationship>
         <relationship type="many" related="moqui.chat.ChatEvent" short-alias="events">
             <key-map field-name="chatRoomId"/></relationship>
+        <relationship type="one-nofk" title="LastMessage" related="moqui.security.UserAccount">
+            <key-map field-name="lastMessageUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="LastMessageActor" related="moqui.chat.ChatActor">
+            <key-map field-name="lastMessageActorId" related="chatActorId"/></relationship>
         <index name="CHAT_ROOM_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
         <index name="CHAT_ROOM_DIRECT" unique="true"><index-field name="directKeyHash"/></index>
         <index name="CHAT_ROOM_VISIBLE"><index-field name="visibilityEnumId"/><index-field name="archivedDate"/></index>
@@ -159,6 +163,12 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="roleEnumId"/></relationship>
         <relationship type="one" title="ChatNotificationLevel" related="moqui.basic.Enumeration" short-alias="notificationLevel">
             <key-map field-name="notificationLevelEnumId"/></relationship>
+        <relationship type="one-nofk" title="AddedBy" related="moqui.security.UserAccount">
+            <key-map field-name="addedByUserId" related="userId"/></relationship>
+        <relationship type="one" title="Filter" related="moqui.basic.Enumeration">
+            <key-map field-name="filterEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" title="RemovedBy" related="moqui.security.UserAccount">
+            <key-map field-name="removedByUserId" related="userId"/></relationship>
         <index name="CHAT_MEMBER_USER"><index-field name="userId"/><index-field name="leftDate"/></index>
         <index name="CHAT_MEMBER_ROOM_USER" unique="true"><index-field name="chatRoomId"/><index-field name="userId"/></index>
         <index name="CHAT_MEMBER_FILTER"><index-field name="filterEnumId"/></index>
@@ -195,6 +205,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="setDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="SetBy" related="moqui.security.UserAccount">
+            <key-map field-name="setByUserId" related="userId"/></relationship>
     </entity>
 
     <entity entity-name="ChatRoomMenuLink" package="moqui.chat" use="transactional" cache="never">
@@ -211,6 +223,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="setDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="SetBy" related="moqui.security.UserAccount">
+            <key-map field-name="setByUserId" related="userId"/></relationship>
     </entity>
 
     <entity entity-name="ChatEvent" package="moqui.chat" use="transactional" cache="never">
@@ -268,6 +282,12 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="senderActorId" related="chatActorId"/></relationship>
         <relationship type="one" title="ChatEventType" related="moqui.basic.Enumeration" short-alias="type">
             <key-map field-name="eventTypeEnumId"/></relationship>
+        <relationship type="one-nofk" title="RedactedBy" related="moqui.security.UserAccount">
+            <key-map field-name="redactedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="PinnedBy" related="moqui.security.UserAccount">
+            <key-map field-name="pinnedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="ThreadLast" related="moqui.security.UserAccount">
+            <key-map field-name="threadLastUserId" related="userId"/></relationship>
         <index name="CHAT_EVENT_THREAD"><index-field name="chatRoomId"/><index-field name="threadRootEventSeq"/></index>
         <index name="CHAT_EVENT_RELATES"><index-field name="chatRoomId"/><index-field name="relatesToEventSeq"/></index>
         <index name="CHAT_EVENT_EDITS"><index-field name="chatRoomId"/><index-field name="editsEventSeq"/></index>
@@ -366,6 +386,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="uploadedByUserId" type="id"/>
         <field name="uploadedDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
+        <relationship type="one-nofk" title="UploadedBy" related="moqui.security.UserAccount">
+            <key-map field-name="uploadedByUserId" related="userId"/></relationship>
         <index name="CHAT_ATTACH_EVENT"><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
     </entity>
     <view-entity entity-name="ChatEventDueRoom" package="moqui.chat">
@@ -414,6 +436,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdByUserId" type="id"/>
         <field name="voterCount" type="number-integer"/>
         <relationship type="one" related="moqui.chat.ChatEvent" short-alias="event"/>
+        <relationship type="one-nofk" title="ClosedBy" related="moqui.security.UserAccount">
+            <key-map field-name="closedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
     </entity>
     <entity entity-name="ChatPollOption" package="moqui.chat" use="transactional" cache="never">
         <description>An option of a poll, with the count of its votes.</description>
@@ -506,6 +532,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="ownerUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoom"/>
+        <relationship type="one-nofk" related="moqui.maps.LocationShare"/>
+        <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount">
+            <key-map field-name="ownerUserId" related="userId"/></relationship>
         <index name="CHAT_LIVE_SHARE_OWNER"><index-field name="ownerUserId"/></index>
         <index name="CHAT_LIVE_SHARE_SHARE"><index-field name="locationShareId"/></index>
     </entity>
@@ -534,6 +563,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount" short-alias="createdBy">
             <key-map field-name="createdByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="RevokedBy" related="moqui.security.UserAccount">
+            <key-map field-name="revokedByUserId" related="userId"/></relationship>
         <index name="CHAT_INVITE_TOKEN" unique="true"><index-field name="tokenHash"/></index>
         <index name="CHAT_INVITE_ROOM"><index-field name="chatRoomId"/><index-field name="revokedDate"/></index>
     </entity>
@@ -555,6 +586,9 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="ChatJoinRequestStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatInviteLink"/>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
         <index name="CHAT_JOIN_REQ_ROOM"><index-field name="chatRoomId"/><index-field name="statusId"/></index>
         <index name="CHAT_JOIN_REQ_USER"><index-field name="userId"/><index-field name="statusId"/></index>
         <seed-data>
@@ -856,6 +890,10 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
         <relationship type="one" title="ChatBridgeDirection" related="moqui.basic.Enumeration" short-alias="direction">
             <key-map field-name="directionEnumId"/></relationship>
+        <relationship type="one-nofk" title="Member" related="moqui.chat.ChatActor">
+            <key-map field-name="memberChatActorId" related="chatActorId"/></relationship>
+        <relationship type="one-nofk" title="AddedBy" related="moqui.security.UserAccount">
+            <key-map field-name="addedByUserId" related="userId"/></relationship>
         <index name="CHAT_ROOM_BRIDGE_ROOM"><index-field name="chatRoomId"/><index-field name="thruDate"/></index>
         <index name="CHAT_ROOM_BRIDGE_EXT"><index-field name="chatBridgeId"/><index-field name="externalRoomId"/></index>
         <index name="CHAT_ROOM_BRIDGE_MEMBER"><index-field name="memberChatActorId"/><index-field name="thruDate"/></index>
@@ -908,6 +946,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
         <relationship type="one" title="ChatEventOrigin" related="moqui.basic.Enumeration" short-alias="origin">
             <key-map field-name="originEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.chat.ChatRoomBridge"/>
         <index name="CHAT_EVENT_EXT_ID" unique="true"><index-field name="chatBridgeId"/><index-field name="externalRoomId"/><index-field name="externalEventId"/></index>
         <index name="CHAT_EVENT_EXT_EVENT"><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
         <seed-data>
@@ -1005,6 +1044,9 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.chat.ChatRoomBridge" short-alias="mapping"/>
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
         <relationship type="one" title="ChatDeliveryStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatRoom"/>
+        <relationship type="one-nofk" title="DependsOnDelivery" related="moqui.chat.ChatBridgeDelivery">
+            <key-map field-name="dependsOnDeliveryId" related="chatBridgeDeliveryId"/></relationship>
         <index name="CHAT_DELIVERY_EVENT" unique="true"><index-field name="chatRoomId"/><index-field name="eventSeq"/><index-field name="chatRoomBridgeId"/></index>
         <index name="CHAT_DELIVERY_DUE"><index-field name="statusId"/><index-field name="nextAttemptDate"/></index>
         <index name="CHAT_DELIVERY_MAPPING"><index-field name="chatRoomBridgeId"/><index-field name="statusId"/><index-field name="eventSeq"/></index>
@@ -1050,6 +1092,9 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="ChatUserActivityKind" related="moqui.basic.Enumeration" short-alias="kind">
             <key-map field-name="activityKindEnumId"/></relationship>
+        <relationship type="one-nofk" title="Actor" related="moqui.security.UserAccount">
+            <key-map field-name="actorUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.chat.ChatActor"/>
         <index name="CHAT_ACTIVITY_USER"><index-field name="userId"/><index-field name="activityDate"/></index>
         <index name="CHAT_ACTIVITY_EVENT"><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
         <index name="CHAT_ACTIVITY_MESSAGE"><index-field name="chatRoomId"/><index-field name="messageEventSeq"/></index>
@@ -1118,6 +1163,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="PushOutboxKind" related="moqui.basic.Enumeration" short-alias="kind">
             <key-map field-name="kindEnumId"/></relationship>
         <relationship type="one" title="PushOutboxStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatRoom"/>
         <index name="PUSH_OUTBOX_DUE"><index-field name="statusId"/><index-field name="nextAttemptDate"/></index>
         <index name="PUSH_OUTBOX_DEVICE"><index-field name="webPushSubscriptionId"/><index-field name="chatRoomId"/><index-field name="statusId"/></index>
         <index name="PUSH_OUTBOX_USER"><index-field name="userId"/><index-field name="chatRoomId"/><index-field name="statusId"/></index>
@@ -1190,6 +1237,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="totalChars" type="number-integer"><description>The whole answer's size, for the note of what is left</description></field>
         <field name="expireDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="room"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
     <!-- ========== end chat commands ========== -->
 
@@ -1345,6 +1393,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="usedDate" type="date-time"/>
         <field name="chatAddressId" type="id"><description>The address it linked</description></field>
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="Network" related="moqui.basic.Enumeration">
+            <key-map field-name="networkEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.chat.ChatAddress"/>
         <index name="CHAT_ADDRESS_CODE"><index-field name="codeHash"/></index>
     </entity>
     <entity entity-name="MeshFollow" package="moqui.chat" use="transactional" cache="never">
@@ -1370,6 +1421,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" related="moqui.chat.ChatAddress" short-alias="address"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoomBridge" short-alias="mapping"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatBridge"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatActor"/>
         <index name="MESH_FOLLOW_KEY"><index-field name="chatBridgeId"/><index-field name="externalKey"/><index-field name="thruDate"/></index>
         <index name="MESH_FOLLOW_MAPPING"><index-field name="chatRoomBridgeId"/></index>
     </entity>
@@ -1413,6 +1466,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="GrantedBy" related="moqui.security.UserAccount" short-alias="grantedBy">
             <key-map field-name="grantedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="EndedBy" related="moqui.security.UserAccount">
+            <key-map field-name="endedByUserId" related="userId"/></relationship>
         <index name="MESH_ADMIN_TRUST_USER"><index-field name="userId"/><index-field name="thruDate"/></index>
     </entity>
     <entity entity-name="MeshAdminSession" package="moqui.chat" use="transactional" cache="never">
@@ -1446,6 +1501,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="expireDate" type="date-time"/>
         <field name="agentRunId" type="id"/>
         <relationship type="one-nofk" related="moqui.chat.ChatAddress" short-alias="address"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatBridge"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
         <index name="MESH_ADMIN_LINE_EVENT"><index-field name="chatBridgeId"/><index-field name="externalEventId"/></index>
         <index name="MESH_ADMIN_LINE_ADDRESS"><index-field name="chatAddressId"/><index-field name="expireDate"/></index>
         <index name="MESH_ADMIN_LINE_RUN"><index-field name="agentRunId"/></index>
@@ -1469,6 +1526,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="settledDate" type="date-time"/>
         <field name="outcome" type="text-short"/>
         <relationship type="one-nofk" related="moqui.chat.ChatAddress" short-alias="address"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatRoom"/>
+        <relationship type="one-nofk" related="moqui.chat.MeshAdminSession"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentApproval"/>
         <index name="MESH_ADMIN_CONFIRM_ADDRESS"><index-field name="chatAddressId"/><index-field name="settledDate"/></index>
     </entity>
     <entity entity-name="MeshAdminRun" package="moqui.chat" use="transactional" cache="never">
@@ -1565,6 +1626,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="filedDate" type="date-time"/>
         <field name="confirmedDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
+        <relationship type="one-nofk" title="Sender" related="moqui.security.UserAccount">
+            <key-map field-name="senderUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="FiledBy" related="moqui.security.UserAccount">
+            <key-map field-name="filedByUserId" related="userId"/></relationship>
         <index name="MESH_DIRECT_FILED_ONCE" unique="true"><index-field name="chatRoomId"/><index-field name="senderKey"/>
             <index-field name="senderStamp"/><index-field name="textHash"/></index>
         <index name="MESH_DIRECT_FILED_REF"><index-field name="chatRoomId"/><index-field name="senderKey"/>

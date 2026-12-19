@@ -75,6 +75,12 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="callSessionId"/></relationship>
         <relationship type="many" related="moqui.call.CallLeg" short-alias="legs">
             <key-map field-name="callSessionId"/></relationship>
+        <relationship type="one-nofk" related="moqui.call.CallLink"/>
+        <relationship type="one-nofk" title="ShareMode" related="moqui.basic.Enumeration">
+            <key-map field-name="shareModeEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.call.VoicemailBox"/>
+        <relationship type="one-nofk" title="VoicemailAccessBox" related="moqui.call.VoicemailBox">
+            <key-map field-name="voicemailAccessBoxId" related="voicemailBoxId"/></relationship>
         <index name="CALL_SESSION_ROOM"><index-field name="chatRoomId"/><index-field name="statusId"/></index>
         <index name="CALL_SESSION_LINK"><index-field name="callLinkId"/><index-field name="statusId"/></index>
         <index name="CALL_SESSION_STATUS"><index-field name="statusId"/><index-field name="ringExpireDate"/></index>
@@ -152,6 +158,8 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="roleEnumId"/></relationship>
         <relationship type="one" title="CallAdmission" related="moqui.basic.StatusItem" short-alias="admission">
             <key-map field-name="admissionStatusId"/></relationship>
+        <relationship type="one-nofk" related="moqui.call.CallGuest"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatActor"/>
         <index name="CALL_PART_USER" unique="true"><index-field name="callSessionId"/><index-field name="userId"/></index>
         <index name="CALL_PART_BY_USER"><index-field name="userId"/></index>
         <seed-data>
@@ -214,6 +222,11 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="endReasonEnumId"/></relationship>
         <relationship type="many" related="moqui.call.CallConnection" short-alias="connections">
             <key-map field-name="callLegId"/></relationship>
+        <relationship type="one-nofk" related="moqui.call.SipDevice"/>
+        <relationship type="one-nofk" title="ScreenOfLeg" related="moqui.call.CallLeg">
+            <key-map field-name="screenOfLegId" related="callLegId"/></relationship>
+        <relationship type="one-nofk" title="MovedFromLeg" related="moqui.call.CallLeg">
+            <key-map field-name="movedFromLegId" related="callLegId"/></relationship>
         <index name="CALL_LEG_SESSION"><index-field name="callSessionId"/><index-field name="statusId"/></index>
         <index name="CALL_LEG_PART"><index-field name="callParticipantId"/></index>
         <seed-data>
@@ -306,6 +319,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="memberCanEdit" type="text-indicator"/><field name="guestCanEdit" type="text-indicator"/>
         <relationship type="one" related="moqui.call.CallSession"/>
         <relationship type="one-nofk" related="moqui.resource.wiki.WikiPage"/>
+        <relationship type="one-nofk" title="OpenedBy" related="moqui.security.UserAccount">
+            <key-map field-name="openedByUserId" related="userId"/></relationship>
         <index name="CALL_BOARD_PAGE"><index-field name="wikiPageId"/><index-field name="closedDate"/></index>
     </entity>
     <entity entity-name="CallLink" package="moqui.call" use="transactional" cache="never">
@@ -334,6 +349,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.wiki.WikiPage" short-alias="board"/>
         <relationship type="one" title="CallLinkPolicy" related="moqui.basic.Enumeration" short-alias="policy">
             <key-map field-name="policyEnumId"/></relationship>
+        <relationship type="one" title="ShareMode" related="moqui.basic.Enumeration">
+            <key-map field-name="shareModeEnumId" related="enumId"/></relationship>
         <index name="CALL_LINK_TOKEN" unique="true"><index-field name="tokenHash"/></index>
         <index name="CALL_LINK_OWNER"><index-field name="ownerUserId"/><index-field name="revokedDate"/></index>
         <seed-data>
@@ -432,6 +449,10 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="callRecordingId"/></relationship>
         <relationship type="many" related="moqui.call.CallRecordingSegment" short-alias="segments">
             <key-map field-name="callRecordingId"/></relationship>
+        <relationship type="one-nofk" title="Transcript" related="moqui.basic.StatusItem">
+            <key-map field-name="transcriptStatusId" related="statusId"/></relationship>
+        <relationship type="one-nofk" title="Transcript" related="moqui.security.UserAccount">
+            <key-map field-name="transcriptUserId" related="userId"/></relationship>
         <index name="CALL_REC_SESSION"><index-field name="callSessionId"/><index-field name="statusId"/></index>
         <index name="CALL_REC_OWNER"><index-field name="ownerUserId"/><index-field name="startedDate"/></index>
         <index name="CALL_REC_RETENTION"><index-field name="retentionUntilDate"/></index>
@@ -515,6 +536,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.call.CallRecordingTrack" short-alias="track"/>
         <relationship type="one" title="CallRecordingSegment" related="moqui.basic.StatusItem" short-alias="processingStatus">
             <key-map field-name="processingStatusId" related="statusId"/></relationship>
+        <relationship type="one-nofk" related="moqui.call.CallParticipant"/>
+        <relationship type="one-nofk" related="moqui.call.CallLeg"/>
         <index name="CALL_REC_SEG"><index-field name="callRecordingId"/><index-field name="segmentPeriod"/></index>
         <index name="CALL_REC_SEG_TRACK"><index-field name="callRecordingTrackId"/><index-field name="segmentSeq"/></index>
         <seed-data>
@@ -554,6 +577,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="endedDate" type="date-time"/>
         <relationship type="one" related="moqui.call.CallRecording" short-alias="recording"/>
         <relationship type="one" title="CallRecordingExport" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.resource.ResourceDrive"/>
         <index name="CALL_REC_EXP"><index-field name="callRecordingId"/><index-field name="userId"/></index>
         <seed-data>
             <moqui.basic.StatusType description="Call Recording Export" statusTypeId="CallRecordingExport"/>
@@ -647,6 +672,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.call.CallRecording" short-alias="recording"/>
         <relationship type="one" title="CallRecordingAckMethod" related="moqui.basic.Enumeration" short-alias="ackMethod">
             <key-map field-name="ackMethodEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.call.CallSession"/>
+        <relationship type="one-nofk" related="moqui.call.CallLeg"/>
         <index name="CALL_REC_CONSENT_HIST"><index-field name="callRecordingId"/><index-field name="callLegId"/></index>
         <index name="CALL_NOTICE_CONSENT_H"><index-field name="callNoticeConsentId"/></index>
     </entity>
@@ -698,6 +725,14 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" title="StartedBy" related="moqui.security.UserAccount" short-alias="startedBy">
             <key-map field-name="startedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="StoppedBy" related="moqui.security.UserAccount">
+            <key-map field-name="stoppedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="AssistStartedBy" related="moqui.security.UserAccount">
+            <key-map field-name="assistStartedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="AssistLeg" related="moqui.call.CallLeg">
+            <key-map field-name="assistLegId" related="callLegId"/></relationship>
+        <relationship type="one-nofk" title="Transcript" related="moqui.security.UserAccount">
+            <key-map field-name="transcriptUserId" related="userId"/></relationship>
     </entity>
 
     <entity entity-name="CallCaptionsNotice" package="moqui.call" use="transactional" cache="never">
@@ -725,6 +760,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.call.CallLeg" short-alias="leg"/>
         <relationship type="one" title="CallRecordingNoticeMethod" related="moqui.basic.Enumeration" short-alias="noticeMethod">
             <key-map field-name="noticeMethodEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.call.CallParticipant"/>
         <index name="CALL_CAPT_NOTICE_SES"><index-field name="callSessionId"/><index-field name="callLegId"/></index>
     </entity>
 
@@ -855,6 +891,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="userId"/></relationship>
         <relationship type="one" title="CallRecordingTranscript" related="moqui.basic.StatusItem" short-alias="status">
             <key-map field-name="statusId"/></relationship>
+        <relationship type="one-nofk" related="moqui.resource.ResourceDrive"/>
         <index name="CALL_FILE_TX_USER"><index-field name="userId"/><index-field name="statusId"/></index>
         <index name="CALL_FILE_TX_STATUS"><index-field name="statusId"/><index-field name="requestedDate"/></index>
     </entity>

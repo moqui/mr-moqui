@@ -666,6 +666,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="GeoDataImport" related="moqui.basic.StatusItem" short-alias="status"/>
         <relationship type="one-nofk" related="moqui.service.job.ServiceJobRun" short-alias="jobRun"/>
         <relationship type="one" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" title="Queue" related="moqui.maps.GeoDataImport">
+            <key-map field-name="queueId" related="geoDataImportId"/></relationship>
         <index name="MAPS_IMPORT_SET"><index-field name="dataSetId"/><index-field name="countryGeoId"/></index>
         <index name="MAPS_IMPORT_QUEUE"><index-field name="queueId"/></index>
         <seed-data>

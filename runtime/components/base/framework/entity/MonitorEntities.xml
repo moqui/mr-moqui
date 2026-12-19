@@ -169,6 +169,7 @@
         <field name="detailJson" type="text-very-long"/>
         <field name="userId" type="id"/>
         <relationship type="one" related="moqui.monitor.MonitorIncident"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
     <entity entity-name="MonitorIncidentCause" package="moqui.monitor" use="transactional" cache="never">
         <description>A ranked probable cause, with its supporting and contradicting evidence. A hypothesis until an
@@ -223,6 +224,7 @@
         <field name="verifyMinutes" type="number-integer"/>
         <field name="maxRollbackRate" type="number-float"><description>The operation rollback rate over which business
             health fails verification; 0.05 when empty</description></field>
+        <relationship type="one-nofk" related="moqui.monitor.RecoveryAdapter"/>
     </entity>
     <entity entity-name="RecoveryAdapter" package="moqui.monitor" use="configuration" cache="never">
         <description>How actions are carried out: in-process (pause-job, pause-alert-rule, disable-artifact,
@@ -266,6 +268,10 @@
         <field name="approvedDate" type="date-time"/>
         <relationship type="one" related="moqui.monitor.MonitorIncident"/>
         <relationship type="one" title="RecoveryDecision" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.monitor.RecoveryPolicy"/>
+        <relationship type="one-nofk" related="moqui.monitor.RecoveryAdapter"/>
+        <relationship type="one-nofk" title="ApprovedBy" related="moqui.security.UserAccount">
+            <key-map field-name="approvedByUserId" related="userId"/></relationship>
         <index name="MON_DECISION_INCIDENT"><index-field name="monitorIncidentId"/></index>
         <seed-data>
             <moqui.basic.StatusType statusTypeId="RecoveryDecision" description="Recovery decision"/>
@@ -312,6 +318,10 @@
         <field name="verificationStatus" type="text-short"><description>Verified, Failed or Inconclusive</description></field>
         <relationship type="one" related="moqui.monitor.RecoveryDecision"/>
         <relationship type="one" title="RecoveryAction" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.monitor.MonitorIncident"/>
+        <relationship type="one-nofk" related="moqui.monitor.RecoveryAdapter"/>
+        <relationship type="one-nofk" title="Vault" related="moqui.security.vault.VaultLease">
+            <key-map field-name="vaultLeaseId" related="leaseId"/></relationship>
         <index name="MON_ACTION_SCOPE"><index-field name="scopeKey"/><index-field name="statusId"/></index>
         <!-- unique: one action a decision, though two members persist it at once (plans/archive/Data-Model-Review.md, fault T5) -->
         <index name="MON_ACTION_IDEM_UQ" unique="true"><index-field name="idempotencyKey"/></index>
@@ -359,6 +369,8 @@
         <field name="reason" type="text-medium"/>
         <field name="changedByUserId" type="id"/>
         <field name="changedDate" type="date-time"/>
+        <relationship type="one-nofk" title="ChangedBy" related="moqui.security.UserAccount">
+            <key-map field-name="changedByUserId" related="userId"/></relationship>
     </entity>
     <entity entity-name="InstanceDrain" package="moqui.monitor" runtime="true" use="configuration" cache="true">
         <description>Whether an instance is drained (isolate-instance): it answers /health with 503 and draining, and
@@ -368,5 +380,6 @@
         <field name="reason" type="text-medium"/>
         <field name="recoveryActionId" type="id"/>
         <field name="changedDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.monitor.RecoveryAction"/>
     </entity>
 </entities>

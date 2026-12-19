@@ -61,6 +61,13 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="many" related="moqui.resource.GitJobRun" short-alias="jobs">
             <key-map field-name="pipelineRunId"/></relationship>
         <relationship type="one" title="GitPipeline" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" title="Source" related="moqui.resource.GitRepository">
+            <key-map field-name="sourceRepositoryId" related="repositoryId"/></relationship>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.resource.GitCiEnvironment"/>
+        <relationship type="one-nofk" title="RetryOfRun" related="moqui.resource.GitPipelineRun">
+            <key-map field-name="retryOfRunId" related="pipelineRunId"/></relationship>
         <index name="GIT_RUN_NUM" unique="true"><index-field name="repositoryId"/><index-field name="runNum"/></index>
         <index name="GIT_RUN_COMMIT"><index-field name="repositoryId"/><index-field name="commitId"/></index>
         <index name="GIT_RUN_STATUS"><index-field name="statusId"/></index>
@@ -151,6 +158,9 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="Log" related="moqui.resource.ContentBlob">
             <key-map field-name="logBlobId" related="blobId"/></relationship>
         <relationship type="one" title="GitPipeline" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.resource.GitRunner"/>
+        <relationship type="one-nofk" related="moqui.server.instance.InstanceHost"/>
+        <relationship type="one-nofk" related="moqui.resource.GitCommitStatus"/>
         <index name="GIT_JOB_PIPELINE"><index-field name="pipelineRunId"/></index>
         <index name="GIT_JOB_STATUS"><index-field name="statusId"/><index-field name="runnerPoolId"/></index>
         <index name="GIT_JOB_TOKEN"><index-field name="tokenHash"/></index>
@@ -204,6 +214,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.GitJobRun"/>
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" related="moqui.resource.ContentBlob"/>
+        <relationship type="one-nofk" related="moqui.resource.GitPipelineRun"/>
         <index name="GIT_ARTIFACT_JOB"><index-field name="gitJobRunId"/></index>
         <index name="GIT_ARTIFACT_CACHE"><index-field name="repositoryId"/><index-field name="artifactKind"/><index-field name="cacheKey"/></index>
         <index name="GIT_ARTIFACT_EXPIRE"><index-field name="expireDate"/></index>
@@ -241,6 +252,8 @@ along with this software (see the LICENSE.md file). If not, see
             encrypted value (plans/archive/Data-Model-Review.md D4) -->
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" related="moqui.resource.GitCiEnvironment"/>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
         <index name="GIT_CI_SECRET_REPO"><index-field name="repositoryId"/><index-field name="name"/></index>
         <index name="GIT_CI_SECRET_OWNER"><index-field name="ownerId"/><index-field name="name"/></index>
     </entity>
@@ -292,6 +305,11 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" title="Approver" related="moqui.security.UserGroup">
             <key-map field-name="approverUserGroupId" related="userGroupId"/></relationship>
+        <relationship type="one-nofk" title="Instance" related="moqui.server.instance.InstanceEnvironment">
+            <key-map field-name="instanceEnvironmentId" related="environmentId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
+        <relationship type="one-nofk" title="Last" related="moqui.resource.GitDeployment">
+            <key-map field-name="lastDeploymentId" related="deploymentId"/></relationship>
         <index name="GIT_CI_ENV_NAME"><index-field name="repositoryId"/><index-field name="name"/></index>
     </entity>
     <entity entity-name="GitRunnerPool" package="moqui.resource" use="nontransactional" cache="never">
@@ -346,6 +364,8 @@ along with this software (see the LICENSE.md file). If not, see
             tokens expired counts from its registeredDate.</description></field>
         <field name="lastAddress" type="text-short"><description>The address of its last register, claim or rotate</description></field>
         <relationship type="one" related="moqui.resource.GitRunnerPool"/>
+        <relationship type="one-nofk" title="CurrentJobRun" related="moqui.resource.GitJobRun">
+            <key-map field-name="currentJobRunId" related="gitJobRunId"/></relationship>
         <index name="GIT_RUNNER_TOKEN"><index-field name="tokenHash"/></index>
     </entity>
     <entity entity-name="GitRunnerUsage" package="moqui.resource" use="nontransactional" cache="never">
@@ -360,6 +380,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="secondsUsed" type="number-integer"/>
         <field name="minutesUsed" type="number-integer"><description>Started minutes</description></field>
         <field name="finishedDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.resource.GitPipelineRun"/>
+        <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
+        <relationship type="one-nofk" related="moqui.resource.GitRunnerPool"/>
         <index name="GIT_USAGE_REPO"><index-field name="repositoryId"/><index-field name="periodKey"/></index>
         <index name="GIT_USAGE_OWNER"><index-field name="ownerId"/><index-field name="periodKey"/></index>
     </entity>
@@ -409,6 +432,11 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" related="moqui.resource.GitPipelineRun"/>
         <relationship type="one" title="GitDeployment" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" title="RequestedBy" related="moqui.security.UserAccount">
+            <key-map field-name="requestedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultLease"/>
         <index name="GIT_DEPLOY_ENV"><index-field name="gitCiEnvironmentId"/><index-field name="createdDate"/></index>
         <index name="GIT_DEPLOY_REPO"><index-field name="repositoryId"/><index-field name="createdDate"/></index>
         <index name="GIT_DEPLOY_RUN"><index-field name="pipelineRunId"/></index>

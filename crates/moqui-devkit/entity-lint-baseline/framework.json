@@ -208,11 +208,6 @@
   ],
   "violations": [
     "boolean-suffix moqui.basic.Enumeration.optionIndicator",
-    "log-foreign-key moqui.database.DatabaseAudit.DatabaseAuditAction#moqui.basic.Enumeration",
-    "log-foreign-key moqui.database.DatabaseAudit.moqui.security.UserAccount",
-    "log-foreign-key moqui.security.ArtifactAuthzFailure.ArtifactType#moqui.basic.Enumeration",
-    "log-foreign-key moqui.security.ArtifactAuthzFailure.AuthzAction#moqui.basic.Enumeration",
-    "log-foreign-key moqui.security.UserLoginHistory.LoginMadeFor#moqui.basic.Enumeration",
     "log-foreign-key moqui.service.job.ServiceJobRun.moqui.service.job.ServiceJob",
     "log-foreign-key moqui.service.job.ServiceJobRunLock.moqui.service.job.ServiceJobRun",
     "log-foreign-key moqui.service.message.SystemMessage.Trigger#moqui.server.Visit"

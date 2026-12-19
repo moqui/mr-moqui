@@ -37,6 +37,8 @@
         <relationship type="one" related="moqui.agent.AgentScorer" short-alias="scorer"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDataset" short-alias="dataset"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
+        <relationship type="one-nofk" title="AttachedBy" related="moqui.security.UserAccount">
+            <key-map field-name="attachedByUserId" related="userId"/></relationship>
         <index name="AGENT_SCATT_DS"><index-field name="agentDatasetId"/></index>
         <index name="AGENT_SCATT_AGENT"><index-field name="agentId"/></index>
     </entity>
@@ -82,6 +84,8 @@
         <field name="humanPassed" type="text-indicator"><description>The newest HUMAN_REVIEW score of the case: passed</description></field>
         <field name="humanScore" type="number-decimal"><description>The newest HUMAN_REVIEW score of the case. Its date is the item's createdDate</description></field>
         <relationship type="one" related="moqui.agent.AgentDataset" short-alias="dataset"/>
+        <relationship type="one-nofk" title="SourceRun" related="moqui.agent.AgentRun">
+            <key-map field-name="sourceRunId" related="agentRunId"/></relationship>
         <index name="AGENT_DSITEM_DS"><index-field name="agentDatasetId"/></index>
         <index name="AGENT_DSITEM_CASE"><index-field name="agentDatasetId"/><index-field name="caseKey"/><index-field name="thruVersion"/></index>
         <index name="AGENT_DSITEM_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
@@ -121,6 +125,9 @@
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
         <relationship type="one-nofk" title="Base" related="moqui.agent.AgentExperiment" short-alias="baseExperiment">
             <key-map field-name="baseExperimentId" related="experimentId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition"/>
+        <relationship type="one-nofk" title="StartedBy" related="moqui.security.UserAccount">
+            <key-map field-name="startedByUserId" related="userId"/></relationship>
         <index name="AGENT_EXP_DS"><index-field name="agentDatasetId"/><index-field name="startedDate"/></index>
         <index name="AGENT_EXP_STATUS"><index-field name="statusId"/></index>
         <index name="AGENT_EXP_SKILL"><index-field name="skillId"/><index-field name="skillVersion"/></index>
@@ -169,6 +176,12 @@
         <relationship type="one" related="moqui.agent.AgentScorer" short-alias="scorer"/>
         <relationship type="one" title="AgentScoreSource" related="moqui.basic.Enumeration" short-alias="source">
             <key-map field-name="sourceEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentExperiment"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentExperimentResult"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentDatasetItem"/>
+        <relationship type="one-nofk" title="ScoredBy" related="moqui.security.UserAccount">
+            <key-map field-name="scoredByUserId" related="userId"/></relationship>
         <index name="AGENT_SCORE_EXP"><index-field name="experimentId"/></index>
         <index name="AGENT_SCORE_RUN"><index-field name="agentRunId"/></index>
         <index name="AGENT_SCORE_SCORER"><index-field name="scorerId"/><index-field name="scoredDate"/></index>

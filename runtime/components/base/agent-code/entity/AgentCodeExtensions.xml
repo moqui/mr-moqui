@@ -33,6 +33,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="autoSettleDisabled" type="text-indicator"/>
         <field name="archivedDate" type="date-time"/>
         <field name="deletedDate" type="date-time"/>
+        <relationship type="one" title="Engine" related="moqui.basic.Enumeration">
+            <key-map field-name="engineEnumId" related="enumId"/></relationship>
+        <relationship type="one" title="TitleSource" related="moqui.basic.Enumeration">
+            <key-map field-name="titleSourceEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" title="Parent" related="moqui.agent.AgentConversation">
+            <key-map field-name="parentConversationId" related="conversationId"/></relationship>
+        <relationship type="one" title="CreationSource" related="moqui.basic.Enumeration">
+            <key-map field-name="creationSourceEnumId" related="enumId"/></relationship>
     </extend-entity>
 
 </entities>

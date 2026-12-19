@@ -751,6 +751,8 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="emailMessageId"/></relationship>
         <relationship type="many" related="moqui.basic.email.EmailMessageAttachment" short-alias="attachments">
             <key-map field-name="emailMessageId"/></relationship>
+        <relationship type="one-nofk" title="SendSettledBy" related="moqui.security.UserAccount">
+            <key-map field-name="sendSettledByUserId" related="userId"/></relationship>
 
         <index name="EMAIL_MSG_ID"><index-field name="messageId"/></index>
         <index name="EMAIL_MSG_ACCT_FLDR"><index-field name="emailAccountId"/><index-field name="emailFolderId"/>
@@ -1048,6 +1050,8 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="emailAccountId"/></relationship>
         <relationship type="many" related="moqui.basic.email.EmailLabel" short-alias="labels">
             <key-map field-name="emailAccountId"/></relationship>
+        <relationship type="one-nofk" title="EdgePriorServer" related="moqui.basic.email.EmailServer">
+            <key-map field-name="edgePriorServerId" related="emailServerId"/></relationship>
         <index name="EMAIL_ACCT_OWNER"><index-field name="ownerUserId"/><index-field name="accountKindEnumId"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Email Account Kind" enumTypeId="EmailAccountKind"/>
@@ -1239,6 +1243,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastAttemptDate" type="date-time"/>
         <field name="lastError" type="text-long"/>
         <relationship type="one" related="moqui.basic.email.EmailAccount" short-alias="account"/>
+        <relationship type="one-nofk" related="moqui.basic.email.EmailMessage"/>
+        <relationship type="one-nofk" related="moqui.basic.email.EmailFolder"/>
         <index name="EMAIL_RCHG_ACCT"><index-field name="emailAccountId"/><index-field name="createdDate"/></index>
     </entity>
     <entity entity-name="EmailUserState" package="moqui.basic.email" use="transactional" cache="false">
@@ -1281,6 +1287,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="changeJson" type="text-very-long"><description>{removedMessageIds}: the messages no longer in the thread
             for this user (deleted, out of the account, or in another thread now)</description></field>
         <field name="changeDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.basic.email.EmailMessage"/>
+        <relationship type="one-nofk" title="Root" related="moqui.basic.email.EmailMessage">
+            <key-map field-name="rootEmailMessageId" related="emailMessageId"/></relationship>
+        <relationship type="one-nofk" related="moqui.basic.email.EmailAccount"/>
+        <relationship type="one-nofk" related="moqui.basic.email.EmailFolder"/>
         <index name="EMAIL_UCHG_SEQ"><index-field name="userId"/><index-field name="changeSeq"/></index>
         <index name="EMAIL_UCHG_THREAD"><index-field name="userId"/><index-field name="rootEmailMessageId"/></index>
     </entity>
@@ -1465,6 +1477,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastSentDate" type="date-time"/>
         <field name="emailMessageId" type="id"><description>The message the last reply answered</description></field>
         <relationship type="one" related="moqui.basic.email.EmailAccount" short-alias="account"/>
+        <relationship type="one-nofk" related="moqui.basic.email.EmailMessage"/>
     </entity>
     <entity entity-name="EmailTextBlock" package="moqui.basic.email" use="transactional" cache="never">
         <description>Canned text for the composer: a user's own, or shared with the members of userGroupId.</description>
