@@ -12,27 +12,24 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The app's OS integration (plans/archive/Mobile-Desktop.md §4 configuration 1, "Desktop features" and "First run"): one
-//! instance per user ([`instance`]), start at login ([`autostart`]), the `mailto:`, `tel:` and `sip:` handler
-//! ([`links`], [`handlers`]) and the attach wizard on the first run ([`first_run`]). `lib.rs` calls the entry points
+//! The app's OS integration (plans/archive/Mobile-Desktop.md §4 configuration 1, "Desktop features"): one instance per
+//! user ([`instance`]), start at login ([`autostart`]), and the `mailto:`, `tel:` and `sip:` handler
+//! ([`links`], [`handlers`]). `lib.rs` calls the entry points
 //! here from the app's events; the state they share is in this module, since a later launch can arrive before Tauri
 //! has started.
 
 mod autostart;
 mod entries;
-mod first_run;
 mod handlers;
 mod instance;
 mod links;
 pub(crate) mod sandbox;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
-use tauri::webview::{PageLoadEvent, PageLoadPayload};
-use tauri::{AppHandle, Manager, Url, WebviewWindow};
+use tauri::{AppHandle, Manager, Url};
 
 /// The app's identifier, as `identifier` in tauri.conf.json (a test checks they agree). Its config directory, the
 /// LaunchAgent label and the handler entry are named by it; it is needed before Tauri reads its config.
@@ -62,7 +59,6 @@ static STATE: Mutex<State> = Mutex::new(State {
     socket: None,
 });
 static APP: OnceLock<AppHandle> = OnceLock::new();
-static FIRST_RUN_CHECKED: AtomicBool = AtomicBool::new(false);
 
 fn state() -> MutexGuard<'static, State> {
     moqui_lib::sync::lock(&STATE)
@@ -168,6 +164,43 @@ pub(crate) fn opened(app: &AppHandle, links: Vec<Url>) {
             if let Err(err) = main.navigate(page.clone()) {
                 tracing::warn!("Could not open {page} for {link}: {err}");
             }
+        }
+    }
+}
+
+/// The file in the app's config directory that says the user was told the app goes on when its window is closed.
+const CLOSED_FILE: &str = "closed-told";
+
+/// The main window was closed, which hides it: a notification says once that the app goes on, and how to quit.
+pub(crate) fn window_closed(app: &AppHandle) {
+    let Ok(dir) = app.path().app_config_dir() else {
+        return;
+    };
+    if sandbox::first_time_of(&dir, CLOSED_FILE) {
+        crate::backup::notify(app, "MR Moqui is still running", Some(closed_note()));
+    }
+}
+
+/// What the notification of [`window_closed`] says: where the tray icon is on this OS.
+fn closed_note() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Its icon is in the menu bar. Choose Quit there to stop it."
+    } else {
+        "Its icon is in the system tray. Choose Quit there to stop it."
+    }
+}
+
+/// Show the node's page at `path` in the main window; its login page comes first when nobody is signed in.
+pub(crate) fn open_node_page(app: &AppHandle, path: &str) {
+    crate::show_main(app);
+    let Some(mut page) = state().node.clone() else {
+        return;
+    };
+    page.set_path(path);
+    page.set_query(None);
+    if let Some(main) = app.get_webview("main") {
+        if let Err(err) = main.navigate(page.clone()) {
+            tracing::warn!("Could not open {page}: {err}");
         }
     }
 }
@@ -310,52 +343,6 @@ fn comms_root() -> String {
                 .map(|(_, value)| value)
         })
         .unwrap_or_else(|| links::DEFAULT_COMMS_ROOT.to_string())
-}
-
-/// The main window loaded a page: on the first signed-in page of a first run, open the attach wizard.
-pub(crate) fn page_loaded(window: &WebviewWindow, payload: PageLoadPayload<'_>) {
-    if payload.event() != PageLoadEvent::Finished || FIRST_RUN_CHECKED.load(Ordering::Relaxed) {
-        return;
-    }
-    let (node, runtime) = {
-        let state = state();
-        (state.node.clone(), state.runtime.clone())
-    };
-    let Some(node) = node.filter(|node| first_run::signed_in_page(payload.url(), node)) else {
-        return;
-    };
-    if FIRST_RUN_CHECKED.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    let Ok(dir) = window.app_handle().path().app_config_dir() else {
-        return;
-    };
-    let marker = dir.join(first_run::MARKER);
-    if marker.exists() {
-        return;
-    }
-    let env_file = runtime
-        .and_then(|runtime| std::fs::read_to_string(runtime.join(".env")).ok())
-        .unwrap_or_default();
-    let pair = first_run::needs_pairing(&env_file, moqui_lib::env::get_prop_or_env);
-    // without the marker the wizard would open on every start, so it opens only once the marker is written
-    if let Err(err) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&marker, "")) {
-        tracing::warn!("First run: could not write {}: {err}", marker.display());
-        return;
-    }
-    if !pair {
-        tracing::info!("First run: the node is paired or takes links; no attach wizard");
-        return;
-    }
-    let url = first_run::wizard_url(&node);
-    tracing::info!("First run: opening the attach wizard");
-    let window = window.clone();
-    // not from inside the load handler
-    std::thread::spawn(move || {
-        if let Err(err) = window.navigate(url) {
-            tracing::warn!("First run: could not open the attach wizard: {err}");
-        }
-    });
 }
 
 /// The app quits: give up the single-instance socket, so a restart's new process is the first.

@@ -6,13 +6,14 @@ configuration 1 (the `moqui` binary as a sidecar, MD1) and configuration 2 (the 
 MD2) in [Mobile-Desktop](../../plans/archive/Mobile-Desktop.md), in one app with a switch at run time, or with no node a client of
 a remote server (configuration 3, MD3 and MD4).
 
-- The node in process has no port: the window reaches it through the app scheme `moqui-node`
-  ([The node in process](#the-node-in-process)). The sidecar listens on 127.0.0.1 only, on a port kept in `node-port`
-  in the app's config directory, so the origin, and the pages' local storage, stay the same from run to run. The
-  HTTPS listener is off, and search runs on Postgres.
+- The node in process has no port until a person turns a listener on: the window reaches it through the app scheme
+  `moqui-node` ([The node in process](#the-node-in-process)). The sidecar listens on 127.0.0.1 only, on a port kept in `node-port`
+  in the app's config directory, so the origin, and the pages' local storage, stay the same from run to run. HTTPS
+  and SSH are off at first in both, and search runs on Postgres.
 - The window shows a splash page, then the node's `/qapps`. Links to other sites, and `mailto:`, `tel:` and `sip:`
   links, open in the system browser or handler.
-- Closing the window hides it to the tray. Quit (tray menu or ⌘Q) stops the node and its Postgres.
+- Closing the window hides it to the tray, which a notification says the first time (`closed-told` in the config
+  directory). Quit (tray menu or ⌘Q) stops the node and its Postgres.
 
 The `client` mode is configuration 3, a client of a remote server with no node here that keeps each account's data for
 offline use ([Client of a server](#client-of-a-server)). The checks on installed apps that close MD1 to MD4 are in
@@ -86,8 +87,11 @@ the node's router in this process (`moqui_host::in_process`), on worker threads 
   `moqui_client::bridge::Sockets` as a client's) and opened in process with the window's cookies; the terminal's binary
   frames cross the page bridge in base64.
 - **Event streams** cannot pass a scheme that answers whole bodies: 503, so the Assist drawer polls its `events.json`.
-- **Ports:** the tray's "Open ports for other devices" (`node-ports` in the config directory) restarts the node with its
-  ports, as `moqui tui --serve` does, for a browser or another device; the window stays on the scheme.
+- **Ports:** the tray's "Services and ports…" opens System › Conf › Services and ports, where HTTP, HTTPS and SSH are turned
+  on while the node runs, for a browser or another device; the window stays on the scheme. They are off, and on this
+  computer alone (127.0.0.1) until their address is changed there: `0.0.0.0` takes the network. The app gives these as its
+  defaults (`listen_defaults`, the `moqui_conf_default__` names), so a choice, kept in `runtime/.env`, holds at the next
+  start. HTTP and HTTPS share their address. HTTPS serves a self-signed certificate until one is installed.
 - **Developer tools:** the tray's "Developer tools (Dev AIDE)" (`node-purpose` in the config directory, `dev`; or
   `MOQUI_DESKTOP_PURPOSE=dev` for a run) restarts the node as a dev instance (`instance_purpose=dev`, in process or the
   sidecar): the Dev AIDE (`/qapps/dev`) and the example component load from the bundle's `components/dev`, and the
@@ -265,9 +269,10 @@ The acceptance walk `acceptance/tools-walk.mjs` drives a running `./moq desktop 
   `comms@app-root` (default `/qapps/BasicComms`); a client's under its server's (`calls.appRoot` of the client
   config), both in the shell. "Make default for email and calls" makes the app the default:
   LaunchServices on macOS (the installed app only), `xdg-mime default` on Linux.
-- **First run:** once the initial admin is signed in on a node that is not paired and not an edge or all-in-one node,
-  the window opens the attach wizard (`/qapps/system/EdgeNode/Pair`) once, kept by a marker file; the wizard can be
-  left.
+- **First run:** the splash page says that the database is being set up, the first time only (a runtime with no
+  `db/instance_id`). The initial admin signs in to the apps as at any later start. While the node is not paired, the
+  System home's Needs attention suggests an edge node, linked to the pairing wizard (`/qapps/system/EdgeNode/Pair`):
+  the app sets `instance@host-app` to `desktop` for its node.
 - **macOS:** `Info.plist` has the microphone and camera prompts, and `entitlements.plist` the entitlements calls need
   under the hardened runtime. The app asks macOS for the camera and microphone from its own process before a page has
   them (the runtime patch's `media_access.rs`). macOS charges a process's devices to the app responsible for it: a dev

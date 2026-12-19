@@ -76,8 +76,6 @@ struct NodeStart {
     mode: node::Mode,
     runtime: PathBuf,
     port: u16,
-    /// The node in process opens its ports ([`node::PORTS_FILE`]).
-    ports: bool,
     /// Beside the listen properties: the backup's (`backup::node_properties`).
     properties: Vec<(&'static str, String)>,
 }
@@ -114,6 +112,7 @@ pub fn run() {
             handle.manage(moqui_client::bridge::Sockets::default());
         }
         let origin = Arc::clone(&handle.state::<NodeState>().origin);
+        splash::set_first_start(splash::first_start_of(runtime_location(&handle)?.writable()));
         main_window(&handle, &origin)?;
         tools::setup(&handle, true);
         tray(&handle, mode)?;
@@ -140,6 +139,7 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.hide();
             }
+            os::window_closed(app);
             bridge::tell_focus(app, false);
             tools::call::main_focus(app, false);
         }
@@ -238,7 +238,7 @@ fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<We
     let popping = app.clone();
     // Where the window opens, known before it does: its first navigation is checked against it.
     splash::init(app.config().build.dev_url.as_ref().filter(|_| tauri::is_dev()));
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(splash::page().into()))
         .title("MR Moqui")
         .inner_size(1280.0, 860.0)
         .min_inner_size(400.0, 300.0)
@@ -252,7 +252,6 @@ fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<We
                     sockets.close_for(window.label());
                 }
             }
-            os::page_loaded(&window, payload);
         })
         .on_navigation(move |url| stays_in_app(&linking, url, navigation.get()))
         .on_new_window(move |url, _features| {
@@ -339,9 +338,9 @@ pub(crate) fn show_main(app: &AppHandle) {
 }
 
 /// The tray icon: Show brings the window back, Restart node stops and starts the node, the node item switches its
-/// mode, Developer tools makes the node a dev instance with the Dev AIDE (a build with `devtools`), the client item
-/// makes the app a client of a server (or a node again), Quit stops the node and quits. A client
-/// has no node items and no backups.
+/// mode, Services and ports opens the page that turns the node's listeners on, Developer tools makes the node a dev
+/// instance with the Dev AIDE (a build with `devtools`), the client item makes the app a client of a server (or a node
+/// again), Quit stops the node and quits. A client has no node items and no backups.
 fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show MR Moqui", true, None::<&str>)?;
     // the quick viewer (plans/archive/Autofill-Tools.md §3.7), also on its global key
@@ -365,18 +364,9 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
         let restart_node = MenuItem::with_id(app, "restart-node", "Restart node", true, None::<&str>)?;
         let node_mode = node_mode_item(app)?;
         let menu = Menu::with_items(app, &[&show, &quick, &restart_node, &node_mode, &client_mode, &quit])?;
-        if mode == node::Mode::InProcess {
-            let open = node::ports_open(&app.path().app_config_dir()?);
-            let ports = tauri::menu::CheckMenuItem::with_id(
-                app,
-                "node-ports",
-                "Open ports for other devices",
-                true,
-                open,
-                None::<&str>,
-            )?;
-            menu.insert(&ports, 4)?;
-        }
+        // the node's listeners, each off or on this computer alone until it is changed there (node::listen_defaults)
+        let ports = MenuItem::with_id(app, "node-ports", "Services and ports…", true, None::<&str>)?;
+        menu.insert(&ports, 4)?;
         // the Dev AIDE and the rest of the dev tools: a build without them has no item
         if cfg!(feature = "devtools") {
             let on = node::dev_tools_on(&app.path().app_config_dir()?);
@@ -405,7 +395,7 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
             "quick-access" => tools::viewer::show(app),
             "restart-node" => restart(app),
             "node-mode" => switch_node_mode(app),
-            "node-ports" => switch_ports(app),
+            "node-ports" => os::open_node_page(app, "/qapps/system/Conf/ServicesPorts"),
             "node-devtools" => switch_dev_tools(app),
             "client-mode" => switch_client_mode(app),
             "quit" => app.exit(0),
@@ -439,30 +429,6 @@ fn switch_node_mode(app: &AppHandle) {
             app.request_restart();
         }
         Err(err) => tracing::error!("Could not switch the node mode: {err}"),
-    }
-}
-
-/// Open the node in process's ports, or close them, from the next start; restart into it.
-fn switch_ports(app: &AppHandle) {
-    let switched = app
-        .path()
-        .app_config_dir()
-        .map_err(|err| err.to_string())
-        .and_then(|dir| {
-            let open = !node::ports_open(&dir);
-            node::set_ports_open(&dir, open)
-                .map(|()| open)
-                .map_err(|err| err.to_string())
-        });
-    match switched {
-        Ok(open) => {
-            tracing::info!(
-                "Restarting with the node's ports {}",
-                if open { "open" } else { "closed" }
-            );
-            app.request_restart();
-        }
-        Err(err) => tracing::error!("Could not change the node's ports: {err}"),
     }
 }
 
@@ -521,16 +487,23 @@ fn install_logging() {
     }
 }
 
+/// Where the node's runtime is, in this run.
+fn runtime_location(app: &AppHandle) -> tauri::Result<runtime_dir::Location> {
+    let paths = app.path();
+    Ok(runtime_dir::Location::choose(
+        std::env::var_os("MOQUI_RUNTIME").map(Into::into),
+        tauri::is_dev(),
+        &paths.resource_dir()?,
+        &paths.app_data_dir()?,
+    ))
+}
+
 /// Find the runtime, pick the port and boot the node; the window goes to the node once it listens, or shows why not.
 fn start_node(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let paths = app.path();
-    let dev = tauri::is_dev();
-    let location = runtime_dir::Location::choose(
-        std::env::var_os("MOQUI_RUNTIME").map(Into::into),
-        dev,
-        &paths.resource_dir()?,
-        &paths.app_data_dir()?,
-    );
+    let location = runtime_location(app)?;
+    // a runtime the app does not keep to itself may be a running server's
+    let shared = matches!(location, runtime_dir::Location::Existing(_));
     install_logging();
     let runtime = match location.prepare() {
         Ok(runtime) => runtime,
@@ -539,7 +512,8 @@ fn start_node(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
     };
-    if let Some(port) = node::served_on_runtime_port(&runtime) {
+    let answering = if shared { node::served_on_runtime_port(&runtime) } else { None };
+    if let Some(port) = answering {
         start_failed(
             app,
             &format!(
@@ -555,20 +529,7 @@ fn start_node(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let port = node::choose_port(node::saved_port(&port_file))?;
     node::save_port(&port_file, port);
     let mode = node::mode_of_run(&paths.app_config_dir()?);
-    let ports = mode == node::Mode::Sidecar || node::ports_open(&paths.app_config_dir()?);
-    if ports {
-        tracing::info!(
-            "Starting the node {} on {} at 127.0.0.1:{port}",
-            mode.as_str(),
-            runtime.display()
-        );
-    } else {
-        tracing::info!(
-            "Starting the node {} on {}, with no port",
-            mode.as_str(),
-            runtime.display()
-        );
-    }
+    tracing::info!("Starting the node {} on {}", mode.as_str(), runtime.display());
     let mut properties = backup::node_properties(app);
     let dev_tools = app.path().app_config_dir().is_ok_and(|dir| node::dev_tools_on(&dir));
     if dev_tools {
@@ -580,7 +541,6 @@ fn start_node(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         mode,
         runtime,
         port,
-        ports,
         properties,
     };
     *moqui_lib::sync::lock(&app.state::<NodeState>().started_with) = Some(start.clone());
@@ -594,7 +554,6 @@ fn launch_node(app: &AppHandle, start: NodeStart) {
         mode,
         runtime,
         port,
-        ports,
         properties,
     } = start;
     let origin = Arc::clone(&app.state::<NodeState>().origin);
@@ -605,7 +564,6 @@ fn launch_node(app: &AppHandle, start: NodeStart) {
         mode,
         runtime,
         port,
-        ports,
         properties,
         answers,
         move |event| match event {
@@ -639,6 +597,7 @@ fn node_listens(app: &AppHandle, origin: &OnceLock<Url>, qapps: &str) {
     match Url::parse(qapps) {
         Ok(url) => {
             let _ = origin.set(url.clone());
+            splash::set_first_start(false);
             bridge::node_started(app, &url);
             let url = os::node_started(url);
             if let Some(window) = app.get_webview_window("main") {

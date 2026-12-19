@@ -1006,7 +1006,7 @@ pub(crate) fn pick<F, T>(
     }
 }
 
-fn notify(app: &AppHandle, title: &str, body: Option<&str>) {
+pub(crate) fn notify(app: &AppHandle, title: &str, body: Option<&str>) {
     let mut builder = app.notification().builder().title(title);
     if let Some(body) = body {
         builder = builder.body(body);

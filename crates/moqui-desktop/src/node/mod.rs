@@ -15,8 +15,8 @@
 //! The app's node, in one of two modes compiled into the one app (plans/archive/Mobile-Desktop.md, configurations 1 and 2): in
 //! the app's own process ([`in_process`], the default), or the `moqui` binary as a supervised child ([`sidecar`]).
 //! Both tell the app the same [`Event`]s, and stop the node and its Postgres when the app quits. The sidecar listens on
-//! a loopback port; the node in process has no port unless the user opens them (the tray's ports item, [`PORTS_FILE`]),
-//! and the window reaches it through the app scheme ([`scheme`]) with the host keeping its cookies ([`cookies`]). In
+//! a loopback port; the node in process has no port until a person turns a listener on ([`listen_defaults`]), and
+//! the window reaches it through the app scheme ([`scheme`]) with the host keeping its cookies ([`cookies`]). In
 //! both the app opens the node's seal ([`unlock`]).
 
 mod cookies;
@@ -56,33 +56,6 @@ pub(crate) enum Mode {
 
 /// The file in the app's config directory that keeps the mode chosen from the tray.
 pub(crate) const MODE_FILE: &str = "node-mode";
-
-/// The file in the app's config directory that says the node in process opens its ports (`on`), for a browser or
-/// other devices, as `moqui tui --serve` does; without it the node has none.
-pub(crate) const PORTS_FILE: &str = "node-ports";
-
-/// Whether the node in process opens its ports: the [`PORTS_FILE`] in `config_dir` says `on`.
-pub(crate) fn ports_open(config_dir: &Path) -> bool {
-    std::fs::read_to_string(config_dir.join(PORTS_FILE)).is_ok_and(|text| text.trim() == "on")
-}
-
-/// Keep whether the node in process opens its ports, for the next start.
-///
-/// # Errors
-///
-/// Returns an error when the file cannot be written or removed.
-pub(crate) fn set_ports_open(config_dir: &Path, open: bool) -> std::io::Result<()> {
-    let path = config_dir.join(PORTS_FILE);
-    if open {
-        std::fs::create_dir_all(config_dir)?;
-        std::fs::write(path, "on\n")
-    } else {
-        match std::fs::remove_file(path) {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
-            _ => Ok(()),
-        }
-    }
-}
 
 /// The file in the app's config directory that says the node runs as a dev instance (`dev`): the Dev AIDE, the browser
 /// terminal's command line and shells, and the rest of the dev tools (the tray's Developer tools). Without it the conf
@@ -139,7 +112,7 @@ pub(crate) fn purpose_properties(dev: bool) -> Vec<(&'static str, String)> {
 /// offers the first administrator (the default conf has it off, for a server set up from its `.env`). The node is this
 /// user's own, and the form goes once any account exists. Any account of the computer reaches a loopback port, so
 /// `initial-admin-local` `in-process` makes only the node's own process this machine (SEC-CLI-101): in process the
-/// window's requests come through the scheme, so they still are, and the tray's ports need the setup secret; a
+/// window's requests come through the scheme, so they still are, and a listener's need the setup secret; a
 /// sidecar's window is a loopback client like any other, so the app makes the secret, hands it to the sidecar in its
 /// environment ([`SETUP_SECRET_ENV`]) and to its window (`bridge::node_setup_secret`). With no random source to make
 /// one, a sidecar keeps the default.
@@ -288,8 +261,7 @@ enum Run {
 }
 
 impl Node {
-    /// Start the node on `runtime` in `mode`, listening on 127.0.0.1 at `port` (in process only with `ports`), with
-    /// `properties` beside the [`listen_properties`] (the backup's, `crate::backup::node_properties`), its seal opened
+    /// Start the node on `runtime` in `mode`, its port `port`, with `properties` beside the [`listen_properties`] (the backup's, `crate::backup::node_properties`), its seal opened
     /// by `answers`. `events` hears when it starts, fails or stops by itself, on a thread of the node's.
     ///
     /// # Errors
@@ -299,16 +271,13 @@ impl Node {
         mode: Mode,
         runtime: PathBuf,
         port: u16,
-        ports: bool,
         properties: Vec<(&'static str, String)>,
         answers: unlock::Answers,
         events: impl Fn(Event) + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
         let prompts = answers.prompts();
         let run = match mode {
-            Mode::InProcess => {
-                in_process::Node::start(runtime, port, ports, properties, answers, events).map(Run::InProcess)
-            }
+            Mode::InProcess => in_process::Node::start(runtime, port, properties, answers, events).map(Run::InProcess),
             Mode::Sidecar => sidecar::Node::start(&runtime, port, &properties, answers, events).map(Run::Sidecar),
             Mode::Client => Err(std::io::Error::other("a client of a server runs no node")),
         }?;
@@ -326,48 +295,73 @@ impl Node {
     }
 }
 
-/// The listeners of a node that only this computer reaches: HTTP on 127.0.0.1 at `port` (off in the default conf, so
-/// turned on here), no public HTTPS, no SSH server (on by default on every address, plans/archive/Runtime-Config.md §3.9), no
-/// cluster port (`cluster-member@listen` off, §3.5; turned on, it would be on loopback at a port of the kernel's
-/// choosing), and no OpenSearch (search runs on Postgres). The edge link dials out, so nothing listens for it. The node
-/// in process sets them as process properties; the sidecar gets them as `-D name=value`. The HTTP listener answers only
-/// for its own loopback names, so a page of another site that rebinds its name to 127.0.0.1 is refused (the webroot
-/// webapp's `allowed-hosts`, SEC-CLI-01). The webapp's are conf attributes by their environment names
-/// (plans/archive/Conf-Paths.md §1).
-pub(crate) fn listen_properties(port: u16) -> Vec<(&'static str, String)> {
-    vec![
-        (
-            "moqui_conf__webapp_list__webapp__WEBROOT__http_bind",
-            "127.0.0.1".to_string(),
-        ),
+/// What the node's listeners are whatever its conf says: the links' port, no redirect to https (the window's pages are
+/// plain http), no cluster port (`cluster-member@listen` off, plans/archive/Runtime-Config.md §3.5; turned on, it would be
+/// on loopback at a port of the kernel's choosing), and no OpenSearch (search runs on Postgres). The edge link dials
+/// out, so nothing listens for it. The sidecar's HTTP listener, which its window uses, is on at `port`. The node in
+/// process takes them as process properties, the sidecar as `-D name=value`. A plain HTTP request from this computer is
+/// answered only for the loopback names, so a page of another site that rebinds its name to 127.0.0.1 is refused (the
+/// webroot webapp's `allowed-hosts`, SEC-CLI-01). `instance@host-app` says that the app's window is a way in, whatever
+/// the listeners do. Their names are environment names (plans/archive/Conf-Paths.md §1). [`listen_defaults`] are the rest.
+pub(crate) fn listen_properties(mode: Mode, port: u16) -> Vec<(&'static str, String)> {
+    let mut properties = vec![
+        ("moqui_conf__instance__host_app", "desktop".to_string()),
         ("moqui_conf__webapp_list__webapp__WEBROOT__http_port", port.to_string()),
-        (
-            "moqui_conf__webapp_list__webapp__WEBROOT__http_listen_port",
-            port.to_string(),
-        ),
-        (
-            "moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled",
-            "true".to_string(),
-        ),
         (
             "moqui_conf__webapp_list__webapp__WEBROOT__https_enabled",
             "false".to_string(),
         ),
         (
             "moqui_conf__webapp_list__webapp__WEBROOT__allowed_hosts",
-            format!("127.0.0.1:{port},localhost:{port}"),
+            "loopback".to_string(),
         ),
-        // no public HTTPS: the switch off, its port as the conf writes it (plans/archive/Runtime-Config.md §3.2)
-        (
-            "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled",
-            "false".to_string(),
-        ),
-        ("moqui_conf__ssh_server__enabled", "false".to_string()),
         ("moqui_conf__cluster_member__listen", "off".to_string()),
         ("moqui_conf__cluster_member__bind_address", "127.0.0.1".to_string()),
         ("moqui_conf__cluster_member__https_port", "0".to_string()),
         ("moqui_conf__search_facade__cluster__run", "false".to_string()),
-    ]
+    ];
+    if mode == Mode::Sidecar {
+        properties.push((
+            "moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled",
+            "true".to_string(),
+        ));
+        properties.push((
+            "moqui_conf__webapp_list__webapp__WEBROOT__http_listen_port",
+            port.to_string(),
+        ));
+    }
+    properties.extend(listen_defaults(mode, port));
+    properties
+}
+
+/// The listeners a person may turn on, and where they listen, on System › Conf › Services and ports: HTTPS and SSH off
+/// (a server's are on, on every address), in process HTTP too, at `port`, and all of them on this computer alone until
+/// their address is changed. They are the app's defaults ([`moqui_core::context::conf_env::HOST_DEFAULT`]), which what
+/// is chosen there, kept in `runtime/.env`, wins over at every later start.
+pub(crate) fn listen_defaults(mode: Mode, port: u16) -> Vec<(&'static str, String)> {
+    let mut defaults = vec![
+        (
+            "moqui_conf_default__webapp_list__webapp__WEBROOT__http_bind",
+            "127.0.0.1".to_string(),
+        ),
+        (
+            "moqui_conf_default__webapp_list__webapp__WEBROOT__https_listen_enabled",
+            "false".to_string(),
+        ),
+        ("moqui_conf_default__ssh_server__enabled", "false".to_string()),
+        ("moqui_conf_default__ssh_server__host", "127.0.0.1".to_string()),
+    ];
+    if mode != Mode::Sidecar {
+        defaults.push((
+            "moqui_conf_default__webapp_list__webapp__WEBROOT__http_listen_enabled",
+            "false".to_string(),
+        ));
+        defaults.push((
+            "moqui_conf_default__webapp_list__webapp__WEBROOT__http_listen_port",
+            port.to_string(),
+        ));
+    }
+    defaults
 }
 
 /// The `moqui` binary the sidecar runs, also for `save-db` and `load-save` (`crate::backup`).

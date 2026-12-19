@@ -373,7 +373,7 @@ pub(super) fn find_binary(
 /// The arguments of the node: the listen properties, `properties`, and stopping when the app closes its stdin.
 pub(super) fn args(port: u16, properties: &[(&'static str, String)]) -> Vec<String> {
     let mut args = Vec::new();
-    for (name, value) in super::listen_properties(port)
+    for (name, value) in super::listen_properties(super::Mode::Sidecar, port)
         .into_iter()
         .chain(properties.iter().cloned())
         .chain([("moqui_stop_on_stdin_close", "true".to_string())])

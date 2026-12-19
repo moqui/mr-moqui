@@ -12,18 +12,18 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::{base_for, is_splash, url_on};
+use super::{base_for, first_start_of, is_splash, url_on};
 use tauri::Url;
 
 #[test]
 fn the_splash_is_on_the_bundles_pages_or_the_dev_server() {
     assert_eq!(
-        url_on(&base_for(None), None).as_str(),
+        url_on(&base_for(None), None, false).as_str(),
         "http://tauri.localhost/index.html"
     );
     let dev: Url = "http://127.0.0.1:1430".parse().unwrap();
     assert_eq!(
-        url_on(&base_for(Some(&dev)), None).as_str(),
+        url_on(&base_for(Some(&dev)), None, false).as_str(),
         "http://127.0.0.1:1430/index.html"
     );
 }
@@ -31,13 +31,28 @@ fn the_splash_is_on_the_bundles_pages_or_the_dev_server() {
 #[test]
 fn the_splash_carries_the_message() {
     let message = "The node ended (exit status: 1).\n\nno conf & 100% #broken?";
-    let failed = url_on(&base_for(None), Some(message));
+    let failed = url_on(&base_for(None), Some(message), true);
     assert_eq!(failed.path(), "/index.html");
     assert_eq!(failed.fragment(), None);
     let shown: Vec<_> = failed.query_pairs().collect();
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].0, "failed");
     assert_eq!(shown[0].1, message);
+}
+
+#[test]
+fn the_splash_says_that_a_new_runtimes_database_is_set_up() {
+    assert_eq!(
+        url_on(&base_for(None), None, true).as_str(),
+        "http://tauri.localhost/index.html?first=1"
+    );
+    let runtime = std::env::temp_dir().join(format!("moqui-desktop-first-{}", std::process::id()));
+    assert!(first_start_of(&runtime), "no node started on it");
+    std::fs::create_dir_all(runtime.join("db")).unwrap();
+    assert!(first_start_of(&runtime), "its database directory alone");
+    std::fs::write(runtime.join("db").join("instance_id"), "x").unwrap();
+    assert!(!first_start_of(&runtime));
+    let _ = std::fs::remove_dir_all(&runtime);
 }
 
 #[test]

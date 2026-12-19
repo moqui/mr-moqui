@@ -82,38 +82,45 @@ fn the_mode_file_round_trips() {
 }
 
 #[test]
-fn both_modes_listen_on_loopback_only() {
-    let properties = super::listen_properties(51234);
-    let get = |name: &str| {
-        properties
-            .iter()
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| value.as_str())
-    };
-    assert_eq!(
-        get("moqui_conf__webapp_list__webapp__WEBROOT__http_bind"),
-        Some("127.0.0.1")
-    );
-    assert_eq!(
-        get("moqui_conf__webapp_list__webapp__WEBROOT__http_port"),
-        Some("51234")
-    );
-    assert_eq!(
-        get("moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled"),
-        Some("true")
-    );
-    assert_eq!(
-        get("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled"),
-        Some("false")
-    );
-    assert_eq!(get("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port"), None);
-    assert_eq!(get("moqui_conf__ssh_server__enabled"), Some("false"), "no SSH server");
-    assert_eq!(get("moqui_conf__cluster_member__listen"), Some("off"));
-    assert_eq!(get("moqui_conf__cluster_member__bind_address"), Some("127.0.0.1"));
-    assert_eq!(
-        get("moqui_conf__webapp_list__webapp__WEBROOT__allowed_hosts"),
-        Some("127.0.0.1:51234,localhost:51234")
-    );
+fn both_modes_listen_on_loopback_only_until_a_person_says_otherwise() {
+    const WEBROOT: &str = "webapp_list__webapp__WEBROOT";
+    for mode in [Mode::InProcess, Mode::Sidecar] {
+        let properties = super::listen_properties(mode, 51234);
+        let get = |name: &str| {
+            properties
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.as_str())
+        };
+        let fixed = |path: &str| get(&format!("moqui_conf__{path}"));
+        let default = |path: &str| get(&format!("moqui_conf_default__{path}"));
+        assert_eq!(fixed("instance__host_app"), Some("desktop"));
+        assert_eq!(fixed(&format!("{WEBROOT}__http_port")), Some("51234"));
+        assert_eq!(fixed(&format!("{WEBROOT}__allowed_hosts")), Some("loopback"));
+        assert_eq!(fixed("cluster_member__listen"), Some("off"));
+        assert_eq!(fixed("cluster_member__bind_address"), Some("127.0.0.1"));
+        // what Services and ports changes is a default alone, so the choice holds at the next start
+        for (path, value) in [
+            (format!("{WEBROOT}__http_bind"), "127.0.0.1"),
+            (format!("{WEBROOT}__https_listen_enabled"), "false"),
+            ("ssh_server__enabled".to_string(), "false"),
+            ("ssh_server__host".to_string(), "127.0.0.1"),
+        ] {
+            assert_eq!(default(&path), Some(value), "{path}");
+            assert_eq!(fixed(&path), None, "{path}");
+        }
+        // the sidecar's window is on its HTTP listener; in process it is one of the choices
+        let (enabled, port) = (
+            format!("{WEBROOT}__http_listen_enabled"),
+            format!("{WEBROOT}__http_listen_port"),
+        );
+        if mode == Mode::Sidecar {
+            assert_eq!((fixed(&enabled), fixed(&port)), (Some("true"), Some("51234")));
+        } else {
+            assert_eq!((default(&enabled), default(&port)), (Some("false"), Some("51234")));
+            assert_eq!((fixed(&enabled), fixed(&port)), (None, None));
+        }
+    }
 }
 
 #[test]
@@ -122,7 +129,10 @@ fn the_dev_tools_follow_the_variable_then_the_purpose_file_and_are_off_by_defaul
     assert!(dev_purpose(None, Some("dev\n")));
     assert!(!dev_purpose(None, Some("production")));
     assert!(dev_purpose(Some("dev"), None));
-    assert!(!dev_purpose(Some("production"), Some("dev")), "the variable is taken first");
+    assert!(
+        !dev_purpose(Some("production"), Some("dev")),
+        "the variable is taken first"
+    );
     assert!(dev_purpose(Some(" "), Some("dev")), "an empty variable is passed over");
     assert_eq!(
         purpose_properties(true),
@@ -153,7 +163,7 @@ fn the_dev_tools_follow_the_variable_then_the_purpose_file_and_are_off_by_defaul
     let secret = super::setup_secret();
     assert_eq!(secret.len(), 24, "an app password's form: {secret}");
     assert_eq!(super::setup_secret(), secret, "one secret a run");
-    // SEC-CLI-101: in process the window comes through the scheme, so a loopback caller of the tray's ports (any account
+    // SEC-CLI-101: in process the window comes through the scheme, so a loopback caller of a listener (any account
     // of the computer) is not this machine's and needs the setup secret
     assert_eq!(
         setup_properties(Mode::InProcess),

@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- The window while the node starts; the host then sends it to the node's /qapps, or back here with ?failed=<message>
+<!-- The window while the node starts (with ?first, while it makes its database); the host then sends it to the node's /qapps, or back here with ?failed=<message>
      when the node does not start or ends (src/splash.rs). Restart calls the host's restart_node, which only this page
      may call (capabilities/splash.json). With ?unlock the node's seal waits on the person (src/node/unlock.rs): the
      page reads what to ask with node_unlock_shown and answers with node_unlock_answer, so no secret is in the URL. -->
@@ -42,6 +42,10 @@
     <form id="unlock" autocomplete="off"></form>
 </main>
 <script>
+    // the first start on this computer makes the database, which takes longer than any other (src/splash.rs)
+    const starting = new URLSearchParams(location.search).has('first')
+        ? 'Setting up the database. This is done the first time only and can take a minute…' : 'Starting the node…';
+    document.getElementById('status').textContent = starting;
     window.moquiStartFailed = function (message) {
         document.getElementById('status').textContent = 'The node did not start, or it stopped.';
         const error = document.getElementById('error');
@@ -72,7 +76,7 @@
     function answer(value) {
         unlock.style.display = 'none';
         document.getElementById('status').style.display = '';
-        document.getElementById('status').textContent = 'Starting the node…';
+        document.getElementById('status').textContent = starting;
         window.__TAURI_INTERNALS__.invoke('node_unlock_answer', {answer: value}).catch(function (err) {
             document.getElementById('status').textContent = String(err);
             unlock.style.display = 'block';

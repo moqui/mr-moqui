@@ -45,13 +45,15 @@ The node runs in process with no port by default (MD2); switch to the sidecar fr
 checks marked both, and run them in each mode.
 
 1. **First run** (both). Install and open the app on the clean machine.
-   - The splash page shows, then the node's login page asks for the initial admin. Create it.
-   - The attach wizard opens once (`/qapps/system/EdgeNode/Pair`).
-   - Record: the time from opening to the login page (cold start), and that the wizard opened.
+   - The splash page shows, says that the database is set up the first time, then the node's login page asks for the
+     initial admin. Create it.
+   - The apps open, and System's home suggests an edge node under Needs attention, linked to the pairing wizard.
+   - Record: the time from opening to the login page (cold start).
 2. **No port** (in process). With the app running, `lsof -nP -iTCP -sTCP:LISTEN` (macOS) or `ss -ltnp` (Linux).
    - Record: no HTTP or cluster port of the app; only listeners the runtime's properties ask for (SSH, SMTP, calls).
-   - Turn on "Open ports for other devices" in the tray: after the restart the node also answers on its loopback port
-     (`node-port` in the config directory), and the window stays on the app scheme. Turn it off again.
+   - Turn HTTPS on at "Services and ports…" in the tray: `https://localhost:8443/` answers on this computer alone, with the
+     self-signed certificate, and the window stays on the app scheme. Change its address to `0.0.0.0`: another device reaches
+     it. Restart the app: both hold. The same for SSH. Turn them off again.
 3. **Pairing with an edge node** (both). Pair through the wizard with the edge node's token.
    - From the second device, open the local node's web access name on the edge node and sign in.
    - Record: the pairing succeeded, the site answers through the edge, and the edge's status page shows the link up.

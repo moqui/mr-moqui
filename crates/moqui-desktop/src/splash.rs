@@ -17,6 +17,8 @@
 //! from a script run on a page that may not have loaded yet. While the node's seal waits on the person
 //! (`crate::node::unlock`) the page shows its prompt, which it reads by a command, so no secret is in a URL.
 
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 use moqui_host::parent_seal::Answer;
@@ -33,6 +35,20 @@ const PAGE: &str = "index.html";
 
 /// Where the app's own pages are in this run, set once by [`init`].
 static BASE: OnceLock<Url> = OnceLock::new();
+
+/// Whether the node is starting on a new runtime, which makes its database first: the page says so, as that takes much
+/// longer than a start.
+static FIRST_START: AtomicBool = AtomicBool::new(false);
+
+/// Whether a node never started on `runtime`: it keeps its instance's id there from its first start.
+pub(crate) fn first_start_of(runtime: &Path) -> bool {
+    !runtime.join("db").join("instance_id").exists()
+}
+
+/// Have the page say that the database is being set up (`first`), or only that the node is starting.
+pub(crate) fn set_first_start(first: bool) {
+    FIRST_START.store(first, Ordering::Relaxed);
+}
 
 /// Keep where the app's own pages are, before the window opens on them: `dev_url` in a development run, as Tauri
 /// resolves `WebviewUrl::App` (`cargo tauri dev` serves `frontendDist` on a loopback port of its own when there is no
@@ -53,16 +69,27 @@ pub(crate) fn base() -> Url {
     BASE.get().cloned().unwrap_or_else(|| base_for(None))
 }
 
-/// The splash page, with `failed` as the error it shows; without, it says the node is starting.
-pub(crate) fn url(failed: Option<&str>) -> Url {
-    url_on(&base(), failed)
+/// The page the window opens on, under [`base`].
+pub(crate) fn page() -> &'static str {
+    if FIRST_START.load(Ordering::Relaxed) {
+        "index.html?first=1"
+    } else {
+        PAGE
+    }
 }
 
-/// [`url`] with the app's pages at `base`.
-pub(crate) fn url_on(base: &Url, failed: Option<&str>) -> Url {
+/// The splash page, with `failed` as the error it shows; without, it says the node is starting.
+pub(crate) fn url(failed: Option<&str>) -> Url {
+    url_on(&base(), failed, FIRST_START.load(Ordering::Relaxed))
+}
+
+/// [`url`] with the app's pages at `base`, on a `first` start or another.
+pub(crate) fn url_on(base: &Url, failed: Option<&str>, first: bool) -> Url {
     let mut url = base.join(PAGE).unwrap_or_else(|_| base.clone());
     if let Some(message) = failed {
         url.query_pairs_mut().append_pair("failed", message);
+    } else if first {
+        url.query_pairs_mut().append_pair("first", "1");
     }
     url
 }

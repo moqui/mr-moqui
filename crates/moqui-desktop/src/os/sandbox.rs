@@ -29,15 +29,17 @@ pub(crate) fn web_tabs_allowed() -> bool {
 
 /// Whether the user is yet to be told, in `dir` (the app's config directory); it then notes that they are.
 pub(crate) fn first_time(dir: &Path) -> bool {
-    let told = dir.join(TOLD_FILE);
+    first_time_of(dir, TOLD_FILE)
+}
+
+/// [`first_time`] of the note whose file in `dir` is `file`.
+pub(crate) fn first_time_of(dir: &Path, file: &str) -> bool {
+    let told = dir.join(file);
     if told.exists() {
         return false;
     }
     if let Err(err) = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&told, "1\n")) {
-        tracing::warn!(
-            "{}: not written, so the sandbox note shows again: {err}",
-            told.display()
-        );
+        tracing::warn!("{}: not written, so its note shows again: {err}", told.display());
     }
     true
 }
@@ -96,6 +98,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(first_time(&dir));
         assert!(!first_time(&dir));
+        assert!(super::first_time_of(&dir, "another-note"), "each note has its own file");
+        assert!(!super::first_time_of(&dir, "another-note"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

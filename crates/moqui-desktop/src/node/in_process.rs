@@ -13,8 +13,8 @@
  */
 
 //! The node in the app's process (plans/archive/Mobile-Desktop.md, configuration 2): booted on a thread of its own with
-//! [`moqui_host::start_embedded_with`], with no port (the window reaches it in process, [`super::scheme`]) or, when
-//! the user opens them, listening on a loopback HTTP port too; stopped when the app quits, which stops the embedded
+//! [`moqui_host::start_embedded`], with no listener on at first: the window reaches it in process
+//! ([`super::scheme`]), and a person may turn its HTTP, HTTPS and SSH on ([`super::listen_defaults`]); stopped when the app quits, which stops the embedded
 //! Postgres. A restart the node asks for (`moqui_core::devtools::restart`) restarts the app. Its boot's gate asks the
 //! app for the seal ([`super::unlock`]).
 //! This is the default mode; [`super::sidecar`] is the other.
@@ -33,13 +33,12 @@ pub(crate) struct Node {
 }
 
 impl Node {
-    /// Boot the node on `runtime` on a thread of its own, with `ports` listening on 127.0.0.1 at `port`, with
+    /// Boot the node on `runtime` on a thread of its own, its port `port`, with
     /// `properties` set beside the listen properties. `events` hears when it starts, fails or stops by itself; it runs
     /// on the node thread.
     pub(super) fn start(
         runtime: PathBuf,
         port: u16,
-        ports: bool,
         properties: Vec<(&'static str, String)>,
         answers: super::unlock::Answers,
         events: impl Fn(Event) + Send + 'static,
@@ -48,13 +47,13 @@ impl Node {
         let thread = std::thread::Builder::new()
             .name("moqui-desktop-node".to_string())
             .spawn(move || {
-                for (name, value) in super::listen_properties(port).into_iter().chain(properties) {
+                for (name, value) in super::listen_properties(super::Mode::InProcess, port).into_iter().chain(properties) {
                     moqui_lib::env::set_property(name, value);
                 }
                 // the boot's gate asks the app for the seal (moqui_host::parent_seal)
                 let answers = std::sync::Arc::new(answers);
                 moqui_host::parent_seal::install(Some(std::sync::Arc::new(move |ask| Ok(answers.answer(ask)))));
-                let server = match moqui_host::start_embedded_with(&runtime, ports) {
+                let server = match moqui_host::start_embedded(&runtime) {
                     Ok(server) => server,
                     Err(err) => {
                         tracing::error!("The node did not start: {err}");
