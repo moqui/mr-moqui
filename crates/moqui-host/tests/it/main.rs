@@ -142,6 +142,7 @@ mod query_rest;
 mod qvt_report;
 mod remote_member;
 mod report_alerts;
+mod report_cases;
 mod report_documents;
 mod report_monitoring;
 mod report_schedule_lock;

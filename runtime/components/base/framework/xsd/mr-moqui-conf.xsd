@@ -470,6 +470,27 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="semconv-version" type="xs:string" default="1.40.0"><xs:annotation><xs:documentation>
                 The OTel semantic conventions version the declared events follow, which clients send as
                 telemetry.schema_url. Default 1.40.0.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType></xs:element>
+        <xs:element name="cases" minOccurs="0"><xs:complexType>
+            <xs:annotation><xs:documentation>The cases business dataset (docs/tools/Monitoring.md, Cases): each statusId
+                change of a case entity, from its EntityAuditLog rows, with the wait since its previous change, whether
+                the case was in the new status before (loop), whether StatusFlowTransition allows it, and the primary
+                user group of who made it (never the user). Indexed by index#BusinessDataset of the cases dataset, and
+                read only once that dataset is admitted. A component adds its own case entities in its
+                MoquiConf.xml.</xs:documentation></xs:annotation>
+            <xs:sequence>
+                <xs:element name="case" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+                    <xs:annotation><xs:documentation>One entity whose statusId changes are a case's steps. Its
+                        statusId must be audited (enable-audit-log on the field).</xs:documentation></xs:annotation>
+                    <xs:attribute name="entity" type="xs:string" use="required"/>
+                    <xs:attribute name="key" type="xs:string" use="required"><xs:annotation><xs:documentation>The
+                        entity's primary key field, whose value is the case id (EntityAuditLog.pkPrimaryValue).
+                    </xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
+            </xs:sequence>
+            <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the
+                cases dataset is indexed. Default false: the history stays in the instance and no case event is
+                indexed until an administrator turns it on.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType></xs:element></xs:sequence>
         <xs:attribute name="enabled" type="boolean"/>
         <xs:attribute name="sample-ratio" type="xs:string"><xs:annotation><xs:documentation>The share of traces, 0 to

@@ -42,6 +42,7 @@ mod alias;
 pub mod annotations;
 pub mod browser;
 pub mod business;
+pub mod cases;
 pub mod dataset_scope;
 pub mod definitions;
 pub mod delivery;
@@ -2966,6 +2967,7 @@ pub fn register(registry: &mut moqui_core::native::NativeRegistry) -> Result<(),
         ("create_business_dataset", business::create_business_dataset),
         ("store_business_dataset", business::store_business_dataset),
         ("index_business_dataset", business::index_business_dataset),
+        ("receive_case_events", cases::receive_case_events),
         ("store_business_dataset_fields", business::store_business_dataset_fields),
         (
             "store_business_dataset_conditions",
