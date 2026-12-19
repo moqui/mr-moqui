@@ -78,6 +78,9 @@ along with this software (see the LICENSE.md file). If not, see
                         </widgets>
                     </section>
                     <container style="col-auto">
+                        <dynamic-dialog id="ExtendedHealth" button-text="Run extended checks" icon="sym_o_rule" width="960"
+                                title="Extended checks" transition="../ExtendedChecks" condition="health.hasExpensive"
+                                parameter-map="findValues"/>
                         <link url="../SupportSummary" text="Support summary" icon="sym_o_summarize" link-type="anchor-button"/>
                     </container>
                 </container>
@@ -156,8 +159,10 @@ along with this software (see the LICENSE.md file). If not, see
                                 <column><field-ref name="stateName"/><field-ref name="actions"/></column>
                             </columns>
                         </form-list>
-                        <label type="p" style="q-pa-md m-muted" condition="!checks.length &amp;&amp; filtered" text="No check matches."/>
-                        <label type="p" style="q-pa-md m-muted" condition="!checks.length &amp;&amp; !filtered &amp;&amp; !failure"
+                        <label type="p" style="q-pa-md m-muted" condition="!checks.length &amp;&amp; health.hasExpensive &amp;&amp; !failure"
+                                text="No matching checks. Extended checks run on request."/>
+                        <label type="p" style="q-pa-md m-muted" condition="!checks.length &amp;&amp; filtered &amp;&amp; !health.hasExpensive" text="No check matches."/>
+                        <label type="p" style="q-pa-md m-muted" condition="!checks.length &amp;&amp; !filtered &amp;&amp; !failure &amp;&amp; !health.hasExpensive"
                                 text="No check is open to you. Each owner's checks are shown to those who may read them."/>
                     </box-body-nopad>
                 </container-box>

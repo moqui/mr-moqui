@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Extended checks" default-menu-include="false">
+    <parameter name="healthGroupEnumId"/>
+    <parameter name="state"/>
+    <parameter name="ownerApp"/>
+    <parameter name="providerKey"/>
+    <parameter name="instanceOnly"/>
+    <transition-include name="requestRefresh" location="component://tools/screen/System/Operations/Health.xml"/>
+
+    <actions>
+        <set field="findValues" from="{healthGroupEnumId:healthGroupEnumId, state:state, ownerApp:ownerApp, providerKey:providerKey, instanceOnly:instanceOnly}"/>
+        <set field="health" from="ec.resource.script('component://tools/template/AdminReadiness.js').health(findValues, null, true)"/>
+        <set field="checks" from="health.checks"/>
+        <set field="failure" from="health.failure"/>
+        <set field="failedText" from="health.failedText"/>
+        <set field="checkedText" from="health.checkedText"/>
+        <set field="filtered" from="!!(healthGroupEnumId || state || ownerApp || providerKey)"/>
+    </actions>
+    <widgets>
+        <label type="p" text="Extended checks · ${checkedText}" condition="checkedText" style="text-caption m-muted"/>
+        <section-include name="ReadinessChecks" location="component://tools/screen/System/Operations/Health.xml"/>
+    </widgets>
+</screen>

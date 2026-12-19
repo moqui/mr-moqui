@@ -43,10 +43,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="state"><description>ready, warning, failed or unavailable</description></parameter>
             <parameter name="scopeParameters" type="Map"/>
             <parameter name="instanceOnly" type="Boolean" default="false"/>
+            <parameter name="expensiveOnly" type="Boolean" default="false"><description>Run only on-demand checks. By default
+                run only lightweight checks, even when narrowed to one provider.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="checks" type="List"/>
             <parameter name="providers" type="List"/>
+            <parameter name="hasExpensive" type="Boolean"/>
             <parameter name="failedProviders" type="List"/>
             <parameter name="checkedText"/>
             <parameter name="ownerOptions" type="List"><description>The owner apps of the providers the caller may read, less
@@ -87,6 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="attention" type="List"/>
+            <parameter name="hasExpensive" type="Boolean"/>
             <parameter name="cards" type="List"/>
             <parameter name="failedProviders" type="List"/>
             <parameter name="checkedText"/>
