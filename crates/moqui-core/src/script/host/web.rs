@@ -484,37 +484,110 @@ pub(super) fn property_headers(
     request: &moqui_lib::object::ValueMap,
     url: &str,
 ) -> Result<Vec<(String, String)>, HostError> {
-    let Some(Value::List(entries)) = request.get("propertyHeaders") else {
+    let mut headers = Vec::new();
+    for (header, value, property) in
+        property_entries(request, "propertyHeaders", "addPropertyHeader", "a header name", url)?
+    {
+        if value.contains(['\r', '\n', '\0']) {
+            return Err(HostError::message(format!(
+                "addPropertyHeader: the property {property} is not a header value"
+            )));
+        }
+        headers.push((header, value));
+    }
+    Ok(headers)
+}
+
+/// `url` with the query parameters `RestClient.addPropertyParameter(parameterName, propertyName, baseUrlPropertyName)`
+/// named (`propertyParameters`), each value read here as for [`property_headers`] and with the same refusals, for an
+/// API that takes its key only in the URL. The value is percent-encoded; messages and logs show the URL without its
+/// query ([`crate::outbound::redacted`]). `None` when the request names none. The caller sends the request without
+/// following a redirect, so the key goes to that URL alone.
+pub(super) fn property_parameters(
+    request: &moqui_lib::object::ValueMap,
+    url: &str,
+) -> Result<Option<String>, HostError> {
+    let entries = property_entries(
+        request,
+        "propertyParameters",
+        "addPropertyParameter",
+        "a parameter name",
+        url,
+    )?;
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    let (base, fragment) = match url.split_once('#') {
+        Some((base, fragment)) => (base, Some(fragment)),
+        None => (url, None),
+    };
+    let mut out = base.to_string();
+    for (name, value, _) in entries {
+        out.push(if out.contains('?') { '&' } else { '?' });
+        out.push_str(&percent_encode(&name));
+        out.push('=');
+        out.push_str(&percent_encode(&value));
+    }
+    if let Some(fragment) = fragment {
+        out.push('#');
+        out.push_str(fragment);
+    }
+    Ok(Some(out))
+}
+
+/// RFC 3986 percent-encoding of a query name or value: every byte but the unreserved ones.
+fn percent_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// The `[name, value, property]` of each `[name, propertyName, baseUrlPropertyName]` entry of `key` in a REST request,
+/// each value read and checked here (see [`property_headers`]): `call` names the script method in messages.
+fn property_entries(
+    request: &moqui_lib::object::ValueMap,
+    key: &str,
+    call: &str,
+    what: &str,
+    url: &str,
+) -> Result<Vec<(String, String, String)>, HostError> {
+    let Some(Value::List(entries)) = request.get(key) else {
         return Ok(Vec::new());
     };
-    const ARGUMENTS: &str = "addPropertyHeader takes a header name and two property names";
-    let mut headers = Vec::new();
+    let arguments = format!("{call} takes {what} and two property names");
+    let mut out = Vec::new();
     for entry in entries {
         let Value::List(parts) = entry else {
-            return Err(HostError::message(ARGUMENTS));
+            return Err(HostError::message(arguments));
         };
-        let [header, property, base] = parts.as_slice() else {
-            return Err(HostError::message(ARGUMENTS));
+        let [name, property, base] = parts.as_slice() else {
+            return Err(HostError::message(arguments));
         };
-        let (header, property, base) = (
-            moqui_lib::object::to_plain_string(header).trim().to_string(),
+        let (name, property, base) = (
+            moqui_lib::object::to_plain_string(name).trim().to_string(),
             moqui_lib::object::to_plain_string(property).trim().to_string(),
             moqui_lib::object::to_plain_string(base).trim().to_string(),
         );
-        if header.is_empty() || property.is_empty() || base.is_empty() {
-            return Err(HostError::message(ARGUMENTS));
+        if name.is_empty() || property.is_empty() || base.is_empty() {
+            return Err(HostError::message(arguments));
         }
         use crate::context::conf_env;
         if moqui_lib::node::path::env_segments(&property).is_some() {
             return Err(HostError::message(format!(
-                "addPropertyHeader takes a conf setting by its selector (pass@client-secret), not {property}"
+                "{call} takes a conf setting by its selector (pass@client-secret), not {property}"
             )));
         }
         // a selector the conf schema marks secret is this server's own key; a property never is
         let own_key = property.contains('@') && conf_env::declared_secret(&property);
         if own_key {
             return Err(HostError::message(format!(
-                "addPropertyHeader does not send the setting {property}: it is a key of this server"
+                "{call} does not send the setting {property}: it is a key of this server"
             )));
         }
         let base_secret = if base.contains('@') {
@@ -524,35 +597,30 @@ pub(super) fn property_headers(
         };
         if base_secret {
             return Err(HostError::message(format!(
-                "addPropertyHeader: {base} is a secret, not a base URL"
+                "{call}: {base} is a secret, not a base URL"
             )));
         }
         let base_url = conf_env::setting_or_property(&base);
         if base_url.trim().is_empty() {
             return Err(HostError::message(format!(
-                "addPropertyHeader: the base URL property {base} is not set"
+                "{call}: the base URL property {base} is not set"
             )));
         }
         if !crate::outbound::url_under_base(url, &base_url) {
             return Err(HostError::message(format!(
-                "addPropertyHeader: {} is not under the base URL in {base}; {header} not sent",
+                "{call}: {} is not under the base URL in {base}; {name} not sent",
                 crate::outbound::redacted(url)
             )));
         }
         let value = conf_env::setting_or_property(&property);
         if value.trim().is_empty() || value.trim() == "CHANGEME" {
             return Err(HostError::message(format!(
-                "addPropertyHeader: the property {property} is not set"
+                "{call}: the property {property} is not set"
             )));
         }
-        if value.contains(['\r', '\n', '\0']) {
-            return Err(HostError::message(format!(
-                "addPropertyHeader: the property {property} is not a header value"
-            )));
-        }
-        headers.push((header, value));
+        out.push((name, value, property));
     }
-    Ok(headers)
+    Ok(out)
 }
 
 /// A bounded multipart body rebuilt from spooled uploads. Raw multipart requests are not retained after parsing.
@@ -625,9 +693,12 @@ fn rest_open(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .filter(|url| !url.is_empty())
         .ok_or_else(|| HostError::message("no URI specified for REST call"))?;
     let mut headers = request.get("headers").map(header_pairs).unwrap_or_default();
-    // a header from a property: sent to this URL only, so no redirect is followed
+    // a header or a query parameter from a property: sent to this URL only, so no redirect is followed
     let held = property_headers(&request, &url)?;
-    let follow_redirects = held.is_empty() && !matches!(request.get("followRedirects"), Some(Value::Bool(false)));
+    let keyed = property_parameters(&request, &url)?;
+    let follow_redirects =
+        held.is_empty() && keyed.is_none() && !matches!(request.get("followRedirects"), Some(Value::Bool(false)));
+    let url = keyed.unwrap_or(url);
     headers.extend(held);
     let body = if let Some(Value::Map(parts)) = request.get("multipart") {
         let (content_type, body) = multipart_body(parts)?;

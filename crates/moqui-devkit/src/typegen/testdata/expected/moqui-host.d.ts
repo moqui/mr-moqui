@@ -1471,6 +1471,8 @@ interface MoquiRestClient {
      * call fails and nothing is sent.
      */
     addPropertyHeader(headerName: string, propertyName: string, baseUrlPropertyName: string): MoquiRestClient;
+    /** Add a server setting as a percent-encoded query value under the configured base URL, without redirects. */
+    addPropertyParameter(parameterName: string, propertyName: string, baseUrlPropertyName: string): MoquiRestClient;
     /** The Authorization header of HTTP basic authentication. */
     basicAuth(username: string, password: string): MoquiRestClient;
     contentType(contentType: string): MoquiRestClient;

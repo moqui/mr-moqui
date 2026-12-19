@@ -290,6 +290,75 @@ fn a_property_header_goes_only_under_its_base_and_the_script_never_reads_it() {
     moqui_lib::env::set_property("moqui_conf__pass__client_secret", String::new());
 }
 
+/// SEC-SCR-03: an API that takes its key only in the URL gets it from `addPropertyParameter`: the host appends the
+/// property's value, percent-encoded, only for a URL under the base URL property, with no redirect followed; the script
+/// never reads it, and a refusal names the URL without its query.
+#[test]
+fn a_property_parameter_goes_only_under_its_base_and_the_script_never_reads_it() {
+    let (_facade, context) = setup();
+    let _entered = context.enter();
+    let (listener, port) = loopback();
+    let server = serve(
+        listener,
+        vec![
+            (200, "OK", r#"{"ok":true}"#),
+            (200, "OK", r#"{"ok":true}"#),
+            (302, "Found\r\nLocation: /next", "{}"),
+        ],
+    );
+    moqui_lib::env::set_property("script_ports_feed_key", "k&y=1 2".to_string());
+    moqui_lib::env::set_property("script_ports_feed_key_url", format!("http://127.0.0.1:{port}/api/"));
+    crate::script::run_actions(&format!(
+        r#"<actions><script><![CDATA[
+            readValue = String(System.getProperty("script_ports_feed_key"))
+            const client = (uri) => ec.service.rest().uri(uri).method("GET")
+                .addPropertyParameter("key", "script_ports_feed_key", "script_ports_feed_key_url")
+            called = client("http://127.0.0.1:{port}/api/v2/get/event?format=json").call().statusCode
+            sent = client("http://127.0.0.1:{port}/api/v2/get/event").send().statusCode
+            redirected = client("http://127.0.0.1:{port}/api/redirect").send().statusCode
+            const refusal = (uri, property) => {{
+                try {{
+                    ec.service.rest().uri(uri).addPropertyParameter("key", property || "script_ports_feed_key", "script_ports_feed_key_url").call()
+                    return "sent"
+                }} catch (e) {{ return String(e.message || e) }}
+            }}
+            outside = refusal("http://127.0.0.1:{port}/apiother?x=1")
+            notSet = refusal("http://127.0.0.1:{port}/api/v2", "script_ports_feed_unset")
+        ]]></script></actions>"#
+    ))
+    .unwrap();
+    let requests = server.join().unwrap();
+    let value = |name: &str| crate::script::context_value(name).map(|value| to_plain_string(&value));
+    assert_eq!(
+        value("readValue").as_deref(),
+        Some("null"),
+        "System.getProperty gives no value"
+    );
+    assert_eq!(value("called").as_deref(), Some("200"));
+    assert_eq!(value("sent").as_deref(), Some("200"));
+    assert_eq!(value("redirected").as_deref(), Some("302"));
+    assert_eq!(requests.len(), 3, "{requests:?}");
+    assert!(
+        requests[0].starts_with("GET /api/v2/get/event?format=json&key=k%26y%3D1%202 "),
+        "{}",
+        requests[0]
+    );
+    assert!(
+        requests[1].starts_with("GET /api/v2/get/event?key=k%26y%3D1%202 "),
+        "{}",
+        requests[1]
+    );
+    let outside = value("outside").unwrap_or_default();
+    assert!(outside.contains("is not under the base URL"), "{outside}");
+    assert!(!outside.contains("k%26y") && !outside.contains("x=1"), "{outside}");
+    assert!(
+        value("notSet").unwrap_or_default().contains("is not set"),
+        "{:?}",
+        value("notSet")
+    );
+    moqui_lib::env::set_property("script_ports_feed_key", String::new());
+}
+
 /// SEC-SCR-07: on a production instance `ec.service.rest()` refuses an internal address, `call()` and `send()` alike,
 /// unless the script says `allowInternal()`; `denyInternal()` wins over it; another instance is not changed; and a
 /// link-local or metadata address is refused even with `allowInternal()` on the client that follows no redirect.
