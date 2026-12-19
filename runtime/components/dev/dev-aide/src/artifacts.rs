@@ -400,6 +400,7 @@ mod tests {
             upstream: false,
             read_only: false,
             developed: false,
+            developed_set: false,
             publish_branch: None,
             publish_branch_required: false,
             hosted: None,
@@ -491,6 +492,7 @@ mod tests {
     fn a_developed_roots_components_are_the_work_not_upstream() {
         let developed = Root {
             developed: true,
+            developed_set: true,
             ..root()
         };
         let shop = "runtime/components/addon/shop/service/shop/OrderServices.xml";

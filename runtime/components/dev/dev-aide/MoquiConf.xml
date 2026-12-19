@@ -13,7 +13,10 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- Mounts the Dev AIDE app under the apps root (/apps/dev, /qapps/dev), and the dev-aide settings: the site components
-    (whose files the extend tier writes; the others are upstream and read only), shared mode for a team dev server of one
+    (whose files the extend tier writes), developed-default, whether every repository that Settings says nothing of is
+    developed here, its files written in place by the full tier (empty: yes, but not on a shared dev server; false: the
+    components but the site's are upstream and read only, and a change to one is an extension in the site component),
+    shared mode for a team dev server of one
     instance (with coedit-max-rooms, the most files one user co-edits at once, and coedit-max-total-bytes, the most bytes
     of every co-edited file's room on the server together, F15), the git command and its timeouts
     (plans/archive/design-dev-aide.md 16), max-edit-bytes, the largest text the editor writes, and generated-max-bytes, the
@@ -39,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
             <subscreens-item name="devstatic" location="component://dev-aide/screen/devstatic.xml" menu-include="false"/>
         </screen>
     </screen-facade>
-    <dev-aide site-component="" shared="false"
+    <dev-aide site-component="" shared="false" developed-default=""
             allow-upstream-edits="false" git-command="git" git-read-timeout-seconds="15" git-network-timeout-seconds="300" git-write-timeout-seconds="120"
             max-edit-bytes="2097152" generated-max-bytes="16777216" local-run-memory-mb="4096" local-run-pids="1024" local-run-timeout-minutes="60"
             local-run-limit="2" local-run-copy-mb="1024"

@@ -43,7 +43,7 @@
 //!   a HEMP file or board is read as any other, so a mention in its prose (a description, a board's text) refuses it;
 //!   a file that cannot be read, is not UTF-8 or is too large refuses it too;
 //! - when an edit would land in an upstream component while the upstream lock applies. The model-only boot knows the
-//!   split from the conf (`dev-aide@site-component`, `dev-aide@allow-upstream-edits`), not from the database's
+//!   split from the conf (`dev-aide@site-component`, `dev-aide@developed-default`, `dev-aide@allow-upstream-edits`), not from the database's
 //!   settings: with no site component in the conf, a rename that would edit more than one component is refused, as it
 //!   cannot tell which is upstream.
 
@@ -1728,7 +1728,7 @@ fn check_upstream<'a>(
         if !sites.is_empty() && !sites.contains(&component) {
             return Err(format!(
                 "rename refused: {} is in the upstream component {}, and upstream components are locked \
-                 (dev-aide@site-component is {}; dev-aide@allow-upstream-edits)",
+                 (dev-aide@site-component is {}; dev-aide@developed-default is false)",
                 path.display(),
                 if component.is_empty() { "of none" } else { &component },
                 sites.join(", ")

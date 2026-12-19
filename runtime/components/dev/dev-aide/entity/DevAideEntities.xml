@@ -74,7 +74,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="readOnly" type="text-indicator"/>
         <field name="developed" type="text-indicator"><description>Y: the app or framework developed on this instance is
             in this root, so its components are changed in place (not extended from a site component) and are not
-            upstream</description></field>
+            upstream. N: they are upstream. Empty: the conf's dev-aide@developed-default, which is Y but on a shared
+            server</description></field>
         <field name="instructionsTrusted" type="text-indicator"><description>Y: its AGENTS.md is followed as the
             repository owner's instructions by the agents of Dev Assist; N: it is information they may read. Empty: Y for a
             repository of the loaded components, which the instance found itself, and N for a root added here, developed or

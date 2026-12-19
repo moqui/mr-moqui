@@ -62,9 +62,14 @@ pub struct Root {
     pub upstream: bool,
     /// Settings or the conf made it read only.
     pub read_only: bool,
-    /// Settings marks it as developed here: what this instance works on (an app or the framework in place), so its
-    /// components are changed in place, as a site component's are, without being the site.
+    /// It is developed here: what this instance works on (an app or the framework in place), so its components are
+    /// changed in place, as a site component's are, without being the site. Every root is, unless Settings says
+    /// otherwise of it or `dev-aide@developed-default` of all of them ([`Settings::developed_default`]).
     pub developed: bool,
+    /// Settings says itself that it is developed here. The extend tier writes in place only in such a root: the
+    /// default is the full tier's ([`Root::for_extend_tier`]).
+    #[serde(skip)]
+    pub developed_set: bool,
     /// The publish branch of Settings (question 15), as a name or pattern.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub publish_branch: Option<String>,
@@ -124,6 +129,15 @@ impl Root {
     #[must_use]
     pub fn is_own_path(&self, relative: &str) -> bool {
         self.developed || self.is_site_path(relative)
+    }
+
+    /// The root as the extend tier has it: one developed here only by the default is upstream to it, so it writes inside
+    /// the site components and extends the rest, as that tier is for.
+    pub(crate) fn for_extend_tier(&mut self) {
+        if self.developed && !self.developed_set {
+            self.developed = false;
+            self.upstream = !self.components.iter().any(|component| component.site);
+        }
     }
 
     /// Whether the agents follow its AGENTS.md as the repository owner's instructions: as an administrator set it, else
@@ -275,7 +289,11 @@ pub fn roots(
                 labels.insert(path.clone(), text("label"));
             }
             read_only.insert(path.clone(), text("readOnly") == "Y");
-            developed.insert(path.clone(), text("developed") == "Y");
+            match text("developed").as_str() {
+                "Y" => developed.insert(path.clone(), true),
+                "N" => developed.insert(path.clone(), false),
+                _ => None,
+            };
             match text("instructionsTrusted").as_str() {
                 "Y" => trusted.insert(path.clone(), true),
                 "N" => trusted.insert(path.clone(), false),
@@ -345,7 +363,8 @@ pub fn roots(
                 };
                 hosted
             });
-            let developed = developed.remove(&path).unwrap_or(false);
+            let marked = developed.remove(&path);
+            let developed = marked.unwrap_or(settings.developed_default);
             Root {
                 label: labels.remove(&path).unwrap_or_else(|| base.clone()),
                 id,
@@ -353,6 +372,7 @@ pub fn roots(
                 components,
                 read_only: read_only.remove(&path).unwrap_or(false),
                 developed,
+                developed_set: marked == Some(true),
                 publish_branch,
                 publish_branch_required,
                 hosted,
@@ -394,6 +414,7 @@ fn as_worktrees(all: &mut [Root], worktrees: Worktrees) {
             root.components = main.components.clone();
             root.upstream = main.upstream;
             root.developed = main.developed;
+            root.developed_set = main.developed_set;
             root.instructions_trusted = main.instructions_trusted;
             root.discovered = main.discovered;
             root.read_only = root.read_only || main.read_only;

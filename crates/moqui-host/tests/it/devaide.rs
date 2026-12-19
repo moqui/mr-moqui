@@ -179,6 +179,7 @@ fn the_workspace_saves_checks_commits_and_publishes() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            ("moqui_conf__dev_aide__developed_default", "false"),
             ("moqui_conf__dev_aide__shared", "false"),
         ],
         &files,
@@ -206,6 +207,24 @@ fn the_workspace_saves_checks_commits_and_publishes() {
     assert_eq!(root_of("my-site")["upstream"], false, "{listed} {roots:?}");
     assert_eq!(root_of("my-site")["kind"], "git");
     assert_eq!(root_of("upstream-app")["upstream"], true);
+    // with no setting every repository found is developed here, and on a shared server none is
+    let developed = |default: &str, shared: &str| {
+        let set = |name: &str, value: &str| factory.set_conf_value(name, Some(value), false).unwrap();
+        set("dev-aide@developed-default", default);
+        set("dev-aide@shared", shared);
+        let roots = call(&factory, "john.doe", &format!("{WS}get#Roots"), &[]).unwrap();
+        let roots = moqui_lib::json::to_json(&roots["roots"]);
+        let found = roots
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|root| root["id"] == "upstream-app");
+        let found = found.unwrap();
+        (found["developed"] == true, found["upstream"] == true)
+    };
+    assert_eq!(developed("", "false"), (true, false));
+    assert_eq!(developed("", "true"), (false, true));
+    assert_eq!(developed("false", "false"), (false, true));
     assert_eq!(text(&roots, "tier"), "full");
 
     // a save of a service file: written, reloaded, checked; the new service runs at once
@@ -384,6 +403,17 @@ fn the_workspace_saves_checks_commits_and_publishes() {
         .unwrap();
         text(&file, "readOnly")
     };
+    // Settings' row saved with the box as the default shows it is no choice of the root's: the default is followed still
+    let default = |value: &str| {
+        factory
+            .set_conf_value("dev-aide@developed-default", Some(value), false)
+            .unwrap();
+    };
+    default("true");
+    store_root(&[("label", "upstream-app"), ("flagsShown", "Y"), ("developed", "true")]);
+    assert_eq!(listed_root()["developed"], true);
+    default("false");
+    assert_eq!(listed_root()["developed"], false);
     store_root(&[("developed", "true")]);
     assert_eq!(listed_root()["developed"], true);
     assert_eq!(listed_root()["upstream"], false);
@@ -895,6 +925,7 @@ fn the_index_follows_reloads_and_extensions() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -1423,6 +1454,7 @@ fn a_hemp_change_set_is_checked_once_it_is_written() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -2394,6 +2426,7 @@ fn the_screen_tree_orders_moves_and_removes() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -2562,6 +2595,7 @@ fn writer_gate(label: &str) -> crate::common::Gate {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -3086,6 +3120,7 @@ fn an_entity_save_relinks_and_adds_its_column() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -3343,6 +3378,7 @@ fn the_git_depth_writes_on_scratch_repositories() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            ("moqui_conf__dev_aide__developed_default", "false"),
             ("moqui_conf__dev_aide__shared", "false"),
         ],
         &files,
@@ -3839,6 +3875,7 @@ fn tasks_from_mantle_and_rest() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -4071,6 +4108,7 @@ fn a_qvue_screen_renders_from_its_buffer() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            ("moqui_conf__dev_aide__developed_default", "false"),
         ],
         &files,
         &[(dev_aide.to_str().unwrap(), "components/dev/dev-aide")],
@@ -4364,6 +4402,7 @@ fn autodoc_shows_a_doc_and_exports_a_tree_into_the_site() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            ("moqui_conf__dev_aide__developed_default", "false"),
             ("moqui_conf__dev_aide__shared", "false"),
         ],
         &files,

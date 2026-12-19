@@ -36,23 +36,25 @@ build the screens load and the services answer that they are not built in.
 An agent works with its user's tier. A request signed in by a header (an API key) reads, and never writes, connects
 or comments.
 
+**Developed here.** Every repository the instance finds is one it develops: its components are written in place by
+the full tier, with no switch to turn on, no fork in `moqui check`, opened in place by the screen and entity views,
+shown "developed here" in the lists, and side `developed` in the agent's `project`. Nothing is set up first. Settings ›
+Roots › Developed here unticked for a root makes its components *upstream* (below), for a customized instance that takes
+an app's releases as they come. The conf's `dev-aide@developed-default="false"` makes every root upstream until it is
+ticked, and is how a shared server (`dev-aide@shared`) starts. The extend tier writes only in the site components and in
+roots ticked where they were not: neither the default nor saving a root's row with the box as the default has it widens it. A component developed here counts as the instance's own work as a
+site component does: the Overview opens on one when no site component is set, follows its stories' detail links into
+other components and counts none of its parts upstream, and a set may be started in one. They are not site components: an
+extension of another, upstream component still goes to the site component.
+
 **The site component.** Settings › Site components names the components the site owns, the first the default target of
-an extension (the conf's `dev-aide@site-component`). Every other component is *upstream*: shown, searchable and read
-only, with a lock chip, and every gesture that adds something to an upstream artifact writes an extension in the site
-component: an `extend-entity` for a field or relationship, a `screen-extend` for a form field, a list column or a widget
+an extension (the conf's `dev-aide@site-component`). An *upstream* component, one in a root not developed here, is
+shown, searchable and read only, with a lock chip, and every gesture that adds something to it writes an extension in the
+site component: an `extend-entity` for a field or relationship, a `screen-extend` for a form field, a list column or a widget
 at a named anchor, a new SECA or EECA file for a rule on an upstream service or entity. When there is none the Overview
 says "No site component yet", and Repositories has Create site component. Settings › Upstream components › Allow editing
 upstream components turns the lock off for the full tier, for working on the framework or an app itself; while it is on,
 `moqui check` still reports an in-place edit of an upstream component as a problem.
-
-**Developed here.** When the instance is where an app (or the framework) is built, Settings › Roots › Developed here
-marks its repository's root (instance-wide, the full tier; `DevAideRoot.developed`). Its components are then the
-work: written in place by the extend tier and up without the upstream switch, no fork in `moqui check`, opened in
-place by the screen and entity views, shown "developed here" in the lists, and side `developed` in the agent's
-`artifact` answers, which the dev prompt and `site-customizing` tell Dev Assist to change in place. In HEMP they are
-the instance's own work as a site component is: the Overview opens on one when no site component is set, follows its
-stories' detail links into other components and counts none of its parts upstream, and a set may be started in one.
-They are not site components: an extension of another, upstream component still goes to the site component.
 
 ## The menu
 
@@ -1199,6 +1201,7 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
   - `hemp.untagged`: a built-for link (the registry's Tag yes: `implements`, `prototype`, `code`, `spec`) whose target is
     in a writable component and has no tag naming the item. Writable are the site components, every component while
     the upstream lock is off (D17): in Dev AIDE its settings and the user's lock, on the command line the conf's
+    `dev-aide@developed-default` (every component, unless it is false or the server is shared),
     `dev-aide@site-component` and `dev-aide@allow-upstream-edits`; with no site component set, the command line takes
     every loaded component but the framework's own `base` set.
   - `hemp.unlinked`: a tag in a file the index reads (not one read only for its tags) naming an item with no link to
@@ -1257,6 +1260,7 @@ The `dev-aide` conf element (the component's `MoquiConf.xml`; Settings stores so
 | Attribute | Default | What |
 | --- | --- | --- |
 | `site-component` | | The site components, comma separated |
+| `developed-default` | | Whether a root with no choice of its own in Settings › Roots is developed here: empty is yes, and no on a shared server |
 | `allow-upstream-edits` | false | The default of Allow editing upstream components (`DEV_AIDE_UPSTREAM_EDITS`) |
 | `shared` | false | A shared dev server |
 | `git-command` | git | The git command |

@@ -165,6 +165,7 @@ impl Context {
             upstream: false,
             read_only: false,
             developed: false,
+            developed_set: false,
             publish_branch: None,
             publish_branch_required: false,
             hosted: None,
@@ -190,6 +191,9 @@ impl Context {
         // a hosted root only for a user who may view its repository (crate::hosted): every listing and `root` of this
         // context answers alike, as if the others were not there
         roots.retain(|root| root.hosted_branch.as_ref().is_none_or(crate::hosted::visible));
+        if tier != Tier::Full {
+            roots.iter_mut().for_each(Root::for_extend_tier);
+        }
         Ok(Self {
             factory,
             facade,
@@ -1847,6 +1851,19 @@ fn store_root(
     let shown = flag(parameters, "flagsShown");
     for field in ["readOnly", "developed", "publishBranchRequired"] {
         if shown || parameters.contains_key(field) {
+            let stored = row
+                .get(field)
+                .map(moqui_lib::object::to_plain_string)
+                .unwrap_or_default();
+            // the form's box left as the default shows it is no choice: stored, it would give the extend tier the root
+            // (Root::developed_set), or keep it from a later change of the default
+            if field == "developed"
+                && shown
+                && stored.is_empty()
+                && flag(parameters, field) == context.settings.developed_default
+            {
+                continue;
+            }
             row.set(field, Value::string(if flag(parameters, field) { "Y" } else { "N" }));
         }
     }
@@ -2182,6 +2199,7 @@ mod tests {
             upstream: true,
             read_only: false,
             developed: false,
+            developed_set: false,
             publish_branch: None,
             publish_branch_required: false,
             hosted: None,
@@ -2244,6 +2262,7 @@ mod tests {
             upstream: true,
             read_only: false,
             developed: false,
+            developed_set: false,
             publish_branch: None,
             publish_branch_required: false,
             hosted: None,

@@ -415,8 +415,9 @@ detailed story that does not exist), hemp.unverifiable (into a component or pack
 file for each), hemp.alias (resolved through an item's was, naming the new reference), hemp.kind (a
 target of a kind the link type does not point to), hemp.type (a type not allowed from the item, or the
 target in the wrong attribute), hemp.untagged (a built-for link whose target, in a writable component,
-has no tag naming the item; writable are the conf's dev-aide@site-component, every component with
-dev-aide@allow-upstream-edits, and with no site component every one but the framework's base set),
+has no tag naming the item; writable is every component, and under the upstream lock, which is
+dev-aide@developed-default=false or a shared server without dev-aide@allow-upstream-edits, the conf's
+dev-aide@site-component, or with none every one but the framework's base set),
 hemp.unlinked (a tag
 naming an item with no link to the tagged artifact), hemp.idea, hemp.story.* (no actor, System as an
 actor, a replaced verb), and the errors hemp.duplicate-id and hemp.loop (a loop of detailed stories).
@@ -523,8 +524,8 @@ Rename (with prepare) of an entity field, a service, a form field or a parameter
 definition, each reference the index resolves and what takes the name from it (aliases,
 auto-parameters, form fields, key maps, data records). It is refused, naming the place, where a
 reference does not resolve, something reads the name by another name, an edit would land in an
-upstream component under the lock (dev-aide@site-component, dev-aide@allow-upstream-edits), and with
---server. Its last gate is a plain-text scan of every component for the old name, so a common name
+upstream component under the lock (dev-aide@developed-default=false with dev-aide@site-component), and
+with --server. Its last gate is a plain-text scan of every component for the old name, so a common name
 practically always refuses.
 
 Code actions (quick fixes): the nearest known names for an unknown entity, service, field or

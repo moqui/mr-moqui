@@ -96,6 +96,7 @@ feature("with the upstream lock on, each file is refused in the preview and in t
     when() {
         const f = fixture()
         ec.user.setPreference("DEV_AIDE_UPSTREAM_EDITS", "false")
+        setConf("dev-aide@developed-default", "false")
         try {
             const preview = replace({})
             const file = (preview.out.files || [])[0]
@@ -104,6 +105,7 @@ feature("with the upstream lock on, each file is refused in the preview and in t
             const bad = replace({regex: true, query: "a*"})
             return {preview, applied, bad, before, text: f.read(ROOT, file.path)}
         } finally {
+            setConf("dev-aide@developed-default", null)
             ec.user.setPreference("DEV_AIDE_UPSTREAM_EDITS", "true")
         }
     },
