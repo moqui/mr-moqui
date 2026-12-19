@@ -55,6 +55,8 @@ members = [
     "crates/moqui-dav",
     "crates/moqui-devkit",
     "crates/moqui-embedded",
+    # The embedded files themselves and the source revision, linked only by a final binary.
+    "crates/moqui-embedded-data",
     "crates/moqui-drivers",
     # Vaults: the crypto with no I/O (native and wasm), the framework's vault services, and managed instances
     # (plans/archive/Vault-Instances.md).
@@ -194,9 +196,12 @@ moqui-dav = { path = "crates/moqui-dav" }
 # The development kit (reload, the file watcher, check, the artifact index, typegen, the spec runner), on moqui-core
 # (plans/archive/Crate-Split.md); the host links it in every build, and its watch feature under devtools.
 moqui-devkit = { path = "crates/moqui-devkit" }
-# The framework, tools and webroot stub files built into the binary, for the startup comparison and a skeleton runtime; no
-# framework dependency, so a framework file edit rebuilds only it. The host links it in every build.
+# Reading the framework, tools and webroot stub files built into the binary, for the startup comparison and a skeleton
+# runtime; no framework dependency. The host links it in every build.
 moqui-embedded = { path = "crates/moqui-embedded" }
+# Those files, the program archives and the source revision. Only a final binary and the host's tests link it, so a
+# runtime file edit or a commit rebuilds only it and the binary; never a library's dependency.
+moqui-embedded-data = { path = "crates/moqui-embedded-data" }
 # The database drivers, out of moqui-host (plans/archive/Crate-Split.md); the host links it and forwards postgres, mysql
 # and embedded-postgres.
 moqui-drivers = { path = "crates/moqui-drivers" }

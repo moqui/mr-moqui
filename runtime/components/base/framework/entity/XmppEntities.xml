@@ -36,6 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="expireDate" type="date-time"/>
         <field name="lastUsedDate" type="date-time"/>
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" related="moqui.security.UserAppPassword"/>
         <index name="XMPP_FAST_USER"><index-field name="userId"/></index>
     </entity>
 

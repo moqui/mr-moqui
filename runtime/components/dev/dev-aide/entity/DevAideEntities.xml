@@ -32,6 +32,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <relationship type="one" title="DevAideAction" related="moqui.basic.Enumeration">
             <key-map field-name="actionEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentApproval"/>
         <index name="DEV_AIDE_AUDIT_DATE"><index-field name="auditDate"/></index>
     </entity>
     <entity entity-name="DevAideSpecRun" package="moqui.dev" use="transactional" cache="never">
@@ -58,6 +60,9 @@ along with this software (see the LICENSE.md file). If not, see
             manager's then, whose tree they tested</description></field>
         <field name="ranDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
+        <relationship type="one-nofk" title="Worker" related="moqui.agent.AgentDefinition">
+            <key-map field-name="workerAgentId" related="agentId"/></relationship>
         <index name="DEV_AIDE_SPEC_RUN_CONV"><index-field name="conversationId"/><index-field name="treeHash"/></index>
         <index name="DEV_AIDE_SPEC_RUN_DATE"><index-field name="ranDate"/></index>
     </entity>
@@ -99,6 +104,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="gitRepositoryId" type="text-medium"><description>A hosted root's GitRepository</description></field>
         <field name="gitBranch" type="text-medium"><description>A hosted root's branch: each Save is a commit to it</description></field>
         <field name="hostedByUserId" type="id"><description>Who added the hosted root</description></field>
+        <relationship type="one-nofk" title="Hosted" related="moqui.dev.DevAideServer">
+            <key-map field-name="hostedServerId" related="serverId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
+        <relationship type="one-nofk" title="Worktree" related="moqui.security.UserAccount">
+            <key-map field-name="worktreeUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="HostedBy" related="moqui.security.UserAccount">
+            <key-map field-name="hostedByUserId" related="userId"/></relationship>
         <index name="DEV_AIDE_ROOT_LOC" unique="true"><index-field name="location"/></index>
     </entity>
     <entity entity-name="DevAideAgentsFileNamed" package="moqui.dev" use="transactional" cache="never">
@@ -109,6 +121,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="conversationId" type="id"/>
         <field name="fileName" type="text-medium"><description>root:path of the AGENTS.md</description></field>
         <field name="namedDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
         <index name="DEV_AIDE_AGENTS_NAMED_CONV"><index-field name="conversationId"/></index>
     </entity>
     <entity entity-name="DevAideWorktreeGone" package="moqui.dev" use="transactional" cache="never">
@@ -119,6 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="conversationId" type="id"/>
         <field name="location" type="text-medium"/>
         <field name="goneDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
         <index name="DEV_AIDE_WT_GONE_CONV"><index-field name="conversationId"/></index>
     </entity>
     <entity entity-name="DevDataLoadBaseline" package="moqui.dev" use="configuration" cache="never">
@@ -192,6 +206,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="urlPrefix" type="text-medium"><description>The scheme, host and port the token is for
             (https://git.example.com): git gets it for that remote only</description></field>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.dev.DevAideServer"/>
     </entity>
     <entity entity-name="DevAideTaskSource" package="moqui.dev" use="configuration">
         <description>A user's task source (plans/archive/design-dev-aide.md 14): another Moqui instance, such as the team's Projects
@@ -209,6 +224,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="tasksPath" type="text-medium"><description>The REST path of the user's tasks, as the server offers it;
             Mantle's /rest/s1/mantle/my/tasks when empty</description></field>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.dev.DevAideServer"/>
     </entity>
     <entity entity-name="DevAideTaskApp" package="moqui.dev" use="configuration">
         <description>A task app added in Settings, as the conf's task-app: the paths that open a project, a task and a new task,

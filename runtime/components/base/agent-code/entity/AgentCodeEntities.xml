@@ -34,6 +34,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="markedUnread" type="text-indicator"/>
         <field name="lastReturnDate" type="date-time"/>
         <field name="notifyEnumId" type="id"><description>AgcnDefault, AgcnAll, AgcnNone</description></field>
+        <relationship type="one" title="Notify" related="moqui.basic.Enumeration">
+            <key-map field-name="notifyEnumId" related="enumId"/></relationship>
     </entity>
 
     <entity entity-name="AgentCodeCommand" package="moqui.agent.code" use="transactional" cache="never">
@@ -46,6 +48,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="resultJson" type="text-very-long"/>
         <field name="changeSeq" type="number-integer"/>
         <field name="errorText" type="text-long"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
     </entity>
 
     <entity entity-name="AgentCodeChange" package="moqui.agent.code" use="transactional" cache="never">
@@ -57,6 +61,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"><description>null = all</description></field>
         <field name="payloadJson" type="text-very-long"/>
         <field name="changeDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
 
     <entity entity-name="AgentCodeEffect" package="moqui.agent.code" use="transactional" cache="never">
@@ -74,6 +80,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastError" type="text-long"/>
         <field name="createdDate" type="date-time"/>
         <field name="doneDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
+        <relationship type="one-nofk" related="moqui.basic.StatusItem"/>
     </entity>
 
     <entity entity-name="AgentConversationTag" package="moqui.agent.code" use="transactional" cache="never">
@@ -81,6 +89,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="tag" type="text-medium" is-pk="true"/>
         <field name="taggedDate" type="date-time"/>
         <field name="userId" type="id"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
 
 </entities>

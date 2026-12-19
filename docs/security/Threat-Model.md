@@ -235,7 +235,7 @@
 - sinks: Mantle's business services and database, mail delivery, media storage, git repositories and pipelines, payment gateways, member HTML and theme output in browsers
 
 ### S17 Build, dependencies, release and shipped data
-- paths: `Cargo.toml`, `Cargo.lock`, `deny.toml`, `ci.xml`, `addons.xml`, `moq`, `scripts/**`, `.github/workflows/*.yml`, `podman/**`, `crates/moqui-release/**`, `crates/moqui-embedded/src/**`, `crates/moqui-host/src/embedded_checksum.rs`, `runtime/components/addon/mr-l10n/data/**`, `runtime/components/addon/mr-home/**`, `runtime/components/addon/mr-three/**`
+- paths: `Cargo.toml`, `Cargo.lock`, `deny.toml`, `ci.xml`, `addons.xml`, `moq`, `scripts/**`, `.github/workflows/*.yml`, `podman/**`, `crates/moqui-release/**`, `crates/moqui-embedded/src/**`, `crates/moqui-embedded-data/**`, `crates/moqui-host/src/embedded_checksum.rs`, `runtime/components/addon/mr-l10n/data/**`, `runtime/components/addon/mr-home/**`, `runtime/components/addon/mr-three/**`
 - reached by: P7, P8, P12, P16
 - input: crates and packages with their build scripts, git sources, downloaded archives (Postgres, Chromium, add-ons), translation rows and wiki data that a load writes
 - invariants:

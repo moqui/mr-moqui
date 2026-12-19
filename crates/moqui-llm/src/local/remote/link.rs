@@ -32,7 +32,7 @@ use moqui_ml_proto::message::{
 
 use super::{HEARTBEAT, HEARTBEATS_MISSED};
 
-/// This server's version, which a helper's hello is compared with (with its revision, moqui-core's `GIT_REVISION`).
+/// This server's version, which a helper's hello is compared with (with its revision, moqui-core's `git_revision`).
 pub(super) const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Why the helper of `hello` is not of this server's build (its `version` and source `revision`): a warning that names
@@ -616,7 +616,7 @@ impl Layer for Wire {
             hello.built_with.join(", "),
             devices.join(", ")
         );
-        if let Some(difference) = build_difference(&hello, SERVER_VERSION, moqui_core::build_info::GIT_REVISION) {
+        if let Some(difference) = build_difference(&hello, SERVER_VERSION, moqui_core::build_info::git_revision()) {
             warn_build_once(self.link.label(), &hello, &difference);
         }
         let mut state = lock(&self.state);

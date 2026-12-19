@@ -160,8 +160,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastReport" type="text-very-long"/>
         <field name="changedDate" type="date-time"/>
         <field name="changedByUserId" type="id"/>
-        <relationship type="one-nofk" related="moqui.resource.GitRepository" short-alias="gitRepository"/>
+        <relationship type="one-nofk" related="moqui.resource.GitRepository" short-alias="gitRepository">
+            <key-map field-name="gitRepositoryId" related="repositoryId"/></relationship>
         <relationship type="one" title="DeployedComponent" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" title="ChangedBy" related="moqui.security.UserAccount">
+            <key-map field-name="changedByUserId" related="userId"/></relationship>
         <seed-data>
             <moqui.basic.StatusType statusTypeId="DeployedComponent" description="Deployed component"/>
             <moqui.basic.StatusItem statusId="DcpStaged" statusTypeId="DeployedComponent" sequenceNum="1" description="Staged"/>
@@ -219,6 +222,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"/>
         <field name="report" type="text-very-long"/>
         <relationship type="one" title="DeployedComponent" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="DEPLOY_HIST_COMPONENT"><index-field name="componentName"/><index-field name="historyDate"/></index>
     </entity>
 
@@ -279,6 +283,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
         <relationship type="one-nofk" related="moqui.security.UserGroup">
             <key-map field-name="approverUserGroupId" related="userGroupId"/></relationship>
+        <relationship type="one-nofk" title="Recovery" related="moqui.security.UserGroup">
+            <key-map field-name="recoveryUserGroupId" related="userGroupId"/></relationship>
     </entity>
     <entity entity-name="InstanceCluster" package="moqui.server.instance" use="configuration">
         <description>The instances that are members of one cluster, for rolling deploys (M3).</description>
@@ -414,6 +420,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="rotateByHand" type="text-long"><description>What to do by hand to rotate a secret with no
             rotateService, which the rotation list shows when it is due</description></field>
         <relationship type="one" related="moqui.server.instance.InstanceKind"/>
+        <relationship type="one" related="moqui.security.vault.VaultItemType"/>
     </entity>
     <entity entity-name="InstanceKindDependency" package="moqui.server.instance" use="configuration">
         <description>What an instance of the kind needs, by role (database, search), and the kinds that serve it; an
@@ -445,6 +452,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sourceRevision" type="text-short"/>
         <relationship type="one" related="moqui.server.instance.InstanceKind" short-alias="kind"/>
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
+        <relationship type="one-nofk" title="Source" related="moqui.resource.GitRepository">
+            <key-map field-name="sourceRepositoryId" related="repositoryId"/></relationship>
     </entity>
     <view-entity entity-name="InstanceImageDetail" package="moqui.server.instance">
         <member-entity entity-alias="IIMG" entity-name="moqui.server.instance.InstanceImage"/>
@@ -631,6 +640,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="generated" type="text-indicator" default="'Y'"/>
         <field name="depositedDate" type="date-time"/>
         <relationship type="one" related="moqui.server.instance.AppInstance"/>
+        <relationship type="one" related="moqui.security.vault.VaultItemType"/>
     </entity>
     <entity entity-name="AppInstanceDependency" package="moqui.server.instance" use="configuration">
         <description>What the instance uses, by role (database, search): another instance, made first, or a database
@@ -671,6 +681,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="confirmedDate" type="date-time"/>
         <field name="confirmation" type="text-medium"/>
         <relationship type="one-nofk" related="moqui.server.instance.AppInstance"/>
+        <relationship type="one-nofk" title="Holder" related="moqui.security.UserAccount">
+            <key-map field-name="holderUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="HolderKey" related="moqui.security.vault.VaultPersonalKey">
+            <key-map field-name="holderKeyId" related="personalKeyId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultDelivery"/>
         <index name="INST_RSHARE_DELIVERY"><index-field name="vaultDeliveryId"/></index>
     </entity>
     <entity entity-name="InstanceSealedShare" package="moqui.server.instance" use="nontransactional" cache="never">
@@ -698,6 +713,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastEndDate" type="date-time"/>
         <field name="lastActionId" type="id"/>
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
+        <relationship type="one-nofk" related="moqui.server.instance.InstanceAction"/>
+        <relationship type="one-nofk" title="Last" related="moqui.basic.StatusItem">
+            <key-map field-name="lastStatusId" related="statusId"/></relationship>
+        <relationship type="one-nofk" title="LastAction" related="moqui.server.instance.InstanceAction">
+            <key-map field-name="lastActionId" related="instanceActionId"/></relationship>
     </entity>
     <entity entity-name="InstanceAction" package="moqui.server.instance" use="nontransactional" cache="never">
         <description>A change to an instance (§4.1): provision, deploy, upgrade, start, stop, restart, drain, rotate,
@@ -737,6 +757,12 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="Action" related="moqui.basic.Enumeration">
             <key-map field-name="actionEnumId"/></relationship>
         <relationship type="one" title="Status" related="moqui.basic.StatusItem"/>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultLease"/>
+        <relationship type="one-nofk" title="Git" related="moqui.resource.GitDeployment">
+            <key-map field-name="gitDeploymentId" related="deploymentId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" title="RollbackOfAction" related="moqui.server.instance.InstanceAction">
+            <key-map field-name="rollbackOfActionId" related="instanceActionId"/></relationship>
         <index name="INST_ACTION_INST"><index-field name="appInstanceId"/><index-field name="startDate"/></index>
         <index name="INST_ACTION_DEPLOY"><index-field name="gitDeploymentId"/></index>
     </entity>
@@ -884,6 +910,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastCheckByUserId" type="id"/>
         <field name="lastCheckText" type="text-long"><description>The checks of the last test as JSON: each a name, ok or
             failed and a text that names hosts and statuses, never a secret or a response body</description></field>
+        <relationship type="one-nofk" title="TestedBy" related="moqui.security.UserAccount">
+            <key-map field-name="testedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="LastCheckBy" related="moqui.security.UserAccount">
+            <key-map field-name="lastCheckByUserId" related="userId"/></relationship>
     </entity>
 
     <!-- Admin P12 (mr-boss plan/impl-admin.md P12; design-admin §9 MailQueue, §14): who owns a send outcome, and what an
@@ -977,6 +1007,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="ownerApp" type="text-short"/>
         <field name="sequenceNum" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
+        <relationship type="one" related="moqui.service.message.SystemMessageType"/>
     </entity>
 
     <!-- Admin P14 (mr-boss plan/impl-admin.md P14; design-admin §10 Jobs, JobDetail, Topics and TopicDetail): what of a
@@ -1154,6 +1185,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="completedDate" type="date-time"/>
         <field name="purgedDate" type="date-time"/>
         <relationship type="one" title="TransferBatch" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.server.TransferTarget"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="TRANSFER_BATCH_TARGET"><index-field name="transferTargetId"/><index-field name="stagedDate"/></index>
         <seed-data>
             <moqui.basic.StatusType statusTypeId="TransferBatch" description="Transfer batch"/>

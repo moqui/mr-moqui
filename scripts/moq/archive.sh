@@ -571,7 +571,7 @@ EOF
 }
 
 task_archive() {
-    local file='' conf=$PRODUCTION_CONF force='' with_save='' no_data='' named='' tgz='' with_tests='' with_dev=''
+    local file='' conf=$PRODUCTION_CONF force='' with_save='' no_data='' named='' tgz='' with_tests='' with_dev='' no_downloads=''
     local no_gpl_helper='' ml_downloads=''
     local binary='' conf_given='' took
     ARCHIVE_CPU_ML_HELPER=
@@ -614,6 +614,7 @@ task_archive() {
             --cpu-ml-helper) ARCHIVE_CPU_ML_HELPER=1 ;;
             --ml-helper-downloads) ml_downloads=1 ;;
             --no-data) no_data=1 ;;
+            --no-downloads) no_downloads=1 ;;
             -f | --force) force=1 ;;
             -*) die "unknown option $1" ;;
             *)
@@ -625,8 +626,8 @@ task_archive() {
         shift
     done
     if [ -n "$binary" ]; then
-        [ -z "$tgz$with_save$no_data$conf_given" ] ||
-            die "--binary writes the binary alone; --tgz, --with-save, --no-data and --conf are for a runtime archive"
+        [ -z "$tgz$with_save$no_data$no_downloads$conf_given" ] ||
+            die "--binary writes the binary alone; --tgz, --with-save, --no-data, --no-downloads and --conf are for a runtime archive"
         if [ -n "$with_tests$with_dev" ]; then
             [ -z "$OPT_EMBED" ] || [ "$OPT_EMBED" = all ] || die "--with-tests and --with-dev build in --embed all"
             OPT_EMBED=all
@@ -705,7 +706,10 @@ task_archive() {
             log | tmp | install | .git | moqui | moqui-ml-helper | moqui-gpl-helper | moqui-gpl-helper.exe | \
                 moqui-gpl-helper-SOURCE-OFFER.txt | MoquiConf.xml | README.txt | LICENSE.md) continue ;;
             save) [ -n "$with_save" ] || continue ;;
-            db | txlog | .env | cert) [ -z "$no_data" ] || continue ;;
+            db | txlog | .env | cert | sftp | drive-export | git-export | worktrees) [ -z "$no_data" ] || continue ;;
+            # the built-in engine's models: tens of GB an instance downloads as it needs them
+            models) [ -z "$no_data$no_downloads" ] || continue ;;
+            opensearch* | chromium*) [ -z "$no_downloads" ] || continue ;;
         esac
         entries+=("$name/$base")
     done
@@ -717,9 +721,14 @@ task_archive() {
     # Named one by one, since a wildcard would also take a directory of that name deeper in a component.
     local set component part dir
     ARCHIVE_LEFT_OUT=
+    if [ -n "$no_downloads" ]; then
+        ARCHIVE_LEFT_OUT=" the downloads (OpenSearch, Chromium and the local models: --no-downloads),"
+    elif [ -n "$no_data" ]; then
+        ARCHIVE_LEFT_OUT=" the local models (models: --no-data),"
+    fi
     if [ -z "$with_dev" ]; then
         excludes+=("$name/$DEV_SET" "$name/$DEV_SET/*")
-        ARCHIVE_LEFT_OUT=" the dev set ($DEV_SET; --with-dev keeps it),"
+        ARCHIVE_LEFT_OUT="$ARCHIVE_LEFT_OUT the dev set ($DEV_SET; --with-dev keeps it),"
     fi
     if [ -z "$with_tests" ]; then
         excludes+=("$name/$TEST_SET" "$name/$TEST_SET/*")
@@ -933,7 +942,10 @@ $EMBED_OPTIONS_HELP
                        staging server that runs moqui test or client specs against itself)
       --with-dev       Keep the dev set (the dev tools still load only on a dev instance)
       --no-data        Leave out the instance data and secrets: runtime/db, the OpenSearch data,
-                       runtime/txlog, runtime/.env and runtime/cert
+                       runtime/txlog, runtime/.env, runtime/cert, the local models (runtime/models),
+                       runtime/sftp, the exports and the Dev AIDE's worktrees
+      --no-downloads   Leave out what this machine downloaded into the runtime: OpenSearch, Chromium
+                       and the local models (a release's archive, the same whoever makes it)
       --no-gpl-helper  Leave the GPL helper and its source offer out, and do not build it; also
                        MOQ_PACKAGE_GPL_HELPER=0
       --cpu-ml-helper  Package an ML helper built without candle's Vulkan (no glslc), which

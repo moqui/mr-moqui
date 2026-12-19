@@ -129,7 +129,7 @@ task_opensearch_download() {
     need_tool curl tar
     name=opensearch-min-$version-linux-$arch.tar.gz
     url=https://artifacts.opensearch.org/releases/core/opensearch/$version/$name
-    # kept in the cache an --embed-opensearch build embeds from (crates/moqui-embedded/build.rs)
+    # kept in the cache an --embed-opensearch build embeds from (crates/moqui-embedded-data/build.rs)
     cache=$(embed_cache_dir)
     cached=$cache/opensearch-$version-$(embed_host_target).tar.gz || exit 1
     archive=$RUNTIME_DIR/$name

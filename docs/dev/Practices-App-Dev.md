@@ -63,6 +63,31 @@ Each component is its own git repository. Commit in each repository that a chang
   for each page. Reimport OverturePlace and OvertureAddress with the OvertureImport job for each region, theme
   and source release.
 
+### Relationships and foreign keys
+
+Choose the relationship by the role the field plays and how long the rows live. Trace the writer, including seed
+data and imports, and the service that deletes or purges the parent. Decide on foreign keys before the first release
+that writes the table ([changing the model after 0.1.0](../Build-Test.md#changing-the-model-after-010)).
+
+- Use `one` when a row requires its parent for as long as the reference is set. Examples include a price's vendor,
+  an employment's pay detail and a quantity's unit. An optional reference may be null. A key checks existence.
+  The service still checks the organization, date, type and access, and requires all parts of a key when applicable.
+- Use `one-nofk` to navigate a known reference that may legitimately be missing. Examples include the user who acted,
+  a copy of a parent's scope, a previous version and records with independent retention. A log must survive a purge.
+  A job or message written in a separate transaction may precede the commit of its parent, and a foreign key can
+  block waiting for that parent. Avoid foreign keys on logs or between databases. Fetch content separately.
+  Check reverse lookups and dependent deletes even for a relationship with no foreign key.
+- Map the complete target key in order. For example, a putaway destination uses both `facilityId` and
+  `toLocationSeqId`, the latter mapped to `locationSeqId`. Give different roles distinct titles and unique short
+  aliases. Put a relationship to an optional component's entity in an extension supplied with that component.
+- Leave external codes, labels, generic entity-name and record-id pairs, and references without an identifiable
+  target unlinked. Describe the value on the field where its meaning is unclear. A matching field name alone
+  does not establish a target.
+
+Load parents before children, including enumeration types before the rows that use them. Check both database
+catalogs and the load logs, since a failed file need not stop the load. Run `moqui lint --entities` on the framework
+alone and with the applications. Check the [indexes](#indexes) before adding one or removing a foreign key.
+
 ### Indexes
 
 The table check makes an entity's `index` elements and an index for each `one` relationship, except one that the primary

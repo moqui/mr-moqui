@@ -23,7 +23,7 @@
 //! host [`compare`]s the files on disk with these copies at startup and logs each difference. [`write_runtime`] writes
 //! the built-in files that are not on disk (`moqui embedded extract`).
 //!
-//! Six sets are packed by build.rs ([`select`] has what each level takes): [`Set::Framework`] and [`Set::Tools`],
+//! Six sets are packed by moqui-embedded-data's build.rs ([`select`] has what each level takes): [`Set::Framework`] and [`Set::Tools`],
 //! those components less their [`Level::component_skip`] directories; [`Set::Webroot`], at the framework level the
 //! webroot files `webroot-files.txt` names, a subset of the real ones (no fonts, icons, `qapps` or full JavaScript
 //! libraries), and above it the whole component; [`Set::Components`], every other component of the level's sets
@@ -32,7 +32,9 @@
 //! `conf/` directory of example and starter confs. Each file is deflated on its own, so reading one does not unpack
 //! the rest.
 //!
-//! This crate has no framework dependency, so an edit to a framework file rebuilds it alone and relinks the binary.
+//! The bytes are not in this crate: the binary links them with moqui-embedded-data, which submits the [`Payload`] read
+//! here, so an edit to a runtime file compiles that crate alone and relinks the binary. A program that does not link it
+//! has no built-in files ([`linked`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
@@ -44,17 +46,45 @@ pub mod select;
 
 pub use select::Level;
 
-/// The files, each deflated on its own, as build.rs packed them.
-static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded.bin"));
+pub use inventory::submit;
 
-/// One line per packed file: `name<TAB>offset<TAB>packed length<TAB>size`, sorted by name.
-static INDEX: &str = include_str!(concat!(env!("OUT_DIR"), "/embedded.idx"));
+/// What a build puts in the binary besides code. moqui-embedded-data submits the one a binary has.
+pub struct Payload {
+    /// The files, each deflated on its own ([`select::pack`]).
+    pub blob: &'static [u8],
+    /// One line per packed file: `name<TAB>offset<TAB>packed length<TAB>size`, sorted by name.
+    pub index: &'static str,
+    /// The level the files were packed at.
+    pub level: Level,
+    /// The OpenSearch archive ([`programs::opensearch`]).
+    pub opensearch: Option<programs::Archive>,
+    /// The Chromium archive ([`programs::chromium`]).
+    pub chromium: Option<programs::Archive>,
+    /// The source revision the binary was built from, `unknown` without git metadata.
+    pub revision: &'static str,
+}
+inventory::collect!(Payload);
 
-/// The level this binary was built at (the features `production` and `all`).
-pub const LEVEL: Level = Level::from_features(cfg!(feature = "production"), cfg!(feature = "all"));
+/// The payload linked into this binary.
+fn payload() -> Option<&'static Payload> {
+    inventory::iter::<Payload>.into_iter().next()
+}
 
-/// The framework files the binary has compiled in with `include_str!` and never reads from disk: an edit to one on
-/// disk changes nothing (`crates/moqui-core/src/script/actions.rs` and `screen/generate.rs`, `screen/statics.rs`).
+/// Whether this binary has its built-in files: false in a program that does not link moqui-embedded-data, where every
+/// read here finds nothing.
+#[must_use]
+pub fn linked() -> bool {
+    payload().is_some()
+}
+
+/// The source revision this binary was built from; `None` when it is not [`linked`].
+#[must_use]
+pub fn revision() -> Option<&'static str> {
+    payload().map(|payload| payload.revision)
+}
+
+/// The framework files the binary reads only from here and never from disk: an edit to one on disk changes nothing until
+/// the next build (`moqui_core::built_in`).
 pub const COMPILED_IN: [&str; 4] = [
     "template/XmlActions.js",
     "template/TemplateSupport.js",
@@ -129,14 +159,9 @@ impl Set {
         Self::ALL.into_iter().find(|set| set.name() == name)
     }
 
-    /// Whether the set is whole components less their [`Level::component_skip`] directories at this binary's level, so
-    /// a file on disk that the binary does not have is a difference ([`Kind::Added`]); the framework level's webroot
-    /// set is a subset.
-    #[must_use]
-    pub fn is_whole_component(self) -> bool {
-        self.is_whole_at(LEVEL)
-    }
-
+    /// Whether the set is whole components less their [`Level::component_skip`] directories at `level`, so a file on
+    /// disk that the binary does not have is a difference ([`Kind::Added`]); the framework level's webroot set is a
+    /// subset.
     fn is_whole_at(self, level: Level) -> bool {
         match self {
             Self::Framework | Self::Tools | Self::Components => true,
@@ -295,7 +320,12 @@ struct Archive {
 /// The archive built into this binary, its index read once.
 fn built_in() -> &'static Archive {
     static BUILT_IN: OnceLock<Archive> = OnceLock::new();
-    BUILT_IN.get_or_init(|| Archive::new(BLOB, INDEX, LEVEL))
+    BUILT_IN.get_or_init(|| {
+        payload().map_or_else(
+            || Archive::new(&[], "", Level::Framework),
+            |payload| Archive::new(payload.blob, payload.index, payload.level),
+        )
+    })
 }
 
 impl Archive {
@@ -502,7 +532,7 @@ impl Archive {
     }
 }
 
-/// The level this binary was built at.
+/// The level this binary was built at (the features `production` and `all` of moqui-embedded-data).
 #[must_use]
 pub fn level() -> Level {
     built_in().level

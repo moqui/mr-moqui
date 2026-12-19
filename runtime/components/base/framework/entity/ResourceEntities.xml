@@ -33,6 +33,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.DbResourceFile" short-alias="file" mutable="true"/>
         <relationship type="many" related="moqui.resource.DbResourceFileHistory" short-alias="histories">
             <key-map field-name="resourceId"/></relationship>
+        <relationship type="one-nofk" title="Parent" related="moqui.resource.DbResource">
+            <key-map field-name="parentResourceId" related="resourceId"/></relationship>
         <index name="DB_RES_PARENT"><index-field name="parentResourceId"/></index>
         <index name="DB_RES_PAR_FN" unique="true"><index-field name="parentResourceId"/><index-field name="filename"/></index>
     </entity>
@@ -125,6 +127,10 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="many" related="moqui.resource.GitRef" short-alias="refs"><key-map field-name="repositoryId"/></relationship>
         <relationship type="one-nofk" title="DefaultMergeMethod" related="moqui.basic.Enumeration" short-alias="defaultMergeMethod">
             <key-map field-name="defaultMergeMethodEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" title="ForkOf" related="moqui.resource.GitRepository">
+            <key-map field-name="forkOfRepositoryId" related="repositoryId"/></relationship>
+        <relationship type="one-nofk" title="ForkNetwork" related="moqui.resource.GitRepository">
+            <key-map field-name="forkNetworkId" related="repositoryId"/></relationship>
         <index name="GIT_REPO_PATH_KEY" unique="true"><index-field name="repositoryPathKey"/></index>
         <index name="GIT_REPO_NETWORK"><index-field name="forkNetworkId"/></index>
         <index name="GIT_REPO_FORK_OF"><index-field name="forkOfRepositoryId"/></index>
@@ -210,6 +216,8 @@ along with this software (see the LICENSE.md file). If not, see
             the base of every delta it keeps, and nothing reads the objects by their base, so it has no index either. -->
         <relationship type="one-nofk" title="DeltaBase" related="moqui.resource.GitObject" short-alias="deltaBase">
             <key-map field-name="repositoryId"/><key-map field-name="deltaBaseId" related="objectId"/></relationship>
+        <relationship type="one-nofk" title="Added" related="moqui.resource.GitRepository">
+            <key-map field-name="addedRepositoryId" related="repositoryId"/></relationship>
         <index name="GIT_OBJ_TYPE"><index-field name="objectType"/><index-field name="repositoryId"/>
             <index-field name="objectId"/></index>
         <index name="GIT_OBJ_BLOB"><index-field name="blobId"/></index>
@@ -262,6 +270,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="processedDate" type="date-time"/>
         <relationship type="one" related="moqui.resource.GitRepository"/>
         <relationship type="many" related="moqui.resource.GitUpdateRef" short-alias="refs"><key-map field-name="updateId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="GIT_UPDATE_STATUS"><index-field name="ecaStatus"/></index>
         <index name="GIT_UPDATE_REPO"><index-field name="repositoryId"/><index-field name="updateDate"/></index>
         <index name="GIT_UPDATE_USER"><index-field name="userId"/><index-field name="updateDate"/></index>
@@ -277,6 +286,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="updateId" type="id"/>
         <field name="pushDate" type="date-time"/>
         <relationship type="one" related="moqui.resource.GitRepository"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.resource.GitUpdate"/>
     </entity>
     <entity entity-name="GitUpdateRef" package="moqui.resource" use="nontransactional" cache="never">
         <field name="updateId" type="id" is-pk="true"/>
@@ -326,6 +337,8 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- lastDeliveryDate and lastDeliveryStatus are GitWebhookState's: an attempt does not rewrite the webhook
             (plans/archive/Data-Model-Review.md D4) -->
         <relationship type="one" related="moqui.resource.GitRepository"/>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
         <index name="GIT_HOOK_REPO"><index-field name="repositoryId"/></index>
         <seed-data>
             <moqui.service.message.SystemMessageType systemMessageTypeId="GitWebhook" description="Git Webhook Delivery"
@@ -382,6 +395,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="attemptCount" type="number-integer"><description>Failures in a row since the last push that worked</description></field>
         <field name="lastAttemptDate" type="date-time"><description>When the last push started, whether it worked or not</description></field>
         <relationship type="one" related="moqui.resource.GitRepository"/>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="Credential" related="moqui.security.UserAccount">
+            <key-map field-name="credentialUserId" related="userId"/></relationship>
         <index name="GIT_MIRROR_REPO"><index-field name="repositoryId"/></index>
         <index name="GIT_MIRROR_NEXT"><index-field name="nextAttemptDate"/></index>
         <seed-data>
@@ -465,6 +482,12 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="authorUserId" related="userId"/></relationship>
         <relationship type="many" related="moqui.resource.GitMergeRequestReviewer" short-alias="reviewers">
             <key-map field-name="mergeRequestId"/></relationship>
+        <relationship type="one-nofk" title="Source" related="moqui.resource.GitRepository">
+            <key-map field-name="sourceRepositoryId" related="repositoryId"/></relationship>
+        <relationship type="one-nofk" title="ImportedBy" related="moqui.security.UserAccount">
+            <key-map field-name="importedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="MergedBy" related="moqui.security.UserAccount">
+            <key-map field-name="mergedByUserId" related="userId"/></relationship>
         <index name="GIT_MR_NUM" unique="true"><index-field name="repositoryId"/><index-field name="mergeRequestNum"/></index>
         <index name="GIT_MR_SOURCE"><index-field name="repositoryId"/><index-field name="sourceRef"/></index>
         <index name="GIT_MR_SOURCE_REPO"><index-field name="sourceRepositoryId"/><index-field name="sourceRef"/></index>
@@ -527,6 +550,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one" related="moqui.resource.ContentBlob" short-alias="blob">
             <key-map field-name="oid" related="blobId"/></relationship>
+        <relationship type="one-nofk" title="UploadedBy" related="moqui.security.UserAccount">
+            <key-map field-name="uploadedByUserId" related="userId"/></relationship>
     </entity>
     <entity entity-name="ResourceLock" package="moqui.resource" use="transactional" cache="false">
         <description>A WebDAV write lock on a resource location (a file, or a folder and with depth infinity what is under
@@ -542,6 +567,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="depthInfinity" type="text-indicator"/>
         <field name="lockSeconds" type="number-integer"/>
         <field name="expireDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
 
     <view-entity entity-name="GitLfsObjectUsage" package="moqui.resource">
@@ -612,6 +638,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"/>
         <field name="startedDate" type="date-time"/>
         <field name="lastActivityDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
 
     <!-- Rich-text images (ResourceServices upload#RichTextImage, POST /richTextImage; crates/moqui-core/src/service/images.rs).
@@ -824,6 +851,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="color" type="text-short"/>
         <relationship type="many" related="moqui.resource.ResourceTagMember" short-alias="members">
             <key-map field-name="resourceTagId"/></relationship>
+        <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount">
+            <key-map field-name="ownerUserId" related="userId"/></relationship>
         <index name="RES_TAG_OWNER"><index-field name="ownerUserId"/></index>
     </entity>
     <entity entity-name="ResourceTagMember" package="moqui.resource" use="nontransactional">
@@ -901,6 +930,8 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="wikiPageId"/></relationship>
         <relationship type="many" related="moqui.resource.wiki.WikiPageCategoryMember" short-alias="categories">
             <key-map field-name="wikiPageId"/></relationship>
+        <relationship type="one-nofk" title="Parent" related="moqui.resource.wiki.WikiPage">
+            <key-map field-name="parentWikiPageId" related="wikiPageId"/></relationship>
         <index name="WIKIPAGE_SPCPTH" unique="true"><index-field name="wikiSpaceId"/><index-field name="pagePath"/></index>
     </entity>
     <entity entity-name="WikiPageAlias" package="moqui.resource.wiki" use="nontransactional">
@@ -937,6 +968,8 @@ along with this software (see the LICENSE.md file). If not, see
             own note is kept with the version too: the commit message, or DbResourceFile.versionNote)</description></field>
         <relationship type="one" related="moqui.resource.wiki.WikiPage" short-alias="page"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="Old" related="moqui.resource.wiki.WikiSpace">
+            <key-map field-name="oldWikiSpaceId" related="wikiSpaceId"/></relationship>
     </entity>
     <entity entity-name="WikiPageLink" package="moqui.resource.wiki" rebuilt="true" use="nontransactional" cache="never">
         <description>A link in a page's text to another wiki page, indexed by update#WikiPage from the page's markdown (or
@@ -955,6 +988,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.resource.wiki.WikiPage" short-alias="page"/>
         <relationship type="one-nofk" title="To" related="moqui.resource.wiki.WikiPage" short-alias="toPage">
             <key-map field-name="toWikiPageId" related="wikiPageId"/></relationship>
+        <relationship type="one-nofk" title="To" related="moqui.resource.wiki.WikiSpace">
+            <key-map field-name="toWikiSpaceId" related="wikiSpaceId"/></relationship>
         <index name="WIKILINK_TO"><index-field name="toWikiPageId"/></index>
         <index name="WIKILINK_TOPATH"><index-field name="toWikiSpaceId"/><index-field name="toPagePath"/></index>
     </entity>
@@ -979,6 +1014,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
         <relationship type="many" related="moqui.resource.CollabDocumentEditor" short-alias="editors">
             <key-map field-name="documentKey"/></relationship>
+        <relationship type="one-nofk" title="LastChange" related="moqui.security.UserAccount">
+            <key-map field-name="lastChangeUserId" related="userId"/></relationship>
     </entity>
     <entity entity-name="CollabDocumentEditor" package="moqui.resource" use="transactional" cache="never">
         <description>A user whose changes to a co-edited document are not in a version yet: whom its next save is credited to

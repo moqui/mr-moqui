@@ -20,8 +20,9 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
   [scripts/data-model](../scripts/data-model/README.md).
 - [Data-Model-Review2](archive/Data-Model-Review2.md) is the follow-up of 2026-12-18, built and archived the same day: 25 points
   (PostgreSQL types and collation, indexes, extensions, due dates, log tables) and [what a sweep found
-  unbuilt](archive/Data-Model-Review2-Sweep.md). It leaves [the review of relationships and foreign
-  keys](Remaining-Work.md#the-review-of-relationships-and-foreign-keys), for before 0.1.0.
+  unbuilt](archive/Data-Model-Review2-Sweep.md). The [relationship review](archive/Relationships-Review.md)
+  records the [foreign key decisions](archive/Relationship-Changes.tsv) and the
+  [rules for new references](../docs/dev/Practices-App-Dev.md#relationships-and-foreign-keys).
 
 **Three reviews of December 14 and 15**
 - [Big-Reviews1.md](Big-Reviews1.md) is the pass after the data model: the significant findings of the

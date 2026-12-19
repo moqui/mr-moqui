@@ -38,6 +38,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="licenseAckUserId" type="id" enable-audit-log="true"/>
         <field name="licenseAckDate" type="date-time" enable-audit-log="true"/>
         <field name="disabled" type="text-indicator"/>
+        <relationship type="one-nofk" title="LicenseAck" related="moqui.security.UserAccount">
+            <key-map field-name="licenseAckUserId" related="userId"/></relationship>
     </entity>
 
     <!-- An administrator's region: a box of at most maps@overture-max-area km², the release to import (a version of the
@@ -56,6 +58,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdByUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.maps.MapProfile" short-alias="profile"/>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
     </entity>
 
     <!-- A theme of a region: its active run and the one before it (kept for rollback), and its layer (Buildings) -->
@@ -69,6 +73,9 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.maps.OvertureTheme" short-alias="theme"/>
         <relationship type="one-nofk" title="Active" related="moqui.maps.OvertureImport" short-alias="active">
             <key-map field-name="activeImportId" related="overtureImportId"/></relationship>
+        <relationship type="one-nofk" title="PreviousImport" related="moqui.maps.OvertureImport">
+            <key-map field-name="previousImportId" related="overtureImportId"/></relationship>
+        <relationship type="one-nofk" related="moqui.maps.MapLayer"/>
     </entity>
 
     <!-- A run: one theme of one region from one release. Staged rows (OverturePlace) and an archive (Buildings) are its own

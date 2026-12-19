@@ -34,6 +34,10 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount" short-alias="owner">
             <key-map field-name="ownerUserId" related="userId"/></relationship>
         <relationship type="one" title="ChatStickerPackStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" title="CoverSticker" related="moqui.chat.ChatSticker">
+            <key-map field-name="coverStickerId" related="chatStickerId"/></relationship>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
         <index name="CHAT_STICKER_PACK_OWNER"><index-field name="ownerUserId"/><index-field name="statusId"/></index>
         <seed-data>
             <moqui.basic.StatusType statusTypeId="ChatStickerPackStatus" description="Chat Sticker Pack Status"/>
@@ -64,6 +68,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdByUserId" type="id"><description>Who added it: a user adds at most chat/stickers@uploads-per-hour</description></field>
         <field name="createdDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatStickerPack" short-alias="pack"/>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
         <index name="CHAT_STICKER_PACK_SEQ"><index-field name="chatStickerPackId"/><index-field name="sequenceNum"/></index>
     </entity>
 

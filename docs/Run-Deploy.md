@@ -1621,8 +1621,10 @@ with the binary in it.
 
 - **What goes in**: the package's binary; `runtime/conf/MoquiProductionConf.xml` as `MoquiConf.xml` (`--conf FILE` puts
   in another, such as `conf/edge/MoquiEdgeConf.xml`); `README.txt`; and all of `runtime/` except `log/`, `tmp/`, `save/` and `install/`.
-- **`--no-data`** leaves out the database, the OpenSearch data, `.env` and `cert/`, for a fresh instance or an upgrade.
+- **`--no-data`** leaves out the database, the OpenSearch data, `.env`, `cert/`, the local models (`models/`) and the
+  instance's other files (`sftp/`, the exports, the Dev AIDE's worktrees), for a fresh instance or an upgrade.
   Without it the embedded database goes in as files, so stop the server first.
+- **`--no-downloads`** leaves out what was downloaded into the runtime: OpenSearch, Chromium and the local models.
 - **The seal** (`db/seal.json`) goes in only with the embedded database whose keys it keeps, whatever its method: with
   no database in the archive (an external one, none made yet, or `--no-data`) it is left out, and the archive's first
   start makes its own ([sealed start](#sealed-start)): `moqui operator init`, or `moqui load` or `moqui` at a terminal.

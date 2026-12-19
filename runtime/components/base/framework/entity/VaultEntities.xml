@@ -66,6 +66,10 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="secretKindEnumId"/></relationship>
         <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount">
             <key-map field-name="ownerUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="DepositSigner" related="moqui.security.UserAccount">
+            <key-map field-name="depositSignerUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="DepositSignerKey" related="moqui.security.vault.VaultPersonalKey">
+            <key-map field-name="depositSignerKeyId" related="personalKeyId"/></relationship>
         <index name="VAULT_OWNER"><index-field name="ownerUserId"/></index>
     </entity>
 
@@ -84,6 +88,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="signature" type="text-medium"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one" related="moqui.security.vault.Vault"/>
+        <relationship type="one-nofk" title="Signer" related="moqui.security.UserAccount">
+            <key-map field-name="signerUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="SignerKey" related="moqui.security.vault.VaultPersonalKey">
+            <key-map field-name="signerKeyId" related="personalKeyId"/></relationship>
     </entity>
 
     <entity entity-name="VaultMember" package="moqui.security.vault" use="transactional" cache="never">
@@ -110,6 +118,10 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="roleEnumId"/></relationship>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <relationship type="one-nofk" related="moqui.security.vault.VaultPersonalKey"/>
+        <relationship type="one-nofk" title="WrapSigner" related="moqui.security.UserAccount">
+            <key-map field-name="wrapSignerUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="WrapSignerKey" related="moqui.security.vault.VaultPersonalKey">
+            <key-map field-name="wrapSignerKeyId" related="personalKeyId"/></relationship>
         <index name="VAULT_MEMBER_USER"><index-field name="userId"/></index>
     </entity>
 
@@ -148,6 +160,10 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="VaultItemKeyWrap" related="moqui.basic.Enumeration">
             <key-map field-name="itemKeyWrapEnumId"/></relationship>
         <relationship type="one-nofk" related="moqui.security.vault.VaultItemType"/>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="LastModifiedBy" related="moqui.security.UserAccount">
+            <key-map field-name="lastModifiedByUserId" related="userId"/></relationship>
         <index name="VAULT_ITEM_VAULT"><index-field name="vaultId"/></index>
         <index name="VAULT_ITEM_BINDING" unique="true"><index-field name="vaultId"/><index-field name="bindingKey"/></index>
     </entity>
@@ -168,6 +184,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="changedDate" type="date-time"/>
         <field name="changedByUserId" type="id"/>
         <relationship type="one-nofk" related="moqui.security.vault.VaultItem"/>
+        <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
+        <relationship type="one-nofk" title="ItemKeyWrap" related="moqui.basic.Enumeration">
+            <key-map field-name="itemKeyWrapEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultItemType"/>
+        <relationship type="one-nofk" title="ChangedBy" related="moqui.security.UserAccount">
+            <key-map field-name="changedByUserId" related="userId"/></relationship>
         <index name="VAULT_ITEM_HIST_VAULT"><index-field name="vaultId"/></index>
     </entity>
 
@@ -196,6 +218,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="keptDate" type="date-time"/>
         <field name="keptReason" type="text-medium"/>
         <relationship type="one-nofk" related="moqui.security.vault.VaultItem"/>
+        <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
+        <relationship type="one-nofk" title="ItemKeyWrap" related="moqui.basic.Enumeration">
+            <key-map field-name="itemKeyWrapEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultItemType"/>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
         <index name="VAULT_ITEM_PEND_VAULT"><index-field name="vaultId"/></index>
     </entity>
 
@@ -237,6 +265,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" title="Checker" related="moqui.security.UserAccount">
             <key-map field-name="checkerUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="CheckerKey" related="moqui.security.vault.VaultPersonalKey">
+            <key-map field-name="checkerKeyId" related="personalKeyId"/></relationship>
+        <relationship type="one-nofk" title="CheckedKey" related="moqui.security.vault.VaultPersonalKey">
+            <key-map field-name="checkedKeyId" related="personalKeyId"/></relationship>
+        <relationship type="one-nofk" title="Checked" related="moqui.security.UserAccount">
+            <key-map field-name="checkedUserId" related="userId"/></relationship>
         <index name="VAULT_KCHECK_CHECKER"><index-field name="checkerKeyId"/><index-field name="checkedKeyId"/></index>
     </entity>
 
@@ -260,6 +294,11 @@ along with this software (see the LICENSE.md file). If not, see
             one</description></field>
         <field name="fromDate" type="date-time"/>
         <field name="thruDate" type="date-time"/>
+        <relationship type="one-nofk" title="Maker" related="moqui.security.UserAccount">
+            <key-map field-name="makerUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="MakerKey" related="moqui.security.vault.VaultPersonalKey">
+            <key-map field-name="makerKeyId" related="personalKeyId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.UserGroup"/>
     </entity>
 
     <entity entity-name="VaultRecoveryHolder" package="moqui.security.vault" use="transactional" cache="never">
@@ -274,6 +313,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fromDate" type="date-time"/>
         <field name="thruDate" type="date-time"/>
         <relationship type="one" related="moqui.security.vault.VaultRecoveryKey"/>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultPersonalKey"/>
     </entity>
 
     <entity entity-name="VaultRecoverySession" package="moqui.security.vault" use="transactional" cache="never">
@@ -302,6 +342,14 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.security.vault.VaultRecoveryKey"/>
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
         <relationship type="one-nofk" related="moqui.basic.StatusItem"/>
+        <relationship type="one-nofk" title="Subject" related="moqui.security.UserAccount">
+            <key-map field-name="subjectUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="SubjectKey" related="moqui.security.vault.VaultPersonalKey">
+            <key-map field-name="subjectKeyId" related="personalKeyId"/></relationship>
+        <relationship type="one-nofk" title="Holder" related="moqui.security.UserAccount">
+            <key-map field-name="holderUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="HolderKey" related="moqui.security.vault.VaultPersonalKey">
+            <key-map field-name="holderKeyId" related="personalKeyId"/></relationship>
         <index name="VAULT_RSESS_KEY"><index-field name="recoveryKeyId"/><index-field name="statusId"/></index>
     </entity>
 
@@ -316,6 +364,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="signature" type="text-medium"/>
         <field name="deliveredDate" type="date-time"/>
         <relationship type="one" related="moqui.security.vault.VaultRecoverySession"/>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultPersonalKey"/>
     </entity>
 
     <entity entity-name="VaultDelivery" package="moqui.security.vault" use="transactional" cache="never">
@@ -336,6 +385,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="filedDate" type="date-time"/>
         <relationship type="one-nofk" title="Recipient" related="moqui.security.UserAccount">
             <key-map field-name="recipientUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="RecipientKey" related="moqui.security.vault.VaultPersonalKey">
+            <key-map field-name="recipientKeyId" related="personalKeyId"/></relationship>
+        <relationship type="one-nofk" title="SenderKey" related="moqui.security.vault.VaultPersonalKey">
+            <key-map field-name="senderKeyId" related="personalKeyId"/></relationship>
         <index name="VAULT_DELIV_RECIPIENT"><index-field name="recipientUserId"/><index-field name="filedDate"/></index>
     </entity>
 
@@ -369,6 +422,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="endedDate" type="date-time"/>
         <relationship type="one" related="moqui.security.vault.Vault"/>
         <relationship type="one-nofk" related="moqui.basic.StatusItem"/>
+        <relationship type="one-nofk" title="ApprovedBy" related="moqui.security.UserAccount">
+            <key-map field-name="approvedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="ApproverKey" related="moqui.security.vault.VaultPersonalKey">
+            <key-map field-name="approverKeyId" related="personalKeyId"/></relationship>
+        <relationship type="one-nofk" related="moqui.server.instance.InstanceEnvironment"/>
+        <relationship type="one-nofk" title="RequestedBy" related="moqui.security.UserAccount">
+            <key-map field-name="requestedByUserId" related="userId"/></relationship>
         <index name="VAULT_LEASE_VAULT"><index-field name="vaultId"/><index-field name="statusId"/></index>
     </entity>
 
@@ -386,6 +446,8 @@ along with this software (see the LICENSE.md file). If not, see
             sealed key no longer opens: a lease under it is refused until machine access is given again</description></field>
         <relationship type="one" related="moqui.security.vault.Vault"/>
         <relationship type="one-nofk" related="moqui.security.vault.VaultItem"/>
+        <relationship type="one-nofk" title="GrantedBy" related="moqui.security.UserAccount">
+            <key-map field-name="grantedByUserId" related="userId"/></relationship>
     </entity>
 
     <entity entity-name="VaultDeviceMemory" package="moqui.security.vault" use="transactional" cache="never">
@@ -404,6 +466,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="memorySecret" type="text-medium" encrypt="true"><description>The server's half of the memory's key,
             32 random bytes as hex; no use without the device's half</description></field>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultPersonalKey"/>
         <index name="VAULT_DEVMEM_USER"><index-field name="userId"/></index>
     </entity>
 
@@ -427,6 +490,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="eventDate" type="date-time"/>
         <relationship type="one" title="VaultEventType" related="moqui.basic.Enumeration">
             <key-map field-name="eventTypeEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultItem"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" title="Subject" related="moqui.security.UserAccount">
+            <key-map field-name="subjectUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultPersonalKey"/>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultDelivery"/>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultLease"/>
         <index name="VAULT_EVENT_VAULT"><index-field name="vaultId"/><index-field name="eventDate"/></index>
         <index name="VAULT_EVENT_USER"><index-field name="userId"/><index-field name="eventDate"/></index>
     </entity>

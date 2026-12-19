@@ -52,6 +52,12 @@
             no foreign key: deleting a definition (crates/moqui-report/src/definitions.rs, delete) does not know this row -->
         <relationship type="one-nofk" related="moqui.report.ReportDefinition" short-alias="definition">
             <key-map field-name="datasetId" related="definitionId"/></relationship>
+        <relationship type="one-nofk" title="AdmittedBy" related="moqui.security.UserAccount">
+            <key-map field-name="admittedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="Steward" related="moqui.security.UserAccount">
+            <key-map field-name="stewardUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="LastIndexedBy" related="moqui.security.UserAccount">
+            <key-map field-name="lastIndexedByUserId" related="userId"/></relationship>
     </entity>
     <entity entity-name="BusinessDatasetField" package="moqui.report" use="configuration" cache="never">
         <description>A field of its document a dataset added: the only ones its steward changes or removes
@@ -83,6 +89,8 @@
         <field name="lastError" type="text-long"/>
         <relationship type="one" related="moqui.resource.GitRepository"/>
         <relationship type="one" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" title="StoredBy" related="moqui.security.UserAccount">
+            <key-map field-name="storedByUserId" related="userId"/></relationship>
         <index name="REPORT_GIT_SYNC_FOLDER"><index-field name="folder"/></index>
     </entity>
     <!-- A definition whose file a git sync wrote or read. Only a tracked definition is deleted when a pull finds its file
@@ -121,6 +129,8 @@
         <relationship type="one-nofk" related="moqui.screen.ScreenScheduled"/>
         <relationship type="one-nofk" title="ReportOwner" related="moqui.security.UserAccount">
             <key-map field-name="reportOwnerUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="Report" related="moqui.report.ReportDefinition">
+            <key-map field-name="reportDefinitionId" related="definitionId"/></relationship>
         <index name="REPORT_SCHEDULE_OWNER"><index-field name="reportOwnerUserId"/></index>
         <index name="REPORT_SCHEDULE_DEF"><index-field name="reportDefinitionId"/></index>
     </entity>
@@ -166,6 +176,9 @@
             advances</description></field>
         <relationship type="one" related="moqui.screen.ScreenScheduled"/>
         <relationship type="one" title="ReportOccurrence" related="moqui.basic.StatusItem"/>
+        <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount">
+            <key-map field-name="ownerUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.report.ReportDefinition"/>
         <index name="REPORT_OCC_KEY" unique="true"><index-field name="occurrenceKey"/></index>
         <index name="REPORT_OCC_SCHEDULE"><index-field name="screenScheduledId"/><index-field name="occurrenceDate"/></index>
         <index name="REPORT_OCC_OWNER"><index-field name="ownerUserId"/><index-field name="occurrenceDate"/></index>

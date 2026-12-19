@@ -47,6 +47,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.chat.ChatEvent" short-alias="event"/>
         <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount" short-alias="createdBy">
             <key-map field-name="createdByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="CancelledBy" related="moqui.security.UserAccount">
+            <key-map field-name="cancelledByUserId" related="userId"/></relationship>
         <index name="CHAT_CAL_START"><index-field name="startDate"/></index>
     </entity>
 
@@ -70,6 +72,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="ChatCalAnswerType" related="moqui.basic.Enumeration" short-alias="answer">
             <key-map field-name="answerEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.chat.ChatMessageReminder"/>
         <index name="CHAT_CAL_ANSWER_USER"><index-field name="userId"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Chat Event Answer" enumTypeId="ChatCalAnswerType"/>

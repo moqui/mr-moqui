@@ -93,6 +93,10 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="PhoneNumberRoute" related="moqui.basic.Enumeration" short-alias="routeType">
             <key-map field-name="routeTypeEnumId"/></relationship>
         <relationship type="one-nofk" related="moqui.call.EmergencyLocation" short-alias="emergencyLocation"/>
+        <relationship type="one-nofk" title="MessagingBridge" related="moqui.chat.ChatBridge">
+            <key-map field-name="messagingBridgeId" related="chatBridgeId"/></relationship>
+        <relationship type="one" title="CallsBy" related="moqui.basic.Enumeration">
+            <key-map field-name="callsByEnumId" related="enumId"/></relationship>
         <index name="PHONE_NUMBER_ROUTE"><index-field name="routeTypeEnumId"/><index-field name="routeId"/></index>
     </entity>
 
@@ -118,6 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="forwardMaxPerDay" type="number-integer"><description>The most forwards of the number in a day: the
             user's limit of calls a day, a ring group's the policy's for the deployment</description></field>
         <relationship type="one-nofk" related="moqui.call.PhoneNumber" short-alias="number"/>
+        <relationship type="one-nofk" related="moqui.call.VoiceTrunk"/>
     </entity>
 
     <entity entity-name="PhoneNumberUser" package="moqui.call" use="configuration" cache="never">
@@ -132,6 +137,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="grantedByUserId" type="id" create-only="true"/>
         <relationship type="one" related="moqui.call.PhoneNumber" short-alias="number"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="GrantedBy" related="moqui.security.UserAccount">
+            <key-map field-name="grantedByUserId" related="userId"/></relationship>
         <index name="PHONENUMUSR_PERIOD">
             <index-field name="phoneNumber"/><index-field name="userId"/><index-field name="fromDate"/>
         </index>
@@ -159,6 +166,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="notifyEmailAddress" type="text-medium"/>
         <relationship type="one" title="EmergencyLocationValidation" related="moqui.basic.StatusItem" short-alias="validation">
             <key-map field-name="validationStatusId"/></relationship>
+        <relationship type="one-nofk" title="StateProvince" related="moqui.basic.Geo">
+            <key-map field-name="stateProvinceGeoId" related="geoId"/></relationship>
+        <relationship type="one-nofk" title="Country" related="moqui.basic.Geo">
+            <key-map field-name="countryGeoId" related="geoId"/></relationship>
     </entity>
 
     <entity entity-name="VoiceUserSetting" package="moqui.call" use="configuration" cache="never">
@@ -199,6 +210,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="emergencyNumbers" type="text-long"/>
         <field name="premiumPrefixes" type="text-long"/>
         <field name="alertUserGroupId" type="id"/>
+        <relationship type="one-nofk" title="Alert" related="moqui.security.UserGroup">
+            <key-map field-name="alertUserGroupId" related="userGroupId"/></relationship>
     </entity>
 
     <entity entity-name="VoiceAuthFailure" package="moqui.call" use="transactional" cache="never">
@@ -623,6 +636,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
         <field name="stepDate" type="date-time"/>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.call.RingGroup"/>
     </entity>
     <!-- ========== end V3 ========== -->
     <!-- ========== V5: the IVR, call queues, transfer and merge (plans/archive/Comms-Framework.md §5.1, §5.3, §5.4; docs/interfaces/SIP.md
@@ -656,6 +671,12 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.call.CommsSchedule" short-alias="schedule"/>
         <relationship type="many" related="moqui.call.IvrOption" short-alias="options">
             <key-map field-name="ivrMenuId"/></relationship>
+        <relationship type="one" title="InvalidType" related="moqui.basic.Enumeration">
+            <key-map field-name="invalidTypeEnumId" related="enumId"/></relationship>
+        <relationship type="one" title="TimeoutType" related="moqui.basic.Enumeration">
+            <key-map field-name="timeoutTypeEnumId" related="enumId"/></relationship>
+        <relationship type="one" title="ClosedType" related="moqui.basic.Enumeration">
+            <key-map field-name="closedTypeEnumId" related="enumId"/></relationship>
         <seed-data>
             <moqui.basic.EnumerationType description="Call Target" enumTypeId="CallTarget"/>
             <moqui.basic.Enumeration description="A user" enumId="CtgUser" enumCode="user" enumTypeId="CallTarget" sequenceNum="1"/>
@@ -695,6 +716,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="enteredDate" type="date-time"/>
         <field name="lastDate" type="date-time"/>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
+        <relationship type="one-nofk" related="moqui.call.IvrMenu"/>
     </entity>
 
     <entity entity-name="CallQueue" package="moqui.call" use="configuration" cache="never">
@@ -726,6 +748,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.call.CommsSchedule" short-alias="schedule"/>
         <relationship type="many" related="moqui.call.CallQueueAgent" short-alias="agents">
             <key-map field-name="callQueueId"/></relationship>
+        <relationship type="one" title="FallbackType" related="moqui.basic.Enumeration">
+            <key-map field-name="fallbackTypeEnumId" related="enumId"/></relationship>
         <seed-data>
             <moqui.basic.EnumerationType description="Call Queue Strategy" enumTypeId="CallQueueStrategy"/>
             <moqui.basic.Enumeration description="Longest idle agent" enumId="CqsLongestIdle" enumCode="longestIdle" enumTypeId="CallQueueStrategy" sequenceNum="1"/>
@@ -784,6 +808,9 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one" title="CallQueueEntry" related="moqui.basic.StatusItem" short-alias="status">
             <key-map field-name="statusId"/></relationship>
+        <relationship type="one-nofk" related="moqui.call.CallLeg"/>
+        <relationship type="one-nofk" title="Answered" related="moqui.security.UserAccount">
+            <key-map field-name="answeredUserId" related="userId"/></relationship>
         <index name="CALL_QUEUE_ENTRY_Q"><index-field name="callQueueId"/><index-field name="statusId"/><index-field name="enteredDate"/></index>
         <index name="CALL_QUEUE_ENTRY_S"><index-field name="callSessionId"/></index>
         <seed-data>
@@ -815,6 +842,19 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="endedDate" type="date-time"/>
         <field name="reasonText" type="text-medium"/>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
+        <relationship type="one" title="Kind" related="moqui.basic.Enumeration">
+            <key-map field-name="kindEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" title="From" related="moqui.security.UserAccount">
+            <key-map field-name="fromUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="FromLeg" related="moqui.call.CallLeg">
+            <key-map field-name="fromLegId" related="callLegId"/></relationship>
+        <relationship type="one-nofk" title="HeldLeg" related="moqui.call.CallLeg">
+            <key-map field-name="heldLegId" related="callLegId"/></relationship>
+        <relationship type="one" title="TargetType" related="moqui.basic.Enumeration">
+            <key-map field-name="targetTypeEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" title="TargetLeg" related="moqui.call.CallLeg">
+            <key-map field-name="targetLegId" related="callLegId"/></relationship>
+        <relationship type="one" related="moqui.basic.StatusItem"/>
         <index name="CALL_TRANSFER_SESSION"><index-field name="callSessionId"/><index-field name="statusId"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Call Transfer Kind" enumTypeId="CallTransferKind"/>
@@ -838,6 +878,8 @@ along with this software (see the LICENSE.md file). If not, see
     <extend-entity entity-name="CallLeg" package="moqui.call">
         <field name="heldDate" type="date-time"/>
         <field name="dialedByUserId" type="id"/>
+        <relationship type="one-nofk" title="DialedBy" related="moqui.security.UserAccount">
+            <key-map field-name="dialedByUserId" related="userId"/></relationship>
         <index name="CALL_LEG_DIALED_BY"><index-field name="dialedByUserId"/><index-field name="offeredDate"/></index>
     </extend-entity>
     <!-- ========== end V5 ========== -->
@@ -961,6 +1003,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="SmsSpamVote" related="moqui.basic.Enumeration" short-alias="vote">
             <key-map field-name="voteEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.chat.ChatRoom"/>
         <seed-data>
             <moqui.basic.EnumerationType description="SMS Spam Vote" enumTypeId="SmsSpamVote"/>
             <moqui.basic.Enumeration description="Spam" enumId="SsvSpam" enumCode="spam" enumTypeId="SmsSpamVote" sequenceNum="1"/>

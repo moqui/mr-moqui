@@ -56,5 +56,6 @@
     <field name="codeExpireDate" type="date-time"/>
     <field name="usedDate" type="date-time"/>
     <relationship type="one" related="moqui.security.UserAccount"/>
+    <relationship type="one-nofk" related="moqui.security.sso.AuthFlow"/>
   </entity>
 </entities>

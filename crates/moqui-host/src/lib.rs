@@ -60,6 +60,10 @@ use moqui_maps as _;
 // The business messaging channels (the sms chat bridge adapter), the same way.
 #[cfg(feature = "channels")]
 use moqui_channels as _;
+// The built-in runtime files and the revision, for the tests alone: a binary names the crate itself (crates/moqui), so
+// that an edit to a runtime file or a commit does not compile this one again.
+#[cfg(test)]
+use moqui_embedded_data as _;
 
 // Certificates by ACME from System › Certificates (plans/archive/Edge-Node2.md §4.8), with the HTTPS listener.
 #[cfg(feature = "axum")]
@@ -869,7 +873,8 @@ fn backup_key_option(command: &str, rest: &[String]) -> Result<Option<String>, m
 /// The process entry of a moqui binary: [`dispatch`] on the command line arguments, the line it returns printed, and
 /// exit status 1 with the error on stderr when it fails. The detached child of `moqui serve` writes that error on
 /// stdout, which is the pipe its parent is reading. A binary that links component crates names each one
-/// (`use my_component as _;`) so its `submit_component!` entry is kept.
+/// (`use my_component as _;`) so its `submit_component!` entry is kept, and moqui-embedded-data the same way for its
+/// built-in runtime files.
 pub fn main() {
     process_started();
     declare_main_stack();
@@ -2722,10 +2727,14 @@ pub fn build_features() -> Vec<&'static str> {
         ("sip", cfg!(feature = "sip")),
         ("xmpp", cfg!(feature = "xmpp")),
         ("edge", cfg!(feature = "edge")),
-        ("embed-production", cfg!(feature = "embed-production")),
-        ("embed-all", cfg!(feature = "embed-all")),
-        ("embed-opensearch", cfg!(feature = "embed-opensearch")),
-        ("embed-chromium", cfg!(feature = "embed-chromium")),
+        // what moqui-embedded-data was built with (crates/moqui's embed-* features)
+        (
+            "embed-production",
+            moqui_embedded::level() == moqui_embedded::Level::Production,
+        ),
+        ("embed-all", moqui_embedded::level() == moqui_embedded::Level::All),
+        ("embed-opensearch", moqui_embedded::programs::opensearch().is_some()),
+        ("embed-chromium", moqui_embedded::programs::chromium().is_some()),
     ]
     .into_iter()
     .filter_map(|(name, built)| built.then_some(name))

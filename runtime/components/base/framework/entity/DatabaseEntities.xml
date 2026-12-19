@@ -64,6 +64,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="errorText" type="text-very-long"/>
         <relationship type="one" related="moqui.database.DatabaseJob"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" title="DependsOnSeq" related="moqui.database.DatabaseJobStatement">
+            <key-map field-name="jobId"/>
+            <key-map field-name="dependsOnSeqId" related="statementSeqId"/></relationship>
     </entity>
 
     <entity entity-name="SavedQuery" package="moqui.database" use="configuration" cache="never">
@@ -119,9 +122,9 @@ along with this software (see the LICENSE.md file). If not, see
             the server's, so a run id used again replaces nothing -->
         <field name="runId" type="id"/>
         <field name="statementSeq" type="number-integer"/>
-        <relationship type="one" title="DatabaseAuditAction" related="moqui.basic.Enumeration" short-alias="action">
+        <relationship type="one-nofk" title="DatabaseAuditAction" related="moqui.basic.Enumeration" short-alias="action">
             <key-map field-name="actionEnumId"/></relationship>
-        <relationship type="one" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="DB_AUDIT_USER_TIME"><index-field name="userId"/><index-field name="startTime"/></index>
         <index name="DB_AUDIT_TIME"><index-field name="startTime"/></index>
         <index name="DB_AUDIT_RUN"><index-field name="runId"/></index>
@@ -138,6 +141,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="db" type="text-medium"/>
         <field name="textHash" type="text-medium"/>
         <field name="expireDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="DB_SQL_TOKEN_EXPIRE"><index-field name="expireDate"/></index>
     </entity>
 
@@ -290,6 +294,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
         <relationship type="many" related="moqui.etl.EtlRunError" short-alias="errors">
             <key-map field-name="etlRunId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.service.job.ServiceJobRun"/>
         <index name="ETL_RUN_MAPPING"><index-field name="mappingId"/><index-field name="startTime"/></index>
     </entity>
     <entity entity-name="EtlRunError" package="moqui.etl" use="nontransactional" cache="never">

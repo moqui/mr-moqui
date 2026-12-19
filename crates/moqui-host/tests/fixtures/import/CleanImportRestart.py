@@ -125,30 +125,42 @@ def outcomes():
 
 
 # Digest common data and each stamp in source-key order. The text is never fed to a mapper.
+# Java stores UTC wall times and the target stores instants. Project both in UTC before JSON adds
+# a zone suffix only to the target. Keep all fractional seconds in the comparison.
 projections = []
 for table, fields, order, which in [
-    ("user_group_member", "user_group_id,user_id,from_date,thru_date", "from_date", "user_id='ProofExternal'"),
+    (
+        "user_group_member",
+        "user_group_id,user_id,from_date::timestamp,thru_date::timestamp",
+        "from_date::timestamp",
+        "user_id='ProofExternal'",
+    ),
     (
         "user_group_permission",
-        "user_group_id,user_permission_id,from_date,thru_date",
-        "from_date",
+        "user_group_id,user_permission_id,from_date::timestamp,thru_date::timestamp",
+        "from_date::timestamp",
         "user_group_id='ProofGroup'",
     ),
     (
         "entity_audit_log",
-        "audit_history_seq_id,changed_entity_name,changed_field_name,changed_date,old_value_text",
+        "audit_history_seq_id,changed_entity_name,changed_field_name,changed_date::timestamp,old_value_text",
         "audit_history_seq_id",
         "audit_history_seq_id IN ('ProofChange','ProofDeleted')",
     ),
-    ("user_authc_factor", "user_id,from_date,thru_date,factor_type_enum_id", "user_id", "user_id='ProofExternal'"),
+    (
+        "user_authc_factor",
+        "user_id,from_date::timestamp,thru_date::timestamp,factor_type_enum_id",
+        "user_id",
+        "user_id='ProofExternal'",
+    ),
     (
         "user_login_history",
-        "user_id,from_date,thru_date,successful_login,visit_id",
-        "user_id,from_date",
+        "user_id,from_date::timestamp,thru_date::timestamp,successful_login,visit_id",
+        "user_id,from_date::timestamp",
         "user_id='ProofExternal'",
     ),
 ]:
-    projections.append(f"""SELECT to_json(md5(string_agg(json_build_array({fields},last_updated_stamp)::text,
+    projections.append(f"""SELECT to_json(md5(string_agg(json_build_array({fields},last_updated_stamp::timestamp)::text,
                         '' ORDER BY {order}))) FROM {table} WHERE {which}""")
 output = subprocess.check_output(
     ["python3", ROOT / "scripts/data-model/java.py", "query"],

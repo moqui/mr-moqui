@@ -118,6 +118,8 @@ along with this software (see the LICENSE.md file). If not, see
             holder of ADMIN_LOGIN_AS who may act as them made it (SEC-TLS-103).</description></field>
         <relationship type="one" related="moqui.service.job.ServiceJob"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" title="AddedBy" related="moqui.security.UserAccount">
+            <key-map field-name="addedByUserId" related="userId"/></relationship>
     </entity>
     <view-entity entity-name="ServiceJobUserDetail" package="moqui.service.job">
         <member-entity entity-alias="SJU" entity-name="moqui.service.job.ServiceJobUser"/>
@@ -272,6 +274,8 @@ along with this software (see the LICENSE.md file). If not, see
 
         <relationship type="many" related="moqui.service.message.SystemMessageError" short-alias="errors">
             <key-map field-name="systemMessageId"/></relationship>
+        <relationship type="one-nofk" title="OutcomeSettledBy" related="moqui.security.UserAccount">
+            <key-map field-name="outcomeSettledByUserId" related="userId"/></relationship>
 
         <index name="SYS_MSG_MSGID"><index-field name="messageId"/></index>
         <index name="SYS_MSG_RMSGID"><index-field name="remoteMessageId"/></index>
@@ -502,7 +506,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="enumId" type="id" is-pk="true"/>
         <field name="mappedValue" type="text-short"/>
         <relationship type="one" related="moqui.service.message.SystemMessageRemote" short-alias="remote"/>
-        <relationship type="one" related="moqui.basic.Enumeration" short-alias="remote"/>
+        <relationship type="one" related="moqui.basic.Enumeration" short-alias="enumeration"/>
     </entity>
     <entity entity-name="SystemMessageError" package="moqui.service.message" use="transactional" cache="never">
         <field name="systemMessageErrorId" type="id" is-pk="true"
@@ -513,6 +517,8 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- maybe for future use: <field name="reasonCode" type="text-short"/> -->
         <field name="errorText" type="text-very-long"/>
         <relationship type="one" related="moqui.service.message.SystemMessage"/>
+        <relationship type="one-nofk" title="Attempted" related="moqui.basic.StatusItem">
+            <key-map field-name="attemptedStatusId" related="statusId"/></relationship>
         <index name="SYS_MSG_ERROR_MSG"><index-field name="systemMessageId"/><index-field name="errorDate"/></index>
     </entity>
     <!--
