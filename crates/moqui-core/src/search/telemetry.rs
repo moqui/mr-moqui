@@ -132,6 +132,13 @@ pub fn telemetry_mapping(name: &str) -> Option<DocumentMapping> {
             // the OTel event name of a client event (telemetry/client.rs)
             ("event_name", Keyword),
             ("moqui.deletion.id", Keyword),
+            // what the client regressions and the experience datasets group searches and frustration by
+            // (moqui-report regression/client.rs, tools/report/experience-*.json)
+            ("moqui.search.scope", Keyword),
+            ("moqui.search.results", Keyword),
+            ("moqui.frustration.type", Keyword),
+            ("moqui.ui.control", Keyword),
+            ("moqui.screen.path", Keyword),
         ],
         METRICS => &[
             ("name", Keyword),

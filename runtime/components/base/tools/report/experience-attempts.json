@@ -1,0 +1,19 @@
+{
+  "id": "experience-attempts",
+  "type": "dataset",
+  "title": "Client attempts",
+  "body": {
+    "folder": "Monitor",
+    "description": "Each client attempt at a task (a moqui.attempt span): its task, outcome, reason, version and time. Groups of fewer than 5 attempts are suppressed and the attempts are not listed.",
+    "indexName": "otel_spans",
+    "timeField": "start",
+    "rowFilter": {
+      "field": {
+        "name": "name",
+        "op": "eq",
+        "value": "moqui.attempt"
+      }
+    },
+    "minGroupCount": 5
+  }
+}

@@ -55,6 +55,8 @@
         <field name="monitorBaselineId" type="id" is-pk="true"/>
         <field name="serviceName" type="text-medium"/>
         <field name="version" type="text-medium"/>
+        <field name="subject" type="text-medium"><description>The signature a client metric is kept for, as in
+            MonitorRegression.subject; empty for a server metric of the whole version</description></field>
         <field name="baselineKind" type="text-short"><description>version (the previous version before a release) or
             historical (the same version a day earlier)</description></field>
         <field name="fromDate" type="date-time"/>
@@ -68,7 +70,11 @@
     <entity entity-name="MonitorRegression" package="moqui.monitor" use="transactional" cache="never">
         <field name="monitorRegressionId" type="id" is-pk="true"/>
         <field name="serviceName" type="text-medium"/>
-        <field name="metric" type="text-short"><description>error_rate, latency_p95 or rollback_rate</description></field>
+        <field name="metric" type="text-short"><description>error_rate, latency_p95 or rollback_rate of a server; completion,
+            crash_rate, cost_p50, frustration_rate or zero_result_rate of a client</description></field>
+        <field name="subject" type="text-medium"><description>The signature key a client regression is per, such as
+            service:task for completion and service:search.scope for zero_result_rate (docs/tools/Monitoring.md, Client
+            regressions); empty for a server metric of the whole version</description></field>
         <field name="monitorBaselineId" type="id"/>
         <field name="baselineVersion" type="text-medium"/>
         <field name="candidateVersion" type="text-medium"/>
@@ -111,7 +117,8 @@
         <field name="title" type="text-medium"/>
         <field name="severity" type="text-short"><description>minor, major or critical</description></field>
         <field name="statusId" type="id"/>
-        <field name="source" type="text-short"><description>regression, alert or user</description></field>
+        <field name="source" type="text-short"><description>regression (a server metric), client (a client metric:
+            an app's or page's regression), alert or user</description></field>
         <field name="serviceName" type="text-medium"/>
         <field name="instanceId" type="text-medium"/>
         <field name="version" type="text-medium"/>

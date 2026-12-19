@@ -238,6 +238,15 @@
         <in-parameters><parameter name="datasetId" required="true"/></in-parameters>
         <out-parameters><parameter name="documentsIndexed" type="Long"/><parameter name="dataFeedId"/><parameter name="dataDocumentId"/></out-parameters>
     </service>
+    <service verb="receive" noun="CaseEvents" type="rust" location="moqui_core::report::receive_case_events" allow-remote="false">
+        <description>The MoquiCases feed's receive service, the cases business dataset's indexer (docs/tools/Monitoring.md,
+            Cases): the statusId changes of the case entities of telemetry/cases, each with its activity, wait since the
+            change before, whether StatusFlowTransition allows it, whether the case was in the new status before, and the
+            primary user group of who made it (never the user), indexed by index#DataDocuments. Nothing with the dataset
+            off.</description>
+        <implements service="org.moqui.EntityServices.receive#DataFeed"/>
+        <out-parameters><parameter name="documentsIndexed" type="Long"/><parameter name="skipped"/></out-parameters>
+    </service>
     <service verb="store" noun="BusinessDatasetFields" type="rust" location="moqui_core::report::store_business_dataset_fields">
         <description>A steward adds, revises and removes a business dataset's document fields (fields: fieldSeqId, fieldPath,
             fieldNameAlias, functionName, sequenceNum, remove). A new path is plain (no expression or secret field); names stay

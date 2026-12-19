@@ -177,7 +177,8 @@ telemetry, protocols, the Constitution) and what a component registers for the i
 or a store (a provider whose registration names a scope) is Health's and its app's, not the home's. How a component
 registers one: [Practices-App-Dev](../../../../docs/dev/Practices-App-Dev.md#readiness-refresh-and-settings-registrations). `report/` holds the shipped dashboards, library panels
 and alert rule templates: the `monitor-*` dashboards of Monitor, and in the System folder `system-home`,
-`system-db-pool` and the disk, memory, CPU and certificate alert rules.
+`system-db-pool` and the disk, memory, CPU and certificate alert rules. It also holds the shipped datasets: the
+`experience-*` client datasets and the `cases` business dataset ([Monitoring](../../../../docs/tools/Monitoring.md#cases)).
 
 ### Mounting the administration screens
 

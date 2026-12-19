@@ -644,6 +644,16 @@
         <operations record="default" max-names="500">
             <operation service="org\.moqui\..*" record="false"/>
         </operations>
+        <!-- The regression detector (docs/tools/Monitoring.md, Regressions and incidents): the server metrics' windows
+             and thresholds, and the client metrics', each compared per subject (a task, crashes, frustration, a search
+             scope) with its own min-samples. -->
+        <regressions enabled="true" window-minutes="60" watch-hours="24" lookback-hours="24" historical-offset-hours="24"
+                min-samples="200" min-coverage="0.8" alpha="0.01" rate-delta="0.01" latency-ratio="1.5"
+                critical-rate="0.10" critical-ratio="3" resolve-minutes="30" incident-severity="major"
+                client-window-hours="24" client-watch-hours="168" completion-min-samples="50" completion-drop="0.05"
+                crash-min-samples="20" crash-min-senders="3" crash-ratio="2" cost-min-samples="50" cost-ratio="1.2"
+                frustration-min-samples="20" frustration-min-senders="5" frustration-ratio="2"
+                zero-result-min-samples="20" zero-result-ratio="2"/>
         <!-- Browser telemetry (off unless enabled): replay-user-bytes-per-hour holds the replay bytes one user sends an
              hour, whatever replay ids the page picks. -->
         <browser replay-user-bytes-per-hour="52428800"/>
@@ -675,6 +685,9 @@
             <event name="moqui.export" level="interaction" attributes="moqui.export.format,moqui.screen.path"/>
             <event name="moqui.telemetry.deletion_request" level="crash" attributes="moqui.deletion.id"/>
         </client>
+        <!-- The cases business dataset (docs/tools/Monitoring.md, Cases), off by default: the statusId changes of each
+             case entity, from its audit log. A component adds its own case entities in its MoquiConf.xml. -->
+        <cases enabled="false"/>
         <!-- The OTLP receiver, each request authorized by an ingest key: enabled serves /v1/traces, /v1/logs, /v1/metrics,
              /v1/annotations and /v1/recovery, grpc-enabled its gRPC services on the HTTPS listener and on the gRPC
              listener's own port. Both are read on each request, so they switch while the server runs (System > Conf >

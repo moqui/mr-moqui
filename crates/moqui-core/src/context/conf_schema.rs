@@ -210,6 +210,10 @@ pub static CATALOG: &[Unit] = &[
         // client telemetry (telemetry/client.rs): the level on each batch and each page's settings, the declared events
         // built again from the conf on the first batch after a reload
         single("client", Class::Live).children(&[keyed("event", &["name"], Class::Live)]),
+        // read by each detection pass (moqui-report regression/mod.rs)
+        single("regressions", Class::Live),
+        // the cases dataset's entities, read by each index of it (moqui-report business.rs)
+        single("cases", Class::Live).children(&[keyed("case", &["entity"], Class::Live)]),
         // the OTLP receiver's switches, read on each request over HTTP and gRPC, which the gRPC listener's entry also
         // reads to open its own port while a service is on (plans/archive/Runtime-Config.md §3.8, RC9); its shedding
         // settings are read on each 1s tick; the rest is read once
