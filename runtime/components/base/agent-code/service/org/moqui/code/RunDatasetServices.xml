@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+-->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="record" noun="AgentRun" type="rust" location="moqui_code::services::record_agent_run" transaction="ignore">
+        <description>Store one canonical AgentRunRecord and its deduplicated direct outputs or final deliverables.
+            Rejects regenerable build-cache paths such as target/, node_modules/, and database binlogs.</description>
+        <in-parameters>
+            <parameter name="run" type="Map" required="true" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="runId"/>
+            <parameter name="storedOutputs" type="Long"/>
+            <parameter name="skippedDuplicates" type="Long"/>
+        </out-parameters>
+    </service>
+
+    <service verb="list" noun="AgentRuns" type="rust" location="moqui_code::services::list_agent_runs" transaction="ignore">
+        <description>List recorded AgentRunRecord entries ordered newest first.</description>
+        <in-parameters>
+            <parameter name="projectId"/>
+            <parameter name="conversationId"/>
+            <parameter name="statusId"/>
+            <parameter name="limit" type="Long"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="runs" type="List"/>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="AgentRun" type="rust" location="moqui_code::services::get_agent_run" transaction="ignore">
+        <description>Return one AgentRunRecord with all of its AgentRunOutput rows.</description>
+        <in-parameters>
+            <parameter name="runId" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="run" type="Map"/>
+            <parameter name="outputs" type="List"/>
+        </out-parameters>
+    </service>
+
+</services>
