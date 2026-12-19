@@ -18,6 +18,7 @@
 //! The authorization cache stays on the context and is not written to the row. With no context
 //! entered, reads see an empty session and writes are dropped.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, MutexGuard};
@@ -126,13 +127,41 @@ pub const SESSION_COOKIE_NAME: &str = "moqui.session";
 /// name has no session, so its user signs in again once after the rename.
 pub const SECURE_SESSION_COOKIE_NAME: &str = "__Host-moqui.session";
 
-/// The session cookie's name for a request over https or plain http.
-pub fn session_cookie_name(https: bool) -> &'static str {
-    if https {
+/// The session cookie's name for a request over https or plain http. On a dev instance the port it listens on follows
+/// (`__Host-moqui.session.8443`): a browser keeps one set of cookies for every port of a host, so with one name two
+/// servers on localhost replace each other's session and sign the user out of both.
+pub fn session_cookie_name(https: bool) -> Cow<'static, str> {
+    let name = if https {
         SECURE_SESSION_COOKIE_NAME
     } else {
         SESSION_COOKIE_NAME
+    };
+    match dev_cookie_port(https) {
+        Some(port) => Cow::Owned(format!("{name}.{port}")),
+        None => Cow::Borrowed(name),
     }
+}
+
+/// The port in a dev instance's session cookie name: the one its listener of the request's scheme has in the conf, else
+/// (a proxy in front ends TLS) the other's. `None` for another purpose, a port of the kernel's choosing, and a node
+/// behind an edge or front node, whose browsers are at that node's address and whose members share their sessions.
+fn dev_cookie_port(https: bool) -> Option<u16> {
+    use crate::context::conf_env::{setting, switch_on, webroot_setting};
+    if !crate::devtools::is_dev_instance()
+        || [crate::edge::NODE_URL, crate::edge::FRONT_URL]
+            .iter()
+            .any(|name| !setting(name).is_empty())
+    {
+        return None;
+    }
+    let schemes = if https { ["https", "http"] } else { ["http", "https"] };
+    let scheme = schemes
+        .into_iter()
+        .find(|scheme| switch_on(&webroot_setting(&format!("{scheme}-listen-enabled"))))?;
+    webroot_setting(&format!("{scheme}-listen-port"))
+        .parse()
+        .ok()
+        .filter(|port| *port != 0)
 }
 pub const VISITOR_COOKIE_NAME: &str = "moqui.visitor";
 

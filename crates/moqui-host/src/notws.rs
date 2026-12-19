@@ -477,7 +477,7 @@ pub(crate) fn session_cookie(headers: &HeaderMap, https: bool) -> Option<String>
         .iter()
         .filter_map(|value| value.to_str().ok())
         .collect();
-    cookie_value(&cookies.join("; "), session_cookie_name(https)).filter(|value| !value.is_empty())
+    cookie_value(&cookies.join("; "), &session_cookie_name(https)).filter(|value| !value.is_empty())
 }
 
 /// The userId of an HTTP session, or none when no one is logged in to it. Blocks on the request pool.

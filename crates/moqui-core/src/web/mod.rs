@@ -2660,7 +2660,7 @@ pub(crate) fn session_cookie_of(request: &WebRequest) -> Option<String> {
     }
     request
         .header("cookie")
-        .and_then(|header| cookie_value(header, crate::user::session_cookie_name(request.https)))
+        .and_then(|header| cookie_value(header, &crate::user::session_cookie_name(request.https)))
 }
 
 pub(crate) fn visitor_cookie_of(request: &WebRequest) -> Option<String> {

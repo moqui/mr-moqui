@@ -67,7 +67,7 @@ feature("logins at once get distinct sessions", {
         const out = parallel(users, (index, args) => {
             login(args.user, args.password)
             const page = http.get("/apps/system/Home.qvt")
-            const cookie = http.cookies().find((c) => c.name == "moqui.session")
+            const cookie = http.cookies().find((c) => /^(__Host-)?moqui\.session(\.\d+)?$/.test(c.name))
             return { status: page.status, session: cookie ? cookie.value : null }
         }, { user: LOAD_USER, password: params.loadPassword ?? "TestLoad1!!" })
         return { users, out, sessions: new Set(out.results.map((r) => r && r.session)) }

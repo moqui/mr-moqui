@@ -199,6 +199,40 @@ fn set_account(facade: &EntityFacade, user_id: &str, locale: Option<&str>, zone:
     account.update(facade).unwrap();
 }
 
+/// A dev instance's cookie names its port, so two servers on localhost keep their own sessions in one browser; a port of
+/// the kernel's choosing, a node behind an edge node and any other purpose keep the plain name.
+#[test]
+fn a_dev_instances_session_cookie_names_its_port() {
+    let names = |purpose: &str, web: &str, more: &str| {
+        let ctx = ExecutionContextFactory::test_context_with_conf(&format!(
+            r#"<moqui-conf><instance purpose="{purpose}"/><webapp-list><webapp name="webroot" {web}/></webapp-list>{more}</moqui-conf>"#
+        ));
+        let _entered = ctx.enter();
+        [true, false].map(|https| session_cookie_name(https).into_owned())
+    };
+    let both =
+        r#"http-listen-enabled="true" http-listen-port="8080" https-listen-enabled="true" https-listen-port="8443""#;
+    let plain = ["__Host-moqui.session", "moqui.session"];
+    assert_eq!(
+        names("dev", both, ""),
+        ["__Host-moqui.session.8443", "moqui.session.8080"]
+    );
+    // TLS ended by a proxy in front of the one listener
+    let http =
+        r#"http-listen-enabled="true" http-listen-port="8081" https-listen-enabled="false" https-listen-port="8443""#;
+    assert_eq!(
+        names("dev", http, ""),
+        ["__Host-moqui.session.8081", "moqui.session.8081"]
+    );
+    let free = r#"https-listen-enabled="true" https-listen-port="0""#;
+    assert_eq!(names("dev", free, ""), plain);
+    assert_eq!(
+        names("dev", both, r#"<edge><node url="https://edge.example"/></edge>"#),
+        plain
+    );
+    assert_eq!(names("production", both, ""), plain);
+}
+
 #[test]
 fn a_bad_mac_is_an_unknown_session() {
     let (_lock, ctx, _facade, _key) = setup();

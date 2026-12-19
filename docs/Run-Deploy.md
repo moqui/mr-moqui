@@ -2253,7 +2253,9 @@ every host gets `webroot.xml`, the apps on paths under it, until a `root-screen`
   apps, which that host does not serve.
 - **Sessions.** The session cookie is tied to its host, with no cookie domain: a person signs in to each host. Over
   https it is `__Host-moqui.session`, which no other host of the domain and no plain-http page can set or shadow; a
-  browser that still holds a `moqui.session` cookie from an older server signs in once again. A
+  browser that still holds a `moqui.session` cookie from an older server signs in once again. On a dev instance the
+  port it listens on follows the name (`__Host-moqui.session.8443`): a browser keeps one set of cookies for every port
+  of a host, so two dev servers on localhost would otherwise sign each other's users out. A
   deployment's own sites share accounts through SSO; mr-pass's Account does that for PASS sites. A server that is the
   sign-in provider for its own other hosts is later work.
 - **Per origin.** Each host is its own origin: CORS, the service worker, the PWA manifest and Web Push subscriptions

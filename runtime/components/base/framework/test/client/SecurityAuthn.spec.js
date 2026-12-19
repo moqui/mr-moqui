@@ -6,7 +6,9 @@
 // fourth failed login, and the suite must not lock the demo user. The session-token failure is 401 "Session token is
 // missing or is not valid", and the session cookie is moqui.session, __Host-moqui.session over https (SEC-WEB-05; Java's
 // is JSESSIONID).
-const SESSION_COOKIE = server.secure ? "__Host-moqui.session" : "moqui.session"
+// The session cookie of a response or a session's jar: __Host- over https, and on a dev instance with its port (.8443).
+const SESSION_COOKIE = server.secure ? /^__Host-moqui\.session(\.\d+)?$/ : /^moqui\.session(\.\d+)?$/
+const sessionCookie = (from) => (Array.isArray(from) ? from : from.cookies).find((c) => SESSION_COOKIE.test(c.name)) ?? null
 
 const USER = params.user ?? "john.doe"
 const PASSWORD = params.password ?? "moqui"
@@ -41,9 +43,9 @@ feature("A07 a REST login of an unknown user is 401 with the shared text", {
 feature("A07 the login form issues a new session id", {
     when() {
         const s = session()
-        const before = s.get("/Login").cookie(SESSION_COOKIE)
+        const before = sessionCookie(s.get("/Login"))
         const res = s.post("/Login/login", { form: { username: USER, password: PASSWORD } })
-        return { before, res, after: res.cookie(SESSION_COOKIE) }
+        return { before, res, after: sessionCookie(res) }
     },
     then({ before, res, after }) {
         res.status == 302
