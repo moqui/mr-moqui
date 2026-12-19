@@ -134,7 +134,9 @@
                     note.textContent = written ? ' Saved.' : '';
                 }).catch(function (err) { note.textContent = ' ' + err; });
             }});
-            unlock.append(el('h1', {textContent: 'Recovery shares'}),
+            const again = shown.again ? [el('p', {textContent: 'The recovery shares were not marked as saved last time, so ' +
+                'this is a new set. It replaces any you saw before.'})] : [];
+            unlock.append(el('h1', {textContent: 'Recovery shares'}), ...again,
                 el('p', {textContent: 'This computer\'s OS wallet keeps the passphrase of the node\'s sealed data. If the ' +
                     'wallet is lost (another computer, a reset), any ' + shown.threshold + ' of these shares open it. ' +
                     'Keep them away from this computer, and from each other: they are not shown again.'}),

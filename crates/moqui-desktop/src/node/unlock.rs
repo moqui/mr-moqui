@@ -24,7 +24,7 @@
 //! waits on the person. A backup's or restore's `moqui` (sidecar `save-db` and `load-save`) is answered from the wallet,
 //! or the passphrase typed at this run's start, never by a prompt that would take the window from the node.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -42,8 +42,13 @@ pub(crate) enum Shown {
     Choose { error: String, renew: bool },
     /// The seal is there and the wallet did not open it: the passphrase or the recovery shares.
     Open { error: String },
-    /// The new seal's recovery shares, to keep away from this computer.
-    Recovery { shares: Vec<String>, threshold: u8 },
+    /// The new seal's recovery shares, to keep away from this computer; `again` when they replace a set never said to be
+    /// saved.
+    Recovery {
+        shares: Vec<String>,
+        threshold: u8,
+        again: bool,
+    },
 }
 
 impl Shown {
@@ -54,8 +59,12 @@ impl Shown {
                 json!({"kind": "choose", "error": error, "renew": renew, "minLength": MIN_LENGTH})
             }
             Self::Open { error } => json!({"kind": "open", "error": error}),
-            Self::Recovery { shares, threshold } => {
-                json!({"kind": "recovery", "shares": shares, "threshold": threshold})
+            Self::Recovery {
+                shares,
+                threshold,
+                again,
+            } => {
+                json!({"kind": "recovery", "shares": shares, "threshold": threshold, "again": again})
             }
         }
     }
@@ -69,6 +78,10 @@ impl Drop for Shown {
     }
 }
 
+/// The file in the runtime's `db`, beside its seal, while the recovery shares of that seal are not said to be saved: a start
+/// that finds it has the node make and show a new set. It holds nothing.
+const UNSAVED_FILE: &str = "recovery-shares-unsaved";
+
 /// The shortest passphrase the seal takes (`moqui_core::seal`'s passphrase method).
 pub(crate) const MIN_LENGTH: usize = 12;
 
@@ -81,6 +94,8 @@ pub(crate) struct Prompts {
     /// The passphrase typed at this start that opened the seal, when no wallet keeps it: a backup's `moqui` asks for it
     /// while the app runs. The node in process holds the seal's root key in this process anyway.
     opened_with: Mutex<Option<zeroize::Zeroizing<String>>>,
+    /// The runtime's [`UNSAVED_FILE`], removed once the shares are saved.
+    unsaved: Mutex<Option<PathBuf>>,
 }
 
 #[derive(Default)]
@@ -109,6 +124,42 @@ impl Prompts {
                 return answer;
             }
             state = moqui_lib::sync::wait_timeout(&self.changed, state, Duration::from_millis(500)).0;
+        }
+    }
+
+    /// Note beside the seal that its recovery shares are not saved yet, before they are made.
+    fn note_unsaved(&self) {
+        let file = moqui_lib::sync::lock(&self.unsaved).clone();
+        let Some(file) = file else { return };
+        let written = file
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&file, ""));
+        if let Err(err) = written {
+            tracing::warn!(
+                "{}: not written, so recovery shares that are not saved now are not shown again: {err}",
+                file.display()
+            );
+        }
+    }
+
+    /// Whether the recovery shares of this runtime's seal were made and never said to be saved.
+    fn shares_unsaved(&self) -> bool {
+        moqui_lib::sync::lock(&self.unsaved)
+            .as_ref()
+            .is_some_and(|file| file.exists())
+    }
+
+    /// The person has the recovery shares: said so, or opened the seal with them.
+    fn note_saved(&self) {
+        let file = moqui_lib::sync::lock(&self.unsaved).clone();
+        let Some(file) = file else { return };
+        match std::fs::remove_file(&file) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => tracing::warn!(
+                "{}: not removed, so the next start shows new recovery shares: {err}",
+                file.display()
+            ),
+            _ => {}
         }
     }
 
@@ -153,6 +204,8 @@ impl Prompts {
         let mut state = moqui_lib::sync::lock(&self.state);
         let fits = match (&state.shown, &answer) {
             (None, _) => return Err("the node is not waiting for an answer".to_string()),
+            // only saving them takes them off the page
+            (Some(Shown::Recovery { .. }), Answer::Cancel) => false,
             (Some(_), Answer::Cancel) => true,
             (Some(Shown::Choose { .. }), Answer::Passphrase(passphrase)) => passphrase.chars().count() >= MIN_LENGTH,
             (Some(Shown::Open { .. }), Answer::Passphrase(passphrase)) => !passphrase.is_empty(),
@@ -166,6 +219,7 @@ impl Prompts {
         if matches!(state.shown, Some(Shown::Recovery { .. })) {
             // nothing asks and waits for this one
             state.shown = None;
+            self.note_saved();
         } else {
             state.answer = Some(answer);
         }
@@ -232,12 +286,15 @@ pub(crate) struct Answers {
     /// Sends the window to the splash page's prompt; none for a backup's `moqui`, which never asks the person.
     navigate: Option<Box<dyn Fn() + Send + Sync>>,
     last: Mutex<(Source, Option<zeroize::Zeroizing<String>>)>,
+    /// The recovery shares shown next replace a set never said to be saved.
+    again: AtomicBool,
 }
 
 impl Answers {
     /// The answers for the node of `runtime`, with the OS wallet, showing prompts on the main window's splash page.
     pub(crate) fn new(app: &AppHandle, runtime: &Path, prompts: Arc<Prompts>) -> Self {
         let app = app.clone();
+        *moqui_lib::sync::lock(&prompts.unsaved) = Some(runtime.join("db").join(UNSAVED_FILE));
         Self::with(
             account(runtime),
             crate::client::keystore::node_store(),
@@ -277,6 +334,7 @@ impl Answers {
             prompts,
             navigate,
             last: Mutex::new((Source::None, None)),
+            again: AtomicBool::new(false),
         }
     }
 
@@ -287,6 +345,13 @@ impl Answers {
 
     /// The answer to `ask`.
     pub(crate) fn answer(&self, ask: &Ask) -> Answer {
+        match ask {
+            // a seal is about to be made, and its shares with it; a quit from here on leaves them not saved
+            Ask::Open { create: true, .. } => self.prompts.note_unsaved(),
+            // the recovery shares opened the seal
+            Ask::Rekey { .. } => self.prompts.note_saved(),
+            _ => {}
+        }
         match ask {
             Ask::Open {
                 create: true,
@@ -370,12 +435,20 @@ impl Answers {
                     let shown = Shown::Recovery {
                         shares: shares.clone(),
                         threshold: *threshold,
+                        again: self.again.swap(false, Ordering::SeqCst),
                     };
                     self.prompts.show_shares(shown, &**navigate);
                     Answer::Saved
                 }
                 None => Answer::Cancel,
             },
+            // a backup's `moqui`, which shows nothing, leaves them to the node's next start
+            Ask::SharesSaved if self.navigate.is_some() && self.prompts.shares_unsaved() => {
+                tracing::warn!("The recovery shares of this node's seal were never said to be saved: making new ones");
+                self.again.store(true, Ordering::SeqCst);
+                Answer::NewShares
+            }
+            Ask::SharesSaved => Answer::Saved,
             Ask::Opened => {
                 self.keep_typed();
                 Answer::Saved

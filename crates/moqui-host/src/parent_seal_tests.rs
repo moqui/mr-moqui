@@ -199,6 +199,65 @@ fn a_cancel_at_the_recovery_shares_ends_the_boot() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Shares never said to be saved are replaced at the next start by a new set, on the same root: the new ones open the
+/// seal and the old ones no longer do. Once they are said saved, a start asks and changes nothing.
+#[test]
+fn shares_never_saved_are_replaced_at_the_next_start() {
+    let dir = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-parent-seal").unwrap();
+    let first = keeper_in(&dir);
+    let (parent, asked) = scripted(vec![
+        Answer::Passphrase(PASSPHRASE.into()),
+        Answer::Saved,
+        Answer::Saved,
+    ]);
+    open(&first, &parent).unwrap();
+    let root = first.status().root_id;
+    let old = shares_of(&asked.lock().unwrap());
+    assert!(
+        !asked.lock().unwrap().iter().any(|ask| ask.contains("sharesSaved")),
+        "a seal just made shows its shares anyway"
+    );
+    drop(first);
+
+    let next = keeper_in(&dir);
+    let (parent, asked) = scripted(vec![
+        Answer::Passphrase(PASSPHRASE.into()),
+        Answer::NewShares,
+        Answer::Saved,
+        Answer::Saved,
+    ]);
+    open(&next, &parent).unwrap();
+    assert_eq!(next.status().root_id, root);
+    let asked = asked.lock().unwrap().clone();
+    assert_eq!(asked[1], r#"{"ask":"sharesSaved"}"#);
+    assert_eq!(asked[3], r#"{"ask":"opened"}"#);
+    let new = shares_of(&asked);
+    assert_eq!(new.len(), 5);
+    assert!(new.iter().all(|share| !old.contains(share)));
+    drop(next);
+
+    let saved = keeper_in(&dir);
+    let (parent, asked) = scripted(vec![
+        Answer::Passphrase(PASSPHRASE.into()),
+        Answer::Saved,
+        Answer::Saved,
+    ]);
+    open(&saved, &parent).unwrap();
+    assert!(!asked.lock().unwrap().iter().any(|ask| ask.contains("recovery")));
+    drop(saved);
+
+    let by_old = keeper_in(&dir);
+    let (parent, _) = scripted(vec![Answer::Shares(old[..3].to_vec())]);
+    assert!(open(&by_old, &parent).is_err(), "the old shares open nothing");
+    assert!(!by_old.is_unsealed());
+    drop(by_old);
+    let by_new = keeper_in(&dir);
+    let (parent, _) = scripted(vec![Answer::Shares(new[..3].to_vec()), Answer::Cancel, Answer::Saved]);
+    open(&by_new, &parent).unwrap();
+    assert_eq!(by_new.status().root_id, root);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn asks_and_answers_round_trip_and_others_are_refused() {
     for ask in [
@@ -212,6 +271,7 @@ fn asks_and_answers_round_trip_and_others_are_refused() {
             shares: vec!["a".into(), "b".into()],
             threshold: 3,
         },
+        Ask::SharesSaved,
         Ask::Opened,
     ] {
         assert_eq!(ask_of(&ask_value(&ask)), Some(ask));
@@ -220,6 +280,7 @@ fn asks_and_answers_round_trip_and_others_are_refused() {
         Answer::Passphrase("p".into()),
         Answer::Shares(vec!["s".into()]),
         Answer::Saved,
+        Answer::NewShares,
         Answer::Cancel,
     ] {
         assert_eq!(answer_of(&answer_value(&answer)), Some(answer));

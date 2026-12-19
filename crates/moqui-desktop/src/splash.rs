@@ -152,7 +152,7 @@ pub(crate) async fn node_unlock_answer(app: AppHandle, webview: tauri::Webview, 
 pub(crate) async fn node_unlock_save(app: AppHandle, webview: tauri::Webview) -> Result<bool, String> {
     from_splash(&webview)?;
     let shown = app.state::<Unlock>().current().and_then(|prompts| prompts.shown());
-    let Some(Shown::Recovery { shares, threshold }) = shown.as_ref() else {
+    let Some(Shown::Recovery { shares, threshold, .. }) = shown.as_ref() else {
         return Err("no recovery shares are shown".to_string());
     };
     let text = zeroize::Zeroizing::new(format!(

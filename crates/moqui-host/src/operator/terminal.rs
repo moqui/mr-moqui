@@ -172,6 +172,8 @@ fn answer(keeper: &Keeper, ask: &Ask) -> Result<Answer, Error> {
             SHOWING.store(false, Ordering::SeqCst);
             Ok(Answer::Saved)
         }
+        // the terminal goes on only once they are written down, above
+        Ask::SharesSaved => Ok(Answer::Saved),
         Ask::Opened => {
             SHOWING.store(false, Ordering::SeqCst);
             eprintln!("Unsealed.");
