@@ -23,7 +23,8 @@ sent when the server can be reached. How it works on Android is [docs/ui/Mobile-
   and the phone APK's plugins seen from the app (`sim.rs`: their host, the `sim_*` commands' work, their pushes and
   the `/sim` link; `screening.rs`: the phone's copy of the Blocked list; [The phone APK](#the-phone-apk)), and
   dictation and reading aloud on the phone in a build with the `speech` feature (`speech.rs`; [Speech on this
-  device](#speech-on-this-device)).
+  device](#speech-on-this-device)), and the shell's own telemetry at the server's level (the Kotlin `Measure`,
+  `MeasureRules` and `native.rs` `telemetry_settings`; [Mobile-Client](../../docs/ui/Mobile-Client.md#telemetry)).
   The rest is shared with the desktop
   app: [moqui-client](../moqui-client/README.md) and [moqui-client-tauri](../moqui-client-tauri/README.md).
 - **The shell** is the desktop's (`crates/moqui-desktop/shell`), staged by `./moq android` into
