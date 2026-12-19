@@ -665,6 +665,7 @@ merge request`). Match the start of the error; the text after it may change.
 | Code | From | When |
 |---|---|---|
 | `GitProtectedBranch` | `commit#GitFiles`, `create#GitRef`, `delete#GitRef`, `merge#GitRefs`, `merge#MergeRequest`, a push | the branch rules refuse the change |
+| `GitProtectedPath` | `merge#MergeRequest` | it changes a protected path of the target's rules with no approval of its head by the rule's approver group |
 | `GitRefExists` | `create#GitRef`, `commit#GitFiles` (`newBranch`) | the branch or tag is there |
 | `GitBadRefName` | `commit#GitFiles` (`newBranch`), the ref writes | not a name git takes for a branch or tag |
 | `GitDefaultBranch` | `delete#GitRef` | the default branch cannot be deleted |
@@ -712,6 +713,13 @@ A `GitBranchRule` protects refs of a repository: `refPattern` (one that starts w
 ref name, any other against a branch's name; `*` is any run of characters), `allowForcePush`, `allowDelete`,
 `requireMergeRequest`, `requiredApprovals`, `dismissStaleApprovals` (a new head of the source sets its approvals back
 to requested), `requiredStatusContexts`, `allowedMergeMethods` and `pushUserGroupId` (only its members push directly).
+`protectedPaths` (comma separated path patterns, `*` any run of characters, `/` too) and `pathApproverGroupId` lock
+files: a merge request that changes a file one names, from its merge base to its head, merges only with an approval
+of its current head by a member of that group. An approval of an older head never counts for it, whatever
+`dismissStaleApprovals` says, and with no group such a change does not merge. The refusal names the files and the
+group (`GitProtectedPath: merge request !3 cannot merge yet: test/journeys/Sales/Lead.txt needs an approval of the
+head from RELEASE_OWNERS`); `get#MergeRequestApprovals` answers it as `protectedPathRefusal`, and `get#MergeRequest`
+lists it in `missingList`. Give the group only the people who approve such a change: no agent, CI or bot account.
 The git server enforces them before a pushed ref moves (the refusal shows on the client, `protected branch: main changes
 through a merge request`), and so do the ref services: they are built in, not a gitECA rule a component could remove.
 Every rule that names a ref applies. A write through `git://` (a wiki save, release notes) by a user with the update

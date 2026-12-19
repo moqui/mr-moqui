@@ -66,8 +66,90 @@ fn a_protected_branch_takes_changes_by_its_rule() {
         allowed_methods: vec!["GmmSquash".into()],
         ..Default::default()
     }];
-    assert!(check_merge(&merge_rules, "GmmMerge", 2, &["ci/build".into()]).is_err());
-    assert!(check_merge(&merge_rules, "GmmSquash", 1, &["ci/build".into()]).is_err());
-    assert!(check_merge(&merge_rules, "GmmSquash", 2, &[]).is_err());
-    assert!(check_merge(&merge_rules, "GmmSquash", 2, &["ci/build".into()]).is_ok());
+    assert!(check_merge(&merge_rules, "GmmMerge", 2, &["ci/build".into()], &PathReview::NONE).is_err());
+    assert!(check_merge(&merge_rules, "GmmSquash", 1, &["ci/build".into()], &PathReview::NONE).is_err());
+    assert!(check_merge(&merge_rules, "GmmSquash", 2, &[], &PathReview::NONE).is_err());
+    assert!(check_merge(&merge_rules, "GmmSquash", 2, &["ci/build".into()], &PathReview::NONE).is_ok());
+}
+
+fn locked_rule() -> Vec<BranchRule> {
+    vec![BranchRule {
+        pattern: "main".into(),
+        protected_paths: vec!["test/journeys/**".into(), "ci.xml".into()],
+        path_group: Some("RELEASE_OWNERS".into()),
+        ..Default::default()
+    }]
+}
+
+fn owner(user: &str, group: &str) -> bool {
+    user == "owner" && group == "RELEASE_OWNERS"
+}
+
+#[test]
+fn a_protected_path_needs_a_group_approval_of_the_current_head() {
+    let rules = locked_rule();
+    let changed = vec![
+        "src/a.rs".to_string(),
+        "test/journeys/Sales/Lead.desktop.transcript.txt".to_string(),
+    ];
+    let check = |approvals: &[(String, String)]| {
+        check_merge(
+            &rules,
+            "GmmMerge",
+            u32::try_from(approvals.len()).unwrap(),
+            &[],
+            &PathReview {
+                changed_paths: &changed,
+                head: "c2",
+                approvals,
+                in_group: &owner,
+            },
+        )
+    };
+    // no approval, and one of a user outside the group: refused, naming the path and the group
+    let refused = check(&[]).unwrap_err();
+    assert!(
+        refused.starts_with("GitProtectedPath: test/journeys/Sales/Lead.desktop.transcript.txt"),
+        "{refused}"
+    );
+    assert!(refused.contains("RELEASE_OWNERS"), "{refused}");
+    assert!(!refused.contains("src/a.rs"), "{refused}");
+    assert!(check(&[("writer".into(), "c2".into())]).is_err());
+    // the owner's approval of an older head does not count, though the rule keeps stale approvals
+    assert!(!rules[0].dismiss_stale_approvals);
+    assert!(check(&[("owner".into(), "c1".into())])
+        .unwrap_err()
+        .contains("GitProtectedPath"));
+    // the owner's approval of the current head merges
+    assert!(check(&[("owner".into(), "c2".into())]).is_ok());
+}
+
+#[test]
+fn an_unprotected_change_or_a_rule_without_a_group_is_as_before() {
+    let rules = locked_rule();
+    let changed = vec!["src/a.rs".to_string(), "test/client/A.spec.js".to_string()];
+    let paths = PathReview {
+        changed_paths: &changed,
+        head: "c2",
+        approvals: &[],
+        in_group: &owner,
+    };
+    assert!(check_merge(&rules, "GmmMerge", 0, &[], &paths).is_ok());
+    assert_eq!(protected_changes(&rules[0], &["ci.xml".to_string()]), vec!["ci.xml"]);
+    // protected paths with no approver group: a change of one does not merge, whoever approved
+    let ungrouped = vec![BranchRule {
+        path_group: None,
+        ..rules[0].clone()
+    }];
+    let ci = vec!["ci.xml".to_string()];
+    let approvals = [("owner".to_string(), "c2".to_string())];
+    let paths = PathReview {
+        changed_paths: &ci,
+        head: "c2",
+        approvals: &approvals,
+        in_group: &owner,
+    };
+    assert!(check_merge(&ungrouped, "GmmMerge", 1, &[], &paths)
+        .unwrap_err()
+        .contains("names none"));
 }
