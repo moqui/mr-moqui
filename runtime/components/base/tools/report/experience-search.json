@@ -1,0 +1,19 @@
+{
+  "id": "experience-search",
+  "type": "dataset",
+  "title": "Searches",
+  "body": {
+    "folder": "Monitor",
+    "description": "Each search of a user's work (moqui.search) by scope and result bucket (0, 1, 2-10, 11-100, >100), never the query. Groups of fewer than 5 searches are suppressed and the searches are not listed.",
+    "indexName": "otel_logs",
+    "timeField": "timestamp",
+    "rowFilter": {
+      "field": {
+        "name": "event_name",
+        "op": "eq",
+        "value": "moqui.search"
+      }
+    },
+    "minGroupCount": 5
+  }
+}

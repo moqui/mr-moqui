@@ -170,6 +170,9 @@ pub struct Dataset {
     pub filter: Query,
     pub service: Option<String>,
     pub telemetry: bool,
+    /// The fewest records a group of an aggregation shows (the definition's `minGroupCount`): a smaller one is
+    /// returned suppressed, and the records themselves are not listed. 0 when the definition sets none.
+    pub min_group_count: u64,
 }
 
 fn authorize_dataset(id: &str) -> Result<(), Error> {
@@ -226,6 +229,7 @@ fn resolve_dataset(ec: &ExecutionContext, id: &str, resolve_rows: bool) -> Resul
             filter: Query::MatchAll,
             service: None,
             telemetry: true,
+            min_group_count: 0,
         });
     }
     let definition = dataset_definition(ec, id)?;
@@ -250,6 +254,7 @@ fn resolve_dataset(ec: &ExecutionContext, id: &str, resolve_rows: bool) -> Resul
             filter: Query::MatchAll,
             service: Some(service.into()),
             telemetry: false,
+            min_group_count: 0,
         });
     }
     let target = alias::target(id, body);
@@ -366,7 +371,79 @@ fn resolve_dataset(ec: &ExecutionContext, id: &str, resolve_rows: bool) -> Resul
         filter: Query::all(predicates),
         service: None,
         telemetry,
+        min_group_count: min_group_count(body)?,
     })
+}
+
+/// A definition's `minGroupCount`: a whole number of records, 0 when it sets none.
+fn min_group_count(body: &Json) -> Result<u64, Error> {
+    match body.get("minGroupCount") {
+        None | Some(Json::Null) => Ok(0),
+        Some(value) => value
+            .as_u64()
+            .ok_or_else(|| fail("minGroupCount is a whole number of records")),
+    }
+}
+
+/// Suppress each group of an aggregation result with fewer than `min` records (PR-8, small groups): its count and
+/// every value under it are replaced by `"suppressed": true`, its key kept. A group is a bucket of a terms, date,
+/// histogram, range or filters aggregation, or a filter aggregation's one. Answers the groups suppressed.
+pub fn suppress_small_groups(result: &mut moqui_lib::object::ValueMap, min: u64) -> u64 {
+    fn count(map: &moqui_lib::object::ValueMap) -> Option<u64> {
+        map.get("doc_count")
+            .map(moqui_lib::object::to_plain_string)
+            .and_then(|count| count.parse::<f64>().ok())
+            .map(|count| count.max(0.0) as u64)
+    }
+    fn suppress(map: &mut moqui_lib::object::ValueMap) {
+        map.retain(|name, _| matches!(name.as_str(), "key" | "key_as_string" | "from" | "to"));
+        map.insert("doc_count".into(), Value::Null);
+        map.insert("suppressed".into(), Value::Bool(true));
+    }
+    fn walk(map: &mut moqui_lib::object::ValueMap, min: u64) -> u64 {
+        let mut suppressed = 0;
+        for (_, value) in map.iter_mut() {
+            let Value::Map(child) = value else {
+                continue;
+            };
+            if let Some(Value::List(buckets)) = child.get_mut("buckets") {
+                for bucket in buckets.iter_mut() {
+                    let Value::Map(bucket) = bucket else {
+                        continue;
+                    };
+                    match count(bucket) {
+                        Some(records) if records < min => {
+                            suppress(bucket);
+                            suppressed += 1;
+                        }
+                        _ => suppressed += walk(bucket, min),
+                    }
+                }
+            } else {
+                match count(child) {
+                    Some(records) if records < min => {
+                        suppress(child);
+                        suppressed += 1;
+                    }
+                    _ => suppressed += walk(child, min),
+                }
+            }
+        }
+        suppressed
+    }
+    walk(result, min)
+}
+
+/// A dataset with `minGroupCount` shows groups, not records: a records query, or an aggregation that returns records,
+/// is refused.
+fn check_groups_only(dataset: &Dataset) -> Result<(), Error> {
+    if dataset.min_group_count > 0 {
+        return Err(fail(format!(
+            "dataset {} shows groups of at least {} records only, not its records",
+            dataset.id, dataset.min_group_count
+        )));
+    }
+    Ok(())
 }
 
 /// Scope values come from the authenticated principal, never screen parameters or the
@@ -515,6 +592,7 @@ fn documents_of(ec: &ExecutionContext, options: &Json, dataset: &Dataset) -> Res
     if dataset.service.is_some() {
         return Err(fail("a service dataset returns frames; run it as a report query"));
     }
+    check_groups_only(dataset)?;
     // a dataset may give its readers aggregates and keep its records to a narrower grant
     semantics::check_rows(ec, dataset)?;
     let facade = search::current()?;
@@ -987,6 +1065,7 @@ fn execute_query_inner(ec: &ExecutionContext, options: &Json, budget: &mut usize
         semantics::check_aggregations(body, &normalized, &aggs)?;
     }
     if semantics::returns_records(&aggs) {
+        check_groups_only(&dataset)?;
         semantics::check_rows(ec, &dataset)?;
     }
     aggs.insert(
@@ -1020,6 +1099,18 @@ fn execute_query_inner(ec: &ExecutionContext, options: &Json, budget: &mut usize
             .unwrap_or(0),
         _ => 0,
     };
+    // small groups (minGroupCount): the whole result is one group, and each bucket another
+    if dataset.min_group_count > 0 {
+        if population < dataset.min_group_count {
+            return Ok(
+                json!({"frames":[],"notices":[{"level":"info","code":"small_groups_suppressed","groups":1,"minGroupCount":dataset.min_group_count,"message":format!("Fewer than {} records match: suppressed",dataset.min_group_count)}],"sourceCount":Json::Null,"range":range}),
+            );
+        }
+        let groups = suppress_small_groups(&mut result, dataset.min_group_count);
+        if groups > 0 {
+            notices.push(json!({"level":"info","code":"small_groups_suppressed","groups":groups,"minGroupCount":dataset.min_group_count,"message":format!("{groups} groups of fewer than {} records are suppressed",dataset.min_group_count)}));
+        }
+    }
     let mut partials = Vec::new();
     enrich_buckets(&dataset.id, &aggs, &mut result, &Query::MatchAll, true, &mut partials)?;
     let mut only_partial = false;

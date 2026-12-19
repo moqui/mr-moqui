@@ -278,3 +278,51 @@ fn the_services_register_at_the_locations_the_service_files_name() {
     named.dedup();
     assert_eq!(registered, named);
 }
+
+/// PR-8: a dataset with minGroupCount returns each group of fewer records suppressed, at every level, with its key and
+/// no count or value under it; the larger groups and their own small groups are kept.
+#[test]
+fn groups_below_min_group_count_are_suppressed() {
+    let mut result = match moqui_lib::json::from_json(&json!({
+        "task": {"buckets": [
+            {"key": "FindRoute", "doc_count": 120, "ok": {"doc_count": 114},
+             "reason": {"buckets": [{"key": "no_route", "doc_count": 4, "attempts": {"value": 4}},
+                                    {"key": "offline", "doc_count": 6, "attempts": {"value": 6}}]}},
+            {"key": "Lookup", "doc_count": 3, "ok": {"doc_count": 3},
+             "reason": {"buckets": [{"key": "", "doc_count": 3}]}}
+        ]},
+        "failed": {"doc_count": 2, "attempts": {"value": 2}}
+    })) {
+        Value::Map(map) => map,
+        _ => unreachable!(),
+    };
+    assert_eq!(suppress_small_groups(&mut result, 5), 3);
+    let result = moqui_lib::json::to_json(&Value::Map(result));
+    let tasks = &result["task"]["buckets"];
+    assert_eq!(tasks[0]["doc_count"], 120);
+    assert_eq!(tasks[0]["ok"]["doc_count"], 114);
+    assert_eq!(
+        tasks[0]["reason"]["buckets"][0],
+        json!({"key": "no_route", "doc_count": null, "suppressed": true})
+    );
+    assert_eq!(tasks[0]["reason"]["buckets"][1]["attempts"]["value"], 6);
+    assert_eq!(
+        tasks[1],
+        json!({"key": "Lookup", "doc_count": null, "suppressed": true})
+    );
+    assert_eq!(result["failed"], json!({"doc_count": null, "suppressed": true}));
+    // no minimum suppresses nothing
+    let mut kept = match moqui_lib::json::from_json(&json!({"task": {"buckets": [{"key": "a", "doc_count": 1}]}})) {
+        Value::Map(map) => map,
+        _ => unreachable!(),
+    };
+    assert_eq!(suppress_small_groups(&mut kept, 0), 0);
+}
+
+#[test]
+fn min_group_count_is_a_whole_number() {
+    assert_eq!(min_group_count(&json!({})).unwrap(), 0);
+    assert_eq!(min_group_count(&json!({"minGroupCount": 5})).unwrap(), 5);
+    assert!(min_group_count(&json!({"minGroupCount": "five"})).is_err());
+    assert!(min_group_count(&json!({"minGroupCount": -1})).is_err());
+}
