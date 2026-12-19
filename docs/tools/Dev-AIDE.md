@@ -1231,6 +1231,10 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
   over the server's rows; the service is `org.moqui.dev.DevToolsServices.get#HempTrace` (also `GET
   /rest/s1/moqui/aide/projects/{projectId}/trace`), which reads the rows, a project, or with `components` a memory
   index of those loaded components' files, and names each file by its `component://` location.
+- **`moqui surface <component>`** writes what a component offers its callers into its `test/surface/` as six sorted
+  files of one fact a line, and grades a change of them ([The surface lock](#the-surface-lock)). `--check` writes
+  nothing and exits 1 when a committed file differs from the code; `--grade DIR` lists each fact that differs from
+  the files in DIR with its grade and exits 1 on a significant one; `--out DIR` writes elsewhere.
 - **`moqui lsp`** is a language server over stdio: diagnostics, go to definition and references, hover, completion,
   document and workspace symbols. **Rename** of an entity field, a service, a form field or a parameter edits every
   definition and resolved reference and what takes the name from it (aliases, `auto-parameters`, form fields, key
@@ -1252,6 +1256,40 @@ keeps, or `MOQUI_LOGIN_KEY`) and `--project DIR` or `--java DIR` for another Moq
   edits take `documentChanges` with a `create`, the open file's edit naming its version). The site component is the
   first of the conf's `dev-aide@site-component`; with none there nothing is upstream and nothing is offered (Settings ›
   Site components is the database's, which the command line does not read).
+
+### The surface lock
+
+`moqui surface` (`moqui_devkit::surface`) reads the component's model on a model-only boot: the artifact index says
+which component defines each entity, field, relationship, index, service, screen and ECA rule (a field an
+`extend-entity` adds is the extending component's, marked `extends=Y`), and the entity model, the service registry
+(with `auto-parameters` expanded), the screen definitions (with the forms typegen assembles), the `*.rest.xml` files
+and the XML data files give the rest. It leaves out what changes without changing behavior: descriptions, file paths,
+line numbers and usage counts. A value is escaped (`%20` for a space, `%3D` for `=`), so each line splits on spaces
+into the words that name the fact (its key) and its `name=value` attributes.
+
+| File | One line for each |
+| --- | --- |
+| `entities.txt` | entity, field (type, pk, not-null, default, encrypt, `extends`), relationship (type, keys, short alias), index, view member and alias, entity ECA rule |
+| `services.txt` | service (type, authenticate, transaction, read-only), in parameter (type, required, default, allow-html; a nested one by its dotted path), out parameter, service ECA rule |
+| `screens.txt` | screen (title, authentication, render modes, standalone), parameter, subscreens item, transition by name and method (service, response), form and form field (widget and its `type`) |
+| `rest.txt` | REST path and method: the service or the entity operation, and `require-authentication` |
+| `authz.txt` | artifact group, member and authorization of the component's data files, demo and test data left out |
+| `seed.txt` | enumeration, status item, status flow, status flow transition and `*Type` record of its `seed` and `seed-initial` data |
+
+**Grading** compares the old and the new file of a kind by key: a fact only in the new file was added, one only in
+the old was removed, and one in both with other attributes was changed. A rename is a removal and an addition.
+
+| Change | Grade |
+| --- | --- |
+| A new entity, field (not pk, not not-null), relationship, index, service, optional in parameter, out parameter, screen, transition, form, form field, REST method, enumeration, status or status flow transition | Minor: needs a reason |
+| A required in parameter or a not-null field made optional | Minor |
+| A new required in parameter with no default, a new pk or not-null field | Significant |
+| Anything removed or renamed; a type, default, authentication, transition service or method changed | Significant |
+| Any change in `authz.txt` | Significant |
+
+A significant change needs the owner's approval of the merge request; a branch rule's `protectedPaths` with
+`test/surface/*` holds the merge until it is given ([Git-Hosting, Branch rules](../interfaces/Git-Hosting.md#branch-rules)).
+A CI job runs `moqui surface <component> --check`, so the committed files match the code.
 
 ## Settings
 

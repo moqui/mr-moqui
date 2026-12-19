@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<entity-facade-xml type="demo">
+    <moqui.basic.Enumeration enumId="SkDemo" enumTypeId="SurfaceKind" description="Demo only"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="SURFACE_DEMO" userGroupId="DEMO" artifactGroupId="SURFACE_SHOP" authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_VIEW"/>
+</entity-facade-xml>

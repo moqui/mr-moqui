@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<entity-facade-xml type="seed">
+    <moqui.basic.StatusItem statusId="SoPlaced" statusTypeId="SurfaceOrder" description="Placed" sequenceNum="1"/>
+    <moqui.basic.StatusItem statusId="SoShipped" statusTypeId="SurfaceOrder" description="Shipped" sequenceNum="2"/>
+    <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="SoPlaced" toStatusId="SoShipped" transitionName="Ship"/>
+    <moqui.basic.EnumerationType enumTypeId="SurfaceKind" description="Order kind"/>
+    <moqui.basic.Enumeration enumId="SkSale" enumTypeId="SurfaceKind" description="Sale"/>
+    <artifactGroups artifactGroupId="SURFACE_SHOP" description="The shop">
+        <artifacts artifactName="component://surface-shop/screen/Shop.xml" artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
+        <authz artifactAuthzId="SURFACE_SHOP_ADMIN" userGroupId="ADMIN" authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
+    </artifactGroups>
+</entity-facade-xml>

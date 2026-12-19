@@ -1190,6 +1190,10 @@ where
             devtools_cmd::dispatch_autodoc(rest)?;
             Ok(None)
         }
+        [command, rest @ ..] if command == "surface" => {
+            devtools_cmd::dispatch_surface(rest)?;
+            Ok(None)
+        }
         [command, rest @ ..] if command == "term" => {
             #[cfg(all(feature = "devtools", feature = "tui"))]
             {

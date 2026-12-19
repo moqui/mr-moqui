@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<entities>
+    <entity entity-name="SurfaceOrder" package="surface.order" short-alias="surfaceOrders">
+        <description>An order. Descriptions are not in the surface.</description>
+        <field name="orderId" type="id" is-pk="true"/>
+        <field name="statusId" type="id"/>
+        <field name="placedDate" type="date-time" not-null="true"/>
+        <field name="grandTotal" type="currency-amount" default="0"/>
+        <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"><key-map field-name="statusId"/></relationship>
+        <relationship type="many" related="surface.order.SurfaceOrderItem" short-alias="items"><key-map field-name="orderId"/></relationship>
+        <index name="SURFACE_ORDER_PLACED"><index-field name="placedDate"/></index>
+        <seed-data>
+            <moqui.basic.StatusType statusTypeId="SurfaceOrder" description="Surface order"/>
+        </seed-data>
+    </entity>
+    <entity entity-name="SurfaceOrderItem" package="surface.order">
+        <field name="orderId" type="id" is-pk="true"/>
+        <field name="orderItemSeqId" type="id" is-pk="true"/>
+        <field name="quantity" type="number-decimal"/>
+    </entity>
+    <view-entity entity-name="SurfaceOrderAndItem" package="surface.order">
+        <member-entity entity-alias="ORD" entity-name="surface.order.SurfaceOrder"/>
+        <member-entity entity-alias="ITM" entity-name="surface.order.SurfaceOrderItem" join-from-alias="ORD">
+            <key-map field-name="orderId"/>
+        </member-entity>
+        <alias-all entity-alias="ORD"/>
+        <alias entity-alias="ITM" name="quantity"/>
+    </view-entity>
+</entities>
