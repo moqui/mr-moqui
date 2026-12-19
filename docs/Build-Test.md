@@ -886,7 +886,8 @@ desktop` lists them:
 
 On Linux, `./moq desktop build` sets `STRACE_MODE=0` so quick-sharun does not start a node and its Postgres to
 discover libraries while bundling. The bundler creates the AppImage, and `./moq` makes it again without the bundler's
-AppArmor hook (`fix-namespaces-apparmor.hook`), and signs it again when updates are configured: where AppArmor restricts
+AppArmor hook (`fix-namespaces-apparmor.hook`) and with one that names the system's time zones (`TZDIR`, as the bundler
+rewrites `/usr/share` in the binaries to the AppImage's own), and signs it again when updates are configured: where AppArmor restricts
 user namespaces (Ubuntu 23.10 and later) the hook asks for the root password before the app starts. The app needs none:
 when an AppImage cannot use a user namespace or a sandbox helper, Chromium starts without its process sandbox, the app
 disables web tabs and says so once. The `.deb` installs a setuid `chrome-sandbox`.

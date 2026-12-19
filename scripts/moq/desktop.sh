@@ -648,11 +648,20 @@ desktop_signing_info() {
     fi
 }
 
-# Remake the AppImage in $1 from the AppDir the bundler leaves beside it, without its AppArmor hook. Tauri adds that hook to
-# every CEF AppImage: where AppArmor restricts unprivileged user namespaces (Ubuntu 23.10 and later) it asks, before the app
-# starts, to install a profile as root, with the password. The app needs none: it starts without Chromium's process sandbox
-# and says so once (crates/moqui-desktop/src/os/sandbox.rs), and the .deb keeps the sandbox. The bundler has no setting for
-# it. quick-sharun.sh --make-appimage is the bundler's own last step; the script is checked before this (SEC-OUT-91).
+# Sourced at the AppImage's start: quick-sharun rewrites /usr/share in the binaries to the AppImage's own share/, which has no
+# time zones (it leaves them out), so the node found none, not even UTC. TZDIR names the system's.
+APPIMAGE_ZONEINFO_HOOK='#!/bin/sh
+for zoneinfo in /usr/share/zoneinfo /usr/share/lib/zoneinfo /etc/zoneinfo; do
+    [ -z "$TZDIR" ] && [ -d "$zoneinfo" ] && export TZDIR="$zoneinfo"
+done
+unset zoneinfo'
+
+# Remake the AppImage in $1 from the AppDir the bundler leaves beside it, without its AppArmor hook and with
+# APPIMAGE_ZONEINFO_HOOK. Tauri adds the AppArmor one to every CEF AppImage: where AppArmor restricts unprivileged user
+# namespaces (Ubuntu 23.10 and later) it asks, before the app starts, to install a profile as root, with the password.
+# The app needs none: it starts without Chromium's process sandbox and says so once
+# (crates/moqui-desktop/src/os/sandbox.rs), and the .deb keeps the sandbox. The bundler has no setting for it.
+# quick-sharun.sh --make-appimage is the bundler's own last step; the script is checked before this (SEC-OUT-91).
 remake_appimage_without_apparmor_hook() {
     local dir=$1 quick_sharun=$2 appdir image hook
     for appdir in "$dir"/*.AppDir; do
@@ -664,6 +673,7 @@ remake_appimage_without_apparmor_hook() {
             run_cmd rm -f -- "$hook" "$image" || die "could not remove the AppArmor hook"
             # quick-sharun takes the host's /usr/share folder of the app's name with it: the .deb's, installed here
             run_cmd rm -rf -- "${appdir:?}/share/$(basename "$appdir" .AppDir)" || die "could not remove the installed app's copy"
+            printf '%s\n' "$APPIMAGE_ZONEINFO_HOOK" >"$appdir/bin/02-zoneinfo.hook" || die "could not write the time zone hook"
             (cd "$dir" && APPDIR=$appdir OUTNAME=${image##*/} run_cmd sh "$quick_sharun" --make-appimage) \
                 || die "could not remake $(rel "$image")"
             # The bundle step signed the image it made, for the updater: sign the remade one.
