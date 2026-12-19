@@ -208,11 +208,10 @@ feature("the System home shows the instance, its listeners or their absence, and
             version: report.version,
             listeners: Array.from(report.listeners || []),
             started: ec.l10n.format(status.Runtime.Start, "MMM d, HH:mm"),
-            processCpu: status.Resources.Cpu.ProcessPercent,
             listenerControl: ec.user.hasPermission("LISTENER_CONTROL")
         }
     },
-    then({page, version, listeners, started, processCpu, listenerControl, keptAfter}) {
+    then({page, version, listeners, started, listenerControl, keptAfter}) {
         page.status == 200
         page.errors == ""
         !/Error rendering|Exception in render/.test(page.output)
@@ -280,8 +279,9 @@ feature("the System home shows the instance, its listeners or their absence, and
         page.output.includes("Nothing needs attention") ||
             (page.output.includes('id="AttentionList_table"') &&
                 /<span class="status-chip" data-color="[\w-]+">(Critical|Warning|Note)<\/span>/.test(page.output))
-        // a reading that is not reported is a dash with its reason, never zero or null
-        processCpu != null || page.output.includes('title="Not reported by this platform"')
+        // a reading is a share with its meter, or a dash with its reason while it is not reported (the process's CPU has none
+        // until its second sample), never zero or null
+        page.output.includes('<progress max="100"') || page.output.includes('title="Not reported by this platform"')
         !/>null<|: null|>undefined</.test(page.output.slice(page.output.indexOf('id="SystemIdentity"')))
         // the navigation comes from the catalog and the menu; what left the page is gone
         page.output.includes('id="NavFeaturedCards"')
@@ -289,10 +289,9 @@ feature("the System home shows the instance, its listeners or their absence, and
         page.output.includes('id="NavGroupBoxes"')
         !page.output.includes("Loaded components")
         !page.output.includes("Database connections</h5>")
-        // auto refresh is offered, off by default (it is in the address); a reading that is a share has its meter
+        // auto refresh is offered, off by default (it is in the address)
         page.output.includes(">Auto refresh</a>")
         !page.output.includes('http-equiv="refresh"')
-        processCpu == null || page.output.includes('<progress max="100"')
     }
 })
 
