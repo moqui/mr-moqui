@@ -635,7 +635,7 @@ fn once_saved(prompts: &Arc<node::unlock::Prompts>, go: impl FnOnce() + Send + '
             if prompts.shares_saved() {
                 go();
             } else {
-                tracing::warn!("The recovery shares of this node's new seal were not saved, and are not shown again");
+                tracing::warn!("The recovery shares of this node's seal were not saved: the next start shows a new set");
             }
         });
     if let Err(err) = spawned {

@@ -16,7 +16,7 @@
 //! node (crates/moqui-desktop/README.md, "Node modes and lifecycle"). The app runs the node as the person's own user, so
 //! the operator socket, whose rule gives the server's own user `status` only, has no operator for it; the app answers
 //! the gate instead. It keeps the seal's passphrase in the OS wallet and asks the person only when the wallet cannot
-//! answer, and it shows a new seal's recovery shares once. A production node whose seal is still the dev one (a profile
+//! answer, and it shows a new seal's recovery shares once, or a new set at the next start when they were not saved. A production node whose seal is still the dev one (a profile
 //! made as a dev instance) gets its production seal the same way, by `rekey` off the dev seal; and one opened by its
 //! recovery shares is given a new passphrase by `rekey`, so it does not ask for them at every start.
 //!
@@ -55,6 +55,9 @@ pub enum Ask {
     /// The recovery shares the new seal issued, for the person to keep away from this computer; answered [`Answer::Saved`].
     /// They are never shown again.
     Recovery { shares: Vec<String>, threshold: u8 },
+    /// The passphrase opened a seal made before: whether its recovery shares were saved then ([`Answer::Saved`]), or the
+    /// person never said so and a new set replaces them ([`Answer::NewShares`]), which [`Self::Recovery`] then shows.
+    SharesSaved,
     /// The seal is open: the passphrase last answered was right.
     Opened,
 }
@@ -67,6 +70,8 @@ pub enum Answer {
     Shares(Vec<String>),
     /// The recovery shares are kept, or the seal's opening is heard.
     Saved,
+    /// The recovery shares of this seal were never said to be saved: make new ones ([`Ask::SharesSaved`]).
+    NewShares,
     /// The person closed the prompt, or the app is quitting: the node does not start.
     Cancel,
 }
@@ -84,7 +89,7 @@ impl Drop for Answer {
         match self {
             Self::Passphrase(passphrase) => passphrase.zeroize(),
             Self::Shares(shares) => shares.zeroize(),
-            Self::Saved | Self::Cancel => {}
+            Self::Saved | Self::NewShares | Self::Cancel => {}
         }
     }
 }
@@ -172,12 +177,15 @@ pub(crate) fn open(keeper: &Keeper, parent: &Parent) -> Result<(), Error> {
                 }
                 recover(keeper, shares)
             }
-            Answer::Saved => Err(Error::new("the seal is not open yet")),
+            Answer::Saved | Answer::NewShares => Err(Error::new("the seal is not open yet")),
         };
         match tried {
             Ok(()) if keeper.is_unsealed() => {
                 if matches!(answer, Answer::Shares(_)) && keeper.status().method == MethodKind::Passphrase.name() {
                     new_passphrase(keeper, parent, &given)?;
+                }
+                if !create && matches!(answer, Answer::Passphrase(_)) {
+                    unsaved_shares(keeper, parent)?;
                 }
                 parent(&Ask::Opened)?;
                 return Ok(());
@@ -228,6 +236,25 @@ fn new_passphrase(keeper: &Keeper, parent: &Parent, shares: &[Zeroizing<String>]
                 return Ok(());
             }
             _ => error = "a new passphrase is asked for".to_string(),
+        }
+    }
+}
+
+/// After the passphrase opened a seal made before: when `parent` says its recovery shares were never saved (the app was quit
+/// while they were shown), make a new set in their place and show it. A set that cannot be made leaves the old one, and
+/// the boot goes on: it is asked again at the next start.
+fn unsaved_shares(keeper: &Keeper, parent: &Parent) -> Result<(), Error> {
+    if parent(&Ask::SharesSaved)? != Answer::NewShares {
+        return Ok(());
+    }
+    let made = keeper
+        .prepare_recovery_shares()
+        .and_then(|(prepared, shares)| keeper.commit_recovery_shares(prepared).map(|()| shares));
+    match made {
+        Ok(shares) => keep_shares(keeper, parent, shares.iter().map(|share| share.to_string()).collect()),
+        Err(err) => {
+            tracing::error!("No new recovery shares in place of those never saved: {err}");
+            Ok(())
         }
     }
 }
@@ -306,6 +333,7 @@ fn ask_value(ask: &Ask) -> Value {
         Ask::Open { create, dev, error } => json!({"ask": "open", "create": create, "dev": dev, "error": error}),
         Ask::Rekey { error } => json!({"ask": "rekey", "error": error}),
         Ask::Recovery { shares, threshold } => json!({"ask": "recovery", "shares": shares, "threshold": threshold}),
+        Ask::SharesSaved => json!({"ask": "sharesSaved"}),
         Ask::Opened => json!({"ask": "opened"}),
     }
 }
@@ -325,6 +353,7 @@ fn ask_of(value: &Value) -> Option<Ask> {
             shares: strings(value.get("shares")?)?,
             threshold: u8::try_from(value.get("threshold")?.as_u64()?).ok()?,
         }),
+        "sharesSaved" => Some(Ask::SharesSaved),
         "opened" => Some(Ask::Opened),
         _ => None,
     }
@@ -336,6 +365,7 @@ fn answer_value(answer: &Answer) -> Value {
         Answer::Passphrase(passphrase) => json!({"answer": "passphrase", "passphrase": passphrase}),
         Answer::Shares(shares) => json!({"answer": "shares", "shares": shares}),
         Answer::Saved => json!({"answer": "saved"}),
+        Answer::NewShares => json!({"answer": "newShares"}),
         Answer::Cancel => json!({"answer": "cancel"}),
     }
 }
@@ -346,6 +376,7 @@ fn answer_of(value: &Value) -> Option<Answer> {
         "passphrase" => Some(Answer::Passphrase(value.get("passphrase")?.as_str()?.to_string())),
         "shares" => Some(Answer::Shares(strings(value.get("shares")?)?)),
         "saved" => Some(Answer::Saved),
+        "newShares" => Some(Answer::NewShares),
         "cancel" => Some(Answer::Cancel),
         _ => None,
     }

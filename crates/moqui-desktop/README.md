@@ -36,20 +36,22 @@ process.
 - **Start:** `MOQUI_RUNTIME` and the listen properties as `-D` arguments; started at its `Listening on` line once
   `/health` answers ready. Its output goes to the app's log. It runs in a process group of its own, so a ctrl-c to the
   app's group reaches only the app.
-- **Seal:** the app opens the node's seal in both modes (`src/node/unlock.rs`, `moqui_host::parent_seal`). A production
-  node's first start makes a passphrase seal with a passphrase the app generates and keeps in the OS wallet (Keychain,
-  Credential Manager, Secret Service; a development run only with `MOQUI_DESKTOP_KEY_STORE=os`), and the splash page
-  shows the recovery shares once, until the person says they are saved, while the node goes on behind it and makes its
-  database; they open the node where the wallet no longer holds the passphrase (another computer, a reset). Later starts answer from the wallet. With no wallet, or an entry
-  that does not open the seal, the splash page asks: for a passphrase to choose at the first start, else for the
-  passphrase or the recovery shares; a typed passphrase that opens it goes into the wallet when there is one. Opened by
-  its recovery shares, the seal gets a new passphrase at once (`rekey`, authorized by those shares), from the wallet or
-  chosen, so the shares are not asked for again. A dev node's seal is the dev seal, which opens by itself; when the
-  Developer tools go off, the production start replaces it as at a first run (`rekey` off the dev seal: a new root key,
-  the recovery shares shown once), unless the wallet already keeps a production passphrase for this node, when the
-  person is asked first, since the seal file may have been swapped. The sidecar gets the answers over its stdin, a
-  Unix socket (`moqui --parent-seal`), on Linux and macOS; a Windows sidecar, and one `MOQUI_DESKTOP_MOQUI` names,
-  starts as a plain server, which needs a seal that opens with no operator.
+- **Seal:** the app opens the node's seal in both modes (`src/node/unlock.rs`, `moqui_host::parent_seal`). A
+  production node's first start makes a passphrase seal with a passphrase the app generates and keeps in the OS wallet
+  (Keychain, Credential Manager, Secret Service; a development run only with `MOQUI_DESKTOP_KEY_STORE=os`), and the
+  splash page shows the recovery shares once, until the person says they are saved, while the node goes on behind it
+  and makes its database. Quit before that, the next start makes a new set in their place and shows it
+  (`db/recovery-shares-unsaved` in the runtime says they are not saved yet). The shares open the node where the wallet
+  no longer holds the passphrase (another computer, a reset). Later starts answer from the wallet. With no wallet, or
+  an entry that does not open the seal, the splash page asks: for a passphrase to choose at the first start, else for
+  the passphrase or the recovery shares; a typed passphrase that opens it goes into the wallet when there is one.
+  Opened by its recovery shares, the seal gets a new passphrase at once (`rekey`, authorized by those shares), from
+  the wallet or chosen, so the shares are not asked for again. A dev node's seal is the dev seal, which opens by
+  itself; when the Developer tools go off, the production start replaces it as at a first run (`rekey` off the dev
+  seal: a new root key, the recovery shares shown once), unless the wallet already keeps a production passphrase for
+  this node, when the person is asked first, since the seal file may have been swapped. The sidecar gets the answers
+  over its stdin, a Unix socket (`moqui --parent-seal`), on Linux and macOS; a Windows sidecar, and one
+  `MOQUI_DESKTOP_MOQUI` names, starts as a plain server, which needs a seal that opens with no operator.
 - **A Windows sidecar and the seal:** the app has no channel to a Windows sidecar's seal: Rust's standard library makes
   no `socketpair` there, and the protocol (`moqui_host::parent_seal`, length-prefixed JSON frames) would need a named
   pipe the app creates for the child, with an ACL of the user's own (not built). Such a sidecar runs as the `moqui`
