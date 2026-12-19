@@ -44,11 +44,10 @@ own `/qapps`), never both:
   window does, the terminal's `/termws` with its binary frames among them (in base64 between the page and the host).
   The device key never reaches a page. The Terminal on a phone has a key bar above the keyboard, fits above the
   keyboard as it opens, and takes a pinch for its font size ([Terminal](Terminal.md#the-desktop-and-mobile-apps-and-phones)).
-- **Only the main frame has the IPC.** wry 0.57.1 on Android gave every frame Tauri's initialization scripts (the invoke
-  key among them) and its IPC object, so a cross-origin iframe of a server page could have called the app's commands as
-  the page. The app patches wry (`crates/moqui-mobile/patches`, through `[patch.crates-io]`, so it survives `cargo tauri
-  android init`): the scripts run in the app's two origins only, and the IPC is a web message listener for those
-  origins that drops any message not from the main frame. The bridge defines nothing in a frame either. On the desktop
+- **Only the main frame can invoke commands.** A cross-origin iframe of a server page gets neither the invoke key
+  nor access to the app's commands. The app patches wry through `[patch.crates-io]` in `crates/moqui-mobile` so
+  the changes survive `cargo tauri android init`. The scripts run only on the app's two origins, and the web message
+  listener for those origins drops messages from subframes. The bridge defines nothing in a frame either. On the desktop
   CEF already runs Tauri's scripts in the main frame only and tags each IPC message with its frame's URL.
   `scripts/android-frames.py` (run by `scripts/android-smoke.sh`) checks it on the device. `./moq android dev` and
   `build` stop when the app's wry is not the patched copy. A WebView with no web message listeners (an old Android

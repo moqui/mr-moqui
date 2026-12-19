@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.95"
 name = "tauri-runtime-cef"
-version = "3.0.0-alpha.7"
+version = "3.0.0-alpha.8"
 authors = ["Tauri Programme within The Commons Conservancy"]
 build = "build.rs"
 links = "tauri_runtime_cef"
@@ -66,14 +66,14 @@ harness = false
 version = "0.22"
 
 [dependencies.cef]
-version = "=154.5.0"
+version = "=156.6.1"
 features = [
     "build-util",
     "linux-x11",
 ]
 
 [dependencies.cef-dll-sys]
-version = "=154.5.0"
+version = "=156.6.1"
 default-features = false
 
 [dependencies.dioxus-debug-cell]
@@ -82,15 +82,8 @@ version = "0.1"
 [dependencies.dirs]
 version = "6"
 
-[dependencies.html5ever]
-version = "0.29"
-
 [dependencies.http]
 version = "1"
-
-[dependencies.kuchiki]
-version = "0.8.8-speedreader"
-package = "kuchikiki"
 
 [dependencies.log]
 version = "0.4.21"
@@ -109,28 +102,26 @@ version = "1"
 version = "0.10"
 
 [dependencies.tauri]
-version = "3.0.0-alpha.6"
+version = "3.0.0-alpha.7"
 features = ["gtk4"]
 default-features = false
 
 [dependencies.tauri-macros]
-version = "~3.0.0-alpha.4"
-
-[dependencies.tauri-runtime]
 version = "~3.0.0-alpha.5"
 
+[dependencies.tauri-runtime]
+version = "~3.0.0-alpha.6"
+
 [dependencies.tauri-utils]
-version = "~3.0.0-alpha.4"
+version = "~3.0.0-alpha.5"
 features = ["html-manipulation"]
 
 [dependencies.url]
 version = "2"
 
 [dependencies.winit]
-version = "0.31.0-beta.3"
-features = ["gtk4"]
+version = "=0.31.0-beta.5"
 default-features = false
-package = "tauri-winit"
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.dlopen2]
 version = "0.8"
@@ -142,6 +133,9 @@ package = "gtk4"
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.libc]
 version = "0.2"
+
+[target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.winit-gtk4]
+version = "0.1"
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.x11-dl]
 version = "2.21"
@@ -237,3 +231,12 @@ features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ]
+
+[lints.cargo]
+unused_dependencies = "deny"
+
+[lints.clippy]
+assigning_clones = "warn"
+collapsible_if = "allow"
+or_fun_call = "warn"
+redundant_clone = "warn"

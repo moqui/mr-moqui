@@ -555,7 +555,7 @@ you browse stays on this computer (`browser/` in the app's config folder, the ta
 A tab is the web, kept apart from the app: a profile of its own (per client account, or the node's), none of the app's
 scripts or IPC (a patched runtime, `patches/README.md`), none of the app's addresses (its `*.localhost` names, the
 node's port), and its label in no capability ([Autofill-Tools §3.2](../../plans/archive/Autofill-Tools.md#32-isolation-of-a-web-tab),
-`src/browser/`). Where Chromium runs without its sandbox (some Linux AppImages), or the user turned them off, there are
+`src/browser/`). Where Chromium runs without its sandbox (Windows and some Linux AppImages), or the user turned them off, there are
 no tabs and links open in the system browser.
 
 ### Filling a sign-in

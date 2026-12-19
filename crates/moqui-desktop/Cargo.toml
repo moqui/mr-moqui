@@ -68,9 +68,9 @@ tokio = { version = "1", features = ["time", "sync", "macros"] }
 # The update feed, read by the app with a size limit (src/updates.rs, SEC-CLI-118); the version moqui-client and the
 # updater plugin build, its TLS theirs.
 reqwest = { version = "0.13", default-features = false, features = ["blocking"] }
-tauri = { version = "=3.0.0-alpha.6", features = ["unstable", "tray-icon"] }
+tauri = { version = "=3.0.0-alpha.7", features = ["unstable", "tray-icon", "dynamic-acl"] }
 # The release tauri, tauri-runtime-cef and tauri-runtime-wry name; pinned with them, as each alpha changes its traits.
-tauri-runtime = "=3.0.0-alpha.5"
+tauri-runtime = "=3.0.0-alpha.6"
 # Native notifications for the page bridge (src/bridge.rs), with clicks; notify-rust under it on desktop.
 tauri-plugin-notification = "=3.0.0-alpha.3"
 # The quick viewer's copies, taken off the clipboard after a while (src/tools/viewer.rs, plans/archive/Autofill-Tools.md §3.7).
@@ -80,7 +80,7 @@ tauri-plugin-global-shortcut = "=3.0.0-alpha.3"
 # The webview runtime: Chromium (CEF) on every desktop OS, in place of the platform WebViews. `unstable` for its
 # builder extensions of a child webview (`WebviewBuilderCefExt`: frame events, browser settings), which the web tabs
 # of plans/archive/Autofill-Tools.md §3.1 use.
-tauri-runtime-cef = { version = "=3.0.0-alpha.7", features = ["unstable"] }
+tauri-runtime-cef = { version = "=3.0.0-alpha.8", features = ["unstable"] }
 # Updates from the update feed a bundle is built with (src/updates.rs); registered only when it has one.
 tauri-plugin-updater = "=3.0.0-alpha.3"
 tracing = "0.1"
@@ -132,7 +132,7 @@ libc = "0.2"
 close_fds = "0.3"
 
 [build-dependencies]
-tauri-build = { version = "=3.0.0-alpha.4", features = [] }
+tauri-build = { version = "=3.0.0-alpha.5", features = [] }
 
 # Its own workspace: not a member of the repository's. The patched crates are not members. The macOS CEF helper is, so
 # it links the cef crate this workspace's lock resolves; the app does not depend on it, and a build here does not

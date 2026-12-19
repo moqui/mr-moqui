@@ -1,5 +1,5 @@
 # The SHA-256 of each CEF archive the desktop app is built from, by file name (scripts/moq/desktop.sh
 # check_cef_archives; plans/archive/Security-Review.md SEC-CLI-104). A build records an archive with no entry, to commit;
 # one whose hash differs stops it.
-b7efb24bcce34b94e836a9f545005aea210e08abdf4ee1483ea03b8daf93f080  cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_macosarm64_minimal.tar.bz2
-e87e2c76304372dd28b899ceb6efa4b353f52700594ddc358a8237ec07ec6492  cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_linux64_minimal.tar.bz2
+731b599e78c71bf33530d65bfa18963f7d1d59902c1f381f5452188e5116b855  cef_binary_156.0.30+g6028375+chromium-156.0.8078.96_macosarm64_minimal.tar.bz2
+356db99d653698aa9ba78b22965032b4fa5b23ba079ffdbaa5d28a8530f04011  cef_binary_156.0.30+g6028375+chromium-156.0.8078.96_linux64_minimal.tar.bz2

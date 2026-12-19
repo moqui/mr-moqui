@@ -331,7 +331,7 @@ bundles are unsigned and the app has no updater.
 The Tauri CLI comes from cargo, so no Node is needed:
 
 ```sh
-cargo install tauri-cli --version 3.0.0-alpha.6 --locked
+cargo install tauri-cli --version 3.0.0-alpha.7 --locked
 ./moq desktop                              # cargo tauri dev, on this repository's runtime (MOQUI_RUNTIME for another)
 MOQUI_DESKTOP_NODE=sidecar ./moq desktop   # the node as target/release/moqui (./moq build first)
 MOQUI_DESKTOP_NODE=client ./moq desktop    # a client of a remote server: sign in to one (./moq run for a local one)
@@ -340,15 +340,12 @@ MOQUI_DESKTOP_NODE=client ./moq desktop    # a client of a remote server: sign i
 
 - **Prerequisites:** on Windows and macOS CMake and Ninja, which build CEF's C++ wrapper there (the Linux build has
   none), and on Linux the GTK 4 development packages and `patchelf`; the list, the bundle's sidecar, signing and the
-  Linux bundling workarounds are in [Build-Test](../../docs/Build-Test.md#desktop-app). On Windows, `./moq desktop`
+  Linux packaging details are in [Build-Test](../../docs/Build-Test.md#desktop-app). On Windows, `./moq desktop`
   downloads them when they are not on `PATH`.
 - **CEF download:** the first build fetches the CEF binary distribution, about 1 GB, into the `tauri-cef` cache
   (`~/Library/Caches/tauri-cef` on macOS, `~/.cache/tauri-cef` on Linux, `%LOCALAPPDATA%\tauri-cef` on Windows). Set
-  `CEF_PATH` to use another. Where Cargo's build directory layout makes cef-dll-sys copy the runtime files into
-  `target/<profile>/build/`, the crate's build script copies them from the distribution beside the executable instead
-  (`libcef.dll` on Windows, `libcef.so` on Linux, the `.pak`, `.dat` and `.bin` files, and `locales/`) and deletes those
-  copies. It leaves a file in place that has the source's size and time, so a running app does not stop a rebuild on
-  Windows.
+  `CEF_PATH` to use another. On Linux and Windows cef-dll-sys places the runtime files beside the executable.
+  On Linux the app's build script removes an unusable copy of `chrome-sandbox` so Chromium can use an installed helper.
 - **Driving the window:** in a development run, `MOQUI_DESKTOP_DEVTOOLS_PORT=9339 ./moq desktop` opens the Chromium
   DevTools protocol on that loopback port, for `chrome://inspect` or a CDP client. It takes effect from the second start
   after it is first set: the earlier start leaves Chromium's `devtools.remote_debugging.allowed` off in the profile, and
@@ -369,11 +366,10 @@ macOS, `~/.local/share/org.moqui.desktop/runtime` on Linux):
 - The Postgres socket is in `moqui-pg-<hash>` under the temp directory. The data directory's path has a space, and the
   embedded Postgres cannot take one for its socket (`socket_dir_for` in `crates/moqui-drivers/src/embedded.rs`).
 
-Chromium's process sandbox: the `.deb` installs `chrome-sandbox` setuid root, so it has one. An AppImage cannot (its
-image is mounted `nosuid`), and where AppArmor restricts unprivileged user namespaces (Ubuntu 23.10 and later),
-tauri-runtime-cef starts it with `--no-sandbox` ([Build-Test](../../docs/Build-Test.md#desktop-app)). The app then
-says so once, in a dialog that names the `.deb` as the way to keep it (`src/os/sandbox.rs`, the file `sandbox-warned`
-in the config directory), and logs it at every start.
+The Linux `.deb` installs `chrome-sandbox` setuid root. An AppImage needs a usable user namespace or an external
+sandbox helper ([Build-Test](../../docs/Build-Test.md#desktop-app)). On Windows this runtime lacks a sandbox broker.
+When Chromium starts without its process sandbox, the app disables web tabs, shows a warning once per config directory
+(`src/os/sandbox.rs`, the file `sandbox-warned`) and logs it at every start.
 
 ## Test
 

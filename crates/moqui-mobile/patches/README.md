@@ -5,17 +5,17 @@ crate's published source, less its examples, with the changes below marked `MR M
 are written into `gen/android/app/src/main/java/.../generated` by the crate's build script on each build, so a patch
 there survives `cargo tauri android init`.
 
-## wry 0.57.1
+## wry 0.58.2
 
-Android's WebView gives frames what a page has, unless told otherwise; wry 0.57.1 tells it otherwise for none
-(docs/ui/Mobile-Client.md "One webview"). Without these, a cross-origin iframe of a server page would get Tauri's
-invoke key and could call the app's commands as the page, with the account's device key behind them.
+The app restricts wry's initialization scripts and IPC to its own origins (docs/ui/Mobile-Client.md "One webview").
+Only the main frame can invoke the app's commands.
 
 - `src/android/kotlin/RustWebView.kt`: the initialization scripts (`addDocumentStartJavaScript`) run in the app's own
   origins only (`PAGE_ORIGINS`: `http://moqui-shell.localhost`, `http://moqui-app.localhost`), not `*`.
 - `src/android/kotlin/Ipc.kt` and `src/android/main_pipe.rs`: the IPC is a web message listener
   (`WebViewCompat.addWebMessageListener`) for those origins that drops a message from any frame but the main one,
-  instead of `addJavascriptInterface`, which every frame gets. A WebView without web message listeners gets no IPC.
+  retaining wry's origin check on the request URL and dispatch off the UI thread. A WebView without web message
+  listeners gets no IPC. The patch omits wry's `addJavascriptInterface` fallback, which every frame would get.
 - `src/android/kotlin/RustWebViewClient.kt`: a frame's own navigation is not handed to the app's navigation handler,
   which decides the main frame's. The renderer gone (`onRenderProcessGone`) makes the activity again with a new WebView
   rather than ending the app's process (a second within a minute ends the activity).

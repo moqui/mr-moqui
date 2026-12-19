@@ -22,7 +22,7 @@ path = "src/lib.rs"
 [dependencies]
 # No Tauri API is used: the dependency gives the build script DEP_TAURI_ANDROID_LIBRARY_PATH, Tauri's Android library,
 # which the Android library here builds against. The mobile app's Tauri.
-tauri = { version = "=3.0.0-alpha.6", default-features = false }
+tauri = { version = "=3.0.0-alpha.7", default-features = false }
 serde_json = "1"
 log = "0.4"
 
@@ -34,4 +34,4 @@ ndk-context = "0.1"
 
 [build-dependencies]
 # the Android library's path for the app's Gradle project (build.rs), at the version tauri-plugin-notification takes
-tauri-plugin = { version = "=3.0.0-alpha.4", features = ["build"] }
+tauri-plugin = { version = "=3.0.0-alpha.5", features = ["build"] }

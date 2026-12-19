@@ -63,11 +63,11 @@ done
 # tauri-build writes gen/android/tauri.settings.gradle and app/tauri.build.gradle.kts with each plugin's Android library
 # (its Gradle project named by its crate's `links`: :tauri-plugin-sim-dialer, :tauri-plugin-sim-sms). Then the
 # sim-dialer library's JVM tests (SimCallRulesTest) and the sim-sms library's compile. Skipped, with a word, where there
-# is no JDK or no Android SDK (Gradle needs both); ANDROID_CHECK_GRADLE=0 skips it too. The two Gradle files are put
+# is no JDK or no Android SDK (Gradle needs both); ANDROID_CHECK_GRADLE=0 skips it too. The Gradle and ProGuard files are put
 # back as they were however the script ends (or removed, when there were none), so a default APK built after it never
 # merges the plugins; written then, they are newer than tauri-build's last run, which reruns at the next build.
 gradle_dir=$mobile/gen/android
-gradle_files=(tauri.settings.gradle app/tauri.build.gradle.kts)
+gradle_files=(tauri.settings.gradle app/tauri.build.gradle.kts app/proguard-tauri.pro)
 gradle_saved=
 restore_gradle() {
     trap '' INT TERM HUP
@@ -91,10 +91,13 @@ elif [ -z "${android_sdk:-}" ]; then
 else
     sync_target=${targets%% *}
     settings=$gradle_dir/tauri.settings.gradle
+    # Tauri writes the keep rule for TauriActivity using the Kotlin namespace, even for the phone application ID.
+    package=$(sed -n 's/^  "identifier": "\([^"]*\)",*$/\1/p' "$mobile/tauri.conf.json")
+    [ -n "$package" ] || { echo "no identifier in $mobile/tauri.conf.json" >&2; exit 1; }
     phone_sync() {
         echo "== the phone APK's Gradle sync: cargo check in $mobile --features phone --target $sync_target" >&2
-        (cd "$mobile" && TAURI_ANDROID_PROJECT_PATH="$root/$gradle_dir" CARGO_TARGET_DIR="$root/target" \
-            cargo check -p moqui-mobile --lib --features phone --target "$sync_target")
+        (cd "$mobile" && TAURI_ANDROID_PROJECT_PATH="$root/$gradle_dir" TAURI_ANDROID_PACKAGE_UNESCAPED="$package" \
+            CARGO_TARGET_DIR="$root/target" cargo check -p moqui-mobile --lib --features phone --target "$sync_target")
     }
     synced() { grep -qF "':tauri-plugin-sim-dialer'" "$settings" 2>/dev/null && grep -qF "':tauri-plugin-sim-sms'" "$settings"; }
     gradle_saved=$(mktemp -d)

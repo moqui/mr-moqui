@@ -26,7 +26,7 @@ pub(crate) const HISTORY_MAX: usize = 1000;
 const TEXT_MAX: usize = 2048;
 
 /// The browser's settings.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Settings {
     /// Links from the app's pages to the web open in a tab (else in the system browser, the default: the tabs' Chromium
     /// can fall behind its security releases, so the public internet goes to the user's own browser unless they choose).
@@ -74,16 +74,6 @@ impl Keys {
             quick_access: key("quickAccess", default.quick_access),
             call: key("call", default.call),
             fill: key("fill", default.fill),
-        }
-    }
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Settings {
-            links_in_tabs: false,
-            tabs_off: false,
-            keys: Keys::default(),
         }
     }
 }

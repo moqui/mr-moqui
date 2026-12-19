@@ -3,7 +3,11 @@
 `[patch.crates-io]` in `../Cargo.toml` replaces these crates for the desktop app only (its own workspace). Each is the
 crate's published source, less its tests, with the changes below marked `MR Moqui patch` in the code.
 
-## tauri-runtime-cef 3.0.0-alpha.7
+## tauri-runtime-cef 3.0.0-alpha.8
+
+`sandbox_enabled` reports the sandbox setting and command line after CEF starts. The app uses it to decide whether
+to offer web tabs. On Linux the runtime checks whether this AppImage can use a user namespace, including when it
+has an AppArmor exception. On Windows the runtime lacks a sandbox broker.
 
 On Linux under X11 (seen with KDE's KWin), GTK can leave the keyboard focus on its one-pixel focus proxy when a window
 opens or is activated again, so what the person types reaches no page (the installed AppImage on KDE X11,

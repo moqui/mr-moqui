@@ -3,9 +3,7 @@
 
 # ========== desktop and android tasks ==========
 # The Tauri CLI version the desktop app is built with: the tauri crate's version in crates/moqui-desktop/Cargo.toml.
-TAURI_CLI_VERSION=3.0.0-alpha.6
-# Where the AppImage step gets the helper sources quick-sharun.sh compiles in (task_desktop).
-ANYLINUX_APPIMAGES_LIB=https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/df9cd3246ccbcf61eb22fc321a52277351047b4b/useful-tools/lib
+TAURI_CLI_VERSION=3.0.0-alpha.7
 
 # cargo, and the Tauri CLI of TAURI_CLI_VERSION (on macOS run as cargo-tauri, tauri_cli).
 need_tauri_cli() {
@@ -160,25 +158,8 @@ task_desktop() {
     # The repository's target directory, so the framework crates are built once for the server and the app.
     export_var CARGO_TARGET_DIR "$ROOT/target"
     if [ "$command" = build ] && [ "$(uname -s)" = Linux ]; then
-        # The Linux bundles copy libEGL.so and libGLESv2.so from the CEF distribution, which no longer has them, so
-        # the bundle step runs on a staged distribution (stage_desktop_cef). The build keeps the CEF_PATH it has, so
-        # cef-dll-sys is not rebuilt between dev and build runs.
-        (cd "$app" && run_cmd cargo tauri build --no-bundle ${tauri_args[@]+"${tauri_args[@]}"} \
-            -- ${cargo_args[@]+"${cargo_args[@]}"}) || die "cargo tauri build failed"
-        local cef_path
-        cef_path=$(stage_desktop_cef "$app/Cargo.lock" "$ROOT/target/desktop-cef") || exit 1
-        # The AppImage is made by quick-sharun.sh, which tauri downloads from a fork that still fetches two helper
-        # sources Anylinux-AppImages has since removed: they come from the last commit that has them. Its strace mode
-        # would run the app (and so a node and its Postgres) for a few seconds to see what it loads; the
-        # DEPLOY_CHROMIUM rules cover the libraries without that.
-        (cd "$app" && CEF_PATH=$cef_path STRACE_MODE=0 \
-            ANYLINUX_LIB_SOURCE=$ANYLINUX_APPIMAGES_LIB/anylinux.c \
-            GTK_CLASS_FIX_SOURCE=$ANYLINUX_APPIMAGES_LIB/gtk-class-fix.c \
-            run_cmd cargo tauri bundle ${tauri_args[@]+"${tauri_args[@]}"} ${bundle_args[@]+"${bundle_args[@]}"}) \
-            || die "cargo tauri bundle failed"
-        remake_appimage_without_namespaces_hook "$ROOT/target/release/bundle/appimage"
-        check_cef_archives "$app/Cargo.lock"
-        return
+        # Do not let quick-sharun start a node and its Postgres to discover libraries during packaging.
+        export STRACE_MODE=0
     fi
     if [ "$command" = dev ] && [ "$(uname -s)" = Linux ]; then
         desktop_dev_sandbox "$app" "$release" ${cargo_args[@]+"${cargo_args[@]}"}
@@ -193,13 +174,21 @@ task_desktop() {
         || die "cargo tauri $command failed"
     if [ "$command" = build ] && [ "$(uname -s)" = Darwin ]; then
         check_desktop_cef_helpers "$(desktop_bundle_dir ${cargo_args[@]+"${cargo_args[@]}"})/macos"
+    elif [ "$command" = build ] && [ "$(uname -s)" = Linux ]; then
+        # Check the script the bundler downloaded against the first use of this CLI (SEC-OUT-91).
+        case ",${bundles:-appimage}," in
+            *,appimage,* | *,all,*)
+                local quick_sharun=${XDG_CACHE_HOME:-$HOME/.cache}/tauri/quick-sharun.sh
+                check_download_sum "$quick_sharun" "quick-sharun:$(cargo tauri --version 2>/dev/null | tr ' ' '-')"
+                ;;
+        esac
     fi
     check_cef_archives "$app/Cargo.lock"
 }
 
 # Chromium's sandbox for a Linux dev run. Where AppArmor restricts unprivileged user namespaces (Ubuntu 23.10 and
 # later) or there are none, Chromium needs a root-owned setuid chrome-sandbox. A dev build places none beside the
-# binary (crates/moqui-desktop/build.rs, SANDBOX_HELPER), so Chromium takes CHROME_DEVEL_SANDBOX: a usable one given, or
+# binary (crates/moqui-desktop/build.rs, remove_unusable_helper), so Chromium takes CHROME_DEVEL_SANDBOX: a usable one given, or
 # an installed browser's helper. An earlier build's copy, which Chromium would take first and refuse, is removed. With
 # no helper the run stops and says how to make one. $1 is the app's crate, $2 whether the run is --release, the rest
 # the cargo arguments (for a --target).
@@ -657,79 +646,6 @@ desktop_signing_info() {
     fi
 }
 
-# Remake the AppImage in $1 from the AppDir the bundler leaves beside it, without fix-namespaces.hook. Tauri adds that
-# hook to every CEF AppImage: where AppArmor restricts unprivileged user namespaces it asks on each start to add an
-# AppArmor profile, and it cannot (its pkexec script breaks on a path with a space and it does not check the result).
-# The profile would not help anyway: tauri-runtime-cef runs an AppImage with --no-sandbox whenever
-# kernel.apparmor_restrict_unprivileged_userns is 1, whatever profiles there are. The .deb keeps Chromium's sandbox
-# (a setuid chrome-sandbox). quick-sharun.sh --make-appimage is the bundler's own last step.
-remake_appimage_without_namespaces_hook() {
-    local dir=$1 appdir image quick_sharun
-    quick_sharun=${XDG_CACHE_HOME:-$HOME/.cache}/tauri/quick-sharun.sh
-    for appdir in "$dir"/*.AppDir; do
-        [ -f "$appdir/bin/fix-namespaces.hook" ] || continue
-        for image in "$dir"/*.AppImage; do
-            [ -f "$image" ] || die "no AppImage beside $(rel "$appdir")"
-            [ -f "$quick_sharun" ] || die "no $quick_sharun to remake $(rel "$image") with"
-            # the script tauri downloaded, checked against the SHA-256 recorded the first time for this tauri-cli
-            # (SEC-OUT-91)
-            check_download_sum "$quick_sharun" "quick-sharun:$(cargo tauri --version 2>/dev/null | tr ' ' '-')"
-            run_cmd rm -f -- "$appdir/bin/fix-namespaces.hook" "$image" || die "could not remove the namespaces hook"
-            (cd "$dir" && APPDIR=$appdir OUTNAME=${image##*/} run_cmd sh "$quick_sharun" --make-appimage) \
-                || die "could not remake $(rel "$image")"
-            # The bundle step signed the image it made, for the updater: sign the remade one.
-            if [ -f "$image.sig" ]; then resign_desktop_update "$image"; fi
-        done
-    done
-}
-
-# Sign the update artifact $1 again, as the bundle step did before it was remade, with the app's version in the
-# signature: TAURI_SIGNING_PRIVATE_KEY is the key or its file, and TAURI_SIGNING_PRIVATE_KEY_PASSWORD its password.
-resign_desktop_update() {
-    local file=$1 version key=${TAURI_SIGNING_PRIVATE_KEY:-}
-    version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$ROOT/crates/moqui-desktop/tauri.conf.json")
-    [ -n "$version" ] || die "no version in crates/moqui-desktop/tauri.conf.json"
-    [ -n "$key" ] || die "no TAURI_SIGNING_PRIVATE_KEY to sign $(rel "$file") again"
-    run_cmd rm -f -- "$file.sig" || die "could not remove the signature of $(rel "$file")"
-    if [ -f "$key" ]; then
-        # The CLI's signer takes a key file only as TAURI_SIGNING_PRIVATE_KEY_PATH, and not with the key's variable.
-        (unset TAURI_SIGNING_PRIVATE_KEY && export TAURI_SIGNING_PRIVATE_KEY_PATH=$key \
-            && run_cmd cargo tauri signer sign --app-version "$version" "$file")
-    else
-        run_cmd cargo tauri signer sign --app-version "$version" "$file"
-    fi || die "could not sign $(rel "$file") again"
-}
-
-# The CEF distribution the Linux bundles are made from, in $2, printing the CEF_PATH that resolves to it: links to the
-# files of the one the build used (CEF_PATH, or the tauri-cef cache), the version the cef crate in the lock file $1
-# names. tauri-bundler 3.0.0-alpha.4 copies and strips a fixed list of files that still has ANGLE's libEGL.so and
-# libGLESv2.so, which CEF no longer ships or lists as redistributable on Linux; an empty shared library stands in for
-# each one the distribution is missing.
-stage_desktop_cef() {
-    local lock=$1 stage=$2 version os_arch source dest file name
-    version=$(awk '$0 == "name = \"cef\"" { getline; sub(/.*\+/, ""); sub(/".*/, ""); print; exit }' "$lock")
-    [ -n "$version" ] || die "no cef crate in $(rel "$lock")"
-    case $(uname -m) in
-        x86_64) os_arch=cef_linux_x86_64 ;;
-        aarch64 | arm64) os_arch=cef_linux_aarch64 ;;
-        *) die "no CEF distribution for $(uname -m)" ;;
-    esac
-    source=${CEF_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/tauri-cef}
-    [ -f "$source/$version/$os_arch/libcef.so" ] && source=$source/$version/$os_arch
-    [ -f "$source/libcef.so" ] || die "no CEF $version distribution at $source"
-    dest=$stage/$version/$os_arch
-    run_cmd rm -rf -- "$stage" && run_cmd mkdir -p "$dest" || die "could not create $(rel "$dest")"
-    for file in "$source"/*; do
-        run_cmd ln -s "$file" "$dest/" || die "could not link $file"
-    done
-    need_tool cc
-    for name in libEGL.so libGLESv2.so; do
-        [ -e "$dest/$name" ] && continue
-        run_cmd cc -shared -nostdlib -o "$dest/$name" -x c /dev/null || die "could not make the stand-in $name"
-    done
-    printf '%s\n' "$stage"
-}
-
 # The notices of what a bundled desktop app ships beside the framework, in $2 (plans/archive/License-Review.md, "Servo,
 # Chromium, OpenSearch"): Chromium's, as CEF's distribution has them (CREDITS.html), since the app's window and its PDF
 # engine are Chromium. The distribution is the cef crate's of the app's Cargo.lock ($1) in tauri-cef's cache, or
@@ -888,7 +804,7 @@ existing_paths() {
 # build links the add-on components through it too.
 desktop_clean_paths() {
     existing_paths "$ROOT"/target/desktop-runtime "$ROOT"/target/desktop-shell "$ROOT"/target/desktop-bin \
-        "$ROOT"/target/desktop-notices "$ROOT"/target/desktop-cef "$ROOT"/target/debug/bundle \
+        "$ROOT"/target/desktop-notices "$ROOT"/target/debug/bundle \
         "$ROOT"/target/release/bundle "$ROOT"/crates/moqui-desktop/gen "$ROOT"/crates/moqui-desktop/Cargo.lock \
         "$ROOT"/crates/moqui-desktop/target "$ROOT"/crates/moqui-client-tauri/target
 }
@@ -1005,7 +921,7 @@ build puts the Maximal binary in the bundle, with the built-in engine's CPU help
 the framework and the component crates, which the app depends on. It needs the Tauri CLI of the same
 version, from cargo:
 
-    cargo install tauri-cli --version 3.0.0-alpha.6 --locked
+    cargo install tauri-cli --version 3.0.0-alpha.7 --locked
 
 The first build downloads CEF (about 1 GB) into the tauri-cef cache (CEF_PATH to use another).
 On Windows it also downloads CMake and Ninja into %USERPROFILE%\.moqui when they are not on PATH
@@ -1086,7 +1002,7 @@ Other arguments go to the Tauri CLI. The Android SDK is ANDROID_HOME, else ~/And
 else the javac on the PATH (scripts/android-env.sh). It needs the Tauri CLI of the desktop app
 and the Rust targets:
 
-    cargo install tauri-cli --version 3.0.0-alpha.6 --locked
+    cargo install tauri-cli --version 3.0.0-alpha.7 --locked
     rustup target add x86_64-linux-android aarch64-linux-android
 
 The Gradle project downloads Gradle, the Android Gradle plugin and the SDK platform it compiles

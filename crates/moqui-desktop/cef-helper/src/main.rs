@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 //! The executable of the desktop app's CEF helper apps on macOS, which run its render, GPU and utility processes
-//! (SEC-CLI-132). It is tauri-bundler 3.0.0-alpha.5's `cef-helper/main.rs` with one change, marked `MR Moqui patch`: the
+//! (SEC-CLI-132). It is tauri-bundler 3.0.0-alpha.6's `cef-helper/main.rs` with one change, marked `MR Moqui patch`: the
 //! render process handler keeps the browsers of web content and gives their V8 contexts no `window.ipc`, as the patched
 //! runtime's (`patches/tauri-runtime-cef/src/cef_impl/ipc.rs`) does where the app's own binary is the helper (Linux,
 //! Windows). The sandbox is always on, as the bundler's default `sandbox` feature has it. The bundle step builds it in

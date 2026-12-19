@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 
-use tauri::utils::acl::RemoteUrlPattern;
+use tauri::utils::url::UrlScope;
 
 use super::*;
 
@@ -27,12 +27,13 @@ fn node() -> Url {
 fn the_capability_pattern_is_the_nodes_origin_alone() {
     let origin = node().origin().ascii_serialization();
     assert_eq!(origin, "http://127.0.0.1:18080");
-    let pattern = RemoteUrlPattern::from_str(&origin).unwrap();
+    let pattern = UrlScope::from_str(&origin).unwrap();
     assert!(pattern.test(&Url::parse("http://127.0.0.1:18080/qapps/system?x=1#y").unwrap()));
     assert!(pattern.test(&Url::parse("http://127.0.0.1:18080/").unwrap()));
     assert!(!pattern.test(&Url::parse("http://127.0.0.1:18081/qapps").unwrap()));
     assert!(!pattern.test(&Url::parse("https://127.0.0.1:18080/qapps").unwrap()));
     assert!(!pattern.test(&Url::parse("http://localhost:18080/qapps").unwrap()));
+    assert!(!pattern.test(&Url::parse("http://127.0.0.1:18080@example.org/qapps").unwrap()));
 }
 
 #[test]
