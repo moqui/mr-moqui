@@ -27,7 +27,7 @@ pub const PREFERENCE: &str = "telemetry.client.level";
 /// The event that asks for the records of a deletion token to be deleted.
 pub const DELETION_REQUEST: &str = "moqui.telemetry.deletion_request";
 /// The attribute a client sends with each record while it collects, and in its deletion request.
-pub const DELETION_TOKEN: &str = "moqui.deletion.id";
+pub const DELETION_ID: &str = "moqui.deletion.id";
 /// The span name of a client's attempt at a task (C3.3).
 pub const ATTEMPT: &str = "moqui.attempt";
 /// How long a deletion token is refused after its request.
@@ -411,7 +411,7 @@ fn attribute_text<'a>(document: &'a Document, key: &str) -> &'a str {
 
 /// The token a record carries, when it has one of the right shape.
 fn token_of(document: &Document) -> Option<String> {
-    let token = attribute_text(document, DELETION_TOKEN);
+    let token = attribute_text(document, DELETION_ID);
     valid_token(token).then(|| token.to_string())
 }
 
@@ -547,11 +547,11 @@ fn admit_log(
         if token.is_none() {
             return admission.refuse("undeclared");
         }
-        admission.attributes_dropped += filter_attributes(document, |key, _| {
-            if key == "otel.event.name" {
+        admission.attributes_dropped += filter_attributes(document, |name, _| {
+            if name == "otel.event.name" {
                 None
             } else {
-                Some(key == DELETION_TOKEN)
+                Some(name == DELETION_ID)
             }
         });
         document.insert("body".into(), Value::Null);
@@ -559,7 +559,7 @@ fn admit_log(
     }
     if token
         .as_deref()
-        .is_some_and(|token| denied(token) || requested.iter().any(|asked| asked == token))
+        .is_some_and(|id| denied(id) || requested.iter().any(|asked| asked == id))
     {
         return admission.refuse("deleted");
     }
@@ -575,7 +575,7 @@ fn admit_log(
         if key == "otel.event.name" {
             return None;
         }
-        if key == DELETION_TOKEN {
+        if key == DELETION_ID {
             return Some(value.as_str().is_some_and(valid_token));
         }
         if !event.attributes.contains(key) {
@@ -619,7 +619,7 @@ fn admit_attempt(
     }
     let session_id = registry.session_id;
     admission.attributes_dropped += filter_attributes(document, |key, value| {
-        if key == DELETION_TOKEN {
+        if key == DELETION_ID {
             return Some(value.as_str().is_some_and(valid_token));
         }
         if key == "session.id" {
@@ -761,7 +761,7 @@ pub fn delete_token(store: &dyn Store, token: &str, now: i64) -> Result<u64, Err
         (crate::search::telemetry::SPANS, "start", Vec::new()),
     ] {
         let mut all = vec![
-            Query::eq(DELETION_TOKEN, Value::string(token)),
+            Query::eq(DELETION_ID, Value::string(token)),
             Query::range(time, Some(Value::I64(since)), None),
         ];
         all.extend(filters);

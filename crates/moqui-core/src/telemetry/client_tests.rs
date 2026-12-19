@@ -407,12 +407,12 @@ fn a_deletion_request_deletes_its_records_and_refuses_later_batches_with_its_tok
             })
             .collect()
     };
-    let token = string(DELETION_TOKEN, TOKEN);
+    let token = string(DELETION_ID, TOKEN);
     let held = Held::default();
     for document in with_token(
         logs(&[
             ("app.crash", json!([token.clone()])),
-            ("app.crash", json!([string(DELETION_TOKEN, "another-token-0001")])),
+            ("app.crash", json!([string(DELETION_ID, "another-token-0001")])),
         ]),
         now - DAY,
     ) {
