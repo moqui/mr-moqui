@@ -16,12 +16,14 @@
 // (qapps.xml, WebrootVue.qvt.html.fancy) and the desktop client gets them from its clientConfig transition, so both agree.
 // No session token here: the page adds its own; the desktop client signs in by key and needs none.
 //
-// options: staticOnly (the runtime build of Vue, server-static templates only), localeTag, quasarLang, rumSettings.
+// options: staticOnly (the runtime build of Vue, server-static templates only), localeTag, quasarLang, rumSettings,
+// clientLevel (the session's client telemetry level from get#BrowserSettings, docs/tools/Monitoring.md Client events).
 function build(ec, sri, options) {
     const staticOnly = !!options.staticOnly
     const localeTag = options.localeTag
     const quasarLang = options.quasarLang
     const rumSettings = options.rumSettings || null
+    const clientLevel = String(options.clientLevel || 'off')
     const qzEnabled = ec.user.getPreference('qz.print.enabled') == 'true'
     // The snapshot of the user for the browser ec of a server-static screen: the account without its password columns, and the
     // preferences the user has set (ec.user.getPreference falls back to group and default values, so each is read through it).
@@ -73,6 +75,7 @@ function build(ec, sri, options) {
     const density = (ec.user.userId && !lockedKeys.includes('SHELL_DENSITY') && ec.user.getPreference('SHELL_DENSITY')) === 'compact' ? 'compact' : 'comfortable'
     return {
         pageTraceId: ec.context.sharedMap.telemetryPageTraceId || '', rum: rumSettings,
+        clientTelemetry: { level: clientLevel, attemptTimeoutSeconds: Number(ec.factory.getConfValue('telemetry/client@attempt-timeout-seconds')) || 600 },
         appHost: ec.web.getHostName(true), appRootPath: '', basePath: '/apps', linkBasePath: '/qapps',
         userId: ec.user.userId, username: ec.user.username, userFullName: (ec.user.userAccount && ec.user.userAccount.userFullName) || '',
         locale: localeTag, timeZone: ec.user.timeZone, quasarLang: quasarLang.replace(/-([a-zA-Z])/g, (m, ch) => ch.toUpperCase()),

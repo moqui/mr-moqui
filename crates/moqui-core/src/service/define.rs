@@ -137,6 +137,29 @@ pub enum Check {
     Not(Vec<Check>),
 }
 
+impl Check {
+    /// The check's element name (`matches`, `number-range`, `val-or`): the rule of a `moqui.form.validation` event.
+    #[must_use]
+    pub fn rule(&self) -> &'static str {
+        match self {
+            Self::Matches { .. } => "matches",
+            Self::NumberRange { .. } => "number-range",
+            Self::NumberInteger => "number-integer",
+            Self::NumberDecimal => "number-decimal",
+            Self::TextLength { .. } => "text-length",
+            Self::TextEmail => "text-email",
+            Self::TextUrl => "text-url",
+            Self::TextLetters => "text-letters",
+            Self::TextDigits => "text-digits",
+            Self::TimeRange { .. } => "time-range",
+            Self::CreditCard { .. } => "credit-card",
+            Self::And(_) => "val-and",
+            Self::Or(_) => "val-or",
+            Self::Not(_) => "val-not",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ParamDef {
     pub name: String,

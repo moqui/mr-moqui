@@ -1573,7 +1573,15 @@ fn normalize_logs(
             if let Some(scope_name) = attributes.get("scope.name") {
                 document.insert("scope_name".into(), scope_name.clone());
             }
+            // the server's own client events (client::emit) name themselves as a client's do without the field
+            let event_name = attributes
+                .get("otel.event.name")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             super::ingest::flatten_attributes(&mut document, attributes, "otel_logs");
+            if let Some(name) = event_name {
+                document.insert("event_name".into(), Value::String(name));
+            }
             shared.add_resource(&mut document);
             document
         })

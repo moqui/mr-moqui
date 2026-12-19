@@ -539,3 +539,40 @@ fn the_hourly_rollup_counts_client_events_and_attempts() {
     };
     assert_eq!(ids(&rollups), ids(&again));
 }
+
+/// The server's own client events keep only their declared attributes, with values that pass the client rules, and
+/// are not written above the level or when undeclared: a search's query or a field's message cannot ride along.
+#[test]
+fn a_server_event_keeps_its_declared_attributes_and_respects_the_level() {
+    let registry = Registry::from_conf(
+        r#"<moqui-conf><telemetry><client level="interaction">
+        <event name="moqui.search" level="interaction" attributes="moqui.search.scope,moqui.search.results,moqui.search.partial"
+               enums="moqui.search.results=0|1|2-10|11-100|&gt;100"/>
+        </client></telemetry></moqui-conf>"#,
+    );
+    let attributes = [
+        ("moqui.search.scope", Value::string("mantle_party")),
+        ("moqui.search.results", Value::string(results_bucket(42))),
+        ("moqui.search.partial", Value::Bool(false)),
+        ("moqui.search.query", Value::string("jane")),
+    ];
+    let kept = server_event(&registry, Level::Interaction, "moqui.search", &attributes).expect("declared");
+    assert_eq!(kept.get("moqui.search.results"), Some(&Value::string("11-100")));
+    assert_eq!(kept.get("moqui.search.scope"), Some(&Value::string("mantle_party")));
+    assert_eq!(kept.get("moqui.search.partial"), Some(&Value::Bool(false)));
+    assert_eq!(kept.get("otel.event.name"), Some(&Value::string("moqui.search")));
+    assert!(!kept.contains_key("moqui.search.query"), "{kept:?}");
+    // a value that is a person's data is dropped as a client's is
+    let mailed = server_event(
+        &registry,
+        Level::Interaction,
+        "moqui.search",
+        &[("moqui.search.scope", Value::string("jane@example.com"))],
+    )
+    .unwrap();
+    assert!(!mailed.contains_key("moqui.search.scope"));
+    assert!(server_event(&registry, Level::Error, "moqui.search", &attributes).is_none());
+    assert!(server_event(&registry, Level::Interaction, "moqui.other", &attributes).is_none());
+    let buckets: Vec<_> = [0, 1, 2, 10, 11, 100, 101].into_iter().map(results_bucket).collect();
+    assert_eq!(buckets, ["0", "1", "2-10", "2-10", "11-100", "11-100", ">100"]);
+}

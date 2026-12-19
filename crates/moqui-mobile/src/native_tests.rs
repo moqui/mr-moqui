@@ -203,3 +203,29 @@ fn a_registration_round_names_the_accounts_registered_or_let_go() {
     after.registered.insert("a".to_string(), "P9".to_string());
     assert_eq!(registration_changes(&before, &after), ["b", "c"]);
 }
+
+/// The shell's telemetry level is the one the server's client config gave, and `off` for anything else: no config, no
+/// level, or a level the shell does not know.
+#[test]
+fn the_telemetry_level_is_the_servers_and_off_otherwise() {
+    let settings = |config: Option<&str>| -> Value {
+        serde_json::from_str(&telemetry_settings_of(
+            config.map(str::as_bytes),
+            "https://erp.example.com",
+        ))
+        .unwrap()
+    };
+    let on = settings(Some(r#"{"clientTelemetry":{"level":"interaction"}}"#));
+    assert_eq!(on["level"], "interaction");
+    assert_eq!(on["server"], "https://erp.example.com");
+    for config in [
+        None,
+        Some("{}"),
+        Some("not json"),
+        Some(r#"{"clientTelemetry":{"level":"everything"}}"#),
+    ] {
+        let off = settings(config);
+        assert_eq!(off["level"], "off", "{config:?}");
+        assert_eq!(off["server"], "", "{config:?}");
+    }
+}

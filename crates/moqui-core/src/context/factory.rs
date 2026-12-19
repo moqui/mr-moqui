@@ -1750,7 +1750,33 @@ impl ExecutionContext {
             );
         }
         self.state.artifacts.borrow_mut().pop()?;
+        self.emit_validation_events();
         Ok(())
+    }
+
+    /// The validation errors added while the frame ran, each as a `moqui.form.validation` client event with its form
+    /// (or service), field and rule, never its message (telemetry/client.rs [`crate::telemetry::client::emit`]).
+    fn emit_validation_events(&self) {
+        let events = {
+            let Ok(mut messages) = self.state.messages.try_borrow_mut() else {
+                return;
+            };
+            if !messages.has_validation_events() {
+                return;
+            }
+            messages.take_validation_events()
+        };
+        for event in events {
+            crate::telemetry::client::emit(
+                self.factory(),
+                "moqui.form.validation",
+                &[
+                    ("moqui.form.name", moqui_lib::object::Value::String(event.form)),
+                    ("moqui.form.field", moqui_lib::object::Value::String(event.field)),
+                    ("moqui.validation.rule", moqui_lib::object::Value::string(event.rule)),
+                ],
+            );
+        }
     }
 
     /// Set the artifact subtype; the legacy parameter argument is accepted without retention.

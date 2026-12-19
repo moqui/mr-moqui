@@ -1232,6 +1232,37 @@ impl Poster for LocationPoster<'_> {
     }
 }
 
+/// `Native.telemetrySettings(dataDir)`: what the shell's own telemetry (Measure.kt) collects at and where it sends,
+/// as `{"level", "server"}` ([`telemetry_settings_of`]): the current account's server and the level its kept client
+/// config gives (`clientTelemetry.level`, the session's level from get#BrowserSettings). `off` with no account.
+pub(crate) fn telemetry_settings(dir: &Path) -> String {
+    let current = core_in(dir).ok().and_then(|core| {
+        let (account, _) = core.current()?;
+        let config = core
+            .with_store(&account.id, |store| store.answer("/qapps/clientConfig", ""))
+            .flatten()
+            .map(|answer| answer.body);
+        Some((config, account.server))
+    });
+    match current {
+        Some((config, server)) => telemetry_settings_of(config.as_deref(), &server),
+        None => telemetry_settings_of(None, ""),
+    }
+}
+
+/// [`telemetry_settings`] of a kept client config's bytes and the server's address. A level that is not one of `off`,
+/// `crash`, `error` and `interaction` is `off`, and so is a missing one: the shell never collects more than the server
+/// said.
+pub(crate) fn telemetry_settings_of(config: Option<&[u8]>, server: &str) -> String {
+    let level = config
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        .and_then(|config| config["clientTelemetry"]["level"].as_str().map(str::to_string))
+        .filter(|level| matches!(level.as_str(), "off" | "crash" | "error" | "interaction"))
+        .unwrap_or_else(|| "off".to_string());
+    let server = if level == "off" { "" } else { server };
+    serde_json::json!({ "level": level, "server": server }).to_string()
+}
+
 /// Whether an account here has a key: the native code asks for the notification permission only then.
 pub(crate) fn has_account(dir: &Path) -> bool {
     match core_in(dir) {
@@ -1808,6 +1839,20 @@ mod entries {
         env.with_env(|env| -> Result<bool, jni::errors::Error> {
             let dir = client_dir(&data_dir.try_to_string(env)?);
             Ok(super::push_known(&dir, &push_id.try_to_string(env)?))
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    /// `Native.telemetrySettings(dataDir)`: the shell's telemetry level and server, as JSON.
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_telemetrySettings<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+        data_dir: JString<'caller>,
+    ) -> JString<'caller> {
+        env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
+            let dir = client_dir(&data_dir.try_to_string(env)?);
+            env.new_string(super::telemetry_settings(&dir))
         })
         .resolve::<LogErrorAndDefault>()
     }

@@ -653,7 +653,7 @@
                 max-string="64" semconv-version="1.40.0">
             <event name="app.crash" level="crash" attributes="exception.type"/>
             <event name="device.anr" level="crash" attributes="thread.name"/>
-            <event name="app.jank" level="error" attributes="app.jank.frame_count,app.jank.threshold"/>
+            <event name="app.jank" level="error" attributes="app.jank.frame_count,app.jank.period,app.jank.threshold"/>
             <event name="app.widget.click" level="interaction" attributes="app.widget.id,app.screen.name"/>
             <event name="session.start" level="interaction" attributes="session.id,session.previous_id"/>
             <event name="session.end" level="interaction" attributes="session.id,session.previous_id"/>

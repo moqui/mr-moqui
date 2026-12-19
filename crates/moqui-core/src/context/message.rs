@@ -39,6 +39,23 @@ pub struct MessageFacade {
     skipped_calls: u64,
     /// The add order ([`Self::seqs`]) of each error added as a report error ([`Self::add_report_error`]).
     report_seqs: Vec<u64>,
+    /// The form (or service), field and rule of each validation error added since the last
+    /// [`Self::take_validation_events`], for the `moqui.form.validation` events written when a frame ends; never the
+    /// message. Kept whatever clears or sets aside the errors: the user was told each one. At most
+    /// [`MAX_VALIDATION_EVENTS`].
+    validation_events: Vec<ValidationEvent>,
+}
+
+/// At most this many validation events wait for a frame's end ([`MessageFacade::take_validation_events`]).
+pub const MAX_VALIDATION_EVENTS: usize = 64;
+
+/// A validation error as a `moqui.form.validation` event has it: the form (or the service), the field and the rule
+/// that refused the value, never the value or the message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValidationEvent {
+    pub form: String,
+    pub field: String,
+    pub rule: &'static str,
 }
 
 /// The errors [`MessageFacade::push_errors`] set aside until [`MessageFacade::pop_errors`].
@@ -331,8 +348,29 @@ impl MessageFacade {
     }
 
     pub fn add_validation_error(&mut self, form: &str, field: &str, service: &str, message: &str) {
+        self.add_validation_error_rule(form, field, service, "custom", message);
+    }
+
+    /// [`Self::add_validation_error`] with the rule that refused the value (`required`, `type`, `html`, or a check's
+    /// element name such as `matches` or `text-length`; `custom` for one a screen or script adds), for the
+    /// `moqui.form.validation` event ([`Self::take_validation_events`]).
+    pub fn add_validation_error_rule(
+        &mut self,
+        form: &str,
+        field: &str,
+        service: &str,
+        rule: &'static str,
+        message: &str,
+    ) {
         if message.is_empty() {
             return;
+        }
+        if self.validation_events.len() < MAX_VALIDATION_EVENTS {
+            self.validation_events.push(ValidationEvent {
+                form: if form.is_empty() { service } else { form }.to_string(),
+                field: field.to_string(),
+                rule,
+            });
         }
         let text = message.to_string();
         tracing::error!("{text} (field {field})");
@@ -350,6 +388,16 @@ impl MessageFacade {
 
     pub fn validation_errors(&self) -> &[ValidationError] {
         &self.validation_errors
+    }
+
+    /// The validation events added since the last take ([`Self::add_validation_error_rule`]), taken.
+    pub fn take_validation_events(&mut self) -> Vec<ValidationEvent> {
+        std::mem::take(&mut self.validation_events)
+    }
+
+    /// Whether a validation event waits to be taken.
+    pub fn has_validation_events(&self) -> bool {
+        !self.validation_events.is_empty()
     }
 
     /// A report error: a validation error a screen adds on purpose for a value of its own request it could not read (a

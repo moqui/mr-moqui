@@ -2559,10 +2559,11 @@ fn reject_html_for_entity_auto(transition: &TransitionDef) {
         if let Some(Value::String(text)) = script::context_value(field) {
             if text.contains('<') {
                 ExecutionContext::with_current(|ec| {
-                    ec.message().add_validation_error(
+                    ec.message().add_validation_error_rule(
                         "",
                         field,
                         service,
+                        "html",
                         &crate::l10n::localize(
                             "HTML not allowed including less-than (<), greater-than (>), etc symbols",
                         )

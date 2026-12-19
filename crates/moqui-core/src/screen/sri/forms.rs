@@ -19,7 +19,7 @@ use std::sync::Arc;
 use moqui_lib::object::Value;
 
 use super::sections::guarded;
-use super::{active_def, FormRows, Runner};
+use super::{active_def, active_screen_path, FormRows, Runner};
 use crate::context::{Error, ExecutionContext};
 use crate::screen::definition::ScreenDef;
 use crate::screen::form::{self, FormInstance};
@@ -241,6 +241,7 @@ pub fn open_form_list(state: &RenderState, name: &str, streamed: bool) -> Result
             return Ok((lists.len() - 1, Some(0)));
         }
     }
+    note_export(state);
     if streamed && form.aggregation.is_none() {
         let stream = RowStream::open(form)?;
         let mut lists = state.form_lists.borrow_mut();
@@ -256,6 +257,26 @@ pub fn open_form_list(state: &RenderState, name: &str, streamed: bool) -> Result
     let mut lists = state.form_lists.borrow_mut();
     lists.push(Some(FormRows { rows, stream: None }));
     Ok((lists.len() - 1, Some(count)))
+}
+
+/// A form-list rendered as a csv or xlsx document is an export: a `moqui.export` client event with the format and
+/// the screen's path (docs/tools/Monitoring.md, Client events), never a row or a field.
+fn note_export(state: &RenderState) {
+    let format = state.render_mode.as_str();
+    if !matches!(format, "csv" | "xlsx") {
+        return;
+    }
+    let path = format!("/{}", active_screen_path(state).join("/"));
+    crate::context::ExecutionContext::with_current(|ec| {
+        crate::telemetry::client::emit(
+            ec.factory(),
+            "moqui.export",
+            &[
+                ("moqui.export.format", Value::string(format)),
+                ("moqui.screen.path", Value::String(path)),
+            ],
+        );
+    });
 }
 
 /// The rows a list may draw with no page keys before the log says so (`screen-facade@list-warn-rows`) when that is not

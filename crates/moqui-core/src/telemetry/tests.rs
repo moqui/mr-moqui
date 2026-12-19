@@ -908,6 +908,121 @@ mod enabled {
         telemetry.shutdown();
     }
 
+    /// A client's crash, ANR and page error are grouped into `otel_errors` as a server's errors are: by their type
+    /// (an ANR, which has none, by its event name), with the client's source.
+    #[test]
+    fn client_crashes_anrs_and_page_errors_are_grouped_as_errors() {
+        let (telemetry, memory) = telemetry(0.0);
+        let decoded = super::ingest::Decoder::default()
+            .decode(
+                super::ingest::Signal::Logs,
+                "application/json",
+                br#"{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"shell"}}]},
+                    "scopeLogs":[{"logRecords":[
+                    {"timeUnixNano":"1000000000","eventName":"app.crash","attributes":[{"key":"exception.type","value":{"stringValue":"java.lang.IllegalStateException"}}]},
+                    {"timeUnixNano":"1000000000","eventName":"app.crash","attributes":[{"key":"exception.type","value":{"stringValue":"java.lang.IllegalStateException"}}]},
+                    {"timeUnixNano":"1000000000","eventName":"device.anr","attributes":[{"key":"thread.name","value":{"stringValue":"main"}}]},
+                    {"timeUnixNano":"1000000000","eventName":"moqui.undo","attributes":[{"key":"moqui.undo.of","value":{"stringValue":"archive"}}]},
+                    {"timeUnixNano":"1000000000","body":{"stringValue":"x is undefined"},"attributes":[{"key":"exception.type","value":{"stringValue":"TypeError"}},{"key":"exception.message","value":{"stringValue":"x is undefined"}}]}
+                    ]}]}]}"#,
+                "app",
+            )
+            .unwrap();
+        telemetry.try_ingest(decoded.index, decoded.documents).unwrap();
+        telemetry.flush();
+        let entries = lock(&memory.0);
+        let kinds: Vec<String> = entries
+            .iter()
+            .filter(|(index, _)| index == "otel_errors")
+            .map(|(_, document)| text(document, "exception.type"))
+            .collect();
+        assert_eq!(kinds.len(), 4, "{entries:?}");
+        let fingerprints: std::collections::HashSet<String> = entries
+            .iter()
+            .filter(|(index, _)| index == "otel_errors")
+            .map(|(_, document)| text(document, "fingerprint"))
+            .collect();
+        assert_eq!(
+            fingerprints.len(),
+            3,
+            "two crashes of one type are one group: {kinds:?}"
+        );
+        for kind in ["java.lang.IllegalStateException", "device.anr", "TypeError"] {
+            assert!(kinds.iter().any(|seen| seen == kind), "{kind}: {kinds:?}");
+        }
+        drop(entries);
+        telemetry.shutdown();
+    }
+
+    /// A validation error is written as a `moqui.form.validation` event when its frame ends, with its form (the
+    /// service), field and rule and never its message; with the level below `interaction` nothing is written.
+    #[test]
+    fn a_validation_error_is_a_form_validation_event_with_its_field_and_rule() {
+        let written = |level: &str| {
+            let context = crate::context::ExecutionContextFactory::test_context_with_conf(&format!(
+                r#"<moqui-conf><telemetry sample-ratio="1"><client level="{level}">
+                <event name="moqui.form.validation" level="interaction"
+                       attributes="moqui.form.name,moqui.form.field,moqui.validation.rule"/>
+                </client></telemetry></moqui-conf>"#
+            ));
+            let facade = crate::testing::open();
+            context.factory().set_entity(facade.clone());
+            let telemetry = for_factory(context.factory());
+            let memory = Arc::new(Memory::default());
+            telemetry.set_exporter(memory.clone());
+            {
+                let _entered = context.enter();
+                let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+                account.set("userId", Value::string("someone"));
+                account.set("username", Value::string("someone"));
+                account.create(&facade).unwrap();
+                crate::user::internal_login_user("someone").unwrap();
+                context.push("AT_SERVICE", "orders.place#Order", "view");
+                context.message().add_validation_error_rule(
+                    "",
+                    "quantity",
+                    "orders.place#Order",
+                    "number-range",
+                    "Quantity 4711 is more than the 10 in stock",
+                );
+                context.pop().unwrap();
+            }
+            telemetry.flush();
+            let entries = lock(&memory.0);
+            let events: Vec<Document> = entries
+                .iter()
+                .filter(|(index, document)| {
+                    index == "otel_logs" && text(document, "event_name") == "moqui.form.validation"
+                })
+                .map(|(_, document)| document.clone())
+                .collect();
+            drop(entries);
+            telemetry.shutdown();
+            events
+        };
+        let events = written("interaction");
+        assert_eq!(events.len(), 1, "{events:?}");
+        let attributes = match events[0].get("attributes") {
+            Some(Value::Map(attributes)) => attributes.clone(),
+            other => panic!("no attributes: {other:?}"),
+        };
+        assert_eq!(
+            attributes.get("moqui.form.name"),
+            Some(&Value::string("orders.place#Order"))
+        );
+        assert_eq!(attributes.get("moqui.form.field"), Some(&Value::string("quantity")));
+        assert_eq!(
+            attributes.get("moqui.validation.rule"),
+            Some(&Value::string("number-range"))
+        );
+        let all = format!("{:?}", events[0]);
+        assert!(
+            !all.contains("4711") && !all.contains("stock"),
+            "the message is not written: {all}"
+        );
+        assert!(written("error").is_empty());
+    }
+
     /// An untracked frame (a REST path, a screen's always-actions) has no span or metric of its own, and what runs
     /// under it is a child of its parent. A `track-artifact-hit="false"` screen hides its whole subtree.
     #[test]

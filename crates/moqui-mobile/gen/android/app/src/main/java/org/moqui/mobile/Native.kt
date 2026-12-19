@@ -54,6 +54,11 @@ object Native {
     /** The account of a UnifiedPush `instance` made by [instanceOf], or null (an account id is no instance). */
     @JvmStatic external fun accountOf(dataDir: String, instance: String): String?
     @JvmStatic external fun accountIds(dataDir: String): String?
+    /**
+     * The shell's telemetry level and server as JSON (`{"level", "server"}`): the current account's server and the
+     * level its kept client config gives (get#BrowserSettings); level `off` with no account (Measure.kt).
+     */
+    @JvmStatic external fun telemetrySettings(dataDir: String): String?
     @JvmStatic external fun pushKnown(dataDir: String, pushId: String): Boolean
     @JvmStatic external fun roomLink(dataDir: String, account: String, chatRoomId: String, eventSeq: Long): String?
     @JvmStatic external fun chatReply(dataDir: String, account: String, chatRoomId: String, text: String): String?

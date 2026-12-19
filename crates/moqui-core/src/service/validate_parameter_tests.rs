@@ -66,7 +66,11 @@ fn nested_parameters_are_cleaned_and_checked() {
     nested(&parent, missing, "address", &mut failed, true);
     assert_eq!(
         failed,
-        [("address.zip".to_string(), "Field cannot be empty".to_string())]
+        [(
+            "address.zip".to_string(),
+            "required",
+            "Field cannot be empty".to_string()
+        )]
     );
 }
 

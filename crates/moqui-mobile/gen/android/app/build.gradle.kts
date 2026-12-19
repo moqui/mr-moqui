@@ -42,6 +42,16 @@ val shellExtension = buildEnv("MOQUI_ANDROID_EXTENSION")?.let { file(it) }
 // library's manifest names in its <queries> (defaultAppId), so the phone APK sees a default APK installed beside it and
 // says to remove it (notifications would come twice). Unused by a build without the library.
 val defaultAppId = buildEnv("MOQUI_ANDROID_DEFAULT_APP_ID") ?: "org.moqui.mobile"
+// The shell's own telemetry (Measure.kt, docs/ui/Mobile-Client.md "Telemetry"): MOQUI_ANDROID_TELEMETRY_KEY the ingest
+// key of the app's source on the receiver (Monitor > Settings), none by default, so nothing is sent; and
+// MOQUI_ANDROID_TELEMETRY_ENDPOINT (https) a receiver of its own, such as a local node, else the server of the current
+// account. What is collected is the server's level, never more.
+val telemetryKey = buildEnv("MOQUI_ANDROID_TELEMETRY_KEY") ?: ""
+require(Regex("^[A-Za-z0-9._~-]*$").matches(telemetryKey)) { "MOQUI_ANDROID_TELEMETRY_KEY: not an ingest key" }
+val telemetryEndpoint = buildEnv("MOQUI_ANDROID_TELEMETRY_ENDPOINT") ?: ""
+require(telemetryEndpoint.isEmpty() || Regex("^https://[A-Za-z0-9.:/_-]+$").matches(telemetryEndpoint)) {
+    "MOQUI_ANDROID_TELEMETRY_ENDPOINT: not an https address"
+}
 
 // The web hosts whose links the app opens (crates/moqui-mobile/README.md "Links to the app"): MOQUI_ANDROID_LINK_HOSTS,
 // host names apart by commas, none by default. With some, Android offers the app for an http or https link to one of
@@ -148,6 +158,8 @@ android {
         // the hosts and schemes of MOQUI_ANDROID_LINK_HOSTS / MOQUI_ANDROID_LINK_SCHEMES: a shared text's first matching link opens (MainActivity)
         buildConfigField("String[]", "LINK_HOSTS", linkHosts.joinToString(", ", "{", "}") { "\"$it\"" })
         buildConfigField("String[]", "LINK_SCHEMES", linkSchemes.joinToString(", ", "{", "}") { "\"$it\"" })
+        buildConfigField("String", "TELEMETRY_KEY", "\"$telemetryKey\"")
+        buildConfigField("String", "TELEMETRY_ENDPOINT", "\"$telemetryEndpoint\"")
         // the instrumented tests (src/androidTest: the chat notifications on a device; how to run them on the emulator:
         // docs/ui/Mobile-Client.md#tests)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -239,6 +251,13 @@ dependencies {
     // the vault as a Credential Manager provider of passwords and passkeys, Android 14 and later
     // (MoquiCredentialProviderService.kt, plans/archive/Autofill-Tools.md §3.12, §3.13): AndroidX, Apache-2.0, from Google's Maven
     implementation("androidx.credentials:credentials:1.6.0")
+    // the shell's own telemetry (Measure.kt): opentelemetry-android (Apache-2.0) with its crash, ANR and slow rendering
+    // instrumentations only (1.9.0 turns off the session and screen attributes), and the OTLP/HTTP exporter
+    implementation("io.opentelemetry.android:core:1.9.0-alpha")
+    implementation("io.opentelemetry.android.instrumentation:crash:1.9.0-alpha")
+    implementation("io.opentelemetry.android.instrumentation:anr:1.9.0-alpha")
+    implementation("io.opentelemetry.android.instrumentation:slowrendering:1.9.0-alpha")
+    implementation("io.opentelemetry:opentelemetry-exporter-otlp:1.68.0")
     if (fcm) {
         implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
         implementation("com.google.firebase:firebase-messaging")

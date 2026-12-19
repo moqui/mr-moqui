@@ -89,8 +89,11 @@ along with this software (see the LICENSE.md file). If not, see
             } else {
                 const qvtLib = ec.resource.script('component://webroot/screen/includes/QvtConfig.js')
                 const localeTag = String(ec.user.locale || 'en_US').replace('_', '-')
-                const rumSettings = ec.service.sync().name('org.moqui.monitor.MonitorServices.get#BrowserSettings').disableAuthz().call().settings || null
-                const config = qvtLib.build(ec, sri, { staticOnly: true, localeTag: localeTag, quasarLang: qvtLib.quasarLangOf(localeTag), rumSettings: rumSettings })
+                const browserSettings = ec.service.sync().name('org.moqui.monitor.MonitorServices.get#BrowserSettings').disableAuthz().call() || {}
+                const rumSettings = browserSettings.settings || null
+                // the client telemetry level an app reads here, as a page reads it from its config (docs/tools/Monitoring.md, Client events)
+                const config = qvtLib.build(ec, sri, { staticOnly: true, localeTag: localeTag, quasarLang: qvtLib.quasarLangOf(localeTag), rumSettings: rumSettings,
+                    clientLevel: browserSettings.level || 'off' })
                 config.pageTraceId = ''
                 config.server = { name: config.shell.title || ec.web.getHostName(false), moquiVersion: ec.factory.moquiVersion, clientApi: 4 }
                 const push = ec.service.sync().name('org.moqui.ui.NotificationServices.get#PushDeviceStatus').disableAuthz().call() || {}
@@ -614,10 +617,13 @@ along with this software (see the LICENSE.md file). If not, see
         if (sri.getThemeValues('STRT_STYLESHEET').some((sheet) => String(sheet).includes('/libs/material-symbols/')))
             footer_scripts.add('/libs/quasar/icon-set/material-symbols-outlined.umd.prod.js')
         footer_scripts.add('/js/MoquiLib.js')
-        // Real-user monitoring (telemetry/browser): only for a signed-in user, and right after MoquiLib, so it sees the
-        // page's errors and requests from the start
-        const rumSettings = ec.user.userId ? ec.service.sync().name('org.moqui.monitor.MonitorServices.get#BrowserSettings').disableAuthz().call().settings || null : null
-        if (rumSettings) footer_scripts.add('/js/WebrootRum.js')
+        // Real-user monitoring (telemetry/browser) and client events (telemetry/client): only for a signed-in user, with RUM
+        // on or the session's client level at error or above (the page has no crash events of its own), and right after
+        // MoquiLib, so it sees the page's errors and requests from the start. With both off nothing is loaded.
+        const browserSettings = ec.user.userId ? ec.service.sync().name('org.moqui.monitor.MonitorServices.get#BrowserSettings').disableAuthz().call() || {} : {}
+        const rumSettings = browserSettings.settings || null
+        const clientLevel = String(browserSettings.level || 'off')
+        if (rumSettings || clientLevel === 'error' || clientLevel === 'interaction') footer_scripts.add('/js/WebrootRum.js')
         footer_scripts.add('/js/MoquiL10n.js')
         // the chat store and the account menu's status (moqui.chat), before the client, which registers its components
         footer_scripts.add('/js/WebrootChat.js')
@@ -678,7 +684,8 @@ along with this software (see the LICENSE.md file). If not, see
 
         // The settings of the client: one JSON block in the shell, WebrootVue.qvt.html.fancy; built in QvtConfig.js, which the
         // desktop client's clientConfig (above) shares, with this page's session token added.
-        qvtConfig = qvtLib.build(ec, sri, { staticOnly: staticOnly, localeTag: localeTag, quasarLang: quasarLang, rumSettings: rumSettings })
+        qvtConfig = qvtLib.build(ec, sri, { staticOnly: staticOnly, localeTag: localeTag, quasarLang: quasarLang, rumSettings: rumSettings,
+            clientLevel: clientLevel })
         qvtConfig.sessionToken = ec.web.sessionToken
         // the vault screens' names (vault@screen-names): this page loads a vault screen as a new page, which the
         // server serves with the vault screens' policy (docs/security/Vaults.md, "The vault screens' policy")
