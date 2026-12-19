@@ -885,10 +885,11 @@ desktop` lists them:
   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` sign the artifacts.
 
 On Linux, `./moq desktop build` sets `STRACE_MODE=0` so quick-sharun does not start a node and its Postgres to
-discover libraries while bundling. The bundler creates the AppImage and signs it when updates are configured. Its
-AppArmor hook can offer to allow user namespaces for the app. When an AppImage cannot use a user namespace or a
-sandbox helper, Chromium starts without its process sandbox and the app disables web tabs. The `.deb` installs a
-setuid `chrome-sandbox`.
+discover libraries while bundling. The bundler creates the AppImage, and `./moq` makes it again without the bundler's
+AppArmor hook (`fix-namespaces-apparmor.hook`), and signs it again when updates are configured: where AppArmor restricts
+user namespaces (Ubuntu 23.10 and later) the hook asks for the root password before the app starts. The app needs none:
+when an AppImage cannot use a user namespace or a sandbox helper, Chromium starts without its process sandbox, the app
+disables web tabs and says so once. The `.deb` installs a setuid `chrome-sandbox`.
 
 ### Android app
 

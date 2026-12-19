@@ -180,6 +180,8 @@ task_desktop() {
             *,appimage,* | *,all,*)
                 local quick_sharun=${XDG_CACHE_HOME:-$HOME/.cache}/tauri/quick-sharun.sh
                 check_download_sum "$quick_sharun" "quick-sharun:$(cargo tauri --version 2>/dev/null | tr ' ' '-')"
+                remake_appimage_without_apparmor_hook \
+                    "$(desktop_bundle_dir ${cargo_args[@]+"${cargo_args[@]}"})/appimage" "$quick_sharun"
                 ;;
         esac
     fi
@@ -646,6 +648,54 @@ desktop_signing_info() {
     fi
 }
 
+# Remake the AppImage in $1 from the AppDir the bundler leaves beside it, without its AppArmor hook. Tauri adds that hook to
+# every CEF AppImage: where AppArmor restricts unprivileged user namespaces (Ubuntu 23.10 and later) it asks, before the app
+# starts, to install a profile as root, with the password. The app needs none: it starts without Chromium's process sandbox
+# and says so once (crates/moqui-desktop/src/os/sandbox.rs), and the .deb keeps the sandbox. The bundler has no setting for
+# it. quick-sharun.sh --make-appimage is the bundler's own last step; the script is checked before this (SEC-OUT-91).
+remake_appimage_without_apparmor_hook() {
+    local dir=$1 quick_sharun=$2 appdir image hook
+    for appdir in "$dir"/*.AppDir; do
+        hook=$appdir/bin/fix-namespaces-apparmor.hook
+        [ -d "$appdir" ] || continue
+        [ -f "$hook" ] || die "no $(rel "$hook"): see whether the bundler still asks for root at the AppImage's start"
+        for image in "$dir"/*.AppImage; do
+            [ -f "$image" ] || die "no AppImage beside $(rel "$appdir")"
+            run_cmd rm -f -- "$hook" "$image" || die "could not remove the AppArmor hook"
+            (cd "$dir" && APPDIR=$appdir OUTNAME=${image##*/} run_cmd sh "$quick_sharun" --make-appimage) \
+                || die "could not remake $(rel "$image")"
+            # The bundle step signed the image it made, for the updater: sign the remade one.
+            if [ -f "$image.sig" ]; then resign_desktop_update "$image"; fi
+        done
+    done
+}
+
+# Sign the update artifact $1 again, as the bundle step did before it was remade, with the app's version in the
+# signature: TAURI_SIGNING_PRIVATE_KEY is the key or its file, and TAURI_SIGNING_PRIVATE_KEY_PASSWORD its password.
+resign_desktop_update() {
+    local file=$1 version key=${TAURI_SIGNING_PRIVATE_KEY:-}
+    version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$ROOT/crates/moqui-desktop/tauri.conf.json")
+    [ -n "$version" ] || die "no version in crates/moqui-desktop/tauri.conf.json"
+    [ -n "$key" ] || die "no TAURI_SIGNING_PRIVATE_KEY to sign $(rel "$file") again"
+    run_cmd rm -f -- "$file.sig" || die "could not remove the signature of $(rel "$file")"
+    if [ -f "$key" ]; then
+        # The CLI's signer takes a key file only as TAURI_SIGNING_PRIVATE_KEY_PATH, and not with the key's variable.
+        (unset TAURI_SIGNING_PRIVATE_KEY && export TAURI_SIGNING_PRIVATE_KEY_PATH=$key \
+            && run_cmd cargo tauri signer sign --app-version "$version" "$file")
+    else
+        run_cmd cargo tauri signer sign --app-version "$version" "$file"
+    fi || die "could not sign $(rel "$file") again"
+}
+
+# Download the CEF of the app's cef crate into $1, where the Tauri CLI would on its build: the first bundle after a new CEF
+# stages the notices from it before that. cef-dll-sys's own build script does it (with CEF_PATH, so it is not left in
+# target/), and check_cef_archives checks the archive before the app is built.
+fetch_cef_distribution() {
+    info "Downloading CEF into $1"
+    (cd "$ROOT/crates/moqui-desktop" && export CEF_PATH=$1 CARGO_TARGET_DIR=$ROOT/target \
+        && run_cmd cargo build --release -p cef-dll-sys) || die "could not download CEF into $1"
+}
+
 # The notices of what a bundled desktop app ships beside the framework, in $2 (plans/archive/License-Review.md, "Servo,
 # Chromium, OpenSearch"): Chromium's, as CEF's distribution has them (CREDITS.html), since the app's window and its PDF
 # engine are Chromium. The distribution is the cef crate's of the app's Cargo.lock ($1) in tauri-cef's cache, or
@@ -655,6 +705,7 @@ stage_desktop_notices() {
     version=$(awk '$0 == "name = \"cef\"" { getline; sub(/.*\+/, ""); sub(/".*/, ""); print; exit }' "$lock")
     [ -n "$version" ] || die "no cef crate in $(rel "$lock")"
     source=$(cef_distribution_dir)
+    [ -f "$source/CREDITS.html" ] || [ -d "$source/$version" ] || fetch_cef_distribution "$source"
     credits=$(find "$source" -maxdepth 3 -name CREDITS.html -path "*$version*" 2>/dev/null | head -n 1)
     [ -n "$credits" ] || credits=$(find "$source" -maxdepth 1 -name CREDITS.html 2>/dev/null | head -n 1)
     [ -n "$credits" ] || die "no CREDITS.html of CEF $version under $source"
