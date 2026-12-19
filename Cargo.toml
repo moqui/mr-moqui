@@ -385,7 +385,7 @@ protox = "0.10"
 getrandom = { version = "0.4", features = ["std"] }
 # The script engine, in safe Rust (plans/archive/Script-Engine-Oxide.md). The moqui fork, by exact revision;
 # local work on the fork patches it to ../quickjs-oxide outside committed files. Declares rust-version 1.99.
-quickjs-oxide = { git = "https://github.com/moqui/quickjs-oxide", rev = "292a275855d9706a4309f5350799e462c5ec08b3", default-features = false }
+quickjs-oxide = { git = "https://github.com/moqui/quickjs-oxide", rev = "181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac", default-features = false }
 # 0.159.0 declares rust-version 1.98.0.
 oxc_parser = "0.161"
 # The parser's arena, kept per thread and reset after each parse. Already in the tree under oxc_parser.
@@ -404,7 +404,7 @@ html5ever = "0.40"
 # main at a pinned revision: upstream main (get_cells_block, which the sheet rooms need, is after the 0.9.1 release)
 # with our speed and memory work, offered back (plans/archive/IronCalc-DB.md, Engine speed in the fork). `ironcalc`
 # re-exports `ironcalc_base` as `ironcalc::base`. Shares zip and quick-xml with the workspace.
-ironcalc = { git = "https://github.com/moqui/IronCalc", rev = "4f6fd71f5836140443dcf500ec6eb38c23c60444" }
+ironcalc = { git = "https://github.com/moqui/IronCalc", rev = "64683a04e4db728d764f04ffab17826fd527e298" }
 # Test fixtures only (a dev-dependency of the crates whose tests read a workbook another writer made): the xlsx writers
 # are on ironcalc. Defaults are empty; the chrono and jiff features stay off.
 rust_xlsxwriter = { version = "0.105", default-features = false }

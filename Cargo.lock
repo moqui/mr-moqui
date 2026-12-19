@@ -4508,7 +4508,7 @@ dependencies = [
 [[package]]
 name = "ironcalc"
 version = "0.9.1"
-source = "git+https://github.com/moqui/IronCalc?rev=4f6fd71f5836140443dcf500ec6eb38c23c60444#4f6fd71f5836140443dcf500ec6eb38c23c60444"
+source = "git+https://github.com/moqui/IronCalc?rev=64683a04e4db728d764f04ffab17826fd527e298#64683a04e4db728d764f04ffab17826fd527e298"
 dependencies = [
  "bitcode",
  "chrono",
@@ -4523,7 +4523,7 @@ dependencies = [
 [[package]]
 name = "ironcalc_base"
 version = "0.9.1"
-source = "git+https://github.com/moqui/IronCalc?rev=4f6fd71f5836140443dcf500ec6eb38c23c60444#4f6fd71f5836140443dcf500ec6eb38c23c60444"
+source = "git+https://github.com/moqui/IronCalc?rev=64683a04e4db728d764f04ffab17826fd527e298#64683a04e4db728d764f04ffab17826fd527e298"
 dependencies = [
  "bitcode",
  "chrono",
@@ -7765,7 +7765,7 @@ dependencies = [
 [[package]]
 name = "quickjs-oxide"
 version = "0.5.0"
-source = "git+https://github.com/moqui/quickjs-oxide?rev=292a275855d9706a4309f5350799e462c5ec08b3#292a275855d9706a4309f5350799e462c5ec08b3"
+source = "git+https://github.com/moqui/quickjs-oxide?rev=181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac#181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac"
 dependencies = [
  "num-bigint 0.5.1",
  "num-traits",
@@ -7776,7 +7776,7 @@ dependencies = [
 [[package]]
 name = "quickjs-oxide-core"
 version = "0.5.0"
-source = "git+https://github.com/moqui/quickjs-oxide?rev=292a275855d9706a4309f5350799e462c5ec08b3#292a275855d9706a4309f5350799e462c5ec08b3"
+source = "git+https://github.com/moqui/quickjs-oxide?rev=181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac#181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac"
 dependencies = [
  "hashbrown 0.17.1",
  "libm",
@@ -7786,7 +7786,7 @@ dependencies = [
 [[package]]
 name = "quickjs-oxide-regexp"
 version = "0.5.0"
-source = "git+https://github.com/moqui/quickjs-oxide?rev=292a275855d9706a4309f5350799e462c5ec08b3#292a275855d9706a4309f5350799e462c5ec08b3"
+source = "git+https://github.com/moqui/quickjs-oxide?rev=181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac#181d9fad3bcfe1dc089cf3bce49d32ec4e1feaac"
 
 [[package]]
 name = "quinn"
