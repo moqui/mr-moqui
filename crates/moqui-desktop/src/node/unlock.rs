@@ -112,6 +112,33 @@ impl Prompts {
         }
     }
 
+    /// Show a new seal's recovery shares (`navigate` sends the window to the splash page) without holding the node up:
+    /// its seal is open and its passphrase kept, so it goes on making its database while the person copies them.
+    fn show_shares(&self, shares: Shown, navigate: &dyn Fn()) {
+        moqui_lib::sync::lock(&self.state).shown = Some(shares);
+        navigate();
+    }
+
+    /// Whether the recovery shares are still on the page: the window leaves it only once they are saved
+    /// ([`Self::shares_saved`]).
+    pub(crate) fn shows_shares(&self) -> bool {
+        matches!(moqui_lib::sync::lock(&self.state).shown, Some(Shown::Recovery { .. }))
+    }
+
+    /// Wait until the person has saved the recovery shares; false when the start was canceled first.
+    pub(crate) fn shares_saved(&self) -> bool {
+        let mut state = moqui_lib::sync::lock(&self.state);
+        loop {
+            if self.canceled.load(Ordering::SeqCst) {
+                return false;
+            }
+            if !matches!(state.shown, Some(Shown::Recovery { .. })) {
+                return true;
+            }
+            state = moqui_lib::sync::wait_timeout(&self.changed, state, Duration::from_millis(500)).0;
+        }
+    }
+
     /// What the splash page is to show now, if the node waits on the person.
     pub(crate) fn shown(&self) -> Option<Shown> {
         moqui_lib::sync::lock(&self.state).shown.clone()
@@ -136,7 +163,12 @@ impl Prompts {
         if !fits {
             return Err("that answer does not fit what the node asks".to_string());
         }
-        state.answer = Some(answer);
+        if matches!(state.shown, Some(Shown::Recovery { .. })) {
+            // nothing asks and waits for this one
+            state.shown = None;
+        } else {
+            state.answer = Some(answer);
+        }
         self.changed.notify_all();
         Ok(())
     }
@@ -333,10 +365,17 @@ impl Answers {
                 };
                 self.typed(Shown::Open { error })
             }
-            Ask::Recovery { shares, threshold } => self.person(Shown::Recovery {
-                shares: shares.clone(),
-                threshold: *threshold,
-            }),
+            Ask::Recovery { shares, threshold } => match &self.navigate {
+                Some(navigate) => {
+                    let shown = Shown::Recovery {
+                        shares: shares.clone(),
+                        threshold: *threshold,
+                    };
+                    self.prompts.show_shares(shown, &**navigate);
+                    Answer::Saved
+                }
+                None => Answer::Cancel,
+            },
             Ask::Opened => {
                 self.keep_typed();
                 Answer::Saved

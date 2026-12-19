@@ -579,7 +579,7 @@ fn launch_node(app: &AppHandle, start: NodeStart) {
     let origin = Arc::clone(&app.state::<NodeState>().origin);
     let events_app = app.clone();
     let prompts = app.state::<node::unlock::Unlock>().begin();
-    let answers = node::unlock::Answers::new(app, &runtime, prompts);
+    let answers = node::unlock::Answers::new(app, &runtime, Arc::clone(&prompts));
     let node = Node::start(
         mode,
         runtime,
@@ -587,15 +587,24 @@ fn launch_node(app: &AppHandle, start: NodeStart) {
         properties,
         answers,
         move |event| match event {
-            Event::Started(address) => node_listens(&events_app, &origin, &format!("http://{address}/qapps")),
+            Event::Started(address) => {
+                let (app, origin) = (events_app.clone(), Arc::clone(&origin));
+                once_saved(&prompts, move || node_listens(&app, &origin, &format!("http://{address}/qapps")));
+            }
             Event::StartedInProcess(local) => {
                 if let Some(state) = events_app.try_state::<node::scheme::Local>() {
                     state.started(local);
                 }
                 pdf::install_if_none(&events_app);
-                node_listens(&events_app, &origin, &format!("{}/qapps", node::scheme::NODE_ORIGIN));
+                let (app, origin) = (events_app.clone(), Arc::clone(&origin));
+                once_saved(&prompts, move || {
+                    node_listens(&app, &origin, &format!("{}/qapps", node::scheme::NODE_ORIGIN));
+                });
             }
-            Event::Failed(err) => start_failed(&events_app, &err),
+            Event::Failed(err) => {
+                let app = events_app.clone();
+                once_saved(&prompts, move || start_failed(&app, &err));
+            }
             Event::Stopped { restart: true } => events_app.request_restart(),
             Event::Stopped { restart: false } => events_app.exit(0),
         },
@@ -609,6 +618,29 @@ fn launch_node(app: &AppHandle, start: NodeStart) {
         }
     };
     *moqui_lib::sync::lock(&app.state::<NodeState>().node) = Some(node);
+}
+
+/// Send the window on with `go`, at once or, while a new seal's recovery shares are on the splash page, once the person
+/// has saved them: the node starts behind them, and neither its pages nor its failure may take them away. Never waits
+/// on the caller's thread, which is the node's.
+fn once_saved(prompts: &Arc<node::unlock::Prompts>, go: impl FnOnce() + Send + 'static) {
+    if !prompts.shows_shares() {
+        go();
+        return;
+    }
+    let prompts = Arc::clone(prompts);
+    let spawned = std::thread::Builder::new()
+        .name("moqui-desktop-shares".to_string())
+        .spawn(move || {
+            if prompts.shares_saved() {
+                go();
+            } else {
+                tracing::warn!("The recovery shares of this node's new seal were not saved, and are not shown again");
+            }
+        });
+    if let Err(err) = spawned {
+        tracing::error!("Could not wait for the recovery shares to be saved: {err}");
+    }
 }
 
 /// The node answers at `qapps` (its `/qapps`, on its loopback port or the app scheme): its origin may call the bridge's

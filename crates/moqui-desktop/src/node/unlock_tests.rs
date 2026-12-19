@@ -175,18 +175,39 @@ fn a_wrong_wallet_entry_is_replaced_by_the_typed_passphrase() {
 
 /// The new seal's shares are shown until said saved; a cancel (the node stopped, the app quitting) ends a wait.
 #[test]
-fn the_shares_wait_for_saved_and_a_cancel_ends_a_wait() {
+fn the_shares_stay_until_saved_while_the_node_goes_on_and_a_cancel_ends_a_wait() {
     let (answers, _) = answers(None);
     let recovery = Ask::Recovery {
         shares: vec!["one".to_string(), "two".to_string()],
         threshold: 3,
     };
-    let saved = ask_and_reply(&answers, recovery, |shown| {
-        assert_eq!(shown.to_json()["threshold"], 3);
-        assert!(answers_short().is_err());
-        Answer::Saved
+    // the node is answered at once, and the window waits
+    assert!(!answers.prompts().shows_shares());
+    assert_eq!(answers.answer(&recovery), Answer::Saved);
+    assert_eq!(answers.answer(&Ask::Opened), Answer::Saved);
+    let prompts = answers.prompts();
+    assert!(prompts.shows_shares());
+    assert_eq!(prompts.shown().unwrap().to_json()["threshold"], 3);
+    assert!(prompts
+        .answer(Answer::Passphrase("not an answer to it".to_string()))
+        .is_err());
+    let window = std::thread::spawn({
+        let prompts = Arc::clone(&prompts);
+        move || prompts.shares_saved()
     });
-    assert_eq!(saved, Answer::Saved);
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!window.is_finished(), "until they are saved");
+    prompts.answer(Answer::Saved).unwrap();
+    assert!(window.join().unwrap());
+    assert!(prompts.shown().is_none());
+
+    // a quit with them on the page: the window goes nowhere
+    assert_eq!(answers.answer(&recovery), Answer::Saved);
+    let quit = Arc::new(Prompts::default());
+    quit.show_shares(prompts.shown().unwrap(), &|| {});
+    quit.cancel();
+    assert!(!quit.shares_saved());
+    prompts.answer(Answer::Saved).unwrap();
 
     let asking = Arc::clone(&answers);
     let waiting = std::thread::spawn(move || asking.answer(&open("")));

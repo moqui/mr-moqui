@@ -39,8 +39,8 @@ process.
 - **Seal:** the app opens the node's seal in both modes (`src/node/unlock.rs`, `moqui_host::parent_seal`). A production
   node's first start makes a passphrase seal with a passphrase the app generates and keeps in the OS wallet (Keychain,
   Credential Manager, Secret Service; a development run only with `MOQUI_DESKTOP_KEY_STORE=os`), and the splash page
-  shows the recovery shares once, until the person says they are saved; they open the node where the wallet no longer
-  holds the passphrase (another computer, a reset). Later starts answer from the wallet. With no wallet, or an entry
+  shows the recovery shares once, until the person says they are saved, while the node goes on behind it and makes its
+  database; they open the node where the wallet no longer holds the passphrase (another computer, a reset). Later starts answer from the wallet. With no wallet, or an entry
   that does not open the seal, the splash page asks: for a passphrase to choose at the first start, else for the
   passphrase or the recovery shares; a typed passphrase that opens it goes into the wallet when there is one. Opened by
   its recovery shares, the seal gets a new passphrase at once (`rekey`, authorized by those shares), from the wallet or
