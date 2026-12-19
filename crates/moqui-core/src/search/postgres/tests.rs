@@ -364,6 +364,30 @@ fn a_day_partitioned_table_conflicts_on_its_key_and_does_not_set_it() {
     );
     assert!(!statement.contains(r#""f_start" = EXCLUDED"#), "{statement}");
     assert!(statement.contains(r#""f_name" = EXCLUDED."f_name""#), "{statement}");
+
+    let sql = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let tx = TransactionManager::new(
+        Arc::new(Recording(Arc::clone(&sql))),
+        crate::transaction::PoolConfig {
+            min: 0,
+            max: 2,
+            reserve: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let backend = PostgresBackend::open(tx, None).unwrap();
+    let create_metrics = backend.create_statements_for(&metrics, "\"search\".\"otel_metrics\"", None);
+    assert!(
+        create_metrics
+            .iter()
+            .any(|stmt| stmt.contains(r#"("f_granularity", "f_bucket_start")"#)),
+        "expected composite (granularity, bucket_start) index: {create_metrics:?}"
+    );
+    assert!(
+        !create_metrics.iter().any(|stmt| stmt.contains("USING gin (all_text)")),
+        "otel_metrics should skip all_text GIN index: {create_metrics:?}"
+    );
 }
 
 /// A database with no rows that records the statements it is sent.

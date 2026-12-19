@@ -470,7 +470,10 @@
         the dumps as they are; a physical backup is not sealed; SEC-CLI-114). Keep the identity apart from the
         backups: without it they do not restore. An encrypted mirror (mirrorEncrypt) seals such a dump again, to its
         own recipient. -->
-    <database-backup scheduled="" dir="" recipient=""/>
+    <!-- cron: the job's cron expression, set at each boot ("0 0 5 * * ?" is 5 am in the instance's time zone); empty
+        keeps the job's own. exclude-table-data: pg_dump patterns of the tables a dump keeps no rows of; empty is the bulk
+        telemetry tables (search.otel_spans*, otel_logs*, otel_metrics*, browser_replays*), "none" dumps every row. -->
+    <database-backup scheduled="" dir="" recipient="" cron="" exclude-table-data="" alert-webhook=""/>
 
     <!-- Default Properties: only set if there is no Java property or environment variable of the same name (or with underscores replaced by dots) -->
 
@@ -606,8 +609,18 @@
         <cache name="maps.provider.slots" type="local" expire-time-live="5" max-elements="20000" value-type="String"/>
     </cache-list>
     <!-- sample-ratio: the share of traces whose spans below the request or job root are kept, decided from the trace id.
-        At 0 every root span is kept, and the whole trace of an error or a slow root (the tail rule); 1 keeps every span. -->
+        At 0 the trace of an error or a slow root is kept (the tail rule); 1 keeps every span.
+        The volume rules bound what the tail rule keeps (docs/tools/Monitoring.md, Volume): root-sample-ratio of the
+        fast, successful request and job roots are stored (a visit's requests at visit-root-sample-ratio; a failed root
+        always); a root keeps a failed or slow trace whole once each kept-trace-interval-seconds, and at most
+        kept-traces-per-hour are kept whole, later ones keeping their failed and slow spans; a kept trace stores at most
+        kept-trace-spans child spans (failed, then slowest) and leaves out its statements that succeeded faster than
+        slow-statement-ms.
+        Retention deletes in batches of retention-batch-rows for at most retention-max-minutes an index. -->
     <telemetry enabled="true" sample-ratio="0" interval-seconds="60"
+            root-sample-ratio="0.01" visit-root-sample-ratio="0.1" kept-trace-interval-seconds="3600" kept-traces-per-hour="4"
+            kept-trace-spans="32" slow-statement-ms="10"
+            retention-batch-rows="5000" retention-max-minutes="30"
             queue-records="8192" queue-bytes="33554432" tail-traces="1024" tail-trace-spans="512"
             span-retention-days="7" log-retention-days="7" error-retention-days="90"
             minute-retention-days="7" hour-retention-days="90" day-retention-days="730" annotation-retention-days="730"

@@ -55,10 +55,12 @@ function as(userId, name, parameters) {
 }
 function clean() {
     sys(() => {
+        for (const entity of ["moqui.agent.code.AgentRunOutput", "moqui.agent.code.AgentRunRecord"])
+            ec.entity.find(entity).condition("runId", "like", "agcspec-%").deleteAll()
         for (const entity of ["moqui.agent.code.AgentCodeChange", "moqui.agent.code.AgentConversationUser"])
-            ec.entity.find(entity).condition("conversationId", "in", [THREAD, THREAD2]).deleteAll()
+            ec.entity.find(entity).condition("conversationId", "in", [THREAD, THREAD2, "agcspec-run-thread"]).deleteAll()
         ec.entity.find("moqui.agent.code.AgentCodeCommand").condition("commandId", "like", "agcspec-%").deleteAll()
-        ec.entity.find("moqui.agent.AgentConversation").condition("conversationId", "in", [THREAD, THREAD2]).deleteAll()
+        ec.entity.find("moqui.agent.AgentConversation").condition("conversationId", "in", [THREAD, THREAD2, "agcspec-run-thread"]).deleteAll()
         ec.entity.find("moqui.security.UserPreference").condition("userId", OWNER).condition("preferenceKey", "like", "code.%").deleteAll()
         ec.entity.find(PREFERENCE).condition("settingKey", "in", [FETCH_KEY, POLICY_KEY]).deleteAll()
     })
@@ -215,5 +217,82 @@ feature("while the /agentws switch is off the services refuse, though the user h
         snapshot.result.snapshot == null
         settings.errors.includes("Agent Code is off")
         descriptor.errors.includes("Agent Code is off")
+    }
+})
+
+feature("run outputs belong to the recorder and an administrator can only read another user's runs", {
+    when() {
+        const api = "org.moqui.code.RunDatasetServices."
+        const runId = "agcspec-run"
+        const projectId = "agcspec-project"
+        const threadId = "agcspec-run-thread"
+        const thread = as(OWNER, CMD, {command: {type: "thread.create", commandId: "agcspec-run-create", threadId, title: "Run", runtimeMode: "read-only"}})
+        const run = {runId, projectId, userId: OTHER, conversationId: threadId, outputs: [{contentText: "original"}]}
+        const record = (user, data) => as(user, api + "record#AgentRun", {run: data})
+        const get = user => as(user, api + "get#AgentRun", {runId})
+        const list = user => as(user, api + "list#AgentRuns", {projectId, limit: 1})
+        const first = record(OWNER, run)
+        const retry = record(OWNER, run)
+        const update = record(OWNER, {runId, purpose: "updated"})
+        const denied = record(OTHER, {runId, purpose: "replaced"})
+        const adminWrite = record(ADMIN, {runId, outputs: [{contentText: "admin"}]})
+        const foreignThread = record(OTHER, {...run, runId: "agcspec-foreign"})
+        const oversized = record(OWNER, {runId, outputs: Array.from({length: 257}, () => ({contentText: "x"}))})
+        const badDigest = record(OWNER, {runId, outputs: [{contentText: "altered", sha256: "wrong"}]})
+        const result = {thread, first, retry, update, denied, adminWrite, foreignThread, oversized, badDigest, owner: get(OWNER), admin: get(ADMIN),
+            other: get(OTHER), hidden: list(OTHER), visible: list(ADMIN)}
+        record(OTHER, {runId: "agcspec-second", projectId})
+        return {...result, filtered: list(OWNER)}
+    },
+    then({thread, first, retry, update, denied, adminWrite, foreignThread, oversized, badDigest, owner, admin, other, hidden, visible, filtered}) {
+        thread.errors == ""
+        first.errors == ""
+        first.result.storedOutputs == 1
+        retry.result.skippedDuplicates == 1
+        update.errors == ""
+        denied.errors != ""
+        adminWrite.errors != ""
+        foreignThread.errors != ""
+        oversized.errors != ""
+        badDigest.errors != ""
+        owner.result.run.userId == OWNER
+        owner.result.run.purpose == "updated"
+        owner.result.outputs.length == 1
+        admin.result.outputs[0].contentText == "original"
+        other.errors != ""
+        hidden.result.runs.length == 0
+        visible.result.runs[0].userId == OWNER
+        filtered.result.runs[0].userId == OWNER
+    }
+})
+
+feature("simultaneous appends serialize on the run and a competing user cannot take ownership", {
+    when() {
+        const api = "org.moqui.code.RunDatasetServices."
+        const runId = "agcspec-concurrent"
+        const created = as(OWNER, api + "record#AgentRun", {run: {runId}})
+        const writes = parallel(3, (n, args) => {
+            ec.user.internalLoginUser(args.users[n].toLowerCase())
+            try {
+                const run = {runId: args.runId, outputs: [{contentText: "worker-" + n}]}
+                const result = ec.service.sync().name(args.service).parameters({run}).call()
+                return result && result.storedOutputs == 1 && !ec.message.hasError()
+            } catch (err) {
+                return false
+            } finally {
+                ec.message.clearAll()
+                ec.user.logoutUser()
+            }
+        }, {users: [OWNER, OTHER, OWNER], runId, service: api + "record#AgentRun"}, {transaction: false})
+        return {created, writes, read: as(OWNER, api + "get#AgentRun", {runId})}
+    },
+    then({created, writes, read}) {
+        created.errors == ""
+        writes[0] == true
+        writes[1] == false
+        writes[2] == true
+        read.result.run.userId == OWNER
+        read.result.outputs.length == 2
+        read.result.outputs.every(output => output.contentText != "worker-1")
     }
 })

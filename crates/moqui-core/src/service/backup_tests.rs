@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use moqui_lib::object::Value;
 
-use super::{backup_dir, mirror_options, paused_for, MirrorOptions, Transport};
+use super::{backup_dir, cron_for, mirror_options, paused_for, MirrorOptions, Transport};
 use crate::context::ExecutionContextFactory;
 
 /// Where a whole-database archive goes is its download (plans/archive/Security-Review-Medium.md SEC-TLS-83): a caller without
@@ -122,6 +122,40 @@ fn the_schedule_property_runs_or_pauses_the_job_and_otherwise_leaves_it() {
 }
 
 #[test]
+fn the_cron_property_sets_a_valid_expression_and_otherwise_leaves_the_job() {
+    assert_eq!(cron_for(" 0 0 5 * * ? "), Ok(Some("0 0 5 * * ?".to_string())));
+    assert_eq!(cron_for(""), Ok(None));
+    assert!(cron_for("at five").is_err());
+
+    let facade = crate::testing::open();
+    facade.set_disable_fk_create(true);
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let mut job = facade.make_value(super::SERVICE_JOB).unwrap();
+    job.set("jobName", Value::string(super::BACKUP_JOB));
+    job.set(
+        "serviceName",
+        Value::string("org.moqui.impl.ServerServices.backup#EmbeddedDatabase"),
+    );
+    job.set("cronExpression", Value::string("0 0 1 * * ?"));
+    job.create(&facade).unwrap();
+    for expression in ["0 0 5 * * ?", "at five", ""] {
+        super::apply_cron_property(&facade, expression);
+        let saved = facade
+            .find(super::SERVICE_JOB)
+            .unwrap()
+            .eq("jobName", Value::string(super::BACKUP_JOB))
+            .use_cache(false)
+            .one()
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.get("cronExpression"), Some(&Value::string("0 0 5 * * ?")));
+    }
+}
+
+#[test]
 fn the_mirror_flags_pick_the_transport_and_the_encryption() {
     let params = |pairs: &[(&str, Value)]| -> BTreeMap<String, Value> {
         pairs.iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect()
@@ -215,4 +249,24 @@ fn a_mirror_refuses_a_disabled_remote_and_keeps_a_public_one_off_internal_addres
     let seen = connector.seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
     assert!(seen[0].deny_internal);
+}
+
+#[test]
+fn failure_alert_sends_only_counts_and_requires_https_and_success() {
+    let url = "https://hooks.example/secret";
+    for (errors, mirror) in [(1, false), (0, true), (2, true)] {
+        assert!(super::deliver_alert(url, errors, mirror, |body| {
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+                serde_json::json!({"event":"backup_failed", "backupErrors":errors,"mirrorFailed":mirror})
+            );
+            Some(204)
+        }));
+    }
+    for status in [None, Some(301), Some(503)] {
+        assert!(!super::deliver_alert(url, 1, false, |_| status));
+    }
+    assert!(!super::deliver_alert("http://hooks.example", 1, false, |_| panic!(
+        "HTTP sent"
+    )));
 }

@@ -13,6 +13,10 @@ use crate::search::{SearchFacade, SearchRequest, SortField, Target};
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
 const MAX_GROUPS: usize = 100_000;
+/// The rows one retention batch deletes (`telemetry@retention-batch-rows`).
+const RETENTION_BATCH_ROWS: i64 = 5000;
+/// How long one retention run deletes from one index (`telemetry@retention-max-minutes`).
+const RETENTION_MAX_MINUTES: i64 = 30;
 
 /// Delete each independent index/granularity even if one retention operation fails. A day-partitioned table first
 /// drops the days wholly past retention, then deletes the rows left (the default partition and the cutoff's own day),
@@ -27,6 +31,18 @@ pub fn retain(factory: &ExecutionContextFactory) -> Result<Document, Error> {
     for index in crate::search::telemetry::TELEMETRY_INDEXES {
         facade.maintain_partitions(index);
     }
+    // The rows past retention are deleted in batches, each its own transaction: one statement over a large table ran
+    // past the statement timeout, was cancelled and deleted nothing, so the table grew without bound. A run deletes
+    // for at most retention-max-minutes an index; the next run goes on.
+    let batch = factory
+        .conf_number::<i64>("telemetry", "retention-batch-rows", RETENTION_BATCH_ROWS)
+        .clamp(1, 1_000_000) as usize;
+    let budget = std::time::Duration::from_secs(
+        factory
+            .conf_number::<i64>("telemetry", "retention-max-minutes", RETENTION_MAX_MINUTES)
+            .max(1) as u64
+            * 60,
+    );
     for (index, time, setting, default, granularity) in [
         ("otel_spans", "start", "span-retention-days", 7, None),
         ("otel_logs", "timestamp", "log-retention-days", 7, None),
@@ -66,7 +82,8 @@ pub fn retain(factory: &ExecutionContextFactory) -> Result<Document, Error> {
         if let Some(granularity) = granularity {
             filters.push(Query::eq("granularity", Value::string(granularity)));
         }
-        match facade.delete_matching(&Target::Index(index.to_string()), &Query::all(filters)) {
+        match facade.delete_matching_in_batches(&Target::Index(index.to_string()), &Query::all(filters), batch, budget)
+        {
             Ok(count) => deleted += count,
             Err(error) => {
                 failed += 1;

@@ -68,8 +68,10 @@
 
     <!-- For development, record more: screen content as spans, and entity frame times as metrics. Screens, transitions
         and services have both by default. Set moqui_conf__telemetry__sample_ratio=1 to keep every span, not only those of error and
-        slow traces. -->
-    <telemetry>
+        slow traces. Development stores every root and keeps each kept trace whole, with its statements (the volume
+        rules off). -->
+    <telemetry root-sample-ratio="1" visit-root-sample-ratio="1" kept-trace-interval-seconds="0" kept-traces-per-hour="0"
+            kept-trace-spans="0" slow-statement-ms="0">
         <artifact type="AT_XML_SCREEN_CONTENT" spans="true" metrics="true"/>
         <artifact type="AT_ENTITY" spans="false" metrics="true"/>
         <!-- OTLP over gRPC over HTTP/2 on the HTTPS listener -->

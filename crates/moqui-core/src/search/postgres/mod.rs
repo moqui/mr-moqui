@@ -844,10 +844,18 @@ impl PostgresBackend {
                 "all_text tsvector GENERATED ALWAYS AS (jsonb_to_tsvector({config}, body, '[\"string\",\"numeric\"]')) STORED"
             ),
         ];
-        let mut indexes = vec![
-            format!("CREATE INDEX ON {table} USING gin (all_text)"),
-            format!("CREATE INDEX ON {table} (indexed_at)"),
-        ];
+        let is_metrics = mapping.document_id == crate::search::telemetry::METRICS;
+        let mut indexes = vec![format!("CREATE INDEX ON {table} (indexed_at)")];
+        if !is_metrics {
+            indexes.insert(0, format!("CREATE INDEX ON {table} USING gin (all_text)"));
+        } else {
+            // Supports rollup_metrics boundary() and period scans without full-table timeouts.
+            indexes.push(format!(
+                "CREATE INDEX ON {table} ({}, {})",
+                column("granularity"),
+                column("bucket_start")
+            ));
+        }
         for (name, field) in &mapping.root.fields {
             let Some(sql_type) = column_type(field.kind) else {
                 continue;
@@ -1609,6 +1617,26 @@ impl SearchBackend for PostgresBackend {
     fn delete_matching(&self, mapping: &DocumentMapping, filter: &Query) -> Result<u64, Error> {
         let compiler = Compiler::with_text(mapping, &self.text);
         let mut sql = Sql::new(format!("DELETE FROM {} WHERE ", self.table(mapping)));
+        sql.append(compiler.where_sql(filter)?);
+        self.tx.run(TransactionAttribute::UseOrBegin, None, || {
+            self.tx.with_connection(|conn| conn.execute(&sql.text, &sql.params))
+        })
+    }
+
+    /// Use the whole primary key. Two partitions may have matching rows with the same document id,
+    /// and deleting both for a single selected id would exceed the batch limit.
+    fn delete_matching_limit(&self, mapping: &DocumentMapping, filter: &Query, limit: usize) -> Result<u64, Error> {
+        let compiler = Compiler::with_text(mapping, &self.text);
+        let table = self.table(mapping);
+        let key = partitions::Split::of(mapping)
+            .filter(|_| self.is_partitioned(mapping))
+            .map(|split| split.conflict_target())
+            .unwrap_or_else(|| "doc_id".to_owned());
+        let mut sql = Sql::new(format!(
+            "DELETE FROM {table} WHERE ({key}) IN (SELECT {key} FROM {table} WHERE "
+        ));
+        sql.append(compiler.where_sql(filter)?);
+        sql.push(&format!(" LIMIT {}) AND ", limit.max(1)));
         sql.append(compiler.where_sql(filter)?);
         self.tx.run(TransactionAttribute::UseOrBegin, None, || {
             self.tx.with_connection(|conn| conn.execute(&sql.text, &sql.params))
