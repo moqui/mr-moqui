@@ -631,6 +631,11 @@ psql; `./moq build` runs it the first time. curl uses `https_proxy` when it is s
 A plain `cargo build` of a package with embedded Postgres asks for it.
 `scripts/pg-payload.sh check` checks an archive, and every one staged under `target/`, for psql and readline.
 
+`pgvector` for the embedded Postgres is a second, small archive beside it. `scripts/pg-payload.sh pgvector` builds
+the pinned version against the Postgres archive with the C compiler and `make`, and `./moq build` runs it the first
+time; `MOQUI_PGVECTOR=0` builds without it, and a build that cannot make it goes on with a warning and no vector
+search on the embedded database ([Vector-Search.md](data/Vector-Search.md#pgvector)).
+
 ### Embedded runtime and programs
 
 Every binary carries part of the runtime (`crates/moqui-embedded`), which a runtime reads where it has no file of its

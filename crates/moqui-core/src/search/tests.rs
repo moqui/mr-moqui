@@ -71,6 +71,8 @@ struct EmbedStore {
     pending: Vec<&'static str>,
     stored: Mutex<Vec<String>>,
     failed: Mutex<Vec<String>>,
+    /// The stamp each call was made with: `search`, `pending`, `backlog`, `store` or `failed`, a colon, the stamp.
+    stamps: Mutex<Vec<String>>,
 }
 
 impl SearchBackend for EmbedStore {
@@ -84,10 +86,11 @@ impl SearchBackend for EmbedStore {
         &self,
         _mappings: &[Arc<DocumentMapping>],
         _vector: &[f32],
-        _model: &str,
+        model: &str,
         _filter: Option<&Query>,
         _limit: usize,
     ) -> Result<Vec<SearchHit>, Error> {
+        lock(&self.stamps).push(format!("search:{model}"));
         Ok(Vec::new())
     }
     fn ensure_index(&self, _mapping: &DocumentMapping) -> Result<(), Error> {
@@ -125,9 +128,10 @@ impl SearchBackend for EmbedStore {
     fn pending_embeddings(
         &self,
         _mapping: &DocumentMapping,
-        _model: &str,
+        model: &str,
         _limit: usize,
     ) -> Result<Vec<semantic::PendingEmbedding>, Error> {
+        lock(&self.stamps).push(format!("pending:{model}"));
         Ok(self
             .pending
             .iter()
@@ -143,20 +147,26 @@ impl SearchBackend for EmbedStore {
         _mapping: &DocumentMapping,
         id: &str,
         _seen: &str,
-        _model: &str,
+        model: &str,
         _vector: &[f32],
     ) -> Result<bool, Error> {
         lock(&self.stored).push(id.to_string());
+        lock(&self.stamps).push(format!("store:{model}"));
         Ok(true)
+    }
+    fn embedding_backlog(&self, _mapping: &DocumentMapping, model: &str) -> Result<u64, Error> {
+        lock(&self.stamps).push(format!("backlog:{model}"));
+        Ok(self.pending.len() as u64)
     }
     fn mark_embedding_failed(
         &self,
         _mapping: &DocumentMapping,
         id: &str,
         _seen: &str,
-        _model: &str,
+        model: &str,
     ) -> Result<bool, Error> {
         lock(&self.failed).push(id.to_string());
+        lock(&self.stamps).push(format!("failed:{model}"));
         Ok(true)
     }
 }
@@ -195,10 +205,11 @@ fn embed_with(pending: Vec<&'static str>) -> (Result<usize, Error>, Vec<String>,
         pending,
         stored: Mutex::new(Vec::new()),
         failed: Mutex::new(Vec::new()),
+        stamps: Mutex::new(Vec::new()),
     });
     let facade = SearchFacade::new(Arc::clone(&store) as Arc<dyn SearchBackend>, crate::testing::open());
     facade.set_embedder(Some(Arc::new(PickyModel)));
-    let result = facade.embed_pending(&Target::Documents(vec![telemetry::LOGS.to_string()]), 10, 100);
+    let result = facade.embed_pending(&Target::Documents(vec![telemetry::LOGS.to_string()]), 10);
     let stored = lock(&store.stored).clone();
     let failed = lock(&store.failed).clone();
     (result, stored, failed)
@@ -212,6 +223,7 @@ fn a_definition_write_refreshes_the_cached_mappings() {
         pending: Vec::new(),
         stored: Mutex::new(Vec::new()),
         failed: Mutex::new(Vec::new()),
+        stamps: Mutex::new(Vec::new()),
     });
     let entity = crate::testing::open();
     let facade = SearchFacade::new(Arc::clone(&store) as Arc<dyn SearchBackend>, entity.clone());
@@ -235,6 +247,124 @@ fn a_document_the_model_fails_on_is_marked_and_the_rest_embed() {
     let (result, stored, failed) = embed_with(vec!["poison one", "poison two"]);
     assert!(result.unwrap_err().message().contains("cannot read poison"));
     assert!(stored.is_empty() && failed.is_empty());
+}
+
+/// Records each text it is given, by the call it came in.
+#[derive(Default)]
+struct KindModel {
+    seen: Mutex<Vec<String>>,
+}
+
+impl KindModel {
+    fn note(&self, call: &str, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+        let mut seen = lock(&self.seen);
+        Ok(texts
+            .iter()
+            .map(|text| {
+                seen.push(format!("{call}:{text}"));
+                vec![1.0, 0.0]
+            })
+            .collect())
+    }
+}
+
+impl semantic::Embedder for KindModel {
+    fn model(&self) -> &str {
+        "kind"
+    }
+    fn dimensions(&self) -> usize {
+        2
+    }
+    fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+        self.note("embed", texts)
+    }
+    fn embed_for_site_index(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+        self.note("index", texts)
+    }
+    fn embed_quick(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+        self.note("quick", texts)
+    }
+    fn embed_query(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+        self.note("query", texts)
+    }
+}
+
+/// Stored vectors carry a stamp of the model and of the settings that change a document's vector, and a search
+/// compares only with vectors of the same stamp. A query goes to the embedder as a query, unless the conf has a query
+/// prefix: then the prefix is the model's instruction and the text goes as it is.
+#[test]
+fn documents_and_queries_are_embedded_under_one_stamp() {
+    let store = Arc::new(EmbedStore {
+        pending: vec!["a long saved record"],
+        stored: Mutex::new(Vec::new()),
+        failed: Mutex::new(Vec::new()),
+        stamps: Mutex::new(Vec::new()),
+    });
+    let model = Arc::new(KindModel::default());
+    let facade = SearchFacade::new(Arc::clone(&store) as Arc<dyn SearchBackend>, crate::testing::open());
+    facade.set_embedder(Some(Arc::clone(&model) as semantic::SharedEmbedder));
+    let target = Target::Documents(vec![telemetry::LOGS.to_string()]);
+    let search = |text: &str| {
+        let mut request = SearchRequest::new(Query::MatchAll);
+        request.retrieval = Retrieval::Semantic(hybrid::HybridOptions {
+            text: text.to_string(),
+            ..hybrid::HybridOptions::default()
+        });
+        facade.search(&target, &request).unwrap();
+    };
+
+    // The defaults: the stamp is the model's name, as vectors stored before the stamp had.
+    assert_eq!(facade.embedding_stamp().as_deref(), Some("kind"));
+    assert_eq!(
+        facade.embedding_backlog(&target).unwrap(),
+        [(telemetry::LOGS.to_string(), 1)]
+    );
+    assert_eq!(facade.embed_pending(&target, 10).unwrap(), 1);
+    search("payroll");
+    assert_eq!(
+        std::mem::take(&mut *lock(&store.stamps)),
+        ["backlog:kind", "pending:kind", "store:kind", "search:kind"]
+    );
+    assert_eq!(
+        std::mem::take(&mut *lock(&model.seen)),
+        ["index:a long saved record", "query:payroll"]
+    );
+
+    // A document prefix and a shorter limit make other vectors, so another stamp; the query prefix does not.
+    facade.set_semantic(semantic::SemanticSettings {
+        query_prefix: "Query: ".to_string(),
+        document_prefix: "passage: ".to_string(),
+        max_chars: 6,
+    });
+    let stamp = facade.embedding_stamp().unwrap();
+    assert!(
+        stamp.starts_with("kind#") && stamp.len() == "kind#".len() + 8,
+        "{stamp}"
+    );
+    assert_eq!(facade.embed_pending(&target, 10).unwrap(), 1);
+    search("payroll");
+    assert_eq!(
+        std::mem::take(&mut *lock(&store.stamps)),
+        [
+            format!("pending:{stamp}"),
+            format!("store:{stamp}"),
+            format!("search:{stamp}")
+        ]
+    );
+    assert_eq!(
+        std::mem::take(&mut *lock(&model.seen)),
+        ["index:passage: a long", "quick:Query: payroll"]
+    );
+    facade.set_semantic(semantic::SemanticSettings {
+        query_prefix: String::new(),
+        ..facade.semantic_settings()
+    });
+    assert_eq!(facade.embedding_stamp().unwrap(), stamp);
+
+    // The older call sets the prefixes and leaves the limit.
+    facade.set_prefixes("", "");
+    assert_eq!(facade.semantic_settings().max_chars, 6);
+    assert_ne!(facade.embedding_stamp().unwrap(), stamp);
 }
 
 #[test]
@@ -429,6 +559,7 @@ fn only_the_sites_index_is_embedded_without_the_callers_rule() {
             pending: vec!["a saved record"],
             stored: Mutex::new(Vec::new()),
             failed: Mutex::new(Vec::new()),
+            stamps: Mutex::new(Vec::new()),
         });
         let facade = SearchFacade::new(store as Arc<dyn SearchBackend>, crate::testing::open());
         facade.set_embedder(Some(Arc::clone(&model) as semantic::SharedEmbedder));
@@ -448,7 +579,7 @@ fn only_the_sites_index_is_embedded_without_the_callers_rule() {
         let ranked = facade.rank_texts("payroll", &["SECRET payroll row".to_string()], 5);
         assert_eq!(ranked.is_err(), held);
         assert_eq!(asked(), (if held { 1 } else { 2 }, 0));
-        assert_eq!(facade.embed_pending(&target, 10, 100).unwrap(), 1);
+        assert_eq!(facade.embed_pending(&target, 10).unwrap(), 1);
         assert_eq!(asked(), (0, 1));
     }
 }

@@ -412,6 +412,12 @@ pub static CATALOG: &[Unit] = &[
                 Class::Restart("the entity model reads them when it is opened"),
             ),
             sequence("load-data", Class::Live),
+            // how type="vector" entity fields are embedded (docs/data/Vector-Search.md)
+            keyed(
+                "embedding-profile",
+                &["name"],
+                Class::Restart("the vector columns and their embedders are set up at boot"),
+            ),
         ]),
     single(
         "database-list",

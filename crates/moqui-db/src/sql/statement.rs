@@ -557,9 +557,12 @@ fn select_list(entity: &EntityDefinition, dialect: &Dialect, fields: &[FieldRef]
     let all: Vec<FieldRef>;
     let fields = if fields.is_empty() {
         // Not with a `text-fts` field: its table has the generated full-text column, which is no field.
-        if entity.fields.iter().all(|field| {
-            physical_column_name(dialect, &field.column_name) == field.name && field.field_type != FTS_TYPE
-        }) {
+        // Nor with a vector field: its columns are no fields either, and a vector is large.
+        if entity.vectors.is_empty()
+            && entity.fields.iter().all(|field| {
+                physical_column_name(dialect, &field.column_name) == field.name && field.field_type != FTS_TYPE
+            })
+        {
             return "*".to_string();
         }
         all = entity.fields.iter().map(|field| FieldRef::new(&field.name)).collect();
@@ -624,7 +627,11 @@ pub fn count_with(
     Ok(out.finish())
 }
 
-fn where_clause(out: &mut Writer<'_>, entity: &EntityDefinition, condition: Option<&Condition>) -> Result<(), Error> {
+pub(crate) fn where_clause(
+    out: &mut Writer<'_>,
+    entity: &EntityDefinition,
+    condition: Option<&Condition>,
+) -> Result<(), Error> {
     let Some(condition) = condition else {
         return Ok(());
     };

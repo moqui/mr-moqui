@@ -77,6 +77,30 @@ along with this software (see the LICENSE.md file). If not, see
         <parameters parameterName="daysToKeep" parameterValue="90"/>
     </moqui.service.job.ServiceJob>
 
+    <!-- Makes the vectors of semantic and hybrid search: documents indexed or changed since their vector was made, and
+         every document after the embedding model or how its text is made changed. Returns at once unless
+         search-facade/semantic is enabled with pgvector and an embedder, so it costs nothing where that is off. A run
+         embeds at most batch documents of each document type a round, maxRounds rounds. A success is not kept. -->
+    <moqui.service.job.ServiceJob jobName="embed_PendingDocuments_frequent"
+            description="Embed search documents that wait for a vector"
+            serviceName="org.moqui.search.SearchServices.embed#PendingDocuments"
+            cronExpression="30 0/2 * * * ?" paused="N" errorHistoryOnly="Y" transactionTimeout="1800">
+        <parameters parameterName="batch" parameterValue="100"/>
+        <parameters parameterName="maxRounds" parameterValue="10"/>
+    </moqui.service.job.ServiceJob>
+
+    <!-- Fills the entities' type="vector" fields that name embed-from (docs/data/Vector-Search.md): rows written since
+         their vector was made, and every row after the embedding model changed. Returns at once when no such field is
+         available (no pgvector, no profile or no embedder), so it costs nothing where the feature is not used. A run
+         embeds at most limit rows of each field a round, maxRounds rounds. A success is not kept. -->
+    <moqui.service.job.ServiceJob jobName="embed_PendingVectors_frequent"
+            description="Embed entity rows whose vector field waits"
+            serviceName="org.moqui.EntityServices.embed#PendingVectors"
+            cronExpression="45 0/2 * * * ?" paused="N" errorHistoryOnly="Y" transactionTimeout="1800">
+        <parameters parameterName="limit" parameterValue="200"/>
+        <parameters parameterName="maxRounds" parameterValue="10"/>
+    </moqui.service.job.ServiceJob>
+
     <!-- Paused. Set paused to N to run. The counts are how many archives to keep. With this nightly cron, 7 dailies
          is 7 nights. Yearly stays unlimited until yearlyCount is set. plans/PostgresBackup.md -->
     <moqui.service.message.SystemMessageType systemMessageTypeId="EmbeddedDbBackup"

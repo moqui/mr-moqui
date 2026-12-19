@@ -69,7 +69,12 @@ impl Part {
                 let (index, blob) = moqui_embedded::packed();
                 Some(vec![index, blob])
             }
-            Self::Postgres => crate::db::embedded::archive().map(|(bytes, _)| vec![bytes]),
+            // pgvector is unpacked over the Postgres install, so it is part of what `postgres` names
+            Self::Postgres => crate::db::embedded::archive().map(|(bytes, _)| {
+                let mut parts = vec![bytes];
+                parts.extend(crate::db::embedded::pgvector().map(|(bytes, _)| bytes));
+                parts
+            }),
             Self::OpenSearch => moqui_embedded::programs::opensearch().map(|archive| vec![archive.bytes]),
             Self::Chromium => moqui_embedded::programs::chromium().map(|archive| vec![archive.bytes]),
         }

@@ -544,6 +544,11 @@ Records by entity name: finds, values, lists, conditions, and the data loader an
 | `sequencedIdPrimary(seqName, staggerMax, bankSize)` | The next id of a sequence name, as text. No stagger is 0, no bank size 50 |
 | `tempSetSequencedIdPrimary(seqName, nextSeqNum, bankSize)` | Pins the next ids of an entity or sequence name to `nextSeqNum` through `nextSeqNum + bankSize`, for the whole server. For tests |
 | `tempResetSequencedIdPrimary(seqName)` | The next id of the sequence comes from the database again |
+| `vectorStatus(entityName, fieldName)` | Whether a `type="vector"` field can be used now: `{entityName, fieldName, available, reason, profile, dimensions, frameworkFilled, embedsText}` ([Vector-Search.md](../data/Vector-Search.md)) |
+| `vectorFields()` | That status for every vector field of the entity model |
+| `setVector(entityName, pk, fieldName, value)` | Sets the vector of one row of a field with no `embed-from`: an array of numbers, text to embed, or null to clear. `pk` is a map, or the one value of a one-key entity. True when the row was there. Needs update authorization |
+| `embedPendingVectors({entityName, fieldName, limit})` | One round of the vector fill job, as `[{entityName, fieldName, read, embedded, unchanged, empty, failed, skipped, error}]`; with no field named, every framework-filled field that is available |
+| `vectorBacklog({entityName, fieldName})` | How many rows wait for the fill job, as `[{entityName, fieldName, pending}]` |
 | `conditionFactory`, `getConditionFactory()` | The condition factory ([Conditions](#conditions)) |
 | `getDataDocuments(dataDocumentId, condition, fromUpdateStamp, thruUpdateStamp)` | The documents of a `DataDocument`, as plain objects; the condition is one of the factory or a map of alias to value |
 | `getEntityDataDocument()` | Java's `EntityDataDocument`: `getDataDocuments(id, condition, from, thru)`, `writeDocumentsToFile(path, ids, condition, from, thru, pretty)`, `writeDocumentsToDirectory(...)`, `writeDocumentsToWriter(writer, ...)`; each write gives the count |
@@ -598,6 +603,8 @@ full key as `condition(field, value)`, never in the key's map.
 | `copy()` | A copy of the find, so a page's `list()` and the `count()` of all rows can both run |
 | `one()` | The one value, or null |
 | `oneMaster(master)` | The value with the related records of a master definition (`default`), as a plain object; null for none |
+| `nearest(fieldName, options)` | The rows nearest to a text or vector by a `type="vector"` field, nearest first, among the rows the conditions allow: `options` is the text, an array of numbers, or `{text | vector, limit, minScore}`. The find then has its own order and limit, and `list()` is its only run ([Vector-Search.md](../data/Vector-Search.md)) |
+| `nearestScores()` | The cosine similarity of each row of the last `list()` of a nearest find, in the rows' order |
 | `list()` | The rows ([EntityList](#entitylist)) |
 | `listMaster(master)` | Each row with the related records of a master definition, as plain objects |
 | `iterator()` | The rows through a database cursor ([EntityListIterator](#entitylistiterator)) |
@@ -1273,7 +1280,9 @@ is `documentType` (one id, a comma separated list or a list) or `indexName`.
 | `ensureIndex(target)`, `dropIndex(target)` | Makes or drops the index of a target; how many document types |
 | `indexExists(target)` | Whether the index is there |
 | `documentTypes(target)` | The document ids of a type name or an options map |
-| `embedPending(options)` | Stores embeddings for `{indexName or documentType, batch, maxChars}`; how many |
+| `embedPending(options)` | Stores embeddings for `{indexName or documentType, batch}`, or for every indexed document type when neither is given; how many. The text limit is the conf's semantic `max-chars` |
+| `embeddingBacklog(options)` | `[{documentType, pending}]`: how many documents of each type wait for an embedding (`{indexName or documentType}`, or every type) |
+| `embeddingStamp()` | The stamp vectors are stored under now: the embedder, plus the document prefix and text limit when they are not the defaults; `null` with no embedder |
 | `hasEmbedder()` | Whether an embedding model is installed |
 | `rankTexts(options)` | Ranks the `texts` of `{query, texts, limit}` (default 10) against `query` by meaning and words: `[{index, score, meaning, words}]`, best first, `index` the text's position. Needs an embedder (`search-facade semantic`); an empty query only embeds the texts, which are kept in memory for later calls. See [Semantic find](../ui/Semantic-Find.md) |
 | `processFeedPending(ids, stuckMinutes)` | Delivers the pending data feed rows of the ids, or every one: `{documentsIndexed, documentsDeleted, rowsDone, rowsLeft, rowsHeld, rowsStuck, rowsPending, oldestPendingSeconds, stuckError}` |

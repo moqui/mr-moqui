@@ -384,7 +384,9 @@ impl EntityFacade {
                 .filter(|first| names.all(|name| name == *first))
                 .map(|name| Arc::from(if name == "postgres" { "postgresql" } else { name }))
         };
-        Ok(Self {
+        // read before the model is kept, so a profile that cannot be stored stops the start with its reason
+        let embedding_profiles = super::vector::profiles_from_conf(conf.first_named("entity-facade").as_ref())?;
+        let facade = Self {
             inner: Arc::new(Inner {
                 model: SharedModel::new(model, conf.write_string()),
                 framework_dir: framework_dir.to_path_buf(),
@@ -415,7 +417,9 @@ impl EntityFacade {
                 tables: super::meta::TableState::default(),
                 derived: super::derived::DerivedDefinitions::default(),
             }),
-        })
+        };
+        facade.set_embedding_profiles(embedding_profiles);
+        Ok(facade)
     }
 
     /// The framework directory this facade was opened from.

@@ -668,18 +668,20 @@ fn the_entity_members_keep_their_names_and_lengths() {
     let got = crate::script::eval_value(probe).unwrap();
     let expected = [
         "checkTables/1 clearEntityDefinitionFromCache/0 clearQueryStats/0 createAllAutoReverseManyRelationships/0 \
-         createBulk/1 fastFindOne/3 find/1 findOneXml/5 formatFieldString/3 getAllEntitiesInfo/0 getAllEntityInfo/0 \
+         createBulk/1 embedPendingVectors/0 fastFindOne/3 find/1 findOneXml/5 formatFieldString/3 \
+         getAllEntitiesInfo/0 getAllEntityInfo/0 \
          getAllEntityNames/0 getAllEntityNamesWithMaster/0 getAllEntityRelatedFields/3 getConditionFactory/0 \
          getDataDocuments/1 getDatabaseConfName/1 getDatabaseTimeZone/0 getDatasourceGroupNames/0 getEecaRuleCount/0 \
          getEecaRulesByEntityName/0 getEntityDataDocument/0 getEntityDefinition/1 getEntityGroupName/1 \
          getQueryStatsList/0 getValueListFromPlainMap/2 isEntityDefined/0 isTxCacheActive/0 lockGrantPeriods/3 \
          makeDataLoader/0 makeDataWriter/0 makeValue/1 runSqlCountConf/3 runSqlStatement/2 runSqlUpdateConf/2 sequencedIdPrimary/1 \
-         startTxCacheDb/1 stopTxCache/0 tempResetSequencedIdPrimary/1 tempSetSequencedIdPrimary/3 \
-         testConfConnection/1",
+         setVector/4 startTxCacheDb/1 stopTxCache/0 tempResetSequencedIdPrimary/1 tempSetSequencedIdPrimary/3 \
+         testConfConnection/1 vectorBacklog/0 vectorFields/0 vectorStatus/2",
         "condition/1 conditionDate/2 conditionToField/3 copy/0 count/0 deleteAll/0 disableAuthz/0 distinct/1 \
          fetchSize/0 forNoKeyUpdate/1 forUpdate/1 getEntityName/0 getFetchSize/0 getLimit/0 getMaxRows/0 getOffset/0 \
          getPageIndex/0 getPageSize/0 getQueryTextList/0 getResultSetType/0 getSelectFields/0 havingCondition/1 \
-         iterator/0 limit/1 list/0 listMaster/1 maxRows/0 offset/1 one/0 oneMaster/0 orderBy/1 orderByKey/0 purge/0 \
+         iterator/0 limit/1 list/0 listMaster/1 maxRows/0 nearest/1 nearestScores/0 offset/1 one/0 oneMaster/0 \
+         orderBy/1 orderByKey/0 purge/0 \
          requireSearchFormParameters/0 resultSetConcurrency/1 resultSetType/1 searchFormInputs/4 searchFormMap/0 \
          selectField/1 selectFields/1 selectFormFields/1 updateAll/1 useCache/1 useClone/1",
         "add/2 addAll/1 addAllIfMissing/1 addIfMissing/1 at/0 clear/0 cloneList/0 concat/0 entries/0 every/0 filter/2 \

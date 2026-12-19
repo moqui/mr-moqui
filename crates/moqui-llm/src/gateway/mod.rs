@@ -1228,7 +1228,7 @@ pub(crate) fn local_embeddings(
     use moqui_ml_api::embeddings;
     let refused = |error: ApiError| ProviderError::new(ErrorClass::BadRequest, error.message);
     let ask = embeddings::read(body).map_err(refused)?;
-    let (vectors, used) = super::embed::embed_local(target, &ask.texts, call)?;
+    let (vectors, used) = super::embed::embed_local(target, &ask.texts, crate::local::EmbedKind::Document, call)?;
     let size = vectors.first().map_or(0, Vec::len);
     embeddings::check_dimensions(&ask, size, &target.model.name).map_err(refused)?;
     Ok(embeddings::answer(&target.model.name, vectors, ask.base64, used.input))

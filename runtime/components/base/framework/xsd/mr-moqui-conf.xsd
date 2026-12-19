@@ -1677,10 +1677,16 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:complexType></xs:element>
             <xs:element name="semantic" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>Semantic and hybrid retrieval on the postgres backend. Off unless enabled;
-                    needs the pgvector extension (not bundled with embedded Postgres) and an embedder. Enabling it
-                    rebuilds the search tables. The embed#PendingDocuments service fills the embeddings. The embedder
-                    also ranks the texts of a page's semantic find (rank#Texts, docs/ui/Semantic-Find.md), on any
-                    backend and without pgvector.</xs:documentation></xs:annotation>
+                    needs the pgvector extension (built into embedded Postgres; on a server Postgres install it, see
+                    docs/data/Vector-Search.md) and an embedder. Enabling it, turning it off, or changing dimensions or
+                    representation keeps the search tables and their documents: only the vector columns change, and
+                    the documents whose vector is gone are embedded again. The seeded job
+                    embed_PendingDocuments_frequent (embed#PendingDocuments) fills the embeddings. Each vector is
+                    stored with a stamp of the embedder, the document-prefix and max-chars, and a search compares only
+                    with vectors of the current stamp, so after one of them changes the documents are embedded again
+                    and are found by meaning as their new vectors are made. The embedder also ranks the texts of a
+                    page's semantic find (rank#Texts, docs/ui/Semantic-Find.md), on any backend and without
+                    pgvector.</xs:documentation></xs:annotation>
                 <xs:attribute name="enabled" type="boolean" default="false"/>
                 <xs:attribute name="dimensions" type="xs:positiveInteger" default="1024"><xs:annotation><xs:documentation>
                     The embedder's vector size.</xs:documentation></xs:annotation></xs:attribute>
@@ -1694,13 +1700,21 @@ along with this software (see the LICENSE.md file). If not, see
                     (a model's api-config may ask for them). hash installs a deterministic word-hash embedder for
                     development and tests; it has no semantic quality. With none, an application installs its model on
                     the search facade.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="shorten" type="boolean" default="false"><xs:annotation><xs:documentation>
+                    For a model whose vectors may be cut short (Qwen3-Embedding, and other Matryoshka-trained models):
+                    the model is asked for its full vectors, and each is cut to the first dimensions values and scaled
+                    to unit length again. Smaller vectors make a smaller, faster index at a small cost in quality.
+                    The embedder's name then ends in @dimensions. Without it the model must answer vectors of
+                    dimensions itself.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="query-prefix" type="xs:string"><xs:annotation><xs:documentation>
                     Text put before a query when it is embedded: the instruction the model was trained with ("task:
-                    search result | query: " for EmbeddingGemma). Kept as written, with its last space.</xs:documentation></xs:annotation></xs:attribute>
+                    search result | query: " for EmbeddingGemma). Kept as written, with its last space. With none, a
+                    model run by the built-in engine is told the text is a query and adds its own instruction
+                    (Qwen3-Embedding); a model behind an embeddings API gets the text as it is.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="document-prefix" type="xs:string"><xs:annotation><xs:documentation>
                     Text put before a document, and before a text ec.search.rankTexts ranks, when it is embedded ("title:
-                    none | text: " for EmbeddingGemma). Stored documents get it when they are indexed
-                    again.</xs:documentation></xs:annotation></xs:attribute>
+                    none | text: " for EmbeddingGemma). It is part of the stamp of each stored vector, so after a change
+                    every stored document is embedded again.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
         </xs:sequence>
         <xs:attribute name="backend" type="xs:string" default="postgres"><xs:annotation><xs:documentation>
@@ -2143,6 +2157,44 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="datasource"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="load-entity"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="load-data"/>
+                <xs:element name="embedding-profile" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+                    <xs:annotation><xs:documentation>How the vectors of the entities' type="vector" fields are made and
+                        stored (docs/data/Vector-Search.md). A field names a profile with embed-profile; with no profile
+                        named "default" in the conf, the default is 1024 dimensions as halfvec with the
+                        search-facade's embedder. A changed dimensions or representation drops and adds the fields'
+                        columns at the next start and their rows are embedded again; a changed embedder, shorten,
+                        document-prefix or max-chars changes the stamp, and the rows are embedded again as the job
+                        reaches them, found by nearest only once they are.</xs:documentation></xs:annotation>
+                    <xs:attribute name="name" type="xs:string" use="required"/>
+                    <xs:attribute name="embedder" type="xs:string"><xs:annotation><xs:documentation>
+                        llm (the model the llm-facade binds to the embed feature), llm:modelId, or hash (a
+                        deterministic word-hash embedder for development and tests, with no semantic quality). With
+                        none, the search-facade's embedder.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="dimensions" type="xs:positiveInteger" default="1024"><xs:annotation><xs:documentation>
+                        The length of the stored vectors: at most 4000 as halfvec and 2000 as vector, what an index
+                        takes.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="representation" default="halfvec"><xs:simpleType><xs:restriction base="xs:token">
+                        <xs:enumeration value="halfvec"/><xs:enumeration value="vector"/></xs:restriction></xs:simpleType></xs:attribute>
+                    <xs:attribute name="distance" default="cosine"><xs:simpleType><xs:restriction base="xs:token">
+                        <xs:enumeration value="cosine"/></xs:restriction></xs:simpleType></xs:attribute>
+                    <xs:attribute name="shorten" type="boolean" default="false"><xs:annotation><xs:documentation>
+                        For a model whose vectors may be cut short (Qwen3-Embedding and other Matryoshka-trained
+                        models): each vector is cut to the first dimensions values and scaled to unit length again,
+                        for a smaller and faster index on a large table (256 or 512) at a small cost in quality.
+                        Without it the model must answer vectors of dimensions itself.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="allow-remote" type="boolean" default="false"><xs:annotation><xs:documentation>
+                        Whether the rows' text may go to an embedder that is not on this machine. Without it only a
+                        local embedder is installed for the profile, and one that is not is refused with an
+                        error in the log.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-chars" type="xs:positiveInteger" default="2000"><xs:annotation><xs:documentation>
+                        Characters of a row's text an embedding is made from; longer text is cut off there.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="query-prefix" type="xs:string"><xs:annotation><xs:documentation>
+                        Text put before the text of a nearest find when it is embedded. With none, the embedder is
+                        told the text is a query (the built-in engine then adds a Qwen3-Embedding model's own
+                        instruction).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="document-prefix" type="xs:string"><xs:annotation><xs:documentation>
+                        Text put before a row's text when it is embedded. Part of the stamp.</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
             </xs:sequence>
             <xs:attribute name="entity-eca-enabled" default="true" type="boolean-expandable"/>
             <xs:attribute name="distributed-cache-invalidate" default="false" type="boolean">

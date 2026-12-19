@@ -27,7 +27,7 @@ use moqui_db::sql::catalog::{same_sql_type, schema_catalog};
 use moqui_db::sql::{
     create_fk_index, create_foreign_key, create_index, field_sql_type, foreign_key_index_name, foreign_key_indexes,
     foreign_key_name, fts_column_name, fts_index_name, fts_index_sql, index_is_unique, index_marks, is_mysql,
-    is_sqlite, physical_column_name, physical_name,
+    is_sqlite, physical_column_name, physical_name, VectorColumns, VectorIndexNames,
 };
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -392,6 +392,12 @@ fn diff_columns(
             Err(err) => errors.push(format!("{}: {err}", entity.full_name)),
         }
     }
+    // the four columns of a vector field are no fields; the vector setup adds them where the database has pgvector
+    for vector in &entity.vectors {
+        for column in VectorColumns::of(vector, dialect).all() {
+            wanted.insert(column.to_ascii_lowercase());
+        }
+    }
     diff.extra_columns = table
         .columns
         .iter()
@@ -519,7 +525,14 @@ fn diff_indexes(entity: &EntityDefinition, dialect: &Dialect, table: &CatalogTab
             });
         }
     }
-    let wanted: HashSet<String> = expected.iter().map(|index| index.name.to_ascii_lowercase()).collect();
+    let mut wanted: HashSet<String> = expected.iter().map(|index| index.name.to_ascii_lowercase()).collect();
+    // the indexes of a vector field are the vector setup's, made where the database has pgvector
+    for vector in &entity.vectors {
+        let names = VectorIndexNames::of(entity, vector, dialect);
+        for name in [names.nearest, names.pending, names.model] {
+            wanted.insert(name.to_ascii_lowercase());
+        }
+    }
     let mysql = is_mysql(dialect);
     for index in &table.indexes {
         if !index.valid {

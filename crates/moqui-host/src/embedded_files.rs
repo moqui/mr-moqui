@@ -502,6 +502,13 @@ fn info() {
         "Postgres",
         crate::db::embedded::archive().map(|(bytes, version)| (bytes.len(), version)),
     );
+    if crate::db::embedded::archive().is_some() {
+        // unpacked over the Postgres install; `scripts/pg-payload.sh pgvector` builds it (docs/data/Vector-Search.md)
+        match crate::db::embedded::pgvector() {
+            Some((_, version)) => println!("{:<11} {version} (in the embedded Postgres)", "pgvector"),
+            None => println!("{:<11} not built in", "pgvector"),
+        }
+    }
     program(
         "OpenSearch",
         moqui_embedded::programs::opensearch().map(|archive| (archive.bytes.len(), archive.version)),

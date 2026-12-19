@@ -120,8 +120,38 @@ pub fn lexical_query(request: &SearchRequest, options: &HybridOptions) -> Query 
     }
 }
 
-/// A hybrid search. `embed_text` is what the semantic branch embeds: the text with the model's query prefix. An embedder
-/// that fails, or may not have the text, is logged, and the word branches stand.
+/// How the words of a search become a vector, and which stored vectors that vector is compared with.
+pub struct QueryEmbedder<'a> {
+    pub embedder: &'a dyn Embedder,
+    /// The stamp of the stored vectors a query is compared with: those made by this embedder with the facade's
+    /// current settings (`SemanticSettings::stamp`).
+    pub stamp: &'a str,
+    /// Text put before the query (`semantic query-prefix`). Empty leaves the query to the embedder
+    /// ([`Embedder::embed_query`]), which a model with an instruction of its own for queries answers with it.
+    pub prefix: &'a str,
+}
+
+impl QueryEmbedder<'_> {
+    /// The vector of the words of a search.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the model cannot run, may not have the text, or answers no vector.
+    pub fn vector(&self, text: &str) -> Result<Vec<f32>, Error> {
+        let vectors = if self.prefix.is_empty() {
+            self.embedder.embed_query(&[text.to_string()])?
+        } else {
+            self.embedder.embed_quick(&[format!("{}{text}", self.prefix)])?
+        };
+        vectors
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::new("the embedding model returned no vector for the query"))
+    }
+}
+
+/// A hybrid search. The semantic branch embeds the text of `options` with `embedder`. An embedder that fails, or may
+/// not have the text, is logged, and the word branches stand.
 ///
 /// # Errors
 ///
@@ -131,8 +161,7 @@ pub fn search(
     mappings: &[Arc<DocumentMapping>],
     request: &SearchRequest,
     options: &HybridOptions,
-    embedder: Option<&dyn Embedder>,
-    embed_text: &str,
+    embedder: Option<&QueryEmbedder<'_>>,
 ) -> Result<SearchPage, Error> {
     let have = backend.capabilities();
     let text = options.text.trim();
@@ -156,10 +185,9 @@ pub fn search(
         counted.push(fuzzy);
     }
     if let Some(embedder) = embedder.filter(|_| !text.is_empty() && have.contains(&Capability::Semantic)) {
-        match embedder.embed_quick(&[embed_text.to_string()]) {
-            Ok(mut vectors) => {
-                let vector = vectors.pop().unwrap_or_default();
-                let hits = backend.semantic_search(mappings, &vector, embedder.model(), request.filter.as_ref(), k)?;
+        match embedder.vector(text) {
+            Ok(vector) => {
+                let hits = backend.semantic_search(mappings, &vector, embedder.stamp, request.filter.as_ref(), k)?;
                 branches.push((options.weights.semantic, hits));
             }
             Err(error) => tracing::warn!("a hybrid search goes by words only, as its text was not embedded: {error}"),
@@ -175,8 +203,7 @@ pub fn search(
     Ok(page_of(fused, request, &lexical, total, TotalRelation::Eq))
 }
 
-/// A semantic-only search: the nearest neighbors of the embedding of `embed_text`, the text with the model's query
-/// prefix.
+/// A semantic-only search: the nearest neighbors of the embedding of the text of `options`.
 ///
 /// # Errors
 ///
@@ -186,15 +213,11 @@ pub fn semantic_search(
     mappings: &[Arc<DocumentMapping>],
     request: &SearchRequest,
     options: &HybridOptions,
-    embedder: &dyn Embedder,
-    embed_text: &str,
+    embedder: &QueryEmbedder<'_>,
 ) -> Result<SearchPage, Error> {
     let k = branch_window(request, options);
-    let vector = embedder
-        .embed_quick(&[embed_text.to_string()])?
-        .pop()
-        .unwrap_or_default();
-    let hits = backend.semantic_search(mappings, &vector, embedder.model(), request.filter.as_ref(), k)?;
+    let vector = embedder.vector(options.text.trim())?;
+    let hits = backend.semantic_search(mappings, &vector, embedder.stamp, request.filter.as_ref(), k)?;
     let total = u64::try_from(hits.len()).unwrap_or(u64::MAX);
     Ok(page_of(
         hits,

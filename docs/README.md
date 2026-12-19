@@ -18,6 +18,7 @@ Entities, data files, search, resources and content.
 | Guide | What it covers |
 |---|---|
 | [Revision-Management.md](data/Revision-Management.md) | Versions of `dbresource://` files and `git://` locations behind the resource API |
+| [Vector-Search.md](data/Vector-Search.md) | Finding by meaning on Postgres with `pgvector`: the extension in the embedded Postgres, embeddings of search documents, the `vector` entity field, its fill job and the `nearest` find |
 | [Barcodes.md](data/Barcodes.md) | `ec.resource` barcode SVGs and the GS1 check digit and element string helpers |
 
 ## logic: Logic and Services

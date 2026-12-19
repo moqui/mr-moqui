@@ -343,12 +343,34 @@ build_binary() {
 # psql by scripts/pg-payload.sh strip the first time, unless MOQUI_PG_ARCHIVE names one.
 ensure_pg_archive() {
     local payload=$ROOT/scripts/pg-payload.sh archive
-    [ -z "${MOQUI_PG_ARCHIVE:-}" ] && [ -x "$payload" ] || return 0
-    archive=$("$payload" path) || die "could not find where the Postgres archive is kept"
-    [ ! -f "$archive" ] || return 0
-    [ "${CARGO_NET_OFFLINE:-}" != true ] || die "offline build needs $archive"
-    info "The embedded Postgres archive is not there yet; getting it ($(rel "$payload") strip)" >&2
-    run_cmd "$payload" strip >&2 || die "could not get the embedded Postgres archive"
+    [ -x "$payload" ] || return 0
+    if [ -z "${MOQUI_PG_ARCHIVE:-}" ]; then
+        archive=$("$payload" path) || die "could not find where the Postgres archive is kept"
+        if [ ! -f "$archive" ]; then
+            [ "${CARGO_NET_OFFLINE:-}" != true ] || die "offline build needs $archive"
+            info "The embedded Postgres archive is not there yet; getting it ($(rel "$payload") strip)" >&2
+            run_cmd "$payload" strip >&2 || die "could not get the embedded Postgres archive"
+        fi
+    fi
+    ensure_pgvector "$payload"
+}
+
+# pgvector for the embedded Postgres (docs/data/Vector-Search.md): scripts/pg-payload.sh pgvector builds it beside the Postgres
+# archive the first time, which takes a few seconds. A build without it still works, with no vector search on the embedded
+# database, so a machine that cannot build it (no make, no C compiler, no network) gets a warning and goes on.
+# MOQUI_PGVECTOR=0 turns the step off; MOQUI_PGVECTOR_ARCHIVE names the file (one built elsewhere, or where to build it).
+ensure_pgvector() {
+    local payload=$1 file
+    [ "${MOQUI_PGVECTOR:-1}" != 0 ] || return 0
+    file=${MOQUI_PGVECTOR_ARCHIVE:-$("$payload" pgvector-path)} || return 0
+    [ ! -f "$file" ] || return 0
+    if [ "${CARGO_NET_OFFLINE:-}" = true ] && [ -z "${MOQUI_PGVECTOR_SRC:-}" ]; then
+        warn "offline build without the pgvector source: the embedded Postgres is built without vector search" >&2
+        return 0
+    fi
+    info "pgvector for the embedded Postgres is not built yet; building it ($(rel "$payload") pgvector)" >&2
+    run_cmd "$payload" pgvector >&2 \
+        || warn "pgvector did not build: the embedded Postgres is built without vector search (MOQUI_PGVECTOR=0 skips this step)" >&2
 }
 
 ensure_js() {

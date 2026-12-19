@@ -208,6 +208,20 @@ pub fn documents_in_index(facade: &EntityFacade, index_name: &str) -> Result<Vec
         .collect())
 }
 
+/// The ids of the documents that have an `indexName`, in order: every document type the search store may hold.
+///
+/// # Errors
+///
+/// Returns an error when the `DataDocument` table cannot be read.
+pub fn indexed_documents(facade: &EntityFacade) -> Result<Vec<String>, Error> {
+    let rows = facade.find(DOCUMENT)?.order_by("dataDocumentId", false).list()?;
+    Ok(rows
+        .iter()
+        .filter(|row| text(row.get("indexName")).is_some_and(|name| !name.trim().is_empty()))
+        .filter_map(|row| text(row.get("dataDocumentId")))
+        .collect())
+}
+
 /// `getDataDocuments`. `condition` names document field aliases. `from` and `thru` keep documents
 /// where any member's `lastUpdatedStamp` is in `[from, thru)` or null.
 ///

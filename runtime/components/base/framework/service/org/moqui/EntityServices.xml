@@ -95,4 +95,95 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="settings" type="Map"/>
         </out-parameters>
     </service>
+
+    <service verb="embed" noun="PendingVectors" authenticate="anonymous-all" transaction-timeout="1800">
+        <description>Fill the entities' type="vector" fields that name embed-from (docs/data/Vector-Search.md): rows
+            never embedded or written since their vector was made, then rows embedded under another model. With no
+            entityName it goes through every such field that is available now (Postgres with pgvector, a profile and
+            an embedder), which is what the seeded job embed_PendingVectors_frequent does, and returns at once when
+            there is none. One call embeds at most limit rows of each field in a round, and makes rounds until nothing
+            waits or maxRounds is reached. A row's own fields, its lastUpdatedStamp, the audit log and the entity
+            caches are not touched, and each batch of vectors commits by itself, so no row stays locked while the
+            model works. A row whose text is the same as when it was embedded costs no model call. With a field
+            named, a field that is not available or a model that is not answering is an error; in a pass over every
+            field it is in that field's entry of resultList and the other fields go on.</description>
+        <in-parameters>
+            <parameter name="entityName"/>
+            <parameter name="fieldName"/>
+            <parameter name="limit" type="Integer" default="200"/>
+            <parameter name="maxRounds" type="Integer" default="10"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="embedded" type="Integer"/>
+            <parameter name="failed" type="Integer"/>
+            <parameter name="pending" type="Integer"/>
+            <parameter name="resultList" type="List"><parameter name="result" type="Map">
+                <parameter name="entityName"/><parameter name="fieldName"/>
+                <parameter name="embedded" type="Integer"/><parameter name="unchanged" type="Integer"/>
+                <parameter name="empty" type="Integer"/><parameter name="failed" type="Integer"/>
+                <parameter name="skipped" type="Integer"/><parameter name="pending" type="Integer"/>
+                <parameter name="error"/></parameter></parameter>
+        </out-parameters>
+        <actions><script><![CDATA[
+            embedded = 0;
+            failed = 0;
+            pending = 0;
+            resultList = [];
+            const target = {};
+            if (entityName) target.entityName = entityName;
+            if (fieldName) target.fieldName = fieldName;
+            const rounds = Math.max(1, Math.min(maxRounds || 10, 1000));
+            const totals = new Map();
+            for (let round = 0; round < rounds; round++) {
+                let read = 0;
+                for (const one of ec.entity.embedPendingVectors(Object.assign({limit: limit}, target))) {
+                    const key = one.entityName + "." + one.fieldName;
+                    const total = totals.get(key) || {entityName: one.entityName, fieldName: one.fieldName,
+                        embedded: 0, unchanged: 0, empty: 0, failed: 0, skipped: 0, pending: 0, error: null};
+                    totals.set(key, total);
+                    if (one.error) { total.error = one.error; continue; }
+                    for (const name of ["embedded", "unchanged", "empty", "failed", "skipped"]) total[name] += one[name] || 0;
+                    read += one.read || 0;
+                }
+                if (read === 0) break;
+            }
+            for (const waiting of ec.entity.vectorBacklog(target)) {
+                const total = totals.get(waiting.entityName + "." + waiting.fieldName);
+                if (total && waiting.pending != null) total.pending = waiting.pending;
+            }
+            for (const total of totals.values()) {
+                embedded += total.embedded;
+                failed += total.failed;
+                pending += total.pending;
+                resultList.push(total);
+            }
+            if (embedded > 0 || failed > 0 || pending > 0) ec.logger.info(`Embedded ${embedded} rows for vector fields, ${failed} failed, ${pending} still wait`);
+        ]]></script></actions>
+    </service>
+
+    <service verb="get" noun="VectorFields">
+        <description>The entities' type="vector" fields: whether each can be used now and why not, its embedding
+            profile and dimensions, whether the framework fills it, and how many of its rows wait for the job
+            (docs/data/Vector-Search.md).</description>
+        <in-parameters>
+            <parameter name="entityName"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="fieldList" type="List"><parameter name="field" type="Map">
+                <parameter name="entityName"/><parameter name="fieldName"/>
+                <parameter name="available" type="Boolean"/><parameter name="reason"/>
+                <parameter name="profile"/><parameter name="dimensions" type="Integer"/>
+                <parameter name="frameworkFilled" type="Boolean"/><parameter name="embedsText" type="Boolean"/>
+                <parameter name="pending" type="Integer"/></parameter></parameter>
+        </out-parameters>
+        <actions><script><![CDATA[
+            fieldList = ec.entity.vectorFields().filter((field) => !entityName || field.entityName === entityName);
+            for (const field of fieldList) {
+                field.pending = null;
+                if (!field.available || !field.frameworkFilled) continue;
+                const waiting = ec.entity.vectorBacklog({entityName: field.entityName, fieldName: field.fieldName});
+                if (waiting.length > 0 && waiting[0].pending != null) field.pending = waiting[0].pending;
+            }
+        ]]></script></actions>
+    </service>
 </services>

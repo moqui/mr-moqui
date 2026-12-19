@@ -61,6 +61,7 @@ const MACROS: &[&str] = &[
     "limit-view",
     "log",
     "message",
+    "nearest",
     "not",
     "or",
     "order-by",

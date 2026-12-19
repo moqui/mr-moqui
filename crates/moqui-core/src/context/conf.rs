@@ -956,6 +956,12 @@ fn merge_entity_facade(base: &MNode, over: &MNode) {
     base_node.merge_single_child(&over_node, "server-jndi");
     append_named(&base_node, &over_node, "load-entity");
     append_named(&base_node, &over_node, "load-data");
+    base_node.merge_node_with_child_key(
+        &over_node,
+        "embedding-profile",
+        keys(&["entity-facade", "embedding-profile"]),
+        None,
+    );
 }
 
 fn merge_database_list(base: &MNode, over: &MNode) {

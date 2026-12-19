@@ -122,6 +122,8 @@ sentences, the sentence wanted was first with the prefixes and fifth without the
 
 `semantic enabled="true"` on the Postgres backend also tries `CREATE EXTENSION vector`. Without pgvector, stored
 semantic search stays off and a warning says so; the find still works, because it stores nothing.
+Stored vectors, the job that fills them and the `vector` entity field are in
+[Vector-Search.md](../data/Vector-Search.md).
 
 ## Test
 

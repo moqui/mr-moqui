@@ -404,6 +404,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </xs:choice>
 
                 <xs:element minOccurs="0" ref="having-econditions"/>
+                <xs:element minOccurs="0" ref="nearest"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="select-field"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="order-by"/>
                 <xs:choice minOccurs="0">
@@ -635,6 +636,44 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="size" type="xs:string" use="required">
                 <xs:annotation><xs:documentation>The number of results to include beyond the start.</xs:documentation></xs:annotation>
+            </xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="nearest">
+        <xs:annotation><xs:documentation>
+            MR Moqui: read the rows nearest to a text or a vector in a type="vector" field of the entity, nearest
+            first, among the rows the find's conditions and the user's entity filters leave
+            (docs/data/Vector-Search.md). An entity-find with this element is a list read only: it cannot have
+            search-form-inputs, order-by, limit-range, limit-view, use-iterator, distinct, for-update or cache. When the
+            vector field is not available (no pgvector extension, a database other than Postgres, no embedding profile)
+            the find fails with a message that says why; a screen checks ec.entity.vectorStatus(entityName,
+            fieldName).available first and leaves the find out.
+        </xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="field" type="xs:string" use="required">
+                <xs:annotation><xs:documentation>The name of the entity's vector field.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="text-from" type="xs:string">
+                <xs:annotation><xs:documentation>An expression for the text to compare with; the field's embedding
+                    profile embeds it as a query. Empty text finds no rows. One of text-from and vector-from is
+                    required.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="vector-from" type="xs:string">
+                <xs:annotation><xs:documentation>An expression for the vector to compare with, an array of numbers of
+                    the profile's length.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="limit" type="xs:string">
+                <xs:annotation><xs:documentation>The most rows to return, 10 when not set and 1000 at most. May be a
+                    ${} expression.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="min-score" type="xs:string">
+                <xs:annotation><xs:documentation>Leave out rows whose score (cosine similarity, 1 for the same
+                    direction) is below this number. What a good floor is depends on the model, so none is the
+                    default.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="score-list" type="xs:string">
+                <xs:annotation><xs:documentation>The name of a list to put each row's score in, in the rows'
+                    order.</xs:documentation></xs:annotation>
             </xs:attribute>
         </xs:complexType>
     </xs:element>
