@@ -1340,6 +1340,8 @@ fn column_xs(model: &ScreenModel, canvas: u16) -> Vec<u16> {
 fn grant_gate(factory: &Arc<ExecutionContextFactory>) {
     let context = factory.new_context();
     let _entered = context.enter();
+    // The fixture must hold the administrative grant it assigns, even during setup.
+    moqui_core::user::internal_login_user("john.doe").expect("fixture administrator");
     let _authz = context.disable_authz();
     let facade = factory.entity().expect("entity facade");
     let mut group = facade
