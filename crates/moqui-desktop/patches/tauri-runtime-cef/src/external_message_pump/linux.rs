@@ -283,6 +283,50 @@ unsafe extern "C" fn work_source_dispatch(
   ffi::GTRUE
 }
 
+/// MR Moqui patch: the id the default GLib context gives its next source.
+pub(crate) fn next_source_id() -> c_uint {
+  unsafe extern "C" fn never(_: ffi::gpointer) -> ffi::gboolean {
+    ffi::GFALSE
+  }
+  unsafe {
+    let id = ffi::g_idle_add(Some(never), std::ptr::null_mut());
+    ffi::g_source_remove(id);
+    id + 1
+  }
+}
+
+/// MR Moqui patch: remove the GLib source of Chromium's own message pump, one of those `cef::initialize` added to the
+/// default context (the ids from `first` on).
+///
+/// With an external message pump nothing runs Chromium's GLib pump, and its work source then asks for a wait of 0 at
+/// every pass and has nothing to dispatch, so the event loop never sleeps and takes a whole CPU. Only a source that does
+/// just that, at the priority and with the recursion of that work source, is removed.
+pub(crate) fn remove_idle_chromium_source(first: c_uint) {
+  let context = glib::MainContext::default();
+  let context = context.to_glib_none().0;
+  for id in first..next_source_id() {
+    unsafe {
+      let source = ffi::g_main_context_find_source_by_id(context, id);
+      if source.is_null()
+        || ffi::g_source_get_priority(source) != ffi::G_PRIORITY_DEFAULT_IDLE
+        || ffi::g_source_get_can_recurse(source) == ffi::GFALSE
+        || (*source).source_funcs.is_null()
+      {
+        continue;
+      }
+      let funcs = &*(*source).source_funcs;
+      let (Some(prepare), Some(check)) = (funcs.prepare, funcs.check) else {
+        continue;
+      };
+      let mut timeout: c_int = -1;
+      if prepare(source, &mut timeout) == ffi::GFALSE && timeout == 0 && check(source) == ffi::GFALSE {
+        ffi::g_source_destroy(source);
+        log::debug!("removed Chromium's idle GLib source {id}");
+      }
+    }
+  }
+}
+
 // I wish these could be const, but g_source_new wants non-const.
 static mut WORK_SOURCE_FUNCS: ffi::GSourceFuncs = ffi::GSourceFuncs {
   prepare: Some(work_source_prepare),

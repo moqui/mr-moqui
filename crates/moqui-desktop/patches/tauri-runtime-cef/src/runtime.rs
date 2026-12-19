@@ -3558,6 +3558,14 @@ impl<T: UserEvent> CefRuntime<T> {
     if let Some(callback) = settings_callback {
       callback(&mut settings);
     }
+    #[cfg(any(
+      target_os = "linux",
+      target_os = "dragonfly",
+      target_os = "freebsd",
+      target_os = "netbsd",
+      target_os = "openbsd"
+    ))]
+    let first_cef_source = crate::external_message_pump::next_source_id();
     if cef::initialize(
       Some(args.as_main_args()),
       Some(&settings),
@@ -3567,6 +3575,15 @@ impl<T: UserEvent> CefRuntime<T> {
     {
       return Err(Error::WebviewRuntimeNotInstalled);
     }
+
+    #[cfg(any(
+      target_os = "linux",
+      target_os = "dragonfly",
+      target_os = "freebsd",
+      target_os = "netbsd",
+      target_os = "openbsd"
+    ))]
+    crate::external_message_pump::remove_idle_chromium_source(first_cef_source);
 
     // MR Moqui patch: expose the result after the settings and command line callbacks have run.
     crate::SANDBOX_ENABLED.store(

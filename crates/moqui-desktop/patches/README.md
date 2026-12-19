@@ -17,6 +17,13 @@ from the toplevel; any other focus (another window, a GTK control, one view of s
 - `src/platform/linux/window.rs`: `AppWindow::focus_browser_from_proxy`.
 - `src/runtime.rs` (a window's `Focused(true)`) and `src/webview.rs` (a browser added to a window): its calls.
 
+On Linux the event loop never slept and took a whole CPU (CEF 156, 2026-12-19). With CEF's external message pump nothing
+runs Chromium's own GLib pump, whose work source then asks GLib for a wait of 0 at every pass and has nothing to dispatch.
+
+- `src/external_message_pump/linux.rs`: `remove_idle_chromium_source`, for the sources `cef::initialize` added, and only
+  one that does just that.
+- `src/runtime.rs`: its call after `cef::initialize`.
+
 On macOS every webview is CEF's Alloy style, which has no screen picker and refuses desktop capture
 (docs/ui/Desktop-Client.md "Screen share"). The app shows its own list of displays and windows (`src/capture.rs`), and
 the page asks for the one picked by its desktop media id (`getUserMedia` with `chromeMediaSource: "desktop"`).
