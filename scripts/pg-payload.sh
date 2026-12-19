@@ -48,6 +48,8 @@ case $(uname -s) in
     *) cache_dir=${HOME}/.theseus/postgresql ;;
 esac
 work=$(mktemp -d)
+# pg_config reports physical paths, even when TMPDIR uses a symlink such as /var on macOS.
+work=$(cd "$work" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 
 cached_archive() {
@@ -241,14 +243,25 @@ build_pgvector() {
             command -v make >/dev/null 2>&1 || { echo "make is needed to build pgvector" >&2; return 1; }
             # OPTFLAGS empty: pgvector's default is -march=native, which a binary for other machines must not have.
             # No rpath to this temporary directory, and no LLVM bitcode (it would need the clang Postgres was built with).
-            if ! make -C "$src" PG_CONFIG="$pg_config" OPTFLAGS= enable_rpath=no with_llvm=no >"$work/pgvector-build.log" 2>&1 \
-                || ! make -C "$src" PG_CONFIG="$pg_config" OPTFLAGS= enable_rpath=no with_llvm=no install >>"$work/pgvector-build.log" 2>&1; then
+            local make_args=(-C "$src" PG_CONFIG="$pg_config" OPTFLAGS= enable_rpath=no with_llvm=no)
+            # The archive's PGXS points at the SDK on the machine that built Postgres.
+            if [ "$(uname -s)" = Darwin ]; then
+                local sdk
+                sdk=$(xcrun --sdk macosx --show-sdk-path) || return 1
+                make_args+=("PG_SYSROOT=$sdk")
+            fi
+            if ! make "${make_args[@]}" >"$work/pgvector-build.log" 2>&1 \
+                || ! make "${make_args[@]}" install >>"$work/pgvector-build.log" 2>&1; then
                 tail -n 40 "$work/pgvector-build.log" >&2
                 echo "pgvector did not build" >&2
                 return 1
             fi
             libdir=$("$pg_config" --pkglibdir)
             sharedir=$("$pg_config" --sharedir)
+            if [[ $libdir/ != "$top"/lib/* || $sharedir/ != "$top"/share/* ]]; then
+                echo "pg_config returned unexpected extension paths: $libdir and $sharedir" >&2
+                return 1
+            fi
             ;;
     esac
     # The files of the extension alone, at their paths inside the Postgres install, which the embedded install unpacks
@@ -264,7 +277,8 @@ build_pgvector() {
     [ -f "$stage/${sharedir#"$top/"}/extension/vector.control" ] \
         || { echo "the pgvector build left no vector.control" >&2; return 1; }
     mkdir -p "$(dirname "$out")"
-    (cd "$stage" && tar -czf "$work/pgvector.tar.gz" -- *)
+    # macOS tar otherwise inserts AppleDouble files that the embedded archive check rightly refuses.
+    (cd "$stage" && COPYFILE_DISABLE=1 tar --no-xattrs -czf "$work/pgvector.tar.gz" -- *)
     mv "$work/pgvector.tar.gz" "$out"
     echo "wrote $out ($(du -h "$out" | cut -f1))"
     tar -tzf "$out" | grep -v -e '/$' -e 'vector--' | sed 's/^/  /'

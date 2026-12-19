@@ -1836,6 +1836,46 @@ fi
 
 # ========== archive ==========
 
+# PGXS reports physical paths. A symlink in TMPDIR must not become part of the embedded extension's paths.
+if have tar && have make && have rustc && [[ $(uname -s) = Darwin || $(uname -s) = Linux ]]; then
+    pg=$FIX/pg-payload
+    mkdir -p "$pg/postgres/bin" "$pg/src" "$pg/temp"
+    ln -s "$pg/temp" "$pg/link"
+    cat >"$pg/postgres/bin/pg_config" <<'EOF'
+#!/bin/sh
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+case "$1" in
+    --pkglibdir) echo "$root/lib" ;;
+    --sharedir) echo "$root/share" ;;
+esac
+EOF
+    chmod +x "$pg/postgres/bin/pg_config"
+    tar -czf "$pg/postgres.tar.gz" -C "$pg" postgres
+    sed -n "s/^PGVECTOR_VERSION = { value = \"\([0-9.]*\)\".*/default_version = '\1'/p" "$SRC/.cargo/config.toml" >"$pg/src/vector.control"
+    touch "$pg/src/LICENSE"
+    cat >"$pg/src/Makefile" <<'EOF'
+root = $(dir $(PG_CONFIG))..
+all:
+	@if [ "$$(uname -s)" = Darwin ]; then test -d "$(PG_SYSROOT)"; fi
+install:
+	mkdir -p "$(root)/lib" "$(root)/share/extension"
+	touch "$(root)/lib/vector.so"
+	cp vector.control "$(root)/share/extension/"
+EOF
+    check "pgvector uses the local SDK and installation-relative paths" 0 '^  lib/vector.so$' -- \
+        env TMPDIR="$pg/link" MOQUI_PGVECTOR_SRC="$pg/src" MOQUI_PGVECTOR_ARCHIVE="$pg/out.tar.gz" \
+        bash "$SRC/scripts/pg-payload.sh" pgvector "$pg/postgres.tar.gz"
+    # macOS tar hides AppleDouble entries when listing as well as when unpacking.
+    if have python3; then
+        check "pgvector embeds only extension files" 0 '' -- python3 -c '
+import sys, tarfile
+with tarfile.open(sys.argv[1]) as archive:
+    assert sorted(m.name for m in archive if not m.isdir()) == [
+        "lib/vector.so", "share/doc/pgvector/LICENSE", "share/extension/vector.control"]
+' "$pg/out.tar.gz"
+    fi
+fi
+
 if have zip && have unzip && have tar && have gzip; then
     O=$FIX/out
     mkdir -p "$O"
