@@ -38,6 +38,9 @@ val appRes = buildEnv("MOQUI_ANDROID_RES")
 // MOQUI_ANDROID_EXTENSION: a directory with native code and assets of the build's own (README "A native extension");
 // src/noExtension's ShellExtension, which does nothing, without it.
 val shellExtension = buildEnv("MOQUI_ANDROID_EXTENSION")?.let { file(it) }
+// MOQUI_ANDROID_CALLS=false: an app built from this code without calls (a map, say) asks for nothing calls need at
+// sign-in (MainActivity.askForCallsOnce); the microphone is then asked only by the feature that uses it.
+val calls = buildEnv("MOQUI_ANDROID_CALLS")?.lowercase() != "false"
 // The phone APK (`./moq android build --phone`, plans/archive/Comms-Messaging2.md §2): the default APK's id, which the sim-sms
 // library's manifest names in its <queries> (defaultAppId), so the phone APK sees a default APK installed beside it and
 // says to remove it (notifications would come twice). Unused by a build without the library.
@@ -142,6 +145,7 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
         buildConfigField("boolean", "FCM", fcm.toString())
+        buildConfigField("boolean", "CALLS", calls.toString())
         // the contacts sync's account type (ContactsSync.kt, res/xml/authenticator.xml and syncadapter.xml;
         // plans/archive/Comms-Messaging2.md §4): <applicationId>.account, so a second app built from this code keeps its own
         resValue("string", "account_type", "$appId.account")
@@ -204,6 +208,10 @@ androidComponents {
     onVariants { variant ->
         if (fcm) variant.sources.manifests.addStaticManifestFile("src/fcm/AndroidManifest.xml")
         if (linkHosts.isNotEmpty()) variant.sources.manifests.addStaticManifestFile(linksManifest.path)
+        // a shell extension's own permissions, receivers and services (MOQUI_ANDROID_EXTENSION/AndroidManifest.xml)
+        shellExtension?.resolve("AndroidManifest.xml")?.takeIf { it.exists() }?.let {
+            variant.sources.manifests.addStaticManifestFile(it.path)
+        }
     }
 }
 

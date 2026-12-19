@@ -87,6 +87,7 @@ name and icon, installs beside the main app. Set these when you build:
 | `MOQUI_ANDROID_RES` | an Android `res` directory that overrides the main one, for the launcher icon (`mipmap-*/ic_launcher*`) |
 | `MOQUI_ANDROID_EXTENSION` | a directory of native code and assets built into the app, absolute path (none by default; [A native extension](#a-native-extension)) |
 | `MOQUI_ANDROID_LINK_HOSTS` | web hosts whose links the app opens, apart by commas (none by default; [Links to the app](#links-to-the-app)) |
+| `MOQUI_ANDROID_CALLS` | `false` for an app with no calls: nothing calls need (microphone, notifications) is asked at sign-in; each feature asks for what it uses (default `true`) |
 
 ```sh
 cat > ~/feed-conf.xml <<'XML'
@@ -113,6 +114,14 @@ A build with `MOQUI_ANDROID_EXTENSION` adds features of its own to the app, besi
 | `assets/` | files for the APK's assets (`.onnx` ones are stored uncompressed) |
 | `rules.pro` | R8 rules for the release build (an empty file when there are none) |
 | `*.aar` | libraries it uses |
+| `AndroidManifest.xml` | permissions, services and receivers of its own, merged into the app's manifest (optional) |
+
+Its `MOQUI_ANDROID_RES` can name a button on the location sharing notification with the string
+`location_notification_action`. The button opens the app's activity with the action
+`org.moqui.mobile.LOCATION_EXTRA`, for the extension to act on (`addOnNewIntentListener`). With a button, the
+notification uses a silent channel of default importance, so it also shows on the lock screen. Native code that already
+has the person's deliberate act (a button held down on a native screen) can call `LocationShare.consentHeld(account,
+untilMs)`: the shares the page starts for that account until then skip the second question.
 
 Without it the build takes `src/noExtension/java`, whose `ShellExtension` does nothing. The extension runs as the app:
 it has the app's permissions and data, and the WebView that shows the shell and every server's pages. A bridge it adds

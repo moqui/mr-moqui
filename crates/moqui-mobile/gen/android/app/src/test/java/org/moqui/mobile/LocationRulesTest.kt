@@ -207,6 +207,16 @@ class LocationRulesTest {
     }
 
     @Test
+    fun anEndFollowsThePhonesTwelveHourClock() {
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        val now = 1_795_773_600_000L
+        val today = LocationRules.untilFallback(now + 5 * 3_600_000L, now, utc, h24 = false)
+        assertTrue(today, today.startsWith("3:00") && !today.startsWith("15"))
+        val next = LocationRules.untilFallback(now + 23 * 3_600_000L + 5 * 60_000L, now, utc, h24 = false)
+        assertTrue(next, next.contains("9:05") && !next.contains("09:05"))
+    }
+
+    @Test
     fun aQueueKeepsAWeekAndAtMostItsMaximumTheOldestGoingFirst() {
         val day = 24 * 3_600_000L
         val now = 30 * day

@@ -75,6 +75,18 @@ object LocationShare {
     /** A phone restart could not send the shares again (no "Allow all the time"): said at the next app open. */
     private const val RESTART_NOTICE = "restartNotice"
     internal const val RESTART_ID = 7308
+    /**
+     * The intent action of the notification's extra button: an app built from this code names it with the string
+     * `location_notification_action` (empty, so none, by default). The button opens the app's activity with this
+     * action, and the app's own code (a shell extension) acts on it, so the person acts in the app, never in the
+     * notification alone.
+     */
+    const val ACTION_EXTRA = "org.moqui.mobile.LOCATION_EXTRA"
+    /**
+     * The accounts whose next starts need no second question, until when: set only by the app's native code after the
+     * person's own deliberate act on a native screen (a held button, [consentHeld]), never by a page.
+     */
+    private val held = java.util.concurrent.ConcurrentHashMap<String, Long>()
     /** The longest [allow] waits for the person's answer. */
     private const val ASK_WAIT_S = 60L
 
@@ -272,7 +284,7 @@ object LocationShare {
 
     internal fun notificationsShown(context: Context): Boolean {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
-        val channel = context.getSystemService(NotificationManager::class.java)?.getNotificationChannel(CHANNEL)
+        val channel = context.getSystemService(NotificationManager::class.java)?.getNotificationChannel(channelId(context))
         return channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE
     }
 
@@ -336,11 +348,12 @@ object LocationShare {
         val app = context.applicationContext
         val share = Sent.of(json) ?: return "unavailable"
         ensureChannel(app)
-        if (!LocationRules.mayStart(foreground, permitted(app), notificationsShown(app))) {
+        val consented = (held[share.account] ?: 0L) > System.currentTimeMillis()
+        if (!LocationRules.mayStart(foreground || consented, permitted(app), notificationsShown(app))) {
             Log.i(TAG, "Share ${share.shareId} is not sent by the service: the app is not in front, or location or notifications are off")
             return "unavailable"
         }
-        if (!confirm(app, share)) {
+        if (!consented && !confirm(app, share)) {
             Log.i(TAG, "Share ${share.shareId} is not sent from this phone: the person said Not now")
             return "declined"
         }
@@ -376,7 +389,7 @@ object LocationShare {
         val activity = CallManager.appActivity() ?: return false
         val whom = LocationRules.confirmWhom(share.audience) ?: context.getString(R.string.location_confirm_whom_default)
         val until = if (share.ongoing) context.getString(R.string.location_until_stopped)
-            else share.untilText.ifBlank { LocationRules.untilFallback(share.thruMs, System.currentTimeMillis()) }
+            else LocationRules.untilFallback(share.thruMs, System.currentTimeMillis(), h24 = android.text.format.DateFormat.is24HourFormat(context))
         val text = context.getString(
             if (share.approximate) R.string.location_confirm_text_approximate else R.string.location_confirm_text, whom, until
         )
@@ -453,7 +466,7 @@ object LocationShare {
             PendingIntent.getActivity(context, 2, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
         val text = context.getString(R.string.location_paused_text)
-        val notification = NotificationCompat.Builder(context, CHANNEL)
+        val notification = NotificationCompat.Builder(context, channelId(context))
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle(context.getString(R.string.location_paused_title))
             .setContentText(text)
@@ -634,7 +647,7 @@ object LocationShare {
             PendingIntent.getActivity(context, 3, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
         val words = context.getString(text)
-        val notification = NotificationCompat.Builder(context, CHANNEL)
+        val notification = NotificationCompat.Builder(context, channelId(context))
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle(context.getString(title))
             .setContentText(words)
@@ -692,10 +705,22 @@ object LocationShare {
         return out
     }
 
+    /**
+     * The person's deliberate act on one of the app's native screens (an emergency button held down, say) already said
+     * "send my location": the shares of [account] the page starts until [untilMs] skip the second question, also from
+     * the background. Native code only; [consentEnd] ends it.
+     */
+    @JvmStatic
+    fun consentHeld(account: String, untilMs: Long) { if (account.isNotBlank()) held[account] = untilMs }
+
+    @JvmStatic
+    fun consentEnd(account: String) { held.remove(account) }
+
     /** The page stopped a share, or it is sent elsewhere now (`location_share_stop`): no longer sent from here. */
     @JvmStatic
     fun stop(context: Context, account: String, shareId: String) {
         if (remove(LocationRules.stopKey(account, shareId))) changed(context.applicationContext)
+        if (sent().isEmpty()) context.applicationContext.getSystemService(NotificationManager::class.java)?.cancel(RESTART_ID)
     }
 
     /** `account` is signed out or removed: none of its shares is sent from here. */
@@ -751,8 +776,29 @@ object LocationShare {
         }
     }
 
+    /**
+     * The notifications' channel. An app whose build names an extra button ([ACTION_EXTRA]) uses a channel of default
+     * importance with no sound or vibration: Android shows a low-importance notification nowhere on the lock screen,
+     * and the button is for the person with a locked phone too.
+     */
+    internal fun channelId(context: Context): String =
+        if (context.getString(R.string.location_notification_action).isBlank()) CHANNEL else LOCK_CHANNEL
+
+    internal const val LOCK_CHANNEL = "location-sharing-lock"
+
     internal fun ensureChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (channelId(context) == LOCK_CHANNEL) {
+            if (manager.getNotificationChannel(LOCK_CHANNEL) == null) manager.createNotificationChannel(
+                NotificationChannel(LOCK_CHANNEL, context.getString(R.string.channel_location), NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = context.getString(R.string.channel_location_about)
+                    setSound(null, null)
+                    enableVibration(false)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+                }
+            )
+            return
+        }
         if (manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, context.getString(R.string.channel_location), NotificationManager.IMPORTANCE_LOW).apply {
@@ -778,22 +824,34 @@ object LocationShare {
         }
         val last = sent.maxByOrNull { it.thruMs }
         val until = if (sent.isNotEmpty() && sent.all { it.ongoing }) context.getString(R.string.location_until_stopped)
-            else last?.untilText?.ifBlank { null } ?: LocationRules.untilFallback(last?.thruMs ?: System.currentTimeMillis(), System.currentTimeMillis())
+            else LocationRules.untilFallback(last?.thruMs ?: System.currentTimeMillis(), System.currentTimeMillis(),
+                h24 = android.text.format.DateFormat.is24HourFormat(context))
         val waiting = LocationRules.waitingText(sent.sumOf { LocationQueue.count(context.applicationContext, it.key) })
         val text = LocationRules.notificationText(sent.map { it.audience }, until) + (waiting?.let { "\n$it" } ?: "")
-        return NotificationCompat.Builder(context, CHANNEL)
+        return NotificationCompat.Builder(context, channelId(context))
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle(context.getString(R.string.location_sharing_title))
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .apply { if (open != null) setContentIntent(open) }
             .setDeleteIntent(serviceIntent(context, ACTION_REPOST, 1))
             .addAction(0, context.getString(R.string.location_stop), serviceIntent(context, ACTION_STOP, 0))
+            .apply { extraAction(context)?.let { addAction(0, context.getString(R.string.location_notification_action), it) } }
             .build()
+    }
+
+    /** The app's own button on the notification ([ACTION_EXTRA]), when its build names one. */
+    private fun extraAction(context: Context): PendingIntent? {
+        if (context.getString(R.string.location_notification_action).isBlank()) return null
+        val open = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
+        open.action = ACTION_EXTRA
+        open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return PendingIntent.getActivity(context, 5, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 }
 
@@ -1183,7 +1241,9 @@ class LocationShareService : Service(), LocationListener {
         stopForeground(STOP_FOREGROUND_REMOVE)
         inForeground = false
         stopSelf()
+        // and the restart's "Location sharing resumed" notice: it said the shares are sent, which they no longer are
         getSystemService(NotificationManager::class.java)?.cancel(LocationShare.NOTIFICATION_ID)
+        getSystemService(NotificationManager::class.java)?.cancel(LocationShare.RESTART_ID)
     }
 
     override fun onDestroy() {
