@@ -923,6 +923,25 @@ desktop app's (`bridge.rs` `secure_screen`) keeps the window out of screenshots 
 Windows, and a Linux desktop has no such member, where the viewer says a screenshot cannot be stopped (SEC-CLI-117). The app's store deletes
 disappearing messages at their time as the desktop's does ([Desktop-Client](Desktop-Client.md)).
 
+## Telemetry
+
+The shell's own telemetry is `Measure.kt` (docs/tools/Monitoring.md, Client events). It collects at the level the
+current account's server gives, never above it: `Native.telemetrySettings` reads `clientTelemetry.level` of the kept
+client config (`/qapps/clientConfig`, from get#BrowserSettings) after the first frame, off the main thread, and again
+each time the app comes to the front. Nothing starts with the level `off` or without an ingest key in the build.
+
+- **What it sends.** opentelemetry-android 1.9.0 with its crash, ANR and slow rendering instrumentations only, no
+  session id, no screen attributes and no device model. On native views: attempts, rage and dead taps, and undo.
+  Text fields, sliders, lists, the WebView and `FLAG_SECURE` windows are not measured; the WebView's pages measure
+  themselves with `WebrootRum.js`.
+- **Where.** OTLP/HTTP to the current account's server (`/v1/logs`, `/v1/traces`), or to
+  `MOQUI_ANDROID_TELEMETRY_ENDPOINT` (an https receiver such as a local node), with the ingest key of the app's
+  source in `MOQUI_ANDROID_TELEMETRY_KEY`. Both are read at build time; without the key nothing is sent.
+- **Off.** When the level becomes `off`, the exporters stop sending, what the SDK still holds is dropped, and the SDK
+  is shut down, which uninstalls its instrumentations.
+- **Tests.** `MeasureRulesTest` (JVM): the levels, the rage and dead tap thresholds, the exclusions and an attempt's
+  counts. `native_tests.rs`: the level read from the kept client config.
+
 ## Web requests and media of a server page
 
 A server page has six more members on `moquiDesktop` (`src/bridge.js`), checked in Rust and not in the page.
