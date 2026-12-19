@@ -2046,24 +2046,11 @@ fn test_webhook(parameters: &Parameters, facade: &EntityFacade) -> Out {
 
 // ---- merging a merge request ----
 
-/// The users whose approval of merge request `mr_id` counts toward the branch rules' required approvals: approved
-/// (of `head` when the rules dismiss stale approvals) by a user who may push to repository `id` (update), decided as
-/// that user now. A viewer's review is a comment, not an approval, and an approval stops counting when its reviewer
-/// loses the push right. Its author's and its importer's (`importedByUserId`, who counts as an author) never count.
-fn counted_approvals(
-    facade: &EntityFacade,
-    id: &str,
-    request: &EntityValue,
-    head: Option<&str>,
-) -> Result<Vec<String>, LibError> {
-    Ok(approvals_by_commit(facade, id, request)?
-        .into_iter()
-        .filter(|(_, commit)| head.is_none_or(|head| commit == head))
-        .map(|(user, _)| user)
-        .collect())
-}
-
-/// The approvals of [`counted_approvals`] of any head, each with the commit it was given on, by user.
+/// The approvals of merge request `request` that count toward the branch rules' required approvals, each with the
+/// commit it was given on, by user: approved by a user who may push to repository `id` (update), decided as that user
+/// now. A viewer's review is a comment, not an approval, and an approval stops counting when its reviewer loses the
+/// push right. Its author's and its importer's (`importedByUserId`, who counts as an author) never count. The rules
+/// that dismiss stale approvals count only those of the head.
 fn approvals_by_commit(
     facade: &EntityFacade,
     id: &str,
@@ -2109,7 +2096,7 @@ fn changed_for_lock(
         return Some(Vec::new());
     }
     match provider.changed_since(id, &format!("refs/heads/{target}"), head, None) {
-        Ok(Some((_, changed))) => Some(changed),
+        Ok(Some(changed)) => Some(changed.paths),
         Ok(None) => {
             add_error(format!("GitNoSuchRef: the target {target} or the head {head} is gone"));
             None
@@ -2127,7 +2114,7 @@ fn user_in_group(user: &str, group: &str) -> bool {
 }
 
 /// `get#MergeRequestApprovals`: for a viewer of the merge request's repository, the approvals that count toward the
-/// target's branch rules ([`counted_approvals`]; of the current head when the rules dismiss stale approvals). Out:
+/// target's branch rules ([`approvals_by_commit`]; of the current head when the rules dismiss stale approvals). Out:
 /// `approvalCount`, `approverUserIdList`.
 fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(mr_id) = text(parameters, "mergeRequestId") else {
@@ -2200,7 +2187,7 @@ fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -
 
 /// `GitReviewServices.merge#MergeRequest`: merge an open merge request by its method (the one given, else its own,
 /// else the repository's default) once the target's branch rules are met: the approvals (of the head, when stale
-/// approvals are dismissed; only those of users who may push, [`counted_approvals`]), the required checks successful on the head, a method they allow. Needs update on the
+/// approvals are dismissed; only those of users who may push, [`approvals_by_commit`]), the required checks successful on the head, a method they allow. Needs update on the
 /// repository. The merge request becomes merged with the target's new head; the source branch is deleted when asked
 /// (a refusal there is a message, the merge stands); webhooks get a merge_request event.
 fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {

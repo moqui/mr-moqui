@@ -975,6 +975,13 @@ fn plain_segment(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
 }
 
+/// What [`job_inputs`] made: the directory, and the variables that name what is in it.
+#[derive(Default)]
+struct JobInputs {
+    dir: Option<PathBuf>,
+    env: Vec<(String, String)>,
+}
+
 /// Write a job's inputs into `ci` beside the workspace: the changed files the server gave (one path a line, named by
 /// `MOQUI_CI_CHANGED_FILES`; not set when the run is compared with nothing, so a job runs everything) and the
 /// artifacts of the jobs it needs, each unpacked at `$MOQUI_CI_NEEDS/<job>/<artifact>/`. The directory made, and the
@@ -985,7 +992,7 @@ fn job_inputs(
     workspace: &Path,
     max_unpack: u64,
     log: &mut LogSender,
-) -> Result<(Option<PathBuf>, Vec<(String, String)>), Stop> {
+) -> Result<JobInputs, Stop> {
     let dir = workspace.parent().unwrap_or(workspace).join("ci");
     let needs = dir.join("needs");
     if let Err(err) = moqui_lib::private_fs::create_dir_all(&needs) {
@@ -993,7 +1000,7 @@ fn job_inputs(
             None,
             &format!("The job's inputs were not made at {}: {err}", dir.display()),
         )?;
-        return Ok((None, Vec::new()));
+        return Ok(JobInputs::default());
     }
     let mut env = vec![("MOQUI_CI_NEEDS".to_string(), needs.to_string_lossy().into_owned())];
     if let Some(files) = job["changedFiles"].as_array() {
@@ -1048,7 +1055,7 @@ fn job_inputs(
             Err(err) => log.line(None, &format!("Artifact {name} of job {from} was not read: {err}"))?,
         }
     }
-    Ok((Some(dir), env))
+    Ok(JobInputs { dir: Some(dir), env })
 }
 
 fn run_job(transport: &dyn Transport, options: &Options) -> Result<bool, Stop> {
@@ -1139,7 +1146,7 @@ fn run_job(transport: &dyn Transport, options: &Options) -> Result<bool, Stop> {
         }
     }
     // change detection's file and the needed jobs' artifacts, beside the checkout (docs/interfaces/Pipelines.md, "Jobs")
-    let (inputs_dir, inputs_env) = job_inputs(transport, &job, &options.workspace, max_unpack, &mut log)?;
+    let inputs = job_inputs(transport, &job, &options.workspace, max_unpack, &mut log)?;
     // the steps' user owns what they work in: the checkout with its caches, the job's inputs, and the home the runner
     // gave them
     if let Some(user) = &options.step_user {
@@ -1148,7 +1155,10 @@ fn run_job(transport: &dyn Transport, options: &Options) -> Result<bool, Stop> {
             .iter()
             .find(|(name, _)| name == "HOME")
             .map(|(_, home)| PathBuf::from(home));
-        for path in std::iter::once(options.workspace.clone()).chain(inputs_dir).chain(home) {
+        for path in std::iter::once(options.workspace.clone())
+            .chain(inputs.dir.clone())
+            .chain(home)
+        {
             if let Err(err) = hand_over(&path, user) {
                 log.line(None, &format!("The workspace was not handed to {}: {err}", user.name))?;
                 log.flush()?;
@@ -1160,7 +1170,7 @@ fn run_job(transport: &dyn Transport, options: &Options) -> Result<bool, Stop> {
     let mut env = options.env.clone();
     env.extend(pairs(&spec["env"]));
     env.extend(pairs(&job["ciEnv"]));
-    env.extend(inputs_env);
+    env.extend(inputs.env);
     env.extend(pairs(&job["secrets"]));
     let mut succeeded = true;
     let steps = spec["steps"].as_array().map(Vec::as_slice).unwrap_or_default();

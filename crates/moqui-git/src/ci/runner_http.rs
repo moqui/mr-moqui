@@ -445,7 +445,7 @@ fn stream(
     let _rows = crate::rows_guard();
     let mut offset = 0;
     while offset < info.size {
-        let Ok(bytes) = blobs.read_range(&info, offset, 1024 * 1024) else {
+        let Ok(bytes) = blobs.read_range(info, offset, 1024 * 1024) else {
             break;
         };
         if bytes.is_empty() || out.body().write_all(&bytes).is_err() {

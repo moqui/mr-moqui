@@ -83,6 +83,14 @@ pub(crate) struct Comparison {
     pub mergeability: Option<Mergeability>,
 }
 
+/// What a head changes since its merge base with another revision ([`GitProvider::changed_since`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Changed {
+    /// None when the two share no history: every file of the head is then changed.
+    pub merge_base: Option<ObjectId>,
+    pub paths: Vec<String>,
+}
+
 /// A ref to write: point `name` at `new` (`None` deletes it) when it points at `expected` now.
 #[derive(Clone, Debug)]
 pub(crate) struct RefWrite {
@@ -273,7 +281,7 @@ impl GitProvider {
         base: &str,
         head: &str,
         head_repository: Option<&str>,
-    ) -> Result<Option<(Option<ObjectId>, Vec<String>)>, Error> {
+    ) -> Result<Option<Changed>, Error> {
         let repo = self.repo(repository_id)?;
         let other = match head_repository.filter(|other| *other != repository_id) {
             Some(other) => Some(self.repo(other)?),
@@ -303,10 +311,10 @@ impl GitProvider {
         };
         let to_tree = ops::read_commit(store, &head_id)?.tree;
         let changes = diff::tree_changes(store, from_tree.as_ref(), Some(&to_tree))?;
-        Ok(Some((
+        Ok(Some(Changed {
             merge_base,
-            changes.into_iter().map(|change| change.path).collect(),
-        )))
+            paths: changes.into_iter().map(|change| change.path).collect(),
+        }))
     }
 
     /// Compare `head` against `base` (both revisions). With `diffs` each file's line diff (else only its change);

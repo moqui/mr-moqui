@@ -85,9 +85,9 @@ pub fn of_run(provider: &GitProvider, run: &EntityValue) -> Changes {
     };
     // a fork's commit is in this repository too (its merge request's head ref), as the job's checkout reads it
     match provider.changed_since(&repository, &base, &commit, None) {
-        Ok(Some((merge_base, changed))) => Changes {
-            merge_base: merge_base.map(|id| id.to_string()),
-            changed_files: merge_base.is_some().then_some(changed),
+        Ok(Some(changed)) => Changes {
+            merge_base: changed.merge_base.map(|id| id.to_string()),
+            changed_files: changed.merge_base.is_some().then_some(changed.paths),
             component,
         },
         Ok(None) => Changes {

@@ -210,6 +210,7 @@ pub(crate) struct PathReview<'a> {
     pub in_group: &'a dyn Fn(&str, &str) -> bool,
 }
 
+#[cfg(test)]
 impl PathReview<'_> {
     /// No path changed and no approval: for a target whose rules protect no path.
     pub(crate) const NONE: PathReview<'static> = PathReview {
@@ -220,6 +221,7 @@ impl PathReview<'_> {
     };
 }
 
+#[cfg(test)]
 fn no_group(_: &str, _: &str) -> bool {
     false
 }
