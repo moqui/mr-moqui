@@ -58,6 +58,17 @@ import java.util.concurrent.TimeUnit
  * ([forgetAccount]), on Stop, when notifications are turned off and when the location permission is taken away; Stop
  * and notifications off stop it on the server too, durably ([LocationStops]). No position is logged.
  */
+/**
+ * An app's own rule for each fix before it is kept for a share sent from this phone, privacy zones for one: the class
+ * the string `location_fix_filter` names (empty, so none, by default), made once with no arguments. It gets the share's
+ * account and id and the fix as [LocationShareService] makes it (latitude, longitude, time, accuracy, heading, speed,
+ * battery), and answers the fix to keep, changed or not, or null to keep none for that share. It runs on the main
+ * thread for every fix: keep it quick and quiet (no position in a log).
+ */
+interface LocationFixFilter {
+    fun filter(context: Context, account: String, shareId: String, fix: JSONObject): JSONObject?
+}
+
 object LocationShare {
     internal const val TAG = "moqui-location"
     internal const val CHANNEL = "location-sharing"
@@ -127,6 +138,31 @@ object LocationShare {
     }
 
     private val shares = LinkedHashMap<String, Sent>()
+
+    @Volatile private var fixFilter: LocationFixFilter? = null
+    @Volatile private var fixFilterNamed: Boolean? = null
+
+    /**
+     * The fix (JSON text) as it is kept for `share`: through the app's [LocationFixFilter] when its build names one
+     * ([LocationRules.filtered]); null keeps none. A named filter that does not load keeps no fix at all.
+     */
+    internal fun filtered(context: Context, share: Sent, fix: String): String? {
+        val named = fixFilterNamed ?: synchronized(this) {
+            fixFilterNamed ?: context.getString(R.string.location_fix_filter).trim().let { name ->
+                if (name.isNotEmpty()) fixFilter = try {
+                    Class.forName(name).getDeclaredConstructor().newInstance() as LocationFixFilter
+                } catch (err: Throwable) {
+                    Log.e(TAG, "The fix filter $name did not load: no fix is kept", err)
+                    null
+                }
+                (name.isNotEmpty()).also { fixFilterNamed = it }
+            }
+        }
+        val filter = fixFilter
+        return LocationRules.filtered(named, filter?.let { f -> { text: String ->
+            f.filter(context, share.account, share.shareId, JSONObject(text))?.toString()
+        } }, fix)
+    }
 
     /**
      * The shares whose audience grew after the person's Send (a script, or another device, adding people or a group):
@@ -1072,7 +1108,9 @@ class LocationShareService : Service(), LocationListener {
         battery()?.let { fix.put("battery", it) }
         val text = fix.toString()
         for (share in LocationShare.sent()) {
-            LocationQueue.add(this, share.key, location.time, text)
+            // the app's own rule first (LocationFixFilter): a fix it hides is never kept for the share
+            val kept = LocationShare.filtered(this, share, text) ?: continue
+            LocationQueue.add(this, share.key, location.time, kept)
             flush(share.key)
         }
         post(LocationShare.sent())

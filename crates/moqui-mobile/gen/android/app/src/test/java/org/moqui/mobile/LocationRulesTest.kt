@@ -11,6 +11,16 @@ import org.junit.Test
 /** The live location service's rules (plans/archive/Location-Sharing.md §3.4, LL3): the interval, the stop rules, the start. */
 class LocationRulesTest {
     @Test
+    fun aFixFilterKeepsWhatItAnswersAndAFailingOrMissingFilterKeepsNothing() {
+        val fix = "{\"latitude\":1.0}"
+        assertEquals(fix, LocationRules.filtered(false, null, fix))
+        assertEquals("{\"latitude\":2.0}", LocationRules.filtered(true, { "{\"latitude\":2.0}" }, fix))
+        assertNull(LocationRules.filtered(true, { null }, fix))
+        assertNull(LocationRules.filtered(true, { throw IllegalStateException("broken") }, fix))
+        assertNull(LocationRules.filtered(true, null, fix))
+    }
+
+    @Test
     fun anExactShareIsAskedEveryFewSecondsMovingAndLessOftenStill() {
         assertEquals(LocationRules.MOVING_MS, LocationRules.intervalMs(false, 5_000L, true))
         assertEquals(LocationRules.STILL_MS, LocationRules.intervalMs(false, 5_000L, false))

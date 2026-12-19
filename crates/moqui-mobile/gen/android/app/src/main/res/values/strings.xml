@@ -100,6 +100,8 @@
     <string name="location_stop">Stop</string>
     <!-- The app's own extra button on the sharing notification (LocationShare.ACTION_EXTRA): none when empty. -->
     <string name="location_notification_action" translatable="false"></string>
+    <!-- The app's own rule for each fix before it is kept for a share (LocationFixFilter): a class name, none when empty. -->
+    <string name="location_fix_filter" translatable="false"></string>
     <string name="location_confirm_title">Share your location from this phone?</string>
     <string name="location_confirm_send">Send</string>
     <string name="location_confirm_text">Send your location from this phone to %1$s until %2$s? It goes on while the app is in the background, with a notification and Stop.</string>
