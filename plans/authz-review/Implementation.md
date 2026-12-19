@@ -77,8 +77,8 @@ The two requested regression runs both exited with failures. Follow-up checks ra
 | Suite | Original result | Focused follow-up |
 |---|---|---|
 | Framework server | 1,375 passed, 30 failed, 83 skipped and 12 setup or cleanup failures | All 27 affected specs passed. WikiPageTypes also passed 10/10 after the final changes. |
-| Framework client | 771 webroot, 97 Dev AIDE and 200 live client assertions passed. Several timing limits failed. | MapsPackages, WebrootVue, ShellSync and AssistAct passed within the individual limit. The aggregate framework server and client timings exceeded the hard limit in the full run and remain unverified after fixes. |
-| Application server | 5,714 passed, 214 failed, 157 skipped and 4 setup or cleanup failures across 903 specs | Of 118 affected specs, 115 passed focused checks. The remaining three are listed below. TodayPanel, CommonsSettings, PeopleChecklists and DropShip passed within the individual limit on rerun. |
+| Framework client | 771 webroot, 97 Dev AIDE and 200 live client assertions passed. Several timing limits failed. | MapsPackages, WebrootVue, ShellSync and AssistAct passed within the individual limit. The aggregate framework server and client timings exceeded the hard limit in the full run. See the follow-up below. |
+| Application server | 5,714 passed, 214 failed, 157 skipped and 4 setup or cleanup failures across 903 specs | Of 118 affected specs, 115 passed focused checks. The remaining three are in the follow-up below. TodayPanel, CommonsSettings, PeopleChecklists and DropShip passed within the individual limit on rerun. |
 | Application client | 48 passed with one setup failure | Marble BrowserSmoke passed 3/3 after fixture updates. |
 | Security proofs | Framework 73 passed and 11 skipped. Applications 31 passed and 3 skipped. | No failures. |
 
@@ -86,6 +86,41 @@ The release build, `cargo lint`, `cargo lint-min`, XML parsing and whitespace ch
 
 The original logs are local build outputs at `target/authz-review/regression-framework.log` and `target/authz-review/regression-apps.log`. The focused logs in that directory are separate runs and their feature counts overlap.
 
-## Open verification
+## Follow-up, December 18 (late)
 
-- [ ] Revisit the BOSS Accounting reader and embedded report regressions only when work on these cases resumes. AccountingReceivables, AccountingReporting and the related reader assertion in AccountingPeriodClose failed in the application pass. This investigation was set aside at the user's request after the context interruption. The original reader assertions remain in place.
+The merged tree had run both suites after the results above (local logs in `target/authz-merge/`): `test-framework` passed every step, and `test-apps` passed 6,048 of 6,051 server features and both client steps with the three deferred specs left out. `AudienceBackfill` failed on a file the scratch layout lacked and two `CommonsSettings` features were interrupted. Each passed alone twice.
+
+The three deferred failures had three causes:
+
+* **AccountingReporting.** The embedded panel asked `ReportServices.check#DefinitionRead`, whose verb made it the action all. Framework 9f03b96f5 had already declared it a view.
+* **AccountingReceivables.** A draft invoice asks its approval kind's hook whether it needs approval. `answer#ApprovalKind` was the action all, so a finance reader was refused every draft invoice and bill, and the page said it was not available. The hooks of every kind only read, and now declare the view action.
+* **AccountingPeriodClose.** The spec rendered with authorization off. Decision: a finance reader has no grant on Period close, as the access walk already had it. The spec now checks the refusal.
+
+A read whose verb is not view, find, get or search is refused to a view-only reader unless it declares `authz-action="view"`, and a caller that catches the refusal hides it. The same pass found and fixed:
+
+| Read | Who met it | Commit |
+|---|---|---|
+| `MarketingReportServices.count#SalesVisits` (and `count#Visits`, `count#StoreConversions`) | A Sales report reader's funnel showed no visits | Mantle e59e7cc7 |
+| `DriveServices.list#FolderView` | A catalog reader's Files panel left out files kept only in the record's folder | BOSS 6e72a4f7 |
+| `LedgerServices.get#OrganizationFiscalTimePeriods`, which makes the missing periods of a day | A reader who was first to ask for a new period. The periods are now made as the system, for an internal organization | Mantle 9c319029 |
+
+Accounting's screens now log such a refusal as a warning. The preview, validate and resolve services keep the action all: on the Accounting reader screens only an editor's transitions call them.
+
+A view no longer evaluates one filter map several times in a find, and the Sales order filter reads fewer columns. For a change operator with 4,000 open orders a find of order headers and parts went from 137 ms to 36 ms. The cost still grows with the open orders. See [Remaining-Work](../Remaining-Work.md#sessions-notifications-and-security).
+
+The acceptance access walks and two Accounting browser walks ran for the first time since the review. They found two more defects, both fixed:
+
+* A period closed by an approver left no marker on the dashboards. The report engine asks for a grant of its own on business events, and the nested call was checked although its caller had turned authorization off. The marker is now written as the system (Mantle 7989f98b).
+* A reader could not submit a report's options, review selected invoices, preview statements or choose an organization from Accounting's sections. A transition with actions counts as an update. These four change no record and are now views (BOSS c3258ec1).
+
+Three walk fixtures predated the review and were updated (BOSS 862f4f9d): the wording of a refusal, a product of the seller's own for the Sales walk, and the first holder of the sealed recovery permission.
+
+Several Mantle specs still log a refused `record#BusinessEvent` or `cancel#FailedConfirmationSend`. They call a Mantle service with authorization off and no grant above it, which does not carry over to work registered for after the commit.
+
+| Check | Result |
+|---|---|
+| Application server, release build, with the three deferred specs | 6,089 of 6,092 passed. Three `TodayPanel` features were interrupted in the full run and pass alone ([Remaining-Work](../Remaining-Work.md#system-and-tools-apps)). Every component is within its budget |
+| Application client and proofs | 51 and 31 passed, 3 skipped, no failures |
+| Framework, debug build beside another suite | All 1,492 server and 1,068 client features and the proofs passed. One Rust test, `ssh::apps_runs_the_terminal_client_over_ssh`, failed under that load and passed alone twice. The timing limits failed there and say nothing: a quiet release run of the merged tree had 49.8 s for the server specs, over the budget of 43 s and within the hard limit |
+| Acceptance, by name | The nine access and isolation walks (80 features) and the close and reports walks (4) pass. No other acceptance test ran |
+| Lints | `cargo lint`, `cargo lint-min`, services, scripts and screens pass. The entity lint reports its 45 known errors |
