@@ -16,7 +16,8 @@ user guide is [Comms](../tools/Comms.md#calls).
 ## Turning it on
 
 Calls need a binary with the `rtc` feature (Maximal, Enterprise, Debug, or `./moq build -- --features rtc`) and call media
-switched on:
+switched on. The dev conf (`runtime/conf/MoquiDevConf.xml`) has it on, on this machine's own address, so calls work
+between its browsers:
 
 | Property | Default | |
 | --- | --- | --- |
