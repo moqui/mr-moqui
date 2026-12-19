@@ -1615,7 +1615,8 @@ GSQ-RCO IQ3_S in 5 GB less (`qwen4-iq3-128k` is the same with the window Dev Ass
 built-in model must be set to first); and
 `qwen4-remote`, the same model served by a `moqui-ml-helper serve` on `127.0.0.1:8090`
 ([Ml-Helper, A server on a remote helper](interfaces/Ml-Helper.md#a-server-on-a-remote-helper), with the helper's
-settings). The
+settings); and `muse-glimmer` and `inkling-mini`, Muse Glimmer 1.5 30B and Inkling 2 Mini on a llama.cpp server on ports 8080 and 8081
+([Assist, Models on a llama.cpp server](ai/Assist.md#models-on-a-llamacpp-server)). The
 tests boot on a scratch runtime with no `.env`; a live run takes the `moqui_conf__llm_facade__*` entries of the real one (an endpoint's key, the
 default model) and its `moqui_conf__ml__*` ones (the built-in engine's, such as `model-roots` for a model whose files
 are on another disk) and nothing else of it, and has the built-in engine on the real runtime's models

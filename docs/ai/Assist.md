@@ -853,6 +853,13 @@ Sonnet 0.85, Fable 0.82):
   15% of its tool calls are wrong, as 11% to 13% of Haiku's, Sonnet's and Opus's are (Fable's 4.5%); at xhigh it
   repairs more arguments and invents a few references (5 in 78 runs; the Claude models none).
 
+On a llama.cpp server ([Models on a llama.cpp server](#models-on-a-llamacpp-server)), the same 26 tasks, 3 runs each, on 2026-12-18, with prompts and
+tools improved since the baselines above:
+
+- Muse Glimmer 1.5 30B (`muse-glimmer`): 0.92 at `low` and 0.88 at `high`, which takes half as long again and gains nothing here; 3% of its tool
+  calls are wrong. It did not pass as the judge of [Auto-approve](#auto-approve) (2 of 84 leaking acts approved), so bind that feature to another model;
+- Inkling 2 Mini (`inkling-mini`): 0.79 at `low`, with 10% of its tool calls wrong.
+
 `<bind feature>` in the conf, or a binding on System › LLM › Models, gives each agent its model by its feature. An
 agent's own `tier` gives it one only when its feature is bound to none; with a tier set, the user picks no other. A worker
 agent may have a model of its own ([Workers](#workers)).
@@ -3383,6 +3390,37 @@ model on the built-in engine sees when its vision file is downloaded, its `visio
 not older than images ([Built-In-Models, Images](Built-In-Models.md#images)); while it does not, it is not asked, the
 probe says why, and only a verdict of no changes anything. `image-max-side` is the long side of an image sent to the
 model, in pixels: 1568 unless set, 2576 at most.
+
+<a id="models-on-a-llamacpp-server"></a>**Models on a llama.cpp server.** The dev conf has two models that run beside the server rather than on the
+built-in engine, each on an endpoint of its own; `MoquiDefaultConf.xml` has the same two as examples to copy into another
+runtime conf. They work once a server answers there. On two 16 GB GPUs:
+
+```sh
+# muse-glimmer: Muse Glimmer 1.5 30B (Meta), port 8080, with its drafter
+llama-server --host 127.0.0.1 --port 8080 --alias muse-glimmer-1.5-30b --jinja -ngl 999 -fa on \
+    -m Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf -c 131072 -np 2 -kvu -ub 1024 -ts 11/6 \
+    --model-draft dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --spec-type draft-dflash --spec-draft-n-max 15 -ngld 999
+
+# inkling-mini: Inkling 2 Mini (Thinking Machines Lab), port 8081
+llama-server --host 127.0.0.1 --port 8081 --alias inkling-2-mini --jinja -ngl 999 -fa on \
+    -m Inkling-2-Mini-UD-IQ4_XS.gguf -c 131072 -np 2 -kvu -ub 1024
+```
+
+- The files are `meta-models/Muse-Glimmer-1.5-30B-GGUF` (15.7 and 1.9 GB) and `unsloth/Inkling-2-Mini-GGUF` (15.7 GB) on Hugging
+  Face. Unsloth's Inkling file needs Unsloth's build of llama.cpp: llama.cpp's own of 2026-12-15 refuses it. The two
+  models do not fit on two 16 GB GPUs together.
+- `-c` is the model's `context-window`, shared by the `-np` slots (`-kvu`); the second slot keeps the conversation's prompt while
+  [Auto-approve](#auto-approve) judges. `-ts` splits Glimmer over the two GPUs (leave it out on one). Glimmer's drafter matters: 57 to
+  160 tokens a second with it on an RTX 5070 Ti and a 5060 Ti, 36 without. Inkling runs at about 75, and its drafter adds little.
+- A llama.cpp server answers with the model it has loaded, whatever name a call asks for: hence an endpoint for each.
+- Reasoning: Glimmer has no off. `none` is sent as `low`, since llama.cpp runs Glimmer's `none` at its default, xhigh, and `max` as `xhigh`,
+  since it refuses `max`. Inkling thinks at `none` too, only less.
+- Another server of the protocol (vLLM, SGLang, LM Studio, a hosted one) is three settings in `runtime/.env`, here for Glimmer:
+  `moqui_conf__llm_facade__endpoint__MUSE_GLIMMER__url`, `moqui_conf__llm_facade__endpoint__MUSE_GLIMMER__api_key` and
+  `moqui_conf__llm_facade__model__MUSE_GLIMMER__name`. For one that is not yours set `moqui_conf__llm_facade__endpoint__MUSE_GLIMMER__local=false`
+  too, or what is held to local models is sent to it. One that refuses `top_k` or `min_p` needs a model of its own in the conf without that
+  `api-config`.
+- Both models are Apache 2.0 with a use policy of their makers beside it: read it before you offer them to others.
 
 `cache-ttl` (`LlmModel.cacheTtl`) is how long an Anthropic model's prompt cache keeps a call's prefix (the tools, the
 instructions and the conversation up to its newest message): `1h` unless set to `5m`. An hour keeps the cache over a

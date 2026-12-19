@@ -244,6 +244,35 @@
             <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
             <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
         </model>
+        <!-- Muse Glimmer 1.5 30B (Meta) and Inkling 2 Mini (Thinking Machines Lab) on a llama.cpp server of this machine, or
+            on any server of the chat-completions protocol: the commands that start one, and what to set for another server,
+            are in docs/ai/Assist.md, "Models on a llama.cpp server". Each has an endpoint of its own, as a llama.cpp server
+            answers with the model it has loaded whatever name is asked for; their ids (muse-glimmer, inkling-mini) are the
+            live agent evals' llm-profile names, skipped while nothing answers there. For another server set the url, the
+            api-key and the model's name in runtime/.env, and local to false when it is not yours: a feature held to local
+            models goes by that. No price. -->
+        <!-- Glimmer always thinks: it takes low, medium, high and xhigh, refuses max, and llama.cpp runs its none as
+            xhigh, so none is low here. The sampling is its model card's. -->
+        <endpoint id="muse-glimmer" protocol="chat-completions" url="http://127.0.0.1:8080" api-key="" local="true"/>
+        <model id="muse-glimmer" endpoint="muse-glimmer" name="muse-glimmer-1.5-30b" tier="balanced" context-window="131072"
+                max-output="16000" temperature="1.0">
+            <api-config>{"top_p":0.95,"top_k":64,"min_p":0}</api-config>
+            <reasoning level="none">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="medium">{"reasoning_effort":"medium"}</reasoning>
+            <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
+            <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
+        </model>
+        <!-- Inkling's none thinks too, only less. -->
+        <endpoint id="inkling" protocol="chat-completions" url="http://127.0.0.1:8081" api-key="" local="true"/>
+        <model id="inkling-mini" endpoint="inkling" name="inkling-2-mini" tier="balanced" context-window="131072"
+                max-output="16000" temperature="1.0">
+            <reasoning level="none">{"reasoning_effort":"none"}</reasoning>
+            <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="medium">{"reasoning_effort":"medium"}</reasoning>
+            <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
+            <reasoning level="max">{"reasoning_effort":"max"}</reasoning>
+        </model>
         <!-- Example settings for Qwen in LM Studio, with the content of calls kept for testing:
         <model id="default" endpoint="default" name="qwen3.8-27b-imatrix-nvfp4-mtp" tier="balanced" context-window="32768"
                 max-output="6144" prompt-variant="small" result-cap-chars="4000" list-limit="10" reasoning-replay="none"
