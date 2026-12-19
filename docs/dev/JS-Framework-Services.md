@@ -74,7 +74,7 @@ posting record. It has no access to a user's receipts.
 
 A service's name is the path of its file below a component's `service/` directory with dots, then `verb#noun`: `service/org/moqui/impl/UserServices.xml` with `<service verb="update" noun="Password">` is `org.moqui.impl.UserServices.update#Password`. A service with no noun is `path.verb` (`org.moqui.impl.BasicServices.noop`).
 
-The authorization action of a call comes from the service's `authz-action`, else from its verb: `create` is create, `update` and `store` are update, `delete` is delete, `view`, `find`, `get` and `search` are view, and any other verb is all.
+The authorization action of a call comes from the service's `authz-action`, else from its verb: `create` is create, `update` and `store` are update, `delete` is delete, `view`, `find`, `get` and `search` are view, and any other verb is all. A service that only reads and has another verb (`check#`, `count#`, `list#`, an approval hook's `answer#`) must declare `authz-action="view"`: a user whose grant is view only is otherwise refused it, also when another service calls it for them.
 
 ### Implicit entity-auto services
 

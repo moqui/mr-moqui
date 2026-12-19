@@ -118,8 +118,11 @@ fn extra_conditions(target: &Target<'_>) -> Result<Vec<Condition>, Error> {
         .map(|(_, filter)| text(filter, "entityName"))
         .collect();
     let mut extra = Vec::new();
+    // A set often gives several members of a view the same map (an order's header, parts and items), and a map may read
+    // the database, so each expression runs once for the find.
+    let mut maps = HashMap::new();
     for (allow_missing, filter) in filters {
-        if let Some(condition) = one_filter(&facade, target, &filter, allow_missing, &filtered)? {
+        if let Some(condition) = one_filter(&facade, target, &filter, allow_missing, &filtered, &mut maps)? {
             extra.push(condition);
         }
     }
@@ -275,6 +278,7 @@ fn one_filter(
     filter: &EntityValue,
     allow_missing: bool,
     filtered: &BTreeSet<String>,
+    maps: &mut HashMap<String, BTreeMap<String, Value>>,
 ) -> Result<Option<Condition>, Error> {
     let filter_entity = text(filter, "entityName");
     let expression = text(filter, "filterMap");
@@ -289,14 +293,18 @@ fn one_filter(
     }
     // An error evaluating the map closes the find even with `allowMissingAlias`: as in Java, that setting only
     // excuses a missing alias in the conditions, never a broken filter, which would otherwise stop filtering.
-    let map = crate::script::eval_map(&expression)?;
+    if !maps.contains_key(&expression) {
+        let map = crate::script::eval_map(&expression)?;
+        maps.insert(expression.clone(), map);
+    }
+    let map = &maps[&expression];
     let join_or = text(filter, "joinOr") == "Y";
     let comparison = text(filter, "comparisonEnumId");
     target.with(facade, |entity| {
         conditions_for(
             entity,
             &filter_entity,
-            &map,
+            map,
             (join_or, &comparison),
             allow_missing,
             filtered,

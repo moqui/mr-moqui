@@ -537,6 +537,42 @@ fn a_profile_frame_gives_its_filters_to_finds_below_whatever_else_the_user_holds
     context.pop().unwrap();
     assert_eq!(ids(VIEW), ["P1", "P2", "P3"]);
 
+    // two members of a view with the same map, which may read the database: it runs once for the find
+    {
+        let _guard = context.disable_authz();
+        for (id, entity) in [
+            ("TEST_COUNTED_A", "test.product.Product"),
+            ("TEST_COUNTED_B", "test.product.ProductBook"),
+        ] {
+            create(
+                &facade,
+                "moqui.security.EntityFilter",
+                &[
+                    ("entityFilterId", id),
+                    ("entityFilterSetId", "TEST_PROFILE_ORG"),
+                    ("entityName", entity),
+                    (
+                        "filterMap",
+                        "(ec.user.context.runs = (ec.user.context.runs || 0) + 1, { productId: 'P1' })",
+                    ),
+                ],
+            );
+        }
+    }
+    context
+        .push_checked("AT_SERVICE", PROFILE, "view", Authz::Required, Tarpit::Skip, None)
+        .expect("the profile is granted");
+    let books = super::apply_entity_filters("test.product.ProductBooks", None).expect("the book's filter");
+    assert!(has_equals(&books, "productId", "P1"), "{books:?}");
+    assert!(crate::script::eval_condition("ec.user.context.runs === 1").unwrap());
+    super::apply_entity_filters("test.product.ProductBooks", None).expect("the book's filter");
+    assert!(
+        crate::script::eval_condition("ec.user.context.runs === 2").unwrap(),
+        "the next find asks again"
+    );
+    context.pop().unwrap();
+    context.user_context().clear();
+
     clear_context_stack();
     session::reset_session();
 }
