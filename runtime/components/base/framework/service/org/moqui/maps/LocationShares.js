@@ -902,11 +902,17 @@ function checkPosition(p, now, share) {
     const speed = numberOf(p.speed)
     if (speed != null && (!Number.isFinite(speed) || speed < 0 || speed > 1000))
         return refuse("BAD_SPEED", "A speed is in metres a second", 400)
+    const battery = numberOf(p.batteryLevel)
+    if (battery != null && (!Number.isInteger(battery) || battery < 0 || battery > 100))
+        return refuse("BAD_BATTERY", "A battery level is a whole percent from 0 to 100", 400)
     const observed = millis(p.observedDate) ?? now
     // a device whose clock is ahead is told so, with no error, so that it can say why its positions are not taken
     if (observed > now + FUTURE_SKEW_MILLIS) return {statusCode: 409, reasonCode: "CLOCK_AHEAD"}
     if (observed < millis(share.fromDate)) return refuse("BEFORE_SHARE", "A position's time is after its share began", 400)
-    return {position: {latitude, longitude, accuracy, heading: heading == null ? null : heading % 360, speed, observed}}
+    return {
+        position: {latitude, longitude, accuracy, heading: heading == null ? null : heading % 360, speed, observed},
+        batteryLevel: battery
+    }
 }
 
 const wrapLongitude = longitude => ((((longitude + 180) % 360) + 360) % 360) - 180
@@ -983,6 +989,110 @@ function lastCellOf(share, now) {
 
 /** report#Position: from the owner, for an active share, at most one a min-interval-seconds; rounded here when approximate. */
 function report(p) {
+    const checked = reporting(p)
+    if (!checked.share) return checked
+    const {share, now} = checked
+    const latest = find(LATEST).condition("locationShareId", share.locationShareId).one()
+    const taken = takePosition(share, p, now, latest, () => lastCellOf(share, now) || latest)
+    if (!taken.position) return taken
+    keepPosition(share, taken, now, null)
+    moveEnd(share, now)
+    return {statusCode: 200, thruDate: millis(share.thruDate)}
+}
+
+/** The most positions report#Positions takes in one batch. */
+const BATCH_MAX = 500
+
+/**
+ * report#Positions: the positions a device kept while it had no network, sent in one batch, under report#Position's
+ * rules for the share and the device. The batch counts as one report for the rate (429). Each position is checked
+ * alone and taken in the order of its time: one not later than the newest the share took is a duplicate (a batch sent
+ * again after a lost answer), one that is not valid is dropped; neither refuses the rest. Each one taken goes on the
+ * share's trail when it keeps one; the newest becomes its LocationLatest and is pushed, once. Out: statusCode, taken,
+ * duplicates, dropped, throughDate (the newest time the batch held, taken or not: the device lets go of all up to it)
+ * and thruDate.
+ */
+function reportBatch(p) {
+    const checked = reporting(p)
+    if (!checked.share) return checked
+    const {share, now} = checked
+    let points = null
+    try {
+        points = JSON.parse(text(p.positions) || "null")
+    } catch (err) {
+        points = null
+    }
+    if (!Array.isArray(points) || !points.length || points.length > BATCH_MAX)
+        return refuse("BAD_BATCH", "A batch holds 1 to 500 positions", 400)
+    const latest = find(LATEST).condition("locationShareId", share.locationShareId).one()
+    const limited = rateLimit(share, now, latest)
+    if (limited) return limited
+    const timeOf = point => {
+        const ms = Number(point && point.observedDate)
+        return Number.isFinite(ms) && ms > 0 ? ms : null
+    }
+    const ordered = points
+        .map((point, index) => ({point: point && typeof point === "object" ? point : {}, index, at: timeOf(point)}))
+        .sort((a, b) => (a.at ?? 0) - (b.at ?? 0) || a.index - b.index)
+    const approximated = share.precisionEnumId === "LspApproximate"
+    let newest = latest && latest.observedDate != null ? millis(latest.observedDate) : null
+    let cell = approximated ? lastCellOf(share, now) || latest : null
+    let last = null
+    let taken = 0
+    let duplicates = 0
+    let dropped = 0
+    let through = null
+    for (const {point, at} of ordered) {
+        if (at != null) through = through == null ? at : Math.max(through, at)
+        if (at == null) {
+            dropped++
+            continue
+        }
+        // checked quietly: a refused position is counted, and its message never fails the batch
+        ec.message.pushErrors()
+        let one
+        try {
+            one = checkPosition(Object.assign({}, point, {observedDate: new Date(at)}), now, share)
+        } finally {
+            ec.message.clearErrors()
+            ec.message.popErrors()
+        }
+        if (!one.position) {
+            dropped++
+            continue
+        }
+        // Compare at the stored precision. A retry must not replace an already published minute.
+        const position = approximated ? approximate(one.position, cell) : one.position
+        if (newest != null && position.observed <= newest) {
+            duplicates++
+            continue
+        }
+        if (approximated) cell = {latitude: position.latitude, longitude: position.longitude}
+        const values = {
+            latitude: position.latitude,
+            longitude: position.longitude,
+            accuracy: position.accuracy,
+            heading: position.heading,
+            speed: position.speed,
+            batteryLevel: one.batteryLevel
+        }
+        last = {position, values, approximated}
+        newest = position.observed
+        taken++
+        if (share.keepTrail === "Y") keepTrailPoint(share, position, values, now)
+    }
+    if (last) {
+        keepPosition(share, last, now, null, true)
+        moveEnd(share, now)
+    }
+    return {statusCode: 200, taken, duplicates, dropped, throughDate: through, thruDate: millis(share.thruDate)}
+}
+
+/**
+ * The checks of a report before its position: the caller's own active share (its lock held), sent from this request's
+ * device, with the audience version that device's person confirmed. Out {share, now}, or the refusal.
+ */
+function reporting(p) {
     const share = ownShare(p.shareId, true)
     // received once the share's lock is held: an audience added before it commits is stamped before this report
     const now = nowMillis()
@@ -1002,13 +1112,7 @@ function report(p) {
     // until the person confirms whom it reaches now; a browser page's share (no device) is not checked
     if (share.userLoginKeyId && text(p.audienceVersion) !== String(Number(share.audienceVersion) || 0))
         return {statusCode: 409, reasonCode: "AUDIENCE_CHANGED"}
-
-    const latest = find(LATEST).condition("locationShareId", share.locationShareId).one()
-    const taken = takePosition(share, p, now, latest, () => lastCellOf(share, now) || latest)
-    if (!taken.position) return taken
-    keepPosition(share, taken, now, null)
-    moveEnd(share, now)
-    return {statusCode: 200, thruDate: millis(share.thruDate)}
+    return {share, now}
 }
 
 /**
@@ -1033,7 +1137,7 @@ function moveEnd(share, now) {
  * mesh radio (source "mesh"): its LocationLatest replaced, a trail point when the share keeps a trail, and pushed to the
  * audience's current users and its XMPP contacts.
  */
-function keepPosition(share, taken, now, source) {
+function keepPosition(share, taken, now, source, trailKept) {
     const {position, values, approximated} = taken
     ec.entity
         .makeValue(LATEST)
@@ -1049,16 +1153,7 @@ function keepPosition(share, taken, now, source) {
             )
         )
         .createOrUpdate()
-    if (share.keepTrail === "Y")
-        ec.entity
-            .makeValue(TRAIL)
-            .setAll(
-                Object.assign(
-                    {locationShareId: share.locationShareId, observedDate: new Date(position.observed), receivedDate: new Date(now)},
-                    values
-                )
-            )
-            .createOrUpdate()
+    if (share.keepTrail === "Y" && !trailKept) keepTrailPoint(share, position, values, now)
     const reached = currentUserIds(share)
     push(
         share,
@@ -1067,6 +1162,16 @@ function keepPosition(share, taken, now, source) {
     )
     // its XMPP contacts as they are at this report: one added later gets only what is received after
     pushXmppPosition(share, position)
+}
+
+/** A trail point of a share that keeps a trail, by the time the device took it. */
+function keepTrailPoint(share, position, values, now) {
+    ec.entity
+        .makeValue(TRAIL)
+        .setAll(
+            Object.assign({locationShareId: share.locationShareId, observedDate: new Date(position.observed), receivedDate: new Date(now)}, values)
+        )
+        .createOrUpdate()
 }
 
 /**
@@ -1132,15 +1237,13 @@ function meshReport(p) {
 }
 
 /**
- * A report's position as a share takes it, against the latest one it holds (`latest`, LocationLatest or, for the
- * owner's XMPP app, LocationXmppLatest): at most one a min-interval-seconds (429), its values checked, not older than the
- * latest (STALE), and an approximate share's cell made from `cellBase()`'s last cell. Out {position, values,
- * approximated} or the refusal.
+ * The rate of a share's reports: at most one a min-interval-seconds (approximate-interval-seconds for an approximate
+ * share) after the latest the server received. A 429 with its retryAfterSeconds, or null when one may be taken now.
  */
-function takePosition(share, p, now, latest, cellBase) {
-    const approximated = share.precisionEnumId === "LspApproximate"
+function rateLimit(share, now, latest) {
     const minimum = setting("min-interval-seconds", 5)
     // an approximate share takes a position less often, so its cell changes tell less of a path
+    const approximated = share.precisionEnumId === "LspApproximate"
     const intervalMillis = (approximated ? Math.max(minimum, setting("approximate-interval-seconds", 60)) : minimum) * 1000
     const received = latest ? millis(latest.receivedDate) : null
     if (received != null && now - received < intervalMillis)
@@ -1149,6 +1252,19 @@ function takePosition(share, p, now, latest, cellBase) {
             reasonCode: "RATE_LIMITED",
             retryAfterSeconds: Math.max(1, Math.ceil((intervalMillis - (now - received)) / 1000))
         }
+    return null
+}
+
+/**
+ * A report's position as a share takes it, against the latest one it holds (`latest`, LocationLatest or, for the
+ * owner's XMPP app, LocationXmppLatest): at most one a min-interval-seconds (429), its values checked, not older than the
+ * latest (STALE), and an approximate share's cell made from `cellBase()`'s last cell. Out {position, values,
+ * approximated} or the refusal.
+ */
+function takePosition(share, p, now, latest, cellBase) {
+    const approximated = share.precisionEnumId === "LspApproximate"
+    const limited = rateLimit(share, now, latest)
+    if (limited) return limited
     const checked = checkPosition(p, now, share)
     if (checked.reasonCode) return checked
     // an approximate share's stored time is its minute, so a later fix of the same minute replaces that minute's
@@ -1164,7 +1280,8 @@ function takePosition(share, p, now, latest, cellBase) {
         longitude: position.longitude,
         accuracy: position.accuracy,
         heading: position.heading,
-        speed: position.speed
+        speed: position.speed,
+        batteryLevel: checked.batteryLevel
     }
     return {position, values, approximated}
 }
@@ -1362,6 +1479,7 @@ function positionOf(row, now) {
         accuracy: row.accuracy,
         heading: row.heading,
         speed: row.speed,
+        batteryLevel: row.batteryLevel == null ? null : Number(row.batteryLevel),
         observedDate: observed,
         ageSeconds: observed == null ? null : Math.max(0, Math.round((now - observed) / 1000)),
         // "mesh": its owner's mesh radio's advert, as old as its age says (plans/archive/Chat-Mesh.md §4.11)
@@ -1895,10 +2013,12 @@ function appShare(p) {
         share: Object.assign(
             {
                 shareId: share.locationShareId,
+                fromDate: millis(share.fromDate),
                 thruDate: thru,
                 untilText: untilWords(thru, now, ec.user.timeZone),
                 ongoing: share.ongoing === "Y",
                 approximate,
+                keepTrail: share.keepTrail === "Y",
                 intervalSeconds: approximate ? Math.max(minimum, setting("approximate-interval-seconds", 60)) : minimum,
                 // the owner's XMPP app's location goes to the share's XMPP contacts too (plans/archive/Location-Sharing.md §3.6):
                 // the app's dialog and notification say so, from these words, which they put mid-sentence ("to ... until
@@ -2292,7 +2412,7 @@ function roomJoined(p) {
     return {notifiedCount}
 }
 
-const operations = {create, update, stop, revoke, report, xmppReport, xmppLast, meshReport, findMine, findShared, get, deleteTrail, clean, indicator, appShare, deviceShares, status, liveCounts,
+const operations = {create, update, stop, revoke, report, reportBatch, xmppReport, xmppLast, meshReport, findMine, findShared, get, deleteTrail, clean, indicator, appShare, deviceShares, status, liveCounts,
     chatAudience: revokeChatAudience, linkCheck, linkRead, shareRecord, recordShares, remind, roomLeft, roomJoined}
 
 function execute(op, parameters) {

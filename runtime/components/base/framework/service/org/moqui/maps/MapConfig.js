@@ -1214,7 +1214,8 @@ function livePosition(row) {
         heading: row.heading == null ? null : Number(row.heading),
         speed: row.speed == null ? null : Number(row.speed),
         observedDate: row.observedDate == null ? null : Number(row.observedDate),
-        ageSeconds: row.ageSeconds == null ? null : Number(row.ageSeconds)
+        ageSeconds: row.ageSeconds == null ? null : Number(row.ageSeconds),
+        batteryLevel: row.batteryLevel == null ? null : Number(row.batteryLevel)
     }
 }
 // a share's kept trail as [longitude, latitude] pairs, its latest LIVE_TRAIL_POINTS in time order (get#Share's pages)

@@ -60,11 +60,13 @@ pub struct Fix {
     pub speed: Option<f64>,
     /// When the device took it, epoch milliseconds.
     pub observed_ms: i64,
+    /// The device's battery when it took the fix, a whole percent from 0 to 100.
+    pub battery: Option<i64>,
 }
 
 impl Fix {
-    /// A fix from the native code's JSON (`latitude`, `longitude`, `accuracy`, `heading`, `speed`, `time`): none when
-    /// the position is missing, not finite or out of range (the server checks the ranges again).
+    /// A fix from the native code's JSON (`latitude`, `longitude`, `accuracy`, `heading`, `speed`, `time`, `battery`):
+    /// none when the position is missing, not finite or out of range (the server checks the ranges again).
     pub fn from_json(json: &Value) -> Option<Self> {
         let number = |name: &str| json.get(name).and_then(Value::as_f64).filter(|value| value.is_finite());
         let latitude = number("latitude").filter(|value| (-90.0..=90.0).contains(value))?;
@@ -77,7 +79,30 @@ impl Fix {
             heading: number("heading").filter(|value| (0.0..=360.0).contains(value)),
             speed: number("speed").filter(|value| *value >= 0.0),
             observed_ms,
+            battery: json
+                .get("battery")
+                .and_then(Value::as_i64)
+                .filter(|value| (0..=100).contains(value)),
         })
+    }
+
+    /// The fix as one entry of a batch ([`REPORT_BATCH_PATH`]): always with the device's time, which a fix kept with no
+    /// network needs.
+    fn to_batch_json(self) -> Value {
+        let mut entry = serde_json::json!({
+            "latitude": self.latitude,
+            "longitude": self.longitude,
+            "observedDate": self.observed_ms,
+        });
+        for (name, value) in [("accuracy", self.accuracy), ("heading", self.heading), ("speed", self.speed)] {
+            if let Some(value) = value {
+                entry[name] = serde_json::json!(value);
+            }
+        }
+        if let Some(battery) = self.battery {
+            entry["batteryLevel"] = serde_json::json!(battery);
+        }
+        entry
     }
 }
 
@@ -173,6 +198,42 @@ pub struct Reporter {
     /// The share's end as the server last answered it (`thruDate` of a taken report, epoch milliseconds): an ongoing
     /// share's end moves forward on a report (`location@allow-ongoing`), so the newest one the server gave is kept.
     thru_ms: Option<i64>,
+    /// The newest time of the batch under way ([`Reporter::batch`]): a batch the server refuses as a whole (400) is
+    /// let go up to it, so one bad batch never holds up the rest.
+    batch_through: Option<i64>,
+}
+
+/// The app's transition that takes the positions a device kept with no network, in one batch (`report#Positions`).
+pub const REPORT_BATCH_PATH: &str = "/qapps/reportClientLocations";
+/// The most positions a batch holds (`report#Positions` takes at most 500).
+pub const BATCH_MAX: usize = 500;
+
+/// What a batch came to ([`Reporter::answered_batch`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatchOutcome {
+    /// The server took the batch: the device lets go of every position up to `through_ms`; `taken` of them were new.
+    Taken { through_ms: i64, taken: i64 },
+    /// Not now: send the same positions again after this many milliseconds.
+    Waiting(i64),
+    /// The server has no batch transition (an older server): the positions go one at a time ([`Reporter::report`]).
+    Unsupported,
+    /// The share is no longer sent from here.
+    Stopped(Stopped),
+}
+
+impl BatchOutcome {
+    /// The outcome as the native code reads it: `{"state": "sent" | "waiting" | "unsupported" | "stopped", "through",
+    /// "taken", "waitMs", "reason"}`.
+    pub fn to_json(self) -> Value {
+        match self {
+            Self::Taken { through_ms, taken } => {
+                serde_json::json!({ "state": "sent", "through": through_ms, "taken": taken })
+            }
+            Self::Waiting(ms) => serde_json::json!({ "state": "waiting", "waitMs": ms.max(0) }),
+            Self::Unsupported => serde_json::json!({ "state": "unsupported" }),
+            Self::Stopped(why) => serde_json::json!({ "state": "stopped", "reason": why.as_str() }),
+        }
+    }
 }
 
 impl Reporter {
@@ -191,7 +252,129 @@ impl Reporter {
             stopped: None,
             renewal_retried: false,
             thru_ms: None,
+            batch_through: None,
         }
+    }
+
+    /// The form of a batch of `fixes` (the oldest first, at most [`BATCH_MAX`]) to post to [`REPORT_BATCH_PATH`] now,
+    /// marking a report under way; or why not now: the share stopped, a report under way, the interval not over (each a
+    /// [`BatchOutcome`]). Hand the answer to [`Self::answered_batch`].
+    ///
+    /// # Errors
+    ///
+    /// The outcome to give the native code when the batch may not go now.
+    pub fn batch(&mut self, fixes: &[Fix], now_ms: i64) -> Result<Vec<(String, String)>, BatchOutcome> {
+        if let Some(why) = self.stopped {
+            return Err(BatchOutcome::Stopped(why));
+        }
+        if self.in_flight {
+            return Err(BatchOutcome::Waiting(self.interval_ms));
+        }
+        if now_ms < self.next_at_ms {
+            return Err(BatchOutcome::Waiting(self.next_at_ms - now_ms));
+        }
+        let fixes = &fixes[..fixes.len().min(BATCH_MAX)];
+        let Some(through) = fixes.iter().map(|fix| fix.observed_ms).max() else {
+            return Err(BatchOutcome::Waiting(self.interval_ms));
+        };
+        let positions: Vec<Value> = fixes.iter().copied().map(Fix::to_batch_json).collect();
+        let mut form = vec![
+            ("shareId".to_string(), self.share_id.clone()),
+            ("positions".to_string(), Value::Array(positions).to_string()),
+        ];
+        if let Some(version) = self.audience_version {
+            form.push(("audienceVersion".to_string(), version.to_string()));
+        }
+        self.in_flight = true;
+        self.batch_through = Some(through);
+        Ok(form)
+    }
+
+    /// The server's answer to the batch [`Self::batch`] made, at `now_ms`; `key_changed` as for
+    /// [`Self::answered_after`]. An answer that says nothing of the batch at a 404 or 405 is a server with no batch
+    /// transition ([`BatchOutcome::Unsupported`]); a batch the server refuses as a whole (400) is let go, as a single
+    /// report's refusal is.
+    pub fn answered_batch(&mut self, answer: Result<(u16, Value), String>, now_ms: i64, key_changed: bool) -> BatchOutcome {
+        self.in_flight = false;
+        let through = self.batch_through.take();
+        if let Some(why) = self.stopped {
+            return BatchOutcome::Stopped(why);
+        }
+        let retry = self.interval_ms.max(RETRY_MIN_MS);
+        let (http, json) = match answer {
+            Ok(answer) => answer,
+            Err(_) => return self.wait_batch(now_ms, retry),
+        };
+        if http == 401 || http == 403 {
+            return self.stop_batch(Stopped::SignedOut);
+        }
+        if http >= 500 {
+            return self.wait_batch(now_ms, retry);
+        }
+        let Some(status) = json.get("statusCode").and_then(Value::as_i64) else {
+            return match http {
+                404 | 405 => BatchOutcome::Unsupported,
+                408 | 429 => {
+                    let default = if http == 429 { BUSY_WAIT_MS } else { retry };
+                    let wait = json
+                        .get(RETRY_AFTER)
+                        .and_then(Value::as_i64)
+                        .map_or(default, |seconds| seconds.clamp(1, 3600) * 1000);
+                    self.wait_batch(now_ms, wait)
+                }
+                _ => self.stop_batch(Stopped::SignedOut),
+            };
+        };
+        let reason = json.get("reasonCode").and_then(Value::as_str).unwrap_or("");
+        match (status, reason) {
+            (200, _) => {
+                if let Some(thru) = json.get("thruDate").and_then(Value::as_i64).filter(|thru| *thru > 0) {
+                    self.thru_ms = Some(self.thru_ms.map_or(thru, |known| known.max(thru)));
+                }
+                let through_ms = json
+                    .get("throughDate")
+                    .and_then(Value::as_i64)
+                    .or(through)
+                    .unwrap_or(0);
+                self.last_ms = Some(self.last_ms.map_or(through_ms, |last| last.max(through_ms)));
+                self.next_at_ms = now_ms + self.interval_ms;
+                BatchOutcome::Taken {
+                    through_ms,
+                    taken: json.get("taken").and_then(Value::as_i64).unwrap_or(0),
+                }
+            }
+            (429, _) => {
+                let seconds = json
+                    .get("retryAfterSeconds")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(1)
+                    .clamp(1, 3600);
+                self.wait_batch(now_ms, seconds * 1000)
+            }
+            (410, _) => self.stop_batch(Stopped::Ended),
+            (404, _) => self.stop_batch(Stopped::NotFound),
+            (409, "OTHER_DEVICE") if key_changed && !self.renewal_retried => {
+                self.renewal_retried = true;
+                self.wait_batch(now_ms, 0)
+            }
+            (409, "OTHER_DEVICE") => self.stop_batch(Stopped::OtherDevice),
+            (409, "AUDIENCE_CHANGED") => self.stop_batch(Stopped::AudienceChanged),
+            (400, _) => {
+                self.next_at_ms = now_ms + self.interval_ms;
+                BatchOutcome::Taken { through_ms: through.unwrap_or(0), taken: 0 }
+            }
+            _ => self.wait_batch(now_ms, retry),
+        }
+    }
+
+    fn wait_batch(&mut self, now_ms: i64, wait_ms: i64) -> BatchOutcome {
+        self.next_at_ms = now_ms + wait_ms;
+        BatchOutcome::Waiting(wait_ms)
+    }
+
+    fn stop_batch(&mut self, why: Stopped) -> BatchOutcome {
+        self.stop(why);
+        BatchOutcome::Stopped(why)
     }
 
     /// The share's id.
@@ -267,6 +450,9 @@ impl Reporter {
             if let Some(value) = value {
                 form.push((name.to_string(), value.to_string()));
             }
+        }
+        if let Some(battery) = fix.battery {
+            form.push(("batteryLevel".to_string(), battery.to_string()));
         }
         if let Some(version) = self.audience_version {
             form.push(("audienceVersion".to_string(), version.to_string()));

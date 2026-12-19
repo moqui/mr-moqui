@@ -1228,6 +1228,9 @@ feature("a share sent from a device takes reports of the audience version its pe
         const before = latestOf(shareId)
         const pushedBefore = pushes(shareId).filter(one => one.event === "position").length
         out.refused = reportFrom(phone, shareId, "41.3", "1")
+        const batch = {shareId, audienceVersion: "1", positions: JSON.stringify([{latitude: 41.3, longitude: -111.9, observedDate: shared.now}])}
+        out.oldAudience = asDevice(phone, "report#Positions", batch)
+        out.wrongDevice = as(A, "report#Positions", {...batch, audienceVersion: out.afterReadd})
         out.latestKept = Number(latestOf(shareId).latitude) === Number(before.latitude)
         out.nothingPushed = pushes(shareId).filter(one => one.event === "position").length === pushedBefore
         out.cSees = sharedWith(C).some(row => row.shareId === shareId && row.latest && Number(row.latest.latitude) === 41.3)
@@ -1254,6 +1257,8 @@ feature("a share sent from a device takes reports of the audience version its pe
         out.afterReadd == "2"
         out.refused.statusCode == 409
         out.refused.reasonCode == "AUDIENCE_CHANGED"
+        out.oldAudience.reasonCode == "AUDIENCE_CHANGED"
+        out.wrongDevice.reasonCode == "OTHER_DEVICE"
         out.latestKept == true
         out.nothingPushed == true
         out.cSees == false

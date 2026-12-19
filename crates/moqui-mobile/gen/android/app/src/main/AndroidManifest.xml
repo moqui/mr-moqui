@@ -49,11 +49,14 @@
     <!-- The location: a chat location's Use my current location (plans/archive/Comms-Messaging.md §18.3 phase 20), asked at first
          use by the WebView's geolocation prompt (RustWebChromeClient), and a live location share (plans/archive/Location-Sharing.md
          §3.4), asked with the app's reason before the first share. Read in the background only by LocationShareService, a
-         foreground service of type location started from the app in front by the person's Share, with its notification
-         and Stop for as long as it runs, until the share ends: never otherwise, and no ACCESS_BACKGROUND_LOCATION. -->
+         foreground service of type location with its notification and Stop, for a share the person approved in the
+         native dialog or in a matching native action. ACCESS_BACKGROUND_LOCATION ("Allow all the time", asked
+         after a share starts) allows resumption after a phone or service restart. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- The live location confirmation hides other apps' overlays while it shows (Android 12+, LocationShare.kt). -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- The vault's device memory key asks for the phone's lock or a biometric through BiometricPrompt (KeyVault.kt),
@@ -296,11 +299,18 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <!-- A live location share sent from this phone (LocationShare.kt): started only from the app in front. -->
+        <!-- A live location share sent from this phone (LocationShare.kt): started with native approval. -->
         <service
             android:name=".LocationShareService"
             android:exported="false"
             android:foregroundServiceType="location" />
+        <!-- A phone restart or an app update: the shares the person had on are sent again (LocationShare.booted). -->
+        <receiver android:name=".LocationBoot" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".CallService"
             android:exported="false"

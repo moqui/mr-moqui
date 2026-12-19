@@ -1115,7 +1115,7 @@ pub(crate) fn report_location(dir: &Path, account: &str, share_id: &str, fix: &s
     // §4.11, CM16): the same fixes, with or without a network
     let point = fix
         .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
-        .and_then(|json| moqui_client::location::Fix::from_json(&json));
+        .and_then(|json| crate::location::latest_fix(&json));
     if let Some(point) = point {
         if let Some(core) = moqui_lib::sync::lock(&CORE).as_ref() {
             moqui_client::mesh::device_position(core, account, point.latitude, point.longitude);

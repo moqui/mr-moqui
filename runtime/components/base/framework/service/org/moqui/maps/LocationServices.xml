@@ -188,6 +188,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="heading"/>
             <parameter name="speed"/>
             <parameter name="observedDate" type="Timestamp"/>
+            <parameter name="batteryLevel"><description>The device's battery, a whole percent from 0 to 100 (optional;
+                BAD_BATTERY out of range), kept with the position and shown to the audience</description></parameter>
             <parameter name="audienceVersion"><description>The audience version the device's person confirmed: required for
                 a share sent from a device, which refuses another or none with 409 AUDIENCE_CHANGED before anything is
                 written or pushed</description></parameter>
@@ -199,6 +201,38 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="thruDate" type="Long"><description>A taken report: the share's end, epoch milliseconds</description></parameter>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('report', context))</script></actions>
+    </service>
+
+    <service verb="report" noun="Positions" no-remember-parameters="true">
+        <description>The positions a device kept for an active share while it had no network, sent in one batch when the
+            network comes back: report#Position's checks of the share, the device and the audience version, and its
+            statusCode for them (404, 409 OTHER_DEVICE or AUDIENCE_CHANGED, 410). The batch counts as one report for
+            location@min-interval-seconds (429 RATE_LIMITED). positions is a JSON list of 1 to 500 objects {latitude,
+            longitude, accuracy, heading, speed, batteryLevel, observedDate (epoch milliseconds, required)}, else 400
+            BAD_BATCH. Each is checked as report#Position checks one and taken in the order of its time; one not later than
+            the newest the share took is a duplicate (the same batch sent again after a lost answer is taken once), one
+            out of range, before the share, ahead of the clock or with no time is dropped; neither stops the rest. Each
+            taken goes on the trail of a share that keeps one; the newest becomes its LocationLatest and is pushed once.
+            An approximate share's are rounded to its cells, each against the one before. A taken batch answers 200 with
+            taken, duplicates, dropped, throughDate (the newest time it held: the device lets go of every position up to
+            it) and thruDate, which an ongoing share's report moves forward as report#Position does.</description>
+        <in-parameters>
+            <parameter name="shareId" required="true"/>
+            <!-- plain text, read and checked by LocationShares.js, so that no conversion error repeats a position -->
+            <parameter name="positions"/>
+            <parameter name="audienceVersion"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="statusCode" type="Integer"/>
+            <parameter name="reasonCode"/>
+            <parameter name="retryAfterSeconds" type="Integer"/>
+            <parameter name="taken" type="Integer"/>
+            <parameter name="duplicates" type="Integer"/>
+            <parameter name="dropped" type="Integer"/>
+            <parameter name="throughDate" type="Long"/>
+            <parameter name="thruDate" type="Long"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('reportBatch', context))</script></actions>
     </service>
 
     <service verb="report" noun="XmppPosition" no-remember-parameters="true" allow-remote="false">

@@ -11,12 +11,83 @@ import org.junit.Test
 /** The live location service's rules (plans/archive/Location-Sharing.md §3.4, LL3): the interval, the stop rules, the start. */
 class LocationRulesTest {
     @Test
+    fun encryptedQueuesSurviveRestartWithOnlyPermittedUnacknowledgedPoints() {
+        val dir = java.nio.file.Files.createTempDirectory("location-rules").toFile()
+        val key = javax.crypto.KeyGenerator.getInstance("AES").generateKey()
+        var now = 100_000L
+        fun restart() = LocationQueue.Store(dir, { key }, clock = { now })
+        try {
+            val offline = restart()
+            for (time in listOf(10L, 20L, 15L, 30L)) {
+                val fix = LocationQueue.Kept(time, "synthetic-position-$time")
+                offline.add("a/trail", fix, true)
+                offline.add("a/latest", fix, false)
+            }
+            assertTrue(dir.listFiles()!!.none { it.readText().contains("synthetic-position") })
+            val connected = restart()
+            assertEquals(listOf(30L), connected.peek("a/latest", 500, false).map { it.time })
+            assertEquals(listOf(10L, 20L), connected.peek("a/trail", 2, true).map { it.time })
+            connected.taken("a/trail", 20)
+            assertEquals(listOf(30L), restart().peek("a/trail", 500, true).map { it.time })
+            restart().drop("a/latest")
+            assertTrue(restart().peek("a/latest", 500, false).isEmpty())
+            now += LocationRules.QUEUE_KEEP_MS
+            assertTrue(restart().peek("a/trail", 500, true).isEmpty())
+            assertTrue(dir.listFiles()!!.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aNativeHoldIsShortSingleUseAndOnlyForTheConfirmedShare() {
+        val scope = LocationRules.Scope("me", "id", "Sam", 1, true, false, false, 300_000L)
+        val grants = LocationRules.Consent()
+        for (other in listOf(scope.copy(id = "x"), scope.copy(account = "other"), scope.copy(audience = "Pat"),
+            scope.copy(version = 2), scope.copy(approximate = false), scope.copy(trail = true),
+            scope.copy(ongoing = true), scope.copy(thru = 400_000L))) {
+            grants.hold(scope, Long.MAX_VALUE, 0)
+            assertFalse(grants.take(other, 1))
+        }
+        grants.hold(scope, Long.MAX_VALUE, 0)
+        assertFalse(grants.take(scope, 60_000))
+        grants.hold(scope, 100, 0)
+        assertTrue(grants.take(scope, 1))
+        assertFalse(grants.take(scope, 2))
+        grants.hold(scope, 100, 0)
+        grants.revoke("me")
+        assertFalse(grants.take(scope, 1))
+        assertEquals("keep", LocationRules.stopOutcome("retry", Long.MAX_VALUE, 500_000))
+    }
+
+    @Test
+    fun filtersCannotChangeTimeOrKeepInvalidPositionsAndApproximationHidesMovementWithinACell() {
+        assertTrue(LocationRules.validFix(0.0, 0.0, 100.0, 100, 101))
+        assertFalse(LocationRules.validFix(0.0, 0.0, 101.0, 100, 101))
+        assertFalse(LocationRules.validFix(Double.NaN, 0.0, 100.0, 100, 101))
+        assertFalse(LocationRules.validFix(0.0, 181.0, 100.0, 100, 101))
+        assertFalse(LocationRules.validFix(0.0, 0.0, 101000.0, 101000, 1))
+        assertEquals(LocationRules.cell(0.001, 0.001), LocationRules.cell(0.009, 0.009))
+        assertEquals(0.0, LocationRules.cell(90.0, 173.0).second, 0.0)
+    }
+
+    @Test
+    fun aFixFilterKeepsWhatItAnswersAndAFailingOrMissingFilterKeepsNothing() {
+        val fix = "{\"latitude\":1.0}"
+        assertEquals(fix, LocationRules.filtered(false, null, fix))
+        assertEquals("{\"latitude\":2.0}", LocationRules.filtered(true, { "{\"latitude\":2.0}" }, fix))
+        assertNull(LocationRules.filtered(true, { null }, fix))
+        assertNull(LocationRules.filtered(true, { throw IllegalStateException("broken") }, fix))
+        assertNull(LocationRules.filtered(true, null, fix))
+    }
+
+    @Test
     fun anExactShareIsAskedEveryFewSecondsMovingAndLessOftenStill() {
         assertEquals(LocationRules.MOVING_MS, LocationRules.intervalMs(false, 5_000L, true))
         assertEquals(LocationRules.STILL_MS, LocationRules.intervalMs(false, 5_000L, false))
         // never under the share's own interval (a server whose min-interval-seconds is longer)
-        assertEquals(10_000L, LocationRules.intervalMs(false, 10_000L, true))
-        assertEquals(45_000L, LocationRules.intervalMs(false, 45_000L, false))
+        assertEquals(20_000L, LocationRules.intervalMs(false, 20_000L, true))
+        assertEquals(400_000L, LocationRules.intervalMs(false, 400_000L, false))
     }
 
     @Test
@@ -24,8 +95,8 @@ class LocationRulesTest {
         assertEquals(60_000L, LocationRules.intervalMs(true, 60_000L, true))
         assertEquals(60_000L, LocationRules.intervalMs(true, 60_000L, false))
         // the shortest of the shares sent: an exact one with an approximate one
-        assertEquals(5_000L, LocationRules.serviceIntervalMs(listOf(true to 60_000L, false to 5_000L), true))
-        assertEquals(30_000L, LocationRules.serviceIntervalMs(listOf(true to 60_000L, false to 5_000L), false))
+        assertEquals(LocationRules.MOVING_MS, LocationRules.serviceIntervalMs(listOf(true to 60_000L, false to 5_000L), true))
+        assertEquals(60_000L, LocationRules.serviceIntervalMs(listOf(true to 60_000L, false to 5_000L), false))
         assertEquals(LocationRules.STILL_MS, LocationRules.serviceIntervalMs(emptyList(), true))
     }
 
@@ -95,6 +166,10 @@ class LocationRulesTest {
         assertEquals(emptyList<String>(), LocationRules.permissionsToAsk(true, true, true, false))
         assertEquals("high", LocationRules.quality(true))
         assertEquals("balanced", LocationRules.quality(false))
+        // still: balanced only when the motion sensor can wake the fixes; without it, the share's own accuracy
+        assertEquals("balanced", LocationRules.stillQuality(true, true))
+        assertEquals("high", LocationRules.stillQuality(true, false))
+        assertEquals("balanced", LocationRules.stillQuality(false, false))
     }
 
     @Test
@@ -200,5 +275,42 @@ class LocationRulesTest {
         assertEquals("15:00", LocationRules.untilFallback(today, now, utc))
         val next = LocationRules.untilFallback(tomorrow, now, utc)
         assertTrue(next, next.endsWith("09:05") && next.length > 5)
+    }
+
+    @Test
+    fun anEndFollowsThePhonesTwelveHourClock() {
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        val now = 1_795_773_600_000L
+        val today = LocationRules.untilFallback(now + 5 * 3_600_000L, now, utc, h24 = false)
+        assertTrue(today, today.startsWith("3:00") && !today.startsWith("15"))
+        val next = LocationRules.untilFallback(now + 23 * 3_600_000L + 5 * 60_000L, now, utc, h24 = false)
+        assertTrue(next, next.contains("9:05") && !next.contains("09:05"))
+    }
+
+    @Test
+    fun aQueueKeepsAWeekAndAtMostItsMaximumTheOldestGoingFirst() {
+        val day = 24 * 3_600_000L
+        val now = 30 * day
+        // within a week and the maximum: nothing goes
+        assertEquals(0, LocationRules.queueDrop(3, now - day, now) { now - day + it })
+        // past the maximum: the excess goes
+        assertEquals(5, LocationRules.queueDrop(LocationRules.QUEUE_MAX + 5, now - day, now) { now - day + it })
+        // older than a week: even the newest goes if stale
+        val times = longArrayOf(now - 9 * day, now - 8 * day, now - day, now)
+        assertEquals(2, LocationRules.queueDrop(times.size, times[0], now) { times[it] })
+        val old = longArrayOf(now - 9 * day, now - 8 * day)
+        assertEquals(2, LocationRules.queueDrop(old.size, old[0], now) { old[it] })
+    }
+
+    @Test
+    fun theFixesSlowDownOnlyAfterTwoStillMinutesAndAnOngoingShareHasNoEndHere() {
+        assertFalse(LocationRules.still(0L, LocationRules.STILL_AFTER_MS - 1))
+        assertTrue(LocationRules.still(0L, LocationRules.STILL_AFTER_MS))
+        assertTrue(LocationRules.endsHere(false, 1_000L, 1_000L))
+        assertFalse(LocationRules.endsHere(false, 1_000L, 999L))
+        assertFalse(LocationRules.endsHere(true, 1_000L, 5_000L))
+        assertNull(LocationRules.waitingText(0))
+        assertEquals("1 position waiting to send", LocationRules.waitingText(1))
+        assertEquals("12 positions waiting to send", LocationRules.waitingText(12))
     }
 }

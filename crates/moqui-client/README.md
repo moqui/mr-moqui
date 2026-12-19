@@ -23,7 +23,8 @@ Each installed client is a device with its own login key. The host keeps the key
   `clientApi` and `server.features`), and the key's renewal: its life from the device list
   (`key_period`), renewed when less than a third is left (`renew_due`, `/qapps/renewClientDevice`).
 - `location`: a live location share sent from this device (plans/archive/Location-Sharing.md §3.4, the Android app's
-  foreground service): a `Reporter` a share keeps only the newest point not yet sent and sends it to
+  foreground service). Batches go to `/qapps/reportClientLocations` in order and the server acknowledges through a
+  timestamp. For servers without batch support, a `Reporter` sends a single pending point to
   `/qapps/reportClientLocation` with the device key, waiting out a 429, passing over a stale point, sending with the
   server's time when the device's clock is off, and stopping at a 410, 404, another device's takeover or a sign-out;
   `post_form` posts a report or a stop within 15 seconds (`POST_TIMEOUT`), not the proxy's ten minutes.

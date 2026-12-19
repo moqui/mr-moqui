@@ -48,11 +48,13 @@ nothing of you.
   server stops the share when it hears of the sign-out, and otherwise at its end). Taking the location permission away
   ends the app's process: nothing more is sent, and the share goes stale (its audience sees how old the last position
   is) until its end or until you stop it. For an approximate share the app asks only for approximate location; if you
-  allowed precise location (an exact share, a chat place), the phone's fix is precise and your server rounds it to
-  about 1 km before it is kept or shown. A share is sent from one device at a time, and your server knows which (the
+  allowed precise location, the Android service rounds an approximate fix to about 1 km and a minute before
+  queuing it. Your phone keeps only the latest unsent point unless you choose a trail. With a trail it can queue
+  up to 100,000 points for up to seven days. The queue is encrypted on disk. Stop, sign-out and expiry clear it.
+  Reports may include the phone's battery percentage. A share is sent from one device at a time, and your server knows which (the
   device's key, as in your device list). The whole of it, for your server's operator, is
   [Maps, Live location](tools/Maps.md#live-location).
-- **Live location on the server.** While a share you started lasts (at most a day unless you extend it), your server
+- **Live location on the server.** While your share lasts (including a renewable share you chose to keep on until stopped), your server
   keeps only its latest position, read by no one once the share ends and deleted then (when you stop it) or up to an
   hour later (when its time runs out), and a trail only when you choose one for that share, for at most 30 days after it
   ends (`location@trail-max-days`) or until you delete it. No one else on the server reads your shares: not an
@@ -85,8 +87,9 @@ nothing of you.
   and answer a call on a locked phone), the camera when you first take a photo or a video, your contacts when you first
   search them in the dialer (read on the phone, never sent), and your location when you first share a place or before
   your first live location share (with the reason: it is sent to the people you choose until the time you choose, with
-  a notification while it is). The app does not ask for location in the background: only a share you start, from the
-  app in front, goes on in the background, under its notification. Calls use Android's own calling support; the app
+  a notification while it is). After you start sharing, Android may ask you to allow location
+  all the time and to exempt the app from battery optimization. Background location lets a confirmed share
+  resume after a restart with its notification. Without it, open the app to resume after a phone restart. Calls use Android's own calling support; the app
   may ask to run unrestricted in the background so an incoming call rings.
 - **Push.** A build with Firebase gets a token from Google's Firebase Cloud Messaging once an account is signed in, and
   sends it to your server; with a UnifiedPush distributor app (such as ntfy), that app gets an endpoint for each
