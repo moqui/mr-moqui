@@ -117,9 +117,9 @@ fn create_issuer(dir: &Path) -> io::Result<()> {
     let temp = private_fs::new_dir_in(parent, ".dev-ca")?;
     let result = (|| {
         let root = authority(false);
-        let rk = KeyPair::generate().map_err(io::Error::other)?;
+        let rk = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(io::Error::other)?;
         let root_cert = root.self_signed(&rk).map_err(io::Error::other)?;
-        let issuer_key = KeyPair::generate().map_err(io::Error::other)?;
+        let issuer_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(io::Error::other)?;
         let issuer_cert = authority(true)
             .signed_by(&issuer_key, &Issuer::new(root, rk))
             .map_err(io::Error::other)?;
@@ -304,7 +304,7 @@ fn issue(dir: &Path, source: &Path, at: SystemTime) -> io::Result<()> {
     }) {
         return Ok(());
     }
-    let key = KeyPair::generate().map_err(io::Error::other)?;
+    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(io::Error::other)?;
     let issuer_pem = zeroize::Zeroizing::new(fs::read(signer_dir.join("issuer.key"))?);
     let der = PrivateKeyDer::from_pem_slice(&issuer_pem).map_err(io::Error::other)?;
     let signer = Issuer::new(authority(true), KeyPair::try_from(&der).map_err(io::Error::other)?);

@@ -1344,7 +1344,9 @@ fn tls_acceptor(cert: &[u8], key: &[u8]) -> Result<tokio_rustls::TlsAcceptor, St
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("SIP TLS certificate: {e}"))?;
     let key = PrivateKeyDer::from_pem_slice(key).map_err(|e| format!("SIP TLS key: {e}"))?;
-    let config = rustls::ServerConfig::builder()
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("SIP TLS: {e}"))?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|e| format!("SIP TLS: {e}"))?;

@@ -985,7 +985,7 @@ fn make_self_signed(dir: &Path, now: SystemTime) -> Result<(), Error> {
         |what: &str, err: &dyn std::fmt::Display| Error::new(format!("the self-signed certificate's {what}: {err}"));
     moqui_lib::private_fs::create_dir_all(dir)
         .map_err(|err| Error::new(format!("could not make {}: {err}", dir.display())))?;
-    let key = KeyPair::generate().map_err(|err| fail("key", &err))?;
+    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(|err| fail("key", &err))?;
     let mut params = CertificateParams::default();
     params.not_before = (now - Duration::from_secs(300)).into();
     params.not_after = (now + Duration::from_secs(SELF_SIGNED_DAYS * DAY_SECONDS)).into();

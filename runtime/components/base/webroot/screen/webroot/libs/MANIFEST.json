@@ -2,7 +2,7 @@
   "generatedBy": "build/libs/refresh.mjs",
   "notices": {
     "path": "NOTICES.md",
-    "sha256": "e4eadb49e5997f2af3212c8eb6d3d82f86e0b75a1ed26213128f9ef2bca48311"
+    "sha256": "dd338e281f57e91f19ce892a0eb7dbf3fc4c2dd0b0b2fa03482a1ce3ef27fd7e"
   },
   "libraries": [
     {
@@ -227,65 +227,65 @@
     {
       "id": "vue",
       "name": "Vue",
-      "version": "3.5.46",
+      "version": "3.5.47",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/vue/-/vue-3.5.46.tgz",
-      "npm": "vue@3.5.46",
-      "tarballIntegrity": "sha512-0kW5CgfjMPBqmH158049SaE1muufp+K/ZyrwvSEwrwYky6QB7zL2y8kXfruneKb9O12eh0xAJL6CVSpzb9o0Kg==",
+      "source": "https://registry.npmjs.org/vue/-/vue-3.5.47.tgz",
+      "npm": "vue@3.5.47",
+      "tarballIntegrity": "sha512-eb2WX28Y895u9wSVVDXr5pvipHb3U8wSvYqoT5UUqG5idmNjT169BDnhigOfkEP+zI6nDVnhHqZgrERpJ90M0w==",
       "files": [
         {
           "path": "vue/vue.global.prod.js",
           "from": "dist/vue.global.prod.js",
-          "size": 174069,
-          "sha256": "c2e4b888ecbb12c7b24fd5e8bf65483ceaab73c37b79402f7968023977ed3e81"
+          "size": 174794,
+          "sha256": "1b419f3d6630a59dedf1151e1f391cdb368fbf54eb1e0d6fac6a7261e948e96f"
         },
         {
           "path": "vue/vue.runtime.global.prod.js",
           "from": "dist/vue.runtime.global.prod.js",
-          "size": 114668,
-          "sha256": "7fa5a979be40c495ff48665d5f43a3d7d961951b008fc2ff57821f2296287bf2"
+          "size": 115354,
+          "sha256": "073ca6e06d839cab07c6bfe33951f01490219427534c6b259a4a1b6860d245c0"
         },
         {
           "path": "vue/VERSION",
           "from": "generated",
           "size": 68,
-          "sha256": "7b22d25632e9afa6d77c24dc3bfc43b6ecea864843e7a435c8ea47a0560f570c"
+          "sha256": "2835436eefeceee11368e856e46ca91d0af51f9a957563e9d2735bf391a5a31d"
         }
       ]
     },
     {
       "id": "vue-compiler-dom",
       "name": "@vue/compiler-dom (Node build, bundled for QuickJS)",
-      "version": "3.5.46",
+      "version": "3.5.47",
       "license": "MIT AND BSD-2-Clause",
       "note": "Bundles @babel/parser (MIT), entities (BSD-2-Clause), estree-walker (MIT), @vue/* (MIT).",
-      "source": "https://registry.npmjs.org/@vue/compiler-dom/-/compiler-dom-3.5.46.tgz",
-      "npm": "@vue/compiler-dom@3.5.46",
-      "tarballIntegrity": "sha512-Bj3lCSw3DQnDRDxw115XqdLDd0+18Nftlgd8OXSGG+ud74hxJIE17eYrM+VWgQrTMsvJbLh9Hzf2MkwAzru36Q==",
+      "source": "https://registry.npmjs.org/@vue/compiler-dom/-/compiler-dom-3.5.47.tgz",
+      "npm": "@vue/compiler-dom@3.5.47",
+      "tarballIntegrity": "sha512-FSRyMXkIo+qfYNAUFpPipSvXzsbH7uQ2cIcNIk4/kpcSwoy2osIIrVyuPNG1vW6Anvf6kU8Oib+iYs2hBRoikA==",
       "build": "esbuild --bundle --minify --format=iife --global-name=VueCompilerDOM --platform=node --target=es2020 with NODE_ENV=production, source-map-js aliased to a stub that throws (only used for sourceMap:true), and an atob shim injected (QuickJS has no atob; entities decodes its tables with it at load). Exposes the global VueCompilerDOM. No Node builtins are required.",
       "files": [
         {
           "path": "vue/compiler-dom.cjs.js",
           "from": "build",
-          "size": 477486,
-          "sha256": "9b59c48fec9a247673338dc73978336c5e9943df333390d9bf776ee22a825706"
+          "size": 477634,
+          "sha256": "bc802a0e4a11bbbc5a31a634b7ff821c67d56529fd163665ff36d9484a7009ef"
         }
       ]
     },
     {
       "id": "quasar",
       "name": "Quasar",
-      "version": "2.35.5",
+      "version": "2.36.0",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/quasar/-/quasar-2.35.5.tgz",
-      "npm": "quasar@2.35.5",
-      "tarballIntegrity": "sha512-SHI5EoLxEkcXYFm8qWcTwjgPku4SZgQXxfqCK8XocHKA89/TuhgEmbDPKaLhN6CsWD0wnU/ca3qMDxhstw+NHA==",
+      "source": "https://registry.npmjs.org/quasar/-/quasar-2.36.0.tgz",
+      "npm": "quasar@2.36.0",
+      "tarballIntegrity": "sha512-7wWVBvM9TI06HXxJrQ5n2ZajWp0WVYq+UfscbsgxOzziemhU1y0JFlVtCctXBFl79jbamNNUM55piSkYSUM2ww==",
       "files": [
         {
           "path": "quasar/quasar.umd.prod.js",
           "from": "dist/quasar.umd.prod.js",
-          "size": 604716,
-          "sha256": "0caed0da5f2b3ed961f9c1929ddf0d8c70df8439af9e0b92839de66226144593"
+          "size": 604896,
+          "sha256": "eda71738778cb791d706648b7fb60c41e229c93b912af8349db59d1b46364f39"
         },
         {
           "path": "quasar/quasar.prod.css",
@@ -297,67 +297,67 @@
           "path": "quasar/lang/en-US.umd.prod.js",
           "from": "dist/lang/en-US.umd.prod.js",
           "size": 3006,
-          "sha256": "db34957145963adc9b131486ab79855fe7d1adbe8075a9e224ce3e91c1348189"
+          "sha256": "f63118307aa31ff729b05f5be5956ef8ba78c6564a1ec270215ca42f28547993"
         },
         {
           "path": "quasar/lang/de.umd.prod.js",
           "from": "dist/lang/de.umd.prod.js",
           "size": 3270,
-          "sha256": "3ddf435f66cdd83497a58090ed0c4be6faef9bcc80527403b22f0d2b0b2f5816"
+          "sha256": "f93c0be590653afa040c3395b6e3262e468ac2e86aac4c992bf09e59521c1cdb"
         },
         {
           "path": "quasar/lang/es.umd.prod.js",
           "from": "dist/lang/es.umd.prod.js",
           "size": 3307,
-          "sha256": "0fa793068f356822a864ab7a54936040ca0526d48dff852ac9e82cb8cb13f0de"
+          "sha256": "b3ec38b70bd1f9bd50abcee0108ca1cc891c21d51f9da332456541988045e087"
         },
         {
           "path": "quasar/lang/fr.umd.prod.js",
           "from": "dist/lang/fr.umd.prod.js",
           "size": 3488,
-          "sha256": "eb88cbe1264bf024f1082bb7c65d35ee633b4449a92ecdc8ea6463facf42ff7a"
+          "sha256": "ab86574a4f74fc813af732cefa7a8e9ccec293c5db541c568e431409638248af"
         },
         {
           "path": "quasar/lang/it.umd.prod.js",
           "from": "dist/lang/it.umd.prod.js",
           "size": 3338,
-          "sha256": "4de2ac1784284f372a43391624acabeca8a4bd7f22a425f810469f886c641733"
+          "sha256": "d5b0ee57df1a69271df722b0fd236fb39bdfb3720d323505ba08562bf1443ee1"
         },
         {
           "path": "quasar/lang/pt-BR.umd.prod.js",
           "from": "dist/lang/pt-BR.umd.prod.js",
           "size": 3318,
-          "sha256": "29dda5d0fc102a7469759ba12efb7510a92e22397e1c99950414b3969f90aa01"
+          "sha256": "06802dce8f2e525caa9b934c9d30cbff7aad520936601aa908f9c33f214999d0"
         },
         {
           "path": "quasar/lang/ja.umd.prod.js",
           "from": "dist/lang/ja.umd.prod.js",
           "size": 3427,
-          "sha256": "cd5cbdeb1930f0a7147c0981b0d4a1d843a9d430a613ddb7b313ff6cee319959"
+          "sha256": "29e5439fa04654e79ecec5c1a9516779efd48f1c4afb01d6cbf974268995db06"
         },
         {
           "path": "quasar/lang/zh-CN.umd.prod.js",
           "from": "dist/lang/zh-CN.umd.prod.js",
           "size": 3117,
-          "sha256": "3365871e4c4fe826d9ed89280ed984e4a06c1dfbc7db2b9e623bf5d3fe79c5d0"
+          "sha256": "1c42845dc26a0ff9de82e665ad32989df4d8d0f94c40524454eac69ad96dd807"
         },
         {
           "path": "quasar/lang/ru.umd.prod.js",
           "from": "dist/lang/ru.umd.prod.js",
           "size": 4978,
-          "sha256": "cb4e70b7ddf2876dc8ab2250dad63a5adda259cde7b015bddb6c68cb8bd2cfd0"
+          "sha256": "1279bce6f03989a427c3fb6bd5b51a7e6af8bd0b9c345b8361da92ba8a80418f"
         },
         {
           "path": "quasar/lang/nl.umd.prod.js",
           "from": "dist/lang/nl.umd.prod.js",
           "size": 3166,
-          "sha256": "a6a2b6ba0946fa9197212c0fc4486a5a3ecc2a4fb82d4cff2a068defb1dea005"
+          "sha256": "88a7226a89b307d06a88cb95e26fedec372fc4a5ec18f1c4fce2e85641c080aa"
         },
         {
           "path": "quasar/icon-set/material-symbols-outlined.umd.prod.js",
           "from": "dist/icon-set/material-symbols-outlined.umd.prod.js",
           "size": 2781,
-          "sha256": "d5ee7bb7496c00605e6d8011d1d99e01392a6407b015a6564a95fad00af1defd"
+          "sha256": "3e007c1fbae3c41f5b1e7f3c23cb9dfd12c0ce82f4c3288f2c9fa526e89cf54a"
         }
       ]
     },
@@ -574,17 +574,17 @@
     {
       "id": "chartjs",
       "name": "Chart.js",
-      "version": "4.6.1",
+      "version": "4.6.2",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/chart.js/-/chart.js-4.6.1.tgz",
-      "npm": "chart.js@4.6.1",
-      "tarballIntegrity": "sha512-hJyniucsFmq//EvXYvJ6c6mahPoI3kaxdjVH8awTaJ/fDNWeSqqqArixMJWkWNN6fcYvPU3HneSANFNYtRi61g==",
+      "source": "https://registry.npmjs.org/chart.js/-/chart.js-4.6.2.tgz",
+      "npm": "chart.js@4.6.2",
+      "tarballIntegrity": "sha512-xachB+pPHjp0syJi7llUBA1w3kMYl6NF3o7eVrvjnWCT+IB2zMaF2pX5UYDiwbbfsioFEIRnAjreNOMsGj5TIA==",
       "files": [
         {
           "path": "chartjs/chart.umd.min.js",
           "from": "dist/chart.umd.min.js",
-          "size": 210082,
-          "sha256": "87364cc2b2a76a6684929e7d6b80b18a897794db38400caff1fcf1791c6925d2"
+          "size": 212619,
+          "sha256": "3f288f4f26882c26b58931fb586a9b4f30370b5de38d69dc005b0bd05b08e113"
         }
       ]
     },
@@ -628,43 +628,43 @@
     {
       "id": "mermaid",
       "name": "Mermaid",
-      "version": "12.3.0",
+      "version": "12.4.1",
       "license": "MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND EPL-2.0",
       "note": "Mermaid core and its locked dependencies, bundled locally. DOMPurify is used under Apache-2.0. elkjs (the ELK layout, Mermaid's default since 12) is used unmodified under EPL-2.0, of EPL-2.0 OR GPL-3.0-or-later; its source is npm elkjs at the locked version and https://github.com/kieler/elkjs.",
-      "source": "https://registry.npmjs.org/mermaid/-/mermaid-12.3.0.tgz",
-      "npm": "mermaid@12.3.0",
-      "tarballIntegrity": "sha512-4113TdXeLAsMruJ79OpFL5O8+LTFXhQqZ260rF3tgUmiNAtRm4Uume04I+65PRN6yZ69J4f8rVYWW8zRk65UYw==",
+      "source": "https://registry.npmjs.org/mermaid/-/mermaid-12.4.1.tgz",
+      "npm": "mermaid@12.4.1",
+      "tarballIntegrity": "sha512-8uCLCSeow+N6CrNzAB54lbNFipC1DOPXZeOTeSlfvJaNUohg0A9eebmJNxs4Ik/OyEDqmF2thvyCzkwkmNnTtg==",
       "build": "esbuild of mermaid.core.mjs with the locked DOMPurify, KaTeX and elkjs packages",
       "files": [
         {
           "path": "mermaid/mermaid.min.js",
           "from": "build",
-          "size": 5375712,
-          "sha256": "76f33f4de0b79f13ce21806f6eb270f681ce386a2940311ef770c5ed38a9aff4"
+          "size": 5594211,
+          "sha256": "546154ff9d4d0050941d79ccf378b84450585b2c4f79c914df96149aff81056c"
         },
         {
           "path": "mermaid/NOTICES.txt",
           "from": "build",
           "size": 160400,
-          "sha256": "6cc09e739537698f04f1706f9450abedb73bfc36b617a5bd15b592c9f9520d4e"
+          "sha256": "535275af5ae229d5405a7eac5a50939e01c5f40f5edcea3e64c74ee92e41b6b4"
         }
       ]
     },
     {
       "id": "marked",
       "name": "Marked",
-      "version": "18.2.1",
+      "version": "18.4.0",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/marked/-/marked-18.2.1.tgz",
-      "npm": "marked@18.2.1",
-      "tarballIntegrity": "sha512-ii4bxCTCqqwpT86XZWgJNs+ZnAIZksmLGYMViWA7PDIXYIeNo1x6cDdX3JOip9NM/cI6p8z57FxliACboTruMA==",
+      "source": "https://registry.npmjs.org/marked/-/marked-18.4.0.tgz",
+      "npm": "marked@18.4.0",
+      "tarballIntegrity": "sha512-evbvoaiBPFO2lk2kSkIbrwjPMuX/HjKyefPdZbtwccsJWY91xlLF/SzB5hRsAOwStztmKC09i+IGsUcTYMt//A==",
       "build": "esbuild --minify --legal-comments=none on lib/marked.umd.js (a transform, no bundling), banner kept as one line.",
       "files": [
         {
           "path": "marked/marked.umd.min.js",
           "from": "build",
-          "size": 52496,
-          "sha256": "f1408e6c149bae1086b9f4cc141ce302c927fa31c861a4d45b52de22d465b42c"
+          "size": 57021,
+          "sha256": "cb1ab72d6b812d4e57f1e57ce39eb2c5aed6ace693815b6ae0c3b0da6fa7b65b"
         }
       ]
     },
@@ -719,38 +719,38 @@
     {
       "id": "tiptap",
       "name": "Tiptap (with ProseMirror, bundled)",
-      "version": "3.35.0",
+      "version": "3.35.1",
       "license": "MIT",
       "note": "Bundles @tiptap/core, starter-kit (and the extensions it includes), extension-link, extension-image, extension-mention, extension-placeholder, extension-table, extension-table-row, extension-table-cell, extension-table-header, extension-collaboration, extension-collaboration-caret, extensions, suggestion and pm 3.31.4, the prosemirror-* packages, @tiptap/y-tiptap, lib0, @floating-ui/*, linkifyjs, orderedmap, rope-sequence and w3c-keyname: all MIT. yjs and y-protocols are the Yjs library's (libs/yjs), which the bundle reads from the global Yjs. Each license text is below once, with the packages it is the license of.",
-      "source": "https://registry.npmjs.org/@tiptap/core/-/core-3.35.0.tgz",
-      "npm": "@tiptap/core@3.35.0",
-      "tarballIntegrity": "sha512-jrtRrAfgL7bXd2ecy0T7G4b6ozwzW9h67B3iQsDmgu7PWytkqbrUPFrki6LjyysrxZEK4jqgRMNCvfe2Yx2fKg==",
+      "source": "https://registry.npmjs.org/@tiptap/core/-/core-3.35.1.tgz",
+      "npm": "@tiptap/core@3.35.1",
+      "tarballIntegrity": "sha512-pxyFhv/CesM+Flo8Tz9Ppv5pdOiwfmeDYMVd8JYvEF2zycrA1B7geu4BgFU06Ok+3aQH8g1SmE0mjrS9G9jjaQ==",
       "build": "esbuild --bundle --minify --format=iife --global-name=Tiptap --platform=browser --target=es2020 --legal-comments=none of an entry that exports Editor, Extension, Node, Mark, mergeAttributes, StarterKit, Link, Image, Mention, Placeholder, Table, TableRow, TableCell, TableHeader, PluginKey, Collaboration, CollaborationCaret, Y (the yjs namespace), Awareness, encodeAwarenessUpdate, applyAwarenessUpdate and removeAwarenessStates, with yjs and y-protocols aliased to shims that read the global Yjs (libs/yjs/yjs.min.js, loaded first). Exposes the global Tiptap.",
       "files": [
         {
           "path": "tiptap/tiptap.min.js",
           "from": "build",
-          "size": 536126,
-          "sha256": "e2225e36abad842cf99c63f081e10767794459b2b0f085160111daaa06146b2d"
+          "size": 538258,
+          "sha256": "50301af2cac9cb3960e9d967e5542bbf26b92d4da5d1df145f6d2e3640b6aa07"
         }
       ]
     },
     {
       "id": "codemirror",
       "name": "CodeMirror 6 (bundled)",
-      "version": "6.43.15",
+      "version": "6.44.2",
       "license": "MIT",
       "note": "Bundles @codemirror/state, view, language, commands, search, autocomplete, lint, merge, streamparser, lang-xml, lang-javascript, lang-markdown, lang-json, lang-css, lang-html, lang-vue, lang-sql, lang-yaml and lang-rust, the @lezer/* parsers they use, @marijn/find-cluster-break, crelt, style-mod, w3c-keyname and @replit/codemirror-indentation-markers: all MIT. Each license text is below once, with the packages it is the license of.",
-      "source": "https://registry.npmjs.org/@codemirror/view/-/view-6.43.15.tgz",
-      "npm": "@codemirror/view@6.43.15",
-      "tarballIntegrity": "sha512-HHsfpqFeHyXLs983pSRe38Xajs0vFWZQ2BuX0m7Ki8w3jZ5iD8cuR3lBz2/5/X53Dhf32SBHKh6rtSTB6tKeGw==",
+      "source": "https://registry.npmjs.org/@codemirror/view/-/view-6.44.2.tgz",
+      "npm": "@codemirror/view@6.44.2",
+      "tarballIntegrity": "sha512-7yxTh7+iCbxIV9QCJAVlkYjWV/TCHD0zmLIaIR3NOb47YpCWwVUuFUnHwkRC3z+8cXNgeJzrCy4QtlR3fVt5kg==",
       "build": "esbuild --bundle --minify --format=iife --global-name=CodeMirror --platform=browser --target=es2020 --legal-comments=none of an entry (CODEMIRROR_ENTRY) that exports the state, view, commands, search, autocomplete, lint, language and merge APIs, the language packages, the highlight tags and indentationMarkers. Exposes the global CodeMirror.",
       "files": [
         {
           "path": "codemirror/codemirror.min.js",
           "from": "build",
-          "size": 823850,
-          "sha256": "e235443ecc66ec38fe1232b2d409f06f2c48af9fdc820668d23c5c0ea7a2806b"
+          "size": 827821,
+          "sha256": "bc5a1d0f9c8c77c4921383f3ab155d8f572aa16b73442530ac564e3e0a3b38e1"
         }
       ]
     },
@@ -963,16 +963,16 @@
           "sha256": "cc5515dd950e1a17a24a5062520a6ecb4c0d56a607ff6b6eeb020c9e7420638f"
         },
         {
-          "path": "openlayers/ol-map-KACKL3OJ.min.js",
+          "path": "openlayers/ol-map-QEBELEKX.min.js",
           "from": "build",
-          "size": 579653,
-          "sha256": "da499bbb5ed38dabac52243c728a65c65fe9e74c920564cb18af8fafdcb89762"
+          "size": 590758,
+          "sha256": "5f69a49e43940182bc015889bf647624a0b8ff290d9b5c51b98abebcb3635acb"
         },
         {
           "path": "openlayers/ol-map.json",
           "from": "build",
           "size": 115,
-          "sha256": "700a98d41c36df5a8322b6c68fdcaf71a6a5e6d5779286851f99a3181e1bfd5a"
+          "sha256": "3204ae0c1deb6fe501cd44d65b29c6a2616b7c81239aa2efa04eefa1aa85049e"
         },
         {
           "path": "openlayers/ol-raster-EEJ2SCDQ.min.js",
@@ -990,7 +990,7 @@
           "path": "openlayers/parts.json",
           "from": "build",
           "size": 121,
-          "sha256": "eaaa47fea8d9a09dc764ea12fbf5c73d571a99c03a74f9f721316bbbbfd1d3df"
+          "sha256": "b782efa8d30a17e9519077d5ef28146521475665c1150a9361e5309da5111459"
         }
       ]
     },
@@ -1364,18 +1364,18 @@
     {
       "id": "rrweb",
       "name": "rrweb",
-      "version": "2.2.2",
+      "version": "2.3.1",
       "license": "MIT",
       "note": "The UMD bundle includes rrweb-snapshot, rrdom, @rrweb/types, @rrweb/utils, mitt, base64-arraybuffer and @xstate/fsm, all MIT.",
-      "source": "https://registry.npmjs.org/rrweb/-/rrweb-2.2.2.tgz",
-      "npm": "rrweb@2.2.2",
-      "tarballIntegrity": "sha512-LUvR1mbcTTaNkn5OiR0r2neuH86quaQsmucT07N4Yd7YFdxPtr9qMQ2e//1FkbWKa1L3JGmPIQtgv83VPJe3mQ==",
+      "source": "https://registry.npmjs.org/rrweb/-/rrweb-2.3.1.tgz",
+      "npm": "rrweb@2.3.1",
+      "tarballIntegrity": "sha512-Z17eHhVeotKyqKNe6TC5QU7yGanF0G1zd1mfCgbmb1j2o2iNru0/Hy87XIsFFce9PQ1TxpWsDwEgohQ3aeFmJw==",
       "files": [
         {
           "path": "rrweb/rrweb.umd.min.js",
           "from": "dist/rrweb.umd.min.cjs",
-          "size": 282077,
-          "sha256": "634aae0583bf9d1a857307d28fb49c98c14210929e22166fb150f3ae83d91cca"
+          "size": 280226,
+          "sha256": "68396dc721467a23e59a6ef8607ec44fd5afa762cd2c0659f3b8210418b7bca2"
         },
         {
           "path": "rrweb/style.min.css",
@@ -1406,12 +1406,12 @@
     {
       "id": "matrix-sdk-crypto",
       "name": "matrix-sdk-crypto-wasm",
-      "version": "19.0.1",
+      "version": "19.1.0",
       "license": "Apache-2.0 AND MIT AND BSD-3-Clause AND ISC AND Zlib AND Unicode-3.0 AND BSL-1.0 AND MPL-2.0",
       "note": "The package is Apache-2.0. Its WebAssembly module has 247 Rust crates inside (a dual license taken on its permissive side); each, with its version, license and license text, is in licenses/matrix-sdk-crypto-wasm-19.0.1-crates.txt. Seven are MPL-2.0 (as_variant, eyeball, eyeball-im, readlock, readlock-tokio, imbl, imbl-sized-chunks), unmodified: their source is on crates.io at the versions listed there.",
-      "source": "https://registry.npmjs.org/@matrix-org/matrix-sdk-crypto-wasm/-/matrix-sdk-crypto-wasm-19.0.1.tgz",
-      "npm": "@matrix-org/matrix-sdk-crypto-wasm@19.0.1",
-      "tarballIntegrity": "sha512-8KtzFk8xGxUGVVCAK4FWB1poOQoKLzy2Z98iudD7cbaciZ6UIkxivYgMA4/f2z3L0nVSAPiWaBp4mwWv2BBocQ==",
+      "source": "https://registry.npmjs.org/@matrix-org/matrix-sdk-crypto-wasm/-/matrix-sdk-crypto-wasm-19.1.0.tgz",
+      "npm": "@matrix-org/matrix-sdk-crypto-wasm@19.1.0",
+      "tarballIntegrity": "sha512-MVK6KQN/Mk19KFGJYL7kjvwlikl0dfjf7GSHrFttgSDQiRXOsVtqk4avzW8VggNZhLTR5JskGHh3t6zLbMmqMw==",
       "files": [
         {
           "path": "matrix-sdk-crypto/index.mjs",
@@ -1422,14 +1422,14 @@
         {
           "path": "matrix-sdk-crypto/pkg/matrix_sdk_crypto_wasm_bg.js",
           "from": "pkg/matrix_sdk_crypto_wasm_bg.js",
-          "size": 461262,
-          "sha256": "27a7f87c2c3f05a98c60e644dcca89be8b30fe6ce6deee598aa15278bf456c6d"
+          "size": 465415,
+          "sha256": "63bbee95d2aa12d058e0a7a364a2b06ae969247b763a07a0999fc84133c1f035"
         },
         {
           "path": "matrix-sdk-crypto/pkg/matrix_sdk_crypto_wasm_bg.wasm",
           "from": "pkg/matrix_sdk_crypto_wasm_bg.wasm",
-          "size": 7955688,
-          "sha256": "50d14dfbcaebecbd433942ea45c73ade04e7fa60aec15ae6a2b6ce3b2b50514b"
+          "size": 4924703,
+          "sha256": "8a3d31e39a20bf6caec63e0bc05d14dcc10183a0b58e739b448437503e30ae07"
         }
       ]
     },

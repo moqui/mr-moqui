@@ -302,7 +302,8 @@ fn finish(account: Account, mut order: Order, host: &str) -> Result<(String, Str
         if status != OrderStatus::Ready {
             return Err(Error::new(why_invalid(&mut order, &host).await));
         }
-        let key = rcgen::KeyPair::generate().map_err(|err| Error::new(format!("the certificate's key: {err}")))?;
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+            .map_err(|err| Error::new(format!("the certificate's key: {err}")))?;
         let request = rcgen::CertificateParams::new(vec![host.clone()])
             .and_then(|params| params.serialize_request(&key))
             .map_err(|err| Error::new(format!("the certificate request: {err}")))?;

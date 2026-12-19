@@ -72,7 +72,9 @@ async fn a_client_hello_names_its_server() {
     let (client, mut server) = tokio::io::duplex(16 * 1024);
     let roots = rustls::RootCertStore::empty();
     let config = std::sync::Arc::new(
-        rustls::ClientConfig::builder()
+        rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth(),
     );

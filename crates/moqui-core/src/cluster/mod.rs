@@ -934,7 +934,7 @@ fn publish_invalidation(facade: &EntityFacade, message: &TopicMessage, to_peers:
 /// One self-signed pair. Both values are standard base64 of DER, one line each.
 #[cfg(feature = "cluster-tls")]
 pub(crate) fn generate_cert_pair() -> Result<(String, String), Error> {
-    let key = rcgen::KeyPair::generate().map_err(cert_err)?;
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(cert_err)?;
     let mut params = rcgen::CertificateParams::new(vec!["moqui-cluster".to_string()]).map_err(cert_err)?;
     let mut name = rcgen::DistinguishedName::new();
     name.push(rcgen::DnType::CommonName, "moqui-cluster");

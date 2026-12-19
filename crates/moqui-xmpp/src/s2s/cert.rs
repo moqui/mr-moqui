@@ -60,12 +60,17 @@ impl Tls {
         client_cert: Option<Arc<dyn ResolvesClientCert>>,
         roots: Arc<RootCertStore>,
     ) -> Tls {
-        let algorithms = algorithms();
-        let mut server = rustls::ServerConfig::builder()
+        let provider = provider();
+        let algorithms = provider.signature_verification_algorithms;
+        let mut server = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
+            .with_safe_default_protocol_versions()
+            .expect("the XMPP provider supports the default TLS versions")
             .with_client_cert_verifier(Arc::new(OfferingVerifier { algorithms }))
             .with_cert_resolver(certs);
         server.alpn_protocols = vec![ALPN.to_vec()];
-        let builder = rustls::ClientConfig::builder()
+        let builder = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("the XMPP provider supports the default TLS versions")
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(AnyServerCert { algorithms }));
         let presents_cert = client_cert.is_some();
@@ -85,12 +90,11 @@ impl Tls {
     }
 }
 
-/// The signature algorithms of the process's crypto provider, or of aws-lc-rs (the workspace's) before one is installed.
-fn algorithms() -> WebPkiSupportedAlgorithms {
-    match rustls::crypto::CryptoProvider::get_default() {
-        Some(provider) => provider.signature_verification_algorithms,
-        None => rustls::crypto::aws_lc_rs::default_provider().signature_verification_algorithms,
-    }
+/// Use the host's provider for the handshake and certificate checks, or AWS-LC before the host installs one.
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
 }
 
 /// Whether `chain` (the peer's end-entity certificate first) chains to `roots` and names `domain` as a DNS-ID.
@@ -101,7 +105,7 @@ pub fn valid_for(domain: &str, chain: &[CertificateDer<'_>], roots: &RootCertSto
     let Ok(name @ ServerName::DnsName(_)) = ServerName::try_from(domain) else {
         return false;
     };
-    let algorithms = algorithms();
+    let algorithms = provider().signature_verification_algorithms;
     let Ok(cert) = webpki::EndEntityCert::try_from(end_entity) else {
         return false;
     };

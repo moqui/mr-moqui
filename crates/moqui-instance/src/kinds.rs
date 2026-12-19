@@ -53,7 +53,8 @@ pub const DATABASE_CA_SETTING: &str = "moqui_conf__entity_facade__datasource__TR
 ///
 /// When the key cannot be made, or `name` is not a name a certificate holds.
 pub fn tls_key_pair(name: &str) -> Result<(Zeroizing<String>, String), LibError> {
-    let key = rcgen::KeyPair::generate().map_err(|err| fail(format!("a TLS key for {name}: {err}")))?;
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+        .map_err(|err| fail(format!("a TLS key for {name}: {err}")))?;
     let mut params = rcgen::CertificateParams::new(vec![name.to_string()])
         .map_err(|err| fail(format!("a TLS certificate for {name}: {err}")))?;
     params.distinguished_name.push(rcgen::DnType::CommonName, name);
