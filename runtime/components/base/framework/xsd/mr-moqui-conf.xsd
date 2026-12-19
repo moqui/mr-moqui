@@ -390,6 +390,68 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="replay-unmask-selector" type="xs:string"><xs:annotation><xs:documentation>A CSS
                 selector whose text is recorded as is (menus and labels, say); all other text and every input is
                 masked.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType></xs:element>
+        <xs:element name="client" minOccurs="0"><xs:complexType>
+            <xs:annotation><xs:documentation>Client telemetry (docs/tools/Monitoring.md, Client events): the events
+                browsers, apps and other clients may send as OTel log records with an EventName, over /rum/logs or an
+                ingest key's /v1/logs, and their attempt spans (moqui.attempt). A record whose event is not declared
+                here, or whose level is above the sender's, is refused; an attribute not declared for its event, an
+                enum value not in its list, and a text value that looks like an e-mail address, phone number, card
+                number, IBAN, IP address, a run of 9 or more digits or is longer than max-string are dropped. Each
+                refusal is counted on /metrics (client_events_refused by reason, client_attributes_dropped). A
+                moqui.telemetry.deletion_request event deletes the records sent with its moqui.deletion.id and
+                refuses later records with that token for 7 days. Read on each batch.</xs:documentation></xs:annotation>
+            <xs:sequence>
+                <xs:element name="event" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+                    <xs:annotation><xs:documentation>One event a client may send. A component declares its own in its
+                        MoquiConf.xml, named in its own namespace. An ingest key's event in the namespace (the first
+                        name segment) of a declared event must be declared; a browser's must always be.
+                    </xs:documentation></xs:annotation>
+                    <xs:attribute name="name" type="xs:string" use="required"/>
+                    <xs:attribute name="level" use="required"><xs:annotation><xs:documentation>The lowest level that
+                        sends it: crash, error or interaction.</xs:documentation></xs:annotation>
+                        <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="crash"/>
+                            <xs:enumeration value="error"/><xs:enumeration value="interaction"/></xs:restriction>
+                        </xs:simpleType></xs:attribute>
+                    <xs:attribute name="attributes" type="xs:string"><xs:annotation><xs:documentation>Comma-separated
+                        attribute names the event keeps; every other is dropped. Empty keeps none.
+                    </xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="enums" type="xs:string"><xs:annotation><xs:documentation>The values an
+                        attribute may take, as name=value|value, separated by semicolons
+                        (moqui.frustration.type=rage|dead|error). A value not in the list is dropped.
+                    </xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-per-minute" type="xs:positiveInteger"><xs:annotation><xs:documentation>
+                        The records of this event one sender (an ingest key, or a user and visit) may send a minute;
+                        more are refused. No limit when empty.</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
+            </xs:sequence>
+            <xs:attribute name="level" default="off"><xs:annotation><xs:documentation>The ceiling of what clients
+                collect on this instance: off (nothing), crash (crashes and hangs), error (and errors and failed
+                attempts) or interaction (and attempts, form, search and frustration events). Default off. A user's
+                preference telemetry.client.level may lower it, never raise it; get#BrowserSettings answers the
+                result.</xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="off"/>
+                    <xs:enumeration value="crash"/><xs:enumeration value="error"/>
+                    <xs:enumeration value="interaction"/></xs:restriction></xs:simpleType></xs:attribute>
+            <xs:attribute name="user-may-lower" type="boolean" default="true"><xs:annotation><xs:documentation>Whether
+                a user's preference telemetry.client.level lowers their level. Default true.</xs:documentation>
+            </xs:annotation></xs:attribute>
+            <xs:attribute name="session-id" type="boolean" default="false"><xs:annotation><xs:documentation>Whether a
+                client sends a random session.id, rotated after 30 minutes idle or 4 hours and never kept across
+                restarts, on its attempts. Default false: no attribute links two attempts.</xs:documentation>
+            </xs:annotation></xs:attribute>
+            <xs:attribute name="attempt-timeout-seconds" type="xs:positiveInteger" default="600"><xs:annotation>
+                <xs:documentation>Seconds after which a client ends an open attempt with outcome timeout. Default
+                600.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="small-group" type="xs:positiveInteger" default="5"><xs:annotation><xs:documentation>
+                The fewest distinct senders a client dataset group shows; a smaller group is suppressed. Default 5.
+            </xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-string" type="xs:positiveInteger" default="64"><xs:annotation><xs:documentation>
+                The longest text attribute value, in characters, a client record keeps. Default 64.
+            </xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="semconv-version" type="xs:string" default="1.40.0"><xs:annotation><xs:documentation>
+                The OTel semantic conventions version the declared events follow, which clients send as
+                telemetry.schema_url. Default 1.40.0.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType></xs:element></xs:sequence>
         <xs:attribute name="enabled" type="boolean"/>
         <xs:attribute name="sample-ratio" type="xs:string"><xs:annotation><xs:documentation>The share of traces, 0 to

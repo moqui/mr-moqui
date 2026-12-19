@@ -693,7 +693,23 @@ fn log_document(log: &Json) -> Option<Document> {
     for (from, to) in [("traceId", "trace_id"), ("spanId", "span_id")] {
         document.insert(to.into(), Value::String(string(field(log, from))));
     }
-    flatten_attributes(&mut document, attributes(field(log, "attributes")), "otel_logs");
+    let attrs = attributes(field(log, "attributes"));
+    // The OTel event name (Logs data model `EventName`), else the `otel.event.name` attribute that SDKs without the
+    // field set. Only these name an event: an attribute named `event_name` does not.
+    let event_name = Some(string(field(log, "eventName")))
+        .filter(|name| !name.is_empty())
+        .or_else(|| attrs.get("otel.event.name").and_then(Value::as_str).map(str::to_string))
+        .map(|name| name.chars().take(256).collect::<String>())
+        .filter(|name| !name.is_empty());
+    flatten_attributes(&mut document, attrs, "otel_logs");
+    match event_name {
+        Some(name) => {
+            document.insert("event_name".into(), Value::String(name));
+        }
+        None => {
+            document.shift_remove("event_name");
+        }
+    }
     Some(document)
 }
 

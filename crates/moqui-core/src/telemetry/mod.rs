@@ -20,6 +20,7 @@ use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::document::Document;
 
 pub mod browser;
+pub mod client;
 mod exponential;
 pub mod ingest;
 pub mod maintenance;
@@ -1653,6 +1654,118 @@ fn credential_pattern() -> &'static regex::Regex {
 pub fn redact_text(value: &str) -> String {
     credential_pattern().replace_all(value, "$1\"[redacted]\"").into_owned()
 }
+/// Why a client attribute's text value is refused (docs/tools/Monitoring.md, Client events): it holds what looks like
+/// a person's e-mail address, phone number, card number (Luhn), IBAN (mod 97), IP address or a run of 9 or more
+/// digits, or it is longer than `max_chars`. [`redact_text`] keys on names; this keys on the value, so an allowlisted
+/// attribute cannot carry what the allowlist did not mean to let through.
+pub fn rejected_value(value: &str, max_chars: usize) -> Option<&'static str> {
+    struct Patterns {
+        email: regex::Regex,
+        card: regex::Regex,
+        iban: regex::Regex,
+        phone: regex::Regex,
+        ipv4: regex::Regex,
+        digits: regex::Regex,
+    }
+    static PATTERNS: std::sync::OnceLock<Patterns> = std::sync::OnceLock::new();
+    let patterns = PATTERNS.get_or_init(|| Patterns {
+        email: regex::Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+            .expect("constant e-mail regex"),
+        card: regex::Regex::new(r"\b(?:\d[ -]?){12,18}\d\b").expect("constant card regex"),
+        iban: regex::Regex::new(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}\b").expect("constant IBAN regex"),
+        phone: regex::Regex::new(r"(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\b\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}\b")
+            .expect("constant phone regex"),
+        ipv4: regex::Regex::new(r"\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b")
+            .expect("constant IPv4 regex"),
+        digits: regex::Regex::new(r"\d{9,}").expect("constant digits regex"),
+    });
+    if value.chars().count() > max_chars {
+        return Some("length");
+    }
+    if patterns.email.is_match(value) {
+        return Some("email");
+    }
+    if patterns
+        .iban
+        .find_iter(value)
+        .any(|found| iban_checks(&found.as_str().replace(' ', "")))
+    {
+        return Some("iban");
+    }
+    let digits_of = |text: &str| text.chars().filter(char::is_ascii_digit).collect::<String>();
+    if patterns
+        .card
+        .find_iter(value)
+        .any(|found| luhn(&digits_of(found.as_str())))
+    {
+        return Some("card");
+    }
+    if patterns.digits.is_match(value) {
+        return Some("digits");
+    }
+    if patterns.ipv4.is_match(value) {
+        return Some("ip");
+    }
+    let ipv6 = value
+        .split(|ch: char| !(ch.is_ascii_hexdigit() || ch == ':' || ch == '.'))
+        .any(|token| token.matches(':').count() >= 2 && token.parse::<std::net::Ipv6Addr>().is_ok());
+    if ipv6 {
+        return Some("ip");
+    }
+    if patterns.phone.is_match(value) {
+        return Some("phone");
+    }
+    None
+}
+
+/// Whether `digits` (13 to 19 of them) pass the Luhn check of a payment card number.
+fn luhn(digits: &str) -> bool {
+    if !(13..=19).contains(&digits.len()) {
+        return false;
+    }
+    let sum: u32 = digits
+        .bytes()
+        .rev()
+        .enumerate()
+        .map(|(index, byte)| {
+            let digit = u32::from(byte - b'0');
+            if index % 2 == 1 {
+                let doubled = digit * 2;
+                if doubled > 9 {
+                    doubled - 9
+                } else {
+                    doubled
+                }
+            } else {
+                digit
+            }
+        })
+        .sum();
+    sum.is_multiple_of(10)
+}
+
+/// Whether `text` (no spaces) is an IBAN by its ISO 13616 mod-97 check.
+fn iban_checks(text: &str) -> bool {
+    if !(15..=34).contains(&text.len()) {
+        return false;
+    }
+    let (head, tail) = text.split_at(4);
+    let mut remainder = 0_u32;
+    for ch in tail.chars().chain(head.chars()) {
+        let value = match ch {
+            '0'..='9' => u32::from(ch) - u32::from('0'),
+            'A'..='Z' => u32::from(ch) - u32::from('A') + 10,
+            _ => return false,
+        };
+        remainder = if value >= 10 {
+            (remainder * 100 + value) % 97
+        } else {
+            (remainder * 10 + value) % 97
+        };
+    }
+    remainder == 1
+}
+
 #[cfg(feature = "telemetry")]
 fn redact_owned(value: String) -> String {
     match credential_pattern().replace_all(&value, "$1\"[redacted]\"") {
