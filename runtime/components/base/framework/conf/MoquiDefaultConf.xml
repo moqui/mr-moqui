@@ -9,11 +9,13 @@
         ec.factory.getConfValue('instance@purpose')); set it by moqui_conf__instance__purpose or the runtime conf, as a
         component's conf merges after the components are chosen for it. id: this server's id, else a cluster member
         keeps its own in runtime/db/instance_id. node-role: empty for a normal node, else front, front_edge, edge or
-        all-in-one (plans/archive/Edge-Node2.md §4.3). default-locale and default-time-zone: the system's defaults, the only
+        all-in-one (plans/archive/Edge-Node2.md §4.3). host-app: the app that hosts this node and shows it in its own
+        window, desktop for the desktop app, which sets it, or empty: the window is a way in whatever the listeners do, so
+        the lockout guard and the System home ask for no other, and the System home suggests an edge node. default-locale and default-time-zone: the system's defaults, the only
         ones (no instance preference holds them): the locale of a person who has chosen none and whose browser names none, the
         zone of a person who has chosen none, and both of the server's own work with no person, ServiceJob crons included,
         never the machine's zone (the entity facade's database-time-zone is the zone times are stored in). -->
-    <instance purpose="production" id="" node-role="" default-locale="en_US" default-time-zone="UTC"/>
+    <instance purpose="production" id="" node-role="" host-app="" default-locale="en_US" default-time-zone="UTC"/>
 
     <!-- The sealed start (plans/archive/Sealed-Secrets.md §3.3, docs/Run-Deploy.md "Sealed start"): the server opens its
         listeners only once unsealed; while sealed it answers only on the operator socket (moqui operator). method: the
@@ -713,7 +715,8 @@
                 plans/archive/design-dev-aide.md 15).
             allowed-hosts: the Host names (with the port, as the header gives it: 127.0.0.1:8080) a request straight to a
                 listener must name, comma separated, or it is answered 421; empty takes any. The Desktop app's node sets
-                its own loopback names, against DNS rebinding.
+                loopback: a plain HTTP request from this machine names localhost, 127.0.0.1 or [::1], at any port, and any
+                other is taken, against DNS rebinding.
             http2: HTTP/2 on the HTTPS listener, chosen by ALPN with HTTP/1.1 beside it: true, or false for HTTP/1.1 only.
                 Over HTTP/2 WebSockets use extended CONNECT, and the OTLP receiver's and PASS authority's gRPC, when they
                 are on, are served on this port too. The plain HTTP listener is HTTP/1.1.

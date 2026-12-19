@@ -36,6 +36,21 @@ pub enum Source {
     Environment,
     /// `runtime/.env`.
     DotEnv,
+    /// A default of the app that hosts this node ([`HOST_DEFAULT`]), over the conf files and under all of the others.
+    HostDefault,
+}
+
+/// The first segment of a process property that gives an attribute a default of the app that hosts this node (the
+/// desktop app), in place of `moqui_conf`: `moqui_conf_default__ssh_server__enabled`. It sets the attribute over the conf
+/// files, as they are a server's, and any other name of it wins, so what a person sets on Services and ports, kept in
+/// `runtime/.env`, holds at the next start.
+pub const HOST_DEFAULT: &str = "moqui_conf_default";
+
+/// The property that gives the attribute of the environment name `name` (`moqui_conf__...`) a host app's default.
+#[must_use]
+pub fn host_default_name(name: &str) -> String {
+    name.split_once("__")
+        .map_or_else(|| name.to_string(), |(_, path)| format!("{HOST_DEFAULT}__{path}"))
 }
 
 impl Source {
@@ -46,6 +61,7 @@ impl Source {
             Self::Property => "-D",
             Self::Environment => "the environment",
             Self::DotEnv => "runtime/.env",
+            Self::HostDefault => "the app's default",
         }
     }
 }
@@ -87,7 +103,8 @@ impl Override {
 }
 
 /// The environment names of the conf with their values, highest source first and in name order within a source, each
-/// with a value that is not empty (an empty value is not applied). The `.env` ones are read from `env_file`, the
+/// with a value that is not empty (an empty value is not applied); a host app's defaults come last, each under the
+/// attribute's environment name. The `.env` ones are read from `env_file`, the
 /// runtime's own `runtime/.env`, at each call, so what a server wrote there since it was loaded is seen and another
 /// runtime's (a test's factories in one process share the loaded table) is not; `None` takes the loaded table.
 #[must_use]
@@ -133,6 +150,19 @@ pub fn candidates(env_file: Option<&Path>) -> Vec<(String, String, Source)> {
         .collect();
     dotenv.sort();
     found.extend(dotenv.into_iter().map(|(name, value)| (name, value, Source::DotEnv)));
+    let mut defaults: Vec<(String, String)> = env::property_entries()
+        .into_iter()
+        .filter_map(|(name, value)| {
+            let (first, path) = name.split_once("__")?;
+            (first == HOST_DEFAULT && !value.is_empty()).then(|| (format!("{}__{path}", path::ENV_PREFIX), value))
+        })
+        .collect();
+    defaults.sort();
+    found.extend(
+        defaults
+            .into_iter()
+            .map(|(name, value)| (name, value, Source::HostDefault)),
+    );
     found
 }
 
@@ -281,6 +311,8 @@ pub fn same_selector(first: &str, second: &str) -> bool {
 pub const WEBROOT: &str = "webapp-list/webapp[webroot]";
 /// The instance's purpose (production, dev, test): what much of the server's behavior turns on.
 pub const PURPOSE: &str = "instance@purpose";
+/// The app that hosts this node and shows it in a window of its own, so it is always a way in: `desktop`, or empty.
+pub const HOST_APP: &str = "instance@host-app";
 /// The instance's id, when the conf names one; else the cluster member keeps its own (`runtime/db/instance_id`).
 pub const INSTANCE_ID: &str = "instance@id";
 /// The zone of a session with no user zone, and of the server's own times.
@@ -335,8 +367,12 @@ pub fn setting(selector: &str) -> String {
     if let Some(factory) = super::ExecutionContextFactory::running() {
         return of(&factory);
     }
-    name.map(|name| env::get_prop_or_env(&name).trim().to_string())
-        .unwrap_or_default()
+    name.map(|name| match env::get_prop_or_env(&name) {
+        none if none.is_empty() => env::get_property(&host_default_name(&name)).unwrap_or_default(),
+        value => value,
+    })
+    .map(|value| value.trim().to_string())
+    .unwrap_or_default()
 }
 
 /// Keep settings at run time, as pairing does: each named by a conf selector, or by a property name. A secret selector

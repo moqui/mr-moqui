@@ -595,16 +595,35 @@ pub(crate) fn request_deadline(
     limit.filter(|_| !streaming && !exempt && !forwarded)
 }
 
+/// The word of `allowed-hosts` for [`loopback_name`]'s rule.
+const LOOPBACK_HOSTS: &str = "loopback";
+
+/// Whether `host` (a `Host` header) is a name of the loopback interface, at any port.
+fn loopback_name(host: &str) -> bool {
+    let host = host.trim();
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) => name,
+        _ => host,
+    };
+    name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1" || name == "[::1]"
+}
+
 /// Whether a request that named `host` (its `Host` header, port included) may be served: always, unless the listeners
 /// answer only for some host names ([`WebApp::allowed_hosts`], `webapp-list/webapp[webroot]@allowed-hosts`) and it came to one of them. The
-/// Desktop node's loopback listener names its own, so a page another site loads under a name that resolves to
-/// 127.0.0.1 (DNS rebinding) is refused before it reaches a screen (SEC-CLI-01).
-pub(crate) fn host_allowed(web: &WebApp, host: &str, via: moqui_core::web::RequestVia) -> bool {
+/// Desktop node's is `loopback`: a plain HTTP request from this machine names the loopback interface ([`loopback_name`]),
+/// so a page another site loads under a name that resolves to 127.0.0.1 (DNS rebinding) is refused before it reaches a
+/// screen (SEC-CLI-01). Over TLS the certificate refuses such a name, and a request from another machine is no such page.
+pub(crate) fn host_allowed(web: &WebApp, host: &str, peer: &Peer) -> bool {
     let Some(allowed) = web.allowed_hosts.as_deref() else {
         return true;
     };
-    !matches!(via, moqui_core::web::RequestVia::Direct)
+    if !matches!(peer.via, moqui_core::web::RequestVia::Direct)
         || allowed.iter().any(|name| name.eq_ignore_ascii_case(host.trim()))
+    {
+        return true;
+    }
+    allowed.iter().any(|name| name.eq_ignore_ascii_case(LOOPBACK_HOSTS))
+        && (peer.secure || !peer.remote.ip().to_canonical().is_loopback() || loopback_name(host))
 }
 
 /// The host names of the webroot webapp's `allowed-hosts` (comma separated, each as a `Host` header gives it,
@@ -680,7 +699,7 @@ where
     let uri_length = request.uri().path_and_query().map_or(0, |whole| whole.as_str().len());
     let refused = if !crate::guard::host_port_valid(&raw_host) {
         Some(plain(400, "the Host header's port is not a number"))
-    } else if !host_allowed(web, &raw_host, peer.via) {
+    } else if !host_allowed(web, &raw_host, peer) {
         Some(plain(421, "this server does not answer for that host name"))
     } else if uri_length > limits.max_uri {
         Some(plain(414, "the request URI is too long"))

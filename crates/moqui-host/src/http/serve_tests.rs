@@ -443,14 +443,60 @@ impl CloneForRetry for http::Request<axum::body::Body> {
 #[test]
 fn a_listener_with_allowed_hosts_answers_only_for_them() {
     use moqui_core::web::RequestVia;
+    let peer = |remote: &str, secure: bool, via: RequestVia| {
+        let remote: std::net::SocketAddr = format!("{remote}:40000").parse().unwrap();
+        super::Peer {
+            remote,
+            client: remote.ip(),
+            secure,
+            https: secure,
+            exporter: None,
+            via,
+            listener: None,
+        }
+    };
+    let here = peer("127.0.0.1", false, RequestVia::Direct);
     let mut web = plain_app(Router::new(), ListenLimits::defaults());
-    assert!(super::host_allowed(&web, "rebind.example:51234", RequestVia::Direct));
+    assert!(super::host_allowed(&web, "rebind.example:51234", &here));
     web.allowed_hosts = Some(Arc::new(vec!["127.0.0.1:51234".into(), "localhost:51234".into()]));
-    assert!(super::host_allowed(&web, "127.0.0.1:51234", RequestVia::Direct));
-    assert!(super::host_allowed(&web, "LOCALHOST:51234", RequestVia::Direct));
-    assert!(!super::host_allowed(&web, "rebind.example:51234", RequestVia::Direct));
-    assert!(!super::host_allowed(&web, "127.0.0.1:8080", RequestVia::Direct));
-    assert!(!super::host_allowed(&web, "", RequestVia::Direct));
-    assert!(super::host_allowed(&web, "rebind.example", RequestVia::InProcess));
-    assert!(super::host_allowed(&web, "rebind.example", RequestVia::Edge));
+    assert!(super::host_allowed(&web, "127.0.0.1:51234", &here));
+    assert!(super::host_allowed(&web, "LOCALHOST:51234", &here));
+    assert!(!super::host_allowed(&web, "rebind.example:51234", &here));
+    assert!(!super::host_allowed(&web, "127.0.0.1:8080", &here));
+    assert!(!super::host_allowed(&web, "", &here));
+    assert!(super::host_allowed(
+        &web,
+        "rebind.example",
+        &peer("127.0.0.1", false, RequestVia::InProcess)
+    ));
+    assert!(super::host_allowed(
+        &web,
+        "rebind.example",
+        &peer("127.0.0.1", false, RequestVia::Edge)
+    ));
+
+    // the desktop node's: the loopback names at any port for a plain request from this machine; over TLS, or from
+    // another machine once it listens there, any name
+    web.allowed_hosts = Some(Arc::new(vec!["loopback".into()]));
+    for name in ["127.0.0.1:8080", "Localhost:51234", "[::1]:8080", "localhost"] {
+        assert!(super::host_allowed(&web, name, &here), "{name}");
+    }
+    for name in [
+        "rebind.example:8080",
+        "localhost.rebind.example",
+        "127.0.0.1.rebind.example:80",
+        "",
+    ] {
+        assert!(!super::host_allowed(&web, name, &here), "{name}");
+    }
+    assert!(super::host_allowed(
+        &web,
+        "laptop.example:8443",
+        &peer("127.0.0.1", true, RequestVia::Direct)
+    ));
+    assert!(super::host_allowed(
+        &web,
+        "laptop.lan:8080",
+        &peer("192.168.1.20", false, RequestVia::Direct)
+    ));
 }

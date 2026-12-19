@@ -1030,6 +1030,12 @@ fn locks_out(before: &[Way], after: &[Way], affected: &[&str], local_proxy: bool
         .any(|way| affected.contains(&way.name) && (reachable(way, local_proxy) || origin == Some(way.name)))
 }
 
+/// [`locks_out`] for a node an app hosts ([`conf_env::HOST_APP`]), whose window is a way in whatever the listeners do:
+/// only turning off the listener the caller's request came over, which a sidecar's window uses.
+fn closes_own_way(after: &[Way], affected: &[&str], origin: Option<&str>) -> bool {
+    origin.is_some_and(|origin| affected.contains(&origin) && after.iter().any(|way| way.name == origin && !way.on))
+}
+
 /// The ways back to a server with no way in over the network, from where the change keeps its first setting
 /// (`kept`) under the environment names `names`, the operator socket first: it needs no listener. A value kept in
 /// `runtime/.env` outranks the conf files, and a process property outranks `.env` and the conf files in a reload, so
@@ -1184,10 +1190,11 @@ fn dependents(name: &str, enabled: bool, row: Option<&ListenerInfo>) -> Option<S
 fn guard(now: &Now, plan: &Plan, change: &Change, affected: &[&str], actor: &Actor) -> Result<(), Refusal> {
     let name = plan.entry.name;
     let local_proxy = proxy_on_loopback(&conf(now.factory, TRUSTED_PROXIES));
+    let hosted = !conf(now.factory, conf_env::HOST_APP).trim().is_empty();
     // a change of a service turns no listener on or off, so no way in closes: only one of SSH's interactive services
     // can leave an administrator none
     if let (Some(service), false, true) = (plan.service, change.confirm_lockout, actor.lockout_applies()) {
-        if leaves_no_interactive_way(now, plan, service, local_proxy) {
+        if !hosted && leaves_no_interactive_way(now, plan, service, local_proxy) {
             return Err(Refusal::new(
                 RefusalKind::Lockout,
                 format!(
@@ -1201,7 +1208,12 @@ fn guard(now: &Now, plan: &Plan, change: &Change, affected: &[&str], actor: &Act
         }
     } else if plan.service.is_none() && !change.confirm_lockout && actor.lockout_applies() {
         let (before, after) = ways(now, plan, change.enabled);
-        if locks_out(&before, &after, affected, local_proxy, actor.origin()) {
+        let locked = if hosted {
+            closes_own_way(&after, affected, actor.origin())
+        } else {
+            locks_out(&before, &after, affected, local_proxy, actor.origin())
+        };
+        if locked {
             return Err(Refusal::new(
                 RefusalKind::Lockout,
                 format!(

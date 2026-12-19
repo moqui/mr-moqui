@@ -405,6 +405,11 @@ fn a_way_in_counts_only_where_clients_reach_it() {
     ];
     assert!(!locks_out(&none, &none, &["SSH"], false, None));
     assert!(locks_out(&none, &none, &["SSH"], false, Some("SSH")));
+    // a node an app hosts in its own window: only turning off the listener the request came over closes a way in
+    assert!(!closes_own_way(&turned_off, &["HTTPS"], None));
+    assert!(!closes_own_way(&turned_off, &["HTTPS"], Some("HTTP")));
+    assert!(closes_own_way(&turned_off, &["HTTPS"], Some("HTTPS")));
+    assert!(!closes_own_way(&moved, &["HTTP", "HTTPS"], Some("HTTPS")));
 }
 
 #[test]

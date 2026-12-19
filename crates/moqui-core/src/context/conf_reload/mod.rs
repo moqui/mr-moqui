@@ -277,10 +277,10 @@ impl SetOutcome {
         let next_start = match (self.outranked_by, self.kept) {
             (Some(Source::Property), _) => format!("; a -D of {} sets it over that at the next start", self.env_name),
             (Some(Source::Environment), _) => format!("; the environment's {} outranks it", self.env_name),
-            (Some(Source::DotEnv) | None, Kept::UntilRestart) => {
+            (Some(Source::DotEnv | Source::HostDefault) | None, Kept::UntilRestart) => {
                 "; the environment sets it at the next start".to_string()
             }
-            (Some(Source::DotEnv) | None, _) => String::new(),
+            (Some(Source::DotEnv | Source::HostDefault) | None, _) => String::new(),
         };
         format!("{kept}{next_start}")
     }
