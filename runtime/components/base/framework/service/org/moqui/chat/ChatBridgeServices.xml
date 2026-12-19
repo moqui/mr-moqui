@@ -1349,7 +1349,8 @@ along with this software (see the LICENSE.md file). If not, see
                 mapping.set('filedDate', ec.user.nowTimestamp)
                 mapping.update()
             } finally {
-                if (ec.user.username !== wasUser) ec.user.logoutUser()
+                // the member's own sessions go on (logoutLocal)
+                if (ec.user.username !== wasUser) ec.user.logoutLocal()
             }
         ]]></script></actions>
     </service>
