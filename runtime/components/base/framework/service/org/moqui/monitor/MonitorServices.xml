@@ -6,8 +6,9 @@
     <service verb="list" noun="IngestKeys" type="rust" location="moqui_core::monitor::list_keys"><out-parameters><parameter name="keys" type="List"/></out-parameters></service>
     <service verb="create" noun="IngestKey" type="rust" location="moqui_core::monitor::create_key"><in-parameters><parameter name="source" required="true"/><parameter name="expireDays" type="Double"/></in-parameters><out-parameters><parameter name="keyId"/><parameter name="accessToken"/></out-parameters></service>
     <service verb="get" noun="BrowserSettings" type="rust" location="moqui_core::monitor::browser_settings">
-        <description>What a signed-in qvt page sends (telemetry/browser): its sample ratios and the replay settings; empty settings when RUM is off or no one is signed in.</description>
-        <out-parameters><parameter name="settings" type="Map"/></out-parameters></service>
+        <description>What a signed-in qvt page sends (telemetry/browser): its sample ratios and the replay settings; empty settings when RUM is off or no one is signed in.
+            level is the session's client telemetry level (telemetry/client): the conf's ceiling, lowered by the user's telemetry.client.level preference, off with no one signed in.</description>
+        <out-parameters><parameter name="settings" type="Map"/><parameter name="level"/></out-parameters></service>
     <service verb="receive" noun="BrowserTelemetry" type="rust" location="moqui_core::monitor::receive_browser">
         <description>A signed-in page's OTLP/JSON spans or logs, from /rum/traces and /rum/logs (webroot rum.xml). The page's
             identity is replaced with the session's, and only CLIENT and INTERNAL spans are kept.</description>

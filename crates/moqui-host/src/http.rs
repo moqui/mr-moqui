@@ -1280,6 +1280,7 @@ async fn metrics(
     for (name, value) in crate::monitor::receiver_metrics_values(&state.factory) {
         text.push_str(&format!("{name} {value}\n"));
     }
+    text.push_str(&moqui_core::telemetry::client::metrics_text(&state.factory, false));
     let counters = moqui_core::telemetry::for_factory(&state.factory).counters();
     text.push_str(&format!("telemetry_queued_total {}\ntelemetry_exported_total {}\ntelemetry_dropped_total {}\ntelemetry_export_failures_total {}\n", counters.queued, counters.exported, counters.dropped, counters.failed));
     text.push_str(&format!(
@@ -1362,7 +1363,8 @@ async fn prometheus_metrics(
             replica.primary_fallbacks as f64,
         ));
     }
-    let text = crate::monitor::prometheus_body(sdk, &observed, &totals, &gauges);
+    let mut text = crate::monitor::prometheus_body(sdk, &observed, &totals, &gauges);
+    text.push_str(&moqui_core::telemetry::client::metrics_text(&state.factory, true));
     Response::builder()
         .status(200)
         .header("content-type", "text/plain; version=0.0.4; charset=utf-8")

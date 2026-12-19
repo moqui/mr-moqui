@@ -102,6 +102,64 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
 The indexes are `otel_spans`, `otel_logs`, `otel_metrics`, `otel_errors`, `monitor_annotations` and
 `browser_replays`.
 
+### Client events
+
+Browsers, apps and other clients send what users do as OTel log records with an `EventName` (stored as the
+`event_name` keyword of `otel_logs`; a record without the field gives it in its `otel.event.name` attribute). An
+attempt at a task is a span named `moqui.attempt` (`moqui.attempt.task`, `.outcome` and `.reason` are keywords of
+`otel_spans`). The conf element `<telemetry><client>` sets what a client may send. It is read on each batch.
+
+**Levels.** `level` is the instance's ceiling. Each level adds to the one below it.
+
+| Level | Collects |
+|---|---|
+| `off` (default) | Nothing. Every client event and attempt is refused. |
+| `crash` | `app.crash`, `device.anr` |
+| `error` | Errors, failed and timed-out attempts, `app.jank` |
+| `interaction` | Attempts, form, search, frustration, undo and demand events |
+
+A user lowers their own level with the preference `telemetry.client.level` (unless `user-may-lower="false"`). A
+preference cannot raise the level above the ceiling. `get#BrowserSettings` answers the session's level as `level`.
+A page or an app reads it there and cannot raise it. The server holds a browser's records to that level, and an
+ingest key's to the ceiling.
+
+**Registry.** Each `<event name level attributes enums max-per-minute>` declares one event. The framework declares
+its own in `MoquiDefaultConf.xml`. A component declares its events in its `MoquiConf.xml`, in its own namespace.
+
+```xml
+<telemetry><client level="interaction">
+    <event name="moqui.user_action.frustration" level="interaction"
+           attributes="moqui.frustration.type,moqui.ui.control,moqui.screen.path"
+           enums="moqui.frustration.type=rage|dead|error" max-per-minute="60"/>
+</client></telemetry>
+```
+
+**What is refused.** On `/rum/logs`, `/rum/traces`, `/v1/logs` and `/v1/traces`:
+
+| Rule | Result | Counted on `/metrics` |
+|---|---|---|
+| The event is not declared (a browser's event, or an ingest key's event in the namespace of a declared one) | Record refused | `client_events_refused{reason="undeclared"}` |
+| The event's level is above the sender's level | Record refused | `reason="level"` |
+| More than `max-per-minute` from one sender | Record refused | `reason="rate"` |
+| The record carries a deleted token | Record refused | `reason="deleted"` |
+| An attribute that the event does not declare | Attribute dropped | `client_attributes_dropped` |
+| An enum value that is not in the list | Attribute dropped | `client_attributes_dropped` |
+| A text value that looks like an e-mail address, a phone number, a card number (Luhn), an IBAN, an IPv4 or IPv6 address, or a run of 9 or more digits, or that is longer than `max-string` (64) | Attribute dropped | `client_attributes_dropped` |
+
+An attempt span keeps only `moqui.attempt.task`, `.outcome`, `.reason`, `.steps`, `.backtracks`, `.revision`,
+`moqui.input.count`, `.keys`, `.pointer`, `moqui.wait.ms` and `moqui.active.ms` (`session.id` too with
+`session-id="true"`). The Prometheus form has the names with `moqui_` and `_total`.
+
+**Deletion.** A client sends a random `moqui.deletion.id` (16 to 64 letters, digits and dashes) with each record
+while it collects. When the user turns collection off, it sends one `moqui.telemetry.deletion_request` event with
+that token, at any level. The server deletes the logs and spans with the token from the last 7 days, and it refuses
+later records with the token for 7 days (`client_deletion_requests` counts the requests). A record still in the
+export queue when the request comes is stored after it.
+
+**Rollups.** `rollup_TelemetryMetrics_hourly` writes hour metrics that outlive the events: `moqui.client.events` by
+`service.name`, `service.version` and `event_name`, and `moqui.attempt.count`, `moqui.attempt.cost_ms` (a histogram of
+the attempt's time) and `moqui.attempt.inputs` (of `moqui.input.count`) by service, version, task, outcome and reason.
+
 ## Turning it on and sampling
 
 Telemetry is on by default in builds with the `telemetry` feature (`lite` and `enterprise` have it). The default conf,
