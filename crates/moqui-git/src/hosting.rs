@@ -259,6 +259,11 @@ impl GitProvider {
         }))
     }
 
+    /// The name of the repository's default branch.
+    pub(crate) fn default_branch(&self, repository_id: &str) -> Result<String, Error> {
+        Ok(self.repo(repository_id)?.definition.branch.clone())
+    }
+
     /// The merge base of `head` (a revision of `head_repository` when given, as in [`Self::compare`]) with `base`, and
     /// the paths of the files that differ from it to `head`, without their diffs: what a merge would bring. `None`
     /// when either names no commit; no merge base when they share no history (every file of `head` then).

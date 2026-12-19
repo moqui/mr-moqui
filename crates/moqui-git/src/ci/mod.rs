@@ -32,6 +32,7 @@ use moqui_core::entity::{EntityFacade, EntityValue};
 pub mod artifact;
 pub mod attest;
 pub mod builtin;
+pub mod changes;
 pub mod deploy;
 pub mod driver;
 pub mod engine;

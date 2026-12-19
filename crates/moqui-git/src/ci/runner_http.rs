@@ -257,6 +257,15 @@ fn get_job(entity: &EntityFacade, run: &EntityValue, job: &EntityValue) -> Resul
         .collect();
     let commit = field(run, "commitId").unwrap_or_default();
     let ref_name = field(run, "refName").unwrap_or_default();
+    // change detection's inputs (docs/interfaces/Pipelines.md, "Jobs"): a job reads no other ref, so the server gives them
+    let changes = ExecutionContext::with_current(|ec| crate::provider(ec.factory()))
+        .flatten()
+        .map(|provider| super::changes::of_run(&provider, run))
+        .unwrap_or_default();
+    let needs: Vec<serde_json::Value> = artifact::needed(entity, job)?
+        .into_iter()
+        .map(|needed| json!({ "job": needed.job, "name": needed.name, "artifactId": needed.artifact_id }))
+        .collect();
     Ok(json!({
         "jobRunId": field(job, "gitJobRunId"),
         "pipelineRunId": field(run, "pipelineRunId"),
@@ -271,6 +280,10 @@ fn get_job(entity: &EntityFacade, run: &EntityValue, job: &EntityValue) -> Resul
         "timeoutMinutes": long(job, "timeoutMinutes"),
         "spec": spec,
         "secrets": secrets,
+        // the runner writes them to a file and names it in MOQUI_CI_CHANGED_FILES; null: compared with nothing
+        "changedFiles": changes.changed_files,
+        // the artifacts of the jobs it needs, which the runner unpacks under MOQUI_CI_NEEDS
+        "needs": needs,
         // what every job has in its environment
         "ciEnv": {
             "CI": "true",
@@ -283,6 +296,8 @@ fn get_job(entity: &EntityFacade, run: &EntityValue, job: &EntityValue) -> Resul
             "MOQUI_CI_RUN_NUM": field(run, "runNum"),
             "MOQUI_CI_REPOSITORY": path,
             "MOQUI_CI_MERGE_REQUEST": field(run, "mergeRequestId"),
+            "MOQUI_CI_MERGE_BASE": changes.merge_base.unwrap_or_default(),
+            "MOQUI_CI_REPOSITORY_COMPONENT": changes.component.unwrap_or_default(),
         },
         "limits": {
             "maxLogBatchBytes": super::number_setting("max-log-batch-bytes", DEFAULT_MAX_JSON),
@@ -384,13 +399,48 @@ fn get_cache(
         return Err(Refused::new(404, format!("no cache for the key {key}")));
     };
     artifact::touch_cache(entity, &row);
+    stream(&blobs, &info, out);
+    Ok(())
+}
+
+/// `GET jobs/<id>/needs/<artifactId>`: an artifact of a job this one needs ([`artifact::needed`]), streamed; 404 for
+/// any other.
+fn get_needed(
+    entity: &EntityFacade,
+    job: &EntityValue,
+    artifact_id: &str,
+    out: &mut dyn HttpResponder,
+) -> Result<(), Refused> {
+    let needed = artifact::needed(entity, job)?;
+    let row = if needed.iter().any(|needed| needed.artifact_id == artifact_id) {
+        let _rows = crate::rows_guard();
+        super::one(entity, super::RUN_ARTIFACT, "gitRunArtifactId", artifact_id)?
+    } else {
+        None
+    };
+    let Some((blobs, info)) = row.map(|row| artifact::content(entity, &row)).transpose()?.flatten() else {
+        return Err(Refused::new(
+            404,
+            format!("no artifact {artifact_id} of a job this one needs"),
+        ));
+    };
+    stream(&blobs, &info, out);
+    Ok(())
+}
+
+/// Stream a stored archive as the answer.
+fn stream(
+    blobs: &moqui_core::resource::blob::BlobStore,
+    info: &moqui_core::resource::blob::BlobInfo,
+    out: &mut dyn HttpResponder,
+) {
     let headers = [
         ("Content-Type", "application/gzip".to_string()),
         ("Content-Length", info.size.to_string()),
         ("Cache-Control", "no-store".to_string()),
     ];
     if out.head(200, &headers).is_err() {
-        return Ok(());
+        return;
     }
     let _rows = crate::rows_guard();
     let mut offset = 0;
@@ -404,7 +454,6 @@ fn get_cache(
         offset += bytes.len() as u64;
     }
     let _ = out.body().flush();
-    Ok(())
 }
 
 /// `POST jobs/<id>/result`: the job ended. Its token is dead after this.
@@ -467,6 +516,9 @@ fn job_request(
         }
         ("PUT", "artifacts") => put_artifact(entity, request, &run, &job, body).map(Some),
         ("GET", "caches") => get_cache(entity, request, &run, out).map(|()| None),
+        ("GET", needed) if needed.starts_with("needs/") => {
+            get_needed(entity, &job, &needed["needs/".len()..], out).map(|()| None)
+        }
         ("POST", step) if step.starts_with("steps/") => {
             let body = read_json(request, body)?;
             post_step(entity, &job, step.trim_start_matches("steps/"), &body).map(Some)
