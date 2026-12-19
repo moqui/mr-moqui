@@ -129,7 +129,10 @@ CSV or XLSX.
 
 The grid has two modes over the same source. Records is the grid above. Calc shows the source as the data sheet of a
 workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../plans/archive/IronCalc-DB.md)), over
-`org.moqui.calc.CalcServices` (`crates/moqui-calc`). The data sheet is read only; the workbook beside it is edited.
+`org.moqui.calc.CalcServices` (`crates/moqui-calc`). The data sheet is read only, as its rows are the database's: a strip
+over it says so, with buttons to the sheet to type in and, in Data › Grid, to Records, where the rows are changed. A new
+document has that sheet from the start (Sheet1, empty), and an edit tried on a data sheet offers the same two. In both
+modes a key typed on a cell opens it with that key in place of its content, and a double click opens it as it is.
 
 ![Calc mode in Tools › Data › Grid: a Summary sheet of formulas over the WorkEffort data sheet, with a merged title, borders, a conditional format and data bars, and the document's chart below the sheet tabs](../images/calcgrid-calc-mode.png)
 
@@ -176,8 +179,8 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   scope. A call finds a room only when the caller has it open, at most eight a person; a member is dropped after
   twenty minutes without a request, and a room with none. A request for a room that is gone is answered `ROOM_GONE`
   and the screen opens the document again, on whichever server it reached.
-- **Editing.** Sheets are added beside the data sheet (the + by the tabs; a right click renames or deletes one), and
-  their cells are edited: a double click opens a cell, the formula bar shows the selected cell's content and takes its
+- **Editing.** Sheets are added beside the data sheet and its first one (the + by the tabs; a right click renames or
+  deletes one), and their cells are edited: typing on a cell or a double click opens it, the formula bar shows the selected cell's content and takes its
   new content on Enter, Delete clears the selection, and rows of cells are pasted from the clipboard. The bar shows a
   formula over a data sheet by its table's columns (`=COUNTA(Enumeration[enumId])`,
   `Enumeration[[enumId]:[description]]`, `Enumeration[[#All],[enumId]]` with the header row), though the engine keeps
@@ -352,6 +355,8 @@ What a person reads there is set in the authorization data, not in a document. A
   `org.moqui.calc.document`) is making, editing and saving documents. A holder of a profile without it opens the
   documents shared with them, refreshes and exports, and sees the authors' edits as they are made. An author edits a
   document they read, with the others who have it open; it is its owner's to save and delete.
+- **A blank spreadsheet** (Blank spreadsheet, or New with no data chosen; `open#CalcDocument` `blank`) is one empty
+  sheet over no data, under a profile an author's, saved and shared as any document.
 - **A workbook to start from.** New takes a workbook file (Start from a workbook: xlsx, xls, xlsb or ods, at most
   32 MB, inflated within 64 MiB) beside the entity: the workbook's sheets, formulas and styles are the new document's,
   and the entity is its data sheet, added after them and read as the author (`calcUpload`, `open#CalcDocument`

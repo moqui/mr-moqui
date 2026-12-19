@@ -966,16 +966,25 @@ fn open_document_with(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     } else if let Some(sheet) = new_data_sheet(parameters) {
         let name = sheet.name.clone();
         let title = text(parameters, "title");
-        // the data sheet is the workbook's first; the author adds sheets beside it
+        // the data sheet is the workbook's first, with a sheet to type in beside it; the author adds more
         (
-            fill::new_model(&name),
+            fill::new_document(&name),
             vec![sheet],
             Vec::new(),
             if title.is_empty() { name } else { title },
             None,
         )
+    } else if text(parameters, "blank") == "true" {
+        // a spreadsheet over no data: one empty sheet
+        let title = text(parameters, "title");
+        let title = if title.is_empty() {
+            "Spreadsheet".to_string()
+        } else {
+            title
+        };
+        (fill::new_model("Sheet1"), Vec::new(), Vec::new(), title, None)
     } else {
-        return refused("A document needs a definitionId, a source or a workbookLocation");
+        return refused("A document needs a definitionId, a source, a workbookLocation or blank");
     };
     let base = match base {
         Ok(base) => base,

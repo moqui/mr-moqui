@@ -129,6 +129,7 @@ function open() {
         profileId: profileId(),
         definitionId: text(ec.context.get("definitionId")) || null,
         source: newSource(),
+        blank: text(ec.context.get("blank")) === "true",
         title: text(ec.context.get("title")) || null
     })
 }
