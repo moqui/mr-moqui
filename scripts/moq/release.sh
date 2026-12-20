@@ -276,10 +276,13 @@ compat_lint() {
 }
 
 # compat_required <version>: whether a snapshot must be there: a release is tagged (v*), or the version is past 0.1.0,
-# the release that freezes the first.
+# the release that freezes the first. A prerelease freezes nothing: its tag (v0.1.0-rc1) does not count, and its version
+# counts as its release's.
 compat_required() {
-    [ -n "$(git -C "$ROOT" tag -l 'v*' 2>/dev/null | head -1)" ] && return 0
-    [ "$1" != 0.1.0 ] && [ "$(printf '%s\n%s\n' 0.1.0 "$1" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" = "$1" ]
+    local version=${1%%-*}
+    [ -n "$(git -C "$ROOT" tag -l 'v*' 2>/dev/null | grep -v -e - | head -1)" ] && return 0
+    [ "$version" != 0.1.0 ] &&
+        [ "$(printf '%s\n%s\n' 0.1.0 "$version" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" = "$version" ]
 }
 
 # compat_earlier <version>: the releases frozen in compatibility/ other than this one, space separated.
@@ -541,15 +544,16 @@ EOF
 help_release_version() {
     cat <<EOF
 Sets a version in each place a release keeps one (the Governance proposal's Addendum 2, step 2):
-with no component names, the framework and every component that is a repository of its own, in
-step: the workspace's [workspace.package] version, the app crates outside it and tauri.conf.json,
-the helpers' Cargo.toml, each component.xml, every depends-on naming a changed component, and
-addons.xml; with names, only those components, their depends-on and their addons.xml lines. Each
-edit changes the one value in place and fails when it is not there. The locks that exist are then
+with no component names, the framework and every add-on addons.xml lists, in step: the workspace's
+[workspace.package] version, the app crates outside it and tauri.conf.json, the helpers' Cargo.toml,
+each component.xml, every depends-on naming a changed component, and addons.xml; with names, only
+those components, their depends-on and their addons.xml lines. An add-on addons.xml does not list is
+not in the release and is left as it is. The version can be a prerelease (1.0.0-rc1). Each edit changes the one value in place and fails when it is not there. The locks that exist are then
 brought up to date (cargo metadata, offline). Nothing is committed: read the diffs and commit in
 each repository just before tagging. --check lists the changes without writing them.
   ./moq release-version 1.0.0 --check
   ./moq release-version 1.0.0
+  ./moq release-version 1.0.0-rc1
   ./moq release-version 1.0.1 mr-mantle
 EOF
 }
@@ -557,9 +561,9 @@ EOF
 help_release_tag() {
     cat <<EOF
 Tags v<version> (the workspace's, or --version) in each repository at that version: the root, the
-helpers and the components whose component.xml has it (the Governance proposal's Addendum 2, step
-3). A major or minor release (patch 0) also gets its release<major>.<minor> branch at the tag. It
-refuses, tagging nothing, unless the version checks of release-audit pass and each of those
+helpers and the components addons.xml lists whose component.xml has it (the Governance proposal's
+Addendum 2, step 3). A major or minor release (patch 0) also gets its release<major>.<minor> branch at
+the tag; a prerelease (1.0.0-rc1) gets only the tag. It refuses, tagging nothing, unless the version checks of release-audit pass and each of those
 repositories is clean, on its default branch, even with its upstream (as of the last fetch: run
 ./moq git fetch first), and without the tag or branch yet. Each tag's message is the repository's
 name and version and its ReleaseNotes.md section. --sign makes signed tags (git tag -s). Nothing is

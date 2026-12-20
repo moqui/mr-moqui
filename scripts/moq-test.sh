@@ -1416,6 +1416,11 @@ check "release-version passes its arguments" 0 'moqui-release -- version --root 
 check "release-tag pushes only when asked" 0 'moqui-release -- tag --root .* --push$' -- dry "$M" release-tag --push
 # entity compatibility (plans/archive/Data-Model-Review.md §7 F2) and the old writers: no snapshot passes until 0.1.0's is frozen
 check "compat-check passes with no snapshot yet" 0 'no snapshot yet' -- dry "$M" compat-check
+printf '[workspace.package]\nversion = "0.1.0-rc1"\n' >"$R/Cargo.toml"
+check "compat-check passes for a prerelease of the first release" 0 'no snapshot yet' -- dry "$M" compat-check
+printf '[workspace.package]\nversion = "0.1.1-rc1"\n' >"$R/Cargo.toml"
+check "compat-check needs a snapshot for a prerelease past the first release" 1 'past 0.1.0' -- dry "$M" compat-check
+rm -f "$R/Cargo.toml"
 check "compat-check refuses an unknown set" 1 'no set mobile' -- dry "$M" compat-check --set mobile
 check "release-audit reports entity compatibility" 0 'no snapshot yet' -- dry "$M" release-audit --version 9.9.9
 check "release-test checks entity compatibility" 0 'moq compat-check --nobuild$' -- \

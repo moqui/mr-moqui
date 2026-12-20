@@ -391,13 +391,23 @@ task_android() {
     esac
     if [ "$command" != init ]; then
         # The version name, and the version code made from it (major*1000000 + minor*1000 + patch), are the crate's.
-        local version
+        local version version_code_shared=''
         version=$(android_app_version "$app/Cargo.toml") || exit 1
-        # the version code has no place for a prerelease: 0.2.0-beta.1 would have 0.2.0's, which Play then refuses
+        # The version code has no place for a prerelease: 0.2.0-beta.1 has 0.2.0's, which Play then refuses for 0.2.0. An
+        # APK alone does not go to Play, and Android installs the release over it (the same code is no downgrade).
         case $version in
-            *[-+]*) [ "$command" != build ] || [ -z "$release" ] \
-                || die "a release build needs a plain version (major.minor.patch), not $version: its version code" \
-                    "would be the same as the release's" ;;
+            *[-+]*)
+                if [ "$command" = build ] && [ -n "$release" ]; then
+                    case " ${tauri_args[*]-} " in
+                        *" --aab "*) ;;
+                        *" --apk "*) version_code_shared=1 ;;
+                    esac
+                    [ -n "$version_code_shared" ] \
+                        || die "a release bundle for Play needs a plain version (major.minor.patch), not $version: its" \
+                            "version code would be the same as the release's (--apk builds the APK alone)"
+                    warn "$version has the version code of its release: for a direct download, not for Play"
+                fi
+                ;;
         esac
         args+=(--config "{\"version\":\"$version\"}")
         info "The app's version: $version"
@@ -1057,8 +1067,11 @@ warning: an unsigned APK does not install, and Play takes only a signed AAB):
 
 or the passwords' files (their first line): MOQUI_ANDROID_KEYSTORE_PASSWORD_FILE and
 MOQUI_ANDROID_KEY_PASSWORD_FILE. A release build runs Gradle with no daemon, so none is left
-running with the passwords. A prerelease version (0.2.0-beta.1) is refused for a release build:
-its version code would be the release's.
+running with the passwords. A prerelease version (0.2.0-rc1) is built only as an APK (--release --apk):
+its version code is its release's, which Play then refuses for the release. Sign a test release with a
+throwaway key and give it an id of its own (MOQUI_ANDROID_APP_ID=org.moqui.mobile.test,
+MOQUI_ANDROID_APP_LABEL): Android installs no update signed by another key, so under the default id the
+real release would not install until the test one is removed, with its data.
 
 Other arguments go to the Tauri CLI. The Android SDK is ANDROID_HOME, else ~/Android/Sdk or
 ~/Library/Android/sdk; the NDK the newest under its ndk/ (or ANDROID_NDK_HOME); the JDK JAVA_HOME,

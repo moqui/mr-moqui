@@ -962,7 +962,13 @@ does not install, and Play takes only a signed AAB):
   `MOQUI_ANDROID_KEY_PASSWORD_FILE`). `./moq` checks that the set is complete.
 
 A release build runs Gradle with no daemon (`-Dorg.gradle.daemon=false`), so no process is left with the passwords
-in its environment, and refuses a prerelease version (`0.2.0-beta.1`), whose version code would be the release's.
+in its environment. A prerelease version (`0.2.0-rc1`) has its release's version code, so it is built only as an APK
+(`--release --apk`), never as a bundle for Play.
+
+**A test release's APK** is signed with a throwaway key and has an id of its own, `MOQUI_ANDROID_APP_ID=org.moqui.mobile.test`
+with `MOQUI_ANDROID_APP_LABEL="MR Moqui Test"`, so it installs beside the real app. Android installs no update signed by
+another key: under the default id, the real release would not install until the test one is removed, with its data. Keep
+the key until the last test release, so each one updates the one before.
 
 ```sh
 keytool -genkeypair -keystore ~/keys/moqui-upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000
@@ -1192,7 +1198,7 @@ entities they extend).
   a new required field, a new unique index, or a new foreign key on an existing table, and lists a new plain index for
   review: on a very large table its release notes give it as SQL to run beforehand with `CONCURRENTLY`. With no snapshot it
   says `no snapshot yet` and passes until a release is made: once a `v*` tag exists, or the version is past 0.1.0, it
-  fails. It runs in `./moq release-test` and `./moq release-audit`, and in CI: the `check` pipeline's framework job for
+  fails (a prerelease and its tag do not count). It runs in `./moq release-test` and `./moq release-audit`, and in CI: the `check` pipeline's framework job for
   the framework set and the `main` pipeline, which gets the add-ons, for both (`ci.xml`). A version's directory stays
   while its members may still write beside a newer one; removing it ends that support.
 - **The freeze.** At the release, in the release tree after `./moq component-get` and before the tags
@@ -1267,13 +1273,16 @@ Addendum 2), with the commands for each step:
    strong copyleft) and the version numbers, and each repository's Moderators write its `ReleaseNotes.md` section
    (`## Release <version>`), every incompatible change with its migration notes first.
 2. **The versions**, once it is approved: `./moq release-version <version>` (`--check` first) sets the framework's, the
-   app crates', each component's, their `depends-on` and `addons.xml`'s; `./moq release-version <version> <component>`
-   a component released on its own. `./moq compat-check --freeze <version>` freezes the release's model
+   app crates', the helpers', each component's that `addons.xml` lists, their `depends-on` and `addons.xml`'s;
+   `./moq release-version <version> <component>` a component released on its own. An add-on checked out beside them
+   that `addons.xml` does not list is not in the release. `./moq compat-check --freeze <version>` freezes the release's model
    ([Entity compatibility](#entity-compatibility)). Commit them in each repository just before tagging.
 3. **The tags**: `./moq git fetch`, then `./moq release-tag --push` tags `v<version>` in each repository at that version,
    with its release notes section as the message, and for a major or minor release makes `release<major>.<minor>`
    there. It refuses unless the version checks pass and each of those repositories is clean, on its default branch
-   and even with its upstream.
+   and even with its upstream. A prerelease (`0.1.0-rc1`) is tagged the same way, with no branch and no freeze: go back to
+   the plain version in a commit after the tags. Use `rc` from the first one on: the apps' release check orders them as
+   semantic versions do (`rc1` before `test1`, and `rc10` before `rc2`).
 4. **The builds**: a `v*` tag starts CI's `release` pipeline (`ci.xml`): the source archive, the release build and
    archive with the ML helper's download, and the offline source check. The release's downloads are made with
    `./moq release-archives` on a Linux x86-64 machine and a Mac ([Release archives](#release-archives)) and published

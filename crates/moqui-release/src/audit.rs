@@ -885,6 +885,7 @@ fn npm_audit(opts: &Options, report: &mut Report) -> String {
 fn release_notes_section(root: &Path, repos: &[Repo], report: &mut Report) -> String {
     let framework = versions::workspace_version(root).unwrap_or_default();
     let (components, _) = versions::components(root);
+    let listed = versions::listed_addons(root);
     let helpers = versions::helper_crates(root);
     let mut out = String::from(
         "Each repository's ReleaseNotes.md needs a `## Release <version>` section (written by its Moderators). \
@@ -894,6 +895,9 @@ fn release_notes_section(root: &Path, repos: &[Repo], report: &mut Report) -> St
         let version = if repo.rel == "." {
             Some(framework.clone())
         } else if let Some(c) = components.iter().find(|c| c.dir == repo.path) {
+            if !versions::in_release(c, listed.as_deref()) {
+                continue;
+            }
             c.version.clone()
         } else {
             helpers

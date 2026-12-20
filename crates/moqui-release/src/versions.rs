@@ -224,6 +224,20 @@ fn scan_addon(text: &str, line: usize, found: &mut Vec<AddonEntry>) {
     }
 }
 
+/// Whether a component is in the release: it has no repository of its own, or addons.xml lists it. The release's set
+/// is what addons.xml lists, so an add-on checked out beside it that it does not list keeps its own version and tags.
+/// With no addons.xml (`None`) every component is.
+pub fn in_release(component: &Component, listed: Option<&[AddonEntry]>) -> bool {
+    !component.own_repo || listed.is_none_or(|l| l.iter().any(|a| a.component() == component.name))
+}
+
+/// The entries of the root's addons.xml; None when there is no such file.
+pub fn listed_addons(root: &Path) -> Option<Vec<AddonEntry>> {
+    std::fs::read_to_string(root.join("addons.xml"))
+        .ok()
+        .map(|t| addons(&t))
+}
+
 /// A crate outside the workspace's version, pinned in its own Cargo.toml.
 #[derive(Debug, Clone)]
 pub struct Pinned {
@@ -231,13 +245,18 @@ pub struct Pinned {
     pub version: String,
 }
 
-/// The crates under crates/ that pin their own `[package] version` instead of inheriting the workspace's.
+/// The crates under crates/ that pin their own `[package] version` instead of inheriting the workspace's, and those
+/// directly in one of them (the desktop app's cef-helper).
 pub fn pinned_crates(root: &Path) -> Vec<Pinned> {
     let mut found = Vec::new();
-    let Ok(entries) = std::fs::read_dir(root.join("crates")) else {
-        return found;
+    let children = |dir: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .map(|entries| entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
+            .unwrap_or_default()
     };
-    let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    let mut dirs = children(&root.join("crates"));
+    let nested: Vec<PathBuf> = dirs.iter().flat_map(|dir| children(dir)).collect();
+    dirs.extend(nested);
     dirs.sort();
     for dir in dirs {
         let file = dir.join("Cargo.toml");
@@ -407,22 +426,16 @@ pub fn audit(root: &Path, report: &mut Report) -> String {
     // The crates outside the workspace follow it.
     let mut mismatched = Vec::new();
     for pinned in pinned_crates(root).into_iter().chain(tauri_confs(root)) {
-        let mut status = if pinned.version == framework {
+        let status = if pinned.version == framework {
             Status::Pass
         } else {
             Status::Fail
         };
-        let mut note = if status == Status::Pass {
+        let note = if status == Status::Pass {
             String::new()
         } else {
             format!("not {framework}")
         };
-        if pinned.file.starts_with("crates/moqui-mobile/")
-            && parse(&pinned.version).map(|v| !v.pre.is_empty()).unwrap_or(false)
-        {
-            status = Status::Fail;
-            note = "a prerelease: the Android versionCode has no place for it".to_string();
-        }
         if status == Status::Fail {
             mismatched.push(format!("{} ({})", pinned.file, pinned.version));
         }
@@ -466,8 +479,8 @@ pub fn audit(root: &Path, report: &mut Report) -> String {
     for e in errors {
         report.check(AREA, "component.xml", Status::Fail, e);
     }
-    let addons_text = std::fs::read_to_string(root.join("addons.xml")).ok();
-    let addon_entries = addons_text.as_deref().map(addons).unwrap_or_default();
+    let listed = listed_addons(root);
+    let addon_entries = listed.as_deref().unwrap_or_default();
     for c in &components {
         let value = c.version.clone().unwrap_or_default();
         if c.name.contains('@') {
@@ -488,6 +501,16 @@ pub fn audit(root: &Path, report: &mut Report) -> String {
             );
             continue;
         }
+        if !in_release(c, listed.as_deref()) {
+            row(
+                &c.file,
+                "version",
+                &value,
+                Status::Info,
+                "not in the release: addons.xml does not list it".to_string(),
+            );
+            continue;
+        }
         let (status, note) = match c.version.as_deref().map(parse) {
             None => (Status::Fail, "no version".to_string()),
             Some(Err(e)) => (Status::Fail, e),
@@ -500,38 +523,26 @@ pub fn audit(root: &Path, report: &mut Report) -> String {
             status,
             format!("{value} {note}").trim().to_string(),
         );
-        match addon_entries.iter().find(|a| a.component() == c.name) {
-            None if addons_text.is_some() => {
-                row(
-                    "addons.xml",
-                    &format!("{} version", c.name),
-                    "",
-                    Status::Info,
-                    "not listed".to_string(),
-                );
-            }
-            None => {}
-            Some(entry) => {
-                let listed = entry.version.clone().unwrap_or_default();
-                let (status, note) = if listed.is_empty() {
-                    (Status::Fail, "empty: ./moq release-version sets it".to_string())
-                } else if c.version.as_deref() == Some(listed.as_str()) {
-                    (Status::Pass, String::new())
-                } else {
-                    (Status::Fail, format!("component.xml has {value}"))
-                };
-                row(
-                    &format!("addons.xml:{}", entry.line),
-                    &format!("{} version", c.name),
-                    &listed,
-                    status,
-                    note.clone(),
-                );
-                report.check(AREA, format!("addons.xml {}", c.name), status, note);
-            }
+        if let Some(entry) = addon_entries.iter().find(|a| a.component() == c.name) {
+            let version = entry.version.clone().unwrap_or_default();
+            let (status, note) = if version.is_empty() {
+                (Status::Fail, "empty: ./moq release-version sets it".to_string())
+            } else if c.version.as_deref() == Some(version.as_str()) {
+                (Status::Pass, String::new())
+            } else {
+                (Status::Fail, format!("component.xml has {value}"))
+            };
+            row(
+                &format!("addons.xml:{}", entry.line),
+                &format!("{} version", c.name),
+                &version,
+                status,
+                note.clone(),
+            );
+            report.check(AREA, format!("addons.xml {}", c.name), status, note);
         }
     }
-    for c in &components {
+    for c in components.iter().filter(|c| in_release(c, listed.as_deref())) {
         for (on, wanted) in &c.depends {
             let Some(wanted) = wanted else { continue };
             let target = components.iter().find(|t| &t.name == on);

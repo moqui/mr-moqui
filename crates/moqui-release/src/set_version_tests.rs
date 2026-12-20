@@ -13,7 +13,7 @@
  */
 
 use super::*;
-use crate::versions::tests::{fixture_tree, WORKSPACE};
+use crate::versions::tests::{fixture_tree, unlisted_component, WORKSPACE};
 
 #[test]
 fn each_edit_changes_only_its_value_and_refuses_a_missing_one() {
@@ -128,6 +128,10 @@ fn the_lockstep_plan_touches_every_place_and_a_named_component_only_its_own() {
         .unwrap_err()
         .contains("repository of its own"));
 
+    // a prerelease is a version as any other, the mobile app there or not
+    let changes = plan(&root, "0.2.0-rc1", &[]).unwrap();
+    assert!(changes.iter().any(|c| c.after.contains("version = \"0.2.0-rc1\"")));
+
     // applied: the files hold the new values (the fixture has no Cargo.lock, so cargo is not run)
     let changes = plan(&root, "0.2.0", &[]).unwrap();
     assert!(apply(&root, &changes).unwrap().is_empty());
@@ -135,5 +139,47 @@ fn the_lockstep_plan_touches_every_place_and_a_named_component_only_its_own() {
     assert!(
         plan(&root, "0.2.0", &[]).unwrap().is_empty(),
         "a second run changes nothing"
+    );
+}
+
+#[test]
+fn an_add_on_addons_xml_does_not_list_is_not_in_the_release() {
+    let root = fixture_tree("set-version-unlisted");
+    let plans = unlisted_component(&root);
+    crate::testutil::commit(
+        &root,
+        "A <a@example.com>",
+        "nested",
+        &[(
+            "crates/app/helper/Cargo.toml",
+            "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n",
+        )],
+    );
+    let changes = plan(&root, "0.2.0", &[]).unwrap();
+    assert!(
+        !changes.iter().any(|c| c.path.starts_with(&plans)),
+        "neither its version nor its depends-on"
+    );
+    assert!(changes.iter().any(|c| c.rel == "crates/app/helper/Cargo.toml"));
+    // named, it is set
+    let changes = plan(&root, "0.2.0", &["mr-plans".to_string()]).unwrap();
+    let rels: Vec<&str> = changes.iter().map(|c| c.rel.as_str()).collect();
+    assert_eq!(rels, ["runtime/components/addon/mr-plans/component.xml"]);
+
+    // released, its depends-on is behind: the version checks pass all the same, and it is not tagged
+    let changes = plan(&root, "0.2.0", &[]).unwrap();
+    apply(&root, &changes).unwrap();
+    let mut report = crate::report::Report::default();
+    crate::versions::audit(&root, &mut report);
+    assert!(
+        !report.checks.iter().any(|c| c.status == crate::report::Status::Fail),
+        "{:#?}",
+        report.checks
+    );
+    let (targets, others) = crate::tag::targets(&root, "0.1.0");
+    assert!(targets.is_empty(), "{targets:?}");
+    assert!(
+        others.contains(&"runtime/components/addon/mr-plans (not in addons.xml)".to_string()),
+        "{others:?}"
     );
 }
