@@ -405,7 +405,7 @@
             const reasons = new Set(Array.isArray(reasonCodes) ? reasonCodes.slice(0, 64) : []);
             reasons.add("timeout");
             const start = now();
-            let waitFrom = start, wait = 0, steps = 1, pointers = 0, keys = 0, backtracks = 0;
+            let waitFrom = start, wait = 0, steps = 1, pointers = 0, keys = 0, otherInputs = 0, backtracks = 0;
             const ready = () => {
                 if (waitFrom !== null) wait += Math.max(0, now() - waitFrom);
                 waitFrom = null;
@@ -421,7 +421,7 @@
                 const attrs = {
                     "moqui.attempt.task": task, "moqui.attempt.outcome": outcome, "moqui.attempt.revision": "1",
                     "moqui.attempt.steps": steps, "moqui.attempt.backtracks": backtracks,
-                    "moqui.input.count": pointers + keys, "moqui.input.pointer": pointers, "moqui.input.keys": keys,
+                    "moqui.input.count": pointers + keys + otherInputs, "moqui.input.pointer": pointers, "moqui.input.keys": keys,
                     "moqui.wait.ms": blocked, "moqui.active.ms": elapsed - blocked
                 };
                 if (reasons.has(reason) && typeof reason === "string" && /^[a-z][a-z_.0-9]{0,47}$/.test(reason)) attrs["moqui.attempt.reason"] = reason;
@@ -429,7 +429,8 @@
             };
             const timer = root.setTimeout(() => finish("timeout", "timeout"), (Number(client.attemptTimeoutSeconds) || 600) * 1000);
             running.add(finish);
-            return { finish, ready, wait() { if (waitFrom === null) waitFrom = now(); },
+            return { finish, ready, discard() { finish(null); }, input() { otherInputs++; },
+                wait() { if (waitFrom === null) waitFrom = now(); },
                 step() { steps++; }, pointer() { pointers++; }, key() { keys++; }, back() { backtracks++; } };
         };
         root.addEventListener("pagehide", () => { for (const finish of running) finish("abandoned"); });

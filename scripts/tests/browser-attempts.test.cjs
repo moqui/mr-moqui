@@ -59,3 +59,14 @@ test('split active and blocked time, close pending work on page hide', () => {
     assert.match(JSON.stringify(spans[1]),/abandoned/)
     assert.equal(p.timers.size,0)
 })
+
+test('discard closes a task without recording an outcome or leaving a timer', () => {
+    const p = page('interaction'), a = p.rum.beginTask(id)
+    a.input(); a.discard(); a.finish('ok')
+    assert.equal(p.timers.size, 0)
+    assert.deepEqual(p.spans(), [])
+    const b = p.rum.beginTask(id)
+    b.pointer(); b.input(); b.finish('ok')
+    const attrs = p.spans()[0].attributes
+    assert.equal(Number(attrs.find(x => x.key === 'moqui.input.count').value.intValue), 2)
+})
