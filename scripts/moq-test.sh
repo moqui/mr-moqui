@@ -187,6 +187,7 @@ if [ "$pkg" = moqui-ml-helper ]; then
 fi
 if [ "${t##*/}" = gpl-helper ]; then
     # the GPL helper's build, in its clone: the moqui-mesh patch rewrites its lock, and the binary lands in target/gpl-helper
+    cp Cargo.lock "$(dirname "$0")/../gpl-lock.seen"
     echo patched >>Cargo.lock
     [ -z "${CARGO_STUB_HELPER_FAIL:-}" ] || exit 1
     # an interrupted build: the signal (INT or TERM) to the subshell that started cargo and to cargo, as a Ctrl-C to
@@ -1649,7 +1650,12 @@ EOF
     # build builds (the cargo stub) with its tracked lock put back.
     mkdir -p "$FIX/src/mr-gpl-helper"
     printf '[package]\nname = "mr-gpl-helper"\n' >"$FIX/src/mr-gpl-helper/Cargo.toml"
-    printf '# tracked lock\n' >"$FIX/src/mr-gpl-helper/Cargo.lock"
+    {
+        printf '# tracked lock\n'
+        printf '[[package]]\nname = "%s"\nversion = "0.1.0"\nsource = "git+https://github.com/moqui/mr-moqui?rev=1#1"\n\n' \
+            moqui-media moqui-mesh
+        printf '[[package]]\nname = "other"\nversion = "0.1.0"\nsource = "registry+x"\n'
+    } >"$FIX/src/mr-gpl-helper/Cargo.lock"
     (cd "$FIX/src/mr-gpl-helper" && git init -q && git add . && git commit -qm init) || exit 1
     git clone -q --bare "$FIX/src/mr-gpl-helper" "$FIX/repos/mr-gpl-helper.git"
     git clone -q "$FIX/repos/mr-gpl-helper.git" "$R/helpers/mr-gpl-helper"
@@ -1662,6 +1668,15 @@ EOF
         "cargo: build --profile dev --target-dir [^ ]*gpl-helper --config patch.\"https://github.com/moqui/mr-moqui\".moqui-mesh.path=\"$R/crates/moqui-mesh\"" -- \
         cat "$R/cargo.log"
     check "the GPL helper's lock is put back" 0 '^$' -- git -C "$R/helpers/mr-gpl-helper" status --porcelain
+    # with this checkout at another version than the lock's, cargo would leave the patches unused
+    rm -f "$R/target/debug/moqui-gpl-helper"
+    printf '[workspace.package]\nversion = "0.1.1-rc1"\n' >"$R/Cargo.toml"
+    check "the GPL helper builds at another version of this checkout" 0 'The GPL helper is at target/debug/moqui-gpl-helper' -- \
+        env MOQ_GPL_HELPER= "$M" build --debug
+    check "its lock has the patched crates at this checkout's version, the others as they were" 0 '^0.1.1-rc1 0.1.1-rc1 0.1.0 1$' -- \
+        awk '/^version/ { gsub(/"/, "", $3); printf "%s ", $3 } /^source/ { n++ } END { print n }' "$R/gpl-lock.seen"
+    check "and is put back" 0 '^$' -- git -C "$R/helpers/mr-gpl-helper" status --porcelain
+    rm -f "$R/Cargo.toml" "$R/gpl-lock.seen"
     rm -f "$R/target/debug/moqui-gpl-helper"
     check "a GPL helper that does not build is a warning" 0 'cargo build of the GPL helper .* failed' -- \
         env MOQ_GPL_HELPER= CARGO_STUB_HELPER_FAIL=1 "$M" build --debug

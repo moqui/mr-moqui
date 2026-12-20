@@ -985,6 +985,24 @@ gpl_helper_patches() {
     done
 }
 
+# Set the entries of the patched crates in the helper's Cargo.lock, in the directory $1, as the patches have them: the
+# version of the crates in the directory $2 (their workspace's) and no source. The lock pins them at the version of the
+# mr-moqui commit the helper's Cargo.toml names, and cargo takes a patch of another version (0.1.0-rc1, 0.1.1) for none:
+# with a warning it builds that commit's protocol crates, or offline fails. Nothing without a lock or a version.
+gpl_helper_lock_crates() {
+    local dir=$1 crates=$2 version lock
+    [ -f "$dir/Cargo.lock" ] || return 0
+    version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\([^"]*\)".*/\1/p' "$crates/../Cargo.toml" 2>/dev/null | head -1)
+    [ -n "$version" ] || return 0
+    lock=$(awk -v version="$version" -v names=" moqui-mesh $GPL_HELPER_PATCHED_CRATES " '
+        /^\[\[package\]\]/ { patched = 0 }
+        /^name = "/ { name = $3; gsub(/["\r]/, "", name); patched = index(names, " " name " ") > 0 }
+        patched && /^version = "/ { print "version = \"" version "\""; next }
+        patched && /^source = "/ { next }
+        { print }' "$dir/Cargo.lock") || return 1
+    write_if_changed "$dir/Cargo.lock" "$lock"
+}
+
 # Make sure of the GPL helper's clone, helpers/mr-gpl-helper: there already (in a source release, its tree as exported),
 # else cloned from mr-gpl-helper's repository (https, no credentials prompt; in a git worktree from the main checkout's
 # clone when it has one). $1 is explicit when the helper was asked for: a failure then stops. Otherwise a failure, or an
@@ -1082,8 +1100,12 @@ build_gpl_helper() {
         ffmpeg_stamp="$ffmpeg $(cat "$ffmpeg/.build-ffmpeg-stamp" 2>/dev/null || true)"
         if [ "$(cat "$ffmpeg_used" 2>/dev/null || true)" != "$ffmpeg_stamp" ]; then
             info "FFmpeg changed since the GPL helper's last build: cleaning ffmpeg-sys-next" >&2
-            (cd "$dir" && run_cmd cargo clean --profile "$profile" --target-dir "$(win_path "$target_dir")" \
-                "${patches[@]}" -p ffmpeg-sys-next) >&2 ||
+            (
+                [ -z "$restore" ] || dry_run || trap 'gpl_helper_restore_lock "$dir"' EXIT
+                dry_run || gpl_helper_lock_crates "$dir" "$ROOT/crates" || exit 1
+                cd "$dir" && run_cmd cargo clean --profile "$profile" --target-dir "$(win_path "$target_dir")" \
+                    "${patches[@]}" -p ffmpeg-sys-next
+            ) >&2 ||
                 warn "could not clean ffmpeg-sys-next in $(rel "$target_dir"); a stale FFmpeg may be linked"
         fi
     fi
@@ -1107,6 +1129,7 @@ build_gpl_helper() {
             # or TERM would turn that death into a plain exit, and the build would go on.
             (
                 [ -z "$restore" ] || trap 'gpl_helper_restore_lock "$dir"' EXIT
+                gpl_helper_lock_crates "$dir" "$ROOT/crates" || exit 1
                 cd "$dir" || exit 1
                 if [ "$media" != plain ]; then
                     # FFMPEG_DIR would make ffmpeg-sys-next link FFmpeg's own libraries without the codec libraries

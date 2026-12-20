@@ -107,6 +107,7 @@ task_source_archive() (
     while IFS= read -r arg; do gpl_patches+=("$arg"); done < <(gpl_helper_patches "$tree/helpers/mr-gpl-helper" "$tree/crates")
     mkdir -p "$temp/gpl-helper"
     cp -R "$tree/helpers/mr-gpl-helper/." "$temp/gpl-helper/"
+    gpl_helper_lock_crates "$temp/gpl-helper" "$tree/crates"
     (cd "$temp/gpl-helper" && cargo "${gpl_patches[@]}" vendor --versioned-dirs --no-delete "$tree/vendor/cargo" >/dev/null)
     sed 's|^directory = .*|directory = "../vendor/cargo"|' "$temp/cargo-config" >"$tree/vendor/cargo-config.toml"
     mkdir -p "$tree/vendor/gpl-helper/ffmpeg-downloads"

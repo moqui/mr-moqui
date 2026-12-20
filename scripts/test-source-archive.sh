@@ -19,7 +19,8 @@ if command -v podman >/dev/null 2>&1; then engine=podman; else engine=docker; fi
         tar -xzf -
         cd mr-moqui
         if [ -n "$MOQUI_CI_COMMIT" ]; then grep -Fx "$MOQUI_CI_COMMIT ." vendor/revisions.txt; fi
-        ./moq build --offline --release
+        # the GPL helper too, which the archive promises: without --gpl-helper a failure of its build is a warning
+        ./moq build --offline --release --gpl-helper
         # The workspace test links several copies of the maximal host. Link one at a time on an 8 GiB runner.
         CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 ./moq test-framework
     ' < "$1"
