@@ -25,7 +25,9 @@
  */
 (function (root) {
     "use strict";
-    const moqui = root.moqui;
+    // Standalone pages opt into task spans only. Do not install generic DOM, network or error listeners.
+    const taskLevel = root.document?.currentScript?.getAttribute("data-attempts");
+    const moqui = root.moqui || (taskLevel ? (root.moqui = {}) : null);
     if (!moqui) return;
 
     const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -343,6 +345,11 @@
         settings = config.rum || null;
         client = config.clientTelemetry || null;
     } catch (_) { settings = null; client = null; }
+    if (taskLevel) {
+        client = {level: taskLevel};
+        settings = null;
+        moqui.sessionToken = root.document.querySelector('meta[name="moquiSessionToken"]')?.content;
+    }
     // the session's client level; the page has no crash events of its own, so its events start at error
     const level = levelOf(client && client.level);
     rum.level = Object.keys(LEVELS).find((name) => LEVELS[name] === level);
@@ -361,7 +368,7 @@
     }
     const traced = rumOn && sampled(sessionId, Number(settings.sampleRatio));
     const errorsKept = rumOn ? sampled(sessionId.slice(8), Number(settings.errorSampleRatio)) : level >= LEVELS.error;
-    const nav = root.navigator || {};
+    const nav = taskLevel ? {} : root.navigator || {};
     const resource = { "session.id": sessionId || undefined, "user_agent.original": nav.userAgent, "browser.language": nav.language,
         "browser.platform": nav.userAgentData ? nav.userAgentData.platform : nav.platform, "telemetry.sdk.name": "moqui-rum" };
     const now = () => root.performance.timeOrigin + root.performance.now();
@@ -388,7 +395,47 @@
             return true;
         } catch (_) { return false; }
     };
+    // Callers pass literal registry IDs. Only the fields below enter the span.
     if (level >= LEVELS.error) {
+        const running = new Set();
+        rum.beginTask = (task, reasonCodes = []) => {
+            if (typeof task !== "string" || task.length > 64 || !/^[a-z][a-z0-9-]*:[A-Za-z][A-Za-z0-9]*\/[a-z][a-z0-9]{2,12}$/.test(task)
+                    || running.size >= 32 || spans.length >= MAX_QUEUE || !moqui.sessionToken) return;
+            // Ignore unregistered detail, even if it looks like a short code.
+            const reasons = new Set(Array.isArray(reasonCodes) ? reasonCodes.slice(0, 64) : []);
+            reasons.add("timeout");
+            const start = now();
+            let waitFrom = start, wait = 0, steps = 1, pointers = 0, keys = 0, otherInputs = 0, backtracks = 0;
+            const ready = () => {
+                if (waitFrom !== null) wait += Math.max(0, now() - waitFrom);
+                waitFrom = null;
+            };
+            const finish = (outcome, reason) => {
+                if (!running.delete(finish)) return;
+                root.clearTimeout(timer);
+                if (!["ok", "failed", "cancelled", "abandoned", "timeout", "unknown"].includes(outcome)) return;
+                if (level < LEVELS.interaction && outcome !== "failed" && outcome !== "timeout") return;
+                ready();
+                const end = now(), elapsed = Math.max(0, Math.round(end - start));
+                const blocked = Math.min(elapsed, Math.round(wait));
+                const attrs = {
+                    "moqui.attempt.task": task, "moqui.attempt.outcome": outcome, "moqui.attempt.revision": "1",
+                    "moqui.attempt.steps": steps, "moqui.attempt.backtracks": backtracks,
+                    "moqui.input.count": pointers + keys + otherInputs, "moqui.input.pointer": pointers, "moqui.input.keys": keys,
+                    "moqui.wait.ms": blocked, "moqui.active.ms": elapsed - blocked
+                };
+                if (reasons.has(reason) && typeof reason === "string" && /^[a-z][a-z_.0-9]{0,47}$/.test(reason)) attrs["moqui.attempt.reason"] = reason;
+                queue(spans, otlp.span({ traceId: randomHex(32), spanId: randomHex(16), name: "moqui.attempt", start, end, attributes: attrs }));
+            };
+            const timer = root.setTimeout(() => finish("timeout", "timeout"), (Number(client.attemptTimeoutSeconds) || 600) * 1000);
+            running.add(finish);
+            return { finish, ready, discard() { finish(null); }, input() { otherInputs++; },
+                wait() { if (waitFrom === null) waitFrom = now(); },
+                step() { steps++; }, pointer() { pointers++; }, key() { keys++; }, back() { backtracks++; } };
+        };
+        root.addEventListener("pagehide", () => { for (const finish of running) finish("abandoned"); });
+    }
+    if (!taskLevel && level >= LEVELS.error) {
         measured = measure({ now, later: (fn, ms) => root.setTimeout(fn, ms), cancel: (id) => root.clearTimeout(id),
             timeoutMs: (Number(client.attemptTimeoutSeconds) || 600) * 1000, path: () => pathOf(root.location.href),
             emit: rum.event,
@@ -439,6 +486,11 @@
     };
     rum.flush = flush;
     root.setInterval(flush, 10000);
+    if (taskLevel) {
+        root.addEventListener("visibilitychange", () => { if (root.document.visibilityState === "hidden") flush(); });
+        root.addEventListener("pagehide", flush);
+        return;
+    }
     root.addEventListener("visibilitychange", () => { if (root.document.visibilityState === "hidden") { finishLoad(); flush(); } });
     root.addEventListener("pagehide", () => { finishLoad(); flush(); });
 
