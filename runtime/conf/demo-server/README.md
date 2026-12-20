@@ -1,23 +1,25 @@
 # conf/demo-server
 
-The project's own demo server: `demo.moqui.org` with the apps, signed in to as John Doe, and `demo-shop.moqui.org` with
-[mr-pass](https://github.com/moqui/mr-pass)'s Shop for the demo data's Ziziwork Retail. It is thrown away and made again
-each night. For a public demo of your own start with `conf/MoquiDemoConf.xml`
-([Run-Deploy, Public demo server](../../../docs/Run-Deploy.md#public-demo-server)); this directory adds the container, the
-reset, the Shop's host and the proxy's settings, and names the project's hosts.
+The project's own demo server: `demo.moqui.org` with the apps, signed in to as John Doe, and two hosts of
+[mr-pass](https://github.com/moqui/mr-pass): `demo-shop.moqui.org`, the Shop of the demo data's Biziwork Retail, and
+`demo-community.moqui.org`, Biziwork's Smithy and Forum. It is thrown away and made again each night. For a public demo
+of your own start with `conf/MoquiDemoConf.xml` ([Run-Deploy, Public demo
+server](../../../docs/Run-Deploy.md#public-demo-server)); this directory adds the container, the reset, the two hosts
+and the proxy's settings, and names the project's hosts.
 
 ```
  visitors ── Cloudflare ── 443, only from Cloudflare (the host's firewall)
                               |
                      container moqui-mr-demo      MoquiDemoServerConf.xml; HTTPS with the origin certificate
-                              |                   demo.moqui.org       the apps (webroot)
-                     its embedded Postgres        demo-shop.moqui.org  mr-pass's Shop, site ZIZI_SHOP
+                              |                   demo.moqui.org            the apps (webroot)
+                     its embedded Postgres        demo-shop.moqui.org       mr-pass's Shop, site ZIZI_SHOP
+                                                  demo-community.moqui.org  its Smithy and Forum, site ZIZI_COMMUNITY
 ```
 
 | File | What it is |
 |---|---|
-| `MoquiDemoServerConf.xml` | The server's conf: what `MoquiDemoConf.xml` sets, the two hosts, Cloudflare's addresses, the demo component |
-| `DemoServerData.json` | Publishes the demo data's Shop site at its host. JSON, as each XML file under `conf/` is a conf |
+| `MoquiDemoServerConf.xml` | The server's conf: what `MoquiDemoConf.xml` sets, the hosts, Cloudflare's addresses, the demo component |
+| `DemoServerData.json` | Gives the demo data's two sites their hosts here. JSON, as each XML file under `conf/` is a conf |
 | `Containerfile`, `entrypoint.sh` | The image: a release archive, the demo component and Chromium for PDF; the entrypoint makes the seal and opens it |
 | `compose.yml`, `reset.sh` | The container, and a new one in its place with the demo as it first was |
 | `build.sh`, `deploy.sh` | Make the image from a published release, and put it on the server |
@@ -35,9 +37,9 @@ cd runtime/conf/demo-server
 ./check.py                  # the live hosts
 ```
 
-`--overlay runtime/<path>` on `build.sh` takes a fix made since the release from this checkout, for files the server reads
-from the runtime (screens, scripts, styles, data), not for Rust code. A reset takes about 80 seconds on the server's 4
-cores, when the demo does not answer.
+`--overlay runtime/<path>` on `build.sh` takes what was committed here since the release, in this repository or a
+component's, for files the server reads from the runtime (screens, scripts, styles, data), not for Rust code. A reset
+takes about 80 seconds on the server's 4 cores, when the demo does not answer.
 
 ## The server, once
 
@@ -60,4 +62,6 @@ cores, when the demo does not answer.
   there is data to keep.
 - **Visitors' addresses.** Everyone is John Doe and reads what the server stores, so the
   [demo component](../../components/dev/demo/README.md) keeps no address and turns telemetry off.
+- **The community** is to read. What is written there is public at once and everyone has John Doe's password, so its
+  sign-in is not served: the conf has no Account mount for the host, and the data turns the site's off.
 - **The Shop** takes orders and accounts from anyone, pays through the test gateways and sends no mail.

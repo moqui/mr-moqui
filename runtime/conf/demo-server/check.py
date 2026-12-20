@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Checks a demo server as a visitor would use it: the pages the web site links to, signed in as John Doe, the Shop with
-no sign-in, and what must be off.
-    ./check.py                                 demo.moqui.org and demo-shop.moqui.org, through Cloudflare
+"""Checks a demo server as a visitor would use it: the pages the web site links to, signed in as John Doe, the Shop, Smithy
+and the Forum with no sign-in, and what must be off.
+    ./check.py                                 the three hosts, through Cloudflare
     ./check.py --local 127.0.0.1:18444         a container here (DEMO_PORT=127.0.0.1:18444 ./reset.sh), any certificate
 With --local and --address A it also browses as a visitor at the address A, for check-privacy.sh."""
 import argparse
@@ -12,7 +12,7 @@ import re
 import ssl
 import sys
 
-APPS, SHOP = "demo.moqui.org", "demo-shop.moqui.org"
+APPS, SHOP, COMMUNITY = "demo.moqui.org", "demo-shop.moqui.org", "demo-community.moqui.org"
 # the screens moqui.org links to, under /apps, where the server renders them whole, so one that is gone is a 404
 SCREENS = [
     "AppList", "Comms/Inbox", "Insights/CalcGrid", "Commons/Home", "Sales/Home", "Sales/Orders",
@@ -23,6 +23,12 @@ SCREENS = [
     "marble/Order/FindOrder", "marble/Accounting/Payment/EditPayment?paymentId=BOSS_ACCT_PAY_VALIDATED",
 ]
 SHOP_PAGES = ["/", "/categories/ZIZI_OFFICE/office-supplies", "/products/ZIZI_MX76/pneumatic-memo-express", "/Cart"]
+REPOSITORY = "/biziwork/memo-express"
+COMMUNITY_PAGES = {
+    "/": "memo-express", REPOSITORY: "Stand clear of the receiving tray", REPOSITORY + "/-/issues/1": "tracking number",
+    REPOSITORY + "/-/merge-requests/1/changes": "What if I walk it over myself?", REPOSITORY + "/-/releases": "v1.0",
+    REPOSITORY + "/-/docs": "loading dock", "/forum": "Capsule stuck between floors", "/members": "Biziwork",
+}
 
 args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 args.add_argument("--local", metavar="ADDRESS:PORT")
@@ -78,11 +84,22 @@ for screen in SCREENS:
     check(screen, shell or status == 200 and "<title>" in text, f"{status} {headers.get('Location') or title(text)}")
 for page in SHOP_PAGES:
     status, _, text = get(SHOP, page)
-    check(f"Shop {page}", status == 200 and "Ziziwork Retail Store" in text, f"{status} {title(text)}")
+    check(f"Shop {page}", status == 200 and "Biziwork Retail Store" in text, f"{status} {title(text)}")
+for page, shown in COMMUNITY_PAGES.items():
+    status, _, text = get(COMMUNITY, page)
+    check(f"Community {page}", status == 200 and shown in text, f"{status} {title(text)}")
+    check(f"Community {page} has no sign-in", "/account/" not in text)
+status, _, text = get(COMMUNITY, REPOSITORY + ".git/info/refs?service=git-upload-pack")
+check("the repository can be cloned", status == 200 and "refs/heads/main" in text, status)
+status, _, text = get(COMMUNITY, REPOSITORY + ".git/info/refs?service=git-receive-pack")
+check("and not pushed to with no account", status == 401, status)
 status, _, text = get(APPS, "/apps/tools/Service/ServiceRun")
 check("Service Run is disabled", "This screen is disabled on this demo server" in text, status)
 status, _, text = get(SHOP, "/Login")
 check("the Shop's host has no staff sign-in", status == 404, status)
+for page in ("/Login", "/account/Login", "/rest/login", "/apps"):
+    status, _, text = get(COMMUNITY, page)
+    check(f"the Community's host has no {page}", status == 404, status)
 if args.local:
     check("another host name is refused", get("example.com", "/Login")[0] == 421)
 status, _, text = get(APPS, "/apps/system/Visit/VisitList")
