@@ -37,13 +37,51 @@ package_name() {
     esac
 }
 
+# The README.txt's part on starting: a first start, which makes the seal, the database and the first administrator, or
+# with a database in the archive ($1 not empty) the unsealing of the one it has.
+archive_readme_start() {
+    if [ "$(uname -s)" = Linux ]; then
+        cat <<'EOF'
+  It needs two libraries a minimal system may lack, libgssapi_krb5 and libxml2. On Debian and Ubuntu:
+    sudo apt install libgssapi-krb5-2 libxml2      (on Ubuntu 26.04 libxml2-16, not libxml2)
+EOF
+    fi
+    if [ -n "$1" ]; then
+        cat <<'EOF'
+
+Start
+  A production server starts sealed and opens no port until it is unsealed. Run ./moqui at a terminal and
+  it asks for the passphrase of its seal, the one of the server this archive was made from.
+EOF
+        return 0
+    fi
+    cat <<'EOF'
+
+First start
+  1. To make the first administrator in the browser, put this line in a file named .env in this directory:
+       moqui_conf__user_facade__login__initial_admin_enabled=true
+  2. Run ./moqui at a terminal. A production server starts sealed and opens no port until its keys are
+     made: it asks for a new passphrase, then shows five recovery shares, once. Any three of them open it
+     without the passphrase, so write them down and keep them off this server.
+  3. It makes its database and loads the first data, which takes about a minute. Unless MoquiConf.xml says
+     otherwise it then listens on every address: HTTPS on port 8443, with a self-signed certificate the
+     browser warns of, and SSH on port 2222.
+  4. Open https://localhost:8443/Login and choose Create Initial Admin Account. From another machine it
+     also asks for the setup secret, which is in log/moqui.log on the line "No user account exists yet".
+     Then take the line out of .env.
+  Each later start asks for the passphrase. To run it as a service, unsealed by a TPM or by an operator:
+  https://github.com/moqui/mr-moqui/blob/master/docs/Run-Deploy.md
+EOF
+}
+
 # README.txt of an archive. $1 file, $2 directory name, $3 binary, $4 package, $5 conf, then the runtime entries.
 archive_readme() {
-    local file=$1 name=$2 bin=$3 package=$4 conf=$5 commit version entry list='' secrets=''
+    local file=$1 name=$2 bin=$3 package=$4 conf=$5 commit version entry list='' secrets='' database=''
     shift 5
     for entry in "$@"; do
         list="$list ${entry#"$name"/}"
         [ "$entry" != "$name/.env" ] || secrets=1
+        [ "$entry" != "$name/db" ] || ! archive_has_database || database=1
     done
     commit=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null) || commit=
     if [ -n "$commit" ] && [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
@@ -66,6 +104,7 @@ Run
   Edit it for this host, or choose another conf with --conf or MOQUI_CONF.
 
   With the embedded Postgres, the first start unpacks it from the binary into install/postgres/.
+$(archive_readme_start "$database")
 
 Contents
   moqui, $(if [ -n "${ARCHIVE_ML_HELPER:-}" ]; then printf '%s, ' "$(basename "$ARCHIVE_ML_HELPER")"; fi)MoquiConf.xml, README.txt, LICENSE.md, and from the runtime:$list

@@ -2031,6 +2031,8 @@ if have zip && have unzip && have tar && have gzip; then
         check "$kind conf is the production conf, not the runtime's" 0 '' -- \
             cmp "$O/x/$top/MoquiConf.xml" "$R/runtime/conf/MoquiProductionConf.xml"
         check "$kind readme" 0 'keep this archive private' -- cat "$O/x/$top/README.txt"
+        check "$kind readme has the steps of a first start, with no database in it" 0 'initial_admin_enabled=true' -- \
+            cat "$O/x/$top/README.txt"
         check "$kind readme says the tests are left out" 0 'each component.s test/, plan/ and plans/' -- \
             cat "$O/x/$top/README.txt"
         check "$kind readme says the seal is left out" 0 'the seal \(db/seal.json: no database goes in with it\)' -- \
@@ -2245,6 +2247,8 @@ if have zip && have unzip && have tar && have gzip; then
     check "archive with the database keeps the seal" 0 ' withdb/db/seal.json' -- \
         sh -c "'$M' archive '$O/withdb.zip' && unzip -l '$O/withdb.zip'"
     check "archive with the database keeps its data" 0 ' withdb/db/embedded/data/PG_VERSION' -- unzip -l "$O/withdb.zip"
+    check "its readme says to unseal it" 0 'asks for the passphrase of its seal' -- unzip -p "$O/withdb.zip" withdb/README.txt
+    lacks "its readme has no first start" 'initial_admin_enabled' -- unzip -p "$O/withdb.zip" withdb/README.txt
     lacks "archive --no-data still leaves out the seal" 'db/seal.json' -- \
         sh -c "'$M' archive --no-data '$O/nodata.zip' && unzip -l '$O/nodata.zip'"
     rm -rf "$R/runtime/db/embedded" "$R/runtime/db/seal.json" "$R/runtime/db/seal.json.lock"
