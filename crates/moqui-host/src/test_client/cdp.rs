@@ -19,7 +19,7 @@
 //! console errors, uncaught exceptions, log entries and failed responses the pages report. Each failure is an `Err`
 //! with its text. It is not the PDF engine's client (`pdf/cdp.rs`, async) and does not use `chromiumoxide`.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use base64::Engine as _;
 use std::net::TcpStream;
@@ -111,6 +111,46 @@ pub struct Browser {
     frames: Vec<ScreencastFrame>,
     /// The ids of the frame acks sent, whose replies nobody waits for.
     acks: HashSet<u64>,
+    /// The network traffic of each session a journey measures ([`Browser::measure_traffic`]).
+    traffic: HashMap<String, Traffic>,
+}
+
+/// What a page's requests were since [`Browser::reset_traffic`]: a journey step's loading (docs/dev/JS-Test-Client.md,
+/// "Journeys").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Traffic {
+    /// The requests started, by kind: `document`, `fetch`, `script`, `style`, `image`, `font`, `websocket` (a message
+    /// sent), `other`. A redirect is a request of its own.
+    pub kinds: BTreeMap<String, u64>,
+    /// The bytes transferred, compressed, of the requests that finished.
+    pub bytes: u64,
+    /// The requests in flight, by request id: their URLs. An event stream is not counted, as it stays open.
+    pub open: BTreeMap<String, String>,
+    /// The sum of the `Server-Timing` durations of the responses, in milliseconds.
+    pub server_ms: f64,
+}
+
+/// The kind a journey counts a request as, from the `type` of `Network.requestWillBeSent`.
+fn request_kind(kind: &str) -> &'static str {
+    match kind {
+        "Document" => "document",
+        "XHR" | "Fetch" => "fetch",
+        "Script" => "script",
+        "Stylesheet" => "style",
+        "Image" => "image",
+        "Font" => "font",
+        _ => "other",
+    }
+}
+
+/// The sum of the `dur=` values of a `Server-Timing` header.
+pub fn server_timing_ms(header: &str) -> f64 {
+    header
+        .split(',')
+        .flat_map(|metric| metric.split(';'))
+        .filter_map(|part| part.trim().strip_prefix("dur="))
+        .filter_map(|value| value.trim_matches('"').parse::<f64>().ok())
+        .sum()
 }
 
 /// One `Page.screencastFrame`: the image of a page when it changed.
@@ -234,6 +274,7 @@ impl Browser {
             screencasting: HashSet::new(),
             frames: Vec::new(),
             acks: HashSet::new(),
+            traffic: HashMap::new(),
         };
         browser.set_timeout(READ_WAIT)?;
         Ok(browser)
@@ -289,6 +330,7 @@ impl Browser {
             let _ = self.call_browser("Target.disposeBrowserContext", json!({"browserContextId": context}));
         }
         self.network.remove(session);
+        self.traffic.remove(session);
         self.screencasting.remove(session);
         self.problems.retain(|problem| problem.session != session);
         if self.session == session {
@@ -583,6 +625,9 @@ impl Browser {
             self.screencast_frame(params, &session);
             return;
         }
+        if let Some(traffic) = self.traffic.get_mut(&session) {
+            note_traffic(traffic, method, params);
+        }
         match method {
             "Runtime.exceptionThrown" => {
                 let details = &params["exceptionDetails"];
@@ -678,6 +723,46 @@ impl Browser {
             self.events.drain(..KEPT_EVENTS / 2);
         }
         self.events.push(event.clone());
+    }
+
+    /// Count the network traffic of `session` from now on, for a journey: its requests, bytes and the requests in
+    /// flight. The page needs `Network` on, as every page of a server has.
+    pub fn measure_traffic(&mut self, session: &str) {
+        self.traffic.entry(session.to_string()).or_default();
+    }
+
+    /// Start the count of `session` again: a journey step begins. The requests in flight stay in flight.
+    pub fn reset_traffic(&mut self, session: &str) {
+        if let Some(traffic) = self.traffic.get_mut(session) {
+            let open = std::mem::take(&mut traffic.open);
+            *traffic = Traffic {
+                open,
+                ..Traffic::default()
+            };
+        }
+    }
+
+    /// The traffic of `session` since [`Browser::reset_traffic`].
+    #[must_use]
+    pub fn traffic_of(&self, session: &str) -> Traffic {
+        self.traffic.get(session).cloned().unwrap_or_default()
+    }
+
+    /// The accessibility tree of the current page, every node (CDP `Accessibility.getFullAXTree`), as the
+    /// browser gives it. It is read beside [`Browser::call`], on the same session.
+    ///
+    /// # Errors
+    ///
+    /// Returns the browser's error.
+    pub fn full_ax_tree(&mut self) -> Result<Value, String> {
+        match self.call("Accessibility.getFullAXTree", json!({})) {
+            Ok(tree) => Ok(tree),
+            // a browser that answers only once the domain is on
+            Err(_) => {
+                self.call("Accessibility.enable", json!({}))?;
+                self.call("Accessibility.getFullAXTree", json!({}))
+            }
+        }
     }
 
     /// Record the page of `session` with the CDP screencast: a JPEG frame each time it changes, kept until
@@ -1371,6 +1456,40 @@ pub fn truthy(value: &Value) -> bool {
 /// A response's headers as `Network.responseReceived` gives them, with their names in lower case: an object of text
 /// values (the browser joins a repeated header's values with a line break, and two names that are one in lower case are
 /// joined so too), any other value an empty object.
+/// Count one network event of a measured page into `traffic`.
+fn note_traffic(traffic: &mut Traffic, method: &str, params: &Value) {
+    let id = params["requestId"].as_str().unwrap_or("").to_string();
+    match method {
+        "Network.requestWillBeSent" => {
+            let url = params["request"]["url"].as_str().unwrap_or("");
+            if url.starts_with("data:") || url.starts_with("blob:") {
+                return;
+            }
+            let kind = params["type"].as_str().unwrap_or("");
+            *traffic.kinds.entry(request_kind(kind).to_string()).or_insert(0) += 1;
+            if kind != "EventSource" {
+                traffic.open.insert(id, url.to_string());
+            }
+        }
+        "Network.responseReceived" => {
+            let headers = lower_case_headers(&params["response"]["headers"]);
+            if let Some(timing) = headers["server-timing"].as_str() {
+                traffic.server_ms += server_timing_ms(timing);
+            }
+        }
+        "Network.loadingFinished" => {
+            if traffic.open.remove(&id).is_some() {
+                traffic.bytes += params["encodedDataLength"].as_f64().unwrap_or(0.0).max(0.0) as u64;
+            }
+        }
+        "Network.loadingFailed" => {
+            traffic.open.remove(&id);
+        }
+        "Network.webSocketFrameSent" => *traffic.kinds.entry("websocket".to_string()).or_insert(0) += 1,
+        _ => {}
+    }
+}
+
 fn lower_case_headers(headers: &Value) -> Value {
     let Some(map) = headers.as_object() else {
         return json!({});

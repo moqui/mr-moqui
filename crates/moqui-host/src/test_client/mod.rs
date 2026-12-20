@@ -25,9 +25,11 @@
 mod browser;
 pub mod cdp;
 mod http;
+mod journey;
 pub(crate) mod load;
 mod load_cmd;
 mod offline;
+mod outline;
 mod proofs;
 mod raw;
 mod serve;
@@ -44,6 +46,7 @@ mod vault;
 mod video;
 mod ws;
 
+pub use journey::{dispatch_journey, parse_journey_args, JourneyCommand};
 pub use load_cmd::{dispatch_test_load, parse_load_args, LoadArgs};
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
