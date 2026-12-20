@@ -965,8 +965,9 @@ A release build runs Gradle with no daemon (`-Dorg.gradle.daemon=false`), so no 
 in its environment. A prerelease version (`0.2.0-rc1`) has its release's version code, so it is built only as an APK
 (`--release --apk`), never as a bundle for Play.
 
-**A test release's APK** is signed with a throwaway key and has an id of its own, `MOQUI_ANDROID_APP_ID=org.moqui.mobile.test`
-with `MOQUI_ANDROID_APP_LABEL="MR Moqui Test"`, so it installs beside the real app. Android installs no update signed by
+**A test release's APK** is signed with a throwaway key and has an id of its own, `MOQUI_ANDROID_APP_ID=org.moqui.mobile.rc`
+with `MOQUI_ANDROID_APP_LABEL="MR Moqui Test"`, so it installs beside the real app (not `org.moqui.mobile.test`, which is
+the instrumented tests' package). Android installs no update signed by
 another key: under the default id, the real release would not install until the test one is removed, with its data. Keep
 the key until the last test release, so each one updates the one before.
 

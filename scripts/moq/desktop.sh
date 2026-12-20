@@ -1069,8 +1069,8 @@ or the passwords' files (their first line): MOQUI_ANDROID_KEYSTORE_PASSWORD_FILE
 MOQUI_ANDROID_KEY_PASSWORD_FILE. A release build runs Gradle with no daemon, so none is left
 running with the passwords. A prerelease version (0.2.0-rc1) is built only as an APK (--release --apk):
 its version code is its release's, which Play then refuses for the release. Sign a test release with a
-throwaway key and give it an id of its own (MOQUI_ANDROID_APP_ID=org.moqui.mobile.test,
-MOQUI_ANDROID_APP_LABEL): Android installs no update signed by another key, so under the default id the
+throwaway key and give it an id of its own (MOQUI_ANDROID_APP_ID=org.moqui.mobile.rc,
+MOQUI_ANDROID_APP_LABEL; not org.moqui.mobile.test, the instrumented tests' package): Android installs no update signed by another key, so under the default id the
 real release would not install until the test one is removed, with its data.
 
 Other arguments go to the Tauri CLI. The Android SDK is ANDROID_HOME, else ~/Android/Sdk or
