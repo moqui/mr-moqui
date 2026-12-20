@@ -868,6 +868,12 @@ archive_write() {
         for pattern in "${excludes[@]}"; do
             tar_excludes+=("--exclude=$pattern")
         done
+        if [ "$MOQ_UNAME" = Darwin ]; then
+            # BSD tar otherwise stores an AppleDouble file (._name) for each file with macOS extended attributes, which
+            # every other tar unpacks beside it
+            export COPYFILE_DISABLE=1
+            tar_excludes+=(--no-xattrs)
+        fi
         # The exclusions go before the files, as GNU tar wants them.
         run_cmd tar -czf "$part" "${tar_excludes[@]}" -C "$stage/top" "${top[@]}" -C "$stage/rt" "${entries[@]}"
         status=$?

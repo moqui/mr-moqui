@@ -2044,6 +2044,10 @@ if have zip && have unzip && have tar && have gzip; then
     check "archive name gets .zip" 0 "Created $O/one.zip" -- "$M" archive "$O/one"
     check "archive name top dir" 0 ' one/moqui' -- unzip -l "$O/one.zip"
     if [ "$kinds" != zip ]; then
+        mkdir -p "$FIX/darwin-bin" && printf '#!/bin/sh\n[ "$1" = -sm ] && echo Darwin arm64 || echo Darwin\n' >"$FIX/darwin-bin/uname"
+        chmod +x "$FIX/darwin-bin/uname"
+        check "archive --tgz on macOS leaves out the extended attributes" 0 'tar -czf .* --no-xattrs -C ' -- \
+            env PATH="$FIX/darwin-bin:$PATH" MOQ_DRY_RUN=1 "$M" archive --nobuild --tgz "$O/mac"
         check "archive --tgz name gets .tgz" 0 "Created $O/two.tgz" -- "$M" archive --tgz "$O/two"
         check "archive .tar.gz name is a tgz" 0 ' three/moqui' -- \
             sh -c "'$M' archive '$O/three.tar.gz' && tar -tzf '$O/three.tar.gz' | sed 's/^/ /'"
