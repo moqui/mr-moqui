@@ -562,6 +562,40 @@ check "the desktop bundle refuses a missing ML helper" 1 'no ML helper beside ta
     env PATH="$FIX/rustc-win:$PATH" bash "$FIX/moq-fn.sh" "$R" stage_desktop_ml_helper "$FIX/desktop-bin"
 mv "$FIX/mlh.keep" "$R/target/release/moqui-ml-helper"
 rm -rf "$FIX/desktop-bin"
+# the macOS bundle, with a uname and tools of its own: the .app kept beside a dmg, ad hoc signing, Finder asked first
+mkdir -p "$FIX/mac-bin" "$FIX/mac-bundle/MR-Moqui.app"
+printf '#!/bin/sh\necho Darwin\n' >"$FIX/mac-bin/uname"
+printf '#!/bin/sh\necho "osascript: $*" >&2\nexit "${OSASCRIPT_STUB_STATUS:-0}"\n' >"$FIX/mac-bin/osascript"
+printf '#!/bin/sh\nexit "${CODESIGN_STUB_STATUS:-0}"\n' >"$FIX/mac-bin/codesign"
+chmod +x "$FIX"/mac-bin/*
+mac_fn() {
+    env -u CI -u APPLE_SIGNING_IDENTITY -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD PATH="$FIX/mac-bin:$PATH" \
+        ${MAC_ENV:+"$MAC_ENV"} bash "$FIX/moq-fn.sh" "$R" "$@"
+}
+check "a dmg keeps its app on macOS" 0 '^app,dmg$' -- mac_fn desktop_bundles dmg
+check "bundles with the app stay as they are" 0 '^dmg,app$' -- mac_fn desktop_bundles dmg,app
+check "no bundles named stay none" 0 '^$' -- mac_fn desktop_bundles ''
+check "a deb is no macOS bundle" 0 '^deb$' -- mac_fn desktop_bundles deb
+check "the macOS app is signed ad hoc by default" 0 '"signingIdentity":"-"' -- mac_fn desktop_adhoc_config
+MAC_ENV=APPLE_SIGNING_IDENTITY=me
+lacks "an identity given is the one that signs" 'signingIdentity' -- mac_fn desktop_adhoc_config
+MAC_ENV=APPLE_CERTIFICATE=x
+check "a certificate needs its password" 1 'needs APPLE_CERTIFICATE_PASSWORD' -- mac_fn desktop_signing_info
+MAC_ENV=
+check "a dmg asks for Finder first" 0 'osascript: .*application "Finder"' -- mac_fn ask_finder_for_dmg dmg
+check "the config's bundles have a dmg" 0 'osascript: ' -- mac_fn ask_finder_for_dmg ''
+lacks "an app alone needs no Finder" 'osascript' -- mac_fn ask_finder_for_dmg app
+MAC_ENV=CI=true
+lacks "CI=true asks for no Finder" 'osascript' -- mac_fn ask_finder_for_dmg dmg
+MAC_ENV=OSASCRIPT_STUB_STATUS=1
+check "no permission for Finder stops the build" 1 'Privacy & Security > Automation' -- mac_fn ask_finder_for_dmg dmg
+MAC_ENV=
+check "the app's signature is checked" 0 '' -- mac_fn check_desktop_signature "$FIX/mac-bundle"
+MAC_ENV=CODESIGN_STUB_STATUS=1
+check "a signature that does not verify stops the build" 1 'does not verify' -- mac_fn check_desktop_signature "$FIX/mac-bundle"
+MAC_ENV=
+check "a build that left no app stops" 1 'no app bundle' -- mac_fn check_desktop_signature "$FIX/mac-bin"
+rm -rf "$FIX/mac-bin" "$FIX/mac-bundle"
 check "run --enterprise" 0 'target/enterprise/moqui$' -- dry "$M" run --enterprise
 check "build --embed" 0 'features maximal\\?,devtools\\?,embed-production -p moqui$' -- dry "$M" build --embed production
 check "build --embed=all with the programs" 0 'features lite\\?,embed-all\\?,embed-opensearch\\?,embed-chromium -p moqui$' -- \

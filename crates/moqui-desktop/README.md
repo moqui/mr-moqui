@@ -322,7 +322,7 @@ The dialogs are `rfd`; on Linux they need the desktop portal (or zenity or kdial
 ## Signing and updates
 
 `./moq desktop build` signs and adds updates only when the variables are set (`./moq help desktop`); without them the
-bundles are unsigned and the app has no updater.
+bundles are unsigned (the macOS app signed ad hoc) and the app has no updater.
 
 - **macOS signing:** `APPLE_SIGNING_IDENTITY`, or `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` (a .p12). The
   bundler signs the app, the `moqui` sidecar and the CEF helpers.

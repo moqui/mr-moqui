@@ -47,6 +47,46 @@ check_desktop_cef_helpers() {
     [ -n "$found" ] || die "no CEF helper in an app bundle in $(rel "$dir")"
 }
 
+# The --bundles of a build, $1, with the .app kept on macOS: the bundler removes the .app when only a dmg is asked for, and
+# the checks of what was built (check_desktop_cef_helpers, check_desktop_signature) read it.
+desktop_bundles() {
+    local bundles=$1
+    if [ "$(uname -s)" = Darwin ]; then
+        case ",$bundles," in
+            *,app,* | *,all,*) ;;
+            *,dmg,*) bundles=app,$bundles ;;
+        esac
+    fi
+    printf '%s\n' "$bundles"
+}
+
+# macOS: Finder lays out the dmg's window, and macOS asks the person once whether the terminal may control it. The
+# bundler asks at the very end of the build, and fails when nobody answers in two minutes, so it is asked for before the
+# build. $1 is the --bundles list (none: the config's, a dmg among them). With CI=true the bundler leaves the window's
+# layout out and needs no Finder.
+ask_finder_for_dmg() {
+    [ "$(uname -s)" = Darwin ] && [ "${CI:-}" != true ] || return 0
+    case ",${1:-dmg}," in *,dmg,* | *,all,*) ;; *) return 0 ;; esac
+    info "Finder lays out the dmg's window: if macOS asks whether this terminal may control Finder, allow it"
+    run_cmd osascript -e 'with timeout of 300 seconds' -e 'tell application "Finder" to get name of startup disk' \
+        -e 'end timeout' >/dev/null || die "this terminal may not control Finder, which lays out the dmg's window: allow it in" \
+        "System Settings > Privacy & Security > Automation (tccutil reset AppleEvents makes macOS ask again), or set CI=true" \
+        "for a dmg with a plain window"
+}
+
+# Each app bundle in $1 has a signature that verifies, an ad hoc one too: macOS calls a downloaded app with a broken one
+# damaged and offers no way to open it.
+check_desktop_signature() {
+    local dir=$1 app found=
+    dry_run && return 0
+    for app in "$dir"/*.app; do
+        [ -d "$app" ] || continue
+        found=1
+        codesign --verify --deep --strict "$app" || die "the signature of $(rel "$app") does not verify"
+    done
+    [ -n "$found" ] || die "no app bundle in $(rel "$dir")"
+}
+
 # cef-dll-sys runs cmake with the Ninja generator. On Windows, download a pinned CMake once
 # (scripts/cmake.sh) when none is on PATH, and prepend its bin. A dry run prints the curl and does not download.
 # MOQUI_CMAKE, a directory or cmake.exe, is used as it is. Linux and macOS keep the cmake on PATH.
@@ -103,7 +143,10 @@ task_desktop() {
         esac
         shift
     done
+    [ -z "$bundles" ] || [ "$command" = build ] || die "--bundles is for build"
+    bundles=$(desktop_bundles "$bundles")
     need_tauri_cli
+    [ "$command" != build ] || ask_finder_for_dmg "$bundles"
     # CMake and Ninja build CEF's C++ wrapper on Windows and macOS. On Windows they are downloaded when missing
     # (scripts/cmake.sh, scripts/ninja.sh); on macOS they have to be on PATH; Linux needs neither. The C++ compiler is
     # never fetched.
@@ -119,7 +162,6 @@ task_desktop() {
         # notices from the cef crate the lock names before cargo tauri runs.
         (cd "$app" && run_cmd cargo metadata --format-version 1 >/dev/null) || die "could not resolve $(rel "$app")/Cargo.lock"
     fi
-    [ -z "$bundles" ] || [ "$command" = build ] || die "--bundles is for build"
     local -a tauri_args bundle_args
     tauri_args=()
     # the bundles made: the config's targets (tauri.conf.json), or those --bundles names (./moq release-archives: deb, dmg)
@@ -148,10 +190,12 @@ task_desktop() {
             run_cmd rm -f "$ROOT/target/desktop-bin"/moqui-gpl-helper-* "$ROOT/target/desktop-notices/moqui-gpl-helper-SOURCE-OFFER.txt"
         fi
         tauri_args+=(--config '{"bundle":{"resources":{"../../target/desktop-runtime/":"runtime/","../../target/desktop-shell/":"shell-assets/","../../target/desktop-notices/":"notices/"},"externalBin":['"$external"']}}')
-        local updater
+        local updater signing
         updater=$(desktop_updater_config) || exit 1
         [ -z "$updater" ] || tauri_args+=(--config "$updater")
         desktop_signing_info
+        signing=$(desktop_adhoc_config)
+        [ -z "$signing" ] || tauri_args+=(--config "$signing")
     fi
     # the CEF archive a build takes, by its pinned SHA-256: one there now, and one the build downloads (after it)
     check_cef_archives "$app/Cargo.lock"
@@ -173,7 +217,10 @@ task_desktop() {
         -- ${cargo_args[@]+"${cargo_args[@]}"}) \
         || die "cargo tauri $command failed"
     if [ "$command" = build ] && [ "$(uname -s)" = Darwin ]; then
-        check_desktop_cef_helpers "$(desktop_bundle_dir ${cargo_args[@]+"${cargo_args[@]}"})/macos"
+        local macos_bundle
+        macos_bundle=$(desktop_bundle_dir ${cargo_args[@]+"${cargo_args[@]}"})/macos
+        check_desktop_cef_helpers "$macos_bundle"
+        check_desktop_signature "$macos_bundle"
     elif [ "$command" = build ] && [ "$(uname -s)" = Linux ]; then
         # Check the script the bundler downloaded against the first use of this CLI (SEC-OUT-91).
         case ",${bundles:-appimage}," in
@@ -643,9 +690,15 @@ desktop_updater_config() {
 desktop_signing_info() {
     [ "$(uname -s)" = Darwin ] || return 0
     if [ -z "${APPLE_SIGNING_IDENTITY:-}${APPLE_CERTIFICATE:-}" ]; then
-        info "The app is not signed: APPLE_SIGNING_IDENTITY is not set"
+        info "The app is signed ad hoc, with no Apple Developer ID: APPLE_SIGNING_IDENTITY is not set"
+        if [ -n "${APPLE_ID:-}${APPLE_API_KEY:-}" ]; then
+            warn "not notarized: Apple notarizes no app signed ad hoc"
+            unset APPLE_ID APPLE_API_KEY
+        fi
         return 0
     fi
+    [ -z "${APPLE_CERTIFICATE:-}" ] || [ -n "${APPLE_CERTIFICATE_PASSWORD+set}" ] \
+        || die "signing with APPLE_CERTIFICATE needs APPLE_CERTIFICATE_PASSWORD"
     if [ -n "${APPLE_ID:-}" ]; then
         [ -n "${APPLE_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] \
             || die "notarizing with APPLE_ID needs APPLE_PASSWORD (an app-specific password) and APPLE_TEAM_ID"
@@ -656,6 +709,14 @@ desktop_signing_info() {
     else
         info "Signing the app; it is not notarized: neither APPLE_ID nor APPLE_API_KEY is set"
     fi
+}
+
+# The Tauri config that signs the macOS app ad hoc when no identity is given, else nothing. With no signing at all the
+# executables keep the linker's own signatures, which do not verify for the bundle (check_desktop_signature). The hardened
+# runtime is for notarizing, which an ad hoc signature cannot have.
+desktop_adhoc_config() {
+    [ "$(uname -s)" = Darwin ] && [ -z "${APPLE_SIGNING_IDENTITY:-}${APPLE_CERTIFICATE:-}" ] || return 0
+    printf '%s\n' '{"bundle":{"macOS":{"signingIdentity":"-","hardenedRuntime":false}}}'
 }
 
 # Sourced at the AppImage's start: quick-sharun rewrites /usr/share in the binaries to the AppImage's own share/, which has no
@@ -1002,8 +1063,8 @@ On Windows it also downloads CMake and Ninja into %USERPROFILE%\.moqui when they
 dev runs on this repository's runtime (MOQUI_RUNTIME to use another); a bundled app keeps its
 runtime in the app data directory. See crates/moqui-desktop/README.md.
 
-build signs the bundles and adds updates when these are set; without them they are unsigned
-and the app has no updates:
+build signs the bundles and adds updates when these are set; without them they are unsigned (the
+macOS app signed ad hoc, with no Developer ID) and the app has no updates:
 
     APPLE_SIGNING_IDENTITY        macOS: sign the app, the moqui sidecar and the CEF helpers
                                   (or APPLE_CERTIFICATE and APPLE_CERTIFICATE_PASSWORD, a .p12)
@@ -1021,7 +1082,11 @@ Options:
                        sidecar (target/release/moqui-gpl-helper, built with its media subcommand) with
                        its source offer in the notices; also MOQ_PACKAGE_GPL_HELPER=0
       --bundles LIST   build: only these bundles, separated by commas (deb, appimage, rpm on Linux;
-                       app, dmg on macOS), not all of tauri.conf.json's targets
+                       app, dmg on macOS, where a dmg keeps its app too), not all of
+                       tauri.conf.json's targets
+
+On macOS Finder lays out the dmg's window, so build first asks for the terminal's permission to
+control it; CI=true makes a dmg with a plain window and does not ask.
 EOF
 }
 

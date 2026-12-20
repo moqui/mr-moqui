@@ -705,8 +705,8 @@ release_archives_android() {
     run_cmd cp -f "$apk" "$dir/mr-moqui-mobile-$version-android.apk" || die "could not copy $(rel "$apk")"
 }
 
-# release_archives_macos <part> <version> <dir>: the server archive, or the desktop app's dmg (not signed unless the
-# APPLE_ variables are set).
+# release_archives_macos <part> <version> <dir>: the server archive, or the desktop app's dmg (signed ad hoc unless
+# the APPLE_ variables are set).
 release_archives_macos() {
     local part=$1 version=$2 dir=$3 dmg
     case $part in
@@ -810,6 +810,8 @@ task_release_archives() {
     esac
     dir=${dir:-$ROOT/target/release-archives/$version}
     release_archives_ready "$version" "$untagged"
+    # now, while someone is there to answer, not after the server's build
+    [ "$system" != macos ] || release_skipped desktop || ask_finder_for_dmg dmg
     run_cmd mkdir -p "$dir" || die "could not make $(rel "$dir")"
     dir=$(cd "$dir" && pwd)
     if [ "$system" = linux ]; then
@@ -845,8 +847,8 @@ Makes the release's downloads (docs/Downloads.md) on this machine, into target/r
                              mr-moqui-mobile-<version>-android.apk    ./moq android build --release --apk, signed
   on macOS (Apple silicon)   mr-moqui-<version>-macos-aarch64.tar.gz  ./moq build --release and archive --tgz --no-data
                                                                       --no-downloads
-                             mr-moqui-desktop-<version>-macos-aarch64.dmg   ./moq desktop build --bundles dmg (unsigned
-                                                                      unless the APPLE_ variables are set)
+                             mr-moqui-desktop-<version>-macos-aarch64.dmg   ./moq desktop build --bundles dmg (signed ad
+                                                                      hoc unless the APPLE_ variables are set)
 
 with <file>.sha256 beside each, SHA256SUMS, and DOWNLOADS.md (docs/Downloads.md with the version and the
 commit). Every other system, package or option is built from the source archive.

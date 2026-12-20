@@ -13,7 +13,7 @@ every other system, package or option is built from the source archive or a clon
 | `mr-moqui-<version>-linux-x86_64.tar.gz` | The server for Linux on x86-64: a runtime directory with the `moqui` binary (the Maximal package: every feature, embedded Postgres, the dev tools) and its ML and GPL helpers. Needs glibc 2.39 or later: Ubuntu 24.04 or later, Debian 13, Fedora 40 or later, RHEL 10. `README.txt` in it says how to run it |
 | `mr-moqui-<version>-macos-aarch64.tar.gz` | The same server for macOS on Apple silicon (M1 and later) |
 | `mr-moqui-desktop_<version>_amd64.deb` | The desktop app for Linux on x86-64 (Debian 13, Ubuntu 24.04 or later): `sudo apt install ./mr-moqui-desktop_<version>_amd64.deb` |
-| `mr-moqui-desktop-<version>-macos-aarch64.dmg` | The desktop app for macOS on Apple silicon, not signed (below) |
+| `mr-moqui-desktop-<version>-macos-aarch64.dmg` | The desktop app for macOS on Apple silicon, with no Apple Developer ID (below) |
 | `mr-moqui-mobile-<version>-android.apk` | The Android app (Android 8.0 or later), signed by the project. Install it after allowing your browser or file manager to install unknown apps |
 | `moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz` | The ML helper alone, for a Linux machine with a GPU that serves local models to a server elsewhere ([Ml-Helper, Standalone](interfaces/Ml-Helper.md#standalone)). The server archives already carry it |
 | `SHA256SUMS`, `<file>.sha256` | The files' SHA-256: `sha256sum -c SHA256SUMS` (macOS `shasum -a 256 -c SHA256SUMS`) |
@@ -25,7 +25,7 @@ every other system, package or option is built from the source archive or a clon
   behind them. Links from the app open in your regular browser by default; if you turn on "Open links to other sites in
   a tab" (the tabs' menu, ⋯, Settings), use the built-in browser for your MR Moqui servers and sites you trust, and your
   regular browser for the public internet.
-- **The macOS app is not signed.** The dmg is not signed with an Apple Developer ID or notarized, so macOS refuses to
+- **The macOS app has no Apple Developer ID.** The app is signed ad hoc, and is not notarized, so macOS refuses to
   open it at first: open it once, then choose Open Anyway in System Settings › Privacy & Security. For the server
   archive, clear the download mark from the unpacked directory before running it:
   `xattr -dr com.apple.quarantine mr-moqui-<version>-macos-aarch64`.

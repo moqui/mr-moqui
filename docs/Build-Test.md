@@ -876,12 +876,16 @@ load only when the tray's Developer tools makes the node a dev instance. The bun
 `tauri-cef` cache, as `notices/chromium-credits.html` (`target/desktop-notices`). The checks on installed bundles are in
 [Mobile-Desktop-Exit-Checks](../plans/Mobile-Desktop-Exit-Checks.md).
 
-Signing and updates are on when their variables are set, else the bundles are unsigned with no updater; `./moq help
-desktop` lists them:
+Signing and updates are on when their variables are set, else the bundles are unsigned (the macOS app signed ad hoc)
+with no updater; `./moq help desktop` lists them:
 
 - **macOS signing:** `APPLE_SIGNING_IDENTITY`, or `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` (a base64
   .p12). The Tauri CLI signs the app, the sidecar and the CEF helpers with the hardened runtime and
-  `entitlements.plist`.
+  `entitlements.plist`. With neither, they are signed ad hoc, without the hardened runtime: an app with no signature of
+  its own does not verify, and macOS calls a downloaded one damaged. The build checks that the signature verifies.
+- **The dmg on macOS:** Finder lays out its window, so the build (and `./moq release-archives`, at its start) asks for the
+  terminal's permission to control Finder; `CI=true` makes a dmg with a plain window and does not ask. The `.app` stays
+  in `target/release/bundle/macos` with `--bundles dmg` too, for the build's checks.
 - **Notarization:** `APPLE_ID`, `APPLE_PASSWORD` (an app-specific password) and `APPLE_TEAM_ID`, or `APPLE_API_KEY` and
   `APPLE_API_ISSUER` (and `APPLE_API_KEY_PATH`). `./moq` checks that each set is complete.
 - **Updates:** `MOQUI_DESKTOP_UPDATER_PUBKEY` (the public key of `cargo tauri signer generate`, or its file) and
@@ -1302,7 +1306,7 @@ from the source archive or a clone. `./moq release-archives` makes them on the m
 | `mr-moqui-desktop_<version>_amd64.deb` | Linux x86-64, in the build image | `./moq desktop build --bundles deb` |
 | `mr-moqui-mobile-<version>-android.apk` | Linux x86-64 | `./moq android build --release --apk` (the universal APK, signed) |
 | `mr-moqui-<version>-macos-aarch64.tar.gz` | macOS, Apple silicon | `./moq build --release`, `./moq archive --tgz --no-data --no-downloads` |
-| `mr-moqui-desktop-<version>-macos-aarch64.dmg` | macOS, Apple silicon | `./moq desktop build --bundles dmg`, not signed for 0.1.0 |
+| `mr-moqui-desktop-<version>-macos-aarch64.dmg` | macOS, Apple silicon | `./moq desktop build --bundles dmg`, signed ad hoc for 0.1.0 |
 
 Beside them: `<file>.sha256` for each, `SHA256SUMS`, and `DOWNLOADS.md`, which is [Downloads](Downloads.md) with the
 version and the commit. Copy the Mac's files beside the Linux ones and run `./moq release-archives --check <dir>`, which
