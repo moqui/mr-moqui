@@ -5575,6 +5575,7 @@ dependencies = [
  "postgres-types",
  "postgresql_embedded",
  "rcgen",
+ "rustix",
  "rustls",
  "socket2",
  "tar",
