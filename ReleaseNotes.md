@@ -6,7 +6,7 @@ MR Moqui 0.1.0 is the first release of the Moqui Framework rebuilt in Rust. The 
 (entities, services, screens and forms, ECA rules and data files) run on a Rust runtime, with JavaScript for scripts
 and templates and an embedded Postgres, in one binary that serves the web client, the terminal UI and the desktop and
 Android apps. It is released with the MR series of components, each at 0.1.0: mr-mantle, mr-marble, mr-boss, mr-pass,
-mr-l10n, mr-home and mr-three, and the mr-gpl-helper program.
+and mr-l10n, and the mr-gpl-helper program.
 
 What this release includes is recorded in these files, starting with the README's feature overview:
 
