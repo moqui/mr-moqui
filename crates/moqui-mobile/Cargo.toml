@@ -4,7 +4,7 @@
 
 [package]
 name = "moqui-mobile"
-version = "0.1.0-rc2"
+version = "0.1.0"
 description = "Mobile app: the client of an MR Moqui server in a Tauri WebView"
 edition = "2021"
 license = "CC0-1.0"
