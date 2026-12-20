@@ -2624,7 +2624,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-audio"
-version = "0.1.0"
+version = "0.1.0-rc1"
 dependencies = [
  "opus-rs",
  "tracing",
@@ -2632,7 +2632,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-client"
-version = "0.1.0"
+version = "0.1.0-rc1"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
@@ -2659,7 +2659,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-client-tauri"
-version = "0.1.0"
+version = "0.1.0-rc1"
 dependencies = [
  "moqui-client",
  "moqui-lib",
@@ -2670,7 +2670,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-helper"
-version = "0.1.0"
+version = "0.1.0-rc1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2678,7 +2678,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-lib"
-version = "0.1.0"
+version = "0.1.0-rc1"
 dependencies = [
  "ammonia",
  "base64 0.23.1",
@@ -2714,7 +2714,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-ml"
-version = "0.1.0"
+version = "0.1.0-rc1"
 dependencies = [
  "bytemuck",
  "candle-core",
@@ -2740,7 +2740,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-ml-meta"
-version = "0.1.0"
+version = "0.1.0-rc1"
 dependencies = [
  "rustix",
  "serde",
@@ -2753,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-ml-proto"
-version = "0.1.0"
+version = "0.1.0-rc1"
 dependencies = [
  "moqui-helper",
  "moqui-ml-meta",
@@ -2763,7 +2763,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-vault"
-version = "0.1.0"
+version = "0.1.0-rc1"
 dependencies = [
  "aes-gcm",
  "argon2",

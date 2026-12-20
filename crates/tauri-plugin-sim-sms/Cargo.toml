@@ -5,7 +5,7 @@
 
 [package]
 name = "tauri-plugin-sim-sms"
-version = "0.1.0"
+version = "0.1.0-rc1"
 description = "The mobile app's SIM texts as Android's default SMS app"
 edition = "2021"
 license = "CC0-1.0"

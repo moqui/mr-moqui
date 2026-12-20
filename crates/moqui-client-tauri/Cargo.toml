@@ -6,7 +6,7 @@
 
 [package]
 name = "moqui-client-tauri"
-version = "0.1.0"
+version = "0.1.0-rc1"
 description = "The Tauri glue of the MR Moqui client that the desktop and mobile apps share"
 edition = "2021"
 license = "CC0-1.0"
