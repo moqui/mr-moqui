@@ -175,7 +175,7 @@ fn the_agent_makes_its_worktrees() {
 /// merged and signed as git is set up; one whose branch or main tree moved since is not.
 #[test]
 fn a_landing_is_the_users_and_is_what_was_shown() {
-    if !crate::common::own_process() {
+    if !crate::common::in_checkout() || !crate::common::own_process() {
         return;
     }
     let gate = crate::plan_mode::gate();
@@ -387,7 +387,7 @@ fn a_conflict_is_solved_in_the_worktree_and_worktrees_land_together() {
 /// a run tested is the content of the tree. One run before an edit that lands too does not count.
 #[test]
 fn specs_that_ran_before_the_commit_count_for_what_lands() {
-    if !crate::common::own_process() {
+    if !crate::common::in_checkout() || !crate::common::own_process() {
         return;
     }
     let gate = crate::plan_mode::gate();
@@ -460,7 +460,7 @@ impl dev_aide::agent::clean_build::StandIn for NoContainer {
 /// A landing that was decided, or another approval, has none.
 #[test]
 fn a_clean_build_counts_on_the_landing_card() {
-    if !crate::common::own_process() {
+    if !crate::common::in_checkout() || !crate::common::own_process() {
         return;
     }
     let gate = crate::plan_mode::gate();

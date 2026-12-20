@@ -243,6 +243,18 @@ pub fn own_process() -> bool {
     false
 }
 
+/// Whether the tests run from a git checkout of mr-moqui, for a test of what needs one: the Dev AIDE makes the tree of a
+/// spec run or a build from it (`container_run::tree`), and the repository is a root of the Workspace. Outside one (a
+/// source release) it says the test is skipped and answers false; ask it before [`own_process`].
+pub fn in_checkout() -> bool {
+    let top = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.git");
+    let found = top.exists();
+    if !found {
+        eprintln!("SKIPPED: this test needs a git checkout of mr-moqui");
+    }
+    found
+}
+
 /// Whether this is the child process of [`own_process`].
 pub fn in_own_process() -> bool {
     std::env::var_os(OWN_PROCESS).is_some()

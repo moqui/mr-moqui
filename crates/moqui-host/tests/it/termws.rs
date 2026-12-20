@@ -2201,7 +2201,7 @@ fn a_line_is_judged_with_the_worktrees_files(
 fn the_terminal_tool_asks_once_per_session_in_a_run() {
     use moqui_llm::run::state::RunState;
     use serde_json::json;
-    if !crate::common::own_process() {
+    if !crate::common::in_checkout() || !crate::common::own_process() {
         return;
     }
     let gate = tool_gate("termws-tool");

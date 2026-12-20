@@ -190,7 +190,7 @@ fn the_dev_workers_have_their_reads_and_no_other_tool() {
 /// that the server reads from the tree, committed or not, and is not started where nothing is changed.
 #[test]
 fn workers_read_their_managers_worktree_and_write_nothing_there() {
-    if !crate::common::own_process() {
+    if !crate::common::in_checkout() || !crate::common::own_process() {
         return;
     }
     let gate = crate::plan_mode::gate();

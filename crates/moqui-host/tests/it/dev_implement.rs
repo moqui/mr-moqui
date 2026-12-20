@@ -244,6 +244,9 @@ fn two_implementers_work_apart_and_land_once() {
     let context = factory.new_context();
     let _entered = context.enter();
     let session = Session::of(factory, site, "EX_JOHN_DOE", "john.doe");
+    // a worker's work is committed with the repository's identity, which the machine may have none of
+    git(site, &["config", "user.name", "T"]);
+    git(site, &["config", "user.email", "t@example.com"]);
     // the manager has a worktree of another repository too, which a worker reads and never writes
     let upstream = gate.runtime.join("components/addon/upstream-app");
     git(&upstream, &["init", "-q"]);
@@ -672,6 +675,9 @@ fn a_hook_is_never_run_unasked_for_a_worker() {
     let context = factory.new_context();
     let _entered = context.enter();
     let session = Session::of(factory, site, "EX_JOHN_DOE", "john.doe");
+    // a worker's work is committed with the repository's identity, which the machine may have none of
+    git(site, &["config", "user.name", "T"]);
+    git(site, &["config", "user.email", "t@example.com"]);
     git(site, &["config", "core.hooksPath", ".githooks"]);
     let marker = gate.runtime.join("hook-ran");
 

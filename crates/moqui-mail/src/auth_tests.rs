@@ -549,6 +549,7 @@ fn a_rolled_selector_is_the_days_and_not_the_current_one() {
 fn a_coming_key_is_published_only_when_dns_answers_its_key() {
     let key = test_key();
     let selector = "rollcheck20261201";
+    crate::dns::records().fix_no_txt(&format!("{selector}._domainkey.roll-check.example.com"));
     assert!(!published(selector, "roll-check.example.com", &key.public).unwrap());
     crate::dns::records()
         .fix_txt(&format!("{selector}._domainkey.roll-check.example.com"), &key.record())

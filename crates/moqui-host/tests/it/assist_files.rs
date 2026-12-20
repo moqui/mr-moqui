@@ -86,7 +86,7 @@ impl Talk<'_> {
 
 #[test]
 fn assist_reads_a_large_file_and_is_told_which_agent_reads_files() {
-    if !crate::common::own_process() {
+    if !crate::common::in_checkout() || !crate::common::own_process() {
         return;
     }
     let agent = crate::common::dev_agent_rows();

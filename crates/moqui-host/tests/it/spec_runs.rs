@@ -144,7 +144,7 @@ pub(crate) fn specs() -> Reply {
 /// gone is refused, not sent to the main tree.
 #[test]
 fn an_extenders_session_works_in_its_worktree() {
-    if !crate::common::own_process() {
+    if !crate::common::in_checkout() || !crate::common::own_process() {
         return;
     }
     let gate = crate::plan_mode::gate();
@@ -196,7 +196,7 @@ fn an_extenders_session_works_in_its_worktree() {
 /// commit that runs a hook, and one on a branch that is not the worktree's own.
 #[test]
 fn work_in_the_sessions_worktree_needs_no_judge() {
-    if !crate::common::own_process() {
+    if !crate::common::in_checkout() || !crate::common::own_process() {
         return;
     }
     let gate = crate::plan_mode::gate();
@@ -496,7 +496,7 @@ fn a_commands_files_come_back_as_an_edit() {
 
 #[test]
 fn a_worktrees_specs_are_asked_for_on_this_machine() {
-    if !crate::common::own_process() {
+    if !crate::common::in_checkout() || !crate::common::own_process() {
         return;
     }
     let gate = crate::plan_mode::gate();
