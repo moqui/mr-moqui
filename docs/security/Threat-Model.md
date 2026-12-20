@@ -4,7 +4,7 @@
 
 ## System
 - MR Moqui is the Moqui framework rebuilt in Rust: one binary, one process, carrying its own Postgres, with scripts and templates in JavaScript on quickjs-oxide; it terminates TLS itself. [README.md:24-25; Map:38]
-- The release set is nine repositories at 0.1.0: mr-moqui (framework, base components, desktop and mobile clients), mr-mantle (business services), mr-boss and mr-marble (staff applications), mr-pass (public applications), mr-l10n, mr-home and mr-three (data and static pages), and the mr-gpl-helper program. [ReleaseNotes.md:8-9; Plan:16-17]
+- The release set is seven repositories at 0.1.0: mr-moqui (framework, base components, desktop and mobile clients), mr-mantle (business services), mr-boss and mr-marble (staff applications), mr-pass (public applications), mr-l10n (data), and the mr-gpl-helper program. mr-home and mr-three are designs, in no 0.1 release. [ReleaseNotes.md:8-9; Plan:16-17]
 - It runs from an archive under systemd as the user `moqui`, as a single binary or as a Podman image; as one server, as a cluster that coordinates through the shared database, or with an edge node in front of a server that has no public port. [RD:54-116; README.md:98-99] Host operators are root and the group `moqui-operator`, never the `moqui` user [RD:1633-1635]; most releases are managed by third parties with custom code [SECURITY.md:7].
 - The default conf opens HTTPS on 8443 and SSH on 2222 on every address, SSH with `access` `open`, and nothing else; the cluster port 8444 opens only while another member is live. A production server starts sealed and opens no port until it is unsealed. [Map:43; RD:96-97] A server with no proxy or authenticator in front, primarily an edge or front node, is part of the deployment intention, so every listener is taken to face the internet directly. [Owner; Map:38 says it is meant to run behind a proxy, RD:1562 that a proxy is optional]
 - One production server is for one business or one site [RD:230]; the framework knows no organization, and tenants are the application's [docs/security/proofs/V8-Authorization.md:32]. One database holds one business and its related organizations, never unrelated customers. [Owner]
@@ -241,7 +241,7 @@
 - invariants:
   - I59 The embedded Postgres archive must match a pinned SHA-256, and the single binary checks its built-in runtime against a checksum. Enforced: `scripts/pg-payload.sh` `verify_pinned`; `crates/moqui-host/src/embedded_checksum.rs` `verify`. [Process:123]
   - I60 A dependency comes only from crates.io or a git source that `deny.toml` allows; an unknown registry or git source is denied. Enforced: `deny.toml` `unknown-registry`, `unknown-git`. [code; Owner: kept as a promise; Plan:124 says the check runs in no pipeline]
-  - I61 A production archive leaves out `plan/`, tests and the dev set. Enforced: `crates/moqui-embedded/src/select.rs` `component_skip`. [BT:745-747] mr-l10n, mr-home and mr-three ship data and static pages only, with nothing that runs; the role briefs in mr-three's `mod/cast/*/AGENT.md` are text a model may act on, and are read the way a script would be. [Owner]
+  - I61 A production archive leaves out `plan/`, tests and the dev set. Enforced: `crates/moqui-embedded/src/select.rs` `component_skip`. [BT:745-747] mr-l10n ships data only, with nothing that runs. [Owner]
 - sinks: the build machine and every machine that runs a release, data loads that write `LocalizedMessage` and wiki rows without the write-time check of I15
 
 ## Global invariants
