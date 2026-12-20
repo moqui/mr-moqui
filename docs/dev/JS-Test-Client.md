@@ -757,6 +757,58 @@ that a builder or a certifier runs against their own deployment. What a proof is
 - **Budget and time.** They are regression specs: each under 15 seconds, run by `./moq test-framework` and `./moq
   test-apps`, against the component's `proofs` budget in `test/budget` when it has that line.
 
+## Journeys
+
+A component's `test/journeys/<App>/<name>.journey.js` files define approved core user flows run by `moqui journey`.
+Beside each `.journey.js` sit its recorded goldens:
+
+- `<name>.desktop.transcript.txt` and `<name>.phone.transcript.txt`
+- `<name>.layout.txt`
+- `<name>.loading.txt`
+- `test/journeys/catalog.txt` (one `<App>/<name>` per line; optional `quarantine: <reason>` suffix)
+
+### Writing a journey
+
+A journey uses the client testkit (`browser`, `page`, locators, `session`, `files`) plus four journey globals:
+
+| Global | Purpose |
+|---|---|
+| `journey(opts, (page) => { ... })` | Declares the journey; `opts` accepts `{ user, password, expectErrors }` where `expectErrors` lists expected error strings or RegExps |
+| `step(name, (page) => { ... })` | Runs one user action; the runner then settles the page and captures transcript, layout, loading, and a step screenshot |
+| `volatile(value)` | Marks a literal string or RegExp whose output is normalized to `<value>` |
+| `generatedName(prefix)` | Generates a run-unique name normalized to `<name1>`, `<name2>`, ... |
+
+`page.outline()` returns the current page's accessibility outline lines (from CDP `Accessibility.getFullAXTree`), grouped
+by landmark region.
+
+Journeys must not use `sleep()`, `setTimeout()`, `waitForTimeout()`, or `waitFor()` with a time. After each `step()`, the
+runner waits until the Moqui client is idle, no network requests are in flight, no finite animations are running, no
+spinner/skeleton is visible, and 2 animation frames pass with no layout shift.
+
+### Running, recording, upgrading, and gating
+
+```sh
+moqui journey run <component> [--viewport desktop|phone|all] [--out dir] [--serve | --server URL]
+moqui journey run --changed [--out dir]                     # uses MOQUI_CI_CHANGED_FILES + depends-on (fails open)
+moqui journey run --dependents-of <component> [--out dir]   # runs journeys of dependent components
+moqui journey record <component> <App>/<name> [--serve]     # local only; refused when MOQUI_CI is set
+moqui journey upgrade --from-release latest [--out dir]     # step 1 read-only against prior release snapshot
+moqui journey gate --require a,b,c [--artifacts dir]        # verifies required report.json artifacts and catalogs
+```
+
+- **Normalization**: record IDs (5+ digits, not amounts like `12345.67`) become `<id1>`, `<id2>`; generated names become
+  `<name1>`; dates/times become `<date>`, `<time>`, `<datetime>` (relative dates like `today` stay); `volatile()` matches
+  become `<value>`; table row counts and row order are kept.
+- **Layout**: always-fail checks (horizontal scroll, clipped text without ellipsis, interactive overlap > 2 px, off-screen
+  outside scroll containers, phone tap targets < 24 × 24 px, CLS > 0.05) need no golden. Golden changes are graded same
+  (≤ 8 px or ≤ 5% of region), minor (more inside the same region), or significant (region resize > 10%, region reorder, or
+  element moving between regions / appearing / disappearing).
+- **Loading**: request counts (by kind and total) and transfer bytes (+10%) are hard limits. Times (`settleMs`,
+  `longTasks`, `serverMs`) are compared against `--baseline loading-baseline.json` (failing when median exceeds baseline by
+  > 20%, > 3× spread, and > 100 ms); pass `--write-baseline` (or `--runs 5`) to produce a baseline.
+- **Locked files**: `test/journeys/**`, `test/surface/**`, `test/budget`, `test/journeys/budget`, and `ci.xml` require
+  explicit user approval to change.
+
 ## Comparing with Moqui Java
 
 A component's `test/compare/` holds client specs that run each step on a Moqui Java server and on MR Moqui and fail

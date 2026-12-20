@@ -96,7 +96,9 @@ nb-configuration.xml
 # Local agent workspaces
 .opencode/
 opencode.json
-.claude/
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
 .pi/
 .codex/
 .cursor/
