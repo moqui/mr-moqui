@@ -5,7 +5,7 @@
 
 [package]
 name = "moqui-cef-helper"
-version = "0.1.0-rc1"
+version = "0.1.0"
 description = "The desktop app's CEF helper on macOS: its render, GPU and utility processes"
 edition = "2024"
 license = "Apache-2.0 OR MIT"
