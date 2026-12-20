@@ -5,6 +5,9 @@
 // transition. The duration of the visual animation is not part of those checks.
 Quasar.QDialog.props.transitionDuration.default = 40;
 Quasar.QMenu.props.transitionDuration.default = 40;
+// The server is a stand-in here, so the network is too: a browser with no network interface (an offline build's container)
+// says it is offline, which Chat reads beside the host's own answers.
+Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
 const until = async (check, what, ms) => {
     const end = Date.now() + (ms || 5000);
     await Vue.nextTick();

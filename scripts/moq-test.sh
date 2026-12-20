@@ -11,6 +11,9 @@ set -o pipefail
 # live workspace, and its worker override changes the defaults these checks exercise. Explicit env overrides on
 # individual checks still work; unsetting these here affects only this self-test process and its children.
 unset MOQUI_RUNTIME MOQ_TEST_WORKERS VAULT_WASM_ENSURED MOQ_GPL_HELPER_URL
+# Nor the offline mode a source release's ./moq sets for what it runs, where a build clones no GPL helper: the checks of
+# an offline build set it themselves.
+unset CARGO_NET_OFFLINE npm_config_offline
 # A build here never clones the GPL helper from GitHub: the checks that build it set MOQ_GPL_HELPER= (the default rule)
 # and give it a local repository or a dry run.
 export MOQ_GPL_HELPER=0

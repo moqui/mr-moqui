@@ -309,10 +309,10 @@ mod tests {
         assert!(skill.contains(&format!("\n## {section}\n")));
     }
 
-    /// The JavaScript files git tracks in `dir`, a repository or a directory of one, by path; none without git. git
-    /// runs isolated from the desktop's settings and never prompts.
-    fn tracked_js(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
-        let listed = std::process::Command::new("git")
+    /// The JavaScript files git tracks in `dir`, a repository or a directory of one, by path; `None` when git does not
+    /// answer (no git, or not a checkout). git runs isolated from the desktop's settings and never prompts.
+    fn tracked_js(dir: &std::path::Path) -> Option<Vec<std::path::PathBuf>> {
+        let out = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
             .args(["-c", "credential.helper=", "ls-files", "-z", "--", "*.js"])
@@ -320,28 +320,32 @@ mod tests {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_ASKPASS", "false")
-            .output();
-        match listed {
-            Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
+            .output()
+            .ok()
+            .filter(|out| out.status.success())?;
+        Some(
+            String::from_utf8_lossy(&out.stdout)
                 .split('\0')
                 .filter(|name| !name.is_empty())
                 .map(|name| dir.join(name))
                 .collect(),
-            _ => Vec::new(),
-        }
+        )
     }
 
     /// No committed JavaScript file of the components is a `js.syntax` error: each spec as the harness reads it, each
     /// script and browser file, so propose_edit never refuses a change set that touches one. The files are the ones git
-    /// tracks: this repository's components, and each add-on's own repository (linked or cloned).
+    /// tracks: this repository's components, and each add-on's own repository (linked or cloned). Skipped outside a git
+    /// checkout (a source release).
     #[test]
     fn no_committed_javascript_file_is_a_syntax_problem() {
         let components = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut files = tracked_js(&components);
+        let Some(mut files) = tracked_js(&components) else {
+            return;
+        };
         if let Ok(addons) = std::fs::read_dir(components.join("addon")) {
             for addon in addons.flatten() {
                 if addon.path().join(".git").exists() {
-                    files.extend(tracked_js(&addon.path()));
+                    files.extend(tracked_js(&addon.path()).unwrap_or_default());
                 }
             }
         }

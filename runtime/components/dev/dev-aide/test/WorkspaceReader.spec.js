@@ -3,6 +3,8 @@
 // refuses it, as the Workspace tree's list did (plans/ui-review-dev-aide-workspace.md DEVW-UI-003). A user with the
 // same grant and no Dev AIDE permission is refused by the tier. The Overview offers the reader no Publish, which takes the
 // extend tier (HEMP-UI-005): its data says canPublish false, a full-tier user's true. No screen is rendered.
+// The root that holds dev-aide is the repository in a checkout and dev-aide itself outside one (a source release), so
+// the paths here are what get#Roots says of its component.xml.
 // Run: ./moq test dev-aide --spec WorkspaceReader
 const call = (name, parameters) => {
     try {
@@ -46,10 +48,11 @@ spec({
 feature("a reader of the view tier lists a root's files, and a user without the tier is refused", {
     when() {
         ec.user.internalLoginUser("spec.ws.reader")
-        const root = (call("get#Roots").out.roots || [])[0]
-        const listed = call("list#Directory", {rootId: root.id, path: "runtime/components/dev/dev-aide/test"})
+        const place = call("get#Roots", {file: "component://dev-aide/component.xml"}).out
+        const test = {rootId: place.fileRootId, path: place.filePath.replace(/component\.xml$/, "test")}
+        const listed = call("list#Directory", test)
         ec.user.internalLoginUser("spec.ws.outsider")
-        const refused = call("list#Directory", {rootId: root.id, path: "runtime/components/dev/dev-aide/test"})
+        const refused = call("list#Directory", test)
         return {listed, refused}
     },
     then({listed, refused}) {
@@ -65,11 +68,12 @@ feature("the roots say where a file named by its location is, and nothing of one
         const found = call("get#Roots", {file: "component://dev-aide/component.xml"}).out
         const none = call("get#Roots", {file: "component://no-such-component/a.md"})
         ec.user.internalLoginUser("john.doe")
-        return {found, none}
+        const root = found.roots.find(root => root.id === found.fileRootId)
+        return {found, none, root}
     },
-    then({found, none}) {
-        found.filePath.endsWith("dev-aide/component.xml")
-        found.roots.some(root => root.id === found.fileRootId)
+    then({found, none, root}) {
+        root != null
+        (root.path + "/" + found.filePath).endsWith("/dev-aide/component.xml")
         none.errors == ""
         none.out.fileRootId == null
     }
