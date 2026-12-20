@@ -90,7 +90,7 @@ exclude = [
 edition = "2021"
 license = "CC0-1.0"
 publish = false
-version = "0.1.0"
+version = "0.1.0-rc2"
 
 # `cargo clippy` fails on Clippy's default set. `priority = -1` lets an
 # item `#[allow]` override one lint. Pedantic, nursery, and restriction

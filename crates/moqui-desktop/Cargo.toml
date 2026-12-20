@@ -4,7 +4,7 @@
 
 [package]
 name = "moqui-desktop"
-version = "0.1.0"
+version = "0.1.0-rc2"
 description = "Desktop app: an MR Moqui node in a Tauri window"
 edition = "2021"
 license = "CC0-1.0"
