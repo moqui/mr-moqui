@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
         <div v-for="row in rows" :key="row.id" :style="{paddingLeft: (row.depth * 1.25) + 'rem'}" :data-path="row.node.path">
             <div v-if="row.comments.length" class="m-conf-comment" :class="{'m-conf-comment-open': openComments[row.id]}"
                     @click="toggleComment(row.id)" :title="openComments[row.id] ? 'Show less' : 'Show all'">{{row.comments.join('\n\n')}}</div>
-            <div class="row items-center no-wrap q-gutter-x-xs m-conf-line">
+            <div class="row items-center q-gutter-x-xs m-conf-line">
                 <q-btn v-if="row.node.children && row.node.children.length" flat dense round size="sm"
                         :icon="row.open ? 'sym_o_expand_more' : 'sym_o_chevron_right'" @click="toggle(row.id)"
                         :aria-label="row.open ? 'Close' : 'Open'"></q-btn>

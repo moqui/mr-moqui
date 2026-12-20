@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="releaseOptions" read-only="true">
         <actions><script><![CDATA[
-            const found = ec.service.sync().name('org.moqui.maps.OvertureServices.find#OvertureReleases').call() || {}
+            const found = ec.service.sync().name('org.moqui.maps.OvertureServices.find#OvertureReleases').requireNewTransaction(true).call() || {}
             ec.message.clearErrors()
             ec.web.sendJsonResponse(Array.from(found.releases || []).map(release => ({value: release.version,
                 label: release.version + (release.latest ? ' (' + ec.l10n.localize('latest') + ')' : '')})))
