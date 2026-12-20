@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- No copyright or license for configuration file, details here are not considered a creative work. -->
+<!-- The project's own demo server (README.md): demo.moqui.org with the apps, and demo-shop.moqui.org with mr-pass's Shop for
+    the demo data's Ziziwork Retail. What conf/MoquiDemoConf.xml sets for any public demo server is here too, since one
+    conf is used at a time. It runs in the container of the Containerfile beside this file, behind Cloudflare. -->
+<moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
+    <!-- as conf/MoquiDemoConf.xml: all data on the first start, the test payment gateways, no SSH -->
+    <tools empty-db-load="all"/>
+    <entity-facade query-stats="true"/>
+    <mantle allow-test-gateways="true"/>
+    <ssh-server enabled="false"/>
+
+    <webapp-list>
+        <!-- allowed-hosts: a request by the server's address or another name is refused; 127.0.0.1 is the container's own
+             health check. trusted-proxies: the addresses of https://www.cloudflare.com/ips/, the same ones the server's
+             firewall lets reach its port 443; a change of them goes in both. -->
+        <webapp name="webroot" http-host="demo.moqui.org" https-enabled="true" https-port="443" http-listen-enabled="false"
+                allowed-hosts="demo.moqui.org,demo-shop.moqui.org,127.0.0.1:8443" client-ip-header="CF-Connecting-IP"
+                trusted-proxies="173.245.48.0/20, 103.21.244.0/22, 103.22.200.0/22, 103.31.4.0/22, 141.101.64.0/18, 108.162.192.0/18,
+                190.93.240.0/20, 188.114.96.0/20, 197.234.240.0/22, 198.41.128.0/17, 162.158.0.0/15, 104.16.0.0/13,
+                104.24.0.0/14, 172.64.0.0/13, 131.0.72.0/22, 2400:cb00::/32, 2606:4700::/32, 2803:f800::/32, 2405:b500::/32,
+                2405:8100::/32, 2a06:98c0::/29, 2c0f:f248::/32">
+            <!-- the Shop, on a host of its own with none of the apps or their sign-in; DemoServerData.json publishes the site -->
+            <root-screen host="demo-shop\.moqui\.org" location="component://mr-pass/screen/Pass.xml" framework-routes="refuse"/>
+            <public-site host="demo-shop.moqui.org" site-id="ZIZI_SHOP" screen-location="component://mr-pass/screen/Pass.xml"
+                    resolver-service="pass.RouteServices.resolve#Route">
+                <mount path="/" screen="Shop"/>
+                <mount path="/account" screen="Account"/>
+                <mount path="/support" screen="Support"/>
+            </public-site>
+        </webapp>
+    </webapp-list>
+
+    <!-- the lock-down; named here, the component loads on a production instance -->
+    <component-list>
+        <component name="demo" location="components/dev/demo"/>
+    </component-list>
+</moqui-conf>

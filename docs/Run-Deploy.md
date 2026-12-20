@@ -2301,7 +2301,8 @@ The component keeps the apps writable and takes away running code or SQL, bulk i
 writes in Tools and System, SSH, WebDAV, MCP, A2A, the LLM gateway, mail to other hosts, and changes that would lock
 visitors out of the shared login ([its README](../runtime/components/dev/demo/README.md)). Restore the saved database on
 a schedule with `./moq reload-save --release demo`, with the server stopped. Do not run a demo as `moqui_conf__instance__purpose=dev`:
-the Dev AIDE loads there.
+the Dev AIDE loads there. The project's own demo server, with its container, its nightly reset and mr-pass's Shop on a host of
+its own, is in [`runtime/conf/demo-server`](../runtime/conf/demo-server/README.md).
 
 ## A local server with an edge node
 

@@ -1,0 +1,22 @@
+# The demo server's one container, behind Cloudflare, which reaches it on 443 with the origin certificate in certs/.
+# Everything the demo changes is inside the container: ./reset.sh makes a new one.
+name: moqui-mr-demo
+services:
+  demo:
+    image: moqui-mr-demo:latest
+    container_name: moqui-mr-demo
+    restart: always
+    init: true
+    ports:
+      - "${DEMO_PORT:-443}:8443"
+    volumes:
+      - ./certs/moqui.org.crt:/opt/moqui/cert/moqui.org.crt:ro
+      - ./certs/moqui.org.key:/opt/moqui/cert/moqui.org.key:ro
+    # Chromium's own sandbox, for PDF (podman/chromium-seccomp.json, which ./deploy.sh copies here)
+    security_opt:
+      - seccomp=./chromium-seccomp.json
+    mem_limit: 5g
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }

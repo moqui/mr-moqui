@@ -1,0 +1,20 @@
+# The demo server (README.md): a published MR Moqui release archive with the demo component, in one container with its
+# database. No volume is declared, so a new container is the demo as it first was. ./build.sh makes app/ and runs this.
+FROM docker.io/library/debian:13-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates chromium curl fonts-liberation libgcc-s1 \
+        libgssapi-krb5-2 liblz4-1 libpq5 libssl3t64 libxml2 libzstd1 openssl tzdata tzdata-legacy zlib1g \
+    && rm -rf /var/lib/apt/lists/*
+RUN groupadd --gid 1000 moqui \
+    && useradd --uid 1000 --gid 1000 --home-dir /opt/moqui --no-create-home --shell /usr/sbin/nologin moqui
+COPY app /opt/moqui
+COPY MoquiConf.xml /opt/moqui/MoquiConf.xml
+COPY entrypoint.sh /usr/local/bin/moqui-demo
+# the binary and the conf are root's; the server adds its files beside them and cannot replace those
+RUN chmod 755 /opt/moqui/moqui /opt/moqui/moqui-*helper /usr/local/bin/moqui-demo \
+    && chown -R moqui:moqui /opt/moqui/components && chown root:moqui /opt/moqui && chmod 1775 /opt/moqui \
+    && install -d -o moqui -g moqui /opt/moqui/cert /home/moqui
+WORKDIR /opt/moqui
+EXPOSE 8443
+HEALTHCHECK --interval=15s --timeout=5s --start-period=600s --retries=5 CMD curl -fsSk https://127.0.0.1:8443/health
+ENTRYPOINT ["/usr/local/bin/moqui-demo"]

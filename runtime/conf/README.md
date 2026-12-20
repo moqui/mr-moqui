@@ -30,6 +30,7 @@ names and the commands ([Run-Deploy, Choose a topology](../../docs/Run-Deploy.md
 | [`edge-cluster/`](edge-cluster/README.md) | An edge cluster: several edge nodes on one database, each local node linked to every one |
 | [`front/`](front/README.md) | A front node before a local cluster: load balancing and web protection, none of the edge node's comms |
 | [`full-stack/`](full-stack/README.md) | The full stack: a front node, an edge cluster with mr-pass's sites, a local cluster as their authority |
+| [`demo-server/`](demo-server/README.md) | The project's own demo server, demo.moqui.org: its container, image and nightly reset |
 
 Every file here is built into the binary (`crates/moqui-embedded`), so a runtime without this directory, or without one
 of its files, reads the built-in copy: `--conf conf/MoquiProductionConf.xml` works with the binary alone, and `moqui
