@@ -198,10 +198,11 @@ fn isolate_process_group(command: &mut Command) {
 fn kill_tree(child: &mut Child) {
     #[cfg(unix)]
     {
-        let _ = Command::new("kill")
-            .args(["-KILL", &format!("-{}", child.id())])
-            .stderr(Stdio::null())
-            .status();
+        // by kill(2): procps-ng 4.0.4's `kill` before Debian's 4.0.4-8 (Ubuntu 24.04's) misreads a negative pid as an
+        // option and may signal every process of the user, the server's own among them (procps-ng commit bfbaf43a)
+        if let Some(pid) = i32::try_from(child.id()).ok().and_then(rustix::process::Pid::from_raw) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
     }
     #[cfg(windows)]
     {

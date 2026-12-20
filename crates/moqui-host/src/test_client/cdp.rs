@@ -1270,6 +1270,8 @@ fn watch(pid: u32, profile: &Path) -> Option<Child> {
             .args([
                 "-c",
                 // a helper may still be writing to the profile for a moment
+                // the shell's own kill (dash's takes no `--` there), which reads a negative pid as a group, as procps-ng 4.0.4's
+                // `kill` program may not
                 "read -r _; kill -KILL \"-$1\"; for _ in 1 2 3 4 5; do rm -rf -- \"$2\" && break; sleep 1; done",
                 "moqui-browser-watch",
                 &pid.to_string(),
@@ -1318,10 +1320,11 @@ pub(super) fn kill_open() {
 fn kill_process_group(pid: u32) {
     #[cfg(unix)]
     {
-        let _ = Command::new("kill")
-            .args(["-KILL", &format!("-{pid}")])
-            .stderr(Stdio::null())
-            .status();
+        // by kill(2): procps-ng 4.0.4's `kill` before Debian's 4.0.4-8 (Ubuntu 24.04's) misreads a negative pid as an
+        // option and may signal every process of the user (procps-ng commit bfbaf43a)
+        if let Some(pid) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
     }
     #[cfg(windows)]
     {

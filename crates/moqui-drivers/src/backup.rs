@@ -832,8 +832,11 @@ fn tool_error(name: &str, status: &std::process::ExitStatus, stderr: &[u8]) -> E
 
 #[cfg(unix)]
 fn kill_group(child: &mut std::process::Child) {
-    let pid = child.id();
-    let _ = Command::new("kill").args(["-KILL", &format!("-{pid}")]).status();
+    // by kill(2), not the `kill` program: procps-ng 4.0.4's before Debian's 4.0.4-8 (Ubuntu 24.04's) misreads a
+    // negative pid as an option and may signal every process of the user (procps-ng commit bfbaf43a)
+    if let Some(pid) = i32::try_from(child.id()).ok().and_then(rustix::process::Pid::from_raw) {
+        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+    }
     let _ = child.kill();
     let _ = child.wait();
 }

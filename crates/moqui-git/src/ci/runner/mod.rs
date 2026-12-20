@@ -465,12 +465,12 @@ fn kill(child: &mut std::process::Child) {
 fn end_group(leader: u32) {
     #[cfg(unix)]
     {
-        // the group the shell leads; `kill` is a shell builtin and a program everywhere a shell is
-        let _ = Command::new("kill")
-            .args(["-KILL", &format!("-{leader}")])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        // the group the shell leads, by kill(2): procps-ng 4.0.4's `kill` before Debian's 4.0.4-8 (Ubuntu 24.04's)
+        // misreads a negative pid as an option and may signal every process of the user, here as root (procps-ng commit
+        // bfbaf43a)
+        if let Some(pid) = i32::try_from(leader).ok().and_then(rustix::process::Pid::from_raw) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
     }
     #[cfg(not(unix))]
     let _ = leader;

@@ -42,6 +42,8 @@ socket2 = { workspace = true, optional = true }
 # The descriptors a postmaster would inherit from its host, marked close-on-exec first (src/embedded.rs).
 [target.'cfg(unix)'.dependencies]
 close_fds = { workspace = true, optional = true }
+# kill(2) of a backup's process group (src/backup.rs)
+rustix = { workspace = true, features = ["process"] }
 
 # build.rs stages and checks the Postgres archive of embedded-postgres, and on x86-64 Linux links its libxml2
 # forwarding library with cc (build/xmlshim.rs).
