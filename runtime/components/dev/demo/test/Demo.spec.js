@@ -319,3 +319,34 @@ feature("the demo's conf turns on the Login screen's Test Login", {
             () => call(USER_SERVICES + "get#TestLoginOffered", {}).offered)
     },
 })
+
+// Every visitor is John Doe, who reads every entity: a visit is stored without its visitor's address, when it is made and
+// when the address is written again, and no request trace, which has the address, is stored.
+feature("no visitor's address is kept", {
+    when() {
+        ec.artifactExecution.disableAuthz()
+        try {
+            const visit = ec.entity.makeValue("moqui.server.Visit")
+            visit.setFields({ clientIpAddress: "203.0.113.77", clientHostName: "203.0.113.77", initialLocale: "en" }, true, null, null)
+            visit.setSequencedIdPrimary()
+            visit.create()
+            const stored = () => ec.entity.find("moqui.server.Visit").condition("visitId", visit.visitId).useCache(false).one()
+            const created = stored()
+            const again = stored()
+            again.clientIpAddress = "203.0.113.78"
+            again.update()
+            const updated = stored()
+            stored().delete()
+            return { created, updated }
+        } finally {
+            ec.artifactExecution.enableAuthz()
+        }
+    },
+    then({ created, updated }) {
+        created.clientIpAddress == "hidden"
+        created.clientHostName == "hidden"
+        created.initialLocale == "en"
+        updated.clientIpAddress == "hidden"
+        ec.factory.getConfValue("telemetry@enabled") == "false"
+    },
+})

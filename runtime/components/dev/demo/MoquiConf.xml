@@ -53,4 +53,7 @@
     <email-client allowed-hosts="localhost,127.0.0.1"/>
     <ssh-server enabled="false"/>
     <dav-server enabled="false"/>
+    <!-- A stored request trace has its visitor's address, which the next visitor would read in Monitor
+        (entity/Demo.eecas.xml takes it off the visits). -->
+    <telemetry enabled="false"/>
 </moqui-conf>
