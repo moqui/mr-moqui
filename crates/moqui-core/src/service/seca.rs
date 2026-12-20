@@ -24,7 +24,7 @@ use moqui_lib::sync::{read, write};
 
 use super::eca_rules;
 use super::util::has_error;
-use crate::context::Error;
+use crate::context::{Error, ExecutionContext};
 
 #[derive(Clone, Debug)]
 pub(super) struct SecaRule {
@@ -69,40 +69,98 @@ pub fn run_seca_rules(
         if !rule.run_on_error && has_error() {
             continue;
         }
-        let _frame = super::rule_actions::publish_names(parameters)?;
-        crate::script::set_context_name("parameters", Value::Map(to_index_map(parameters)))?;
-        if let Some(results) = results.as_deref() {
-            for (name, value) in results {
-                if name == "context" {
-                    continue;
-                }
-                crate::script::set_context_name(name, value.clone())?;
+        run_rule(rule, service, when, parameters, results.as_deref_mut())?;
+    }
+    Ok(())
+}
+
+/// The tx-commit or tx-rollback rules of `service`, each one apart, as independent pieces: `in_own_tx` runs a rule in a
+/// transaction of its own, and a rule that fails (an error, or error messages it left) is logged by its key, its
+/// messages cleared, and the rules after it still run. `only` limits the run to the rules of those keys (an earlier run's
+/// failures, kept in the outbox to try again). Out: the keys of the rules that failed, each with its error.
+pub(crate) fn run_tx_phase_rules(
+    service: &str,
+    when: &str,
+    parameters: &mut BTreeMap<String, Value>,
+    mut results: Option<&mut BTreeMap<String, Value>>,
+    only: Option<&[String]>,
+    mut in_own_tx: impl FnMut(&mut dyn FnMut() -> Result<(), Error>) -> Result<(), Error>,
+) -> Vec<(String, String)> {
+    let Some(rules) = eca_rules::current() else {
+        return Vec::new();
+    };
+    let mut failed = Vec::new();
+    for (index, &position) in rules.seca_index.matching(&rules.seca, service, when).iter().enumerate() {
+        let rule = &rules.seca[position];
+        let key = rule_key(rule, index);
+        if only.is_some_and(|keys| !keys.contains(&key)) {
+            continue;
+        }
+        let outcome = in_own_tx(&mut || {
+            run_rule(rule, service, when, parameters, results.as_deref_mut())?;
+            match ExecutionContext::with_current(|ctx| ctx.message().errors().join("; "))
+                .filter(|errors| !errors.is_empty())
+            {
+                Some(errors) => Err(Error::new(errors)),
+                None => Ok(()),
             }
-            crate::script::set_context_name("results", Value::Map(to_index_map(results)))?;
+        });
+        if let Err(err) = outcome {
+            tracing::error!(service, when, rule = %key, error = %err, "a service ECA rule failed; the rules after it still run");
+            ExecutionContext::with_current(|ctx| ctx.message().clear_errors());
+            failed.push((key, err.message().to_string()));
         }
-        let in_rule = |err: Error| {
-            Error::new(format!(
-                "service ECA {} on {when} of {service}: {}",
-                rule.id,
-                err.message()
-            ))
-        };
-        let passed = match &rule.condition_check {
-            Some(check) => crate::script::eval_condition_group(check).map_err(in_rule)?,
-            None => true,
-        };
-        if passed {
-            super::rule_actions::run_prepared_actions(
-                &rule.actions,
-                &rule.actions_prepared,
-                rule.actions_source.as_ref(),
-            )
+    }
+    failed
+}
+
+/// The key a tx rule is kept by in the outbox: its id, else its place among the rules of its service and phase.
+fn rule_key(rule: &SecaRule, index: usize) -> String {
+    if rule.id.is_empty() {
+        format!("#{index}")
+    } else {
+        rule.id.clone()
+    }
+}
+
+/// One rule: its frame with the parameters and results, its condition and its actions, and what it left in
+/// `parameters` and `results` read back.
+fn run_rule(
+    rule: &SecaRule,
+    service: &str,
+    when: &str,
+    parameters: &mut BTreeMap<String, Value>,
+    results: Option<&mut BTreeMap<String, Value>>,
+) -> Result<(), Error> {
+    let _frame = super::rule_actions::publish_names(parameters)?;
+    crate::script::set_context_name("parameters", Value::Map(to_index_map(parameters)))?;
+    if let Some(results) = results.as_deref() {
+        for (name, value) in results {
+            if name == "context" {
+                continue;
+            }
+            crate::script::set_context_name(name, value.clone())?;
+        }
+        crate::script::set_context_name("results", Value::Map(to_index_map(results)))?;
+    }
+    let in_rule = |err: Error| {
+        Error::new(format!(
+            "service ECA {} on {when} of {service}: {}",
+            rule.id,
+            err.message()
+        ))
+    };
+    let passed = match &rule.condition_check {
+        Some(check) => crate::script::eval_condition_group(check).map_err(in_rule)?,
+        None => true,
+    };
+    if passed {
+        super::rule_actions::run_prepared_actions(&rule.actions, &rule.actions_prepared, rule.actions_source.as_ref())
             .map_err(in_rule)?;
-        }
-        read_back("parameters", parameters);
-        if let Some(results) = results.as_deref_mut() {
-            read_back("results", results);
-        }
+    }
+    read_back("parameters", parameters);
+    if let Some(results) = results {
+        read_back("results", results);
     }
     Ok(())
 }

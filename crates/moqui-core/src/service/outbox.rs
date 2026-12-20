@@ -20,6 +20,8 @@
 //! (another run took it) does nothing. A full or stopping service queue leaves the row. The scheduler's pass runs a
 //! row still there after its `nextAttemptDate` ([`replay`]) on a job worker, claimed by a conditional update of its
 //! `attemptCount`, so one member runs it; a failed run records its error and waits longer, up to [`MAX_ATTEMPTS`].
+//! Each rule runs in a transaction of its own: one that fails is logged, the others run, and the run's row is replaced in
+//! its transaction by one naming only the failed rules (`pendingRules`, [`write_failed`]), which a later run tries alone.
 //! Delivery is at least once (a crash after a rule's email was sent but before its commit sends it again), so such
 //! rules de-duplicate. The row is written only where the call's transaction is the default group's, the one the rules
 //! run in, and never in a sim session.
@@ -84,6 +86,16 @@ pub(crate) fn write(facade: &EntityFacade, tx: &TransactionManager, rules: &TxRu
     }
     // Written by the framework for the call, whatever the caller may write.
     let _authz = ExecutionContext::with_current(|ctx| ctx.disable_authz());
+    let mut row = new_row(facade, rules)?;
+    row.set("nextAttemptDate", stamp(now_millis().saturating_add(GRACE_MILLIS)));
+    row.set("attemptCount", Value::I64(0));
+    let id = field_text(&row, "serviceOutboxId");
+    row.create(facade)?;
+    Ok(Some(id))
+}
+
+/// A row of `rules`, its call signed under its new id, not yet created; the caller has authorization off.
+fn new_row(facade: &EntityFacade, rules: &TxRules) -> Result<EntityValue, Error> {
     let mut row = facade.make_value(OUTBOX)?;
     row.set_sequenced_id_primary(facade)?;
     let id = field_text(&row, "serviceOutboxId");
@@ -97,25 +109,73 @@ pub(crate) fn write(facade: &EntityFacade, tx: &TransactionManager, rules: &TxRu
             super::jobs::rules_json(rules),
         )?),
     );
-    row.set("nextAttemptDate", stamp(now_millis().saturating_add(GRACE_MILLIS)));
-    row.set("attemptCount", Value::I64(0));
-    row.create(facade)?;
-    Ok(Some(id))
+    Ok(row)
 }
 
-/// Delete the row `id` in the transaction in place, before its rules run in it: true when this run took it, false when
-/// another run did (its rules ran, or are running and commit with its delete).
+/// In the transaction of a run that took its row: a row of `rules` naming only the rules that `failed` (their keys and
+/// errors), with `attempts` runs counted, to try them again after the backoff. Past [`MAX_ATTEMPTS`] it is kept and not
+/// tried again, logged as an error. The keys only narrow the signed call: a row can name no rule it does not hold.
 ///
 /// # Errors
 ///
-/// Returns an error when the row cannot be deleted.
-pub(crate) fn take(facade: &EntityFacade, id: &str) -> Result<bool, Error> {
+/// Returns an error when the row cannot be written; the run's transaction then fails, and its taken row comes back.
+pub(crate) fn write_failed(
+    facade: &EntityFacade,
+    tx: &TransactionManager,
+    rules: &TxRules,
+    failed: &[(String, String)],
+    attempts: i64,
+) -> Result<(), Error> {
+    let outbox_tx = facade.transactions_for(OUTBOX)?;
+    if !outbox_tx.shares_stack(tx) {
+        return Err(Error::new("the tx rules' run is not in the outbox's transaction"));
+    }
+    // Written by the framework for the call, whatever the caller may write.
+    let _authz = ExecutionContext::with_current(|ctx| ctx.disable_authz());
+    let mut row = new_row(facade, rules)?;
+    let now = now_millis();
+    let keys: Vec<&str> = failed.iter().map(|(key, _)| key.as_str()).collect();
+    let errors: Vec<String> = failed.iter().map(|(key, error)| format!("{key}: {error}")).collect();
+    row.set("pendingRules", Value::string(keys.join(",")));
+    row.set("attemptCount", Value::I64(attempts));
+    row.set("lastAttemptDate", stamp(now));
+    row.set("nextAttemptDate", stamp(now.saturating_add(backoff_millis(attempts))));
+    row.set(
+        "lastError",
+        Value::string(errors.join("\n").chars().take(4000).collect::<String>()),
+    );
+    let id = field_text(&row, "serviceOutboxId");
+    row.create(facade)?;
+    if attempts >= MAX_ATTEMPTS {
+        tracing::error!(outbox = %id, service = %rules.service, attempts, rules = %keys.join(","),
+            "tx-commit rules failed {attempts} times; their outbox row is kept and not tried again");
+    } else {
+        tracing::warn!(outbox = %id, service = %rules.service, rules = %keys.join(","), "failed tx-commit rules are kept in the outbox to try again");
+    }
+    Ok(())
+}
+
+/// Delete the row `id` in the transaction in place, before its rules run in it: its `attemptCount` when this run took
+/// it, None when another run did (its rules ran, or are running and commit with its delete).
+///
+/// # Errors
+///
+/// Returns an error when the row cannot be read or deleted.
+pub(crate) fn take(facade: &EntityFacade, id: &str) -> Result<Option<i64>, Error> {
+    let counted = {
+        let _authz = ExecutionContext::with_current(|ctx| ctx.disable_authz());
+        facade
+            .find(OUTBOX)?
+            .eq("serviceOutboxId", Value::string(id))
+            .one()?
+            .map(|row| number(&row, "attemptCount").unwrap_or(0))
+    };
     let (sql, tx) = facade.with_group(OUTBOX, |entity, dialect, _, tx| {
         let by_id = Condition::bound("serviceOutboxId", CompareOp::Equals);
         Ok((delete(entity, dialect, Some(&by_id))?.sql, tx.clone()))
     })?;
     let deleted = tx.with_connection(|conn| conn.execute(&sql, &[Value::string(id)]))?;
-    Ok(deleted > 0)
+    Ok((deleted > 0).then(|| counted.unwrap_or(0)))
 }
 
 /// Record that the run of `entry` failed with `error`: its error and time, an attempt counted unless the scheduler's
@@ -231,6 +291,9 @@ pub(crate) fn replay(
                     parameters,
                     results: rules.results,
                     authz: rules.authz,
+                    only: Some(field_text(&row, "pendingRules"))
+                        .filter(|keys| !keys.is_empty())
+                        .map(|keys| keys.split(',').map(str::to_string).collect()),
                 },
                 Arc::clone(factory),
                 entry.clone(),

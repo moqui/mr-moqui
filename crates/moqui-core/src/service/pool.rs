@@ -319,6 +319,8 @@ pub(crate) struct TxRules {
     pub(crate) parameters: BTreeMap<String, Value>,
     pub(crate) results: Option<BTreeMap<String, Value>>,
     pub(crate) authz: crate::user::RegisteredAuthz,
+    /// The keys of the rules still to run, kept in the outbox row after a run where they failed; None: all of them.
+    pub(crate) only: Option<Vec<String>>,
 }
 
 /// [`TxRules`] waiting for a service worker, with the caller they run as.
@@ -1509,8 +1511,7 @@ fn run_rules(job: RulesJob, own_cleanup: bool) {
         let _flag = own_cleanup.then(WorkerFlag::enter);
         let ctx = factory.new_context();
         let _entered = ctx.enter();
-        let outbox_id = outbox.as_ref().map(|entry| entry.id.as_str());
-        super::call::run_tx_rules(&factory, &mut rules, outbox_id).map(|()| BTreeMap::new())
+        super::call::run_tx_rules(&factory, &mut rules, outbox.as_ref()).map(|()| BTreeMap::new())
     })));
     if let Err(err) = outcome {
         tracing::error!(service = %rules.service, when = %rules.when, error = %err, "service tx rules failed");

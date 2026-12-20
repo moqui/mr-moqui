@@ -1314,6 +1314,7 @@ fn register_tx_rules(
         parameters: parameters.clone(),
         results: results.cloned(),
         authz: ExecutionContext::with_current(ExecutionContext::registered_authz).unwrap_or_default(),
+        only: None,
     };
     // Tx-commit rules are kept in the outbox, written in this transaction, so a crash before they run does not lose
     // them; their run deletes the row (HL-025). A sim session writes none.
@@ -1339,19 +1340,22 @@ fn register_tx_rules(
     }
 }
 
-/// Run the `when` rules of `service` in a transaction of their own, on the current context: the worker side of
-/// [`register_tx_rules`], from the service queue, from the outbox or from a queued job. With `outbox`, the row is
-/// deleted first in that transaction, so the rules' effects and its delete commit together, and a row another run took
-/// already runs nothing (HL-025).
+/// Run the `when` rules of `service` on the current context: the worker side of [`register_tx_rules`], from the service
+/// queue, from the outbox or from a queued job. Each rule runs in a transaction of its own, inside the run's; a rule that
+/// fails is logged and the others still run (`seca::run_tx_phase_rules`). With `outbox`, the row is deleted first in
+/// the run's transaction, and a row another run took already runs nothing (HL-025); when rules failed, a row naming
+/// only them is written in its place in that transaction, counting the attempt, so a later run tries them alone and the
+/// rules that ran are not run again.
 pub(crate) fn run_tx_rules(
     factory: &crate::context::ExecutionContextFactory,
     rules: &mut super::pool::TxRules,
-    outbox: Option<&str>,
+    outbox: Option<&super::outbox::OutboxEntry>,
 ) -> Result<(), Error> {
     let facade = factory
         .entity()
         .ok_or_else(|| Error::new("no entity facade is installed"))?;
     let tx = facade.default_transactions()?;
+    let kept = rules.clone();
     let super::pool::TxRules {
         service,
         when,
@@ -1359,6 +1363,7 @@ pub(crate) fn run_tx_rules(
         results,
         authz,
         caller,
+        only,
     } = rules;
     ExecutionContext::with_current(|ctx| {
         // The rules may change parameters. Keep the checked inputs for restoring the original scope.
@@ -1376,13 +1381,24 @@ pub(crate) fn run_tx_rules(
                 _restored = ctx.restore_authz(authz, "AT_SERVICE", service, action);
             }
             tx.run(TransactionAttribute::UseOrBegin, None, || {
-                if let Some(id) = outbox {
-                    if !super::outbox::take(&facade, id).map_err(LibError::from)? {
-                        tracing::info!(service = %service, when = %when, outbox = id, "the tx rules were run from the outbox already");
-                        return Ok(());
+                let mut attempts = None;
+                if let Some(entry) = outbox {
+                    match super::outbox::take(&facade, &entry.id).map_err(LibError::from)? {
+                        Some(counted) => attempts = Some(counted + i64::from(!entry.claimed)),
+                        None => {
+                            tracing::info!(service = %service, when = %when, outbox = %entry.id, "the tx rules were run from the outbox already");
+                            return Ok(());
+                        }
                     }
                 }
-                super::seca::run_seca_rules(service, when, parameters, results.as_mut()).map_err(Into::into)
+                let failed = super::seca::run_tx_phase_rules(service, when, parameters, results.as_mut(), only.as_deref(), |body| {
+                    tx.run(TransactionAttribute::ForceNew, None, || body().map_err(Into::into))
+                        .map_err(Into::into)
+                });
+                if let (Some(attempts), false) = (attempts, failed.is_empty()) {
+                    super::outbox::write_failed(&facade, &tx, &kept, &failed, attempts).map_err(LibError::from)?;
+                }
+                Ok(())
             })
             .map_err(Into::into)
         })

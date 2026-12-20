@@ -1465,6 +1465,7 @@ pub(crate) fn run_job(job: JobRun) {
                 results: rules.results.clone(),
                 // Under the authorization of the call that registered them, not the job's disabled authorization.
                 authz: rules.authz.clone(),
+                only: None,
             };
             super::call::run_tx_rules(&factory, &mut rules, None).map(|()| BTreeMap::new())
         }

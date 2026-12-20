@@ -1184,6 +1184,7 @@ fn tx_commit_rules_whose_hook_never_ran_run_from_the_outbox_with_their_maps() {
         ]),
         results: Some(results),
         authz: world.ctx.registered_authz(),
+        only: None,
     };
     let tx = world.facade.default_transactions().unwrap();
     tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
@@ -1349,6 +1350,70 @@ fn a_failed_tx_rules_run_is_counted_in_the_outbox_and_tried_again() {
     assert_eq!(pools.tick().outbox_runs, 1);
     wait_for("the second run to commit", || outbox_rows(&world.facade).is_empty());
     assert_eq!(rule_row(&world.facade).as_deref(), Some("blue-b-done"));
+}
+
+/// Two tx-commit rules of `commit#Map`: FIRST fails while a BLOCK_RULE row is there, SECOND makes its row (a second run of
+/// it would fail on the row's key).
+const TWO_RULES: &str = r#"<secas>
+        <seca id="FIRST" service="commit#Map" when="tx-commit">
+            <actions>
+                <script>if (ec.entity.find("moqui.test.TestEntity").condition("testId", "BLOCK_RULE").one() != null) throw new Error("the rule is blocked")</script>
+                <entity-make-value entity-name="moqui.test.TestEntity" value-field="made"/>
+                <script>made.set("testId", "FIRST_RULE")</script>
+                <entity-create value-field="made"/>
+            </actions>
+        </seca>
+        <seca id="SECOND" service="commit#Map" when="tx-commit">
+            <actions>
+                <entity-make-value entity-name="moqui.test.TestEntity" value-field="made"/>
+                <script>made.set("testId", "SECOND_RULE")</script>
+                <entity-create value-field="made"/>
+            </actions>
+        </seca>
+    </secas>"#;
+
+fn has_row(facade: &EntityFacade, id: &str) -> bool {
+    facade
+        .find("moqui.test.TestEntity")
+        .unwrap()
+        .eq("testId", Value::string(id))
+        .one()
+        .unwrap()
+        .is_some()
+}
+
+/// A tx-commit rule that fails is logged and the rules after it run: their writes commit, and the outbox keeps a row
+/// naming only the failed rule, which a later run tries alone, so the rule that ran is not run again.
+#[test]
+fn a_failed_tx_rule_is_kept_alone_and_the_others_run() {
+    let world = jobs_world_with(2, 8, Some(MAP_SERVICE), |factory| {
+        crate::service::eca_rules::install(factory, crate::service::eca_rules::from_xml(TWO_RULES, ""));
+    });
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    create(&world.facade, "moqui.test.TestEntity", &[("testId", "BLOCK_RULE")]);
+    commit_map();
+    wait_for("the failure to be kept", || {
+        outbox_rows(&world.facade)
+            .first()
+            .is_some_and(|row| text(row, "pendingRules") == "FIRST")
+    });
+    assert!(
+        has_row(&world.facade, "SECOND_RULE"),
+        "the rule after the failed one ran"
+    );
+    assert!(!has_row(&world.facade, "FIRST_RULE"));
+    let row = outbox_rows(&world.facade).remove(0);
+    assert_eq!(text(&row, "attemptCount"), "1");
+    assert!(text(&row, "lastError").contains("FIRST"), "{}", text(&row, "lastError"));
+    let mut blocking = world.facade.make_value("moqui.test.TestEntity").unwrap();
+    blocking.set("testId", Value::string("BLOCK_RULE"));
+    blocking.delete(&world.facade).unwrap();
+    make_outbox_available(&world.facade);
+    let pools = world.ctx.factory().service_pools();
+    assert_eq!(pools.tick().outbox_runs, 1);
+    wait_for("the kept rule to run", || outbox_rows(&world.facade).is_empty());
+    assert!(has_row(&world.facade, "FIRST_RULE"));
 }
 
 fn lock_row_of(facade: &EntityFacade, name: &str) -> Option<crate::entity::EntityValue> {
