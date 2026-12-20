@@ -119,7 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
                 info: {text: L('Note'), color: 'info'}}
             // the service writes absolute routes; a System screen is linked from here, since another app mounts System too
             const screenLink = link => !link ? '' : link.startsWith('/apps/system/') ? '../' + link.slice('/apps/system/'.length) : '/' + link
-            attentionAvailable = false; attentionItems = []; attentionCount = 0; attentionCheckedText = ''
+            hasExtendedChecks = false; attentionAvailable = false; attentionItems = []; attentionCount = 0; attentionCheckedText = ''
             read('attention', () => {
                 const out = ec.service.sync().name('moqui.tools.SystemHomeServices.get#SystemAttention').call() || {}
                 if (ec.message.hasError()) {
@@ -132,6 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
                     return {severityText: severity.text, severityColor: severity.color, itemText: String(item.text || ''),
                         itemLink: screenLink(item.link), itemParameters: item.parameters || {}}
                 })
+                hasExtendedChecks = !!out.hasExpensive
                 attentionCount = attentionItems.length
                 attentionCheckedText = out.checkedDate != null ? ec.l10n.format(out.checkedDate, 'HH:mm:ss') : nowText
                 attentionAvailable = true
@@ -464,7 +465,13 @@ along with this software (see the LICENSE.md file). If not, see
         <container-row id="SystemBlocks">
             <row-col md="6">
                 <section name="SystemAttention" condition="attentionAvailable"><widgets>
-                    <container-box id="SystemAttention"><box-header title="Needs attention"/><box-body-nopad>
+                    <container-box id="SystemAttention"><box-header title="Needs attention"/>
+                        <box-toolbar>
+                            <dynamic-dialog id="ExtendedAttention" button-text="Run extended checks" icon="sym_o_rule" width="960"
+                                    title="Extended checks" transition="../Operations/ExtendedChecks" condition="hasExtendedChecks"
+                                    parameter-map="{instanceOnly:true}"/>
+                        </box-toolbar>
+                        <box-body-nopad>
                         <section name="AttentionItems" condition="attentionItems?.length"><widgets>
                             <form-list name="AttentionList" list="attentionItems" skip-form="true" skip-header="true" paginate="false">
                                 <field name="severityText"><default-field title="Level"><status-chip text="${severityText}" color="${severityColor}"/></default-field></field>

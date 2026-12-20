@@ -50,6 +50,8 @@ along with this software (see the LICENSE.md file). If not, see
                         parameter-map="{renderMode:'html-print'}"/>
                 <link url="summaryJson" text="Download JSON" icon="sym_o_download" link-type="anchor-button" condition="!!summary &amp;&amp; !printing"
                         tooltip="The same summary, with who prepared it left out and email addresses hidden, to give to whoever supports the instance"/>
+                <dynamic-dialog id="ExtendedSupport" button-text="Run extended checks" icon="sym_o_rule" width="960"
+                        title="Extended checks" transition="../ExtendedChecks" condition="!printing &amp;&amp; readinessSection.hasExpensive"/>
                 <link url="../Health" text="Health" icon="sym_o_health_and_safety" link-type="anchor" condition="!printing"/>
             </container>
         </container>
@@ -58,6 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
             <widgets>
                 <container-box>
                     <box-header title="Readiness"/>
+                    <box-toolbar><label text="Lightweight checks only" condition="readinessSection.hasExpensive"/></box-toolbar>
                     <box-body-nopad>
                         <label type="p" style="q-px-md q-pt-md text-negative" condition="!readinessSection.available" text="${readinessSection.reason}"/>
                         <label type="p" style="q-px-md q-pt-md" condition="readinessSection.available"

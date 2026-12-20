@@ -424,7 +424,10 @@ are in [Attack-Surface](../security/Attack-Surface-Admin.md)). The fields are de
   source's freshness, with the row's `expectedFrequencyMinutes` and `maxLagMinutes`). It checks the caller's permission
   and scope itself and refuses with a reason code (`PERMISSION_DENIED`, `RECORD_UNAVAILABLE`), which leaves the
   provider out for that caller; any other failure shows it as not checked. A row whose registration names a scope is
-  an organization's or a store's check: Health shows it, the System home does not.
+  an organization's or a store's check: Health shows it, the System home does not. Set `expensive="Y"` for work
+  such as validating a whole catalog. Normal reads run lightweight providers (unset or `N`). The **Run extended
+  checks** dialog calls `get#Readiness` with `expensiveOnly: true` for just the expensive providers, with the same
+  filters and permissions. Results are calculated on request.
 - **A place is a key, never a path.** A row's `fixRoute` and `fixId`, a check's own `fixRoute`, `fixId` and
   `fixParameters`, and a settings entry's `destinationRoute` name a route the application showing them resolves
   ([Mounting the administration screens](../../runtime/components/base/tools/README.md#mounting-the-administration-screens)):

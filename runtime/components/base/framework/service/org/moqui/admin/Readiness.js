@@ -581,6 +581,8 @@ function readiness(p) {
     lib.signedIn()
     // the providers the caller may read; one whose permission the caller lacks is omitted, from the owners' names too
     const readable = registered(PROVIDER, "providerKey").filter(row => permitted(row.requiredPermission))
+    // Select before calling an owner. A provider key or scope alone never opts into an expensive read.
+    const expensiveOnly = p.expensiveOnly === true || p.expensiveOnly === "true" || p.expensiveOnly === "Y"
     const providers = readable.filter(
         row =>
             (!p.providerKey || row.providerKey === p.providerKey) &&
@@ -605,6 +607,7 @@ function readiness(p) {
     const failedProviders = []
     // the providers whose service refused the caller: left out of the checks and of the owners and groups offered
     const refused = new Set()
+    let hasExpensive = false
     for (const provider of providers) {
         // a provider that takes none of the scope asked for has nothing of it: left out; one that takes a scope is not
         // the instance's own, and is left out when only those are asked for
@@ -612,6 +615,8 @@ function readiness(p) {
         const taken = scoped.filter(name => asked.includes(name))
         if (asked.length && !taken.length) continue
         if (instanceOnly && scoped.length) continue
+        if (provider.expensive === "Y") hasExpensive = true
+        if ((provider.expensive === "Y") !== expensiveOnly) continue
         let found
         try {
             const parameters = Object.fromEntries(taken.map(name => [name, scope[name]]))
@@ -656,6 +661,7 @@ function readiness(p) {
     const offeredGroups = new Set(offered.map(row => row.healthGroupEnumId))
     return {
         checks: shown,
+        hasExpensive,
         providers: answered,
         failedProviders: failedProviders.map(name => (name ? ec.l10n.localize(name) : name)),
         checkedText: context.checkedText,
@@ -777,7 +783,13 @@ function overview(p) {
         .sort((a, b) => stateOrder[a.state] - stateOrder[b.state])
         .slice(0, 10)
     const backup = found.checks.find(row => row.checkKey === "admin.backup.job")
-    return {attention, cards: cardsOf(backup?.coverage), failedProviders: found.failedProviders, checkedText: found.checkedText}
+    return {
+        attention,
+        hasExpensive: found.hasExpensive,
+        cards: cardsOf(backup?.coverage),
+        failedProviders: found.failedProviders,
+        checkedText: found.checkedText
+    }
 }
 // get#HealthCards: the health cards alone, with no provider run (Health's header shows the sign-in failures). A reader of
 // the overview's (ADMIN_OVERVIEW_VIEW).
@@ -966,6 +978,7 @@ function supportSummary(p) {
         readinessSection = {
             available: true,
             checkedText: found.checkedText,
+            hasExpensive: found.hasExpensive,
             failedProviders: found.failedProviders,
             counts: Object.fromEntries(
                 Object.keys(states).map(state => [state, found.checks.filter(row => row.state === state).length])

@@ -107,6 +107,7 @@ spec({
         provider("refusing", {requiredPermission: null})
         provider("scoped", {scopeParameters: "specScope"})
         provider("disabled", {disabled: "Y"})
+        provider("extended", {expensive: "Y", requiredPermission: RUN, scopeParameters: "specScope"})
         // refreshes: a harmless read of the framework's stands for an owner's service; one whose service fails
         const refresh = (name, fields) =>
             make(
@@ -201,6 +202,30 @@ spec({
         like("moqui.security.UserGroup", "userGroupId", "SPEC_RD_")
         like("moqui.security.UserPermission", "userPermissionId", "SPEC_RD_")
         like("moqui.security.UserAccount", "userId", "SPEC_RD_")
+    }
+})
+
+feature("only an explicit extended check invokes a costly provider, with the same permission and scope filters", {
+    when() {
+        const ask = {providerKey: key("extended")}
+        const run = {...ask, expensiveOnly: true}
+        return {
+            light: readiness(users.operator, ask),
+            extended: own(readiness(users.operator, run)),
+            denied: readiness(users.reader, run),
+            outside: own(readiness(users.operator, {...run, scopeParameters: {other: "x"}})),
+            mixed: own(readiness(users.operator, {expensiveOnly: true}))
+        }
+    },
+    then({light, extended, denied, outside, mixed}) {
+        light.hasExpensive == true
+        light.checks.length == 0
+        light.failedProviders.length == 0
+        extended == [key("extended")]
+        denied.hasExpensive == false
+        denied.checks.length == 0
+        outside.length == 0
+        mixed == [key("extended")]
     }
 })
 

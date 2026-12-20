@@ -1292,6 +1292,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="providerKey" type="id-long" is-pk="true"/>
         <field name="version" type="number-integer"/>
         <field name="ownerApp" type="text-short"><description>The app that owns the check, in words</description></field>
+        <field name="expensive" type="text-indicator"><description>Y for a diagnostic run only on demand. N or empty for a lightweight
+            check included on page loads. No result is stored.</description></field>
         <field name="title" type="text-medium"/>
         <field name="description" type="text-long"/>
         <field name="healthGroupEnumId" type="id"><description>The group it is shown in (AdminHealthGroup): identity,

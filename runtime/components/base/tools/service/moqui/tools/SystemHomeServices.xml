@@ -54,6 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="items" type="List"><description>The items, resource readings first, then the most severe first</description></parameter>
             <parameter name="checkedDate" type="Timestamp"/>
+            <parameter name="hasExpensive" type="Boolean"/>
         </out-parameters>
         <actions><script><![CDATA[
             // A count stops here: the list says "100 or more" past it.
@@ -279,10 +280,13 @@ along with this software (see the LICENSE.md file). If not, see
             // are its app's and Health's, not the instance's home's. The worst first, at most READINESS_SHOWN, then
             // how many more there are. A fix place is linked where it is a System screen (template/AdminMount.js); a
             // component's own place is its app's to link.
+            hasExpensive = false
             check('readiness', () => {
                 if (!mayCall(READINESS, 'view')) return
                 const order = {failed: 0, unavailable: 1, warning: 2}
-                const notReady = Array.from(call(READINESS, {instanceOnly: true}).checks || []).filter((row) => row.state !== 'ready')
+                const readiness = call(READINESS, {instanceOnly: true})
+                hasExpensive = !!readiness.hasExpensive
+                const notReady = Array.from(readiness.checks || []).filter((row) => row.state !== 'ready')
                     .map((row, index) => ({row, index}))
                     .sort((left, right) => ((order[left.row.state] ?? 1) - (order[right.row.state] ?? 1)) || (left.index - right.index)).map((entry) => entry.row)
                 if (!notReady.length) return
