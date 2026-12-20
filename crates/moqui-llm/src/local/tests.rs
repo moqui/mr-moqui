@@ -112,8 +112,8 @@ fn the_fake_is_chosen_by_its_name_and_any_other_model_is_not_built_in() {
 #[test]
 fn fake_embeddings_are_normalised_hashed_words_of_the_configured_size() {
     let texts = [
-        "Open orders for Ziziwork".to_string(),
-        "open ORDERS for ziziwork!".to_string(),
+        "Open orders for Biziwork".to_string(),
+        "open ORDERS for biziwork!".to_string(),
         "The weather in Lisbon".to_string(),
         String::new(),
     ];

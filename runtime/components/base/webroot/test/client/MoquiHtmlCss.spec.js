@@ -278,7 +278,7 @@ feature("dashboard screen body keeps the page shell while dashboard widgets use 
 
 feature("float-box cards sit in a row, a narrow card is capped and the active card is outlined", {
     expect() {
-        const { list, card, active } = openStyled(`<div style="width:690px"><ul class="float-box" id="cards"><li class="box-narrow" id="card"><strong>Demo Bank Account</strong><address>Demo Bank (Checking)<br>Ziziwork Retail</address><button>Update</button></li><li class="active" id="active-card">Selected</li></ul></div>
+        const { list, card, active } = openStyled(`<div style="width:690px"><ul class="float-box" id="cards"><li class="box-narrow" id="card"><strong>Demo Bank Account</strong><address>Demo Bank (Checking)<br>Biziwork Retail</address><button>Update</button></li><li class="active" id="active-card">Selected</li></ul></div>
             <script>window.measure = () => { const style = (id) => { const s = getComputedStyle(document.getElementById(id)); return { display: s.display, list: s.listStyleType, padding: s.padding, margin: s.margin, shadow: s.boxShadow, max: s.maxWidth, top: document.getElementById(id).getBoundingClientRect().top }; };
                 return { list: style("cards"), card: style("card"), active: style("active-card") }; };</script>`).result
         assert.equal(list.display, "inline-block")
@@ -332,7 +332,7 @@ feature("a remote single select takes the field width, an empty one stays as tal
     expect() {
         const wrapper = (id, text, hidden) => `<div class="ts-wrapper single ${hidden ? "input-hidden " : ""}${text ? "has-items" : ""}" id="${id}"><div class="ts-control">${text ? `<div class="item">${text}</div>` : ""}<input type="text" size="1"${hidden ? ' style="position:absolute;left:-10000px;opacity:0"' : ""}></div></div>`
         const page = browser.newPage({ viewport: { width: 1440, height: 1000 } })
-        page.setContent(`<!doctype html><html data-theme="light"><div style="width:840px;padding:0 15px"><div class="field"><label>Owner</label><div class="widget">${wrapper("owner", "ZIRET: Ziziwork Retail & Wholesale", true)}</div></div><div class="field"><label>Parent</label><div class="widget">${wrapper("empty", "", true)}</div></div><div class="field" data-invalid><label>Invalid</label><div class="widget">${wrapper("invalid", "Value", true)}</div></div></div>
+        page.setContent(`<!doctype html><html data-theme="light"><div style="width:840px;padding:0 15px"><div class="field"><label>Owner</label><div class="widget">${wrapper("owner", "ZIRET: Biziwork Retail & Wholesale", true)}</div></div><div class="field"><label>Parent</label><div class="widget">${wrapper("empty", "", true)}</div></div><div class="field" data-invalid><label>Invalid</label><div class="widget">${wrapper("invalid", "Value", true)}</div></div></div>
             <script>window.measure = () => { const metric = (id) => { const e = document.querySelector("#" + id + " .ts-control"), s = getComputedStyle(e), r = e.getBoundingClientRect(); return { width: r.width, widget: (w => w.getBoundingClientRect().width - parseFloat(getComputedStyle(w).paddingLeft) - parseFloat(getComputedStyle(w).paddingRight))(e.closest(".widget")), height: r.height, border: s.borderTopColor, arrow: getComputedStyle(e, "::after").borderTopWidth, outline: s.outlineStyle }; };
                 const light = { owner: metric("owner"), empty: metric("empty"), invalid: metric("invalid") };
                 const owner = document.getElementById("owner"); owner.classList.add("focus", "dropdown-active"); const active = metric("owner");
