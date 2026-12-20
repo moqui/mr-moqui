@@ -50,9 +50,12 @@
             }
 
             void main() {
-                vec2 uv = gl_FragCoord.xy / uResolution;
+                // gl_FragCoord is mediump, whatever the default: in 16 bits (AMD) the grain's dot product below passes
+                // 65504 partway up the page, and all above that line is black
+                highp vec2 frag = gl_FragCoord.xy;
+                vec2 uv = frag / uResolution;
                 uv.x *= uResolution.x / uResolution.y;
-                vec2 p = (gl_FragCoord.xy - 0.5 * uResolution) / uResolution.y;
+                vec2 p = (frag - 0.5 * uResolution) / uResolution.y;
 
                 for (int n = 0; n < 16; n++) {
                     vec4 rp = uRipples[n];
@@ -73,7 +76,7 @@
                 color += vec3(0.85, 1.0, 0.95) * pow(light, 1.8) * 0.5;
                 color *= 1.2 - 0.6 * smoothstep(0.1, 1.35, length(p));
                 color = color / (color + 0.75);
-                float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9, 78.2))) * 43758.5) - 0.5;
+                float grain = fract(sin(dot(frag, vec2(12.9, 78.2))) * 43758.5) - 0.5;
                 color += grain * 0.025;
                 color = pow(max(color, 0.0), vec3(0.85));
                 gl_FragColor = vec4(color, 1.0);
