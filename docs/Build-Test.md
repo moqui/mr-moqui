@@ -1353,22 +1353,23 @@ The engine is [moqui/quickjs-oxide](https://github.com/moqui/quickjs-oxide), pin
 
 ### The two suites
 
-| | Regression suite | Acceptance suite |
-|---|---|---|
-| Purpose | Catch a regression while developing: does what I changed break a rule? | Validate the system: complete scenarios, access and isolation walks, one screen sweep per app and mode, browser walks, load and media |
-| When | While working (the specs of what you touch) and before every commit | On a schedule, before a release, and when asked |
-| Where | `test/**/*.spec.js`, `test/client/**/*.spec.js` (outside `test/acceptance`), and the security proofs, `test/proofs/**/*.spec.js` | `test/acceptance/**/*.spec.js`, `test/acceptance/client/**/*.spec.js` |
-| Command | `moqui test`, `moqui test-client`, `moqui test-client --proofs`, `./moq test-apps`, `./moq test-framework`, `./moq test-all` | `./moq accept [component...]` (`moqui test --acceptance`, `moqui test-client --acceptance`), `./moq accept-all` |
-| Failure | Blocks the commit | Reported; a test that fails on two runs in a row is fixed or deleted |
+| | Regression suite | Journeys suite | Acceptance suite |
+|---|---|---|---|
+| Purpose | Catch a regression while developing: does what I changed break a rule? | Guard approved core user flows: transcript, layout, loading, and old-data upgrade | Validate the system: complete scenarios, access and isolation walks, one screen sweep per app and mode, browser walks, load and media |
+| When | While working (the specs of what you touch) and before every commit | On merge requests (changed components and dependents), on main, and on release tags | On a schedule, on each release tag, before a release, and when asked |
+| Where | `test/**/*.spec.js`, `test/client/**/*.spec.js` (outside `test/acceptance`), and the security proofs, `test/proofs/**/*.spec.js` | `test/journeys/**/*.journey.js` with recorded `.transcript.txt`, `.layout.txt`, `.loading.txt` and `catalog.txt` | `test/acceptance/**/*.spec.js`, `test/acceptance/client/**/*.spec.js` |
+| Command | `moqui test`, `moqui test-client`, `moqui test-client --proofs`, `./moq test-apps`, `./moq test-framework`, `./moq test-all` | `moqui journey run`, `moqui journey upgrade`, `moqui journey gate` (`moqui journey record` only with approval) | `./moq accept [component...]` (`moqui test --acceptance`, `moqui test-client --acceptance`), `./moq accept-all` |
+| Failure | Blocks the commit | Blocks the gate (any transcript diff, layout bug/significant change, or loading limit breach) | Reported; a test that fails on two runs in a row is fixed or deleted |
 
-A spec is in one suite or the other by the directory it is in. Everything that is a test sits under a component's
+A spec is in one suite or another by the directory it is in. Everything that is a test sits under a component's
 `test/`: the regression specs at its top and the special subdirectories `client` (client specs), `proofs` (the
-security proofs, below), `acceptance` (the acceptance suite, with its own `client`), `agent` (agent replays) and `load`
+security proofs, below), `journeys` (the journeys suite, below), `surface` (the surface lock goldens from `moqui surface`),
+`acceptance` (the acceptance suite, with its own `client`), `agent` (agent replays) and `load`
 (load scripts). An acceptance run of a component
 that still has a top-level `acceptance/`, the suite's old place, is refused with the command that moves it (`moqui test
 --acceptance`, `moqui test-client --acceptance`, `./moq accept`); a regression run warns. No option of the regression commands pulls in an
 acceptance test. A regression test checks one rule or a fixed bug: a service's result and refusals, a posting, a state
-change, the one render of a screen with logic of its own, one golden-path walk per app. An acceptance test checks a
+change, the one render of a screen with logic of its own. Golden-path walks move to `test/journeys/`. An acceptance test checks a
 scenario or the system: a plan's "usable when" walk (server side or in a browser), an access or isolation walk over
 every route and group, a sweep of every screen of an app in a mode, a browser walk of a flow, a load or media test.
 Acceptance tests can be deleted freely, since nothing depends on them.
@@ -1409,12 +1410,13 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   `./moq accept-all`, only with the user's permission (AGENTS.md).
 - **In CI.** A server that hosts the repository runs the suites as pipelines ([Pipelines](interfaces/Pipelines.md)):
   the `ci.xml` at this repository's root runs the lints and `./moq test-framework` on every push and merge request,
-  `./moq test-all` on main, and `./moq accept-all --junit` nightly, in the `moqui-build` image. `#[cfg(windows)]` is
+  `./moq test-all` on main, and `./moq accept-all --junit` nightly and on release tags, in the `moqui-build` image. `#[cfg(windows)]` is
   compiled on `windows-latest` by `.github/workflows/windows.yml` (`cargo lint`,
   `cargo test -p moqui-host --lib test_cmd::` and `cargo test -p dev-aide --lib -- confine:: vcs:: git::`), on a
-  push to master and on a pull request. A component's own
-  repository needs no file and gets `./moq test <component> --junit` as its built-in pipeline. The same rules hold
-  there: budgets are not raised, and acceptance is never part of a push's checks. The engine's own opt-in test, one
+  push to master and on a pull request. Each application repository keeps a locked `ci.xml` running `surface`, `regression`,
+  `journeys`, `dependents`, `upgrade`, and the required `gate` job (a repository with no `ci.xml` falls back to the built-in
+  `./moq test <component> --junit` pipeline). The same rules hold
+  there: budgets are not raised, locked files need owner approval, and acceptance runs nightly, on release tags, or when asked. The engine's own opt-in test, one
   container on a real Docker or Podman socket, is `cargo test -p moqui-git --test ci_docker` with
   `MOQUI_CI_DOCKER_SOCKET` set; the container driver's for containers that stay (a secret file put in, read back and
   removed with its container) is `cargo test -p moqui-lib --features docker --test docker_real`, with the same variable;
@@ -1427,6 +1429,45 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   ([Testing-Needed](../plans/Testing-Needed.md#vaults-and-managed-instances)).
   `InstanceDeploy`, the managed instances' acceptance walk, runs against a manager on this machine: its spec's header
   has the steps.
+
+### Journeys
+
+The **journeys suite** (`test/journeys/`) records and verifies the approved core user flows of each application
+([JS-Test-Client, Journeys](dev/JS-Test-Client.md#journeys)). Golden-path walks move here from the regression suite so
+regression keeps rules and fixed bugs only.
+
+- **Budget.** Journeys have their own time budget in `test/journeys/budget`, measured once and then locked. Raising it
+  needs owner approval.
+- **Surfaces.** Each journey runs its approved steps at desktop (1280 × 1000) and phone (390 × 844) widths in light mode
+  (dark scheme and reduced motion run on release tags). Journeys are not a screen sweep; sweeps stay in `test/acceptance/`.
+- **Transcript, layout, loading, and screenshots.** After each step, the runner settles the page (no pending requests,
+  no running finite animations, no visible spinner, 2 quiet frames) and captures:
+  - `<name>.<viewport>.transcript.txt`: normalized accessibility outline (roles, names, values, states, tables and counts).
+    Any line difference fails the run.
+  - `<name>.layout.txt`: landmark regions and region-relative control boxes. Always-fail checks (horizontal scroll,
+    clipped text without ellipsis, overlap > 2 px, off-screen outside scrollers, phone tap targets < 24 × 24 px,
+    CLS > 0.05) need no golden; golden changes are graded same (≤ 8 px / 5%), minor (inside the same region), or
+    significant (region change/order/resize > 10% or element moving between regions/appearing/disappearing).
+  - `<name>.loading.txt`: hard limits on request counts by kind and compressed transfer bytes (+10%), plus errors and
+    stuck spinners. Step times are compared against `loading-baseline.json` (failing when the median exceeds baseline by
+    > 20%, > 3× spread, and > 100 ms).
+  - Step screenshots kept as run artifacts in `--out` for inspection, never compared by pixel.
+- **Old-data upgrade.** `moqui journey upgrade --from-release latest` restores the last release's database snapshot
+  (`runtime/save/release-<version>/moqui.dump`), starts the current build on it, and runs step 1 of each journey
+  read-only, failing on boot or page errors or on any recorded non-empty table that became empty.
+- **Gate and locked files.** `moqui journey gate --require <artifacts>` checks that every required job artifact under
+  `$MOQUI_CI_NEEDS` (or `--artifacts`) exists and passed, and that every entry in `test/journeys/catalog.txt` has a file.
+  `test/journeys/**`, `test/surface/**`, `test/budget`, `test/journeys/budget`, and `ci.xml` are locked: `moqui journey
+  record` is refused when `MOQUI_CI` is set, the repository's `.claude/settings.json` hook refuses agent edits to locked
+  paths, and Smithy's `protectedPaths` branch rule requires an approval of the current head from the owner group.
+
+```sh
+moqui journey run example --viewport desktop --out journey-results
+moqui journey run --changed --out journey-results
+moqui journey upgrade --from-release latest --out upgrade-results
+moqui journey gate --require journey-results-desktop,journey-results-phone,upgrade-results
+moqui journey record example Sales/LeadToWon --serve   # local only, with owner approval
+```
 
 ### The regression budget
 
@@ -1468,8 +1509,9 @@ These rules are the regression suite's. A sweep has one place, `test/acceptance/
 - A screen is rendered in more than one mode only where its modes differ: a screen with its own qvt or tui template
   (`.qvue`, `.tui.json`, or a `render-mode` section). Say in the check which template it covers.
 What made this rule was a screenshot matrix of every Products page at three widths in both themes: 535 cases and 9
-minutes for checks that did not depend on the width or the theme. No spec takes screenshots for review; check at a
-width or in a theme only what changes there.
+minutes for checks that did not depend on the width or the theme. No regression spec takes screenshots for review; check at a
+width or in a theme only what changes there. Journeys keep step screenshots as run artifacts (not pixel-compared) for the
+approved core steps at desktop and phone widths.
 
 ## Component specs
 

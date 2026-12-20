@@ -62,6 +62,7 @@ Test
   test             [component ...] [options]                Run component JavaScript specs
   test-client      [component | path ...] [options]         Run component client specs against a running server
   test-load        [component | path] [--script Name]       Run a component's load script against a running server
+  journey          run | record | gate | upgrade [options]  Run, record, gate or upgrade-check core user journeys
   ci-run           [register | poll] [options]              Run a pipeline job as its runner (in a job's container)
 
 Help
@@ -530,6 +531,50 @@ and exits 1 on a significant one. This does not open a database.
   moqui surface example
   moqui surface example --check
   moqui surface my-site --grade /tmp/base-surface
+";
+
+const JOURNEY: &str = "\
+moqui journey run [component | path ...] [options]
+moqui journey record <component | path> [<App>/<name> ...] [options]
+moqui journey gate --require <name,...> [--artifacts DIR] [--catalog FILE]
+moqui journey upgrade [component ...] [--from-release VER|latest | --snapshot FILE] [options]
+    Run, record, gate or upgrade-check core user journeys in test/journeys/.
+
+A journey file (test/journeys/<App>/<name>.journey.js) runs named user steps in headless Chromium at
+desktop (1280x1000) and phone (390x844) widths. After each step the runner settles the page (no pending
+requests, no running finite animations, no visible spinner, 2 quiet frames) and captures its normalized
+accessibility transcript, region-relative layout, network/timing loading counts and step screenshots.
+
+Subcommands:
+  run       Compare transcripts, layout (no-golden bugs and graded changes), loading limits and times
+            against the recorded files beside each journey. Writes report.json into --out.
+  record    Run the named journeys and write their .transcript.txt, .layout.txt and .loading.txt files.
+            Refused when MOQUI_CI is set. Plants a temporary break on each recorded step to prove the
+            compare fails (disable with --no-prove).
+  gate      Check that every required artifact report (--require a,b,c, resolved under --artifacts or
+            $MOQUI_CI_NEEDS/<job>/<artifact>/) exists and passed, and that every catalog entry exists.
+  upgrade   Load a release database snapshot (runtime/save/release-<ver>/moqui.dump or --snapshot),
+            start the server on it, and run the first step of each journey read-only, failing on boot
+            or page errors or on any list that had rows in the recorded transcript and is now empty.
+
+Options:
+  --viewport desktop|phone|all  Viewports to run (default: desktop and phone)
+  --out DIR                     Output directory for report.json, screenshots and baselines
+  --server URL | --serve        Connect to a running server, or start the component's declared server
+  --changed                     Select components from MOQUI_CI_CHANGED_FILES and depends-on (fails open)
+  --dependents-of COMPONENT     Run journeys of components depending on COMPONENT
+  --journey NAME[,NAME...]      Run only the named journeys (App/Name)
+  --runs N                      Run each journey N times (default: 1; 3 for MR median, 5 for baseline)
+  --baseline FILE               Compare step times against a loading-baseline.json file
+  --write-baseline              Write loading-baseline.json into --out from this run's step times
+  --color-scheme light|dark     Emulated color scheme (default: light)
+  --reduced-motion              Emulate prefers-reduced-motion: reduce
+  --timeout S, --wait S, --insecure, --allow-http, --chromium PATH, --headed, --log-level LEVEL
+
+  moqui journey run example --viewport desktop --out journey-results
+  moqui journey record example Sales/LeadToWon --serve
+  moqui journey gate --require journey-results-desktop,journey-results-phone,upgrade-results
+  moqui journey upgrade --from-release latest --out upgrade-results
 ";
 
 const LSP: &str = "\
@@ -1157,6 +1202,7 @@ pub fn command_help(name: &str) -> Option<&'static str> {
         "refs" => Some(REFS),
         "autodoc" => Some(AUTODOC),
         "surface" => Some(SURFACE),
+        "journey" => Some(JOURNEY),
         "lsp" => Some(LSP),
         "dev-cert" => Some("moqui dev-cert [--shared] [--replace] [--rotate]\nPrepare the localhost development certificate without starting a server.\n  --shared   sign it with the per-user dev CA in ~/.mr-moqui, made from this checkout's when there is none (./moq trust-dev-cert)\n  --replace  move an older self-signed runtime/cert/localhost or default pair aside (into cert/replaced-<time>) first\n  --rotate   make a new development root and issuer, then new certificates; trust the new root again"),
         "install" => Some("moqui install [--from DIR] [--with-data] [--force]\nInstall the binary and runtime under ~/.mr-moqui. Use moqui --installed to run it."),
@@ -1232,6 +1278,7 @@ fn is_known_command(name: &str) -> bool {
             | "refs"
             | "autodoc"
             | "surface"
+            | "journey"
             | "lsp"
             | "trust-dev-cert"
             | "dev-cert"
@@ -1468,6 +1515,7 @@ pub fn command_usage(command: &str) -> Error {
             "moqui browser-worker --listen ADDR (--token-file FILE | --token-env NAME) [--max-sessions N] [--chromium PATH] [--temp DIR] [--with-parent]"
         }
         "test-load" => "moqui test-load [component | path] [--script Name] [options]",
+        "journey" => "moqui journey run | record | gate | upgrade [options]",
         "ci-run" => "moqui ci-run [register | poll] [options]",
         "tui" => {
             "moqui tui [--path PATH] [--user NAME] [--serve] [--ascii] [--no-color] [--keys SCHEME] [--snapshot PATH [--size WxH]] [--agent] [--server URL [--forget]]"

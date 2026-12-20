@@ -39,6 +39,7 @@ use super::{field, text_field};
 const LOCATE: &str = include_str!("locate.js");
 const ASSERT_JS: &str = include_str!("../../../moqui-devkit/src/testkit/assert.js");
 const PAGE_HARNESS: &str = include_str!("page_harness.js");
+const JOURNEY_PAGE: &str = include_str!("journey_page.js");
 
 /// The viewport of a page that names none.
 const VIEWPORT: (u32, u32) = (1440, 1000);
@@ -142,7 +143,7 @@ struct At<'a> {
 }
 
 /// A JavaScript regular expression `{ re, flags }` as a Rust one: the flags `i`, `m` and `s` carry over.
-fn regex_of(source: &str, flags: &str) -> Result<regex::Regex, String> {
+pub(super) fn regex_of(source: &str, flags: &str) -> Result<regex::Regex, String> {
     let mut prefix = String::new();
     for flag in flags.chars().filter(|flag| matches!(flag, 'i' | 'm' | 's')) {
         prefix.push(flag);
@@ -1240,12 +1241,179 @@ impl SpecBrowser {
                 }
                 Ok(Value::Null)
             }
+            "page.outline" => {
+                let tree = at.driver.full_ax_tree()?;
+                let out = super::outline::outline(&super::outline::parse_ax_tree(&tree));
+                Ok(Value::String(super::outline::transcript_lines(&out).join("\n")))
+            }
             "locator.act" => at.act(args),
             "locator.read" => at.read_locator(args),
             "locator.waitFor" => at.wait_locator(args),
             "locator.evaluate" => at.evaluate_locator(args),
             other => Err(format!("{other} is not a call of the browser")),
         }
+    }
+
+    /// A journey's page (journey.rs): the cache off, so each step's requests are the same on each run, the page
+    /// side of the journey in each new document, and its traffic counted.
+    pub(crate) fn journey_begin(&mut self, args: &Value) -> Result<(), String> {
+        let mut at = self.at(args)?;
+        let session = at.page.session.clone();
+        at.driver.use_tab(&session);
+        at.driver.call("Network.setCacheDisabled", json!({ "cacheDisabled": true }))?;
+        at.driver.call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": JOURNEY_PAGE }))?;
+        at.eval(JOURNEY_PAGE)?;
+        at.driver.measure_traffic(&session);
+        Ok(())
+    }
+
+    /// A journey step begins: its traffic, layout shifts and long tasks are counted from 0.
+    pub(crate) fn journey_step_begin(&mut self, args: &Value) -> Result<(), String> {
+        let mut at = self.at(args)?;
+        let session = at.page.session.clone();
+        at.driver.reset_traffic(&session);
+        at.eval("window.__moquiJourney && window.__moquiJourney.reset()")?;
+        Ok(())
+    }
+
+    /// Wait until the step's page is settled: the Moqui client idle, no request in flight, no finite animation
+    /// running, no spinner shown, and no layout shift for 2 frames. The error names what kept it from settling.
+    pub(crate) fn journey_settle(&mut self, args: &Value, timeout: Duration) -> Result<(), String> {
+        let mut at = self.at(args)?;
+        let session = at.page.session.clone();
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let idle = at.settle(left.max(Duration::from_millis(1)))?;
+            let open = at.driver.traffic_of(&session).open;
+            let quiet = at
+                .eval("window.__moquiJourney ? window.__moquiJourney.quiet() : { animations: 0, spinners: 0, shifted: false }")
+                .unwrap_or(Value::Null);
+            let animations = quiet["animations"].as_u64().unwrap_or(0);
+            let spinners = quiet["spinners"].as_u64().unwrap_or(0);
+            if idle && open.is_empty() && animations == 0 && spinners == 0 && quiet["shifted"] != true {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                let mut why = Vec::new();
+                if !idle {
+                    why.push("the Moqui client is busy".to_string());
+                }
+                if !open.is_empty() {
+                    let urls: Vec<&str> = open.values().map(String::as_str).collect();
+                    why.push(format!("{} requests open: {}", urls.len(), urls.join(", ")));
+                }
+                if animations > 0 {
+                    why.push(format!("{animations} animations running"));
+                }
+                if spinners > 0 {
+                    why.push(format!("stuck loading: {spinners} spinners shown"));
+                }
+                if quiet["shifted"] == true {
+                    why.push("the layout still shifts".to_string());
+                }
+                return Err(format!(
+                    "the step did not settle within {}s: {}",
+                    timeout.as_secs_f64(),
+                    why.join("; ")
+                ));
+            }
+            at.driver.pump(Duration::from_millis(25))?;
+        }
+    }
+
+    /// What a settled journey step shows: the path, the title, the accessibility outline, the boxes of its regions
+    /// and controls, the step's traffic and the page's problems so far; with `shot`, a screenshot there.
+    pub(crate) fn journey_capture(
+        &mut self,
+        args: &Value,
+        shot: Option<&Path>,
+    ) -> Result<super::journey::PageCapture, String> {
+        use super::outline;
+        let mut at = self.at(args)?;
+        let session = at.page.session.clone();
+        at.driver.use_tab(&session);
+        let place = at.eval("({ path: location.pathname + location.search, title: document.title })")?;
+        let tree = at.driver.full_ax_tree()?;
+        let outline = outline::outline(&outline::parse_ax_tree(&tree));
+        let targets = super::journey::layout_targets(&outline);
+        at.eval("window.__moquiJourneyEls = []")?;
+        for (index, backend) in targets.iter().enumerate() {
+            let Some(backend) = backend else { continue };
+            let Ok(resolved) = at.driver.call("DOM.resolveNode", json!({ "backendNodeId": backend })) else {
+                continue;
+            };
+            let Some(object) = resolved["object"]["objectId"].as_str() else { continue };
+            at.driver.call(
+                "Runtime.callFunctionOn",
+                json!({ "objectId": object,
+                    "functionDeclaration": "function (i) { (window.__moquiJourneyEls = window.__moquiJourneyEls || [])[i] = this; }",
+                    "arguments": [{ "value": index }] }),
+            )?;
+        }
+        let measured = at.eval(&format!("window.__moquiJourney.measure({})", targets.len()))?;
+        at.gather();
+        let problems = at.page.problems.clone();
+        if let Some(path) = shot {
+            at.screenshot(path, false)?;
+        }
+        Ok(super::journey::PageCapture {
+            path: text_field(&place, "path"),
+            title: text_field(&place, "title"),
+            outline,
+            measured,
+            traffic: at.driver.traffic_of(&session),
+            problems,
+        })
+    }
+
+    /// Ignore the page problems that match `allow` on the page of `args`, from now on: a journey's expected errors.
+    pub(crate) fn allow_problem(&mut self, args: &Value, allow: regex::Regex) -> Result<(), String> {
+        let mut at = self.at(args)?;
+        at.gather();
+        at.page.problems.retain(|problem| !allow.is_match(problem));
+        at.page.allow.push(allow);
+        Ok(())
+    }
+
+    /// Plant a temporary break on the page of `args` (hide `backend_node_id`), capture the resulting accessibility
+    /// outline, and restore the node's display immediately so later steps see the unchanged page.
+    pub(crate) fn journey_prove_break(
+        &mut self,
+        args: &Value,
+        backend_node_id: i64,
+    ) -> Result<super::outline::Outline, String> {
+        use super::outline;
+        let at = self.at(args)?;
+        let session = at.page.session.clone();
+        at.driver.use_tab(&session);
+        let resolved = at
+            .driver
+            .call("DOM.resolveNode", json!({ "backendNodeId": backend_node_id }))?;
+        let object = resolved["object"]["objectId"]
+            .as_str()
+            .ok_or_else(|| "could not resolve target node to prove journey break".to_string())?
+            .to_string();
+        let saved = at.driver.call(
+            "Runtime.callFunctionOn",
+            json!({
+                "objectId": object,
+                "functionDeclaration": "function () { const prev = this.style.display; this.style.display = 'none'; return prev; }",
+                "returnByValue": true
+            }),
+        )?;
+        let prev = saved["result"]["value"].as_str().unwrap_or("").to_string();
+        let tree = at.driver.full_ax_tree();
+        let _ = at.driver.call(
+            "Runtime.callFunctionOn",
+            json!({
+                "objectId": object,
+                "functionDeclaration": "function (prev) { this.style.display = prev; }",
+                "arguments": [{ "value": prev }]
+            }),
+        );
+        let tree = tree?;
+        Ok(outline::outline(&outline::parse_ax_tree(&tree)))
     }
 
     /// After a case: each page's problems, prefixed with the page when there are several; on a failure (a block that

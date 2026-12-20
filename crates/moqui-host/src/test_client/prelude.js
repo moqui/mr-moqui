@@ -642,6 +642,7 @@
         title() { return this._host("page.title"); }
         text() { return this._host("page.text"); }
         html() { return this._host("page.html"); }
+        outline() { return this._host("page.outline"); }
         locator(css) { return new Locator(this, [], "page").locator(css); }
         getByRole(role, opts) { return new Locator(this, [], "page").getByRole(role, opts); }
         getByText(text, opts) { return new Locator(this, [], "page").getByText(text, opts); }

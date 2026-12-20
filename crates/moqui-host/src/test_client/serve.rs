@@ -162,7 +162,7 @@ fn merge_server(have: &mut SuiteServer, other: SuiteServer) {
 
 /// The server a component's client `suite.js` in `tree` declares (`test/client`, `test/acceptance/client` with
 /// `--acceptance`, `test/proofs` with `--proofs`), its own component when it names none.
-fn declared_server(component: &TestComponent, tree: &str) -> Result<SuiteServer, Error> {
+pub(super) fn declared_server(component: &TestComponent, tree: &str) -> Result<SuiteServer, Error> {
     let suite = component.dir.join(tree).join("suite.js");
     let declared = if suite.is_file() {
         let text = std::fs::read_to_string(&suite)
@@ -203,12 +203,12 @@ fn child_args(server: &SuiteServer, ready_file: &Path, acceptance: bool) -> Vec<
 }
 
 /// What a child wrote to its ready file.
-struct Ready {
-    url: String,
+pub(super) struct Ready {
+    pub(super) url: String,
     /// The address of its SSH listener, when it has one.
-    ssh: Option<String>,
+    pub(super) ssh: Option<String>,
     /// The data files its database is missing, each `location: reason`.
-    missing: Vec<String>,
+    pub(super) missing: Vec<String>,
 }
 
 impl Ready {
@@ -232,8 +232,8 @@ impl Ready {
 }
 
 /// A started child, the pipe on its standard input, and the files it writes.
-struct ServeChild {
-    process: Child,
+pub(super) struct ServeChild {
+    pub(super) process: Child,
     stdin: Option<std::process::ChildStdin>,
     ready_file: PathBuf,
     log: PathBuf,
@@ -261,7 +261,7 @@ pub(super) fn remove_ready_dirs() {
     }
 }
 
-fn start(server: &SuiteServer, log: &Path, index: usize, args: &ClientArgs) -> Result<ServeChild, Error> {
+pub(super) fn start(server: &SuiteServer, log: &Path, index: usize, args: &ClientArgs) -> Result<ServeChild, Error> {
     let names = server.components.join(", ");
     // in a new directory of this user, so no file another local user planted is taken for the server's address
     // (SEC-DEV-84)
@@ -312,10 +312,65 @@ fn start(server: &SuiteServer, log: &Path, index: usize, args: &ClientArgs) -> R
     })
 }
 
+/// Start a server on `scratch_runtime`'s existing database without running any specs (for `moqui journey upgrade`).
+pub(super) fn start_existing_db(
+    scratch_runtime: &Path,
+    serve_component: &str,
+    log: &Path,
+    args: &ClientArgs,
+) -> Result<ServeChild, Error> {
+    let ready_dir = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-upgrade-serve")
+        .map_err(|err| Error::new("could not make the upgrade server's ready directory").with_source(err))?;
+    moqui_lib::sync::lock(&READY_DIRS).push(ready_dir.clone());
+    let ready_file = ready_dir.join("upgrade.url");
+    if let Some(dir) = log.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|err| Error::new(format!("could not create {}", dir.display())).with_source(err))?;
+    }
+    let out = std::fs::File::create(log)
+        .map_err(|err| Error::new(format!("could not create {}", log.display())).with_source(err))?;
+    let err_out = out
+        .try_clone()
+        .map_err(|err| Error::new(format!("could not open {}", log.display())).with_source(err))?;
+    let exe = std::env::current_exe()
+        .map_err(|err| Error::new("could not find this binary to start the upgrade server").with_source(err))?;
+    let mut command = Command::new(exe);
+    command
+        .env("MOQUI_SHARED_RUNTIME", "off")
+        .env("MOQUI_RUNTIME", scratch_runtime)
+        .args([
+            "test",
+            serve_component,
+            "--db",
+            "existing",
+            "--serve",
+            "127.0.0.1:0",
+            "--ready-file",
+        ])
+        .arg(&ready_file)
+        .stdin(Stdio::piped())
+        .stdout(out)
+        .stderr(err_out);
+    if let Some(browser) = pdf_browser(args) {
+        command.env(crate::chromium::CHROMIUM_PATH_ENV, browser);
+    }
+    let mut process = command
+        .spawn()
+        .map_err(|err| Error::new("the upgrade server did not start").with_source(err))?;
+    let stdin = process.stdin.take();
+    Ok(ServeChild {
+        process,
+        stdin,
+        ready_file,
+        log: log.to_path_buf(),
+        names: format!("upgrade ({serve_component})"),
+    })
+}
+
 impl ServeChild {
     /// What the child wrote to its ready file, once it serves. An error with the end of its output when it exits first or
     /// does not start in time.
-    fn ready(&mut self) -> Result<Ready, Error> {
+    pub(super) fn ready(&mut self) -> Result<Ready, Error> {
         let deadline = Instant::now() + START_TIMEOUT;
         loop {
             if let Ok(text) = std::fs::read_to_string(&self.ready_file) {
@@ -353,7 +408,7 @@ impl ServeChild {
     }
 
     /// Close the pipe and wait for the child to stop; kill it when it does not in time.
-    fn stop(mut self) {
+    pub(super) fn stop(mut self) {
         // the child's watcher reads end of file
         drop(self.stdin.take());
         let deadline = Instant::now() + STOP_TIMEOUT;
