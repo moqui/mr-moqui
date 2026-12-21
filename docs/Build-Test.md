@@ -372,7 +372,9 @@ its checks of the builds (test-all needs no Node).
 - **Toolchain.** The host is `x86_64-pc-windows-msvc`. Visual Studio Build Tools supplies the C compiler (the
   "Desktop development with C++" workload; aws-lc and QuickJS compile C, and the embedded Postgres binaries load that
   workload's `VCRUNTIME140.dll`), and Git for Windows supplies bash. From PowerShell or cmd, `moq.cmd` runs `moq`; the
-  binary is `target\release\moqui.exe`.
+  binary is `target\release\moqui.exe`. Building `pgvector` needs MSVC `nmake` 14 or later and `INCLUDE`/`LIB`; a
+  plain PowerShell often has neither on `PATH`, so `scripts/pg-payload.sh pgvector` finds `nmake` in the Visual
+  Studio install and loads `vcvars64.bat` when `INCLUDE` is unset.
 - **Line endings.** The browser-library manifest is hashed as LF: `.gitattributes` checks text out that way, and the
   build strips CR from the text it hashes.
 - **`moq test`.** The scratch runtime links its component directories with directory junctions, so the run does not
@@ -632,9 +634,10 @@ A plain `cargo build` of a package with embedded Postgres asks for it.
 `scripts/pg-payload.sh check` checks an archive, and every one staged under `target/`, for psql and readline.
 
 `pgvector` for the embedded Postgres is a second, small archive beside it. `scripts/pg-payload.sh pgvector` builds
-the pinned version against the Postgres archive with the C compiler and `make`, and `./moq build` runs it the first
-time; `MOQUI_PGVECTOR=0` builds without it, and a build that cannot make it goes on with a warning and no vector
-search on the embedded database ([Vector-Search.md](data/Vector-Search.md#pgvector)).
+the pinned version against the Postgres archive with the C compiler and `make` (`nmake` on Windows; the script finds
+it in the Visual Studio install when it is not on `PATH`, and loads `vcvars64.bat` when `INCLUDE` is unset), and
+`./moq build` runs it the first time; `MOQUI_PGVECTOR=0` builds without it, and a build that cannot make it goes on
+with a warning and no vector search on the embedded database ([Vector-Search.md](data/Vector-Search.md#pgvector)).
 
 ### Embedded runtime and programs
 
