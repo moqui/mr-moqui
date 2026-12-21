@@ -734,6 +734,11 @@ desktop shell, so its components are precompiled; its tests are `test/client/Web
   selector only once the body is mounted, so the teleport never names an element that is not there. Content that is an
   element of its own (a terminal) takes `await floats.whenReady(kind, key)`, the body element or null. A moved element
   loses its scroll position; the owner puts it back.
+- **Aligning free windows.** A free window within 16 CSS pixels of the bottom follows that edge when the
+  viewport grows taller. Drag its left or right grip within 16 CSS pixels of the center line or either
+  third to align the edge. The top grip can align with the start of the bottom reserved area, and the
+  bottom grip with the end of the top area. Corner grips combine both adjustments. Keep dragging past
+  the line to release it. Moving a window or resizing with the keyboard stays independent of these guides.
 - **Reserved space.** Drag the center handle under the header or at the bottom of the window to leave room
   above or below the page. A focused handle responds to the up and down arrows. Double-click it or press
   Enter or Space to collapse or restore the area. Drag a window's title bar to the open edge for full width

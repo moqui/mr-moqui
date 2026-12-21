@@ -157,6 +157,78 @@ test("the title bar drags with pointer events, a click raises, a window stays in
     await reset();
 });
 
+test("free windows near the bottom follow a taller viewport with their gap intact", async () => {
+    floats.setEdge("bottom", 260);
+    const a = floats.open("note", "a", {rect: {x: 10, y: 534, w: 440, h: 300}});
+    const b = floats.open("note", "b", {rect: {x: 480, y: 533, w: 300, h: 300}});
+    const c = floats.open("note", "c", {rect: {x: 800, y: 550, w: 400, h: 300}});
+    view.h = 1050;
+    window.dispatchEvent(new Event("resize"));
+    await Vue.nextTick();
+    assert.equal(win(a).style.top, "734px", "the frame moves during a live resize");
+    assert.deepEqual(rect(floats.get(a)), {x: 10, y: 734, w: 440, h: 300}, "16 px stay below it");
+    assert.equal(floats.get(b).y, 533, "17 px away is free");
+    assert.equal(floats.get(c).y, 750, "flush with the edge");
+    window.dispatchEvent(new Event("pagehide"));
+    const stored = JSON.parse(sessionStorage.getItem(moqui.scopedKey("moqui.floats")));
+    assert.equal(stored.floats.find(f => f.key === "a").y, 734, "a reload during the resize keeps the new position");
+    view.top = 40;
+    floats.onViewport();
+    assert.equal(floats.get(a).y, 734, "a shorter header did not lower the viewport edge");
+    view.top = 50;
+    view.h = 800;
+    floats.onViewport();
+    assert.equal(floats.get(a).y, 500, "the window still fits a shorter viewport");
+    floats.snapTo(c, "bottom-right");
+    view.h = 900;
+    floats.onViewport();
+    assert.deepEqual(rect(floats.get(c)), {x: 600, y: 640, w: 600, h: 260});
+    assert.equal(floats.get(a).y, 600);
+    floats.setEdge("bottom", 0);
+    await reset();
+});
+
+test("pointer grips align to center, thirds and open boundaries without tiling or changing the opposite corner", async () => {
+    const a = floats.open("note", "a", {rect: {x: 10, y: 60, w: 300, h: 160}});
+    const b = floats.open("note", "b", {rect: {x: 730, y: 520, w: 460, h: 320}});
+    await settle();
+    const grip = (id, side) => win(id).querySelector("[data-float-grip=" + side + "]");
+    drag(grip(b, "w"), [730, 600], [616, 600]);
+    assert.deepEqual(rect(floats.get(b)), {x: 600, y: 520, w: 590, h: 320});
+    drag(grip(b, "w"), [600, 600], [617, 600]);
+    assert.equal(floats.get(b).x, 617, "past 16 px it is free again");
+    floats.setEdge("top", 220);
+    floats.setEdge("bottom", 220);
+    drag(grip(a, "se"), [310, 220], [385, 286]);
+    assert.deepEqual(rect(floats.get(a)), {x: 10, y: 60, w: 390, h: 210});
+    drag(grip(b, "nw"), [617, 520], [812, 615]);
+    assert.deepEqual(rect(floats.get(b)), {x: 800, y: 630, w: 390, h: 210});
+    assert.ok(!floats.get(a).snap && !floats.get(b).snap);
+    view.w = 1201;
+    floats.onViewport();
+    drag(grip(b, "w"), [800, 690], [607, 690]);
+    assert.equal(floats.get(b).x, floats.edgeRect("bottom-right").x, "both grips share the same seam as the snapped halves");
+    floats.keyMove(a, {key: "ArrowRight", shiftKey: true});
+    assert.equal(floats.get(a).w, 406, "the keyboard can resize by one step");
+    floats.setEdge("top", 0);
+    floats.setEdge("bottom", 0);
+    assert.ok(floats.shown(floats.get(a)) && floats.shown(floats.get(b)));
+    assert.equal(floats.get(b).y, 630, "a free window stays free after collapse");
+    await reset();
+});
+
+test("a resize guide outside the permitted size is ignored, and moving stays free", async () => {
+    const id = floats.open("note", "a", {rect: {x: 409, y: 60, w: 300, h: 300}});
+    floats.setEdge("top", 150);
+    await settle();
+    drag(win(id).querySelector("[data-float-grip=se]"), [709, 360], [614, 216]);
+    assert.deepEqual(rect(floats.get(id)), {x: 409, y: 60, w: 205, h: 156}, "both targets are below the minimum");
+    drag(win(id).querySelector("[data-float-bar]"), [509, 70], [694, 220]);
+    assert.equal(floats.get(id).x, 594, "a move near the center does not align the side");
+    floats.setEdge("top", 0);
+    await reset();
+});
+
 test("snap: an edge takes its half and a corner its quarter, with the outline before the drop; a drag out takes its size back", async () => {
     const id = floats.open("note", "a", { rect: { x: 300, y: 300, w: 400, h: 300 } });
     await settle();
@@ -406,7 +478,10 @@ test("a collapsed snap survives a reload of this tab, scoped to the active accou
     const a = floats.open("note", "a");
     floats.snapTo(a, "top");
     floats.toggleEdge("top");
+    window.dispatchEvent(new Event("resize"));
     floats.bindAccount("two");
+    window.dispatchEvent(new Event("pagehide"));
+    assert.equal(sessionStorage.getItem(moqui.scopedKey("moqui.floats.two")), null, "the first account cannot write the second");
     assert.ok(!floats.wasFloated("note", "a"));
     assert.equal(floats.state.edges.top.height, 0);
     floats.bindAccount("one");

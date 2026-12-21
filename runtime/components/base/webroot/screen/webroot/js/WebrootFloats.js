@@ -41,6 +41,8 @@
     // a drag whose pointer is this close to an edge snaps to that half, and this close to a corner along an edge to its quarter
     const EDGE = 16;
     const CORNER = 96;
+    // CSS pixels from the bottom for following a taller viewport, or from a line for a resize grip.
+    const MAGNET = 16;
     // what an arrow key moves or resizes a window by, the gap arranging leaves, and the offset of a cascade
     const STEP = 16;
     const GAP = 8;
@@ -335,12 +337,22 @@
         measure() {
             const view = floats.viewport();
             const top = Math.min(view.top || 0, Math.max(0, view.h - 200));
-            floats.state.area = { x: 0, y: top, w: view.w, h: Math.max(0, view.h - top) };
+            const s = floats.state, previousBottom = s.area.y + s.area.h;
+            // A free window resting near the lower edge follows that edge down with its gap intact.
+            // Compare viewport bottoms, since a wrapping header can also change the available height.
+            if (view.h > previousBottom) {
+                for (const f of s.floats) {
+                    if (f.snap || f.restoreRect || f.maximized) continue;
+                    const gap = previousBottom - (f.y + f.h);
+                    if (gap >= 0 && gap <= MAGNET) f.y = view.h - gap - f.h;
+                }
+            }
+            s.area = { x: 0, y: top, w: view.w, h: Math.max(0, view.h - top) };
             floats.layout();
             return floats.state.area;
         },
         // A browser resize: the windows stay inside the viewport; a viewport that can no longer float docks them, closed.
-        onViewport() {
+        onViewport(save = true) {
             const area = floats.measure();
             if (!floats.canFloat()) { floats.dockAll(false); return; }
             floats.state.floats.forEach((f) => {
@@ -348,7 +360,7 @@
                 Object.assign(f, floats.clampRect(f, area, def.minSize));
                 if (f.restoreRect) f.restoreRect = floats.clampRect(f.restoreRect, area, def.minSize);
             });
-            floats.save();
+            if (save) floats.save();
         },
         // the handheld screen of the root (m-float-layer watches it): nothing floats while it is shown
         setHandheld(on) {
@@ -600,20 +612,37 @@
             gesture.move = (x, y) => {
                 gesture.moved = gesture.moved || Math.abs(x - cx) >= SLOP || Math.abs(y - cy) >= SLOP;
                 if (!gesture.moved) return;
-                Object.assign(f, floats.resized(start, edge, x - cx, y - cy, s.area, min));
+                Object.assign(f, floats.resized(start, edge, x - cx, y - cy, s.area, min, s.reserved));
                 f.snap = f.restoreRect = null;
             };
             gesture.end = (x, y) => { if (num(x) && num(y)) gesture.move(x, y); floats.save(); return gesture; };
             gesture.cancel = () => { Object.assign(f, start); floats.save(); };
             return gesture;
         },
-        resized(start, edge, dx, dy, area, min) {
+        // Align only the dragged sides. Magnetism is for pointer gestures, so one keyboard step
+        // (also 16 px) can always move off a line. A resize never attaches a window to a snap zone.
+        resized(start, edge, dx, dy, area, min, reserved) {
             let { x, y, w, h } = start;
-            const right = start.x + start.w, bottom = start.y + start.h;
-            if (edge.indexOf("e") >= 0) w = Math.min(Math.max(start.w + dx, min.w), area.x + area.w - start.x);
-            if (edge.indexOf("w") >= 0) { x = Math.min(Math.max(start.x + dx, area.x), right - min.w); w = right - x; }
-            if (edge.indexOf("s") >= 0) h = Math.min(Math.max(start.h + dy, min.h), area.y + area.h - start.y);
-            if (edge.indexOf("n") >= 0) { y = Math.min(Math.max(start.y + dy, area.y), bottom - min.h); h = bottom - y; }
+            const right = x + w, bottom = y + h;
+            const align = (value, low, high, lines) => {
+                const line = lines.find(at => at >= low && at <= high && Math.abs(at - value) <= MAGNET);
+                return line ?? Math.min(Math.max(value, low), high);
+            };
+            // Match edgeRect's center seam even when the viewport is an odd number of pixels wide.
+            const columns = reserved && dx ? [area.x + Math.round(area.w / 3), area.x + Math.floor(area.w / 2),
+                area.x + Math.round(2 * area.w / 3)] : [];
+            const minW = Math.min(min.w, area.w), minH = Math.min(min.h, area.h);
+            if (edge.includes("e")) w = align(right + dx, x + minW, area.x + area.w, columns) - x;
+            if (edge.includes("w")) { x = align(x + dx, area.x, right - minW, columns); w = right - x; }
+            if (edge.includes("s")) {
+                const line = reserved?.top && dy ? [area.y + reserved.top] : [];
+                h = align(bottom + dy, y + minH, area.y + area.h, line) - y;
+            }
+            if (edge.includes("n")) {
+                const line = reserved?.bottom && dy ? [area.y + area.h - reserved.bottom] : [];
+                y = align(y + dy, area.y, bottom - minH, line);
+                h = bottom - y;
+            }
             return rectOf({ x, y, w, h });
         },
         // The keys of a focused title bar: the arrows move a step, with Shift they resize. Answers whether it took the key.
@@ -801,13 +830,23 @@
             badgeOf(f) { return floats.badgeOf(f); },
             rectStyle(rect) { return { left: rect.x + "px", top: rect.y + "px", width: rect.w + "px", height: rect.h + "px" }; },
             onResize() {
+                // Follow a live window resize immediately. Only the session write waits for the drag to stop.
+                floats.onViewport(false);
                 clearTimeout(this.resizeTimer);
-                this.resizeTimer = setTimeout(() => floats.onViewport(), 100);
+                this.resizeKey = storeKey();
+                this.resizeTimer = setTimeout(this.saveResize, 100);
+            },
+            saveResize() {
+                if (!this.resizeTimer) return;
+                clearTimeout(this.resizeTimer);
+                this.resizeTimer = null;
+                if (this.resizeKey === storeKey()) floats.save();
             }
         },
         mounted() {
             floats.measure();
             root.addEventListener("resize", this.onResize);
+            root.addEventListener("pagehide", this.saveResize);
             const header = root.document.getElementById("top");
             if (header && root.ResizeObserver) {
                 this.headerObserver = new root.ResizeObserver(this.onResize);
@@ -825,9 +864,10 @@
         unmounted() {
             if (root.document && root.document.body) root.document.body.classList.remove("m-float-over-modal");
             root.removeEventListener("resize", this.onResize);
+            root.removeEventListener("pagehide", this.saveResize);
             if (this.headerObserver) this.headerObserver.disconnect();
             root.document.body.classList.remove("m-layout-open");
-            clearTimeout(this.resizeTimer);
+            this.saveResize();
             if (this.keysOff) this.keysOff();
         },
         template:
