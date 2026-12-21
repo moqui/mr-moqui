@@ -71,7 +71,7 @@ spec({
         make("moqui.security.UserGroupMember", {userGroupId: "SPEC_DEV_REGISTRARS", userId: "SPEC_DEV_REGISTRAR", fromDate: 0})
         // a group that is no registered bundle: the registrar could not assign it
         make("moqui.security.UserGroup", {userGroupId: "SPEC_DEV_UNREGISTERED", description: "Spec unregistered"})
-        // the route group: the app list alone, a screen every user may open (webroot's SCREEN_TREE grant), as is ScreenTree
+        // the route group: the app list alone, a screen every user may open (webroot's SCREEN_TREE grant), as is Terminal
         make("moqui.security.ArtifactGroup", {artifactGroupId: "SPEC_DEV_SCREENS", description: "Spec wall screens"})
         make("moqui.security.ArtifactGroupMember", {
             artifactGroupId: "SPEC_DEV_SCREENS",
@@ -149,13 +149,13 @@ feature("the code works once, for the browser that enters it, which then opens o
         // the device's requests, beside an instance administrator signed in on this thread
         out.home = request("apps/AppList", {}, "get", cookie)
         out.page = request("Device", {}, "get", cookie)
-        out.otherScreen = request("apps/ScreenTree", {}, "get", cookie)
+        out.otherScreen = request("apps/Terminal", {}, "get", cookie)
         out.preferences = request("apps/getPreferences", {}, "get", cookie)
         out.login = request("Login", {}, "get", cookie)
         out.rest = request("rest/s1/moqui/basic/geos/USA", {}, "get", cookie)
         out.userAfter = ec.user.userId
         // and a page the device was refused, without the cookie
-        out.administrator = request("Login", {}, "get")
+        out.administrator = request("apps/Terminal", {}, "get")
         return out
     },
     then({wrong, redeemed, replayed, userAfterRedeem, home, page, otherScreen, preferences, login, rest, userAfter, administrator}) {
@@ -172,7 +172,7 @@ feature("the code works once, for the browser that enters it, which then opens o
         refusedRoute(otherScreen) && refusedRoute(preferences) && refusedRoute(login) && refusedRoute(rest)
         // the display account was the request's user, never this thread's or its session's
         userAfter == "EX_JOHN_DOE"
-        administrator.errors == "" && [200, 302].includes(administrator.status)
+        administrator.errors == "" && administrator.status == 200 && administrator.text.includes("/qapps/Terminal")
         rows(DEVICE, {deviceCredentialId: registered.deviceId})[0].lastSeenDate != null
         rows(AUDIT, {pkPrimaryValue: wallId, changedFieldName: "deviceRedeemed"}).length == 1
         rows(AUDIT, {pkPrimaryValue: wallId, changedFieldName: "deviceRefused"}).length == 1

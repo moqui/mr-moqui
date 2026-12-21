@@ -12719,7 +12719,7 @@ module.exports = {
             return this.rooms.find((room) => room.chatRoomId === this.roomId) || this.simSpam.find((room) => room.chatRoomId === this.roomId) || null;
         },
         // the single-room mode (single=true in the URL, for example a client's start-path): one room full screen, with no
-        // rail and no app chrome (the body's m-chat-single class hides the page's header, drawer and footer); the room is
+        // rail and no app chrome (the body's m-chat-single class hides the page's header and drawer); the room is
         // chatRoomId, else the first of the user's rooms
         single() { return ['true', 'Y', '1'].includes(String(this.params.single || '')); },
         // the query that keeps the single-room mode on a room's link
@@ -13502,13 +13502,7 @@ module.exports = {
         measure() {
             const box = this.$el && this.$el.querySelector ? this.$el.querySelector('.m-chat') : null;
             if (!box || !box.getBoundingClientRect) return;
-            const top = box.getBoundingClientRect().top + (window.scrollY || 0);
-            const footer = document.querySelector('.q-footer');
-            this.height = Math.max(this.stacked ? 420 : 480, window.innerHeight - top - (footer ? footer.offsetHeight : 0) - 6);
-            this.$nextTick(() => {
-                const over = document.documentElement.scrollHeight - window.innerHeight;
-                if (over > 0 && over < 80 && this.height - over >= (this.stacked ? 420 : 480)) this.height -= over;
-            });
+            this.height = moqui.contentHeight(box, this.stacked ? 420 : 480);
         },
         setSingleChrome(on) { if (document.body && document.body.classList) document.body.classList.toggle('m-chat-single', !!on); },
         escape() { const room = this.$refs.room; return room ? room.onEscape() : false; },
@@ -13528,6 +13522,7 @@ module.exports = {
     mounted() {
         this.measure();
         this.onResize = () => this.measure();
+        this.layoutObserver = moqui.observeContent(this.$el, this.onResize);
         window.addEventListener('resize', this.onResize);
         this.onDraft = () => this.readDrafts();
         window.addEventListener('boss-chat-draft', this.onDraft);
@@ -13566,6 +13561,7 @@ module.exports = {
         this.setSingleChrome(false);
         if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('chat:' + this.$.uid, false);
         window.removeEventListener('resize', this.onResize);
+        if (this.layoutObserver) this.layoutObserver.disconnect();
         window.removeEventListener('boss-chat-draft', this.onDraft);
         (this.unsubscribe || []).forEach((off) => off());
         if (this.unregisterKeys) this.unregisterKeys();
@@ -13614,7 +13610,7 @@ module.exports = {
                   const _directive_close_popup = _resolveDirective("close-popup")
 
                   return (_openBlock(), _createElementBlock("div", {
-                    class: _normalizeClass(["m-chat-root", _ctx.single ? 'm-chat-single-room' : ''])
+                    class: _normalizeClass(["m-chat-root m-page-fill", _ctx.single ? 'm-chat-single-room' : ''])
                   }, [
                     _createElementVNode("div", {
                       class: "m-chat row no-wrap",
@@ -26617,14 +26613,7 @@ module.exports = {
         measure() {
             const box = this.$el && this.$el.querySelector ? this.$el.querySelector('.m-inbox') : null;
             if (!box || !box.getBoundingClientRect) return;
-            const top = box.getBoundingClientRect().top + (window.scrollY || 0);
-            const footer = document.querySelector('.q-footer');
-            this.height = Math.max(this.isPhone ? 420 : 480, window.innerHeight - top - (footer ? footer.offsetHeight : 0) - 6);
-            // what still overflows the window (the page's own padding) comes off once it is laid out
-            this.$nextTick(() => {
-                const over = document.documentElement.scrollHeight - window.innerHeight;
-                if (over > 0 && over < 80 && this.height - over >= (this.isPhone ? 420 : 480)) this.height -= over;
-            });
+            this.height = moqui.contentHeight(box, this.isPhone ? 420 : 480);
         },
         syncNow() {
             this.syncBusy = true;
@@ -26929,6 +26918,7 @@ module.exports = {
         this.restoreDocks();
         this.measure();
         this.onResize = () => this.measure();
+        this.layoutObserver = moqui.observeContent(this.$el, this.onResize);
         window.addEventListener('resize', this.onResize);
         document.addEventListener('keydown', this.onShift, true);
         document.addEventListener('keyup', this.onShift, true);
@@ -26951,6 +26941,7 @@ module.exports = {
     beforeUnmount() {
         if (this.outboxOff) this.outboxOff();
         window.removeEventListener('resize', this.onResize);
+        if (this.layoutObserver) this.layoutObserver.disconnect();
         document.removeEventListener('keydown', this.onShift, true);
         document.removeEventListener('keyup', this.onShift, true);
         if (this.unregisterKeys) this.unregisterKeys();
@@ -27002,7 +26993,7 @@ module.exports = {
                   const _component_q_tabs = _resolveComponent("q-tabs")
                   const _directive_close_popup = _resolveDirective("close-popup")
 
-                  return (_openBlock(), _createElementBlock("div", { class: "m-inbox-root" }, [
+                  return (_openBlock(), _createElementBlock("div", { class: "m-inbox-root m-page-fill" }, [
                     _createElementVNode("div", {
                       class: "m-inbox column no-wrap",
                       style: _normalizeStyle({height: _ctx.height + 'px'})

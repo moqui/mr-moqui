@@ -707,12 +707,4 @@ body:not(.body--dark) .q-page { background-image:repeating-linear-gradient(180de
             resourceValue="/favicon.ico"/>
     <!-- <moqui.screen.ScreenThemeResource screenThemeId="DEFAULT_QUASAR" sequenceNum="102" resourceTypeEnumId="STRT_BODY_CLASS"
             resourceValue="bg-light"/> -->
-
-    <!-- Footer items -->
-    <moqui.screen.ScreenThemeResource screenThemeId="DEFAULT_QUASAR" sequenceNum="200" resourceTypeEnumId="STRT_FOOTER_ITEM">
-        <resourceValue><![CDATA[<div class="col-md-6 text-center q-px-md"><a href="https://www.moqui.org/" target="_blank">${ec.resource.expand('Built on MR Moqui ${ec.factory.moquiVersion}', '')}</a></div>]]></resourceValue>
-    </moqui.screen.ScreenThemeResource>
-    <moqui.screen.ScreenThemeResource screenThemeId="DEFAULT_QUASAR" sequenceNum="201" resourceTypeEnumId="STRT_FOOTER_ITEM">
-        <resourceValue><![CDATA[<div class="col-md-6 text-center q-px-md"><a href="/qapps/ScreenTree">${ec.l10n.localize('Site Map')}</a></div>]]></resourceValue>
-    </moqui.screen.ScreenThemeResource>
 </entity-facade-xml>

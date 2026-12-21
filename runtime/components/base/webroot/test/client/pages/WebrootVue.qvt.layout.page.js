@@ -131,8 +131,17 @@ test("after an answer the wizard stays on errors, goes where another screen is n
     assert.deepEqual(moqui.wizardAfterAnswer({}, ["gallery", "Wizard", "Review"], 3, 2), { kind: "stay" });
 });
 
+test("full-height screens end at their own boundary, including a scrolled float and the phone keyboard", () => {
+    const box = { getBoundingClientRect: () => ({ top: 70.25 }) };
+    assert.equal(moqui.contentHeight(box, 200, 500), 429.75);
+    assert.equal(moqui.contentHeight(box, 200, 240), 200);
+    box.closest = () => ({ matches: (selector) => selector.includes(".m-float-screen"),
+        scrollTop: 15, getBoundingClientRect: () => ({ bottom: 320 }) });
+    assert.equal(moqui.contentHeight(box, 480, 800), 234.75);
+});
+
 test("a split side by side fills the viewport below its top, so each pane scrolls in itself; stacked the page scrolls", () => {
-    assert.equal(moqui.splitHeight({ stacked: false, top: 120, viewport: 900 }), "764px");
+    assert.equal(moqui.splitHeight({ stacked: false, top: 120, viewport: 900 }), "780px");
     // at least 360 px, the height attribute as given, nothing stacked or before the viewport is known
     assert.equal(moqui.splitHeight({ stacked: false, top: 700, viewport: 800 }), "360px");
     assert.equal(moqui.splitHeight({ stacked: false, height: "70vh", top: 120, viewport: 900 }), "70vh");

@@ -18,6 +18,26 @@
 })(globalThis, function (root, moqui) {
     "use strict";
 
+    // Full-height screens fill from their own top to the bottom of the page or floating screen. Measure as
+    // if scrolled to the start. A float or a reserved page scrolls locally, independently of the document.
+    const contentParent = (el) => el.closest && el.closest(".m-float-screen, .m-float-body, .q-page");
+    moqui.contentHeight = (el, minimum = 0, bottom = root.innerHeight) => {
+        const parent = contentParent(el);
+        const local = parent && parent.matches(".m-float-screen, .m-float-body, .m-layout-open .m-layout-page");
+        const top = el.getBoundingClientRect().top + (local ? parent.scrollTop : root.scrollY || 0);
+        if (local) bottom = Math.min(bottom, parent.getBoundingClientRect().bottom);
+        return Math.max(local ? 0 : minimum, bottom - top);
+    };
+    moqui.observeContent = (el, measure) => {
+        if (!root.ResizeObserver) return null;
+        const observer = new root.ResizeObserver(measure);
+        const header = root.document.getElementById("top");
+        if (header) observer.observe(header);
+        const parent = contentParent(el);
+        if (parent) observer.observe(parent);
+        return observer;
+    };
+
     const toString = Object.prototype.toString;
     // WebSocket's readyState values, which the host's socket in its place (moqui.openSocket) has too
     const SOCKET_OPEN = 1;

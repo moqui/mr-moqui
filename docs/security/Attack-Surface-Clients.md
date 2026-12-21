@@ -254,7 +254,6 @@ Places where HTML from data is put into the page (`v-html`, `innerHTML`):
 | mr-boss Chatter entry (`mr-boss/screen/Shared/Chatter.qvue`, 302 and 318) | A note's or message's stored body, or a linked email's (`ironstone.shared.ChatterServices`) | On the server `clean#Html`, the `allow-html="safe"` set: ammonia's defaults plus three `span` attributes, which keep an image of any source. No image rule in the page |
 | `m-editable` display (`WebrootVue.qvt.js`, 1949 and 1994) | The `label-value` attribute the server wrote; after a save, the new text through `moqui.htmlEncode` | The saved text is encoded, and the server encodes `label-value` unless the screen sets `encode="false"` (SEC-SCR-08) |
 | Code view lines (near 7802 and 7821) | `hljs.highlight` output split into lines | highlight.js output |
-| Shell footer (`shell.footerHtml`, near 9564) | The shell configuration from the server | none in the page |
 | `moqui-html.js` (lines 288, 392, 760) | HTML the server rendered for the plain HTML render mode | none in the page |
 | `chat.plainText` (`WebrootChat.js`, 649) | The sender's own composer HTML, set on a detached element to read its text | none; its only caller is `sealMessage` |
 

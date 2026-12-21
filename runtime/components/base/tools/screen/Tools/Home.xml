@@ -250,7 +250,6 @@ along with this software (see the LICENSE.md file). If not, see
                 entry(load, 'Load/Scripts', '', 'sym_o_description'), entry(load, 'Load/Runs', '', 'sym_o_play_circle'),
 
                 {group: elsewhere, url: '//apps/Terminal', title: L('Terminal UI'), icon: 'sym_o_terminal'},
-                {group: elsewhere, url: '//apps/ScreenTree', title: L('Site map'), icon: 'sym_o_map'},
                 devAide ? {group: elsewhere, url: '//apps/dev', title: L('Dev AIDE'), icon: 'sym_o_code_blocks'} : null,
                 {group: elsewhere, url: '//apps/system/Monitor', title: L('System › Monitor'), icon: 'sym_o_monitoring'}
             ].filter(item => item)

@@ -35,21 +35,25 @@ feature("a registration code makes one browser the device, once, with an HttpOnl
 feature("the device opens only its route group, signs in as no one, and its session holds no user", {
     when() {
         const held = sessionCookie(device.cookies())
+        const signedIn = session()
+        signedIn.login(params.user ?? "john.doe", params.password ?? "moqui")
         return {
             home: device.get("/apps/AppList"),
             page: device.get("/Device"),
-            other: device.get("/apps/ScreenTree"),
+            other: device.get("/apps/Terminal"),
+            terminal: signedIn.get("/apps/Terminal"),
             preferences: device.get("/apps/getPreferences"),
             rest: device.get("/rest/s1/moqui/basic/geos/USA", { loginKey: "sec-test-login-key-fixed-40-chars-value", accept: "json" }),
             login: device.post("/rest/login", { form: { username: params.user ?? "john.doe", password: params.password ?? "moqui" }, accept: "json", csrf: false }),
-            after: device.get("/apps/ScreenTree"),
+            after: device.get("/apps/Terminal"),
             // the browser's session cookie alone, without the device cookie: nobody is signed in on it
             sessionOnly: session().get("/apps/AppList", { headers: { Cookie: held ? held.name + "=" + held.value : "" } }),
             socket: ws.connect("/notws", { session: device, timeout: 5 }),
         }
     },
-    then({ home, page, other, preferences, rest, login, after, sessionOnly, socket }) {
+    then({ home, page, other, terminal, preferences, rest, login, after, sessionOnly, socket }) {
         home.status == 200
+        terminal.status == 200 && terminal.text.includes("/qapps/Terminal")
         page.status == 200 && page.text.includes("registered as Security test wall")
         refused(other) && refused(preferences) && refused(rest) && refused(login) && refused(after)
         other.text.includes("This device opens only SEC_DEV_WALLS")
@@ -76,7 +80,7 @@ feature("a forged or revoked device cookie is refused and removed (#name)", {
 
 feature("a device's daily new secret reaches its browser on any answer it may keep, a refusal too", {
     when() {
-        const res = session().get("/apps/ScreenTree", { headers: { Cookie: "moqui.device=SEC_DEV_ROTATE." + REVOKED_SECRET } })
+        const res = session().get("/apps/Terminal", { headers: { Cookie: "moqui.device=SEC_DEV_ROTATE." + REVOKED_SECRET } })
         const renewed = res.cookie("moqui.device")
         return { res, renewed, next: renewed && session().get("/apps/AppList", { headers: { Cookie: "moqui.device=" + renewed.value } }) }
     },
@@ -93,7 +97,7 @@ feature("a refused display's page and a page outside its route group are a plain
     when() {
         return {
             revoked: session().get("/apps/AppList", { accept: "html", headers: { Cookie: "moqui.device=SEC_DEV_REVOKED." + REVOKED_SECRET } }),
-            outside: device.get("/apps/ScreenTree", { accept: "html" }),
+            outside: device.get("/apps/Terminal", { accept: "html" }),
         }
     },
     then({ revoked, outside }) {

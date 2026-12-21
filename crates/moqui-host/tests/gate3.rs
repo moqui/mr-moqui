@@ -1102,11 +1102,11 @@ fn the_qapps_shell_and_its_menu_data_work_for_a_signed_in_user() {
     assert_eq!(config["qvt"]["handles"][0], "merged-fragment");
     assert_eq!(config["qvt"]["handles"][1], "static-template");
     assert_eq!(config["qvt"]["build"], "compiler");
-    // what the shell shows that the server knows: the theme's footer and the logout URL, and its labels in the user's language
+    // what the shell shows that the server knows: the account attribution and logout URL, and its labels in the user's language
     assert!(
-        config["shell"]["footerHtml"]
+        config["shell"]["builtOn"]
             .as_str()
-            .is_some_and(|html| html.contains("Moqui")),
+            .is_some_and(|label| label.contains("Moqui")),
         "{config}"
     );
     assert_eq!(config["shell"]["logoutUrl"], "/Login/logout");

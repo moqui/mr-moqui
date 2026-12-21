@@ -51,7 +51,7 @@ along with this software (see the LICENSE.md file). If not, see
     share is sent from one device or page at a time, and Send from here (Send from this device in the app) takes it over
     on the server (sendFromHere), the one that sent it being refused as another device's (409 OTHER_DEVICE) and
     stopping. -->
-<template><div ref="frame" class="m-maps-browse column no-wrap" :class="fullscreen ? ($q.dark.isActive ? 'bg-dark' : 'bg-white') : ''">
+<template><div ref="frame" class="m-maps-browse column no-wrap m-page-fill" :class="fullscreen ? ($q.dark.isActive ? 'bg-dark' : 'bg-white') : ''">
     <div class="row items-center no-wrap q-gutter-x-xs q-px-sm q-py-xs q-ma-sm shadow-2" style="border-radius:28px">
         <div class="col" style="min-width:0;max-width:480px">
             <m-text-line v-model="query" name="mapsSearch" id="MapsSearch" :label="t('Place, address or coordinates')" @keyup.enter="runSearch"></m-text-line>
@@ -1838,12 +1838,10 @@ module.exports = {
         measure() {
             this.phone = window.innerWidth < 600;
             const holder = this.$refs.mapHolder;
-            const top = holder ? holder.getBoundingClientRect().top : 120;
-            // the shell's footer, when it is fixed over the page, is not the map's
-            const footer = !this.fullscreen && document.querySelector('.q-footer');
-            const below = footer ? footer.offsetHeight : 0;
+            const available = !holder ? window.innerHeight - 120 : this.fullscreen ?
+                window.innerHeight - holder.getBoundingClientRect().top : moqui.contentHeight(holder);
             const dock = this.$refs.dock;
-            this.mapPx = Math.max(180, Math.floor(window.innerHeight - top - below - (dock ? dock.offsetHeight : 56) - 8));
+            this.mapPx = Math.max(180, available - (dock ? dock.offsetHeight : 56));
             // Notices and the accessible list of points live outside the canvas. Keep a usable canvas
             // and scroll long lists within the map instead of pushing the panel controls off screen.
             const map = holder && holder.querySelector('.m-map');
@@ -1861,7 +1859,7 @@ module.exports = {
         this.measure();
         this.onResize = () => this.measure();
         if (window.ResizeObserver) {
-            this.mapSizeObserver = new ResizeObserver(() => this.measure());
+            this.mapSizeObserver = moqui.observeContent(this.$refs.frame, this.onResize);
             this.mapSizeObserver.observe(this.$refs.frame);
             this.mapSizeObserver.observe(this.$refs.dock);
             this.$watch(() => !!this.mapConfig, (ready) => this.$nextTick(() => {

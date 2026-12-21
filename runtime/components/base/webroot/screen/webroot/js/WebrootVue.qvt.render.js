@@ -8456,7 +8456,7 @@
               ]))
             }
         } },
-        "m-container-split": { hash: "7ec2b534", make: function (Vue) {
+        "m-container-split": { hash: "ef356ff1", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, renderSlot: _renderSlot, vShow: _vShow, withDirectives: _withDirectives, createElementBlock: _createElementBlock, normalizeStyle: _normalizeStyle, withCtx: _withCtx, createVNode: _createVNode, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
@@ -8465,7 +8465,7 @@
 
               return (_openBlock(), _createElementBlock("div", {
                 ref: "root",
-                class: _normalizeClass(["m-container-split", {'m-split-stacked': _ctx.layout.stacked, 'm-split-right': _ctx.right, 'm-split-selected': _ctx.selected}]),
+                class: _normalizeClass(["m-container-split", {'m-split-stacked': _ctx.layout.stacked, 'm-split-right': _ctx.right, 'm-split-selected': _ctx.selected, 'm-page-fill': !_ctx.height && !_ctx.layout.stacked}]),
                 id: _ctx.id,
                 "data-stacked": _ctx.layout.stacked ? 'true' : 'false'
               }, [
@@ -12408,7 +12408,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-qapps-root": { hash: "ada5b4c7", make: function (Vue) {
+        "m-qapps-root": { hash: "7d09c58f", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, resolveDynamicComponent: _resolveDynamicComponent, vShow: _vShow } = Vue
 
             return function render(_ctx, _cache) {
@@ -12447,7 +12447,6 @@
               const _component_m_shell_tray = _resolveComponent("m-shell-tray")
               const _component_m_call_dock = _resolveComponent("m-call-dock")
               const _component_q_page_container = _resolveComponent("q-page-container")
-              const _component_q_footer = _resolveComponent("q-footer")
               const _component_q_layout = _resolveComponent("q-layout")
               const _component_m_float_layer = _resolveComponent("m-float-layer")
               const _component_m_float_screens = _resolveComponent("m-float-screens")
@@ -13397,6 +13396,31 @@
                                               [_directive_close_popup]
                                             ])
                                           : _createCommentVNode("", true),
+                                        (_ctx.desktopPrinting)
+                                          ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                              key: 10,
+                                              clickable: "",
+                                              onClick: _ctx.configurePrinters
+                                            }, {
+                                              default: _withCtx(() => [
+                                                _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                  default: _withCtx(() => [
+                                                    _createVNode(_component_q_icon, { name: "print" })
+                                                  ]),
+                                                  _: 1
+                                                }),
+                                                _createVNode(_component_q_item_section, null, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(_ctx.desktopPrinting), 1)
+                                                  ]),
+                                                  _: 1
+                                                })
+                                              ]),
+                                              _: 1
+                                            }, 8, ["onClick"])), [
+                                              [_directive_close_popup]
+                                            ])
+                                          : _createCommentVNode("", true),
                                         _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                           clickable: "",
                                           onClick: _ctx.reLoginShowDialog
@@ -13445,7 +13469,15 @@
                                             })
                                           ]),
                                           _: 1
-                                        }, 8, ["href", "data-confirm", "onClick"])
+                                        }, 8, ["href", "data-confirm", "onClick"]),
+                                        _createVNode(_component_q_separator),
+                                        _createElementVNode("a", {
+                                          class: "block text-caption text-center q-pa-sm",
+                                          id: "m-built-on",
+                                          href: "https://www.moqui.org/",
+                                          target: "_blank",
+                                          rel: "noopener"
+                                        }, _toDisplayString(_ctx.shell.builtOn), 1)
                                       ]),
                                       _: 1
                                     })
@@ -13541,7 +13573,7 @@
                       : _createCommentVNode("", true),
                     _createVNode(_component_q_page_container, { id: "m-canvas" }, {
                       default: _withCtx(() => [
-                        _withDirectives(_createVNode(_component_q_page, { class: "q-pa-sm" }, {
+                        _withDirectives(_createVNode(_component_q_page, { class: "q-pa-sm m-layout-page" }, {
                           default: _withCtx(() => [
                             _createVNode(_component_m_subscreens_active)
                           ]),
@@ -13560,23 +13592,7 @@
                           : _createCommentVNode("", true)
                       ]),
                       _: 1
-                    }),
-                    (!_ctx.handheld)
-                      ? (_openBlock(), _createBlock(_component_q_footer, {
-                          key: 2,
-                          bordered: "",
-                          id: "footer",
-                          class: _normalizeClass(["text-caption q-pa-xs", _ctx.$q.dark.isActive ? 'bg-dark text-grey-5' : 'bg-grey-2 text-grey-8'])
-                        }, {
-                          default: _withCtx(() => [
-                            _createElementVNode("div", {
-                              innerHTML: _ctx.shell.footerHtml,
-                              class: "row full-width"
-                            }, null, 8, ["innerHTML"])
-                          ]),
-                          _: 1
-                        }, 8, ["class"]))
-                      : _createCommentVNode("", true)
+                    })
                   ]),
                   _: 1
                 }),

@@ -25,7 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     elsewhere, the user's version kept as a copy that Open the copy opens in Compose (copyRef); a copy whose send was
     discarded stays listed (Open, Delete). None of it on the web. Brand color names and Quasar classes only (style-guide §4.8, §5);
     the m-* inputs for what is typed. -->
-<template><div class="m-inbox-root"><div class="m-inbox column no-wrap" :style="{height: height + 'px'}">
+<template><div class="m-inbox-root m-page-fill"><div class="m-inbox column no-wrap" :style="{height: height + 'px'}">
     <!-- the search line and the view's tools -->
     <div class="row items-center no-wrap q-px-sm q-py-xs q-gutter-x-xs">
         <q-btn v-if="isPhone" flat round dense icon="sym_o_menu" :aria-label="t('Folders')" @click="railDialog = true"><q-tooltip>{{t('Folders')}}</q-tooltip></q-btn>
@@ -2434,14 +2434,7 @@ module.exports = {
         measure() {
             const box = this.$el && this.$el.querySelector ? this.$el.querySelector('.m-inbox') : null;
             if (!box || !box.getBoundingClientRect) return;
-            const top = box.getBoundingClientRect().top + (window.scrollY || 0);
-            const footer = document.querySelector('.q-footer');
-            this.height = Math.max(this.isPhone ? 420 : 480, window.innerHeight - top - (footer ? footer.offsetHeight : 0) - 6);
-            // what still overflows the window (the page's own padding) comes off once it is laid out
-            this.$nextTick(() => {
-                const over = document.documentElement.scrollHeight - window.innerHeight;
-                if (over > 0 && over < 80 && this.height - over >= (this.isPhone ? 420 : 480)) this.height -= over;
-            });
+            this.height = moqui.contentHeight(box, this.isPhone ? 420 : 480);
         },
         syncNow() {
             this.syncBusy = true;
@@ -2746,6 +2739,7 @@ module.exports = {
         this.restoreDocks();
         this.measure();
         this.onResize = () => this.measure();
+        this.layoutObserver = moqui.observeContent(this.$el, this.onResize);
         window.addEventListener('resize', this.onResize);
         document.addEventListener('keydown', this.onShift, true);
         document.addEventListener('keyup', this.onShift, true);
@@ -2768,6 +2762,7 @@ module.exports = {
     beforeUnmount() {
         if (this.outboxOff) this.outboxOff();
         window.removeEventListener('resize', this.onResize);
+        if (this.layoutObserver) this.layoutObserver.disconnect();
         document.removeEventListener('keydown', this.onShift, true);
         document.removeEventListener('keyup', this.onShift, true);
         if (this.unregisterKeys) this.unregisterKeys();

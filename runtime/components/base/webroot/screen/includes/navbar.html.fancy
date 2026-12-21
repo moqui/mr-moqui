@@ -21,6 +21,10 @@ ${raw(sri.renderInlineText(navbarItem))}
 </#list>
 </ul></details>
 <button type="button" data-theme-toggle data-pref-url="${sri.buildUrl("/apps/setPreference").url}" title="${ec.l10n.localize("Switch Dark/Light")}"><i class="fa fa-adjust"></i></button>
-<a class="logout" data-btn="danger" href="${sri.buildUrl("/Login/logout").url}" title="${ec.l10n.localize("Logout")} ${userName}"><i class="fa fa-power-off"></i></a>
+<details id="account-menu" class="menu"><summary title="${ec.l10n.localize("Account")}"><i class="fa fa-user"></i> ${userName || ec.l10n.localize("Account")}</summary>
+<ul>
+<li><a class="logout" href="${sri.buildUrl("/Login/logout").url}"><i class="fa fa-power-off"></i> ${ec.l10n.localize("Logout")}</a></li>
+<li class="built-on"><a href="https://www.moqui.org/" target="_blank" rel="noopener">${ec.resource.expand('Built on MR Moqui ${ec.factory.moquiVersion}', '')}</a></li>
+</ul></details>
 </div>
 </nav></header>

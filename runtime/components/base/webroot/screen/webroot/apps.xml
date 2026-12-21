@@ -16,7 +16,6 @@ along with this software (see the LICENSE.md file). If not, see
         require-authentication="false" screen-theme-type-enum-id="STT_INTERNAL" default-menu-title="Applications">
     <!-- NOTE: require-authentication=false is required to allow sub-screens to decide. -->
 
-    <transition name="ScreenTree"><default-response url="../ScreenTree"/></transition>
     <transition name="setPreference">
         <parameter name="preferenceKey"/><parameter name="preferenceValue"/>
         <actions><script><![CDATA[
@@ -181,16 +180,5 @@ along with this software (see the LICENSE.md file). If not, see
 
             <subscreens-active/>
         </container></container>
-
-        <section name="BottomNavSection" condition="hideNav != 'true'"><widgets>
-            <container id="footer"><render-mode><text type="html"><![CDATA[
-                <#assign footerItemList = sri.getThemeValues("STRT_FOOTER_ITEM")>
-                <div id="apps-footer-content">
-                    <#list footerItemList as footerItem>
-                        ${raw(sri.renderInlineText(footerItem))}
-                    </#list>
-                </div>
-            ]]></text></render-mode></container>
-        </widgets></section>
     </widgets>
 </screen>

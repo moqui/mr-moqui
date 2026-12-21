@@ -13,10 +13,8 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <entity-facade-xml type="seed">
-    <!-- Let all users use the ScreenTree (add other webroot screens here as needed) -->
-    <moqui.security.ArtifactGroup artifactGroupId="SCREEN_TREE" description="Screen Tree (via root screen)"/>
-    <moqui.security.ArtifactGroupMember artifactGroupId="SCREEN_TREE" artifactName="component://webroot/screen/webroot/apps/ScreenTree.xml"
-            artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
+    <!-- Shared grant for the application list and browser terminal -->
+    <moqui.security.ArtifactGroup artifactGroupId="SCREEN_TREE" description="Application list and terminal"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="SCREEN_TREE" artifactName="component://webroot/screen/webroot/apps/AppList.xml"
             artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
     <!-- the browser terminal, for every user; each screen it opens is still checked as the user -->

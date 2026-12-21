@@ -6944,8 +6944,8 @@
         return { stacked, side, min, max: width > 0 ? max : Math.max(sideWidth, min) * 3 };
     };
 
-    // The height of a split's panes side by side: the height attribute when given, else the viewport below the split's top (less
-    // a margin, at least 360 px), so the side list and the main pane each scroll in their own pane and the page does not; none
+    // The height of a split's panes side by side: the height attribute when given, else the viewport below the split's top (at
+    // least 360 px by default), so the side list and the main pane each scroll in their own pane and the page does not; none
     // when stacked, where the page scrolls. Pure, for the node tests.
     moqui.splitHeight = (options) => {
         if (options.stacked) return undefined;
@@ -6953,7 +6953,7 @@
         const viewport = Number(options.viewport) || 0;
         if (viewport <= 0) return undefined;
         const top = Math.max(0, Number(options.top) || 0);
-        return Math.max(360, Math.round(viewport - top - (Number(options.margin) >= 0 ? Number(options.margin) : 16))) + "px";
+        return Math.max(options.minHeight ?? 360, viewport - top - (Number(options.margin) || 0)) + "px";
     };
 
     // container-split (style-guide §3.8): a q-splitter with the side at side-width px from 1024 px, draggable between 200 px and what
@@ -6964,10 +6964,10 @@
         name: "mContainerSplit",
         props: { id: String, sideWidth: { type: [Number, String], default: 320 }, minMain: { type: [Number, String], default: 480 },
             sidePosition: { type: String, default: "left" }, selectParameter: String, backText: String, height: String },
-        data() { return { width: 0, side: null, observer: null, saveTimer: null, viewTop: 0, viewport: 0, onResize: null }; },
+        data() { return { width: 0, side: null, observer: null, saveTimer: null, viewport: 0, onResize: null }; },
         template:
             '<div ref="root" class="m-container-split" :id="id" :data-stacked="layout.stacked ? \'true\' : \'false\'"' +
-                    ' :class="{\'m-split-stacked\': layout.stacked, \'m-split-right\': right, \'m-split-selected\': selected}">' +
+                    ' :class="{\'m-split-stacked\': layout.stacked, \'m-split-right\': right, \'m-split-selected\': selected, \'m-page-fill\': !height && !layout.stacked}">' +
                 '<q-splitter :model-value="layout.side" @update:model-value="drag" unit="px" :limits="[layout.min, layout.max]" :reverse="right"' +
                         ' :disable="layout.stacked" :style="paneHeight ? {height: paneHeight} : undefined" separator-class="m-split-separator">' +
                     '<template v-slot:before>' +
@@ -6996,7 +6996,7 @@
                 const value = (this.$root.currentParameters || {})[this.selectParameter];
                 return value !== undefined && value !== null && String(value) !== "";
             },
-            paneHeight() { return moqui.splitHeight({ stacked: this.layout.stacked, height: this.height, top: this.viewTop, viewport: this.viewport }); },
+            paneHeight() { return moqui.splitHeight({ stacked: this.layout.stacked, height: this.height, minHeight: 0, viewport: this.viewport }); },
             showSide() { return !this.layout.stacked || !this.selectParameter || !this.selected; },
             showMain() { return !this.layout.stacked || !this.selectParameter || this.selected; },
             backShown() { return this.layout.stacked && !!this.selectParameter && this.selected; },
@@ -7018,8 +7018,7 @@
             measure() {
                 const el = this.$refs.root;
                 if (!el || !el.getBoundingClientRect) return;
-                this.viewTop = el.getBoundingClientRect().top + (root.scrollY || root.pageYOffset || 0);
-                this.viewport = root.innerHeight || 0;
+                this.viewport = moqui.contentHeight(el, 360);
             },
             back() {
                 const current = Object.assign({}, this.$root.currentParameters || {});
@@ -7040,7 +7039,7 @@
             this.width = el.clientWidth;
             this.measure();
             if (root.ResizeObserver) {
-                this.observer = new root.ResizeObserver(() => { this.width = el.clientWidth; this.measure(); });
+                this.observer = moqui.observeContent(el, () => { this.width = el.clientWidth; this.measure(); });
                 this.observer.observe(el);
             }
             this.onResize = () => this.measure();
@@ -11814,8 +11813,8 @@
     // The application component. Its template is the markup of the page shell (WebrootVue.qvt.html.fancy), which Vue takes from
     // the element it mounts on.
     // The shell of /qapps: the layout, the navigation and the re-login dialog. It is the root's template, kept as a component so it is precompiled
-    // with the others; the text the server knows (the theme's logo, title and footer, the labels in the user's language, the logout URL) comes in
-    // config.shell and config.labels. The footer items of the theme are HTML that is not compiled by Vue.
+    // with the others; the text the server knows (the theme's logo, title and attribution, the labels in the user's language, the logout URL) comes in
+    // config.shell and config.labels.
     component("m-qapps-root", {
         template:
         "<q-layout view=\"hHh LpR fFf\">\n" +
@@ -11994,6 +11993,10 @@
         "                    <q-item-section avatar><q-icon name=\"palette\"></q-icon></q-item-section>\n" +
         "                    <q-item-section>{{labels.appearance}}…</q-item-section>\n" +
         "                </q-item>\n" +
+        "                <q-item v-if=\"desktopPrinting\" clickable v-close-popup @click=\"configurePrinters\">\n" +
+        "                    <q-item-section avatar><q-icon name=\"print\"></q-icon></q-item-section>\n" +
+        "                    <q-item-section>{{desktopPrinting}}</q-item-section>\n" +
+        "                </q-item>\n" +
         "                <q-item clickable v-close-popup @click=\"reLoginShowDialog\">\n" +
         "                    <q-item-section avatar><q-icon name=\"autorenew\"></q-icon></q-item-section>\n" +
         "                    <q-item-section>{{labels.reLogin}}</q-item-section>\n" +
@@ -12003,6 +12006,8 @@
         "                    <q-item-section avatar><q-icon name=\"logout\" color=\"negative\"></q-icon></q-item-section>\n" +
         "                    <q-item-section class=\"text-negative\">{{labels.logout}}</q-item-section>\n" +
         "                </q-item>\n" +
+        "                <q-separator></q-separator>\n" +
+        "                <a class=\"block text-caption text-center q-pa-sm\" id=\"m-built-on\" href=\"https://www.moqui.org/\" target=\"_blank\" rel=\"noopener\">{{shell.builtOn}}</a>\n" +
         "            </q-list></q-menu>\n" +
         "        </q-btn>\n" +
         // the Assist toggle, rightmost (WebrootAssist.js, for a user who may use it); its right q-drawer (view LpR) below, the
@@ -12030,16 +12035,13 @@
         "\n" +
         "    <q-page-container id=\"m-canvas\">\n" +
         // an Assist canvas takes the page while the drawer stays docked; the page stays mounted under it (WebrootAssist.js)
-        "        <q-page v-show=\"!assistCanvasShown\" class=\"q-pa-sm\"><m-subscreens-active></m-subscreens-active></q-page>\n" +
+        "        <q-page v-show=\"!assistCanvasShown\" class=\"q-pa-sm m-layout-page\"><m-subscreens-active></m-subscreens-active></q-page>\n" +
         "        <m-assist-canvas v-if=\"assistOn\"></m-assist-canvas>\n" +
         "        <m-shell-tray v-if=\"trayTabs.length\"></m-shell-tray>\n" +
         // calls: the ring bar, the LiveCall window and the call's audio on every screen (WebrootCall.js)
         "        <m-call-dock v-if=\"callsOn\"></m-call-dock>\n" +
         "    </q-page-container>\n" +
         "\n" +
-        "    <q-footer v-if=\"!handheld\" bordered id=\"footer\" class=\"text-caption q-pa-xs\" :class=\"$q.dark.isActive ? 'bg-dark text-grey-5' : 'bg-grey-2 text-grey-8'\">\n" +
-        "        <div v-html=\"shell.footerHtml\" class=\"row full-width\"></div>\n" +
-        "    </q-footer>\n" +
         "</q-layout>\n" +
         // the floating windows (WebrootFloats.js, plans/archive/Terminal-Fancy.md §10.1): outside #m-canvas and over
         // the layout, below the dialogs, menus and notices; what floats is its owner's content, moved into a window's
@@ -12114,6 +12116,7 @@
                 lastNavTime: Date.now(), loading: 0, currentLoadRequest: null, menuLoadGeneration: 0, menuAnswered: 0, historyUrl: null, activeContainers: {}, urlListeners: [],
                 moquiSessionToken: config.sessionToken || "", appHost: config.appHost || "", appRootPath: config.appRootPath || "", userId: config.userId || "",
                 username: config.username || "", locale: config.locale || "en", userFullName: config.userFullName || "",
+                desktopPrinting: config.userId && root.moquiDesktop?.printing ? locText("Desktop printers…") : "",
                 terminalUrl: config.terminalUrl || "", pushOn: !!(config.userId && moqui.push && !root.moquiDesktop),
                 reLoginShow: false, reLoginPassword: null, reLoginMfaData: null, reLoginOtp: null,
                 notificationClient: null, sessionTokenBc: null, qzVue: null, leftOpen: !!config.leftOpen, leftMini: !!config.leftMini,
@@ -12130,7 +12133,7 @@
                 quickCreateShow: false, quickCreateUrl: "", quickCreateTitle: "", pageContext: null, browseOpenedTray: false, keysHelpShow: false, appearanceShow: false,
                 // the list a record was opened from, for [ and ] (moqui.recordWalk), kept for the tab
                 recordWalk: recordWalk.load(),
-                shell: Object.assign({ logoUrl: "", title: "", logoutUrl: "/Login/logout", footerHtml: "" }, config.shell), labels: Object.assign({}, qvt.shellLabels, config.labels)
+                shell: Object.assign({ logoUrl: "", title: "", logoutUrl: "/Login/logout", builtOn: "" }, config.shell), labels: Object.assign({}, qvt.shellLabels, config.labels)
             };
         },
         // the page's screen for inject: ["mScreen"] (moqui.urlScreen; a container provides its own): the current path and parameters
@@ -12768,6 +12771,10 @@
             setPreference(key, value) {
                 return moqui.request(this.appRootPath + "/apps/setPreference", { method: "POST", params: { moquiSessionToken: this.moquiSessionToken, preferenceKey: key, preferenceValue: value } })
                     .catch(moqui.handleAjaxError);
+            },
+            async configurePrinters() {
+                try { await root.moquiDesktop.printing.configure(); }
+                catch (err) { this.$q.notify({ type: "negative", message: err?.message || String(err) }); }
             },
             // Logout ends this browser's Web Push subscription first, so the next user of the device gets none of this
             // user's pushes; bounded by moqui.push.beforeLogout. It closes the page's crypto store too (WebrootCrypto.js), and

@@ -507,6 +507,20 @@ test("the forms of the screen context: forms with their fields, lists with rows 
 });
 
 // The root's options as a plain object, with its computed properties as getters over it.
+test("only a signed-in desktop shell can configure printers and a host error is shown", async () => {
+    const previous = window.moquiDesktop, messages = [];
+    try {
+        delete window.moquiDesktop;
+        assert.equal(makeRoot({userId: "sample"}).desktopPrinting, "");
+        window.moquiDesktop = { printing: { configure: async () => { throw new Error("Printer unavailable"); } } };
+        assert.equal(makeRoot({}).desktopPrinting, "");
+        const vm = makeRoot({userId: "sample"}, { $q: { notify: (msg) => messages.push(msg) } });
+        assert.ok(vm.desktopPrinting);
+        await vm.configurePrinters();
+        assert.deepEqual(messages, [{type: "negative", message: "Printer unavailable"}]);
+    } finally { window.moquiDesktop = previous; }
+});
+
 const makeRoot = (config, extra) => {
     const options = qvt.rootOptions(Object.assign({ basePath: "/apps", linkBasePath: "/qapps", appRootPath: "" }, config));
     const vm = Object.assign(options.data(), { currentPath: "/apps/Hub/Contacts", currentParameters: {} }, extra);
@@ -959,9 +973,8 @@ test("the shell components compile and the header has each element of the design
     // the shell indicators, a chip each, at every density, with responsive labels
     assert.match(shell, /<q-space><\/q-space>\n\n {8}<q-chip v-for="indicator in shellIndicatorList"/);
     assert.match(shell, /<span class="m-shell-indicator-label gt-xs">\{\{indicator.text\}\}<\/span>/);
-    // a handheld screen: no drawer, menu button, launcher or footer; of the header's buttons only the account; the title at every width
+    // a handheld screen: no drawer, menu button, or launcher; of the header's buttons only the account; the title at every width
     assert.match(shell, /<q-drawer v-if="!handheld"/);
-    assert.match(shell, /<q-footer v-if="!handheld"/);
     assert.match(shell, /<q-btn v-if="!handheld" flat round dense icon="menu"/);
     assert.match(shell, /<q-btn v-if="!handheld" flat dense no-caps id="m-launcher"/);
     assert.match(shell, /<template v-if="!handheld">\n {8}<q-btn flat dense no-caps id="m-search"/);

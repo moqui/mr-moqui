@@ -95,9 +95,9 @@ function build(ec, sri, options) {
         preferences: preferences, moquiVersion: ec.factory.moquiVersion, quasar: quasarConfig,
         avatarUrl: avatarList.length ? String(avatarList[0]) : '',
         qvt: { build: staticOnly ? 'runtime' : 'compiler', handles: staticOnly ? ['static-template'] : ['merged-fragment', 'static-template'] },
-        // the shell (m-qapps-root): the theme's logo, title and footer, the logout URL, and its labels in the user's language
+        // the shell (m-qapps-root): the theme's logo, title and attribution, the logout URL, and its labels in the user's language
         shell: { logoUrl: logoList.length ? sri.buildUrl(logoList[0]).url : '', title: titleList.length ? ec.resource.expand(titleList[0], '') : '',
-            logoutUrl: sri.buildUrl('/Login/logout').url, footerHtml: sri.getThemeValues('STRT_FOOTER_ITEM').map((item) => sri.renderInlineText(item)).join('') },
+            logoutUrl: sri.buildUrl('/Login/logout').url, builtOn: ec.resource.expand('Built on MR Moqui ${ec.factory.moquiVersion}', '') },
         labels: { sendCodeTo: ec.l10n.localize('Send code to'), documentation: ec.l10n.localize('Documentation'), notifyHistory: ec.l10n.localize('Notify History'),
             screenHistory: ec.l10n.localize('Screen History'), account: ec.l10n.localize('Account'), welcome: ec.l10n.localize('Welcome'),
             logout: ec.l10n.localize('Logout'), switchDarkLight: ec.l10n.localize('Switch Dark/Light'), reLogin: ec.l10n.localize('Re-Login'),

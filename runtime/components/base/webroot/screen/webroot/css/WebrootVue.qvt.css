@@ -150,6 +150,8 @@ a { color:var(--m-link); text-decoration:none; }
    In light mode the page is white and the panels are white with only a hairline border, so they do not stand out (dark mode
    already separates them by the tint step of the panel over the body). Put the light-mode content on a light gray ground and
    give the white panels a soft shadow, the standard app-frame elevation. */
+/* Ordinary pages keep their padding. A full-height pane ends at the bottom of its scroll container. */
+:is(.m-layout-page, .m-float-screen):has(.m-page-fill, .m-dev-workspace) { padding-bottom:0 !important; }
 body:not(.body--dark) .q-page { background:var(--m-page-bg); background-image:var(--m-page-bg-image, none); }
 .m-container-box, .m-number-card, .m-nav-card, .m-card, .q-table__card { box-shadow:var(--m-card-shadow, 0 1px 2px rgba(0,0,0,.05), 0 1px 3px rgba(0,0,0,.08)) !important; } /* the panels are q-card--flat no-shadow, which is !important */
 
@@ -268,7 +270,7 @@ body.m-drawer-resizing .q-drawer, body.m-drawer-resizing .q-page-container, body
 .m-palette .q-item__section--avatar.m-palette-icon { min-width:32px; }
 .m-palette .q-item.m-palette-active { color:inherit; background:color-mix(in srgb, var(--q-primary) 12%, transparent); }
 .body--dark .m-palette .q-item.m-palette-active { background:color-mix(in srgb, var(--q-primary) 24%, transparent); }
-/* the tray panel: at the right of the canvas between the header and the footer, over the screen; the full width on a phone */
+/* the tray panel: at the right of the canvas below the header, over the screen; the full width on a phone */
 .q-page-sticky.m-tray-sticky { z-index:1000; align-items:stretch; justify-content:flex-end; max-width:100%; }
 .m-tray { width:400px; max-width:100%; height:100%; border-top:none; border-bottom:none; border-right:none; }
 @media (max-width: 599.98px) { .q-page-sticky.m-tray-sticky, .m-tray { width:100%; } }
@@ -625,13 +627,12 @@ ul.float-plain.condensed li { margin: 0 4px 0 0; padding: 4px; }
     *, *:before, *:after { background: transparent none !important; }
     body { background: white none !important; font-size: 10px; }
 
-    #top, #footer, .q-drawer, .q-tabs, .q-btn, .form-list-nav-row { display: none; }
+    #top, .q-drawer, .q-tabs, .q-btn, .form-list-nav-row { display: none; }
     .q-page-container { padding:0!important; }
 
     tbody>tr:nth-child(even)>td, .tbody .tr:nth-child(even)>.td { background-color: #EEEEEE !important; }
 }
 
-.ScreenTreeNested { margin: 4px 0 4px 12px; padding: 0 0 0 12px; border-left: 1px dashed lightgrey; }
 
 /* container-box, container-panel, hover image and widget details the macros write */
 .m-container-box.m-box-primary { border-left: 3px solid var(--q-primary); }
@@ -877,9 +878,9 @@ form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
 .m-chat-phone .m-chat-composer .m-rich-text-content { min-height:0; padding:11px 18px; }
 .m-chat-phone .m-chat-composer .m-rich-text-editor { min-height:0; }
 
-/* The single-room mode (Chat's single=true): the page is the room. No header, drawer or footer of the page (m-qapps-root's or
+/* The single-room mode (Chat's single=true): the page is the room. No header or drawer of the page (m-qapps-root's or
    the client's shell), no padding round it, and a composer of attach, emoji and Send. */
-body.m-chat-single .q-header, body.m-chat-single .q-footer, body.m-chat-single .q-drawer-container { display:none !important; }
+body.m-chat-single .q-header, body.m-chat-single .q-drawer-container { display:none !important; }
 body.m-chat-single .q-page-container { padding:0 !important; }
 body.m-chat-single .q-page-container > .q-page { padding:0 !important; }
 .m-chat-single-room .m-chat-sticker-btn, .m-chat-single-room .m-chat-poll-btn, .m-chat-single-room .m-chat-card-btn-open,
@@ -1593,7 +1594,7 @@ button.m-report-native.m-report-cell-filter { min-height:0; margin:0; padding:0;
 .m-terminal-dot-error { background:var(--q-negative); opacity:1; }
 .m-terminal-dot-ended { background:transparent; border:1px solid var(--m-text-muted); }
 /* the Terminal's pop-out window: one session, no shell chrome (Terminal-Fancy §10.4) */
-body.m-terminal-solo #top, body.m-terminal-solo #footer, body.m-terminal-solo .q-drawer, body.m-terminal-solo .m-float-layer,
+body.m-terminal-solo #top, body.m-terminal-solo .q-drawer, body.m-terminal-solo .m-float-layer,
 body.m-terminal-solo .m-terminal-pane-header { display:none !important; }
 body.m-terminal-solo .q-page-container { padding:0 !important; }
 .m-terminal-search { border-bottom:1px solid var(--m-border, rgba(0,0,0,.12)); }
