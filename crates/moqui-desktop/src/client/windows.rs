@@ -106,7 +106,7 @@ const SHELL_PERMISSIONS: [&str; 58] = [
 /// An app window's: the sockets of its page, the screen share picker of a call in it (capture.rs), the outbox and drafts of its account (which reach nothing its requests do
 /// not), the vault module the app runs for its account (V5), and the notification plugin's check its
 /// `window.Notification` makes.
-const APP_PERMISSIONS: [&str; 24] = [
+const APP_PERMISSIONS: [&str; 25] = [
     "allow-socket-open",
     "allow-socket-send",
     "allow-socket-close",
@@ -122,6 +122,7 @@ const APP_PERMISSIONS: [&str; 24] = [
     "allow-draft-remove",
     "allow-file-save",
     "allow-open-in-shell",
+    "allow-desktop-print",
     "allow-vault-call",
     "allow-vault-memory",
     "allow-capture-sources",
@@ -208,6 +209,14 @@ impl ShellHost for DesktopShell {
     /// Clear the shell window's HTTP cache and cookies, where the server's answers the shell showed may be kept: its
     /// own profile's only, as the app windows' and the web tabs' are their accounts' own.
     fn clear_http_cache(&self) {
+        if let Some(client) = self.app.try_state::<Client>() {
+            let accounts = moqui_lib::sync::lock(client.core.accounts());
+            let kept = accounts.list().iter().map(|acc| acc.id.clone()).collect::<Vec<_>>();
+            drop(accounts);
+            // An in-flight print can be awaiting a native prompt. Do not block the UI thread.
+            let app = self.app.clone();
+            tauri::async_runtime::spawn_blocking(move || crate::printing::host::forget_removed(&app, &kept));
+        }
         if let Some(window) = self.app.get_webview_window(super::SHELL_WINDOW) {
             if let Err(err) = window.clear_all_browsing_data() {
                 tracing::error!("The shell's HTTP cache was not cleared: {err}");
@@ -591,6 +600,7 @@ pub(crate) fn old_browser_folders(root: &Path, kept: &[String]) -> Vec<PathBuf> 
 /// Delete the profiles of accounts removed since the last run (Chromium's folder is `<cache>/<identifier>/cef`,
 /// tauri-runtime-cef's default, which this app does not change); one that will not go is logged and the rest go on.
 pub(crate) fn forget_old_profiles(app: &AppHandle, kept: &[String]) {
+    crate::printing::host::forget_removed(app, kept);
     let root = match app.path().app_cache_dir() {
         Ok(cache) => cache.join("cef"),
         Err(err) => {

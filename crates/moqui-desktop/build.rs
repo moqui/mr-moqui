@@ -40,6 +40,7 @@ fn main() {
         "set_counts",
         "set_presence",
         "open_external",
+        "desktop_print",
         "node_setup_secret",
         "secure_screen",
         "capture_sources",

@@ -246,6 +246,8 @@ fn an_app_window_may_have_the_shell_show_a_comms_screen_of_its_own_current_accou
 
 #[test]
 fn only_app_windows_open_a_screen_in_the_shell_and_leave_it_the_crypto_device() {
+    assert!(APP_PERMISSIONS.contains(&"allow-desktop-print"));
+    assert!(!SHELL_PERMISSIONS.contains(&"allow-desktop-print"));
     assert!(APP_PERMISSIONS.contains(&"allow-open-in-shell"));
     assert!(!SHELL_PERMISSIONS.contains(&"allow-open-in-shell"));
     let script = app_window_script("a1", &["gone".to_string()]).unwrap();

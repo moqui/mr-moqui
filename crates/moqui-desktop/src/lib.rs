@@ -30,6 +30,7 @@ mod download;
 mod node;
 mod os;
 mod pdf;
+mod printing;
 mod runtime_dir;
 mod scheme;
 mod splash;

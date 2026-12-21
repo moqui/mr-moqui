@@ -131,6 +131,21 @@ origin (and on a client's, [Client of a server](#client-of-a-server)), and the w
   renamed when whole, a notification, and the page left as it is; a scheme's answer is whole, so Chromium's download
   would hold it in memory.
 
+### Direct shipment printing
+
+Use **Desktop printers…** in the signed-in account menu to select Main and Label queues and test
+them with a sample page. On Linux and macOS, install the CUPS clients (`lpstat` and `lp`). Windows
+uses Windows PowerShell, the system PDF renderer, GDI and the RAW spooler. Check the stock in the
+driver before printing. Test Label uses 4 × 6 inches. Enable ZPL II only for a compatible raw queue.
+A carrier label that uses unsupported printer commands must be downloaded.
+
+The node and a signed-in remote app window get `moquiDesktop.printing` with `settings`, `configure`,
+`setDestination` and `submit`. Only the active account can authorize a queue or automatic printing.
+The host fetches each allowed shipment file with the account's credentials. PNG needs the physical
+width and height. Automatic jobs use the issued label ID once per account on the workstation. An
+uncertain submission requires checking the queue before manually reprinting. A queue receipt
+confirms submission only. Web tabs and the bundled client home have no desktop printing command.
+
 ## Client of a server
 
 `src/client/` and `shell/`, on [moqui-client](../moqui-client/README.md) and the Tauri glue it shares with the mobile app
