@@ -163,6 +163,8 @@ pub struct ServerSync {
     /// `server.features.placeRef`: Maps' `savePlace` keeps a place once by its `clientRef`, so a place saved offline
     /// may be queued (`map-place`, plans/archive/Maps-Offline.md §2.5).
     pub place_ref: bool,
+    /// The server saves named window layouts idempotently by clientRef.
+    pub window_layouts: bool,
     /// `server.features.webHosts`: the hosts a server page may ask the app to reach (the mobile app's
     /// `moquiDesktop.webRequest`), from the server's `client-pages@web-hosts`; none allows nothing.
     pub web_hosts: Vec<String>,
@@ -187,6 +189,7 @@ impl ServerSync {
             client_api: server_client_api(config),
             internal_send_ref: features["internalSendRef"].as_bool() == Some(true),
             place_ref: features["placeRef"].as_bool() == Some(true),
+            window_layouts: features["windowLayouts"].as_bool() == Some(true),
             mail_uncovered: strings(&features["mailChangesUncovered"]),
             web_hosts: strings(&features["webHosts"]),
             media_hosts: strings(&features["mediaHosts"]),

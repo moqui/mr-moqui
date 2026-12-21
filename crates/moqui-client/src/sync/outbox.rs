@@ -294,6 +294,9 @@ pub fn kinds_json(server: &ServerSync) -> Value {
     if server.syncs() {
         kinds.extend(MESSAGE_KINDS);
     }
+    if server.syncs() && server.window_layouts {
+        kinds.push(super::layout::KIND);
+    }
     if server.place_queue() {
         kinds.push(MAP_PLACE);
     }
@@ -499,6 +502,13 @@ pub fn check_with(
                 json!({ "clientRef": id, "fields": kept_fields, "files": [] }),
                 now_ms,
             )
+        }
+        super::layout::KIND => {
+            if !server.window_layouts || !files.is_empty() {
+                return Err("Cannot queue this layout change".into());
+            }
+            let (id, target, kept) = super::layout::check(payload)?;
+            (id, target, kept, now_ms)
         }
         MAP_PLACE => {
             if !server.place_queue() {
@@ -1058,6 +1068,16 @@ pub(crate) fn add(store: &Store, mut op: OutboxOp) -> Result<(OutboxOp, bool), S
                 return Ok((kept, false));
             }
             let list = store.outbox_list();
+            if op.kind == super::layout::KIND {
+                // Two rapid edits may have the same timestamp or see a clock adjustment. Their
+                // random clientRefs must never break the order of dependent saves to this layout.
+                for prior in list
+                    .iter()
+                    .filter(|other| other.kind == op.kind && other.target == op.target)
+                {
+                    op.created_ms = op.created_ms.max(prior.created_ms.saturating_add(1));
+                }
+            }
             if op.kind == CHAT_READ {
                 let mut seq = payload_of(&op)["lastReadEventSeq"].as_i64().unwrap_or(0);
                 for waiting in list.iter().filter(|other| {

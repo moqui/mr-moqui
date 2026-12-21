@@ -1748,3 +1748,106 @@ fn failed_threads_that_name_none_of_the_operation_put_its_rows_back() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn window_layouts_wait_in_order_and_accepted_edits_update_the_offline_snapshot() {
+    use crate::{offline, sync::layout};
+    let (store, dir) = store("layouts");
+    let kind = offline::classify(layout::LIST, DEFAULT_COMMS_ROOT).unwrap();
+    let cached = || {
+        serde_json::from_slice::<Value>(
+            &offline::answer(&store.lock().unwrap(), kind, layout::LIST, layout::QUERY).unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(cached(), json!({"layouts":[]}));
+    let config = json!({"server":{"clientApi":4,"features":{"windowLayouts":true}}});
+    let features = ServerSync::of(&config);
+    assert!(outbox::kinds_json(&features)["kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|k| k == layout::KIND));
+    let definition = json!({"version":1,"edges":{},"floats":[]}).to_string();
+    let create = json!({"saveAction":"save","clientRef":"z","layoutId":"z","layoutName":"A","definition":definition,"url":"https://invalid"});
+    assert!(check(layout::KIND, &create, &[], NOW).is_err());
+    assert!(outbox::check_with(layout::KIND, &create, &["file".to_string()], NOW, &features).is_err());
+    let queue = |payload: &Value| {
+        let op = outbox::check_with(layout::KIND, payload, &[], NOW, &features).unwrap();
+        add(&store.lock().unwrap(), op).unwrap().1
+    };
+    assert!(queue(&create));
+    assert!(!queue(&create));
+    assert!(queue(
+        &json!({"saveAction":"rename","clientRef":"a","layoutId":"z","layoutName":"B","baseRevision":"z"})
+    ));
+    let server = Server::default();
+    let receipt = |id: &str, reference: &str, conflict, deleted| {
+        ok(json!({"receipt":{
+            "layoutId":id,"revision":reference,"conflict":conflict,"deleted":deleted
+        }}))
+    };
+    server.answer(layout::SAVE, Sent::Offline);
+    run_md5(&server, &store, NOW + 1);
+    let requests = server.take();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].1.contains("clientRef=z") && !requests[0].1.contains("url="));
+    // The application restarts offline. Another account cannot see the unsent work.
+    *store.lock().unwrap() = Store::open(&dir, "b", 1 << 24).unwrap();
+    assert!(store.lock().unwrap().outbox_list().is_empty());
+    assert_eq!(cached(), json!({"layouts":[]}));
+    *store.lock().unwrap() = Store::open(&dir, "a", 1 << 24).unwrap();
+    assert_eq!(store.lock().unwrap().outbox_list().len(), 2);
+    forget(&server, layout::SAVE);
+    server.answer(layout::SAVE, receipt("z", "z", false, false));
+    server.answer(layout::SAVE, receipt("z", "a", false, false));
+    let flushed = run_md5(&server, &store, LATER);
+    assert_eq!(flushed.sent.len(), 2);
+    assert_eq!(flushed.sent[0]["op"], layout::KIND);
+    assert_eq!(flushed.sent[1]["json"]["receipt"]["revision"], "a");
+    let snapshot = cached();
+    for bad in ["[]", "0", "false", r#"{"layouts":["x"]}"#, r#"{"layouts":[{}]}"#] {
+        offline::keep(
+            &store.lock().unwrap(),
+            kind,
+            layout::LIST,
+            layout::QUERY,
+            bad.as_bytes(),
+        );
+        assert_eq!(cached(), snapshot);
+    }
+    assert_eq!(snapshot["layouts"][0]["layoutName"], "B");
+    assert_eq!(snapshot["layouts"][0]["definition"], definition);
+    assert_eq!(snapshot["layouts"][0]["revision"], "a");
+    // Edits made while disconnected can produce a copy and further edits to that copy.
+    assert!(queue(
+        &json!({"saveAction":"save","clientRef":"c","layoutId":"z","baseRevision":"a","layoutName":"C","definition":definition})
+    ));
+    forget(&server, layout::SAVE);
+    server.answer(layout::SAVE, receipt("c", "c", true, false));
+    run_md5(&server, &store, LATER);
+    assert_eq!(cached()["layouts"].as_array().unwrap().len(), 2);
+    assert!(queue(
+        &json!({"saveAction":"delete","clientRef":"d","layoutId":"z","baseRevision":"c"})
+    ));
+    forget(&server, layout::SAVE);
+    server.answer(layout::SAVE, ok(json!({"receipt":{"error":"Stale revision"}})));
+    run_md5(&server, &store, LATER);
+    assert_eq!(state(&store, "d"), Some(OutboxState::Failed));
+    assert_eq!(cached()["layouts"].as_array().unwrap().len(), 2);
+    outbox::retry(&store.lock().unwrap(), "d", LATER + 1).unwrap();
+    forget(&server, layout::SAVE);
+    server.answer(layout::SAVE, receipt("c", "d", false, true));
+    run_md5(&server, &store, LATER + 2);
+    assert_eq!(cached(), snapshot);
+    offline::keep(
+        &store.lock().unwrap(),
+        kind,
+        layout::LIST,
+        layout::QUERY,
+        br#"{"layouts":[]}"#,
+    );
+    assert_eq!(cached(), json!({"layouts":[]}));
+    assert!(offline::answer(&store.lock().unwrap(), kind, layout::LIST, "layoutId=z").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

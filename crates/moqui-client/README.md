@@ -84,7 +84,10 @@ The client's core, what the desktop app's client mode and the mobile app run
   account's server (`open_remote`), and a client's `/notws` frames kept in the store, the heads marked stale on a drop,
   the mirror started and the outbox woken when the shell's opens.
 - `stores`: each account's store, opened when first used and only while the account is kept; `offline`: the comms
-  transitions' answers and rows kept, and answered when the server cannot be reached.
+  transitions' answers and rows kept, and answered when the server cannot be reached. The named layout
+  list is also kept per account. On servers advertising `features.windowLayouts`, `sync::layout` applies
+  each acknowledged `window-layout` change to the list as it leaves the outbox. Unsent changes remain
+  visible through the outbox across restarts.
 - `sync`: `push` (the chat pushes folded into the store, a gap in their numbers noted), `outbox` (the operations and
   drafts, their checks and limits), `flush` (the outbox sent from a thread of its own, with WebrootChat's retry rules,
   conflicts and chunked uploads), `mirror` (the current account's chat and mail read ahead) and `feeds` (the server's

@@ -71,6 +71,7 @@ const PAGE_MAX: u32 = 200;
 pub enum Kind {
     /// The shell's settings, apps or counts, kept by path alone.
     Shell,
+    Layouts,
     ChatData,
     Rooms,
     RoomView,
@@ -85,6 +86,9 @@ pub enum Kind {
 /// The kind of a `GET` of `bare` (the path with no query), under the comms app `comms_root`; none for a request whose
 /// answer is not kept.
 pub fn classify(bare: &str, comms_root: &str) -> Option<Kind> {
+    if bare == crate::sync::layout::LIST {
+        return Some(Kind::Layouts);
+    }
     if crate::cache::PATHS.contains(&bare) {
         return Some(Kind::Shell);
     }
@@ -197,13 +201,18 @@ pub(crate) fn number(value: &Value) -> Option<i64> {
 /// Keep a 200 JSON answer of `kind` to `bare` with `query`: whole, and as rows where they serve offline paging. A
 /// failure is logged and the rest kept: the store only helps.
 pub fn keep(store: &Store, kind: Kind, bare: &str, query: &str, body: &[u8]) {
+    if kind == Kind::Layouts
+        && (kept_query(kind, query) != crate::sync::layout::QUERY || crate::sync::layout::snapshot(body).is_none())
+    {
+        return;
+    }
     if let Err(err) = store.put_answer(bare, &kept_query(kind, query), "application/json", body) {
         tracing::warn!("The answer of {bare} was not kept: {err}");
     }
     if kind == Kind::Compose {
         keep_compose_identities(store, bare, query, body);
     }
-    if kind == Kind::Shell || kind == Kind::Compose {
+    if matches!(kind, Kind::Shell | Kind::Compose | Kind::Layouts) {
         return;
     }
     let Ok(json) = serde_json::from_slice::<Value>(body) else {
@@ -237,7 +246,7 @@ pub fn keep(store: &Store, kind: Kind, bare: &str, query: &str, body: &[u8]) {
         Kind::Inbox => keep_folders(store, &json),
         Kind::MailThreads => keep_threads(store, &params, &json),
         Kind::MailThread => keep_thread(store, &json),
-        Kind::Shell | Kind::Compose => Ok(()),
+        Kind::Shell | Kind::Compose | Kind::Layouts => Ok(()),
     };
     if let Err(err) = kept {
         tracing::warn!("The rows of {bare} were not kept: {err}");
@@ -248,6 +257,14 @@ pub fn keep(store: &Store, kind: Kind, bare: &str, query: &str, body: &[u8]) {
 /// rows where they answer it (a timeline page, a room view, the room list, a folder's threads, a thread), so what pushes
 /// and later pages changed shows; else the kept answer; none when nothing is kept.
 pub fn answer(store: &Store, kind: Kind, bare: &str, query: &str) -> Option<Vec<u8>> {
+    if kind == Kind::Layouts {
+        let key = kept_query(kind, query);
+        return (key == crate::sync::layout::QUERY).then(|| {
+            store
+                .answer(bare, &key)
+                .map_or_else(|| br#"{"layouts":[]}"#.to_vec(), |kept| kept.body)
+        });
+    }
     let params = Params::of(query);
     if kind == Kind::Compose {
         return compose_answer(store, bare, query, &params);

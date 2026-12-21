@@ -337,6 +337,18 @@ fn settle(job: &Job<'_>, op: &OutboxOp, outcome: Outcome, flushed: &mut Flushed)
                     .map(|_| ())
             })
         }
+        Outcome::Done(Some(answer)) if op.kind == super::layout::KIND => {
+            let changed = with(job.store, |store| {
+                store.atomic(|store| {
+                    super::layout::accept(store, op, &answer["receipt"])?;
+                    store.outbox_remove(&op.id).map(|_| ())
+                })
+            });
+            if matches!(changed, Some(Ok(()))) {
+                flushed.sent.push(sent_event(op, answer));
+            }
+            changed
+        }
         Outcome::Done(answer) => {
             if let Some(answer) = answer {
                 flushed.sent.push(sent_event(op, answer));
@@ -556,6 +568,33 @@ fn send_op(job: &Job<'_>, op: &OutboxOp) -> Outcome {
             fields.push(("clientRef".to_string(), op.id.clone()));
             let sent = post_form(job, &format!("{}/send", compose_base(&job.comms_root)), &fields);
             sent_outcome(&sent)
+        }
+        super::layout::KIND => {
+            let params = payload
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_string())))
+                .collect::<Vec<_>>();
+            let sent = post_form(job, super::layout::SAVE, &params);
+            if !is_ok(&sent) {
+                return not_sent(&sent);
+            }
+            let answer = sent.json();
+            if super::layout::confirmed(op, &payload, &answer["receipt"]) {
+                Outcome::Done(Some(answer))
+            } else {
+                Outcome::NotSent(
+                    400,
+                    Some(
+                        answer["receipt"]["error"]
+                            .as_str()
+                            .map(str::to_string)
+                            .or_else(|| errors_of(&answer))
+                            .unwrap_or_else(|| "Missing or invalid layout receipt".into()),
+                    ),
+                )
+            }
         }
         MAP_PLACE => send_place(job, op, &payload),
         SIM_IN => send_sim_in(job, op, &payload),
