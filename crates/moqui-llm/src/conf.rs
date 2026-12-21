@@ -236,6 +236,10 @@ pub fn mask_secret(secret: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EndpointConf {
+    pub(crate) helper_id: Option<String>,
+    pub(crate) helper_queue: Option<u32>,
+    pub(crate) helper_certificate: Option<String>,
+    pub(crate) members: Vec<crate::helpers::pool::Member>,
     pub id: String,
     pub protocol: ProtocolId,
     pub url: String,
@@ -263,6 +267,10 @@ impl EndpointConf {
         Self {
             id: id.into(),
             protocol,
+            helper_id: None,
+            helper_queue: None,
+            helper_certificate: None,
+            members: Vec::new(),
             url: url.into(),
             path: None,
             api_key: None,

@@ -44,6 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="installedList" type="List"/>
             <parameter name="catalogList" type="List"/>
             <parameter name="scriptList" type="List"/>
+            <parameter name="deviceList" type="List"/>
             <parameter name="featureList" type="List"/>
         </out-parameters>
     </service>
@@ -174,6 +175,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="loaded" type="Boolean"/>
             <parameter name="appliedText"/>
             <parameter name="checkedText"><description>When its files were last checked; empty where they are not here.</description></parameter>
+            <parameter name="variantList" type="List"/>
+            <parameter name="activeText"/>
+            <parameter name="comparisonText"/>
             <parameter name="settingList" type="List"/>
             <parameter name="placesItself" type="Boolean"/>
             <parameter name="planList" type="List"/>
@@ -226,12 +230,14 @@ along with this software (see the LICENSE.md file). If not, see
             never the runtime directory, above it or in it other than in the models location, nor another model's
             files location. Whether it is a mount point (another disk's) is recorded as filesMounted: while nothing is
             mounted on it, it is refused. The files are checked against the catalog's hashes there as in the store, and
-            a download writes there. The engine takes it at once, and a change of what the helper reads restarts it
+            filesInPlace Y uses the files read-only, with Remove detaching the reference. N allows downloads and
+            removal of matching catalog files there. The engine takes it at once, and a change of what the helper reads restarts it
             (its loaded models load again at their next use). Refuses a model in no catalog and one being
             downloaded.</description>
         <in-parameters>
             <parameter name="localModelId" required="true"/>
             <parameter name="filesLocation"/>
+            <parameter name="filesInPlace"/>
         </in-parameters>
         <out-parameters>
             <parameter name="filesLocation"/>
@@ -246,7 +252,7 @@ along with this software (see the LICENSE.md file). If not, see
             embedder embeds text (a text a line) and answers its dimensions and the first values of a vector; a
             classifier classifies text among labels (comma or line separated); speech to text transcribes audioFile (WAV
             or Ogg Opus); text to speech speaks text, kept as a WAV at audioLocation (one per user, under the runtime);
-            a chat model answers text as a message (at most 128 tokens, no thinking) with its reply, the time to its
+            a chat model answers text as a message (128 tokens without thinking, or 4096 including low effort reasoning for Glimmer) with its reply, the time to its
             first token and its tokens a second. The rate (texts/s, times real time or tokens/s) is kept per model and
             device in LlmLocalModelSpeed.</description>
         <in-parameters>

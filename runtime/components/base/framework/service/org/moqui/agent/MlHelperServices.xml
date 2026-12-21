@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="get" noun="MlHelpers" type="rust" location="moqui_llm::helpers::get_ml_helpers" transaction="ignore">
+        <description>Last observed status. Viewing the page never wakes a helper.</description>
+        <in-parameters><parameter name="helperId"/></in-parameters>
+        <out-parameters>
+            <parameter name="helpers" type="List"/>
+            <parameter name="members" type="List"/>
+            <parameter name="remoteModels" type="List"/>
+            <parameter name="mayManageHelpers" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="refresh" noun="MlHelpers" type="rust" location="moqui_llm::helpers::refresh_ml_helpers" transaction="ignore" outside-effect="remote-call"/>
+    <service verb="manage" noun="MlHelper" type="rust" location="moqui_llm::helpers::manage_ml_helper" transaction="ignore" outside-effect="remote-call">
+        <description>One audited helper action. Registration persists replacement keys before remote handover.</description>
+        <in-parameters>
+            <parameter name="helperId" required="true"/>
+            <parameter name="operation" required="true"/>
+            <parameter name="description"/>
+            <parameter name="baseUrl"/>
+            <parameter name="appInstanceId"/>
+            <parameter name="environmentId"/>
+            <parameter name="adminPassword"/>
+            <parameter name="model"/>
+            <parameter name="device"/>
+            <parameter name="dtype"/>
+            <parameter name="contextLength" type="Long"/>
+            <parameter name="source"/>
+            <parameter name="filesLocation"/>
+            <parameter name="detach"/>
+            <parameter name="settingsJson"/>
+            <parameter name="vision"/>
+            <parameter name="prompt"/>
+            <parameter name="resetSettings"/>
+            <parameter name="modelId"/>
+            <parameter name="priority" type="Long"/>
+            <parameter name="weight" type="Long"/>
+            <parameter name="disabled"/>
+        </in-parameters>
+        <out-parameters><parameter name="helperResult"/></out-parameters>
+    </service>
+</services>

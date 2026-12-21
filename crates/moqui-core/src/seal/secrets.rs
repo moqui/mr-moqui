@@ -811,6 +811,16 @@ pub fn bootstrap_or_make(
     text(made)
 }
 
+/// Name of a managed ML helper credential, bound to the original URL. Used by registration,
+/// unattended inference and the operational vault's recovery deposit.
+pub fn helper_key_name(id: &str, base: &str, purpose: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "ml-helper-{purpose}-{}",
+        moqui_lib::codec::hex_encode(&Sha256::digest(format!("{id}\0{base}")))
+    )
+}
+
 /// Any secret's handle by name from code with no factory at hand (the host's TLS key lookup): the current execution
 /// context's factory, else the server factory this process booted last ([`get`]). `None` with neither, or on an error
 /// (logged).

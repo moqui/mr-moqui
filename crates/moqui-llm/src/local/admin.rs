@@ -424,13 +424,17 @@ pub fn try_model(
             if message.is_empty() {
                 return Err(LocalError::Invalid("Give a message to answer".to_string()));
             }
-            let request = super::ChatRequest {
+            let mut request = super::ChatRequest {
                 messages: serde_json::json!([{"role": "user", "content": message}]),
                 options: serde_json::json!({"max_tokens": TRY_CHAT_TOKENS, "enable_thinking": false}),
                 images: Vec::new(),
                 affinity: None,
                 caller: None,
             };
+            let glimmer = engine.tool_format(model, &request, call).as_deref() == Some("atem");
+            if glimmer {
+                request.options = serde_json::json!({"max_tokens":4096,"reasoning_effort":"low"});
+            }
             let mut first: Option<Instant> = None;
             let reply = engine.chat(
                 model,
@@ -448,7 +452,11 @@ pub fn try_model(
             // the decode's rate: the tokens after the first over the time after it
             let after_first = first_ms.map_or(elapsed, |ms| (elapsed - ms as f64 / 1000.0).max(1e-6));
             let rate = reply.output.saturating_sub(1).max(1) as f64 / after_first;
-            let text = reply.text.trim().to_string();
+            let text = if glimmer {
+                glimmer_answer(&reply.text)
+            } else {
+                reply.text.trim().to_string()
+            };
             Ok(Tried {
                 summary: format!(
                     "Answered in {:.0} ms ({} prompt tokens, first token at {} ms, {rate:.1} tokens/s): {text}",
@@ -702,6 +710,43 @@ const NOT_BUILT_IN: &str =
 // ---------------------------------------------------------------------------------------------------------------------
 // Bind
 
+/// Compare (name, download bytes, fits comfortably) at the selected context without changing the selection.
+pub(crate) fn comparison_note(candidates: &[(&str, u64, bool)]) -> String {
+    candidates.iter().filter(|(_,_,fits)|*fits).min_by_key(|(_,bytes,_)|*bytes).map_or_else(
+        || "No variant has a confirmed fit. Check available memory and the placement plan before loading.".to_string(),
+        |(name,_,_)| format!("For the smallest download with a comfortable fit, choose {name}. Smaller weights may reduce memory traffic during generation. Actual speed depends on device placement."))
+}
+
+/// Try shows only the final channel, including when the model hits its token budget while thinking.
+fn glimmer_answer(raw: &str) -> String {
+    raw.rsplit("<|eom|>")
+        .find_map(|message| {
+            let message = message.trim_start();
+            message
+                .strip_prefix("<|start|>assistant")
+                .unwrap_or(message)
+                .trim_start()
+                .strip_prefix("to=user<|message|>")
+                .map(|answer| answer.trim_end_matches("<|eot|>").trim())
+        })
+        .filter(|answer| !answer.is_empty())
+        .unwrap_or("No final answer within the token budget")
+        .to_string()
+}
+
+/// Application-defined features may use any mode. The framework's own features have a known contract.
+pub(super) fn mode_problem(feature: &str, mode: &str) -> Option<String> {
+    let wanted = match feature {
+        "embed" => "embed",
+        "classify" => "classify",
+        "transcribe" | "transcribe-live" => "stt",
+        "speak" => "tts",
+        "assist" | "title" | "summarize" | "ai-field" | "text-action" | "auto-approve" => "chat",
+        _ => return None,
+    };
+    (mode != wanted).then(|| format!("Feature {feature} needs a {wanted} model, but the selected model is {mode}"))
+}
+
 /// `bind#LocalModel`: binds `featureId` to built-in model `localModelId` (AgentAdmin), writing the `LlmFeatureBinding`
 /// the Models page edits; the `LlmModel` on the local endpoint that names it is used, or made with its id. Out:
 /// `modelId`.
@@ -727,6 +772,16 @@ pub(crate) fn bind_local_model(parameters: &Parameters, facade: &EntityFacade) -
             "{feature} is not a feature id (letters, digits, '.', '_', ':' and '-')"
         ));
         return Ok(BTreeMap::new());
+    }
+    #[cfg(feature = "ml")]
+    if !is_fake(&id) {
+        let mode = Here::of_current()
+            .and_then(|here| here.catalog.get(&id).map(|entry| entry.mode.name().to_string()))
+            .or(rows::read(facade, &id)?.and_then(|row| row.mode));
+        if let Some(why) = mode.and_then(|mode| mode_problem(&feature, &mode)) {
+            add_error(why);
+            return Ok(BTreeMap::new());
+        }
     }
     let Some(registry) = registry(facade) else {
         return Ok(BTreeMap::new());
@@ -795,6 +850,17 @@ fn ensure_model(
         "description",
         description.map_or_else(|| Value::string(format!("Built-in model {name}")), Value::string),
     );
+    #[cfg(feature = "ml")]
+    if let Some(here) = Here::of_current() {
+        if let Some(entry) = here
+            .catalog
+            .get(name)
+            .filter(|e| e.mode == moqui_ml_meta::catalog::Mode::Chat)
+        {
+            let settings = rows::read(facade, name)?;
+            setup::apply_defaults(&mut row, entry, setup::context_window(entry, settings.as_ref()));
+        }
+    }
     row.create(facade)?;
     Ok(Ok(model_id))
 }
@@ -951,6 +1017,8 @@ mod engine_side;
 mod setup;
 #[cfg(feature = "ml")]
 pub use setup::cannot_run;
+#[cfg(feature = "ml")]
+pub(crate) use setup::plan_lines;
 
 /// `get#BuiltInModels`: the page (AgentAdmin): `hardware`, `installedList`, `catalogList` (each with its fit mark and a
 /// catalog model's download progress), `scriptList` (the components' model scripts), `featureList`, the engine's

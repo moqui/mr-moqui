@@ -1053,18 +1053,34 @@ fn call(
             match super::run::facade_of(&factory) {
                 Ok(facade) => {
                     let llm = super::facade(&factory);
-                    let upstream = Upstream {
-                        llm: &llm,
-                        facade: &facade,
-                        caller: &caller,
-                        target: &target,
-                        prepared: &prepared,
-                        level,
-                        timeout,
-                        local: local_ask.as_ref(),
-                        opened: crate::local::Opened::default(),
-                    };
-                    upstream.run(respond);
+                    let mut identity = json!({"prompt_cache_key":prepared.fields.get("prompt_cache_key")});
+                    namespace_cache_key(&mut identity, &target, &caller);
+                    let members = crate::helpers::pool::ordered(
+                        &target,
+                        identity["prompt_cache_key"].as_str().or(Some(&caller.user_id)),
+                    );
+                    let mut target = target;
+                    let started = Instant::now();
+                    for attempt in 0..members.len().max(1) {
+                        if let Some(endpoint) = members.get(attempt) {
+                            target.endpoint = endpoint.clone();
+                        }
+                        let remaining = timeout.saturating_sub(started.elapsed());
+                        let upstream = Upstream {
+                            llm: &llm,
+                            facade: &facade,
+                            caller: &caller,
+                            target: &target,
+                            prepared: &prepared,
+                            level,
+                            timeout: remaining,
+                            local: local_ask.as_ref(),
+                            opened: crate::local::Opened::default(),
+                        };
+                        if !upstream.run(respond, attempt, attempt + 1 < members.len()) {
+                            break;
+                        }
+                    }
                 }
                 Err(error) => respond.reply(internal(&error, "call")),
             }
@@ -1341,7 +1357,8 @@ struct Outcome {
 }
 
 impl Upstream<'_> {
-    fn run(&self, respond: &mut dyn Respond) {
+    // Only retry a failed connection or refused request, before a stream or body was accepted.
+    fn run(&self, respond: &mut dyn Respond, attempt: usize, has_spare: bool) -> bool {
         let body = match (self.local, self.prepared.kind) {
             (Some(ask), _) => {
                 // the cache's namespace: the caller's client (or key) and the request's own key or end user; within it a
@@ -1381,6 +1398,7 @@ impl Upstream<'_> {
             Kind::Chat | Kind::Responses => self.target.endpoint.request_url(),
         };
         let mut record = CallRecord::new(CallSource::Gateway, self.target);
+        record.attempt = u32::try_from(attempt + 1).unwrap_or(u32::MAX);
         record.user_id = Some(self.caller.user_id.clone());
         record.client_id = self.caller.client.as_ref().map(|client| client.client_id.clone());
         let log_content = self.llm.conf().content_log.enabled;
@@ -1438,6 +1456,15 @@ impl Upstream<'_> {
                 self.target.model.id
             );
         }
+        if has_spare
+            && !cancel.is_canceled()
+            && started.elapsed() < self.timeout
+            && outcome.reply.is_some()
+            && outcome.error.as_ref().is_some_and(|e| e.class.is_retryable())
+            && outcome.status.is_none_or(|s| !(200..300).contains(&s))
+        {
+            return true;
+        }
         if let Some(reply) = outcome.reply.take() {
             respond.reply(reply);
         } else if let Some((content_type, bytes)) = outcome.audio.take() {
@@ -1450,6 +1477,7 @@ impl Upstream<'_> {
                 }
             }
         }
+        false
     }
 
     /// The usage and finish of a whole response, as the protocol's decoder reads it.

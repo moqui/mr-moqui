@@ -126,8 +126,11 @@ feature("A catalog model's files location is ML_MODEL_ADMIN's, refused outside w
             const set = store(own)
             const setRow = findRow()
             const setText = filesText(call("get#BuiltInModels", {}))
+            const readOnly = call("store#LocalModelFilesLocation", {localModelId: id, filesLocation: own, filesInPlace: "Y"})
+            const blocked = call("download#LocalModel", {localModelId: id})
+            const detached = call("remove#LocalModel", {localModelId: id})
             const cleared = store("")
-            return {refused, set, setLocation: setRow ? setRow.filesLocation : null, setText, cleared,
+            return {refused, set, readOnly, blocked, detached, setLocation: setRow ? setRow.filesLocation : null, setText, cleared,
                 clearedRow: findRow(), clearedText: filesText(call("get#BuiltInModels", {}))}
         })
         ec.artifactExecution.disableAuthz()
@@ -147,6 +150,9 @@ feature("A catalog model's files location is ML_MODEL_ADMIN's, refused outside w
         admin.set.errors == "" && String(admin.set.filesLocation).endsWith("/models/spec-own-files")
         String(admin.setLocation).endsWith("/models/spec-own-files")
         String(admin.setText).includes("spec-own-files (its own location)")
+        admin.readOnly.errors == "" && String(admin.readOnly.filesText).includes("read-only")
+        admin.blocked.errors.includes("read-only")
+        admin.detached.errors == "" && admin.detached.removedText.includes("Detached")
         admin.cleared.errors == "" && admin.clearedRow != null && admin.clearedRow.filesLocation == null
         String(admin.clearedText).endsWith("(the store)")
     }
@@ -209,6 +215,9 @@ feature("The Set up page shows where the model would load or why not yet, and th
     },
     then({setup, cudaHere, nobody, errors, output}) {
         setup.errors == "" && setup.placesItself == true
+        Array.from(setup.variantList || []).length == 4
+        String(setup.comparisonText).includes("tokens") && String(setup.activeText).length > 0
+        output.includes("Compare variants")
         // the plan's answer (a helper running with the files here), else why it has none yet
         Array.from(setup.planList || []).length > 0 || String(setup.planNote).length > 0
         String(setup.helperText).includes("moqui-ml-helper-cuda") || (cudaHere && setup.helperText == null)

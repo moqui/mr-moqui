@@ -196,6 +196,8 @@ impl CallSource {
 /// the provider code sets the timing, the status, the finish, the usage and, for the content log, the bodies.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CallRecord {
+    pub helper_id: Option<String>,
+    pub helper_queue: Option<u32>,
     pub run_id: Option<String>,
     pub step_seq: Option<i64>,
     pub user_id: Option<String>,
@@ -236,6 +238,8 @@ impl CallRecord {
             feature: target.feature.clone(),
             model_id: target.model.id.clone(),
             endpoint_id: target.endpoint.id.clone(),
+            helper_id: target.endpoint.helper_id.clone(),
+            helper_queue: target.endpoint.helper_queue,
             provider_model: target.model.name.clone(),
             protocol: target.endpoint.protocol.as_str().to_string(),
             source,
@@ -293,6 +297,13 @@ fn write_call(
     row.set("featureId", text(&call.feature));
     row.set("modelId", Value::string(&call.model_id));
     row.set("llmEndpointId", Value::string(&call.endpoint_id));
+    if call.helper_id.is_some() {
+        row.set("helperId", text(&call.helper_id));
+        row.set(
+            "helperQueue",
+            call.helper_queue.map_or(Value::Null, |n| Value::I64(i64::from(n))),
+        );
+    }
     row.set("providerModel", Value::string(&call.provider_model));
     row.set("protocol", Value::string(&call.protocol));
     row.set("source", Value::string(call.source.as_str()));

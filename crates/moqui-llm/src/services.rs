@@ -73,6 +73,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     super::constitution::services::register(map)?;
     super::approval::steps::register(map)?;
     super::local::readiness::register(map)?;
+    super::helpers::register(map)?;
     super::local::admin::register(map)?;
     super::skills::services::register(map)
 }
@@ -406,7 +407,7 @@ fn target_of(parameters: &Parameters, facade: &EntityFacade) -> Option<registry:
 const ADMIN_CALL_SECONDS: u64 = 90;
 
 /// The options of an admin call: the current user, a deadline, no re-ask at the output limit, and the call log.
-fn admin_options<'a>(
+pub(crate) fn admin_options<'a>(
     llm: &'a super::LlmFacade,
     facade: &'a EntityFacade,
     source: usage::CallSource,

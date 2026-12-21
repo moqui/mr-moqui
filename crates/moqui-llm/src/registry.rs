@@ -155,6 +155,9 @@ pub struct Want<'a> {
 /// The endpoints, models and bindings in effect.
 #[derive(Clone, Debug, Default)]
 pub struct Registry {
+    pub(crate) managed: BTreeMap<String, Endpoint>,
+    pub(crate) pools: BTreeMap<String, Vec<crate::helpers::pool::Member>>,
+    pub(crate) non_chat: std::collections::BTreeSet<String>,
     pub endpoints: BTreeMap<String, Endpoint>,
     pub models: BTreeMap<String, Model>,
     pub bindings: BTreeMap<String, Binding>,
@@ -215,6 +218,18 @@ impl Registry {
         registry.apply_endpoint_rows(&rows(LLM_ENDPOINT)?);
         registry.apply_model_rows(&rows(LLM_MODEL)?);
         registry.apply_binding_rows(&rows(LLM_FEATURE_BINDING)?);
+        if registry
+            .models
+            .values()
+            .any(|m| m.conf.endpoint == crate::helpers::pool::POOL)
+        {
+            match (rows(crate::helpers::HELPER), rows(crate::helpers::MEMBER)) {
+                (Ok(helpers), Ok(members)) => crate::helpers::pool::populate(&mut registry, &helpers, &members),
+                (Err(error), _) | (_, Err(error)) => registry
+                    .problems
+                    .push(format!("Could not load ML helper pool: {error}")),
+            }
+        }
         // the verdicts only add to the models: without them each has its default
         match rows(LLM_MODEL_CAPABILITY) {
             Ok(rows) => registry.apply_vision_rows(&rows),
@@ -524,9 +539,11 @@ impl Registry {
     /// (protocol `local`), which embeds, classifies and speaks but does not chat yet (plans/archive/Machine-Learning.md
     /// §2.2, M11); such a model is reached by a binding or its id.
     fn chats(&self, model: &ModelConf) -> bool {
-        self.endpoints
-            .get(&model.endpoint)
-            .is_none_or(|endpoint| endpoint.conf.protocol != ProtocolId::Local)
+        !self.non_chat.contains(&model.id)
+            && self
+                .endpoints
+                .get(&model.endpoint)
+                .is_none_or(|endpoint| endpoint.conf.protocol != ProtocolId::Local)
     }
 
     /// The tiers some usable model has, in order: what a client may choose from.
@@ -555,6 +572,22 @@ impl Registry {
         }
         if model.conf.name.is_empty() {
             return Err(Unusable::fault(format!("model {model_id} has no provider model name")));
+        }
+        if model.conf.endpoint == crate::helpers::pool::POOL {
+            let member = self
+                .pools
+                .get(model_id)
+                .and_then(|p| p.iter().find(|m| !local_only || m.endpoint.local));
+            let endpoint = member.and_then(|m| self.managed.get(&m.endpoint.id)).ok_or_else(|| {
+                Unusable::of(
+                    ErrorKind::Conflict,
+                    format!(
+                        "No available {}helper serves {model_id}",
+                        if local_only { "local " } else { "" }
+                    ),
+                )
+            })?;
+            return Ok((model, endpoint));
         }
         let endpoint = self.endpoints.get(&model.conf.endpoint).ok_or_else(|| {
             Unusable::fault(format!(
@@ -585,8 +618,16 @@ impl Registry {
 
     fn target(&self, model_id: &str, reasoning: ReasoningLevel, local_only: bool) -> Result<Target, Unusable> {
         let (model, endpoint) = self.usable(model_id, local_only)?;
+        let mut endpoint = endpoint.conf.clone();
+        if let Some(pool) = self.pools.get(model_id) {
+            endpoint.members = pool
+                .iter()
+                .filter(|m| !local_only || m.endpoint.local)
+                .cloned()
+                .collect();
+        }
         Ok(Target {
-            endpoint: endpoint.conf.clone(),
+            endpoint,
             model: model.conf.clone(),
             reasoning,
             feature: None,

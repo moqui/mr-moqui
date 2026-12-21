@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <default-parameters startDate_poffset="-1" startDate_period="7d"/></search-form-inputs>
                 <!-- the run filter keeps its URL parameter runId (Runs › Model Calls links with it) -->
                 <econdition field-name="agentRunId" from="runId" ignore-if-empty="true"/>
-                <select-field field-name="callId,startDate,userId,featureId,modelId,source,agentRunId,httpStatus,finishReason,errorClass,attempt,firstTokenMs,durationMs,inputTokens,cachedInputTokens,outputTokens,cost,currencyUomId"/>
+                <select-field field-name="callId,startDate,userId,featureId,modelId,helperId,helperQueue,source,agentRunId,httpStatus,finishReason,errorClass,attempt,firstTokenMs,durationMs,inputTokens,cachedInputTokens,outputTokens,cost,currencyUomId"/>
             </entity-find>
             <field name="callId"><header-field title="Call" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
                 <default-field><link url="callDetail" text="${callId}" link-type="anchor"/></default-field></field>
@@ -41,6 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
             </default-field></field>
             <field name="featureId"><header-field title="Feature"><text-find size="8" hide-options="true"/></header-field>
                 <default-field><display/></default-field></field>
+            <field name="helperId"><header-field title="Helper" show-order-by="true"><text-find size="10" hide-options="true"/></header-field><default-field><display/></default-field></field>
             <field name="modelId"><header-field title="Model" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>
                 <default-field><link url="modelDetail" text="${modelId}" link-type="anchor" parameter-map="{modelId:modelId}"/></default-field></field>
             <field name="source"><header-field show-order-by="true"><drop-down allow-empty="true">
@@ -54,6 +55,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <default-field><display/></default-field></field>
             <field name="attempt"><default-field><display/></default-field></field>
             <field name="firstTokenMs"><header-field title="First Token ms"/><default-field><display/></default-field></field>
+            <field name="helperQueue"><header-field title="Queued"/><default-field><display/></default-field></field>
+            <field name="outputRate"><header-field title="Output/s"/><default-field><display text="${outputTokens &amp;&amp; durationMs &gt; 0 ? (1000 * outputTokens / durationMs).toFixed(1) : ''}"/></default-field></field>
             <field name="durationMs"><header-field title="ms" show-order-by="true"/><default-field><display/></default-field></field>
             <field name="inputTokens"><header-field title="Input"/><default-field><display/></default-field></field>
             <field name="cachedInputTokens"><header-field title="Cached"/><default-field><display/></default-field></field>

@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Helpers" default-menu-index="4">
+    <parameter name="helperId"/>
+    <parameter name="selectedModel"/>
+    <transition name="selectHelper"><default-response url="."/></transition>
+    <transition name="manage" method="post" begin-transaction="false">
+        <service-call name="org.moqui.agent.MlHelperServices.manage#MlHelper" out-map="result"/>
+        <actions><if condition="!ec.message.hasError()"><message type="success">${result.helperResult}</message></if></actions>
+        <default-response url="." parameter-map="{helperId:helperId}"/>
+        <error-response url="." parameter-map="{helperId:helperId}"/>
+    </transition>
+    <actions>
+        <service-call name="org.moqui.agent.MlHelperServices.get#MlHelpers" in-map="{helperId:helperId}" out-map="context"/>
+        <script><![CDATA[
+            const gib = n => n ? (Number(n) / 1073741824).toFixed(1) + " GiB" : "—"
+            helperRows = Array.from(helpers || []).map(h => ({
+                ...h,
+                queueText: Array.from(h.queued || []).map(q => q.mode + " " + q.waiting).join(", ") || "—",
+                progressText: h.progress ? JSON.stringify(h.progress) : "",
+                calls: (h.inFlight || 0) + " / " + (h.maxConcurrent || "—"),
+                devicesText: Array.from(h.devices || []).map(d => (d.name || d.kind) + " • " + gib(d.free_bytes || d.freeBytes) + " free").join(", "),
+                loadedText: Array.from(h.loaded || []).map(m => m.id).join(", ") || "None"
+            }))
+            selected = helperRows.find(h => h.helperId === helperId)
+            remoteDevices = Array.from(selected?.devices || []).map(d => ({kind:d.kind, label:d.kind + " • " + d.name + " • " + gib(d.free_bytes || d.freeBytes) + " free"}))
+            modelRows = Array.from(remoteModels || []).filter(m => !selectedModel || m.model === selectedModel).map(m => ({...m, sizeText:gib(m.bytes)}))
+        ]]></script>
+    </actions>
+    <widgets>
+        <container-box>
+            <box-header title="ML helpers"/>
+            <box-toolbar>
+                <link url="../Models/BuiltIn" text="Local helper" icon="sym_o_memory" link-type="anchor"/>
+                <link url="../../Instances/InstanceList" text="Provision on a host" icon="sym_o_dns" link-type="anchor" condition="mayManageHelpers"/>
+                <container-dialog id="RegisterHelper" button-text="Add helper" icon="sym_o_add" condition="mayManageHelpers">
+                    <label type="p" text="Pairing replaces the helper's keys. Only this server will manage it. Mark the helper local separately if it may receive Local Only requests."/>
+                    <form-single name="RegisterHelperForm" transition="manage" map="{}">
+                        <field name="operation"><default-field><hidden default-value="pair"/></default-field></field>
+                        <field name="helperId"><default-field title="Name" tooltip="Lower-case letters, digits and hyphens"><text-line size="32"/></default-field></field>
+                        <field name="description"><default-field><text-line size="40"/></default-field></field>
+                        <field name="baseUrl"><default-field title="Helper URL"><text-line size="48"/></default-field></field>
+                        <field name="environmentId"><default-field title="Recovery environment" tooltip="For hand-installed helpers only. Store recovery keys in this environment's operational vault."><text-line size="32"/></default-field></field>
+                        <field name="appInstanceId"><default-field title="Instance ID" tooltip="Only for retrying a provisioned instance"><text-line size="32"/></default-field></field>
+                        <field name="adminPassword"><default-field title="Initial admin key"><password size="48"/></default-field></field>
+                        <field name="submitButton"><default-field title="Pair helper"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </box-toolbar>
+            <box-body-nopad>
+                <label type="p" style="q-pa-md m-muted" condition="!helperRows.length" text="No remote helpers registered. Add a running helper or provision one on a managed host."/>
+                <form-list name="HelperList" list="helperRows" skip-form="true" paginate="false">
+                    <field name="helperId"><default-field title="Helper"><link url="selectHelper" text="${description || helperId}" parameter-map="{helperId:helperId}" link-type="anchor"/></default-field></field>
+                    <field name="baseUrl"><default-field title="Address"><display/></default-field></field>
+                    <field name="state"><default-field title="Status"><display/></default-field></field>
+                    <field name="isLocal"><default-field title="Local"><display/></default-field></field>
+                    <field name="devicesText"><default-field title="Available memory"><display/></default-field></field>
+                    <field name="loadedText"><default-field title="Loaded"><display/></default-field></field>
+                    <field name="calls"><default-field title="Calls"><display/></default-field></field>
+                    <field name="queueText"><default-field title="Waiting"><display/></default-field></field>
+                    <field name="progressText"><default-field title="Transfer"><display/></default-field></field>
+                    <field name="lastSeen"><default-field title="Last seen"><display/></default-field></field>
+                    <field name="actions"><conditional-field condition="mayManageHelpers" title="">
+                        <link url="manage" link-type="hidden-form-link" text="Refresh" parameter-map="{operation:'status',helperId:helperId}"/>
+                        <link url="manage" link-type="hidden-form-link" text="Mark local" condition="isLocal != 'Y'" confirmation="Allow Local Only data on ${helperId}?" parameter-map="{operation:'local',helperId:helperId}"/>
+                        <link url="manage" link-type="hidden-form-link" text="Mark remote" condition="isLocal == 'Y'" parameter-map="{operation:'remote',helperId:helperId}"/>
+                        <link url="manage" link-type="hidden-form-link" text="Disable" condition="disabled != 'Y'" parameter-map="{operation:'disable',helperId:helperId}"/>
+                        <link url="manage" link-type="hidden-form-link" text="Enable" condition="disabled == 'Y'" parameter-map="{operation:'enable',helperId:helperId}"/>
+                    </conditional-field></field>
+                    <columns type="mobile"><column><field-ref name="helperId"/><field-ref name="state"/></column><column><field-ref name="isLocal"/><field-ref name="actions"/></column></columns>
+                </form-list>
+            </box-body-nopad>
+        </container-box>
+        <section name="HelperDetail" condition="selected"><widgets>
+            <container-box><box-header title="Models on ${helperId}"/><box-toolbar>
+                <link url="." condition="selectedModel" text="All models" parameter-map="{helperId:helperId}" link-type="anchor"/>
+                <link url="manage" text="Log" condition="mayManageHelpers" link-type="hidden-form-link" parameter-map="{helperId:helperId,operation:'log'}"/>
+                <link url="../Models/ModelList" text="Bindings" link-type="anchor"/>
+            </box-toolbar><box-body-nopad>
+                <form-list name="HelperModelList" list="modelRows" skip-form="true">
+                    <field name="name"><default-field title="Model"><display/></default-field></field>
+                    <field name="mode"><default-field><display/></default-field></field>
+                    <field name="sizeText"><default-field title="Size"><display/></default-field></field>
+                    <field name="fileState"><default-field title="Files"><display/></default-field></field>
+                    <field name="offered"><default-field title="Serving"><display/></default-field></field>
+                    <field name="actions"><conditional-field condition="mayManageHelpers" title="">
+                        <container-dialog id="Configure_${model}" title="Set up ${name} on ${helperId}" button-text="Set up">
+                            <label type="p" text="Use in place reads an existing directory on the helper. Copy takes a directory or approved mirror URL. Download uses the public catalog. Save settings before downloading. Compare uses each helper’s saved device settings at the context length below."/>
+                            <label type="p" text="${notice || ''}"/>
+                            <form-single name="ConfigureRemoteModel" transition="manage" map="{helperId:helperId,model:model,contextLength:contextLength,device:device,dtype:dtype,settingsJson:settingsJson,filesLocation:filesLocation}">
+                                <field name="helperId"><default-field><hidden/></default-field></field>
+                                <field name="model"><default-field><hidden/></default-field></field>
+                                <field name="operation"><default-field title="Action"><drop-down>
+                                    <option key="place" text="Check placement"/><option key="compare" text="Compare variants and helpers"/><option key="configure" text="Save settings"/><option key="pull" text="Download"/>
+                                    <option key="copy" text="Copy"/><option key="check" text="Verify files"/>
+                                </drop-down></default-field></field>
+                                <field name="device"><default-field title="Device"><drop-down allow-empty="true">
+                                    <option key="auto" text="Automatic"/>
+                                    <list-options list="remoteDevices" key="${kind}" text="${label}"/>
+                                </drop-down></default-field></field>
+                                <field name="dtype"><default-field title="Precision"><drop-down allow-empty="true">
+                                    <option key="f32"/><option key="f16"/><option key="bf16"/>
+                                </drop-down></default-field></field>
+                                <field name="resetSettings"><default-field title="Restore catalog settings"><drop-down><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
+                                <field name="contextLength"><default-field title="Context tokens"><text-line size="10"/></default-field></field>
+                                <field name="settingsJson"><default-field title="Model settings (JSON)"><text-area cols="60" rows="4"/></default-field></field>
+                                <field name="filesLocation"><default-field title="Use in place"><text-line size="48"/></default-field></field>
+                                <field name="source"><default-field title="Copy from"><text-line size="48"/></default-field></field>
+                                <field name="vision"><default-field title="Include vision file"><drop-down><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
+                                <field name="submitButton"><default-field title="Apply"><submit/></default-field></field>
+                            </form-single>
+                        </container-dialog>
+                        <container-dialog condition="mode == 'chat' &amp;&amp; offered" id="Try_${model}" title="Try ${name} on ${helperId}" button-text="Try">
+                            <form-single name="TryRemoteModel" transition="manage" map="{helperId:helperId,model:model}">
+                                <field name="helperId"><default-field><hidden/></default-field></field>
+                                <field name="model"><default-field><hidden/></default-field></field>
+                                <field name="operation"><default-field><hidden default-value="try"/></default-field></field>
+                                <field name="prompt"><default-field title="Prompt"><text-area cols="60" rows="3"/></default-field></field>
+                                <field name="submitButton"><default-field title="Send"><submit/></default-field></field>
+                            </form-single>
+                        </container-dialog>
+                        <link url="manage" link-type="hidden-form-link" text="Load" parameter-map="{helperId:helperId,model:model,operation:'load'}"/>
+                        <link url="manage" link-type="hidden-form-link" text="Unload" parameter-map="{helperId:helperId,model:model,operation:'unload'}"/>
+                        <link url="manage" link-type="hidden-form-link" text="${inPlace ? 'Detach' : 'Remove'}" confirmation="${inPlace ? 'Detach the directory for ' : 'Delete managed files for '}${name} on ${helperId}?" parameter-map="{helperId:helperId,model:model,operation:'remove'}"/>
+                    </conditional-field></field>
+                    <columns type="mobile"><column><field-ref name="name"/><field-ref name="fileState"/></column><column><field-ref name="sizeText"/><field-ref name="actions"/></column></columns>
+                </form-list>
+            </box-body-nopad></container-box>
+            <section name="PoolSection" condition="mayManageHelpers &amp;&amp; members.length"><widgets>
+                <container-box><box-header title="Pool membership"/><box-body>
+                    <label type="p" text="Lower priorities run first. Higher weights receive more conversations. A disabled member receives no new calls."/>
+                    <form-list name="HelperMembers" list="members" transition="manage" paginate="false">
+                        <field name="helperId"><default-field><hidden/></default-field></field>
+                        <field name="operation"><default-field><hidden default-value="member"/></default-field></field>
+                        <field name="modelId"><default-field><hidden/></default-field></field>
+                        <field name="modelLabel"><default-field title="Model"><display text="${modelId}"/></default-field></field>
+                        <field name="available"><default-field><display/></default-field></field>
+                        <field name="priority"><default-field><text-line size="5"/></default-field></field>
+                        <field name="weight"><default-field><text-line size="5"/></default-field></field>
+                        <field name="disabled"><default-field><drop-down><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
+                        <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-list>
+                </box-body></container-box>
+            </widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>

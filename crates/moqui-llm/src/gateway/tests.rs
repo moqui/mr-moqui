@@ -1187,3 +1187,67 @@ fn the_audio_routes_answer_through_the_gateway() {
         "{body}"
     );
 }
+
+#[test]
+fn managed_chat_gateway_retries_a_busy_member_and_attributes_each_call() {
+    let _sender = moqui_core::user::session::cookie_property_lock();
+    moqui_core::script::clear_context_stack();
+    let ctx = moqui_core::context::ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><llm-facade enabled="true"><gateway enabled="true" require-client="false">
+        <alias name="chat" model="mh-chat"/></gateway></llm-facade></moqui-conf>"#,
+    );
+    let f = moqui_core::testing::open();
+    ctx.factory().set_entity(f.clone());
+    let _entered = ctx.enter();
+    let mut registry = crate::helpers::pool::tests::registry();
+    let mut user = f.make_value("moqui.security.UserAccount").unwrap();
+    user.set("userId", Value::string("pool_user"));
+    user.set("username", Value::string("pool_user"));
+    user.create(&f).unwrap();
+    let caller = Caller {
+        user_id: "pool_user".into(),
+        client: None,
+    };
+    let request = HttpRequest {
+        method: "POST".into(),
+        path: "/v1/chat/completions".into(),
+        body: br#"{"model":"chat","messages":[{"role":"user","content":"hello"}],"prompt_cache_key":"same"}"#.to_vec(),
+        ..HttpRequest::default()
+    };
+    let members = registry.pools.get_mut("mh-chat").unwrap();
+    members.truncate(2);
+    let (busy, seen) = audio_endpoint(503, "application/json", br#"{"error":{"message":"busy"}}"#.to_vec());
+    let target = registry.resolve_model("mh-chat", ReasoningLevel::None).unwrap();
+    let mut identity = json!({"prompt_cache_key":"same"});
+    namespace_cache_key(&mut identity, &target, &caller);
+    let spare = crate::helpers::pool::ordered(&target, identity["prompt_cache_key"].as_str().or(Some("pool_user")))[1]
+        .id
+        .clone();
+    let (url,ok)=audio_endpoint(200,"application/json",br#"{"id":"1","model":"chat","choices":[{"index":0,"message":{"role":"assistant","content":"yes"},"finish_reason":"stop"}]}"#.to_vec());
+    let pool = registry.pools.get_mut("mh-chat").unwrap();
+    let pos = pool.iter().position(|m| m.endpoint.id == spare).unwrap();
+    pool[pos].endpoint.url = url;
+    pool[1 - pos].endpoint.url = busy;
+    let open = |_: &str| -> Result<Held, Reply> { Ok(Box::new(())) };
+    let answer = call(ctx.factory(), &f, &registry, &caller, Kind::Chat, &request, &open).unwrap();
+    let Answer::Later { held: _held, work } = answer else {
+        panic!("no upstream")
+    };
+    let mut kept = Kept::default();
+    work(&mut kept);
+    let reply = kept.reply.unwrap();
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(reply.body.contains("yes"));
+    for rx in [&seen, &ok] {
+        assert!(
+            String::from_utf8_lossy(&rx.recv_timeout(Duration::from_secs(2)).unwrap()).contains("/chat/completions")
+        );
+    }
+    let rows = f.find("moqui.llm.LlmCall").unwrap().disable_authz().list().unwrap();
+    let helpers: std::collections::BTreeSet<_> = rows
+        .values()
+        .iter()
+        .filter_map(|row| crate::text_of(row, "helperId"))
+        .collect();
+    assert_eq!(helpers.len(), 2);
+}

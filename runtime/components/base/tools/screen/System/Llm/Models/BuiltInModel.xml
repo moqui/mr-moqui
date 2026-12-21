@@ -58,17 +58,24 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <actions>
+        <service-call name="org.moqui.agent.MlHelperServices.get#MlHelpers" in-map="{}" out-map="helperChoices"/>
         <service-call name="org.moqui.agent.LocalModelServices.get#LocalModelSetup" out-map="context"
                 in-map="{localModelId: localModelId}" ignore-error="true"/>
         <script><![CDATA[
             recordFound = !!name
             settingRows = Array.from(settingList || [])
             planRows = Array.from(planList || [])
+            variants = Array.from(variantList || [])
         ]]></script>
     </actions>
     <widgets>
         <container id="SetupHeader" style="row items-center q-mb-sm">
             <link url="builtIn" text="Built-in models" icon="sym_o_arrow_back" link-type="anchor" style="q-mr-md"/>
+            <link url="../../Helpers" text="Manage remote helpers" icon="sym_o_dns" link-type="anchor" style="q-mr-md"/>
+            <section-iterate name="ChooseHelper" list="helperChoices.helpers" entry="machine"><widgets>
+                <link url="../../Helpers" text="${machine.description || machine.helperId} • ${machine.state}" link-type="anchor" style="q-mr-md"
+                        parameter-map="{helperId:machine.helperId, selectedModel:localModelId}"/>
+            </widgets></section-iterate>
             <label type="h6" style="q-my-none" text="${recordFound ? 'Set up ' + name : 'Not available'}"/>
         </container>
         <section name="SetupSection" condition="recordFound"><widgets>
@@ -79,6 +86,19 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="checkFiles" link-type="hidden-form-link" text="Check the files" icon="sym_o_fact_check" parameter-map="{localModelId: localModelId}" tooltip="Reads each file whole, half a minute for 40 GB"/>
             </container></widgets></section>
 
+            <section name="CompareVariants" condition="variants.length > 1"><widgets>
+                <container-box id="VariantBox"><box-header title="Compare variants"/><box-body>
+                    <label type="p" text="${comparisonText}"/>
+                    <form-list name="VariantList" list="variants" skip-form="true" paginate="false">
+                        <field name="variantName"><default-field title="Variant"><display/></default-field></field>
+                        <field name="sizeText"><default-field title="Download"><display/></default-field></field>
+                        <field name="fitLabel"><default-field title="Fit"><display/></default-field></field>
+                        <field name="fitText"><default-field title="Memory"><display/></default-field></field>
+                        <field name="lastSpeed"><default-field title="Last Try"><display/></default-field></field>
+                        <field name="variantId"><default-field title=""><link url="builtInModel" text="Set up" link-type="anchor" parameter-map="{localModelId: variantId}"/></default-field></field>
+                    </form-list>
+                </box-body></container-box>
+            </widgets></section>
             <section name="PlanSection" condition="placesItself || refusedText"><widgets>
             <container-box id="SetupPlanBox"><box-header title="Where it would load"/><box-body>
                 <section-iterate name="PlanLines" list="planRows" entry="planRow"><widgets>
@@ -91,6 +111,7 @@ along with this software (see the LICENSE.md file). If not, see
             </box-body></container-box>
             </widgets></section>
 
+            <label type="p" style="m-muted" text="${activeText}"/>
             <container-box id="SetupSettingsBox"><box-header title="Its settings"/><box-body-nopad>
                 <label type="p" style="q-pa-md m-muted q-mb-none" text="${appliedText}"/>
                 <form-list name="SettingList" list="settingRows" skip-form="true" paginate="false">

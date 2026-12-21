@@ -72,6 +72,8 @@ const frameworkRoutes = {
     monitorMedia: {url: "../../Monitor/Media"},
     constitution: {url: "../../Constitution"},
     llmModels: {url: "../../Llm/Models"},
+    llmBuiltIn: {url: "../../Llm/Models/BuiltIn"},
+    llmHelpers: {url: "../../Llm/Helpers"},
     emailTemplates: {url: "//apps/tools/Data/Grid", parameters: {entityName: "moqui.basic.email.EmailTemplate"}},
     mapsConfiguration: {url: "//apps/maps/Configuration"}
 }

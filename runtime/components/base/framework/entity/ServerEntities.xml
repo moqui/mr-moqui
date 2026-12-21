@@ -724,6 +724,7 @@ along with this software (see the LICENSE.md file). If not, see
             unseal or remove; its state, the lease it ran under (or the environment's machine access), the deploy when
             there is one, who did it, the versions before and after and its report. The report names what was made and
             never a value.</description>
+        <field name="helperId" type="id"/>
         <field name="instanceActionId" type="id" is-pk="true"/>
         <field name="appInstanceId" type="id"/>
         <field name="actionEnumId" type="id"/>

@@ -53,6 +53,39 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="llmEndpointId"/></relationship>
     </entity>
 
+    <entity entity-name="LlmHelper" package="moqui.llm" use="configuration" cache="true">
+        <description>A managed helper. Its address is immutable after pairing. The manager keeps the two keys in
+            sealed storage, scoped to this address. Local Only routing requires explicit designation.</description>
+        <field name="helperId" type="id" is-pk="true"/>
+        <field name="description" type="text-medium"/>
+        <field name="baseUrl" type="text-medium"/>
+        <field name="appInstanceId" type="id"/>
+        <field name="environmentId" type="id"><description>Optional operational vault environment of a hand-installed helper</description></field>
+        <field name="isLocal" type="text-indicator" enable-audit-log="true"/>
+        <field name="disabled" type="text-indicator"/>
+        <field name="tlsCertificate" type="text-very-long"/>
+        <field name="state" type="text-short"/>
+        <field name="lastSeen" type="date-time"/>
+        <field name="statusJson" type="text-very-long"/>
+        <field name="catalogJson" type="text-very-long"/>
+        <relationship type="one-nofk" related="moqui.server.instance.AppInstance"/>
+        <index name="LLM_HELPER_URL" unique="true"><index-field name="baseUrl"/></index>
+    </entity>
+
+    <entity entity-name="LlmModelServer" package="moqui.llm" use="configuration" cache="true">
+        <description>Pool membership and current availability. Discovery never overwrites an operator's routing choices.</description>
+        <field name="modelId" type="id" is-pk="true"/>
+        <field name="helperId" type="id" is-pk="true"/>
+        <field name="mode" type="text-short"/>
+        <field name="vision" type="text-indicator"/>
+        <field name="available" type="text-indicator"/>
+        <field name="disabled" type="text-indicator"/>
+        <field name="priority" type="number-integer"/>
+        <field name="weight" type="number-integer"/>
+        <relationship type="one" related="moqui.llm.LlmModel"/>
+        <relationship type="one" related="moqui.llm.LlmHelper"/>
+    </entity>
+
     <entity entity-name="LlmModel" package="moqui.llm" use="configuration" cache="true">
         <description>A model on an endpoint: providerModel is the name the provider knows it by. The prices are per million
             tokens in currencyUomId; cached input and cache writes cost the input price when theirs are empty. reasoningJson
@@ -159,6 +192,8 @@ along with this software (see the LICENSE.md file). If not, see
             resolved; empty for a catalog model</description></field>
         <field name="filesLocation" type="text-long"><description>The directory a catalog model's files are read from in
             place of its entry in the store (ml@models-location/id), resolved; empty is the store</description></field>
+        <field name="filesInPlace" type="text-indicator"><description>Y reads filesLocation without changing files.
+            Remove detaches the directory. Empty or N keeps the writable custom download location.</description></field>
         <field name="filesMounted" type="text-indicator"><description>Y when filesLocation was a mount point (another
             disk's) when it was set: it is refused while nothing is mounted on it, so a download never fills the disk
             beneath</description></field>
@@ -269,6 +304,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"/>
         <field name="featureId" type="id"/>
         <field name="modelId" type="id"/>
+        <field name="helperId" type="id"/>
+        <field name="helperQueue" type="number-integer"><description>Last observed queue depth at this helper within 30 seconds before dispatch</description></field>
         <field name="llmEndpointId" type="id"/>
         <field name="providerModel" type="text-medium"/>
         <field name="protocol" type="text-short"/>

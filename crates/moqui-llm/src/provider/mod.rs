@@ -603,7 +603,41 @@ fn open_http(call: &HttpCall, target: &Target, timeout: Duration, abort: &pump::
         bytes::Bytes::from(body),
         timeout,
     );
-    moqui_core::outbound::open_with_abort(request, Some(abort))
+    open_endpoint(request, target.endpoint.helper_certificate.as_deref(), abort)
+}
+
+fn open_endpoint(
+    request: moqui_core::outbound::OpenRequest,
+    certificate: Option<&str>,
+    abort: &pump::Abort,
+) -> Result<OpenResponse, Error> {
+    let Some(cert) = certificate else {
+        return moqui_core::outbound::open_with_abort(request, Some(abort));
+    };
+    use moqui_lib::http;
+    let client = http::RestClient::new()
+        .no_proxy(true)
+        .https_only(true)
+        .deny_link_local_addresses(true)
+        .redirects(0, false)
+        .only_root_certificates_pem(cert.as_bytes())
+        .connect_timeout(request.connect_timeout.unwrap_or(Duration::from_secs(10)));
+    let response = client.open_abortable(
+        http::OpenRequest {
+            method: http::Method::Post,
+            url: request.url,
+            headers: request.headers,
+            body: request.body,
+            timeout: request.timeout,
+        },
+        abort,
+    )?;
+    Ok(OpenResponse {
+        status: response.status,
+        headers: response.headers,
+        length: response.length,
+        reader: response.reader,
+    })
 }
 
 /// A POST of `body` to `endpoint`'s `url`: the call has `timeout` in all, and its connection the endpoint's
@@ -1355,11 +1389,18 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
     let mut request = Cow::Borrowed(request);
     let mut attempts = 0;
     let mut error_attempts = 0;
+    let members = crate::helpers::pool::ordered(target, request.cache_key.as_deref().or(options.user_id.as_deref()));
+    let mut member = 0;
+    let mut routed = Cow::Borrowed(target);
     let mut usage = Usage::default();
     let mut call_ids = Vec::new();
     let (mut length_retried, mut nudged, mut compacted) = (false, false, false);
     loop {
         attempts += 1;
+        if let Some(endpoint) = members.get(member) {
+            routed.to_mut().endpoint = endpoint.clone();
+        }
+        let target = routed.as_ref();
         // the images are read for this target, when the caller did not; one that cannot be read for now is a failure
         // of this attempt, never a request without it
         let mut unread = None;
@@ -1395,10 +1436,24 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
         let again: Option<String> = match &reply.finish {
             Finish::Error(error) if !out_of_time && !options.cancel.is_canceled() => {
                 error_attempts += 1;
-                let backoff = (error_attempts < options.max_attempts)
+                let accepted = !members.is_empty()
+                    && (reply.first_token_ms.is_some()
+                        || reply.text_deltas > 0
+                        || !reply.text.is_empty()
+                        || !reply.reasoning.is_empty()
+                        || !reply.tool_calls.is_empty()
+                        || !reply.bad_tool_calls.is_empty()
+                        || reply.cut_tool_calls > 0
+                        || reply.http_status.is_some_and(|s| (200..300).contains(&s)));
+                let backoff = (!accepted && error_attempts < options.max_attempts)
                     .then(|| classify::backoff(error, error_attempts))
                     .flatten();
                 match backoff {
+                    Some(_) if member + 1 < members.len() => {
+                        member += 1;
+                        options.cached = None;
+                        Some(format!("failover after {}", error.class.as_str()))
+                    }
                     Some(wait) if options.deadline.is_none_or(|deadline| Instant::now() + wait < deadline) => {
                         tracing::warn!(
                             "the call to model {} failed ({}); attempt {} in {} ms",
@@ -2013,8 +2068,9 @@ pub(crate) fn open_body(
         deadline.saturating_duration_since(Instant::now())
     });
     let request = post_request(&target.endpoint, url.to_string(), headers, body, limit);
+    let certificate = target.endpoint.helper_certificate.clone();
     let opener: pump::Opener = Box::new(move |abort| {
-        moqui_core::outbound::open_with_abort(request, Some(&abort))
+        open_endpoint(request, certificate.as_deref(), &abort)
             .map(|opened| (opened.status, opened.headers, opened.reader))
             .map_err(|error| error.to_string())
     });
@@ -2181,6 +2237,14 @@ fn resolved(url: &str) -> Vec<std::net::IpAddr> {
 /// `usage::take_request`).
 static SLOTS: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
 static SLOT_FREED: Condvar = Condvar::new();
+
+pub(crate) fn in_flight(id: &str) -> u32 {
+    lock(&SLOTS)
+        .as_ref()
+        .and_then(|slots| slots.get(id))
+        .copied()
+        .unwrap_or_default()
+}
 
 pub(crate) struct Slot {
     key: Option<String>,

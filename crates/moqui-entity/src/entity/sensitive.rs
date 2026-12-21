@@ -186,6 +186,11 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "ingestkey",
     // a managed instance's environment (and so its machine access), dependencies and secret bindings decide which vault
     // items its provision opens, and its actions are its record (plans/archive/Vault-Instances.md §4.1)
+    // Helper identity, TLS pinning, permissions and membership must change only through the audited services.
+    // File access policy controls whether local downloads may write an external directory.
+    "llmhelper",
+    "llmmodelserver",
+    "llmlocalmodel",
     "instanceenvironment",
     "instancecluster",
     "appinstance",
@@ -867,6 +872,9 @@ mod tests {
         }
         // an instance's environment and secret bindings: read by the tools, written only by the instance services
         for name in [
+            "moqui.llm.LlmHelper",
+            "moqui.llm.LlmModelServer",
+            "moqui.llm.LlmLocalModel",
             "moqui.server.instance.InstanceEnvironment",
             "moqui.server.instance.AppInstanceSecret",
             // an instance's extensions (K5) take the instance's own protection: written only by its services

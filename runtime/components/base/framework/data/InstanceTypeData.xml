@@ -39,6 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.Enumeration enumId="IdsRemoved" enumTypeId="InstanceDesiredState" enumCode="removed" description="Removed" sequenceNum="3"/>
 
     <moqui.basic.EnumerationType enumTypeId="InstanceActionType" description="Managed instance action"/>
+    <moqui.basic.Enumeration enumId="IatMlHelper" enumTypeId="InstanceActionType" enumCode="ml-helper" description="Manage ML helper" sequenceNum="13"/>
     <moqui.basic.Enumeration enumId="IatProvision" enumTypeId="InstanceActionType" enumCode="provision" description="Provision" sequenceNum="1"/>
     <moqui.basic.Enumeration enumId="IatStart" enumTypeId="InstanceActionType" enumCode="start" description="Start" sequenceNum="2"/>
     <moqui.basic.Enumeration enumId="IatStop" enumTypeId="InstanceActionType" enumCode="stop" description="Stop" sequenceNum="3"/>

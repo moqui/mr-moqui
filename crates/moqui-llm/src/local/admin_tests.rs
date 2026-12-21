@@ -960,3 +960,19 @@ fn the_page_says_what_a_model_holds_and_moved() {
         "The experts of 12 of its 40 layers are in RAM for want of room on its GPU: its replies are slower for it"
     );
 }
+
+#[test]
+fn glimmer_try_hides_reasoning_and_only_shows_the_final_channel() {
+    let response = " to=self<|message|>private<|eom|><|start|>assistant to=user<|message|>42<|eot|>";
+    assert_eq!(glimmer_answer(response), "42");
+    assert!(!glimmer_answer(" to=self<|message|>private").contains("private"));
+}
+
+#[test]
+fn only_compatible_bindings_and_comfortable_fits_are_suggested() {
+    assert!(mode_problem("speak", "chat").is_some());
+    assert!(mode_problem("transcribe-live", "stt").is_none());
+    assert!(mode_problem("custom", "embed").is_none());
+    let note = comparison_note(&[("heavy", 3, true), ("medium", 2, true), ("small", 1, false)]);
+    assert!(note.contains("choose medium"), "{note}");
+}

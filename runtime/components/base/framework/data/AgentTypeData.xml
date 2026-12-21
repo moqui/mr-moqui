@@ -443,6 +443,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Jobs ========== -->
     <!-- Recomputes today's and yesterday's LlmUsageDaily rows from LlmCall -->
+    <moqui.service.job.ServiceJob jobName="refresh_MlHelpers" description="Refresh managed ML helper health and pool membership"
+            serviceName="org.moqui.agent.MlHelperServices.refresh#MlHelpers" cronExpression="10 * * * * ?" paused="N"/>
     <moqui.service.job.ServiceJob jobName="rollup_LlmUsage" description="Roll up LLM calls into daily usage"
             serviceName="org.moqui.agent.AgentAdminServices.rollup#LlmUsage" cronExpression="0 0/15 * * * ?" paused="N"/>
     <!-- Clears the request and response content of calls older than the llm-facade content-log retention-days -->

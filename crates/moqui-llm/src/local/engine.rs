@@ -481,6 +481,8 @@ struct Opens {
     opening: usize,
     /// When one last opened, while the model is in memory since.
     opened: Option<Instant>,
+    /// Settings of the latest successful open, for the setup screen.
+    settings: Option<(Option<DeviceKind>, Json)>,
 }
 
 /// Where a model is for its next call.
@@ -513,7 +515,7 @@ pub struct Refused {
 }
 
 /// A catalog model's `filesLocation` and `filesMounted` as its row has them.
-type FilesWanted = (String, Option<bool>);
+type FilesWanted = (String, Option<bool>, bool);
 
 /// What `auto` legs were worked out for: the GPU's name and memory, and the agent's chat model.
 type AutoKey = (String, Option<u64>, Option<String>);
@@ -721,14 +723,18 @@ impl BuiltIn {
         let Some(entry) = self.catalog.get(id) else {
             return false;
         };
-        let wanted = row.and_then(|row| row.files_location.clone().map(|text| (text, row.files_mounted)));
+        let wanted = row.and_then(|row| {
+            row.files_location
+                .clone()
+                .map(|text| (text, row.files_mounted, row.files_in_place))
+        });
         let (changed, restart) = {
             // held until the helper has the set, so two changes reach it in the order they were taken; its stop waits
             // until the lock is let go
             let mut taken = lock(&self.files_taken);
             let refused = self.store.files_refused(id);
             // taken again when its disk went away, or (a row that records nothing) when it became a mount point
-            let unset = matches!(wanted, Some((_, None)));
+            let unset = matches!(wanted, Some((_, None, _)));
             let disk_changed = self.store.own_location(id).is_some_and(|own| {
                 let mount = mount_point(&own.dir);
                 (own.mount && !mount) || (unset && !own.mount && mount)
@@ -736,7 +742,7 @@ impl BuiltIn {
             if refused.is_none() && !disk_changed && taken.get(id).is_some_and(|last| *last == wanted) {
                 return false;
             }
-            let checked = wanted.as_ref().map(|(text, mounted)| {
+            let checked = wanted.as_ref().map(|(text, mounted, _)| {
                 let checked = files_location_for(id, text, *mounted, &self.runtime, &self.store, &self.catalog);
                 match checked {
                     // a row that records nothing (a data load): a mount point found there is kept, by the directory
@@ -775,7 +781,11 @@ impl BuiltIn {
                     taken.insert(id.to_string(), wanted.clone());
                 }
             }
-            let changed = self.store.set_files_location(entry, checked.clone());
+            let changed = if row.is_some_and(|row| row.files_in_place) {
+                self.store.set_files_in_place(entry, checked.clone())
+            } else {
+                self.store.set_files_location(entry, checked.clone())
+            };
             let mut restart = None;
             if changed {
                 let reads = match &checked {
@@ -992,6 +1002,11 @@ impl BuiltIn {
                 "{id} is not downloaded, since its files location is refused: {why}"
             ));
         }
+        if self.store.is_in_place(id) {
+            return Err(format!(
+                "{id} uses its files in place, read-only. Detach them before downloading"
+            ));
+        }
         if self.download == DownloadPolicy::Never {
             return Err(format!(
                 "ml@download is never on this server: copy the files of {id} into {}",
@@ -1030,6 +1045,16 @@ impl BuiltIn {
     /// there and that memory's free and total bytes. A family's is its variant's ([`BuiltIn::variant_of`]).
     pub fn fit_report(&self, name: &str) -> Option<ml::FitReport> {
         let spec = self.spec_named(name)?;
+        Some(self.engine.fit_report(&spec))
+    }
+
+    pub(super) fn opened_settings(&self, name: &str) -> Option<(Option<DeviceKind>, Json)> {
+        lock(&self.opens).get(name)?.settings.clone()
+    }
+
+    /// Ask for a preview at a common context, without saving a row or loading the model.
+    pub(super) fn preview_fit(&self, entry: &CatalogEntry, row: &LocalModelRow) -> Option<ml::FitReport> {
+        let spec = self.catalog_spec(entry, Some(row)).ok()?;
         Some(self.engine.fit_report(&spec))
     }
 
@@ -1318,6 +1343,11 @@ impl BuiltIn {
             _ => String::new(),
         };
         let what = format!("model {} ({}) is not downloaded{here}", model.id, entry.id);
+        if self.store.is_in_place(&entry.id) {
+            return LocalError::NotDownloaded(format!(
+                "{what}. Check the files in its read-only location or detach it"
+            ));
+        }
         LocalError::NotDownloaded(match self.download {
             // `moqui models fetch` reads no database, so it writes the store, not a files location of the model's own
             DownloadPolicy::Ask => match self.store.files_location(&entry.id) {
@@ -1781,6 +1811,7 @@ impl BuiltIn {
             opens.opening -= 1;
             if opened.is_ok() {
                 opens.opened = Some(Instant::now());
+                opens.settings = Some((spec.device, spec.settings.clone()));
             }
         }
         match &opened {

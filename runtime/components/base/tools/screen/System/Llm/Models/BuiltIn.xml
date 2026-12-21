@@ -70,7 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="storeFilesLocation">
         <service-call name="org.moqui.agent.LocalModelServices.store#LocalModelFilesLocation" out-map="filesOut"
-                in-map="{localModelId: localModelId, filesLocation: filesLocation}"/>
+                in-map="{localModelId: localModelId, filesLocation: filesLocation, filesInPlace: filesInPlace}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">The files of ${localModelId} are read from ${filesOut.filesText}</message></if></actions>
         <default-response url="."/><error-response url="."/>
     </transition>
@@ -109,6 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <actions>
+        <service-call name="org.moqui.agent.MlHelperServices.get#MlHelpers" in-map="{}" out-map="helperChoices"/>
         <service-call name="org.moqui.agent.LocalModelServices.get#BuiltInModels" out-map="context"/>
         <script><![CDATA[
             const hw = hardware || {}
@@ -126,6 +127,7 @@ along with this software (see the LICENSE.md file). If not, see
             catalogRows = Array.from(catalogList || [])
             scriptOptions = Array.from(scriptList || [])
             featureOptions = Array.from(featureList || [])
+            deviceOptions = Array.from(deviceList || [])
             const user = ec.user.userId ? String(ec.resource.digestText(String(ec.user.userId))).substring(0, 32) : ''
             lastSpoken = !!user && !!ec.resource.getLocationReference('runtime://tmp/ml-try/' + user + '.wav').exists
         ]]></script>
@@ -134,6 +136,11 @@ along with this software (see the LICENSE.md file). If not, see
         <container id="BuiltInHeader" style="row items-center q-mb-sm">
             <label type="h6" text="Built-in models" style="q-my-none"/>
             <container id="BuiltInHeaderSpace" style="col"/>
+            <link url="../../Helpers" text="Manage remote helpers" icon="sym_o_dns" link-type="anchor-button" style="m-btn-flat"/>
+            <section-iterate name="ChooseHelper" list="helperChoices.helpers" entry="machine"><widgets>
+                <link url="../../Helpers" text="${machine.description || machine.helperId} • ${machine.state}" link-type="anchor" style="q-mr-md"
+                        parameter-map="{helperId:machine.helperId}"/>
+            </widgets></section-iterate>
             <container-dialog id="AddFromDiskDialog" button-text="Add from disk" icon="sym_o_add" width="680" title="Add a model from disk"
                     type="primary" condition="builtIn" disable-condition="!mayManage"
                     disable-message="Adding a model from disk needs the ML_MODEL_ADMIN permission">
@@ -247,6 +254,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="contextLength" from="contextLength"><default-field title="Context length" tooltip="The most tokens of a text (the script's max_tokens); empty is the model's own"><text-line size="10"/></default-field></field>
                             <field name="device" from="device"><default-field title="Device" tooltip="Empty is ml@device"><drop-down allow-empty="true">
                                 <option key="cpu" text="CPU"/><option key="metal" text="Metal"/><option key="cuda" text="CUDA"/><option key="vulkan" text="Vulkan"/><option key="auto" text="The best this build has"/>
+                                <list-options list="deviceOptions" key="${kind}" text="${label}"/>
                             </drop-down></default-field></field>
                             <field name="dtype" from="dtype"><default-field title="Dtype" tooltip="Empty is the catalog's, or the file's own"><drop-down allow-empty="true">
                                 <option key="f32"/><option key="f16"/><option key="bf16"/>
@@ -269,9 +277,9 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="submitButton"><default-field title="Confirm this script"><submit/></default-field></field>
                         </form-single>
                     </container-dialog>
-                    <link url="remove" link-type="hidden-form-link" icon="sym_o_delete" text="Remove" style="m-btn-flat" btn-type="danger"
+                    <link url="remove" link-type="hidden-form-link" icon="sym_o_delete" text="${inPlace ? 'Detach' : 'Remove'}" style="m-btn-flat" btn-type="danger"
                             condition="mayManage" parameter-map="{localModelId: localModelId}"
-                            confirmation="Remove ${localModelId}? ${isHand ? 'Its rows go, and its files when they are in a directory of the models location.' : 'Its files are deleted from the server; download it again to use it.'}"/>
+                            confirmation="${inPlace ? 'Detach' : 'Remove'} ${localModelId}? ${inPlace ? 'Its files stay where they are.' : isHand ? 'Its rows go, and its files when they are in a directory of the models location.' : 'Its files are deleted from the server; download it again to use it.'}"/>
                 </default-field></field>
                 <columns type="mobile">
                     <column><field-ref name="localModelId"/><field-ref name="mode"/></column>
@@ -306,9 +314,13 @@ along with this software (see the LICENSE.md file). If not, see
                             title="Where the files of ${localModelId} are" disable-condition="!mayManage"
                             disable-message="Setting where a model's files are needs the ML_MODEL_ADMIN permission">
                         <label type="p" text="Read from ${filesText}."/>
-                        <label type="p" style="m-muted" text="A directory of its own, such as one on another disk, in place of ${modelsLocation}/${localModelId}: the files are checked against the catalog there, and a download writes there. The model helper may read it, so it must be an existing directory outside the system's directories and the runtime. A change restarts the helper; empty is the store."/>
+                        <label type="p" style="m-muted" text="Give an existing directory or leave it empty to use ${modelsLocation}/${localModelId}. Use in place keeps your files unchanged. In a writable directory, Download writes files and Remove deletes matching files. Changing the directories the helper can read ends its sessions."/>
                         <form-single name="FilesLocation_${localModelId}" transition="storeFilesLocation">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
+                            <field name="filesInPlace" from="filesInPlace"><default-field title="File access"><drop-down>
+                                <option key="Y" text="Use in place (read-only)"/>
+                                <option key="N" text="Writable download directory"/>
+                            </drop-down></default-field></field>
                             <field name="filesLocation" from="filesLocation"><default-field title="Directory" tooltip="Its full path on the server; empty is the store"><text-line size="60"/></default-field></field>
                             <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
                         </form-single>
@@ -332,7 +344,8 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" text="With it the model sees images: screenshots, photos and scanned pages in a message or a tool's result."/>
                         <label type="p" text="Licence: ${licenceText}"/>
                         <label type="p" text="Attribution: ${attribution}"/>
-                        <label type="p" style="m-muted" text="${visionSize}, beside the model's files. Replies to text stay as fast, unless the GPU is full: then the first image moves part of the model to the system's memory, and replies are slower until it loads again. Set up says which, and can turn images off."/>
+                        <label type="p" style="text-warning" condition="notice" text="${notice}"/>
+                        <label type="p" style="m-muted" text="${visionSize}, beside the model's files. Images need additional memory. Check placement in Set up before loading the model."/>
                         <form-single name="DownloadVision_${localModelId}" transition="download">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
                             <field name="vision" from="true"><default-field title=""><hidden/></default-field></field>

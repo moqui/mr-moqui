@@ -44,6 +44,7 @@ pub mod embed;
 pub mod facts;
 pub mod feedback;
 pub mod gateway;
+mod helpers;
 pub mod images;
 pub mod json_mode;
 pub mod local;

@@ -79,7 +79,11 @@ impl Here {
                                 &store,
                                 &catalog,
                             );
-                            store.set_files_location(entry, Some(checked));
+                            if row.files_in_place {
+                                store.set_files_in_place(entry, Some(checked));
+                            } else {
+                                store.set_files_location(entry, Some(checked));
+                            }
                         }
                     }
                     Here {
@@ -122,6 +126,9 @@ impl Here {
     /// nowhere when its location is refused (and why).
     fn files_text(&self, id: &str) -> String {
         if let Some(own) = self.store.files_location(id) {
+            if self.store.is_in_place(id) {
+                return format!("{} (used in place, read-only)", own.display());
+            }
             return format!("{} (its own location)", own.display());
         }
         if let Some(why) = self.store.files_refused(id) {
@@ -174,7 +181,7 @@ pub(crate) fn device_name(kind: DeviceKind) -> String {
 
 /// The fit mark's fields: `fit` (`fits`, `tight`, `too-large` or empty), its label, its color and its budget's text
 /// (`fitText`: where it would load, what it needs there and what is free).
-fn fit_fields(report: Option<&FitReport>) -> [(&'static str, Value); 4] {
+pub(super) fn fit_fields(report: Option<&FitReport>) -> [(&'static str, Value); 4] {
     let text = report.map_or_else(String::new, |report| {
         let place = report
             .device
@@ -508,6 +515,22 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
         Vec::new()
     });
     let device = device_name(here.settings.device);
+    let mut devices = BTreeMap::new();
+    // Preserve a saved ordinal even when the helper is asleep or the board is disconnected.
+    for choice in all_rows
+        .iter()
+        .filter_map(|r| r.device.as_ref())
+        .filter(|d| d.contains(':'))
+    {
+        devices.insert(choice.clone(), format!("{choice} (saved)"));
+    }
+    if let Some(hello) = here.engine.as_ref().ok().and_then(|engine| engine.engine().hello()) {
+        for gpu in hello.devices {
+            if let Some(kind) = gpu.kind.known().filter(|kind| kind.name().contains(':')) {
+                devices.insert(kind.name(), format!("{} ({})", kind.name(), gpu.name));
+            }
+        }
+    }
     let mut shared = Shared {
         device: device.clone(),
         loaded: HashMap::new(),
@@ -550,6 +573,7 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
             engine.apply_files_location(&entry.id, row);
         }
         let status = here.store.status(entry);
+        let in_place = row.is_some_and(|row| row.files_in_place && row.files_location.is_some());
         // with its files location refused, what is left in its store directory is still shown (and Remove takes it)
         let left = here
             .store
@@ -588,6 +612,7 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
                 ("needsConfirm", Value::Bool(false)),
                 ("canTry", Value::Bool(status == Status::Present)),
                 ("isHand", Value::Bool(false)),
+                ("inPlace", Value::Bool(in_place)),
             ];
             fields.extend(shared.of(&entry.id));
             fields.extend(settings_fields(row, &device));
@@ -654,7 +679,8 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
             (
                 "canDownload",
                 Value::Bool(
-                    matches!(state, "missing" | "partial" | "failed")
+                    !in_place
+                        && matches!(state, "missing" | "partial" | "failed")
                         && here.settings.download != moqui_ml_proto::types::DownloadPolicy::Never,
                 ),
             ),
@@ -664,6 +690,16 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
                 Value::string(here.family_text(entry, shared.loaded.get(&entry.id))),
             ),
             ("filesLocation", opt(row.and_then(|row| row.files_location.as_ref()))),
+            (
+                "filesInPlace",
+                Value::string(
+                    if in_place || row.and_then(|row| row.files_location.as_ref()).is_none() {
+                        "Y"
+                    } else {
+                        "N"
+                    },
+                ),
+            ),
             ("filesText", Value::string(here.files_text(&entry.id))),
         ];
         fields.extend(fit_fields(fit.as_ref()));
@@ -723,6 +759,7 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
             ("scriptTruncated", Value::Bool(script.truncated)),
             ("canTry", Value::Bool(dir.is_some() && !needs_confirm)),
             ("isHand", Value::Bool(true)),
+            ("inPlace", Value::Bool(false)),
         ];
         fields.extend(shared.of(&row.id));
         fields.extend(settings_fields(Some(row), &device));
@@ -768,6 +805,15 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
             ),
         ),
         ("defaultDevice", Value::string(shared.device.clone())),
+        (
+            "deviceList",
+            Value::List(
+                devices
+                    .into_iter()
+                    .map(|(kind, label)| map([("kind", Value::string(kind)), ("label", Value::string(label))]))
+                    .collect(),
+            ),
+        ),
         ("endpointId", opt(endpoint)),
         ("mayManage", Value::Bool(permitted(ML_MODEL_ADMIN))),
         ("hardware", hardware_map(&here.hardware())),
@@ -1007,11 +1053,14 @@ fn vision_fields(here: &Here, entry: &CatalogEntry) -> [(&'static str, Value); 3
     [
         ("visionText", Value::string(text)),
         ("visionSize", Value::string(size)),
-        ("canDownloadVision", Value::Bool(offered)),
+        (
+            "canDownloadVision",
+            Value::Bool(offered && !here.store.is_in_place(&entry.id)),
+        ),
     ]
 }
 
-pub(super) fn download(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+pub(super) fn download(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(here) = Here::of_current() else {
         return Ok(BTreeMap::new());
     };
@@ -1022,6 +1071,12 @@ pub(super) fn download(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     if here.catalog.get(&id).is_none() {
         add_error(format!(
             "{id} is in no model catalog (a component's ml/catalog.json), so there is nothing to download"
+        ));
+        return Ok(BTreeMap::new());
+    }
+    if rows::read(facade, &id)?.is_some_and(|row| row.files_in_place && row.files_location.is_some()) {
+        add_error(format!(
+            "{id} uses a read-only directory. Detach it before downloading."
         ));
         return Ok(BTreeMap::new());
     }
@@ -1174,6 +1229,18 @@ pub(super) fn remove(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 ));
                 return Ok(BTreeMap::new());
             }
+        }
+        if all
+            .iter()
+            .any(|row| row.id == id && row.files_in_place && row.files_location.is_some())
+        {
+            let clear = BTreeMap::from([("localModelId".to_string(), Value::string(&id))]);
+            files_location(&clear, facade)?;
+            speeds(facade)?;
+            return Ok(out([(
+                "removedText",
+                Value::string(format!("Detached {id}. Its files are unchanged.")),
+            )]));
         }
         if let Some(dir) = here.store.model_dir(&id).ok().and_then(|dir| dir.canonicalize().ok()) {
             let shared = sharing(&here, &all, &id, &dir);
@@ -1414,6 +1481,22 @@ pub(super) fn files_location(parameters: &Parameters, facade: &EntityFacade) -> 
             row
         }
     };
+    let in_place = resolved.is_some()
+        && match text(parameters, "filesInPlace").as_deref() {
+            Some("Y") => true,
+            Some("N") => false,
+            None => row
+                .get("filesInPlace")
+                .is_some_and(|value| moqui_lib::object::to_plain_string(value) == "Y"),
+            _ => {
+                add_error("Choose use in place (Y) or a writable download directory (N)");
+                return Ok(BTreeMap::new());
+            }
+        };
+    row.set(
+        "filesInPlace",
+        opt(resolved.as_ref().map(|_| if in_place { "Y" } else { "N" })),
+    );
     row.set("filesLocation", opt(resolved.as_ref()));
     row.set(
         "filesMounted",
@@ -1426,12 +1509,17 @@ pub(super) fn files_location(parameters: &Parameters, facade: &EntityFacade) -> 
                 id: id.clone(),
                 files_location: resolved.clone(),
                 files_mounted: Some(mounted),
+                files_in_place: in_place,
                 ..LocalModelRow::default()
             };
             engine.apply_files_location(&id, Some(&taken));
         }
         (Err(_), Some(entry)) => {
-            here.store.set_files_location(entry, checked.map(Ok));
+            if in_place {
+                here.store.set_files_in_place(entry, checked.map(Ok));
+            } else {
+                here.store.set_files_location(entry, checked.map(Ok));
+            }
         }
         (Err(_), None) => {}
     }

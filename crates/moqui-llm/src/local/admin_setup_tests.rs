@@ -236,3 +236,29 @@ fn a_model_with_no_room_says_so_by_its_plan_or_its_need() {
     report.fit = Fit::Tight;
     assert_eq!(no_room("Big Chat", &report), None);
 }
+
+#[test]
+fn glimmer_placement_splits_window_and_global_memory() {
+    let plan = PlanReport {
+        glimmer: Some(vec![moqui_ml_proto::types::GlimmerDevice {
+            device: "cuda:1".into(),
+            weights: GIB,
+            window_kv: GIB / 2,
+            global_kv: GIB / 4,
+            ..Default::default()
+        }]),
+        kv_cache: "int4".into(),
+        context: 131072,
+        contexts: 2,
+        ..Default::default()
+    };
+    let text = plan_lines(&plan).join(" ");
+    assert!(
+        text.contains("int4")
+            && text.contains("cuda:1")
+            && text.contains("window cache 512 MiB")
+            && text.contains("global cache 256 MiB"),
+        "{text}"
+    );
+    assert!(!text.contains("QSA") && !text.contains("expert"));
+}
