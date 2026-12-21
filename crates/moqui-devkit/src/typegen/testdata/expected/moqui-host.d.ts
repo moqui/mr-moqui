@@ -1705,7 +1705,7 @@ interface MoquiServerEc {
         /** Java's `getTool(name, parameters...)`: the object of a component's Rust tool factory. A tool that declares its type is in `MoquiToolMap` (`tools.d.ts`). */
         getTool<K extends keyof MoquiToolMap>(name: K, ...parameters: unknown[]): MoquiToolMap[K];
         getTool(name: string, ...parameters: unknown[]): MoquiTool;
-        /** The running conf's attribute at a selector (`webapp-list/webapp[webroot]@dev-marker-color`), or null when there is none or it is a secret. */
+        /** The running conf's attribute at a selector (`webapp-list/webapp[webroot]@transfer-workers`), or null when there is none or it is a secret. */
         getConfValue(selector: string): string | null;
         /** Whether the running conf's attribute at a selector, a secret one too, has a value other than empty or `CHANGEME`; the value is not returned. */
         isConfValueSet(selector: string): boolean;

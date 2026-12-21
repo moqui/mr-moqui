@@ -433,6 +433,15 @@ function themePage() {
     page.addStyle({ content: ":root { --q-primary:rgb(1,2,3); --q-positive:rgb(4,5,6); --q-negative:rgb(7,8,9); }" })
     page.addStyle("/css/WebrootVue.qvt.css")
     page.addStyle({ content: ".q-menu, .q-toolbar { color:rgb(10,11,12); } body:not(.body--dark) { --m-link:rgb(1,2,3); --m-positive-text:rgb(4,5,6); --m-negative-text:rgb(7,8,9); }" })
+    // A fixed instance marker used to cover the lower right corner, even above floating tools.
+    for (const purpose of ["dev", "test"]) {
+        assert.equal(page.evaluate(name => {
+            document.body.classList.add(name)
+            const position = getComputedStyle(document.body, "::after").position
+            document.body.classList.remove(name)
+            return position === "fixed"
+        }, purpose), false)
+    }
     return page.evaluate(() => {
         const style = (id) => getComputedStyle(document.getElementById(id))
         return {

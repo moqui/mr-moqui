@@ -13544,10 +13544,6 @@
         moqui.vaultDocument = config.vaultDocument === true;
         // the path this page was served for: the server already decided about it, so it is never loaded anew for that reason
         moqui.documentPath = root.location.pathname;
-        // The dev/test instance marker (the webapp-list/webapp[webroot]@dev-marker-color conf property): a small square in the corner of the window
-        // (the style sheet draws it for a dev or test body class); an empty or invalid color turns it off. It never overrides
-        // the theme's colors.
-        if (config.devMarker && moqui.isCssColor(config.devMarker)) doc.body.style.setProperty("--m-dev-marker", config.devMarker.trim());
         // The session token now, not at the mount: the mount waits for the language catalog, and a page script (or a test)
         // that posts once the document has loaded would otherwise send an empty token and get a 401.
         if (config.sessionToken) moqui.sessionToken = config.sessionToken;

@@ -733,9 +733,6 @@
             http2: HTTP/2 on the HTTPS listener, chosen by ALPN with HTTP/1.1 beside it: true, or false for HTTP/1.1 only.
                 Over HTTP/2 WebSockets use extended CONNECT, and the OTLP receiver's and PASS authority's gRPC, when they
                 are on, are served on this port too. The plain HTTP listener is HTTP/1.1.
-            dev-marker-color: the color of the dev/test instance marker of the Quasar shell (a small square in the corner
-                of the window; the shell only draws it for a dev or test instance purpose): a CSS color, empty turns it
-                off. It never overrides the theme's colors.
             client-ip-header: how Moqui reads the client IP from a trusted proxy (X-Real-IP, CF-Connecting-IP,
                 CloudFront-Viewer-Address, or X-Forwarded-For if the outer-most proxy overwrites rather than appends).
                 nginx-proxy: X-Real-IP (see https://github.com/nginx-proxy/nginx-proxy/blob/main/nginx.tmpl);
@@ -754,7 +751,7 @@
                 grpc-listen-enabled="false" grpc-listen-port="4317" grpc-listen-bind="" http-bind="" allowed-hosts="" http2="true" tls12="true" csp-append=""
                 handle-cors="true" allow-origins="" require-session-token="true" upload-executable-allow="false"
                 websocket-timeout="600000" client-ip-header="" trusted-proxies="" status-ips="127.0.0.1"
-                dev-marker-color="#2196f3" qvt-static-only="false" transfer-workers="4"
+                qvt-static-only="false" transfer-workers="4"
                 socket-room-clients="4" socket-awareness-bytes="4096" socket-joins-per-minute="60"
                 socket-user-joins-per-minute="240" socket-updates-per-minute="1200" socket-awareness-per-minute="600"
             app-redirect-uris="" app-loopback-redirect="true">
