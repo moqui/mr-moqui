@@ -481,8 +481,8 @@ Android phone of MD6 (Android 11 or later) with a screen lock and a fingerprint 
    the phone: open it, then press the power button and unlock again.
    - Record: each time the page shows the vault locked on its next call, and an item no longer opens without the
      passphrase (or device memory). On Linux the screen lock is logind's and the screen saver's (record the desktop,
-     GNOME or KDE, and Wayland or X11); on Windows the session's lock and the sleep (built 2026-11-25, compiled for
-     Windows here and not yet run on it).
+     GNOME or KDE, and Wayland or X11); on Windows the session's lock and the sleep (not yet run; built on a Windows machine,
+     not cross-compiled here).
 3. **Only the vault screens.** With the vault open in one app window, open another screen of the same account in a
    second window, and in its DevTools console (a development run with `MOQUI_DESKTOP_DEVTOOLS_PORT`) call
    `moquiDesktop.vault.call("status", {})`; also in the vault window after navigating to another screen.
