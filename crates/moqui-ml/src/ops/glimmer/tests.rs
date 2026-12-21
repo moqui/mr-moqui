@@ -67,7 +67,13 @@ fn rejection_at_window_rollover_restores_every_previous_key() {
 fn real_glimmer() {
     let path = std::env::var("GLIMMER_GGUF").unwrap();
     let mut cfg = Config {
-        int4: std::env::var_os("GLIMMER_INT4").is_some(),
+        global_cache: if std::env::var_os("GLIMMER_FP8").is_some() {
+            GlobalCache::Fp8
+        } else if std::env::var_os("GLIMMER_INT4").is_some() {
+            GlobalCache::Int4
+        } else {
+            GlobalCache::Native
+        },
         ..Default::default()
     };
     if let Ok(name) = std::env::var("GLIMMER_DEVICE") {
@@ -253,6 +259,7 @@ fn only_global_cache_scales_with_context() {
         json!({"contexts":0}),
         json!({"prefill_chunk":99999}),
         json!({"kv_cache":"unknown"}),
+        json!({"kv_cache":"fp8"}),
     ] {
         assert!(placement::plan(&bad, &crate::tensor::Device::Cpu, &[], false, false).is_err());
     }
@@ -398,12 +405,14 @@ fn int4_merges_unequal_chunks_by_head_and_reuses_the_attention_buffer() {
 /// remain resident. This checks addressability and attention at capacity, not language quality.
 #[test]
 #[ignore = "GPU capacity probe: GLIMMER_DEVICE, GLIMMER_GGUF and GLIMMER_DRAFT"]
-fn million_token_int4_cache() -> CandleResult<()> {
+fn million_token_global_cache() -> CandleResult<()> {
     const N: usize = 1 << 20;
     let name = std::env::var("GLIMMER_DEVICE").unwrap();
     let dev = crate::device::device(crate::device::DeviceKind::parse(&name).unwrap()).unwrap();
     assert!(!dev.is_cpu());
-    let options = serde_json::json!({"max_tokens":N,"kv_cache":"int4","layer_split":"primary"});
+    let fp8 = std::env::var_os("GLIMMER_FP8").is_some();
+    let kv = if fp8 { "fp8" } else { "int4" };
+    let options = serde_json::json!({"max_tokens":N,"kv_cache":kv,"layer_split":"primary"});
     let (cfg, plan) = placement::plan(&options, &dev, &[], true, false).unwrap();
     assert!(plan.refused.is_none(), "{:?}", plan.refused);
     eprintln!("{}", plan.text);
@@ -444,7 +453,7 @@ fn million_token_int4_cache() -> CandleResult<()> {
         bytes += cache.bytes();
     }
     // Each 512-element row occupies 16 Q4_1 groups of 20 bytes or 1,024 bytes in the FP16 tail.
-    assert_eq!(bytes, 13 * ((N - chunk) * 320 + chunk * 1024));
+    assert_eq!(bytes, 13 * if fp8 { N * 512 } else { (N - chunk) * 320 + chunk * 1024 });
     eprintln!("{bytes} global cache bytes, filled in {:?}", start.elapsed());
     for (i, (cache, layer)) in ctx.caches.iter().zip(&model.layers).enumerate() {
         if layer.local {

@@ -886,7 +886,7 @@
       "working_memory_mb": 4096,
       "settings_offered": [
         {"name": "contexts", "title": "Concurrent contexts", "type": "integer", "min": 1, "max": 16, "description": "Each conversation has independent global and window caches."},
-        {"name": "kv_cache", "title": "Global cache precision", "type": "choice", "choices": ["auto", "f16", "int4"], "description": "Auto uses FP16 on GPUs and FP32 on the CPU. Experimental INT4 compresses completed global key and value blocks and may change output."},
+        {"name": "kv_cache", "title": "Global cache precision", "type": "choice", "choices": ["auto", "f16", "fp8", "int4"], "description": "Auto uses FP16 on GPUs and FP32 on the CPU. FP8 uses one byte per global key or value on GPUs. Experimental INT4 compresses completed global key and value blocks and may change output."},
         {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["auto", "none", "cuda:0", "cuda:1", "cuda:2", "cuda:3", "vulkan:0", "vulkan:1", "vulkan:2", "vulkan:3"], "description": "Auto places whole decoder layers on another GPU of the same backend if needed."},
         {"name": "layer_split", "title": "Layer distribution", "type": "choice", "choices": ["primary", "balanced"], "description": "Primary keeps as many layers as fit on the first GPU. Select the faster GPU first. Balanced spreads memory use across both GPUs."},
         {"name": "drafts", "title": "DFlash-2 proposals per step", "type": "integer", "min": 0, "max": 15, "description": "Zero skips loading the drafter. The target verifies every proposal."},

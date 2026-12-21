@@ -294,9 +294,10 @@ belong together. To use existing files select their directory with **Use in plac
 when no matching projector is available. The helper accepts neither video nor audio for this model.
 
 The 52 layers share a pattern. Thirteen attend to the full context and 39 keep the most recent
-2,048 tokens. The `kv_cache` choice concerns only the global layers. The reference uses FP16 on a GPU and FP32 on the CPU.
-`int4` stores groups of 32 with per-group quantization parameters. It can change the generated
-words. It does not change the GGUF weights. Compare the per-device estimates including temporary
+2,048 tokens. The `kv_cache` choice concerns only the global layers. The default `auto` uses FP16
+on a GPU and FP32 on the CPU. On compatible GPUs, `fp8` uses E4M3 for both keys and values.
+`int4` stores groups of 32 with per-group quantization parameters. Either option can change
+the generated words. The GGUF weights stay the same. Compare the per-device estimates including temporary
 memory before increasing `contexts`. Set `drafts` to zero for target-only decoding or up to 15 for
 DFlash2. Check the effective device split, context size and cache precision in the placement plan.
 
@@ -305,10 +306,10 @@ On two GPUs, select the faster card first. The catalog's `layer_split` setting d
 Choose `balanced` to distribute estimated memory use evenly. The two DFlash2 selector tables
 take about 395 MiB in host RAM. Sampling reads the chosen rows directly from those tables.
 
-At 1,048,576 tokens the 13 global layers alone need 13 GiB per context in FP16 or about
-4.06 GiB of sealed INT4 blocks. Allow additional space for the active tail, sliding windows,
-weights and temporary buffers. INT4 attention still expands one layer at a time into FP16 on
-GPU, up to 1 GiB per device at that length. A successful placement estimate does not establish
+At 1,048,576 tokens the 13 global layers alone need 13 GiB per context in FP16, 6.5 GiB
+in FP8 or about 4.06 GiB of sealed INT4 blocks. Allow additional space for the INT4 active tail,
+sliding windows, weights and temporary buffers. INT4 unpacking and CUDA's FP8 tensor-core
+attention can each need up to 1 GiB of FP16 scratch per GPU at that length. A successful placement estimate does not establish
 that a full prompt can finish within the request time or input limits.
 
 The chat script renders the GGUF template and keeps reasoning, ATEM tool calls and final text

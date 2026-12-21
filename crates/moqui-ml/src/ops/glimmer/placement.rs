@@ -15,7 +15,7 @@
 //! Whole-layer placement for the catalog's Muse Glimmer 1.5 30B Q4_K files (GL1/GL3). The same calculation
 //! drives the preview and loader. The target alone uses a global cache, the drafter keeps local windows only.
 
-use super::Config;
+use super::{Config, GlobalCache};
 use crate::device::{device, device_name, gpu_memory, DeviceKind};
 use crate::error::{Error, Result};
 use crate::tensor::Device;
@@ -48,6 +48,24 @@ fn budget(dev: &Device, others: &[(String, i64)], reserve: u64) -> Result<u64> {
     Ok(free
         .saturating_add_signed(taken.saturating_neg())
         .saturating_sub(reserve))
+}
+
+// Bytes per global layer per slot and temporary bytes per GPU. CUDA tensor-core
+// attention converts the live FP8 prefix to FP16, rounded up to a 16-position tile.
+fn cache_size(kind: GlobalCache, context: u64, chunk: u64, unit: u64, cuda: bool) -> (u64, u64, &'static str) {
+    match kind {
+        GlobalCache::Native => (512 * unit * context, 0, if unit == 4 { "f32" } else { "f16" }),
+        GlobalCache::Fp8 => (
+            512 * context,
+            if cuda {
+                context.next_multiple_of(16) * 512 * 2
+            } else {
+                0
+            },
+            "fp8",
+        ),
+        GlobalCache::Int4 => (512 * (context * 20 / 32 + unit * chunk), context * 512 * unit, "int4"),
+    }
 }
 
 /// Glimmer uses groups of 32 in an asymmetric INT4 cache with two half precision coefficients per group.
@@ -89,17 +107,15 @@ pub(crate) fn plan(
     let body_budget = budget(dev, others, reserve)?;
     let unit = if dev.is_cpu() { 4 } else { 2 };
     let local = unit * 512 * context.min(2048 + chunk) * contexts;
-    let int4 = match settings.get("kv_cache").and_then(Value::as_str).unwrap_or("auto") {
-        "auto" | "f16" => false,
-        "int4" => true,
+    let global_cache = match settings.get("kv_cache").and_then(Value::as_str).unwrap_or("auto") {
+        "auto" | "f16" => GlobalCache::Native,
+        "int4" => GlobalCache::Int4,
+        "fp8" if !dev.is_cpu() => GlobalCache::Fp8,
+        "fp8" => return Err(Error::invalid("Glimmer", "FP8 cache requires a GPU")),
         other => return Err(Error::invalid("Glimmer", format!("unknown global cache type {other}"))),
     };
-    let global = contexts
-        * if int4 {
-            512 * (context * 20 / 32 + unit * chunk)
-        } else {
-            512 * unit * context
-        };
+    let (global, scratch, cache_name) = cache_size(global_cache, context, chunk, unit, dev.is_cuda());
+    let global = contexts * global;
     let device_size = |device: String, n: u64, full: u64, weights: u64, main: bool| {
         GlimmerDevice {
             device,
@@ -114,7 +130,7 @@ pub(crate) fn plan(
                 0
             },
             vision: if main && vision { 2 * 1024 * MIB } else { 0 },
-            working: 512 * MIB + chunk * 512 * 1024 + if int4 { context * 512 * unit } else { 0 },
+            working: 512 * MIB + chunk * 512 * 1024 + scratch,
         }
     };
     let used = |split: u64| {
@@ -132,14 +148,7 @@ pub(crate) fn plan(
         contexts: contexts as usize,
         layers: 52,
         budget: if dev.is_cpu() { 0 } else { body_budget },
-        kv_cache: (if int4 {
-            "int4"
-        } else if dev.is_cpu() {
-            "f32"
-        } else {
-            "f16"
-        })
-        .to_string(),
+        kv_cache: cache_name.to_string(),
         ..Default::default()
     };
     let mut split = None;
@@ -217,7 +226,7 @@ pub(crate) fn plan(
             second: split,
             context: context as usize,
             chunk: chunk as usize,
-            int4,
+            global_cache,
             map_weights: true,
         },
         report,
@@ -243,4 +252,15 @@ fn both_split_policies_respect_both_device_budgets() {
     assert_eq!(choose_split(false, 42, 40, sizes), Some(30));
     assert_eq!(choose_split(false, 42, 19, sizes), Some(19));
     assert_eq!(choose_split(true, 42, 17, sizes), None);
+}
+
+#[test]
+fn fp8_halves_global_storage_and_reserves_the_padded_conversion_once() {
+    assert_eq!(
+        cache_size(GlobalCache::Fp8, 1 << 20, 512, 2, true),
+        (512 * MIB, 1024 * MIB, "fp8")
+    );
+    assert_eq!(cache_size(GlobalCache::Fp8, 17, 16, 2, true), (8704, 32768, "fp8"));
+    assert_eq!(cache_size(GlobalCache::Fp8, 17, 16, 2, false), (8704, 0, "fp8"));
+    assert_eq!(cache_size(GlobalCache::Native, 17, 16, 2, true), (17408, 0, "f16"));
 }

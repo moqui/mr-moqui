@@ -34,6 +34,16 @@ use weights::File;
 
 const OP: &str = "Glimmer";
 
+/// Only the full-context target layers use this precision. Rolling windows keep their
+/// native dtype, including the drafter's cache.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GlobalCache {
+    #[default]
+    Native,
+    Fp8,
+    Int4,
+}
+
 /// The whole layers on the second GPU come first, so the residual changes devices only once.
 pub struct Config {
     pub device: Device,
@@ -41,7 +51,7 @@ pub struct Config {
     pub context: usize,
     pub chunk: usize,
     pub map_weights: bool,
-    pub int4: bool,
+    pub global_cache: GlobalCache,
 }
 
 impl Default for Config {
@@ -52,7 +62,7 @@ impl Default for Config {
             context: 8192,
             chunk: 512,
             map_weights: true,
-            int4: false,
+            global_cache: GlobalCache::Native,
         }
     }
 }
@@ -273,19 +283,17 @@ impl Glimmer {
         let caches = self
             .layers
             .iter()
-            .map(|l| {
-                if !l.local && cfg.int4 {
-                    Cache::compact(&l.device, s.kv, s.width, cfg.chunk)
-                } else {
-                    Cache::new(
-                        &l.device,
-                        s.kv,
-                        s.width,
-                        cfg.context,
-                        l.local.then_some(s.window),
-                        cfg.chunk,
-                    )
-                }
+            .map(|l| match (l.local, cfg.global_cache) {
+                (false, GlobalCache::Int4) => Cache::compact(&l.device, s.kv, s.width, cfg.chunk),
+                (false, GlobalCache::Fp8) => Cache::fp8(&l.device, s.kv, s.width, cfg.context),
+                _ => Cache::new(
+                    &l.device,
+                    s.kv,
+                    s.width,
+                    cfg.context,
+                    l.local.then_some(s.window),
+                    cfg.chunk,
+                ),
             })
             .collect::<CandleResult<_>>()
             .map_err(|e| Error::invalid(OP, e))?;

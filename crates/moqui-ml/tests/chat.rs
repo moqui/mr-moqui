@@ -1635,7 +1635,9 @@ fn real_glimmer_chat() {
         .chain(projector.iter())
         .map(|p| p.file_name().unwrap().to_str().unwrap())
         .collect();
-    let kv = if std::env::var_os("GLIMMER_INT4").is_some() {
+    let kv = if std::env::var_os("GLIMMER_FP8").is_some() {
+        "fp8"
+    } else if std::env::var_os("GLIMMER_INT4").is_some() {
         "int4"
     } else {
         "auto"

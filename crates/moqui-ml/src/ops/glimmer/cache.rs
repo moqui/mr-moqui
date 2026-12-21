@@ -54,6 +54,24 @@ impl Cache {
     ) -> Result<Self> {
         let capacity = window.map_or(context, |w| context.min(w + chunk.max(16)));
         let dtype = if device.is_cpu() { DType::F32 } else { DType::F16 };
+        Self::allocate(device, heads, d, capacity, window, dtype)
+    }
+
+    pub(super) fn fp8(device: &Device, heads: usize, d: usize, context: usize) -> Result<Self> {
+        if device.is_cpu() {
+            candle_core::bail!("Glimmer FP8 cache requires a GPU")
+        }
+        Self::allocate(device, heads, d, context, None, DType::F8E4M3)
+    }
+
+    fn allocate(
+        device: &Device,
+        heads: usize,
+        d: usize,
+        capacity: usize,
+        window: Option<usize>,
+        dtype: DType,
+    ) -> Result<Self> {
         let kv = Tensor::zeros((2, heads, capacity, d), dtype, device)?;
         Ok(Self {
             kv,
@@ -80,16 +98,29 @@ impl Cache {
                 .sum::<usize>()
     }
 
+    fn live_rows(&self, n: usize, snapshot: bool) -> Result<Tensor> {
+        let live = self.kv.narrow(2, 0, n)?;
+        if snapshot && live.device().is_cpu() && live.is_contiguous() {
+            return live.copy();
+        }
+        if self.kv.dtype() != DType::F8E4M3 || !self.kv.device().is_cuda() || live.is_contiguous() {
+            return live.contiguous();
+        }
+        // Strided FP8 copies require sm_89. Copy each head's contiguous prefix instead
+        // so older CUDA devices with the fused FP8 kernels can park and resume too.
+        let (a, h, _, d) = self.kv.dims4()?;
+        let heads = self.kv.flatten(0, 1)?;
+        let parts = (0..a * h)
+            .map(|i| heads.get(i)?.narrow(0, 0, n))
+            .collect::<Result<Vec<_>>>()?;
+        Tensor::stack(&parts, 0)?.reshape((a, h, n, d))
+    }
+
     /// A parked prefix must not alias mutable rows on the CPU either. The active request can
     /// overwrite those rows on window rollover while the prefix is still in use.
     pub(super) fn snapshot(&self, position: usize) -> Result<Self> {
         let n = position.saturating_sub(self.start);
-        let live = self.kv.narrow(2, 0, n)?;
-        let kv = if live.device().is_cpu() && live.is_contiguous() {
-            live.copy()?
-        } else {
-            live.contiguous()?.to_device(&Device::Cpu)?
-        };
+        let kv = self.live_rows(n, true)?.to_device(&Device::Cpu)?;
         let pages = self
             .pages
             .as_ref()
@@ -121,7 +152,7 @@ impl Cache {
     /// Copy only the live rows, leaving out the capacity reserved for possible future turns.
     pub(super) fn park(&mut self, position: usize) -> Result<()> {
         let len = position.saturating_sub(self.start);
-        self.kv = self.kv.narrow(2, 0, len)?.contiguous()?;
+        self.kv = self.live_rows(len, false)?;
         self.transfer(&Device::Cpu)
     }
 
