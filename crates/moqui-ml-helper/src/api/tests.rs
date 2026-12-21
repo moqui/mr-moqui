@@ -169,6 +169,7 @@ fn serve_with(
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let setup = Setup {
+        admin: None,
         config: Config {
             configure: Configure::of(config),
             models,

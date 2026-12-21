@@ -273,11 +273,10 @@ pub(super) fn serve(
         Ok(call) => call,
         Err(error) => return reply.refuse(&error),
     };
-    let Some(at) = state.model(call.model()) else {
+    let Some(model) = state.model(call.model()) else {
         return reply.refuse(&not_found(call.model()));
     };
     let mode = mode_of(kind);
-    let model = &state.models[at];
     if model.spec.mode != mode {
         return reply.refuse(&ApiError::invalid(
             Some("model"),
@@ -290,12 +289,11 @@ pub(super) fn serve(
             ),
         ));
     }
-    run(state, at, call, caller, reply);
+    run(state, &model, call, caller, reply);
 }
 
-/// Runs `call` of model `at` for `caller`, its answer to `reply`; a panic is a 500 (or an aborted stream).
-fn run(state: &State, at: usize, call: Call, caller: &str, reply: &Reply) {
-    let model = &state.models[at];
+/// Runs `call` of `model` for `caller`, its answer to `reply`; a panic is a 500 (or an aborted stream).
+fn run(state: &State, model: &Offered, call: Call, caller: &str, reply: &Reply) {
     let ran = catch_unwind(AssertUnwindSafe(|| match call {
         Call::Rerank(rerank) => rerank_call(state, model, &rerank, caller, reply),
         Call::Api(request) => match request.kind {
@@ -443,7 +441,7 @@ fn run_call(
 }
 
 /// The model's chat `info`: asked of `session` once, then kept.
-fn chat_info(model: &Offered, session: &Session) -> ChatInfo {
+pub(super) fn chat_info(model: &Offered, session: &Session) -> ChatInfo {
     if let Some(info) = super::lock(&model.info).clone() {
         return info;
     }

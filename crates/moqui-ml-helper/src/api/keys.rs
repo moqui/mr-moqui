@@ -27,8 +27,9 @@ use subtle::ConstantTimeEq;
 pub const MIN_KEY_CHARS: usize = 16;
 
 /// The keys a request may present.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Keys {
-    hashes: Vec<[u8; 32]>,
+    pub(super) hashes: Vec<[u8; 32]>,
 }
 
 impl std::fmt::Debug for Keys {

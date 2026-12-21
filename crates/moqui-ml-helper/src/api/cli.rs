@@ -39,7 +39,7 @@ use crate::standalone::{Flags, Settings};
 pub const EXIT_USAGE: i32 = 2;
 
 const USAGE: &str = "usage: moqui-ml-helper serve --listen <address:port> [--config <settings.toml | raw.json>] \
-                     [--keys <file>] [--tls-cert <pem file> --tls-key <pem file>] [--models <dir>] \
+                     [--keys <file>] [--admin-key <file> [--admin-state <dir>] [--copy-from <url>]...] [--tls-cert <pem file> --tls-key <pem file>] [--models <dir>] \
                      [--model <id>]... [--scripts <dir>] [--device <name>] \
                      [--max-memory-mb <n>] [--max-concurrent <n|auto>] [--allow-unconfined]";
 
@@ -50,6 +50,9 @@ pub struct Args {
     /// `--config` and the standalone settings' flags.
     pub flags: Flags,
     pub keys: Option<PathBuf>,
+    pub admin_key: Option<PathBuf>,
+    pub admin_state: Option<PathBuf>,
+    pub copy_from: Vec<String>,
     pub tls_cert: Option<PathBuf>,
     pub tls_key: Option<PathBuf>,
     /// Serves off loopback even where Landlock or seccomp cannot hold it (an old kernel, macOS, Windows).
@@ -84,6 +87,9 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         }
         match name {
             "--listen" => parsed.listen = Some(value()?),
+            "--admin-key" => parsed.admin_key = Some(PathBuf::from(value()?)),
+            "--admin-state" => parsed.admin_state = Some(PathBuf::from(value()?)),
+            "--copy-from" => parsed.copy_from.push(value()?),
             "--keys" => parsed.keys = Some(PathBuf::from(value()?)),
             "--tls-cert" => parsed.tls_cert = Some(PathBuf::from(value()?)),
             "--tls-key" => parsed.tls_key = Some(PathBuf::from(value()?)),
@@ -100,7 +106,16 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
 ///
 /// What is missing or does not read, or the listener not bound.
 pub fn setup(args: &Args) -> Result<Setup, String> {
-    let config::Loaded { config, standalone } = config::load(&args.flags)?;
+    let managed = args.admin_key.is_some();
+    let (initial, standalone) = if managed {
+        (None, Some(crate::standalone::settings::read(&args.flags)?))
+    } else {
+        if args.admin_state.is_some() || !args.copy_from.is_empty() {
+            return Err("--admin-state and --copy-from require --admin-key".into());
+        }
+        let loaded = config::load(&args.flags)?;
+        (Some(loaded.config), loaded.standalone)
+    };
     // the standalone settings' listener, keys and certificate where the flags give none
     let file = standalone.as_ref();
     let listen = args
@@ -117,6 +132,9 @@ pub fn setup(args: &Args) -> Result<Setup, String> {
     let keys = or_file(&args.keys, |settings| &settings.keys);
     let keys = keys.as_deref().map(Keys::read).transpose()?;
     let loopback = address.ip().to_canonical().is_loopback();
+    if keys.is_none() && managed {
+        return Err("--keys is required with --admin-key because management and inference have separate keys".into());
+    }
     if keys.is_none() && !loopback {
         return Err(format!(
             "--listen {address} is not a loopback address: --keys is required, so the engine is not open to anyone \
@@ -130,6 +148,9 @@ pub fn setup(args: &Args) -> Result<Setup, String> {
         (None, None) => None,
         _ => return Err("--tls-cert and --tls-key go together".to_string()),
     };
+    if !loopback && managed && (args.allow_unconfined || tls.is_none()) {
+        return Err("managed serve off loopback requires TLS and confinement".to_string());
+    }
     if tls.is_none() && !loopback {
         tracing::warn!(
             "serving plain HTTP on {address}, not loopback: put a reverse proxy that terminates TLS in front of it, \
@@ -138,7 +159,18 @@ pub fn setup(args: &Args) -> Result<Setup, String> {
     }
     let listener =
         std::net::TcpListener::bind(address).map_err(|error| format!("--listen {address} was not bound: {error}"))?;
+    let (admin, config) = if let Some(config) = initial {
+        (None, config)
+    } else {
+        let (admin, config) = super::admin::Admin::new(
+            args,
+            standalone.ok_or("missing settings")?,
+            keys.as_ref().ok_or("--keys is required")?,
+        )?;
+        (Some(admin), config)
+    };
     Ok(Setup {
+        admin,
         config,
         keys,
         tls,

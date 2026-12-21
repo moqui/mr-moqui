@@ -34,6 +34,7 @@ use std::time::Duration;
 use moqui_ml::session::{Engine, EngineHooks, ModelSpec};
 use moqui_ml_proto::message::DeviceInfo;
 
+pub mod admin;
 mod calls;
 pub mod cli;
 pub mod config;
@@ -113,6 +114,8 @@ impl Default for Limits {
 
 /// What a serve-mode helper runs with, all read and its listener bound before its sandbox holds.
 pub struct Setup {
+    /// Managed serve mode. Absent unless explicitly enabled with --admin-key.
+    pub admin: Option<admin::Admin>,
     pub config: Config,
     /// The bearer keys; `None` serves without one (the command line allows it only on loopback).
     pub keys: Option<Keys>,
@@ -149,15 +152,17 @@ struct ChatInfo {
 /// What every connection and call shares.
 struct State {
     engine: Engine,
-    models: Vec<Offered>,
+    models: Mutex<Vec<Arc<Offered>>>,
+    admin: Option<admin::Admin>,
+    hello: moqui_ml_proto::message::Hello,
     keys: Option<Keys>,
     limits: Limits,
     slots: std::sync::Arc<server::Slots>,
 }
 
 impl State {
-    fn model(&self, id: &str) -> Option<usize> {
-        self.models.iter().position(|model| model.spec.id == id)
+    fn model(&self, id: &str) -> Option<Arc<Offered>> {
+        lock(&self.models).iter().find(|model| model.spec.id == id).cloned()
     }
 }
 
@@ -199,7 +204,8 @@ fn confined(
 /// Serves `setup` until `shutdown` completes (the binary's never does: a signal ends it); the exit code.
 pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) -> i32 {
     let Setup {
-        config,
+        admin,
+        mut config,
         keys,
         tls,
         listener,
@@ -216,6 +222,9 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
     let hello = crate::hello::hello(crate::VERSION, devices);
     for device in &hello.devices {
         tracing::info!(device = %device.name, free = ?device.free_bytes, total = ?device.total_bytes, "a device the engine computes on");
+    }
+    if let Some(admin) = &admin {
+        config.configure.spill = Some(admin.directory().to_path_buf());
     }
     if confine {
         let held = confined(strict, || {
@@ -237,14 +246,16 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
     moqui_ml::device::set_build_revision(crate::REVISION);
     let engine = Engine::new(config.configure.engine.clone().into(), EngineHooks::default());
     let mut reasoning = config.reasoning;
-    let models: Vec<Offered> = config
+    let models: Vec<Arc<Offered>> = config
         .models
         .into_iter()
-        .map(|spec| Offered {
-            reasoning: reasoning.remove(&spec.id),
-            sees: spec.sees(),
-            spec: spec.into(),
-            info: Mutex::new(None),
+        .map(|spec| {
+            Arc::new(Offered {
+                reasoning: reasoning.remove(&spec.id),
+                sees: spec.sees(),
+                spec: spec.into(),
+                info: Mutex::new(None),
+            })
         })
         .collect();
     tracing::info!(
@@ -255,7 +266,9 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
     );
     let state = Arc::new(State {
         engine,
-        models,
+        hello,
+        admin,
+        models: Mutex::new(models),
         keys,
         slots: server::Slots::new(&limits),
         limits,

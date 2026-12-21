@@ -42,7 +42,7 @@ fn main() {
     if let Some((first, rest)) = args.split_first() {
         let code = match first.as_str() {
             "serve" => moqui_ml_helper::api::cli::main(rest),
-            // the network is pull's alone: it runs unconfined, and serve never reaches it
+            "transfer-worker" => moqui_ml_helper::api::admin::worker(rest),
             "pull" => moqui_ml_helper::standalone::pull::main(rest),
             "list" => moqui_ml_helper::standalone::pull::list_main(rest),
             _ => {

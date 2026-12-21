@@ -150,7 +150,7 @@ struct FileModel {
 }
 
 /// A model offered, by its catalog id, with its own settings.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, Deserialize)]
 pub struct Model {
     pub id: String,
     pub own: OwnSettings,

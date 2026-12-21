@@ -174,6 +174,7 @@ fn serve() -> Served {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let setup = Setup {
+        admin: None,
         config: Config {
             configure: Configure::of(EngineConfig {
                 models_location: dir.clone(),

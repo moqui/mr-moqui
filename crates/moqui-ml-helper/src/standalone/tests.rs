@@ -754,6 +754,7 @@ fn serve_runs_from_its_settings_with_a_model_in_a_files_location_of_its_own() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let setup = Setup {
+        admin: None,
         config,
         keys: None,
         tls: None,

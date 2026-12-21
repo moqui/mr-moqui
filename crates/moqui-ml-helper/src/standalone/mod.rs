@@ -96,7 +96,7 @@ impl Standalone {
     }
 
     /// `location`, catalog model `entry`'s own files location, checked as the server checks a `filesLocation`.
-    fn check_location(
+    pub(crate) fn check_location(
         &self,
         entry: &CatalogEntry,
         location: &Path,
@@ -160,11 +160,19 @@ impl Standalone {
     ///
     /// The script directory is not there, or no model is left to offer.
     pub fn config(&self) -> Result<Config, String> {
-        let scripts = self.script_dir()?;
+        self.build_config(&self.script_dir()?, self.offered(), false)
+    }
+
+    pub(crate) fn build_config(
+        &self,
+        scripts: &ScriptDir,
+        offered: Vec<Model>,
+        managed: bool,
+    ) -> Result<Config, String> {
         let mut models = Vec::new();
         let mut reasoning = std::collections::BTreeMap::new();
-        for model in self.offered() {
-            match self.spec(&model, &scripts) {
+        for model in offered {
+            match self.spec(&model, scripts) {
                 Ok(spec) => {
                     // a chat model's options at each reasoning level, as the server's conf gives them a local model
                     let levels = self.catalog.get(&model.id).and_then(|entry| entry.agent.as_ref());
@@ -176,7 +184,7 @@ impl Standalone {
                 Err(why) => tracing::error!(model = %model.id, "{why}; it is not offered"),
             }
         }
-        if models.is_empty() {
+        if models.is_empty() && !managed {
             return Err(format!(
                 "no model to offer: name one with --model or a [[model]] (moqui-ml-helper list shows the catalog), \
                  and download it with moqui-ml-helper pull <id> into {}",
@@ -187,7 +195,7 @@ impl Standalone {
         let configure = Configure {
             kernel_cache: Some(engine.models_location.join(".kernels")),
             lib_roots: vec![scripts.dir.clone()],
-            script_roots: vec![scripts.dir],
+            script_roots: vec![scripts.dir.clone()],
             spill: None,
             files_locations: self.store.files_locations(),
             engine,

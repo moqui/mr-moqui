@@ -27,13 +27,39 @@ settings (`ml@helper`, `ml@helper-idle-exit-minutes`) and what happens when it e
   such as `--models` and `--model`), the framework's model scripts and catalog carried in the binary (`build.rs` lists
   `runtime/components/base/framework/ml`), written out to a private copy in the user's cache and pinned to their
   hashes, and `moqui-ml-helper pull <model>` and `list`, the store's downloads (moqui-ml-meta's, the server's too)
-  over reqwest. `pull` runs unconfined; `serve` never downloads.
+  over reqwest. Standalone `pull` runs directly. Managed transfers run in a separate process under Landlock.
 
 ```sh
 moqui-ml-helper pull qwen3-4b-q4_k_m --models /srv/models          # resumed, SHA-256 checked
 moqui-ml-helper serve --listen 127.0.0.1:8090 --models /srv/models --model qwen3-4b-q4_k_m
 moqui-ml-helper list --verify --models /srv/models
 ```
+
+## Managed serve
+
+On Linux with Landlock ABI 4 or later, put two different random bearer keys in owner-only files, one per file.
+Start with an empty model store or the existing store. Use TLS off loopback.
+
+```sh
+moqui-ml-helper serve --listen 127.0.0.1:8090 --models /srv/models \
+    --keys /srv/helper/inference --admin-key /srv/helper/bootstrap --admin-state /srv/helper/private
+```
+
+In **System › Llm › Helpers**, add this helper's URL and initial admin key. Until pairing, the bootstrap key can
+only read status and pair. Pairing replaces both keys. The server keeps the new keys sealed. The helper keeps
+their hashes and its model selections under `--admin-state` (mode 0700), separate from its models. Preserve this
+directory across restarts. After an interrupted pairing try Refresh, then repeat pairing if the bootstrap key
+still works. If the server loses its keys, stop the helper, move the private directory aside, replace **both**
+key files, restart and register under a new name. Disable the old registration.
+
+The manager sends bearer-authenticated JSON to `/moqui/v1/`. GET `status`, `models` and `log` are read-only.
+POST `pair` takes fresh `adminKey` and `inferenceKey`. POST `configure`, `fit`, `place`, `load`, `unload`,
+`pull`, `copy`, `check` and `remove` take a catalog `model` ID. For a read-only directory set `model-roots`
+in the TOML config before starting, then use `filesLocation` on configure. Remove detaches these files.
+Copy imports from a directory under those roots or an exact mirror base allowed by `--copy-from`.
+Managed transfers verify catalog hashes. The inference process cannot open outbound sockets.
+
+For provisioned instances see [the container instructions](../../podman/README.md#ml-helper-images).
 
 ## Builds
 

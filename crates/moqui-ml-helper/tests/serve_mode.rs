@@ -503,3 +503,209 @@ fn the_binary_writes_out_its_scripts_lists_its_catalog_and_pulls_only_catalog_mo
     assert!(String::from_utf8_lossy(&output.stderr).contains("in no catalog"));
     assert_eq!(helper().arg("pull").output().unwrap().status.code(), Some(2));
 }
+
+/// The manager has separate credentials, owns the helper across a restart, and can
+/// load the same tiny catalog model in place and from a verified managed copy.
+#[cfg(target_os = "linux")]
+#[test]
+fn managed_pair_and_model_lifecycle() {
+    use landlock::{Access, AccessNet, CompatLevel, Compatible, Ruleset, RulesetAttr, ABI};
+    if Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(AccessNet::from_all(ABI::V4))
+        .and_then(|rules| rules.create())
+        .is_err()
+    {
+        eprintln!("managed transfer requires Linux Landlock ABI 4");
+        return;
+    }
+    let dir = Scratch::new("managed");
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mirror = format!("http://{}/pinned", server.local_addr().unwrap());
+    let source = dir.join("source");
+    std::fs::create_dir(&source).unwrap();
+    let bytes = safetensors();
+    std::fs::write(source.join("model.safetensors"), &bytes).unwrap();
+    let entry = json!({"id":"tiny","mode":"embed","script":"component://framework/ml/tiny.js",
+       "files":[{"path":"model.safetensors","url":"https://localhost/w","sha256":moqui_ml_helper::standalone::scripts::sha256_hex(&bytes),"size":bytes.len()}],
+       "licence":{"code":"MIT","weights":"MIT"},"attribution":"Test","embedding":{"dims":4},"working_memory_mb":1});
+    let tower = b"sample vision file";
+    let chat = json!({"id":"picture","mode":"chat","script":"component://framework/ml/picture.js",
+        "files":entry["files"],"licence":entry["licence"],"attribution":"Test","working_memory_mb":1,
+        "vision":{"path":"mmproj.gguf","url":"https://localhost/tower",
+        "sha256":moqui_ml_helper::standalone::scripts::sha256_hex(tower),"size":tower.len()}});
+    std::fs::write(dir.join("picture.js"), CHAT).unwrap();
+    std::fs::write(
+        dir.join("catalog.json"),
+        json!({"format":1,"models":[entry,chat]}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("tiny.js"), EMBED).unwrap();
+    std::fs::write(
+        dir.join("helper.toml"),
+        "catalogs=['catalog.json']\nmodel-roots=['source']\nscripts='.'\ndevice='cpu'\n",
+    )
+    .unwrap();
+    const BOOT: &str = "initial-admin-secret";
+    const ADMIN: &str = "manager-admin-secret";
+    const INFER: &str = "manager-inference-secret";
+    std::fs::write(dir.join("keys"), KEY).unwrap();
+    std::fs::write(dir.join("bootstrap"), BOOT).unwrap();
+    let command = || {
+        let mut cmd = helper();
+        cmd.current_dir(&*dir).args([
+            "serve",
+            "--listen",
+            "127.0.0.1:0",
+            "--config",
+            "helper.toml",
+            "--keys",
+            "keys",
+            "--admin-key",
+            "bootstrap",
+            "--copy-from",
+            &mirror,
+        ]);
+        cmd
+    };
+    let request = |port, key: &str, path: &str, body: Json, status: u16| {
+        let method = if body.is_null() { "GET" } else { "POST" };
+        let body = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        let mut stream = connect(port);
+        write!(stream,"{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        let mut raw = String::new();
+        let _ = stream.read_to_string(&mut raw);
+        assert!(raw.starts_with(&format!("HTTP/1.1 {status} ")), "{path}: {raw}");
+        for secret in [BOOT, KEY, ADMIN, INFER] {
+            assert!(!raw.contains(secret));
+        }
+        serde_json::from_str::<Json>(raw.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    let (process, port, _, _log) = run(command());
+    let status = "/moqui/v1/status";
+    let pair = "/moqui/v1/pair";
+    let offer = "/v1/models";
+    assert_eq!(request(port, BOOT, status, Json::Null, 200)["paired"], false);
+    request(port, KEY, status, Json::Null, 401);
+    request(port, BOOT, "/moqui/v2/status", Json::Null, 404);
+    request(port, BOOT, "/moqui/v1/remove", json!({"model":"tiny"}), 403);
+    request(port, BOOT, pair, json!({"adminKey":ADMIN,"inferenceKey":ADMIN}), 400);
+    let replace = json!({"adminKey":ADMIN,"inferenceKey":INFER});
+    request(port, BOOT, pair, replace.clone(), 200);
+    // If the manager missed the response it already holds both replacement keys.
+    request(port, BOOT, status, Json::Null, 401);
+    request(port, KEY, offer, Json::Null, 401);
+    request(port, ADMIN, offer, Json::Null, 401);
+    request(port, INFER, status, Json::Null, 401);
+    request(port, ADMIN, pair, replace, 400);
+    assert_eq!(request(port, INFER, offer, Json::Null, 200)["data"], json!([]));
+    let configure = "/moqui/v1/configure";
+    request(
+        port,
+        ADMIN,
+        configure,
+        json!({"model":"tiny","filesLocation":dir.join("models")}),
+        400,
+    );
+    request(
+        port,
+        ADMIN,
+        configure,
+        json!({"model":"tiny","filesLocation":source,"device":"cpu"}),
+        200,
+    );
+    drop(process);
+    let (_process, port, _, _log) = run(command());
+    request(port, BOOT, status, Json::Null, 401);
+    assert_eq!(request(port, ADMIN, status, Json::Null, 200)["models"][0]["id"], "tiny");
+    let change = |name: &str| request(port, ADMIN, &format!("/moqui/v1/{name}"), json!({"model":"tiny"}), 200);
+    assert!(change("place")["fit"].is_string());
+    change("check");
+    change("load");
+    assert_eq!(request(port, ADMIN, status, Json::Null, 200)["loaded"][0]["id"], "tiny");
+    assert_eq!(change("unload")["unloaded"], 1);
+    assert_eq!(change("remove")["detached"], true);
+    request(
+        port,
+        ADMIN,
+        "/moqui/v1/copy",
+        json!({"model":"tiny","source":source}),
+        200,
+    );
+    let file = dir.join("models/tiny/model.safetensors");
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    change("pull"); // A verified copy is not fetched a second time.
+    change("load");
+    let out = request(
+        port,
+        INFER,
+        "/v1/embeddings",
+        json!({"model":"tiny","input":"one"}),
+        200,
+    );
+    assert_eq!(out["data"][0]["embedding"][0], 1.0);
+    change("remove");
+    assert!(!file.exists());
+    assert_eq!(std::fs::read(source.join("model.safetensors")).unwrap(), bytes);
+    assert!(!std::fs::metadata(source.join("model.safetensors"))
+        .unwrap()
+        .permissions()
+        .readonly());
+    // An exact mirror grant permits both the base files and the requested projector,
+    // but does not expose the rest of the same host. The worker never forwards either key.
+    request(
+        port,
+        ADMIN,
+        "/moqui/v1/copy",
+        json!({"model":"picture","source":format!("{mirror}/other")}),
+        400,
+    );
+    let sender = std::thread::spawn(move || {
+        server.set_nonblocking(true).unwrap();
+        let started = std::time::Instant::now();
+        for (name, content) in [
+            ("model.safetensors", bytes.as_slice()),
+            ("mmproj.gguf", tower.as_slice()),
+        ] {
+            let mut client = loop {
+                match server.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(started.elapsed() < Duration::from_secs(5), "no request for {name}");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(e) => panic!("mirror: {e}"),
+                }
+            };
+            client.set_nonblocking(false).unwrap();
+            client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut headers = BufReader::new(&mut client).lines();
+            assert_eq!(headers.next().unwrap().unwrap(), format!("GET /pinned/{name} HTTP/1.1"));
+            for header in headers.map_while(Result::ok).take_while(|line| !line.is_empty()) {
+                assert!(!header.to_ascii_lowercase().starts_with("authorization:"));
+            }
+            write!(
+                client,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                content.len()
+            )
+            .unwrap();
+            client.write_all(content).unwrap();
+        }
+    });
+    let answer = request(
+        port,
+        ADMIN,
+        "/moqui/v1/copy",
+        json!({"model":"picture","source":mirror,"vision":true}),
+        200,
+    );
+    assert_eq!(answer["offered"], true);
+    sender.join().unwrap();
+    assert_eq!(std::fs::read(dir.join("models/picture/mmproj.gguf")).unwrap(), tower);
+    request(port, ADMIN, "/moqui/v1/log", Json::Null, 200);
+}
