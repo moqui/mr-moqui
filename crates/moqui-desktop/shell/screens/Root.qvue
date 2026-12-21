@@ -455,7 +455,8 @@ along with this software (see the LICENSE.md file). If not, see
             <template v-if="!startPath">
                 <teleport :to="homeChatTarget || 'body'" :disabled="!homeChatTarget">
                     <div class="m-shell-chat">
-                        <component v-if="chatPanel" :is="chatPanel" home @room="homeRoom = $event"></component>
+                        <component v-if="chatPanel" :is="chatPanel" :ref="panel => homePanel = panel"
+                                home :floating="homeChatFloating" @room="homeRoom = $event"></component>
                         <div v-else class="q-pa-md m-muted">{{t('Chat is not available on this server.')}}</div>
                     </div>
                 </teleport>
@@ -555,7 +556,7 @@ module.exports = {
         const data = this.shellData || {};
         return {
             // the room open on the home (ChatPanel's room event): on a phone the room's own header replaces the shell's
-            homeRoom: null,
+            homeRoom: null, homePanel: null,
             drawer: false,
             // as m-qapps-root: what the client's components read of their $root
             appRootPath: '', basePath: '/apps', linkBasePath: '/qapps',
@@ -1829,6 +1830,16 @@ module.exports = {
         if (this.layoutEnabled) {
             moqui.floats.bindAccount(this.currentId + '.' + this.userId);
             moqui.floats.register('homeChat', { title: t('Chat'), icon: 'sym_o_chat', defaultSize: { w: 480, h: 560 },
+                // The floating title bar takes the panel's actions so a short window has just one toolbar.
+                badge: () => this.homePanel?.unreadTotal,
+                actions: () => {
+                    const panel = this.homePanel;
+                    if (!panel || panel.roomId || panel.archivedView) return [];
+                    const actions = [];
+                    if (panel.unreadTotal) actions.push({ icon: 'sym_o_done_all', label: t('Mark all read'), run: () => panel.markAllRead() });
+                    actions.push({ icon: 'sym_o_open_in_new', label: t('Open in Comms'), run: () => panel.go(panel.linkBase) });
+                    return actions;
+                },
                 minSize: { w: 300, h: 260 }, place: 'right', dock: shown => { if (shown) this.goHome(); } });
         }
         // the keys' Mod is Cmd on a Mac (moqui.keymap; the Search tooltip says so from the first render)

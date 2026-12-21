@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
             <q-btn flat round dense icon="sym_o_arrow_back" :aria-label="t('Back to chats')" @click="archivedView = false"></q-btn>
             <div class="col ellipsis text-h6 q-pl-sm">{{t('Archived')}}</div>
         </div>
-        <div v-else class="row items-center no-wrap q-pb-xs">
+        <div v-else-if="!floating" class="row items-center no-wrap q-pb-xs">
             <div class="col ellipsis" :class="home ? 'text-h6 q-pl-sm' : 'text-subtitle2'">{{t('Chat')}}<span v-if="unreadTotal" class="text-caption m-muted"> · {{fill(t('{count} unread'), {count: unreadTotal})}}</span></div>
             <q-btn v-if="!home" flat round dense icon="sym_o_edit_square" color="primary" :aria-label="t('New message')" @click="toggleNew"><q-tooltip>{{t('New message')}}</q-tooltip></q-btn>
             <q-btn flat round dense icon="sym_o_done_all" :disable="!unreadTotal" :aria-label="t('Mark all read')" @click="markAllRead"><q-tooltip>{{t('Mark all read')}}</q-tooltip></q-btn>
@@ -184,7 +184,7 @@ const MAX_SHOWN = 30;
 module.exports = {
     name: 'ChatPanel',
     // home: the phone shell's start screen (Root.qvue): the whole screen, every room, a search, Start chat and bubbles
-    props: { home: Boolean },
+    props: { home: Boolean, floating: Boolean },
     emits: ['room'],
     inject: { mScreen: { default: null } },
     data() {
@@ -196,7 +196,11 @@ module.exports = {
         // Qvue screens have no container ID wrapper; the loader supplies its identity before mount or measurement.
         inDialog() { return !!this.mScreen && this.mScreen.containerId === 'm-quick-create-body'; },
         // the Chat screen beside this panel's (.../Panel/Chat), under whichever app mounts it
-        base() { const path = (this.mScreen && this.mScreen.path) || (this.$root.basePath + '/BasicComms/Panel/Chat'); return path.replace(/\/Panel\/Chat$/, '/Chat'); },
+        base() {
+            // The shell's current screen can be Mail while its home Chat panel is floating.
+            const path = (this.home && this.$root.chatPath) || this.mScreen?.path || (this.$root.basePath + '/BasicComms/Panel/Chat');
+            return path.replace(/\/Panel\/Chat$/, '/Chat');
+        },
         linkBase() { const base = this.base; const root = this.$root; return base.indexOf(root.basePath + '/') === 0 ? root.linkBasePath + base.slice(root.basePath.length) : base; },
         roomComponent() { void this.componentVersion; return memo.roomComponent; },
         avatarSize() { return this.home ? '48px' : '32px'; },

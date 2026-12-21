@@ -283,9 +283,18 @@ test("desktop layouts reuse the home Chat panel while Inbox takes the page and n
     assert.ok(root.layoutEnabled);
     assert.ok(root.floatHomeChat());
     await until(() => panel.closest("[data-float-kind=homeChat]"), "Chat in its own window");
+    const windowBar = panel.closest("[data-float-kind=homeChat]").querySelector("[data-float-bar]");
+    assert.ok(windowBar.querySelector("button[aria-label='Open in Comms']"), "Chat actions share the floating title bar");
+    assert.ok(!panel.querySelector("button[aria-label='Open in Comms']"), "no second toolbar");
     const before = host.remotes.length;
     await root.layoutScreen("/apps/BasicComms/Inbox/Mail", false);
     await until(() => root.view === "mail", "the bundled Inbox");
+    assert.equal(root.homePanel.url("markAllRead"), "/apps/BasicComms/Chat/markAllRead", "the floating panel still uses Chat transitions");
+    const setup = await until(() => document.querySelector(".m-inbox-setup"), "setup card for an empty account");
+    setup.style.width = "284px";
+    const copy = setup.querySelector(".col").getBoundingClientRect();
+    assert.ok(copy.width > 180 && setup.querySelector("button").getBoundingClientRect().top >= copy.bottom,
+        "a narrow mail list wraps the action below the explanatory text");
     assert.equal(document.querySelector(".m-shell-chat"), panel);
     moqui.connection.offline = true;
     assert.equal(await root.layoutScreen("/apps/other", true), false);
@@ -293,6 +302,7 @@ test("desktop layouts reuse the home Chat panel while Inbox takes the page and n
     moqui.connection.offline = false;
     moqui.floats.dock(moqui.floats.find("homeChat", "").id);
     await until(() => panel.closest(".m-shell-home"), "same panel docked again");
+    assert.ok(panel.querySelector("button[aria-label='Open in Comms']"), "docking brings back the panel toolbar");
     assert.equal(root.view, null);
     assert.equal(document.querySelectorAll(".m-shell-chat").length, 1);
     assert.ok(root.floatHomeChat());

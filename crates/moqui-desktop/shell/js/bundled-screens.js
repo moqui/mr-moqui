@@ -22,7 +22,7 @@ const MAX_SHOWN = 30;
 module.exports = {
     name: 'ChatPanel',
     // home: the phone shell's start screen (Root.qvue): the whole screen, every room, a search, Start chat and bubbles
-    props: { home: Boolean },
+    props: { home: Boolean, floating: Boolean },
     emits: ['room'],
     inject: { mScreen: { default: null } },
     data() {
@@ -34,7 +34,11 @@ module.exports = {
         // Qvue screens have no container ID wrapper; the loader supplies its identity before mount or measurement.
         inDialog() { return !!this.mScreen && this.mScreen.containerId === 'm-quick-create-body'; },
         // the Chat screen beside this panel's (.../Panel/Chat), under whichever app mounts it
-        base() { const path = (this.mScreen && this.mScreen.path) || (this.$root.basePath + '/BasicComms/Panel/Chat'); return path.replace(/\/Panel\/Chat$/, '/Chat'); },
+        base() {
+            // The shell's current screen can be Mail while its home Chat panel is floating.
+            const path = (this.home && this.$root.chatPath) || this.mScreen?.path || (this.$root.basePath + '/BasicComms/Panel/Chat');
+            return path.replace(/\/Panel\/Chat$/, '/Chat');
+        },
         linkBase() { const base = this.base; const root = this.$root; return base.indexOf(root.basePath + '/') === 0 ? root.linkBasePath + base.slice(root.basePath.length) : base; },
         roomComponent() { void this.componentVersion; return memo.roomComponent; },
         avatarSize() { return this.home ? '48px' : '32px'; },
@@ -374,86 +378,88 @@ module.exports = {
                                 }, null, 8, ["aria-label", "onClick"]),
                                 _createElementVNode("div", { class: "col ellipsis text-h6 q-pl-sm" }, _toDisplayString(_ctx.t('Archived')), 1)
                               ]))
-                            : (_openBlock(), _createElementBlock("div", {
-                                key: 1,
-                                class: "row items-center no-wrap q-pb-xs"
-                              }, [
-                                _createElementVNode("div", {
-                                  class: _normalizeClass(["col ellipsis", _ctx.home ? 'text-h6 q-pl-sm' : 'text-subtitle2'])
+                            : (!_ctx.floating)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 1,
+                                  class: "row items-center no-wrap q-pb-xs"
                                 }, [
-                                  _createTextVNode(_toDisplayString(_ctx.t('Chat')), 1),
-                                  (_ctx.unreadTotal)
-                                    ? (_openBlock(), _createElementBlock("span", {
-                                        key: 0,
-                                        class: "text-caption m-muted"
-                                      }, " · " + _toDisplayString(_ctx.fill(_ctx.t('{count} unread'), {count: _ctx.unreadTotal})), 1))
-                                    : _createCommentVNode("", true)
-                                ], 2),
-                                (!_ctx.home)
-                                  ? (_openBlock(), _createBlock(_component_q_btn, {
-                                      key: 0,
-                                      flat: "",
-                                      round: "",
-                                      dense: "",
-                                      icon: "sym_o_edit_square",
-                                      color: "primary",
-                                      "aria-label": _ctx.t('New message'),
-                                      onClick: _ctx.toggleNew
-                                    }, {
-                                      default: _withCtx(() => [
-                                        _createVNode(_component_q_tooltip, null, {
-                                          default: _withCtx(() => [
-                                            _createTextVNode(_toDisplayString(_ctx.t('New message')), 1)
-                                          ]),
-                                          _: 1
-                                        })
-                                      ]),
-                                      _: 1
-                                    }, 8, ["aria-label", "onClick"]))
-                                  : _createCommentVNode("", true),
-                                _createVNode(_component_q_btn, {
-                                  flat: "",
-                                  round: "",
-                                  dense: "",
-                                  icon: "sym_o_done_all",
-                                  disable: !_ctx.unreadTotal,
-                                  "aria-label": _ctx.t('Mark all read'),
-                                  onClick: _ctx.markAllRead
-                                }, {
-                                  default: _withCtx(() => [
-                                    _createVNode(_component_q_tooltip, null, {
-                                      default: _withCtx(() => [
-                                        _createTextVNode(_toDisplayString(_ctx.t('Mark all read')), 1)
-                                      ]),
-                                      _: 1
-                                    })
-                                  ]),
-                                  _: 1
-                                }, 8, ["disable", "aria-label", "onClick"]),
-                                _createVNode(_component_q_btn, {
-                                  flat: "",
-                                  dense: "",
-                                  "no-caps": "",
-                                  size: "sm",
-                                  color: "primary",
-                                  icon: "sym_o_open_in_new",
-                                  label: _ctx.home ? undefined : _ctx.t('Open in Comms'),
-                                  "aria-label": _ctx.t('Open in Comms'),
-                                  onClick: $event => (_ctx.go(_ctx.linkBase))
-                                }, {
-                                  default: _withCtx(() => [
-                                    (_ctx.home)
-                                      ? (_openBlock(), _createBlock(_component_q_tooltip, { key: 0 }, {
-                                          default: _withCtx(() => [
-                                            _createTextVNode(_toDisplayString(_ctx.t('Open in Comms')), 1)
-                                          ]),
-                                          _: 1
-                                        }))
+                                  _createElementVNode("div", {
+                                    class: _normalizeClass(["col ellipsis", _ctx.home ? 'text-h6 q-pl-sm' : 'text-subtitle2'])
+                                  }, [
+                                    _createTextVNode(_toDisplayString(_ctx.t('Chat')), 1),
+                                    (_ctx.unreadTotal)
+                                      ? (_openBlock(), _createElementBlock("span", {
+                                          key: 0,
+                                          class: "text-caption m-muted"
+                                        }, " · " + _toDisplayString(_ctx.fill(_ctx.t('{count} unread'), {count: _ctx.unreadTotal})), 1))
                                       : _createCommentVNode("", true)
-                                  ]),
-                                  _: 1
-                                }, 8, ["label", "aria-label", "onClick"])
-                              ])),
+                                  ], 2),
+                                  (!_ctx.home)
+                                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                                        key: 0,
+                                        flat: "",
+                                        round: "",
+                                        dense: "",
+                                        icon: "sym_o_edit_square",
+                                        color: "primary",
+                                        "aria-label": _ctx.t('New message'),
+                                        onClick: _ctx.toggleNew
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_tooltip, null, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(_ctx.t('New message')), 1)
+                                            ]),
+                                            _: 1
+                                          })
+                                        ]),
+                                        _: 1
+                                      }, 8, ["aria-label", "onClick"]))
+                                    : _createCommentVNode("", true),
+                                  _createVNode(_component_q_btn, {
+                                    flat: "",
+                                    round: "",
+                                    dense: "",
+                                    icon: "sym_o_done_all",
+                                    disable: !_ctx.unreadTotal,
+                                    "aria-label": _ctx.t('Mark all read'),
+                                    onClick: _ctx.markAllRead
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_tooltip, null, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(_ctx.t('Mark all read')), 1)
+                                        ]),
+                                        _: 1
+                                      })
+                                    ]),
+                                    _: 1
+                                  }, 8, ["disable", "aria-label", "onClick"]),
+                                  _createVNode(_component_q_btn, {
+                                    flat: "",
+                                    dense: "",
+                                    "no-caps": "",
+                                    size: "sm",
+                                    color: "primary",
+                                    icon: "sym_o_open_in_new",
+                                    label: _ctx.home ? undefined : _ctx.t('Open in Comms'),
+                                    "aria-label": _ctx.t('Open in Comms'),
+                                    onClick: $event => (_ctx.go(_ctx.linkBase))
+                                  }, {
+                                    default: _withCtx(() => [
+                                      (_ctx.home)
+                                        ? (_openBlock(), _createBlock(_component_q_tooltip, { key: 0 }, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(_ctx.t('Open in Comms')), 1)
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true)
+                                    ]),
+                                    _: 1
+                                  }, 8, ["label", "aria-label", "onClick"])
+                                ]))
+                              : _createCommentVNode("", true),
                           (_ctx.home && _ctx.rooms.length > 6)
                             ? (_openBlock(), _createBlock(_component_q_input, {
                                 key: 2,
@@ -1274,7 +1280,7 @@ module.exports = {
         const data = this.shellData || {};
         return {
             // the room open on the home (ChatPanel's room event): on a phone the room's own header replaces the shell's
-            homeRoom: null,
+            homeRoom: null, homePanel: null,
             drawer: false,
             // as m-qapps-root: what the client's components read of their $root
             appRootPath: '', basePath: '/apps', linkBasePath: '/qapps',
@@ -2548,6 +2554,16 @@ module.exports = {
         if (this.layoutEnabled) {
             moqui.floats.bindAccount(this.currentId + '.' + this.userId);
             moqui.floats.register('homeChat', { title: t('Chat'), icon: 'sym_o_chat', defaultSize: { w: 480, h: 560 },
+                // The floating title bar takes the panel's actions so a short window has just one toolbar.
+                badge: () => this.homePanel?.unreadTotal,
+                actions: () => {
+                    const panel = this.homePanel;
+                    if (!panel || panel.roomId || panel.archivedView) return [];
+                    const actions = [];
+                    if (panel.unreadTotal) actions.push({ icon: 'sym_o_done_all', label: t('Mark all read'), run: () => panel.markAllRead() });
+                    actions.push({ icon: 'sym_o_open_in_new', label: t('Open in Comms'), run: () => panel.go(panel.linkBase) });
+                    return actions;
+                },
                 minSize: { w: 300, h: 260 }, place: 'right', dock: shown => { if (shown) this.goHome(); } });
         }
         // the keys' Mod is Cmd on a Mac (moqui.keymap; the Search tooltip says so from the first render)
@@ -5049,9 +5065,11 @@ module.exports = {
                                             (_ctx.chatPanel)
                                               ? (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.chatPanel), {
                                                   key: 0,
+                                                  ref: panel => _ctx.homePanel = panel,
                                                   home: "",
+                                                  floating: _ctx.homeChatFloating,
                                                   onRoom: $event => (_ctx.homeRoom = $event)
-                                                }, null, 40, ["onRoom"]))
+                                                }, null, 40, ["floating", "onRoom"]))
                                               : (_openBlock(), _createElementBlock("div", {
                                                   key: 1,
                                                   class: "q-pa-md m-muted"
@@ -28224,16 +28242,25 @@ module.exports = {
                                       class: "q-ma-sm"
                                     }, {
                                       default: _withCtx(() => [
-                                        _createVNode(_component_q_card_section, { class: "row items-center no-wrap q-gutter-x-md" }, {
+                                        _createVNode(_component_q_card_section, {
+                                          class: "m-inbox-setup row items-center justify-end",
+                                          style: {"gap":"12px"}
+                                        }, {
                                           default: _withCtx(() => [
-                                            _createVNode(_component_q_icon, {
-                                              name: "sym_o_mail",
-                                              size: "md",
-                                              color: "primary"
-                                            }),
-                                            _createElementVNode("div", { class: "col" }, [
-                                              _createElementVNode("div", { class: "text-subtitle2" }, _toDisplayString(_ctx.t('Read your email here')), 1),
-                                              _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.t('Add a mail account (Gmail, Outlook, your own domain) to read and send email next to your internal messages.')), 1)
+                                            _createElementVNode("div", {
+                                              class: "row items-center no-wrap",
+                                              style: {"flex":"1 1 260px","min-width":"0"}
+                                            }, [
+                                              _createVNode(_component_q_icon, {
+                                                name: "sym_o_mail",
+                                                size: "md",
+                                                color: "primary",
+                                                class: "q-mr-sm"
+                                              }),
+                                              _createElementVNode("div", { class: "col" }, [
+                                                _createElementVNode("div", { class: "text-subtitle2" }, _toDisplayString(_ctx.t('Read your email here')), 1),
+                                                _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.t('Add a mail account (Gmail, Outlook, your own domain) to read and send email next to your internal messages.')), 1)
+                                              ])
                                             ]),
                                             _createVNode(_component_q_btn, {
                                               unelevated: "",

@@ -181,11 +181,13 @@ along with this software (see the LICENSE.md file). If not, see
                     <div ref="list" class="col scroll" style="min-height:0" @scroll="onListScroll">
                         <!-- no mail account: the setup card, the Internal account still here -->
                         <q-card v-if="loaded && !mailAccounts.length && showSetupCard" flat bordered class="q-ma-sm">
-                            <q-card-section class="row items-center no-wrap q-gutter-x-md">
-                                <q-icon name="sym_o_mail" size="md" color="primary"></q-icon>
-                                <div class="col">
-                                    <div class="text-subtitle2">{{t('Read your email here')}}</div>
-                                    <div class="text-caption m-muted">{{t('Add a mail account (Gmail, Outlook, your own domain) to read and send email next to your internal messages.')}}</div>
+                            <q-card-section class="m-inbox-setup row items-center justify-end" style="gap:12px">
+                                <div class="row items-center no-wrap" style="flex:1 1 260px;min-width:0">
+                                    <q-icon name="sym_o_mail" size="md" color="primary" class="q-mr-sm"></q-icon>
+                                    <div class="col">
+                                        <div class="text-subtitle2">{{t('Read your email here')}}</div>
+                                        <div class="text-caption m-muted">{{t('Add a mail account (Gmail, Outlook, your own domain) to read and send email next to your internal messages.')}}</div>
+                                    </div>
                                 </div>
                                 <q-btn unelevated no-caps color="primary" :label="t('Add an account')" @click="go(appLink() + 'Settings/MailAccounts/Add?fresh=Y')"></q-btn>
                             </q-card-section>
