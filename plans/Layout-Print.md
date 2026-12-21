@@ -32,7 +32,8 @@ describe one way to deliver it.
 ## What the release showed
 
 The browser review used the fresh release and a disposable framework demo at 1080 × 1920 CSS pixels.
-The desktop and BOSS observations come from source review. They still need a visual check.
+The initial desktop and BOSS observations came from source review. See the
+[follow-up checks](#resize-and-visual-follow-up) for the live results.
 
 | Observation | Consequence |
 | --- | --- |
@@ -100,6 +101,17 @@ snapped windows. This example shows one possible arrangement.
 **Snap and resize.** Moving the bottom handle resizes both snapped tools. A free window can overlap the
 boundary and keeps its own size. Collapsing an area minimizes its snapped windows and remembers their
 arrangement. Expanding it restores them. The opposite area and free windows stay as they were.
+
+**Align free windows.** Park two windows near the bottom. If the browser or desktop window grows
+taller, each free window within 16 CSS pixels of the old bottom moves down by the same amount,
+keeping its gap. Windows farther away stay put. Shrinking the viewport still keeps windows in reach.
+
+Drag a left or right resize grip within 16 CSS pixels of the center line or either third to align it.
+The upper grip can meet the top of the lower reserved area. The lower grip can meet the bottom of
+the upper area. A corner grip can align both at once. Drag past the 16-pixel range to release the
+edge. Minimum sizes still apply. These adjustments leave the opposite edge and neighboring windows
+in place. They keep the window free when an area collapses. The existing title-bar drop targets
+and keyboard adjustments are unchanged.
 
 **Proposed controls and limits**
 
@@ -460,7 +472,70 @@ override, the next purchase, uncertain submission, continuing to the next item a
 The native bridge and queue adapters were exercised without sending a physical job. The retired signing
 route returned 404. Existing operator keys and old database preferences were left in place.
 
-### Regression results
+### Resize and visual follow-up
+
+**Shared window manager** (`8a13a5d18`). The [alignment controls](#working-on-a-portrait-monitor)
+update as the viewport changes. The session write waits until the resize settles, with a last save
+when the page closes. The webroot regression checks covered the 16- and 17-pixel boundaries, odd widths,
+minimums, both corners, keyboard adjustments, free movement, reloads and switching accounts.
+All 156 focused features passed.
+
+**BOSS Files** (mr-boss `24eae038`). Chromium on a disposable BOSS demo showed a second scrollbar
+from an inactive child screen. Its placeholder now stays hidden until a child opens. The wide sidebar
+also leaves the storage total clear of Arrange. The new overflow assertion failed before the fix.
+Afterward the Files layout regression and 18 server features passed, and the screen lint reported
+zero parse failures.
+
+| Live Files check | Observed after the fix |
+| --- | --- |
+| 1080 × 1920, no reserved space | The list ended at 1920 with no extra page scroll. |
+| Top 260, bottom 420, then bottom 260 | The list ended at 1500, then 1660. The page height matched its content. |
+| 1440 × 900, then 390 × 844 | The main area retained 360 pixels in landscape. At phone width the handles disappeared and the list reached 844. |
+| Return to portrait, collapse, open Drives and go back | Both handles returned and the original list filled the page again. |
+
+**Desktop home** (`bc868ef58`). Built and ran the Linux desktop client in development mode on an
+isolated display with its own profile and a disposable local demo. The native window loaded the
+bundled home at 1280 × 860, then resized to 1080 × 1920. Mail occupied the area from 310 to 1500
+below a 50-pixel header and a 260-pixel reservation. Chat snapped into the lower right at 540 × 420.
+Saving with **Include current screen** showed **Synced**. After reloading and confirming the screen
+change, applying the layout brought back Mail and the snapped Chat window.
+
+- Resizing Chat by its left grip released the snap and aligned the edge to 720. Shortening the native
+  window to 1540 and growing it to 1920 kept the free window flush with the bottom. Corner grips
+  also aligned to 360 and 540 horizontally and to 310 and 1500 vertically.
+- The setup card in a 304-pixel Mail column had squeezed its copy into 68 pixels. The button now
+  wraps below the text, which had 210 pixels in the same view.
+- The floating title bar now holds the Chat actions and unread badge. Docking restored the panel
+  toolbar. When Mail was open, the floating panel used Mail's URL for Chat requests. The new test
+  reproduced the incorrect **Mark all read** path. The panel now keeps the server's Chat path.
+  The rebuilt bundle, 12 shell checks and the live route check passed.
+
+**Corner square** (`d49da5758`). Removed the dev and test square and its color setting. Remove
+any local `dev-marker-color` override on the webroot webapp when upgrading. The Tools page in a
+desktop application window had a clear lower right corner. Chromium checked both body classes.
+All 73 focused browser features, 4 configuration features and 8 type generation checks passed.
+
+**Follow-up regressions**
+
+| Check | Result |
+| --- | --- |
+| `MOQ_TEST_PARALLEL=0 ./moq test-framework` | All ten stages passed. The workspace had 10,781 passes and 166 ignored tests. The command-line checks had 912 passes and one skip. All 1,506 server and 13 demo features passed. |
+| Framework browser stages | 882 offline and 203 live features passed. Security proofs had 73 passes and 11 skips. |
+| `./moq test-apps --debug --nobuild` with the rebuilt server | All three stages passed on the default four workers. All 6,119 server features in 907 specs and 53 browser features passed. Security proofs had 31 passes and 3 skips. |
+| `./moq test-clients mobile desktop` | All 593 tests passed across mobile, mobile with phone and desktop. |
+| `cargo lint`, `cargo lint-min`, script and screen lint | Both Rust checks passed. No errors or warnings in 6,961 scripts and no parse failures in 2,608 screens. |
+
+An earlier Assist cancellation test returned 409 when the message was already taken. It passed twice
+alone and in the full rerun. Framework, basic-comms and webroot had timing warnings at 63.2, 14.4
+and 79.3 seconds against budgets of 43, 13 and 78. No budgets changed.
+
+The first application run overlapped a rebuild. Four BOSS server specs and one browser spec
+exceeded 15 seconds, and four other browser specs could not start their fixture servers.
+On three workers, the browser and proof stages passed. The server run found an existing task
+where the SupportChannels fixture expected a project with the queue's ID. ProductsSuppliers
+took 15.23 seconds. All affected checks passed twice in focused runs.
+
+### Initial regression results
 
 | Check | Result |
 | --- | --- |
@@ -517,5 +592,4 @@ no raw data. Record missing hardware and any unverified platform combinations wi
 
 ## Open questions
 
-No scope questions remain. A visual check of the packaged desktop home and BOSS Files and the
-[printer checks](#physical-printer-checks) remain open.
+No scope questions remain. The [printer checks](#physical-printer-checks) still need physical devices.
