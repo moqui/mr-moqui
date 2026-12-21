@@ -2911,6 +2911,7 @@ interface MoquiMl {
                 prefill_chunk?: number;
                 kv_cache?: string;
                 second_device?: string;
+                layer_split?: "primary" | "balanced";
                 reserve_mb?: number;
             },
         ): MoquiMlGlimmer;

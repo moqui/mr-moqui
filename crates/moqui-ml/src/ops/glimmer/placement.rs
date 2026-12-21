@@ -26,6 +26,7 @@ const MIB: u64 = 1024 * 1024;
 const HEAD: u64 = 202048 * 6656 * 144 / 256;
 const BODY: u64 = 15_686_273_440;
 const DRAFT: u64 = 1_883_980_192;
+const SELECTORS: u64 = 2 * 202048 * 256 * 4;
 const LAYER: u64 = (BODY - 2 * HEAD) / 52;
 
 pub(crate) fn total(d: &GlimmerDevice) -> u64 {
@@ -75,6 +76,15 @@ pub(crate) fn plan(
     let chunk = number("prefill_chunk", 512, 16, 4096)?;
     let contexts = number("contexts", 1, 1, 16)?;
     let reserve = number("reserve_mb", 512, 0, 65536)? * MIB;
+    let prefer_primary = match settings
+        .get("layer_split")
+        .and_then(Value::as_str)
+        .unwrap_or("balanced")
+    {
+        "primary" => true,
+        "balanced" => false,
+        other => return Err(Error::invalid("Glimmer", format!("unknown layer split {other}"))),
+    };
     let name = device_name(dev);
     let body_budget = budget(dev, others, reserve)?;
     let unit = if dev.is_cpu() { 4 } else { 2 };
@@ -98,7 +108,8 @@ pub(crate) fn plan(
             global_kv: full * global,
             // BF16 selector tables and conv projections are expanded to f32 on load.
             drafter: if main && draft {
-                DRAFT + 448 * MIB + 5 * local * 4
+                // The two selector tables stay on the host alongside the sampler.
+                DRAFT + 448 * MIB + 5 * local * 4 - if dev.is_cpu() { 0 } else { SELECTORS }
             } else {
                 0
             },
@@ -151,9 +162,9 @@ pub(crate) fn plan(
             }
             let b = budget(&second, others, reserve)?;
             let other_size = |n: u64| device_size(device_name(&second), n, n / 4, HEAD + n * LAYER, false);
-            let candidate = (1..52)
-                .filter(|&n| total(&used(n)) <= body_budget && total(&other_size(n)) <= b)
-                .min_by_key(|&n| total(&used(n)).abs_diff(total(&other_size(n))));
+            let candidate = choose_split(prefer_primary, body_budget, b, |n| {
+                (total(&used(n)), total(&other_size(n)))
+            });
             if let Some(n) = candidate {
                 let device = other_size(n);
                 report.second_layers = n as usize;
@@ -211,4 +222,25 @@ pub(crate) fn plan(
         },
         report,
     ))
+}
+
+// Layers run sequentially. On asymmetric systems let the faster primary keep every layer that
+// fits after accounting for cache, scratch, optional towers and the per-device reserve.
+fn choose_split(primary: bool, first: u64, second: u64, sizes: impl Fn(u64) -> (u64, u64)) -> Option<u64> {
+    (1..52)
+        .filter_map(|n| {
+            let (a, b) = sizes(n);
+            (a <= first && b <= second).then_some((if primary { n } else { a.abs_diff(b) }, n))
+        })
+        .min()
+        .map(|(_, n)| n)
+}
+
+#[test]
+fn both_split_policies_respect_both_device_budgets() {
+    let sizes = |n| (60 - n, n);
+    assert_eq!(choose_split(true, 42, 40, sizes), Some(18));
+    assert_eq!(choose_split(false, 42, 40, sizes), Some(30));
+    assert_eq!(choose_split(false, 42, 19, sizes), Some(19));
+    assert_eq!(choose_split(true, 42, 17, sizes), None);
 }

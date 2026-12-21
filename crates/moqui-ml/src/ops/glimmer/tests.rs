@@ -99,6 +99,8 @@ fn real_glimmer() {
     let start = std::time::Instant::now();
     let mut output = vec![];
     let mut scores = vec![];
+    let compare = std::env::var_os("GLIMMER_VERIFY_WIDTHS").is_some();
+    let mut solo = vec![];
     for _ in 0..8 {
         let vals = logits.get(0).unwrap().to_vec1::<f32>().unwrap();
         let (id, value) = vals.iter().enumerate().max_by(|(_, x), (_, y)| x.total_cmp(y)).unwrap();
@@ -106,6 +108,9 @@ fn real_glimmer() {
         eprintln!("token {id} logit {value}");
         scores.push(*value);
         output.push(id as u32);
+        if compare {
+            solo.push(vals);
+        }
         logits = model.forward(&mut ctx, &[id as u32], false).unwrap();
     }
     eprintln!("answer {:?}", tok.decode(&output, false).unwrap());
@@ -126,6 +131,35 @@ fn real_glimmer() {
         assert_eq!(output, [13796, 26, 589, 7963, 323, 11698, 373, 13796]);
         for (score, expected) in scores.iter().zip(reference) {
             assert!((score - expected).abs() < 0.25, "{score} vs {expected}");
+        }
+    }
+    if compare {
+        // Replay identical greedy inputs across the matrix-vector, matrix-matrix and
+        // grouped-attention dispatch boundaries. Report the margin on both sides of a flip.
+        for width in [8, 9, 15, 16] {
+            let mut ctx = model.context().unwrap();
+            for chunk in ids.chunks(512) {
+                model.forward(&mut ctx, chunk, false).unwrap();
+            }
+            let mut tokens = output.clone();
+            tokens.resize(width, output[0]);
+            let batch = model
+                .forward(&mut ctx, &tokens, true)
+                .unwrap()
+                .to_vec2::<f32>()
+                .unwrap();
+            for (i, row) in batch.iter().take(output.len() - 1).enumerate() {
+                let (b, _) = row.iter().enumerate().max_by(|(_, x), (_, y)| x.total_cmp(y)).unwrap();
+                let a = output[i + 1] as usize;
+                if a != b {
+                    eprintln!(
+                        "width {width} token {} {a} vs {b}, single margin {}, batch margin {}",
+                        i + 2,
+                        solo[i + 1][a] - solo[i + 1][b],
+                        row[a] - row[b]
+                    );
+                }
+            }
         }
     }
     if draft.is_some() {
@@ -272,4 +306,180 @@ fn a_parked_prompt_survives_window_rollover_and_rejected_drafts() {
         .all(|x| *x == 1.));
     assert_eq!(copy.write(20, &retry, &retry).unwrap(), 4);
     assert_eq!(c.write(23, &retry, &retry).unwrap(), 7);
+}
+
+#[test]
+fn batched_rotary_angles_match_individual_interleaved_heads() {
+    let input = Tensor::arange(0u32, 3 * 4 * 64, &Device::Cpu)
+        .unwrap()
+        .to_dtype(DType::F32)
+        .unwrap()
+        .reshape((3, 4, 64))
+        .unwrap();
+    let angles = Tensor::arange(0u32, 3 * 32, &Device::Cpu)
+        .unwrap()
+        .to_dtype(DType::F32)
+        .unwrap()
+        .reshape((3, 32))
+        .unwrap();
+    let t = Turns {
+        cos: angles.cos().unwrap(),
+        sin: angles.sin().unwrap(),
+    };
+    let transposed = input
+        .transpose(0, 1)
+        .unwrap()
+        .unsqueeze(0)
+        .unwrap()
+        .contiguous()
+        .unwrap();
+    let expected = candle_nn::rotary_emb::rope_i(&transposed, &t.cos, &t.sin)
+        .unwrap()
+        .squeeze(0)
+        .unwrap()
+        .transpose(0, 1)
+        .unwrap()
+        .contiguous()
+        .unwrap();
+    assert_eq!(
+        t.apply(&input).unwrap().to_vec3::<f32>().unwrap(),
+        expected.to_vec3::<f32>().unwrap()
+    );
+}
+
+#[test]
+fn int4_merges_unequal_chunks_by_head_and_reuses_the_attention_buffer() {
+    let mut c = Cache::compact(&Device::Cpu, 2, 32, 16).unwrap();
+    let mut position = 0;
+    // Every row has range 15, so Q4_1 represents it exactly. Alternate a full chunk
+    // with a shorter one to ensure each head and value uses the correct stride.
+    let rows = |start, n, sign: f32| {
+        let values = (start..start + n)
+            .flat_map(|pos| (0..64).map(move |x| sign * (pos + x / 32 * 1000 + x % 16) as f32))
+            .collect::<Vec<_>>();
+        Tensor::from_vec(values, (n, 2, 32), &Device::Cpu).unwrap()
+    };
+    let mut prefix = None;
+    for i in 0..35 {
+        let n = if i % 2 == 0 { 16 } else { 15 };
+        c.write(position, &rows(position, n, 1.), &rows(position, n, -1.))
+            .unwrap();
+        position += n;
+        if i == 17 {
+            prefix = Some((c.snapshot(position).unwrap(), position));
+        }
+    }
+    assert_eq!(c.page_count(), 2);
+    let mut scratch = Scratch::new(position);
+    let mut buffer = None;
+    for (cache, end) in [
+        (&c, position),
+        (&prefix.as_ref().unwrap().0, prefix.as_ref().unwrap().1),
+    ] {
+        let actual = cache.attention_in(end, &mut scratch).unwrap();
+        assert_eq!(*buffer.get_or_insert(actual.id()), actual.id());
+        for (side, sign) in [(0, 1.), (1, -1.)] {
+            let live = actual
+                .get(side)
+                .unwrap()
+                .narrow(1, 0, end)
+                .unwrap()
+                .transpose(0, 1)
+                .unwrap();
+            assert_eq!(
+                live.to_vec3::<f32>().unwrap(),
+                rows(0, end, sign).to_vec3::<f32>().unwrap()
+            );
+        }
+    }
+}
+
+/// Fill every global cache with synthetic rows while the real target, drafter and window buffers
+/// remain resident. This checks addressability and attention at capacity, not language quality.
+#[test]
+#[ignore = "GPU capacity probe: GLIMMER_DEVICE, GLIMMER_GGUF and GLIMMER_DRAFT"]
+fn million_token_int4_cache() -> CandleResult<()> {
+    const N: usize = 1 << 20;
+    let name = std::env::var("GLIMMER_DEVICE").unwrap();
+    let dev = crate::device::device(crate::device::DeviceKind::parse(&name).unwrap()).unwrap();
+    assert!(!dev.is_cpu());
+    let options = serde_json::json!({"max_tokens":N,"kv_cache":"int4","layer_split":"primary"});
+    let (cfg, plan) = placement::plan(&options, &dev, &[], true, false).unwrap();
+    assert!(plan.refused.is_none(), "{:?}", plan.refused);
+    eprintln!("{}", plan.text);
+    let chunk = cfg.chunk;
+    assert_eq!(N % chunk, 0);
+    let model = Glimmer::load(Path::new(&std::env::var("GLIMMER_GGUF").unwrap()), cfg)
+        .unwrap()
+        .with_draft(Path::new(&std::env::var("GLIMMER_DRAFT").unwrap()))
+        .unwrap();
+    let mut ctx = model.context().unwrap();
+    let globals = ctx
+        .caches
+        .iter_mut()
+        .zip(&model.layers)
+        .filter(|(_, layer)| !layer.local)
+        .map(|(c, _)| c)
+        .collect::<Vec<_>>();
+    assert_eq!(globals.len(), 13);
+    let mut bytes = 0;
+    let start = std::time::Instant::now();
+    for cache in globals {
+        let d = cache.kv.device().clone();
+        let zero = Tensor::zeros((chunk, 2, 128), DType::F32, &d)?;
+        let marker = Tensor::full(3f32, (1, 2, 128), &d)?;
+        let fill = zero.narrow(0, 0, chunk - 1)?;
+        let first = Tensor::cat(&[&marker, &fill], 0)?;
+        let last = Tensor::cat(&[&fill, &marker.neg()?], 0)?;
+        for pos in (0..N).step_by(chunk) {
+            let rows = if pos == 0 {
+                &first
+            } else if pos + chunk == N {
+                &last
+            } else {
+                &zero
+            };
+            cache.write(pos, rows, rows)?;
+        }
+        bytes += cache.bytes();
+    }
+    // Each 512-element row occupies 16 Q4_1 groups of 20 bytes or 1,024 bytes in the FP16 tail.
+    assert_eq!(bytes, 13 * ((N - chunk) * 320 + chunk * 1024));
+    eprintln!("{bytes} global cache bytes, filled in {:?}", start.elapsed());
+    for (i, (cache, layer)) in ctx.caches.iter().zip(&model.layers).enumerate() {
+        if layer.local {
+            continue;
+        }
+        let start = std::time::Instant::now();
+        let kv = cache.attention_in(N, &mut Scratch::new(N))?;
+        // Negative queries should see zeros until the very last key is visible. A positive
+        // query finds the first sealed key. The zero gate multiplies each value by 1/2.
+        for t in [16usize, 1] {
+            let mut queries = vec![-1f32; t * 32 * 128];
+            if t > 1 {
+                queries[..32 * 128].fill(1.);
+            }
+            let q = Tensor::from_vec(queries, (t, 32, 128), kv.device())?;
+            let gate = Tensor::zeros((t, 32 * 256), DType::F32, kv.device())?;
+            let out = candle_nn::fused::attention_gated_selected(&q, &kv, &gate, N - t, 1.0 / 128f32.sqrt(), None, 1)?
+                .reshape((t, 32 * 128))?
+                .to_vec2::<f32>()?;
+            for (j, row) in out.iter().enumerate() {
+                let expected = if j + 1 == t {
+                    -1.5
+                } else if j == 0 {
+                    1.5
+                } else {
+                    0.
+                };
+                assert!(
+                    row.iter().all(|v| (v - expected).abs() < 0.01),
+                    "layer {i}, width {t}, row {j}, expected {expected}, got {}",
+                    row[0]
+                );
+            }
+        }
+        eprintln!("layer {i}, unpack and verify {:?}", start.elapsed());
+    }
+    Ok(())
 }

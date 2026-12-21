@@ -1561,7 +1561,8 @@ fn glimmer_waits_for_the_user_channel_before_constraining_json() {
         function load() {return C.chat_model(tok, "<atem:invoke<|message|>", {}, {eos: new Set([3])})}
         function generate(model, messages, options, onToken) {
             const r = C.reply(model, {schema:{type:"object"}}, [], [], Date.now(), onToken)
-            for (const id of [0,1,2,3,4,5,1]) {
+            const ids = options.implicit ? [0,1,2,3,4,1] : [0,1,2,3,4,5,1]
+            for (const id of ids) {
                 if (!r.schema_waits || r.grammar || !r.take(id)) throw Error("early grammar or stop")
             }
             if (r.schema_waits || !r.grammar || !r.take(6) || r.take(7)) throw Error("missed user reply")
@@ -1576,6 +1577,10 @@ fn glimmer_waits_for_the_user_channel_before_constraining_json() {
     let (stream, result) = generate(&session, json!([user("test")]), json!({}));
     assert_eq!(stream.concat(), result["text"]);
     assert!(stream.concat().ends_with(" to=user<|message|>{}"));
+    assert_eq!(result["finish"], "stop");
+    assert_eq!(result["usage"]["reasoning"], 1);
+    let (stream, result) = generate(&session, json!([user("test")]), json!({"implicit":true}));
+    assert!(stream.concat().ends_with("assistant<|message|>{}"));
     assert_eq!(result["finish"], "stop");
 }
 
@@ -1641,7 +1646,7 @@ fn real_glimmer_chat() {
         ml_dir().join("glimmer.js"),
         dir,
         &files,
-        json!({"places_itself":true,"max_tokens":131072,"kv_cache":kv,"contexts":2,"batches":true}),
+        json!({"places_itself":true,"max_tokens":131072,"kv_cache":kv,"layer_split":"primary","contexts":2,"batches":true}),
     );
     let engine = engine(common::tiny_device());
     let session = engine.open(&spec, "test", json!({})).unwrap();
@@ -1659,6 +1664,16 @@ fn real_glimmer_chat() {
     };
     let opts = json!({"temperature":0,"reasoning_effort":"none","max_tokens":128,"echo":true});
     let first = ask(question.clone(), opts.clone());
+    // llama.cpp 08c00f2 /apply-template and /tokenize with the same GGUF. Exactly one BOS,
+    // followed by the system header and the invariant first line of the Meta template.
+    assert_eq!(
+        &first["prompt"]["ids"].as_array().unwrap()[..20],
+        [
+            200000, 200022, 15651, 200023, 4662, 583, 315, 3224, 4263, 4625, 7475, 1565, 29328, 618, 24227, 101712,
+            17553, 71234, 368, 111198
+        ]
+        .map(Value::from)
+    );
     assert!(first["prompt"]["text"]
         .as_str()
         .unwrap()
@@ -1685,6 +1700,29 @@ fn real_glimmer_chat() {
         json!({"tools":tools,"seed":22,"temperature":0.2,"max_tokens":128}),
     );
     assert!(weather["text"].as_str().unwrap().contains("<atem:invoke"));
+    // Chat Completions replay after a tool call. The self message and commentary remain
+    // separate and precede the invocation. The template looks up the tool's name from its ID.
+    let replay = ask(
+        json!([{"role":"system","content":"Help."},user("Ask."),
+            {"role":"assistant","content":"Checking","reasoning_content":"plan","tool_calls":[
+                {"id":"a","type":"function","function":{"name":"find","arguments":{"code":"021"}}}]},
+            {"role":"tool","tool_call_id":"a","content":"result"}]),
+        json!({"temperature":0,"max_tokens":1,"echo":true,"reasoning_effort":"low",
+            "tools":[{"type":"function","function":{"name":"find","description":"Search.",
+                "parameters":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}}}]}),
+    );
+    let rendered = replay["prompt"]["text"].as_str().unwrap();
+    assert!(rendered.contains(r#""additionalProperties": false}"#));
+    assert!(
+        rendered.ends_with(concat!(
+            "<|start|>user<|message|>Ask.<|eot|><|start|>assistant to=self<|message|>plan<|eom|>",
+            "<|start|>assistant to=commentary<|message|>Checking<|eom|><|start|>assistant to=find<|message|>",
+            "<atem:function_calls>\n<atem:invoke name=\"find\">\n<atem:parameter name=\"code\">021</atem:parameter>\n",
+            "</atem:invoke>\n</atem:function_calls><|eot|><|start|>tool find<|message|>",
+            "<tool_output name=\"find\">\nresult\n</tool_output><|eot|><|start|>assistant"
+        )),
+        "{rendered}"
+    );
     let second = engine.open(&spec, "second", json!({})).unwrap();
     let options = json!({"temperature":0,"max_tokens":64,"cache":"conversation"});
     let start = Instant::now();

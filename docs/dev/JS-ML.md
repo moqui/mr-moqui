@@ -295,7 +295,9 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
 (plans/Qwen4-Local.md §5; `ml/qwen4.js`).
 
 - `new ec.ml.Glimmer(body, options)` opens the Muse Glimmer target GGUF. Options include `draft`,
-  `vision`, `max_tokens`, `contexts`, `kv_cache`, `second_device` and `prefill_chunk`. See
+  `vision`, `max_tokens`, `contexts`, `kv_cache`, `second_device`, `layer_split` and `prefill_chunk`.
+  The catalog selects `primary` to keep as many layers as fit on the first device. Omitting
+  `layer_split` in a script keeps the previous `balanced` memory distribution. See
   `framework/ml/glimmer.js` for template and ATEM handling. `tokenizer()`, `meta(name)`, `plan`,
   `contexts` and `held()` describe the loaded model. When `vision` is true, `encode(bytes)` produces
   image embeddings. Each `context(seed)` owns its own position and attention state. `forward(ids,

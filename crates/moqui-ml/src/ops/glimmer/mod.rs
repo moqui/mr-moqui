@@ -24,12 +24,12 @@ mod weights;
 
 use candle_core::quantized::{gguf_file::Value, QMatMul};
 use candle_core::{DType, Device, Module, Result as CandleResult, Tensor};
-use candle_nn::ops::{rms_norm, silu};
+use candle_nn::ops::rms_norm;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::error::{Error, Result};
-use cache::Cache;
+use cache::{Cache, Scratch};
 use weights::File;
 
 const OP: &str = "Glimmer";
@@ -164,11 +164,12 @@ impl Turns {
     }
 
     fn at(positions: impl Iterator<Item = usize>, rows: usize, shape: Shape, device: &Device) -> CandleResult<Self> {
-        let mut angles = Vec::with_capacity(rows * shape.width / 2);
+        let freqs = (0..shape.width / 2)
+            .map(|pair| shape.theta.powf(-(2.0 * pair as f32) / shape.width as f32))
+            .collect::<Vec<_>>();
+        let mut angles = Vec::with_capacity(rows * freqs.len());
         for p in positions {
-            for pair in 0..shape.width / 2 {
-                angles.push(p as f32 * shape.theta.powf(-(2.0 * pair as f32) / shape.width as f32));
-            }
+            angles.extend(freqs.iter().map(|f| p as f32 * f));
         }
         let angles = Tensor::from_vec(angles, (rows, shape.width / 2), device)?;
         Ok(Self {
@@ -178,9 +179,9 @@ impl Turns {
     }
 
     fn apply(&self, x: &Tensor) -> CandleResult<Tensor> {
-        let heads = x.transpose(0, 1)?.unsqueeze(0)?.contiguous()?;
-        let rotated = candle_nn::rotary_emb::rope_i(&heads, &self.cos, &self.sin)?;
-        rotated.squeeze(0)?.transpose(0, 1)?.contiguous()
+        // rope_i supports a separate set of angles per batch element. Treat each token as
+        // a one-position sequence to keep the native (token, head, width) order throughout.
+        candle_nn::rotary_emb::rope_i(&x.unsqueeze(2)?, &self.cos.unsqueeze(1)?, &self.sin.unsqueeze(1)?)?.squeeze(2)
     }
 }
 
@@ -209,6 +210,7 @@ impl Layer {
         index: usize,
         turns: &Turns,
         batch: &mut [Segment<'_>],
+        scratch: &mut Scratch,
     ) -> CandleResult<Tensor> {
         let (rows, heads, kv, d) = (h.dim(0)?, shape.heads, shape.kv, shape.width);
         let input = rms_norm(h, &self.attn_norm, shape.eps)?;
@@ -238,7 +240,7 @@ impl Layer {
             let selected = if self.local { seg.selection.as_ref() } else { None };
             outputs.push(candle_nn::fused::attention_gated_selected(
                 &chunk(&q)?,
-                &cache.attention(at + seg.rows)?,
+                &cache.attention_in(at + seg.rows, scratch)?,
                 &chunk(&qg)?,
                 at,
                 1.0 / (d as f32).sqrt(),
@@ -254,7 +256,7 @@ impl Layer {
         let projected = self.o.forward(&attn)?;
         let h = (h + rms_norm(&projected, &self.post_attn, 1e-8)?)?;
         let input = rms_norm(&h, &self.ffn_norm, shape.eps)?;
-        let mid = (silu(&self.ffn_gate.forward(&input)?)? * self.up.forward(&input)?)?;
+        let mid = candle_nn::fused::silu_mul(&self.ffn_gate.forward(&input)?, &self.up.forward(&input)?)?;
         let result = self.down.forward(&mid)?;
         h + rms_norm(&result, &self.post_ffn, 1e-8)?
     }
@@ -538,11 +540,14 @@ impl Glimmer {
             )
         };
         let mut turns = turns_on(batch, first)?;
+        let longest = batch.iter().map(|s| s.ctx.position + s.rows).max().unwrap_or(0);
+        let mut scratch = Scratch::new(longest);
         let mut taps = Vec::new();
         for (i, layer) in self.layers.iter().enumerate() {
             if !h.device().same_device(&layer.device) {
                 h = h.to_device(&layer.device)?;
                 turns = turns_on(batch, &layer.device)?;
+                scratch = Scratch::new(longest);
                 for seg in batch.iter_mut() {
                     seg.selection = None;
                 }
@@ -550,7 +555,7 @@ impl Glimmer {
             if self.draft.is_some() && dflash::TAPS.contains(&i) {
                 taps.push(h.to_device(&self.config.device)?);
             }
-            h = layer.forward(&h, shape, i, &turns, batch)?;
+            h = layer.forward(&h, shape, i, &turns, batch, &mut scratch)?;
         }
         if let Some(d) = &self.draft {
             for seg in batch.iter_mut() {

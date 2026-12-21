@@ -19,6 +19,20 @@
 use candle_core::quantized::{GgmlDType, QTensor};
 use candle_core::{DType, Device, Result, Tensor};
 
+/// One buffer for all the full layers and sequences of a pass on a device. Attention consumes its
+/// input synchronously in stream order, so the next layer can overwrite it. Never attach it to a
+/// context or a parked prefix.
+pub(super) struct Scratch {
+    capacity: usize,
+    out: Option<Tensor>,
+}
+
+impl Scratch {
+    pub(super) fn new(capacity: usize) -> Self {
+        Self { capacity, out: None }
+    }
+}
+
 pub(super) struct Cache {
     pub(super) kv: Tensor,
     start: usize,
@@ -137,16 +151,33 @@ impl Cache {
         Ok(())
     }
 
-    /// Unpack just the current layer for the existing fused attention kernel.
+    #[cfg(test)]
+    pub(super) fn page_count(&self) -> usize {
+        self.pages.as_ref().map_or(0, Vec::len)
+    }
+
+    #[cfg(test)]
     pub(super) fn attention(&self, end: usize) -> Result<Tensor> {
+        self.attention_in(end, &mut Scratch::new(end))
+    }
+
+    /// The fused kernel reads only the first `end` positions even in a batch with longer sequences.
+    pub(super) fn attention_in(&self, end: usize, scratch: &mut Scratch) -> Result<Tensor> {
         let Some(pages) = &self.pages else {
             return Ok(self.kv.clone());
         };
         if pages.is_empty() {
             return Ok(self.kv.clone());
         }
-        let (a, h, _, d) = self.kv.dims4()?;
-        let out = Tensor::zeros((a, h, end, d), self.kv.dtype(), self.kv.device())?;
+        if scratch.out.is_none() {
+            let (a, h, _, d) = self.kv.dims4()?;
+            scratch.out = Some(Tensor::zeros(
+                (a, h, scratch.capacity, d),
+                self.kv.dtype(),
+                self.kv.device(),
+            )?);
+        }
+        let out = scratch.out.as_ref().unwrap();
         let mut offset = 0;
         for page in pages {
             let chunk = if out.dtype() == DType::F16 {
@@ -158,7 +189,55 @@ impl Cache {
             offset += chunk.dim(2)?;
         }
         out.slice_set(&self.kv.narrow(2, 0, end - offset)?.contiguous()?, 2, offset)?;
-        Ok(out)
+        Ok(out.clone())
+    }
+
+    /// The CUDA Q4_1 quantizer runs on the CPU. Send the active tail in native precision instead of
+    /// widening it before the transfer. Combine sealed chunks once, in compressed form, to bound the
+    /// number of dequantize and copy launches on every later pass. The last short chunks can be of
+    /// different lengths (for instance after a partially rejected block).
+    fn seal(pages: &mut Vec<QTensor>, live: &Tensor, capacity: usize) -> Result<()> {
+        let dev = live.device();
+        let host = live.contiguous()?.to_device(&Device::Cpu)?;
+        let page = QTensor::quantize(&host, GgmlDType::Q4_1)?;
+        let (a, h, mut n, d) = live.dims4()?;
+        let target = (16 * capacity).min(8192);
+        let mut first = pages.len();
+        for older in pages.iter().rev() {
+            let rows = older.shape().dims()[2];
+            if rows >= target {
+                break;
+            }
+            n += rows;
+            first -= 1;
+        }
+        if n < target || first == pages.len() {
+            pages.push(if dev.is_cpu() {
+                page
+            } else {
+                Self::copy_page(&page, dev)?
+            });
+            return Ok(());
+        }
+        // Q4_1 blocks never cross a head row. Concatenate positions inside each key and value
+        // head independently, preserving their exact bytes (including the original half scales).
+        let row = d / GgmlDType::Q4_1.block_size() * GgmlDType::Q4_1.type_size();
+        let stride = n * row;
+        let mut joined = vec![0u8; a * h * stride];
+        let mut at = 0;
+        for part in pages[first..].iter().chain(std::iter::once(&page)) {
+            let bytes = part.data()?;
+            let width = part.shape().dims()[2] * row;
+            for (dst, src) in joined.chunks_exact_mut(stride).zip(bytes.chunks_exact(width)) {
+                dst[at..at + width].copy_from_slice(src);
+            }
+            at += width;
+        }
+        let merged =
+            candle_core::quantized::ggml_file::qtensor_from_ggml(GgmlDType::Q4_1, &joined, vec![a, h, n, d], dev)?;
+        pages.truncate(first);
+        pages.push(merged);
+        Ok(())
     }
 
     /// The offset of the new keys, relative to the start of this cache. Keep the previous window intact until
@@ -172,8 +251,7 @@ impl Cache {
             if past + rows <= cap {
                 return Ok(past);
             }
-            let uncompressed = self.kv.narrow(2, 0, past)?.contiguous()?.to_dtype(DType::F32)?;
-            pages.push(QTensor::quantize(&uncompressed, GgmlDType::Q4_1)?);
+            Self::seal(pages, &self.kv.narrow(2, 0, past)?, cap)?;
             self.start = position;
             return Ok(0);
         }
@@ -205,6 +283,14 @@ impl Cache {
         let Some(w) = self.window.filter(|&w| at + rows > w) else {
             return Ok(None);
         };
+        // Once all the rows have a complete window, send only the row and column offsets to
+        // CUDA. For a 512-token chunk this avoids uploading a 4 MiB table on each GPU.
+        if self.kv.device().is_cuda() && at + 1 >= w && rows >= 16 {
+            let first = (at + 1 - w) as u32;
+            let dev = self.kv.device();
+            let starts = Tensor::arange(first, first + rows as u32, dev)?.unsqueeze(1)?;
+            return starts.broadcast_add(&Tensor::arange(0u32, w as u32, dev)?).map(Some);
+        }
         let mut positions = Vec::with_capacity(w * rows);
         for end in at + 1..=at + rows {
             positions.extend((end.saturating_sub(w)..end).map(|p| p as u32));

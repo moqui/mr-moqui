@@ -22,7 +22,7 @@ use candle_core::{
     quantized::{gguf_file::Value, QMatMul},
     DType, Device, Module, Result, Tensor,
 };
-use candle_nn::ops::{rms_norm, silu, softmax_last_dim};
+use candle_nn::ops::{rms_norm, softmax_last_dim};
 
 pub(super) const TAPS: [usize; 5] = [2, 14, 26, 38, 50];
 const RANK: usize = 256;
@@ -37,8 +37,10 @@ pub(super) struct Draft {
     layers: Vec<Block>,
     output_norm: Tensor,
     hidden: Tensor,
-    predecessor: Tensor,
-    successor: Tensor,
+    // The CPU samples the chain in order. Index only the selected predecessor
+    // and the K candidate successors, without a round trip through the GPU.
+    predecessor: Vec<f32>,
+    successor: Vec<f32>,
 }
 
 struct Convolution {
@@ -92,12 +94,8 @@ impl Convolution {
 
 fn turn(x: &Tensor, norm: &Tensor, heads: usize, t: &Turns) -> Result<Tensor> {
     let head = rms_norm(&x.reshape((x.dim(0)?, heads, 128))?, norm, 1e-5)?;
-    let x = head.transpose(0, 1)?.unsqueeze(0)?.contiguous()?;
     // The drafter stores split-half rotations, unlike the target.
-    candle_nn::rotary_emb::rope(&x, &t.cos, &t.sin)?
-        .squeeze(0)?
-        .transpose(0, 1)?
-        .contiguous()
+    candle_nn::rotary_emb::rope_thd(&head.unsqueeze(0)?, &t.cos, &t.sin)?.squeeze(0)
 }
 
 impl Block {
@@ -137,8 +135,8 @@ impl Block {
             .reshape((n, 4096))?;
         let h = (h + self.attn.apply(&self.output.forward(&y)?, &coeff, 1)?)?;
         let (x, coeff) = self.ffn.input(&h)?;
-        let gate = silu(&self.gate.forward(&x)?)?;
-        let out = self.down.forward(&(gate * self.up.forward(&x)?)?)?;
+        let mid = candle_nn::fused::silu_mul(&self.gate.forward(&x)?, &self.up.forward(&x)?)?;
+        let out = self.down.forward(&mid)?;
         h + self.ffn.apply(&out, &coeff, 1)?
     }
 }
@@ -222,8 +220,14 @@ impl Draft {
             norm: f.dense("enc.output_norm.weight", &[d], dev)?,
             output_norm: f.dense("output_norm.weight", &[d], dev)?,
             hidden: f.dense("selector_hidden.weight", &[RANK, d], dev)?,
-            predecessor: f.dense("selector_predecessor.weight", &[s.vocab, RANK], dev)?,
-            successor: f.dense("selector_successor.weight", &[s.vocab, RANK], dev)?,
+            predecessor: f
+                .dense("selector_predecessor.weight", &[s.vocab, RANK], &Device::Cpu)?
+                .flatten_all()?
+                .to_vec1::<f32>()?,
+            successor: f
+                .dense("selector_successor.weight", &[s.vocab, RANK], &Device::Cpu)?
+                .flatten_all()?
+                .to_vec1::<f32>()?,
         })
     }
 
@@ -265,33 +269,20 @@ impl Draft {
         }
         let state = rms_norm(&h.narrow(0, 1, count)?, &self.output_norm, 1e-5)?;
         let logits = model.head.forward(&state)?;
+        let gate = state.matmul(&self.hidden.t()?)?;
         let candidates = candle_nn::fused::top_k(&logits, K, &[])?.to_vec2::<u32>()?;
-        let mut ids = Vec::with_capacity(1 + count * K);
-        ids.push(anchor);
-        for row in &candidates {
-            ids.extend_from_slice(&row[..K]);
-        }
-        let all = Tensor::from_slice(&ids, ids.len(), dev)?;
-        let pred = self.predecessor.index_select(&all, 0)?.to_vec2::<f32>()?;
-        let succ = self.successor.index_select(&all, 0)?.to_vec2::<f32>()?;
-        let gate = state.matmul(&self.hidden.t()?)?.to_vec2::<f32>()?;
-        let mut prev: usize = 0;
+        let gate = gate.to_vec2::<f32>()?;
+        let mut prev = anchor;
         let mut result = Vec::new();
         let opts = SampleOptions {
             temperature: temp,
             ..Default::default()
         };
         for (i, row) in candidates.iter().enumerate() {
-            let first = 1 + i * K;
-            let scores: Vec<f32> = (0..K)
-                .map(|j| {
-                    let bias: f32 = (0..RANK).map(|r| pred[prev][r] * gate[i][r] * succ[first + j][r]).sum();
-                    f32::from_bits(row[K + j]) + bias
-                })
-                .collect();
+            let scores = selector_scores(&self.predecessor, &self.successor, prev, &gate[i], row)?;
             let probs = sparse_probabilities(&scores, &opts, &[]).map_err(candle_core::Error::Msg)?;
             let index = draw_sparse(&probs, rng.next_f64()) as usize;
-            prev = first + index;
+            prev = row[index];
             result.push((
                 row[index],
                 probs.into_iter().map(|(idx, p)| (row[idx as usize], p)).collect(),
@@ -299,4 +290,40 @@ impl Draft {
         }
         Ok(result)
     }
+}
+
+fn selector_scores(pred: &[f32], succ: &[f32], previous: u32, gate: &[f32], row: &[u32]) -> Result<[f32; K]> {
+    fn lookup(table: &[f32], token: u32) -> Result<&[f32; RANK]> {
+        table
+            .as_chunks::<RANK>()
+            .0
+            .get(token as usize)
+            .ok_or_else(|| candle_core::Error::Msg("invalid DFlash selector token".into()))
+    }
+    let p = lookup(pred, previous)?;
+    let weighted: [f32; RANK] = std::array::from_fn(|i| p[i] * gate[i]);
+    let mut scores = [0.0; K];
+    for (j, score) in scores.iter_mut().enumerate() {
+        let next = lookup(succ, row[j])?;
+        let bias: f32 = weighted.iter().zip(next).map(|(v, s)| v * s).sum();
+        *score = f32::from_bits(row[K + j]) + bias;
+    }
+    Ok(scores)
+}
+
+#[test]
+fn selector_uses_chosen_predecessor_and_packed_candidate_order() -> Result<()> {
+    let mut pred = [0.; 2 * RANK];
+    pred[RANK + 3] = 0.5;
+    let mut succ = [0.; K * RANK];
+    let mut row = [0; 2 * K];
+    for j in 0..K {
+        succ[j * RANK + 3] = j as f32;
+        row[j] = (K - 1 - j) as u32;
+        row[K + j] = (j as f32 * 2.0).to_bits();
+    }
+    let scores = selector_scores(&pred, &succ, 1, &[2.; RANK], &row)?;
+    assert_eq!(scores, std::array::from_fn(|j| (K - 1 + j) as f32));
+    assert!(selector_scores(&pred, &succ, 2, &[2.; RANK], &row).is_err());
+    Ok(())
 }

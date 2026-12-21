@@ -172,7 +172,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
                 settings[key] = json!(n)
             }
         }
-        for key in ["kv_cache", "second_device"] {
+        for key in ["kv_cache", "second_device", "layer_split"] {
             if let Some(v) = get_string(s, o.as_ref(), key)? {
                 settings[key] = json!(v)
             }
