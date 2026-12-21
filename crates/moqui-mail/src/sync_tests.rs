@@ -3515,39 +3515,47 @@ fn a_flag_change_or_a_new_message_reads_only_the_rows_involved() {
     let account = imap_account(imap.port, "app-password");
     sync(&account);
     let inbox = folder_id(&facade, &account, "EfkInbox");
-    // a large Inbox kept already: the server's messages and their rows
-    for uid in 1..=KEPT {
-        let message_id = format!("<kept{uid}@example.com>");
-        let added = imap.add(
-            "INBOX",
-            &mail(&message_id, "x@example.com", "alice@example.com", "Kept", "", "k"),
-            &[],
-        );
-        assert_eq!(added, uid);
-        row(
-            &facade,
-            MESSAGE,
-            &[
-                ("emailMessageId", text(&format!("kept{uid}"))),
-                ("emailAccountId", text(&account)),
-                ("emailFolderId", text(&inbox)),
-                ("messageId", text(&message_id)),
-                ("statusId", text("ES_RECEIVED")),
-                ("isRead", text("N")),
-                ("isFlagged", text("N")),
-                ("isAnswered", text("N")),
-            ],
-        );
-        row(
-            &facade,
-            "moqui.basic.email.EmailMessageRemote",
-            &[
-                ("emailMessageId", text(&format!("kept{uid}"))),
-                ("remoteFolderId", text(&inbox)),
-                ("remoteUid", Value::I64(i64::from(uid))),
-            ],
-        );
-    }
+    // Seed the whole Inbox in one transaction. The memory driver takes a copy of all rows
+    // at begin, and the three syncs below need only the committed folder.
+    facade
+        .transactions_for(MESSAGE)
+        .unwrap()
+        .run(moqui_core::transaction::TransactionAttribute::UseOrBegin, None, || {
+            for uid in 1..=KEPT {
+                let message_id = format!("<kept{uid}@example.com>");
+                let added = imap.add(
+                    "INBOX",
+                    &mail(&message_id, "x@example.com", "alice@example.com", "Kept", "", "k"),
+                    &[],
+                );
+                assert_eq!(added, uid);
+                row(
+                    &facade,
+                    MESSAGE,
+                    &[
+                        ("emailMessageId", text(&format!("kept{uid}"))),
+                        ("emailAccountId", text(&account)),
+                        ("emailFolderId", text(&inbox)),
+                        ("messageId", text(&message_id)),
+                        ("statusId", text("ES_RECEIVED")),
+                        ("isRead", text("N")),
+                        ("isFlagged", text("N")),
+                        ("isAnswered", text("N")),
+                    ],
+                );
+                row(
+                    &facade,
+                    "moqui.basic.email.EmailMessageRemote",
+                    &[
+                        ("emailMessageId", text(&format!("kept{uid}"))),
+                        ("remoteFolderId", text(&inbox)),
+                        ("remoteUid", Value::I64(i64::from(uid))),
+                    ],
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
     let (validity, modseq) = {
         let state = moqui_lib::sync::lock(&imap.state);
         let folder = state.folders.iter().find(|folder| folder.name == "INBOX").unwrap();

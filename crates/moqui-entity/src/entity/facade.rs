@@ -324,6 +324,24 @@ impl EntityFacade {
         groups: Vec<EntityGroup>,
         conf: &MNode,
     ) -> Result<Self, Error> {
+        Self::open_with_loader(
+            framework_dir,
+            component_entity_dirs,
+            default_group,
+            groups,
+            conf,
+            |paths| EntityModel::load_paths(conf, paths).map(Arc::new),
+        )
+    }
+
+    pub(crate) fn open_with_loader(
+        framework_dir: &Path,
+        component_entity_dirs: &[std::path::PathBuf],
+        default_group: &str,
+        groups: Vec<EntityGroup>,
+        conf: &MNode,
+        load: impl FnOnce(&[&Path]) -> Result<Arc<EntityModel>, Error>,
+    ) -> Result<Self, Error> {
         if groups.is_empty() {
             return Err(Error::new("entity facade needs a transaction manager"));
         }
@@ -343,7 +361,7 @@ impl EntityFacade {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
-        let model = EntityModel::load_paths(conf, &directories)?;
+        let model = load(&directories)?;
         let dialects = Dialects::load(conf)?;
         let all = model.entities();
         let views = all.iter().filter(|entity| entity.is_view).count();

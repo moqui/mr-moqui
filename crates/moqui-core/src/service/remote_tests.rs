@@ -144,7 +144,12 @@ fn an_http_resource_is_fetched_when_read_and_not_when_resolved() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     let server = thread::spawn(move || serve_one(listener));
-    let ctx = crate::context::ExecutionContextFactory::test_context();
+    // The loopback stub needs a development instance. Without an entered context, the resource
+    // reads the purpose of whichever server factory another test booted most recently.
+    let ctx = crate::context::ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><instance purpose="dev"/></moqui-conf>"#,
+    );
+    let _entered = ctx.enter();
     let resource = ctx
         .factory()
         .resource()

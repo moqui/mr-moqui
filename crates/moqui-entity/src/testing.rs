@@ -258,11 +258,20 @@ fn open_group(
         },
     )
     .expect("memory pool");
-    let facade = EntityFacade::open(
-        framework_dir,
-        "transactional",
-        vec![EntityGroup::new("transactional", "postgres", transactions).with_snapshot_reads(snapshot_reads)],
-    )
+    let groups = vec![EntityGroup::new("transactional", "postgres", transactions).with_snapshot_reads(snapshot_reads)];
+    // Only the immutable definitions of the checkout's default fixture are common to the tests. Each facade
+    // gets its own model slot (a relink replaces just that one), transactions, rows, sequences and caches.
+    let facade = if framework_dir == self::framework_dir() {
+        use moqui_db::model::EntityModel;
+        static MODEL: std::sync::OnceLock<Arc<EntityModel>> = std::sync::OnceLock::new();
+        let conf = moqui_lib::node::MNode::parse_file(framework_dir.join("conf/MoquiDefaultConf.xml")).expect("conf");
+        EntityFacade::open_with_loader(framework_dir, &[], "transactional", groups, &conf, |paths| {
+            let model = MODEL.get_or_init(|| Arc::new(EntityModel::load_paths(&conf, paths).expect("framework model")));
+            Ok(Arc::clone(model))
+        })
+    } else {
+        EntityFacade::open(framework_dir, "transactional", groups)
+    }
     .expect("entity facade");
     facade.set_disable_audit_log(true);
     facade.set_disable_entity_eca(!options.entity_eca);
@@ -789,17 +798,7 @@ impl MemConn {
                     .take(rows)
                     .map(|values| columns.iter().cloned().zip(values.iter().cloned()).collect())
                     .collect();
-                let mut stored = self.read_table(&table);
-                stored.extend(added.iter().cloned());
-                self.put_table(&table, stored);
-                for row in added {
-                    self.record(Change {
-                        table: table.clone(),
-                        old: None,
-                        new: Some(row),
-                        key: None,
-                    });
-                }
+                self.insert_rows(table, added);
                 Ok((u64::try_from(rows).unwrap_or(u64::MAX), Vec::new()))
             }
             Stmt::Insert {
@@ -816,8 +815,8 @@ impl MemConn {
                         .ok_or_else(|| Error::new("insert is missing a parameter"))?;
                     row.insert(column.clone(), value);
                 }
-                let mut rows = self.read_table(&table);
                 if let Some((keys, updates)) = conflict {
+                    let mut rows = self.read_table(&table);
                     let same = rows
                         .iter()
                         .position(|other| keys.iter().all(|key| other.get(key) == row.get(key)));
@@ -842,14 +841,7 @@ impl MemConn {
                         return Ok((1, Vec::new()));
                     }
                 }
-                rows.push(row.clone());
-                self.put_table(&table, rows);
-                self.record(Change {
-                    table,
-                    old: None,
-                    new: Some(row),
-                    key: None,
-                });
+                self.insert_rows(table, [row]);
                 Ok((1, Vec::new()))
             }
             Stmt::Update { table, columns, pred } => {
@@ -965,16 +957,22 @@ impl MemConn {
             .collect();
         for join in &query.joins {
             let right = self.read_source(&join.table, join.shadow.as_ref(), params, &mut idx)?;
+            let prefix = format!("{}.", join.alias);
             let mut next = Vec::new();
             for left in rows {
                 let mut found = false;
                 for candidate in &right {
-                    let matches = join.on.iter().all(|(one, two)| {
-                        let mut probe = Row::new();
-                        qualified(candidate, &join.alias, &mut probe);
-                        let read = |name: &str| left.get(name).or_else(|| probe.get(name)).filter(|v| !v.is_null());
-                        matches!((read(one), read(two)), (Some(a), Some(b)) if a == b)
-                    });
+                    // Probe only the join keys. Qualifying every column for every pair allocated
+                    // a quarter million temporary rows for one join of two 500-row fixtures.
+                    let read = |name: &str| {
+                        left.get(name)
+                            .or_else(|| name.strip_prefix(&prefix).and_then(|column| candidate.get(column)))
+                            .filter(|v| !v.is_null())
+                    };
+                    let matches = join
+                        .on
+                        .iter()
+                        .all(|(one, two)| matches!((read(one), read(two)), (Some(a), Some(b)) if a == b));
                     if matches {
                         let mut merged = left.clone();
                         qualified(candidate, &join.alias, &mut merged);
@@ -1056,6 +1054,26 @@ impl MemConn {
             .collect();
         let n = u64::try_from(projected.len()).unwrap_or(u64::MAX);
         Ok((n, projected))
+    }
+
+    /// A plain insert needs no copy of the rows already there. Copying the whole table at each
+    /// insert made seeding a fixture quadratic even within one transaction.
+    fn insert_rows(&mut self, table: String, rows: impl IntoIterator<Item = Row>) {
+        let Some(local) = &mut self.local else {
+            lock(&self.store).entry(table).or_default().extend(rows);
+            return;
+        };
+        self.dirty.insert(table.clone());
+        let stored = local.entry(table.clone()).or_default();
+        for row in rows {
+            stored.push(row.clone());
+            self.changes.push(Change {
+                table: table.clone(),
+                old: None,
+                new: Some(row),
+                key: None,
+            });
+        }
     }
 
     fn read_table(&self, table: &str) -> Vec<Row> {

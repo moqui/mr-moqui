@@ -318,12 +318,7 @@ build_binary() {
         --features "$(package_features "$package")$(embed_features)")
     local -a addons
     local addon
-    while IFS= read -r addon; do addons+=("$addon"); done \
-        < <(component_crate_dirs "$RUNTIME_DIR/$ADDON_SET" "$RUNTIME_DIR/$TEST_SET")
-    # A dev component crate other than the framework's own (which crates/moqui links) needs the generated crate too.
-    while IFS= read -r addon; do
-        framework_dev_crate "$addon" || { addons+=("$addon"); }
-    done < <(component_crate_dirs "$ROOT/runtime/$DEV_SET")
+    while IFS= read -r addon; do addons+=("$addon"); done < <(app_crate_dirs)
     if [ ${#addons[@]} -eq 0 ]; then
         run_cmd cargo build "${package_args[@]}" -p moqui "$@" >&2 || die "cargo build failed"
         return
@@ -407,6 +402,15 @@ component_crate_dirs() {
             [ -f "$dir/component.xml" ] && [ -f "$dir/Cargo.toml" ] && printf '%s\n' "$dir"
         done
     done
+}
+
+# Components that require the generated application crate in addition to the workspace.
+app_crate_dirs() {
+    local addon
+    component_crate_dirs "$RUNTIME_DIR/$ADDON_SET" "$RUNTIME_DIR/$TEST_SET"
+    while IFS= read -r addon; do
+        framework_dev_crate "$addon" || printf '%s\n' "$addon"
+    done < <(component_crate_dirs "$ROOT/runtime/$DEV_SET")
 }
 
 # Whether the component crate in $1 is one of the framework's dev components, tracked in this repository and linked

@@ -33,6 +33,19 @@ fn framework_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework")
 }
 
+#[test]
+fn memory_facades_share_definitions_but_replace_them_independently() {
+    let first = crate::testing::open();
+    let second = crate::testing::open();
+    let original = first.inner.model.model();
+    assert!(Arc::ptr_eq(&original, &second.inner.model.model()));
+    let conf = MNode::parse_file(framework_dir().join("conf/MoquiDefaultConf.xml")).unwrap();
+    first.inner.model.swap(Arc::new(EntityModel::load(&conf, &[]).unwrap()));
+    assert!(first.inner.model.model().entities().is_empty());
+    assert!(Arc::ptr_eq(&original, &second.inner.model.model()));
+    assert!(Arc::ptr_eq(&original, &crate::testing::open().inner.model.model()));
+}
+
 struct FakeDriver;
 
 struct FakeConn;

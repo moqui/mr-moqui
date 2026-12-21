@@ -465,12 +465,15 @@ mod tests {
         let _turns = turns();
         let nested =
             |open: &str, close: &str, levels: usize| format!("{}1{}", open.repeat(levels), close.repeat(levels));
+        // Test the depth refusal well beyond the limit on every path. The stack stress test
+        // above still drives every chain to the byte cap. Keep a near-cap valid array too.
+        let deep_levels = 4 * MAX_DEPTH;
         for deep in [
-            nested("(", ")", 120_000),
+            nested("(", ")", deep_levels),
             nested("[", "]", 120_000),
-            format!("{}1", "!".repeat(100_000)),
-            format!("{}1", "x=>".repeat(30_000)),
-            format!("{}0", "a?b:".repeat(30_000)),
+            format!("{}1", "!".repeat(deep_levels)),
+            format!("{}1", "x=>".repeat(deep_levels)),
+            format!("{}0", "a?b:".repeat(deep_levels)),
         ] {
             let found = small_stack(move || {
                 let file = syntax_error(&deep, JsFile::Script).done().flatten().map(|(_, why)| why);
@@ -486,7 +489,7 @@ mod tests {
                 "{found:?}"
             );
         }
-        let script = format!("<actions><script>{}</script></actions>", nested("[", "]", 60_000));
+        let script = format!("<actions><script>{}</script></actions>", nested("[", "]", deep_levels));
         let checked = small_stack(move || check_actions(&script));
         assert!(
             matches!(&checked, Bounded::Done(Err(err)) if err.to_string().contains("nested")),

@@ -137,6 +137,12 @@ impl Harness {
         )
         .await
         .unwrap();
+        // TCP port 0 is probed and then bound by rsipstack. Another parallel test can
+        // take that port in between. Ask for a fresh port before starting the phone.
+        if ua.bound().tcp.is_none() {
+            let failed = ua.open_missing(None).await;
+            assert!(failed.is_empty(), "phone test listeners: {failed:?}");
+        }
         let bound = ua.bound();
         Harness {
             ua,

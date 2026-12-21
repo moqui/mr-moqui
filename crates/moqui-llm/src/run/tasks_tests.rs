@@ -1204,7 +1204,9 @@ fn a_worker_left_at_work_by_a_canceled_task_is_stopped() {
         "half-a",
         vec![
             calls(&[("task_cancel", json!({"task": tasks[0].task_id}))]),
-            fake::Reply::text("Done"),
+            // Completing the manager also stops both workers. Keep that third cancellation
+            // path out of the race until we have observed the retry and the sweep separately.
+            behind("half-done", "Done"),
         ],
     );
     fake::open_gate("half-m");
@@ -1212,6 +1214,7 @@ fn a_worker_left_at_work_by_a_canceled_task_is_stopped() {
     assert!(at_work(&tasks[1]));
     super::super::lease::sweep_logged(&bed.factory);
     assert!(!at_work(&tasks[1]));
+    fake::open_gate("half-done");
     fake::open_gate("half-1");
     fake::open_gate("half-2");
     assert_eq!(ended(&bed, &run_id), RunState::Completed);

@@ -1115,8 +1115,10 @@ crate: the tree is not rustfmt-clean, and the change gets lost among unrelated r
 
 ### Reading the results
 
-- **A failing test binary stops `cargo test`,** and the `cargo test --workspace` step of `./moq test-framework` with it,
-  so the crates after it did not run. `cargo test --workspace --no-fail-fast` runs them all and lists every failure.
+- **Cargo runs all test targets in the suite.** The `moq` test tasks pass `--no-fail-fast` so a failing test
+  binary leaves the other targets to run. Cargo lists the failed targets at the end and the task exits nonzero.
+  Compilation errors can still prevent tests from running. For the same behavior outside `moq`, use
+  `cargo test --workspace --no-fail-fast`.
 - **Tests that fail only under load.** The edge, XMPP and call tests bind ports and wait on timers; in a full parallel
   run one can time out or meet a port another took. Run it alone (`cargo test -p moqui-host --test it -- <module>::<name>`),
   twice. One that passes alone is flaky under load: say so in the report and go on. One that fails alone is a
@@ -1346,12 +1348,33 @@ runs the scripted TUI screens, which `cargo test` leaves out. A gate that only o
 there. The engine's GPU builds are linted where their toolkits are: candle's Vulkan where `glslc` is, CUDA where
 `nvcc` is.
 
-`./moq test-framework` runs the framework's suites in turn and lists which passed: `cargo test`,
+`./moq test-framework` lists the result and elapsed time of each suite and the total wall time. It runs `cargo test --workspace`,
 `scripts/moq-test.sh` (the tests of `./moq`), `moqui test` for the components of `runtime/components/base` and
 `runtime/components/dev`, the demo component's specs (it is off by default, so the suite turns it on, with SSH off as on a demo server), the offline client
 specs of webroot and dev-aide, and the served client specs of those components. `./moq test-apps` runs `moqui test` and
 `moqui test-client --serve` over the components of `runtime/components/addon` only, with no cargo build or test; it builds the
 binary only when it is missing. `./moq test-all` is both in turn. `./moq help <task>` lists each one's suites.
+
+Each regression command saves its latest summary under `target/` as `test-framework-times.txt`,
+`test-apps-times.txt` or `test-all-times.txt`. Step times include any build the step runs and can overlap.
+The speed baseline runs alone first. It selects just the host's `it` target with the workspace's features so
+Cargo reuses that executable. On machines with at least eight logical CPUs the Rust tests then run alongside
+the component tests. The shell checks run before the component tests by default. With `--single-build` they
+run alongside the server specs, before the Rust tests, to reduce competition between database workers.
+Component output goes to the log named at the start and prints after both groups
+finish. Set `MOQ_TEST_PARALLEL=0` to run in sequence on a machine short of memory, or `1` to overlap on fewer
+CPUs. Explicit `--debug` runs stay sequential because Cargo writes `target/debug/moqui`. Release reports also stay sequential.
+The default component tests use the optimized `target/release/moqui` across both suites.
+
+To avoid compiling dependencies again for release, especially without sccache, use
+`./moq test-framework --single-build` followed by `./moq test-apps --debug`. For a combined regression run
+`./moq test-all --single-build` uses the same server throughout. The workspace integration tests already
+build `target/debug/moqui` and the CPU ML helper. This option builds all test targets up front, then Cargo
+checks freshness for the baseline and workspace tests. The workspace uses level 1 optimization with line
+tables and debug assertions. Third-party dependencies keep the usual test profile settings. Switching back
+to plain `cargo test` can recompile workspace crates and replace the server, so run the app command before
+another debug build. Additional Rust component crates need the generated application crate and the usual
+package build. Desktop and mobile builds remain separate.
 
 ### The script engine
 
