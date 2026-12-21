@@ -36,6 +36,80 @@ fn target(api_config: Option<Json>) -> Target {
 }
 
 #[test]
+fn glimmer_replays_the_current_turns_reasoning_with_its_calls_only_to_the_same_model() {
+    use crate::conf::ReasoningReplay;
+    use crate::provider::{local::LocalDecoder, sse::SseParser, Assembler, Decoder};
+    use moqui_ml_api::script::{CallIds, ScriptText};
+
+    let mut here = target(None);
+    here.model.name = "muse-glimmer-1.5-30b-int4".into();
+    here.model.behavior.temperature = Some(0.25);
+    let options = json!({"tools":[{"type":"function","function":{"name":"find","parameters":{
+        "type":"object","properties":{"code":{"type":"string"}}}}}]});
+    let mut parser = ScriptText::new(Some("atem"), &options);
+    let mut pieces = Vec::new();
+    parser.push(" to=self<|message|>pl", &mut pieces);
+    parser.push(
+        "an<|eom|><|start|>assistant to=commentary<|message|>Checking<|eom|>",
+        &mut pieces,
+    );
+    parser.push(r#"<|start|>assistant to=find<|message|><atem:function_calls><atem:invoke name="find"><atem:parameter name="code">021</atem:parameter></atem:invoke></atem:function_calls>"#, &mut pieces);
+    parser.finish(&mut pieces);
+    let reply_for = |replay| {
+        let mut bytes = super::piece_events(pieces.clone(), &mut CallIds::new(), replay);
+        bytes.extend(super::event(&json!({"type":"finish","reason":"tool_calls"})));
+        let mut decoder = LocalDecoder::default();
+        let mut events = Vec::new();
+        for frame in SseParser::new().push(&bytes).unwrap() {
+            decoder.frame(&frame, &mut events);
+        }
+        let mut assembled = Assembler::default();
+        for event in events {
+            assembled.add(&event);
+        }
+        assembled.finish(&here)
+    };
+    assert!(reply_for(false).replay.is_none());
+    let reply = reply_for(true);
+    assert_eq!(reply.text, "Checking");
+    let result = Message::tool_result(&reply.tool_calls[0].id, "find", "result");
+    let mut request = ModelRequest {
+        history: vec![Message::user("Ask."), reply.assistant_message(), result],
+        ..ModelRequest::default()
+    };
+    let body = encode(&request, &here);
+    assert_eq!(body["options"]["temperature"], 0.25);
+    let messages = &body["messages"];
+    assert_eq!(messages[1]["reasoning_content"], "plan");
+    assert_eq!(messages[1]["content"], "Checking");
+    assert_eq!(messages[1]["tool_calls"][0]["function"]["arguments"]["code"], "021");
+    assert_eq!(messages[1]["tool_calls"][0]["id"], messages[2]["tool_call_id"]);
+    assert_eq!(messages[2]["name"], "find");
+    // A closing turn offers no tools, but the earlier recovered call still belongs in its history.
+    request.history[1].raw = Some("earlier call written as text".to_string());
+    let closing = encode(&request, &here);
+    assert_eq!(closing["messages"], *messages);
+    let mut json_mode = here.clone();
+    json_mode.model.behavior.tool_mode = crate::conf::ToolMode::Json;
+    let raw = encode(&request, &json_mode);
+    assert_eq!(raw["messages"][1]["content"], "earlier call written as text");
+    assert!(raw["messages"][1]["tool_calls"].is_null());
+    let replayed = |request: &ModelRequest, target: &Target| {
+        encode(request, target)["messages"][1]["reasoning_content"].is_string()
+    };
+    assert!(!replayed(&request, &target(None)));
+    let mut other = here.clone();
+    other.endpoint.id = "other".to_string();
+    assert!(!replayed(&request, &other));
+    request.history.push(Message::user("next"));
+    assert!(!replayed(&request, &here));
+    here.model.behavior.reasoning_replay = ReasoningReplay::All;
+    assert!(replayed(&request, &here));
+    here.model.behavior.reasoning_replay = ReasoningReplay::None;
+    assert!(!replayed(&request, &here));
+}
+
+#[test]
 fn the_request_is_hugging_faces_messages_tools_and_options() {
     let mut assistant = Message::assistant("Looking.");
     assistant.tool_calls = vec![ToolCall {

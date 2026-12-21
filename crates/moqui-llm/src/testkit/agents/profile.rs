@@ -19,8 +19,8 @@
 //! them all. A replay binds the feature to a model
 //! of the scripted `fake` protocol on an endpoint of its own, with the recorded model's settings (prompt variant,
 //! result cap, list limit, screen size), so the tools answer as they did ([`Rows::replay_model`]). `--seed` goes to a
-//! Chat Completions model as `seed`, through its row's `apiConfigJson` beside the conf's own patch. Every row written is
-//! put back as it was when the run ends ([`Rows::restore`]).
+//! Chat Completions model or native Glimmer through its row's `apiConfigJson` beside the conf's own patch.
+//! Every row written is put back as it was when the run ends ([`Rows::restore`]).
 
 use std::collections::BTreeMap;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -231,10 +231,42 @@ pub struct Target {
     pub model_id: String,
     /// The model's settings as `LlmModel` fields, for the transcript's header and a later replay.
     pub settings: Json,
-    /// The conf's `api-config` patch, when the protocol takes a seed (Chat Completions).
-    pub seed_base: Option<Json>,
+    /// The conf's `api-config` patch when this model takes an evaluation seed.
+    pub seed_base: Option<SeedBase>,
     /// Why it is sent no images ([`crate::registry::Target::sees_images`]): a task that attaches one needs them.
     pub blind: Option<String>,
+}
+
+/// The built-in engine merges these session options into each Generate request. Match
+/// glimmer.js's random seed range so every evaluation seed survives the JSON/JS round trip.
+#[derive(Clone, Debug)]
+pub struct SeedBase {
+    options: Map<String, Json>,
+    native: bool,
+}
+
+impl SeedBase {
+    fn for_model(protocol: ProtocolId, model: &ModelConf) -> Option<Self> {
+        let native = protocol == ProtocolId::Local && model.name == "muse-glimmer-1.5-30b-int4";
+        (native || protocol == ProtocolId::ChatCompletions).then(|| Self {
+            options: model
+                .api_config
+                .as_ref()
+                .and_then(Json::as_object)
+                .cloned()
+                .unwrap_or_default(),
+            native,
+        })
+    }
+
+    fn options_for(&self, seed: u64) -> Result<Json, Error> {
+        if self.native && seed > u64::from(u32::MAX) {
+            return Err(Error::new("Native Glimmer evaluation seeds must fit in 32 bits"));
+        }
+        let mut options = self.options.clone();
+        options.insert("seed".to_string(), json!(seed));
+        Ok(Json::Object(options))
+    }
 }
 
 /// What [`live`] or [`cast`] found.
@@ -311,8 +343,7 @@ pub fn live(factory: &ExecutionContextFactory, profile: &str) -> Result<Live<Tar
     Ok(Live::Ready(Target {
         model_id: model.id.clone(),
         settings: settings(&model),
-        seed_base: (endpoint.protocol == ProtocolId::ChatCompletions)
-            .then(|| model.api_config.clone().unwrap_or_else(|| json!({}))),
+        seed_base: SeedBase::for_model(endpoint.protocol, &model),
         blind: registry
             .resolve_model(&model.id, ReasoningLevel::None)
             .map_or_else(|error| Some(error.to_string()), |target| why_blind(&target)),
@@ -533,18 +564,16 @@ impl Rows {
     ///
     /// # Errors
     ///
-    /// Returns an error when the row cannot be written.
+    /// Returns an error when the seed is outside the model's range or the row cannot be written.
     pub fn seed(
         &mut self,
         factory: &ExecutionContextFactory,
         model_id: &str,
-        base: &Json,
+        base: &SeedBase,
         seed: u64,
     ) -> Result<(), Error> {
         let facade = facade(factory)?;
-        let mut patch = base.as_object().cloned().unwrap_or_else(Map::new);
-        patch.insert("seed".to_string(), json!(seed));
-        let text = Json::Object(patch).to_string();
+        let text = base.options_for(seed)?.to_string();
         quietly(|| {
             self.save(&facade, MODEL, "modelId", model_id)?;
             put(
@@ -831,4 +860,23 @@ pub fn endpoint_answers(endpoint: &EndpointConf) -> Result<(), String> {
         }
     }
     Err(last)
+}
+
+#[test]
+fn native_glimmer_evaluation_seeds_replace_only_the_run_seed() {
+    let mut model = ModelConf::new("any-profile", "local", "muse-glimmer-1.5-30b-int4");
+    model.api_config = Some(json!({"top_p": 0.95, "top_k": 64, "seed": 42}));
+    let base = SeedBase::for_model(ProtocolId::Local, &model).unwrap();
+    for seed in [0, 7, 8, 9, u64::from(u32::MAX)] {
+        assert_eq!(
+            base.options_for(seed).unwrap(),
+            json!({"top_p": 0.95, "top_k": 64, "seed": seed})
+        );
+    }
+    assert!(base.options_for(u64::from(u32::MAX) + 1).is_err());
+    assert_eq!(model.api_config.as_ref().unwrap()["seed"], 42);
+    model.name = "another-script".to_string();
+    assert!(SeedBase::for_model(ProtocolId::Local, &model).is_none());
+    let remote = SeedBase::for_model(ProtocolId::ChatCompletions, &model).unwrap();
+    assert_eq!(remote.options_for(u64::MAX).unwrap()["seed"], u64::MAX);
 }

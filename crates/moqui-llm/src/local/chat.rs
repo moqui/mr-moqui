@@ -24,7 +24,8 @@
 //!   the model's `api-config` say, by `enable_thinking` or a `reasoning_effort` other than `off`), `schema` (a response schema, held by the script's grammar) and `cache` (the user and the
 //!   conversation, so a conversation's next turn reuses its key/value cache and goes to the session that has it), and
 //!   `cache_prefix` with it (the user: whose conversations may share the system text and tools they start with, never
-//!   another user's).
+//!   another user's). Glimmer also replays its ATEM reasoning before the commentary and tool calls,
+//!   subject to the same endpoint, model and turn policy as Chat Completions.
 //! - **The stream** ([`open_stream`]): the engine's [`LocalEngine::chat`] runs on a thread of its own within the
 //!   process-wide permits ([`super::with_permit`]), its text read by [`ScriptText`] (moqui-ml-api's `script`, which
 //!   the helper's serve mode shares; plans/Candle-Vulkan.md §6) into the facade's own events, written
@@ -50,7 +51,7 @@ use serde_json::{json, Map, Value as Json};
 
 use super::{Call, ChatReply, ChatRequest, LocalEngine, LocalError};
 use crate::conf::{ModelConf, ReasoningLevel};
-use crate::provider::{CancelToken, ModelRequest, Role};
+use crate::provider::{CancelToken, ModelRequest, ReplayItem, Role};
 use crate::registry::Target;
 use moqui_core::outbound::OpenResponse;
 use moqui_lib::sync::Abort;
@@ -59,6 +60,8 @@ use moqui_ml_api::tool_text::Piece;
 
 /// The chat body the `local` protocol sends itself: the messages, the tools and the options a chat script takes.
 pub fn encode(request: &ModelRequest, target: &Target) -> Json {
+    let glimmer = target.model.name.starts_with("muse-glimmer-");
+    let replays = glimmer.then(|| request.replays(target));
     let mut messages = Vec::new();
     let mut images: Vec<String> = Vec::new();
     let system = request.system_text();
@@ -71,9 +74,25 @@ pub fn encode(request: &ModelRequest, target: &Target) -> Json {
             Role::User if message.note && crate::provider::join_note(&mut messages, &text) => continue,
             Role::User => json!({"role": "user", "content": content_of(request, index, &text, &mut images)}),
             Role::Assistant => {
-                let content = message.raw.as_deref().unwrap_or(&text);
+                // A recovered call originally written as text needs a structured assistant call to
+                // match the following tool result. Leave JSON tool mode's raw replay alone.
+                let structured = !message.tool_calls.is_empty()
+                    && (message.raw.is_none()
+                        || (glimmer && target.model.behavior.tool_mode == crate::conf::ToolMode::Native));
+                let content = if structured {
+                    &text
+                } else {
+                    message.raw.as_deref().unwrap_or(&text)
+                };
                 let mut item = json!({"role": "assistant", "content": content});
-                if !message.tool_calls.is_empty() && message.raw.is_none() {
+                if let Some(bag) = replays.as_ref().and_then(|bags| bags[index]) {
+                    for entry in &bag.items {
+                        if let ReplayItem::ReasoningContent { text } = entry {
+                            item["reasoning_content"] = json!(text);
+                        }
+                    }
+                }
+                if structured {
                     item["tool_calls"] = Json::Array(
                         message
                             .tool_calls
@@ -127,6 +146,11 @@ pub fn encode(request: &ModelRequest, target: &Target) -> Json {
         .filter(|user| !user.is_empty())
         .unwrap_or_else(|| "system".to_string());
     let mut options = Map::new();
+    if glimmer && said("temperature").is_none() {
+        if let Some(temperature) = target.model.behavior.temperature {
+            options.insert("temperature".to_string(), json!(temperature));
+        }
+    }
     if let Some(max) = request.max_output(target) {
         options.insert("max_tokens".to_string(), json!(max));
     }
@@ -248,12 +272,14 @@ fn event(value: &Json) -> Vec<u8> {
 }
 
 /// The pieces as the fake protocol's events.
-fn piece_events(pieces: Vec<Piece>, ids: &mut CallIds) -> Vec<u8> {
+fn piece_events(pieces: Vec<Piece>, ids: &mut CallIds, replay: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     for piece in pieces {
         match piece {
             Piece::Text(text) => bytes.extend(event(&json!({"type": "text", "delta": text}))),
-            Piece::Reasoning(text) => bytes.extend(event(&json!({"type": "reasoning", "delta": text}))),
+            Piece::Reasoning(text) => {
+                bytes.extend(event(&json!({"type": "reasoning", "delta": text, "replay": replay})))
+            }
             Piece::Call { name, arguments } => {
                 let (index, id) = ids.next_call();
                 bytes.extend(event(&json!({"type": "tool", "index": index, "id": id, "name": name})));
@@ -277,6 +303,7 @@ fn run(
     let cancel = CancelToken::new();
     let call = Call::new(Some(Instant::now() + timeout), Some(&cancel));
     let mut parser: Option<ScriptText> = None;
+    let mut replay = false;
     let mut ids = CallIds::new();
     if sender
         .send(event(
@@ -303,6 +330,7 @@ fn run(
             // cold calls load the model inside the engine's bounds: the family's tool format, known before the reply
             // streams (no tools: none needed), and its context, for the next call's limit and the gateway's `/models`
             let format = engine.tool_format(model, request, &call);
+            replay = format.as_deref() == Some("atem");
             let parser = parser.insert(ScriptText::new(format.as_deref(), &request.options));
             engine.chat(
                 model,
@@ -313,7 +341,7 @@ fn run(
                     if pieces.is_empty() {
                         return !abort.is_aborted();
                     }
-                    sender.send(piece_events(pieces, &mut ids)).is_ok() && !abort.is_aborted()
+                    sender.send(piece_events(pieces, &mut ids, replay)).is_ok() && !abort.is_aborted()
                 },
                 &call,
             )
@@ -328,7 +356,7 @@ fn run(
             if let Some(parser) = parser.as_mut() {
                 parser.finish(&mut pieces);
             }
-            bytes.extend(piece_events(pieces, &mut ids));
+            bytes.extend(piece_events(pieces, &mut ids, replay));
             bytes.extend(event(
                 &json!({"type": "usage", "input": reply.input, "cached_input": reply.cached,
                 "cache_write": 0, "output": reply.output, "reasoning": reply.reasoning, "estimated": reply.estimated}),

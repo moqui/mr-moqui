@@ -22,6 +22,23 @@ const MESSAGE: &str = "<|message|>";
 const END: &str = "<|eom|>";
 const STOP: &str = "<|eot|>";
 
+/// ATEM writes raw, unquoted text for any parameter that can be a string. In particular, do
+/// not turn an identifier like "123", "null" or "true" into a number, null or a boolean.
+pub(super) fn string_parameter(schema: &Json) -> bool {
+    let kind = &schema["type"];
+    kind == "string"
+        || kind.as_array().is_some_and(|types| types.iter().any(|t| t == "string"))
+        || schema["const"].is_string()
+        || schema["enum"]
+            .as_array()
+            .is_some_and(|values| values.iter().any(Json::is_string))
+        || ["oneOf", "anyOf"].iter().any(|&key| {
+            schema[key]
+                .as_array()
+                .is_some_and(|options| options.iter().any(string_parameter))
+        })
+}
+
 #[derive(Default, Debug)]
 pub(super) enum Channel {
     #[default]
@@ -50,7 +67,9 @@ impl ToolText {
                 let head = head.trim().strip_prefix(START).unwrap_or(head).trim();
                 self.channel = match head.strip_prefix("to=") {
                     Some("self") => Channel::Reasoning,
+                    // llama.cpp's Glimmer parser also accepts the final message without " to=user".
                     Some("user") => Channel::Text,
+                    None if head.is_empty() => Channel::Text,
                     _ if self.schema => Channel::Ignore,
                     Some("commentary") => Channel::Text,
                     None | Some("") => Channel::Ignore,

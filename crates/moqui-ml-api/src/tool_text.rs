@@ -138,7 +138,13 @@ impl ToolText {
                 .map(|properties| {
                     properties
                         .iter()
-                        .filter(|(_, schema)| schema.get("type").and_then(Json::as_str) == Some("string"))
+                        .filter(|(_, schema)| {
+                            if self.format == ToolFormat::Atem {
+                                atem::string_parameter(schema)
+                            } else {
+                                schema.get("type").and_then(Json::as_str) == Some("string")
+                            }
+                        })
                         .map(|(param, _)| param.clone())
                         .collect()
                 })

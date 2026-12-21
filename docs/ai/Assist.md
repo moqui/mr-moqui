@@ -3380,6 +3380,9 @@ moqui test tools --agents --spec assist --llm-profile glimmer --reasoning low --
 moqui test tools --agents --spec images --llm-profile glimmer --reasoning low --seed 7
 ```
 
+Both profiles record seeds 7, 8 and 9 for the three Assist runs. Native Glimmer accepts unsigned
+32-bit seeds. Check each transcript header to confirm the effective seed. The samplers and
+verification kernels differ across engines, so matching seeds can still produce different text.
 The images run needs the matching projector. Inspect each call's first-token time, decode rate
 and tool errors alongside the evaluation scores. A skipped profile has supplied no evidence.
 

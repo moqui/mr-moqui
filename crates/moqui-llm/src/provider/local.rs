@@ -28,7 +28,7 @@ use serde_json::json;
 
 use super::fake::{Fake, FakeDecoder};
 use super::sse::Frame;
-use super::{Decoder, HttpCall, ModelRequest, Protocol, ProviderError, ProviderEvent};
+use super::{Decoder, HttpCall, ModelRequest, Protocol, ProviderError, ProviderEvent, ReplayItem};
 use crate::registry::Target;
 use moqui_core::outbound::OpenResponse;
 
@@ -46,12 +46,21 @@ fn scripted_fake(name: &str) -> bool {
 #[derive(Debug, Default)]
 pub struct LocalDecoder {
     inner: FakeDecoder,
+    // Only a template that requests reasoning replay sets this on its reasoning events.
+    reasoning: String,
 }
 
 impl Decoder for LocalDecoder {
     fn frame(&mut self, frame: &Frame, out: &mut Vec<ProviderEvent>) {
         if let Ok(event) = serde_json::from_str::<serde_json::Value>(&frame.data) {
-            if event.get("type").and_then(serde_json::Value::as_str) == Some("local_error") {
+            let kind = event["type"].as_str();
+            if kind == Some("reasoning") && event["replay"] == true {
+                self.reasoning.push_str(event["delta"].as_str().unwrap_or_default());
+            } else if kind == Some("finish") && !self.reasoning.is_empty() {
+                out.push(ProviderEvent::Replay(ReplayItem::ReasoningContent {
+                    text: std::mem::take(&mut self.reasoning),
+                }));
+            } else if kind == Some("local_error") {
                 let text = |key: &str| event.get(key).and_then(serde_json::Value::as_str).unwrap_or("");
                 let error = crate::local::chat::error_of(text("code"), text("message"));
                 // the decoder is done: a finish of the error, and no closing one

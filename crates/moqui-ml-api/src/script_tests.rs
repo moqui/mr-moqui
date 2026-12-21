@@ -149,3 +149,41 @@ fn glimmer_schema_accepts_only_the_user_recipient() {
     reader.finish(&mut out);
     assert_eq!(out, vec![Piece::Reasoning("plan".into()), Piece::Text("{}".into())]);
 }
+
+#[test]
+fn glimmer_reads_an_implicit_final_recipient_and_preserves_raw_string_arguments() {
+    let mut reader = ScriptText::new(Some("atem"), &json!({"schema":{"type":"object"}}));
+    let mut pieces = vec![];
+    reader.push(
+        " to=self<|message|>plan<|eom|><|start|>assistant<|message|>{}<|eot|>bad",
+        &mut pieces,
+    );
+    reader.finish(&mut pieces);
+    assert_eq!(pieces, [Piece::Reasoning("plan".into()), Piece::Text("{}".into())]);
+
+    let options = json!({"tools":[{"function":{"name":"find","parameters":{"properties":{
+        "code":{"type":["string","null"]}, "id":{"anyOf":[{"type":"integer"},{"type":"string"}]},
+        "key":{"enum":["true","false"]}, "items":{"type":"array"}
+    }}}}]});
+    let mut reader = ScriptText::new(Some("atem"), &options);
+    let mut pieces = vec![];
+    reader.push(
+        r#" to=find<|message|><atem:function_calls>
+<atem:invoke name="find">
+<atem:parameter name="code">null</atem:parameter>
+<atem:parameter name="id"> 123 </atem:parameter>
+<atem:parameter name="key">true</atem:parameter>
+<atem:parameter name="items">[1,false]</atem:parameter>
+</atem:invoke>
+</atem:function_calls>"#,
+        &mut pieces,
+    );
+    reader.finish(&mut pieces);
+    assert_eq!(
+        pieces,
+        [Piece::Call {
+            name: "find".into(),
+            arguments: json!({"code":"null","id":" 123 ","key":"true","items":[1,false]}).to_string(),
+        }]
+    );
+}

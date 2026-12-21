@@ -32,6 +32,29 @@ fn search_tool() -> Json {
         "parameters": {"type": "object", "properties": {"status": {"type": "string"}}}}})
 }
 
+#[test]
+fn glimmer_keeps_reasoning_before_parallel_calls_and_associates_each_result_by_id() {
+    let request = json!({"model":"alias","messages":[
+        {"role":"user","content":"Check."},
+        {"role":"assistant","reasoning_content":"plan","content":"Checking","tool_calls":[
+            {"id":"a","type":"function","function":{"name":"find","arguments":"{\"code\":\"021\"}"}},
+            {"id":"b","type":"function","function":{"name":"total","arguments":"{}"}}
+        ]},
+        {"role":"tool","tool_call_id":"b","content":"2"},
+        {"role":"tool","tool_call_id":"a","content":"found"}
+    ]});
+    let ask = read_chat(request.as_object().unwrap()).unwrap();
+    let local = body(&ask, "muse-glimmer-1.5-30b-int4", "user", "key");
+    let messages = &local["messages"];
+    assert_eq!(messages[1]["reasoning_content"], "plan");
+    assert_eq!(messages[1]["content"], "Checking");
+    assert_eq!(messages[1]["tool_calls"][0]["function"]["arguments"]["code"], "021");
+    assert_eq!(messages[2]["name"], "total");
+    assert_eq!(messages[3]["name"], "find");
+    assert_eq!(local["options"]["neutral_assistant"], true);
+    assert!(body(&ask, "other", "user", "key")["messages"][1]["reasoning_content"].is_null());
+}
+
 /// A Chat Completions request becomes the chat script's messages (text only; a developer's as a system message, an
 /// assistant's calls with object arguments, a tool result named by its call), tools, choice, schema and sampling, and
 /// what the engine does not take is refused with the parameter named.

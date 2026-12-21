@@ -193,9 +193,9 @@ function reply(model, o, tools, ids, started, onToken) {
     const use_grammar = pick("grammar", o, c, true) !== false
     const tool_spec = key_name => ({tools, name_key: "name", args_key: key_name})
     // a reply that starts inside a think block (a template whose generation prompt opens one)
-    let thinking_now = model.think_open !== null && ids.lastIndexOf(model.think_open) > ids.lastIndexOf(model.think_close)
     // Glimmer starts with a recipient header. A schema constrains only the body addressed to the user.
     const atem = model.format === "atem"
+    let thinking_now = !atem && model.think_open !== null && ids.lastIndexOf(model.think_open) > ids.lastIndexOf(model.think_close)
     const eom = atem ? model.tok.token_to_id("<|eom|>") : null
     const eot = atem ? model.tok.token_to_id("<|eot|>") : null
     const message = atem ? model.tok.token_to_id("<|message|>") : null
@@ -230,22 +230,26 @@ function reply(model, o, tools, ids, started, onToken) {
     }
     r.take = id => {
         if (r.first_token_ms === null) r.first_token_ms = Date.now() - started
-        if (id === model.think_open) thinking_now = true
-        if (thinking_now) r.reasoning++
-        if (id === model.think_close) thinking_now = false
+        if (!atem) {
+            if (id === model.think_open) thinking_now = true
+            if (thinking_now) r.reasoning++
+            if (id === model.think_close) thinking_now = false
+        }
         if (id === eot || (id !== eom && model.eos.has(id))) {
             r.finish = "stop"
             return false
         }
+        if (atem && thinking_now && id !== eom) r.reasoning++
         let final_answer = false
         if (id === eom) {
             thinking_now = false
             header = []
         } else if (header) {
             if (id === message) {
-                const recipient = model.tok.decode(header).replace(/^<\|start\|>assistant/, "").trim()
+                const recipient = model.tok.decode(header).trim().replace(/^<\|start\|>assistant/, "").trim()
                 thinking_now = recipient === "to=self"
-                final_answer = recipient === "to=user"
+                // The bare message marker is also a final reply in llama.cpp's Glimmer grammar.
+                final_answer = recipient === "to=user" || recipient === ""
                 header = null
             } else {
                 header.push(id)
