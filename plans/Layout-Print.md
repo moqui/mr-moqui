@@ -1,8 +1,8 @@
 # MR Moqui layouts and desktop printing
 
-2026-12-20 — Active plan. The [release review](#what-the-release-showed) covered Workspace, Inbox and
-the Comms drawer. The scope is settled. The [implementation phases](#implementation-phases) are
-under way.
+2026-12-20 — Implementation and verification. The [release review](#what-the-release-showed) records the
+starting point. See [implementation results](#implementation-results) for what landed and what still
+needs a printer. The phase descriptions below retain the original sequence and design decisions.
 
 Keep the main work area at a comfortable height on tall monitors. Leave room for a dashboard
 above the editor and Terminal and Assist below it, then reclaim the space without losing that arrangement.
@@ -40,7 +40,7 @@ The desktop and BOSS observations come from source review. They still need a vis
 | Files, Search, Tasks and Reloads occupied about 271 px of a 280 px pane. Actions wrapped below. | Measure the controls to set the minimum width. At 990 px the tree was already stacked. |
 | Undock this tab opened a 400 × 560 Chat window. Dock returned Chat to the strip beside Call. | Keep the existing single-tab action and add a way to move the whole group. |
 
-The [current window manager](../docs/ui/Qvt-Client.md#floats) already moves, resizes, minimizes and
+The [original window manager](../docs/ui/Qvt-Client.md#floats) already moves, resizes, minimizes and
 maximizes windows. It previews half and quarter snaps, docks tools at their home and supports keyboard
 movement. Its saved rectangles alone cannot express “stay in the left half below the editor.”
 
@@ -226,7 +226,7 @@ allow an override for that purchase only. The next purchase uses the saved defau
 | Operator selects no automatic printing | Keep the purchased labels available to download or print later. |
 
 Keep ordinary printing, downloads and the [server's network printing services](../docs/dev/JS-Framework-Services.md#printservices-imageservices).
-The desktop's web-tab Print command does not provide direct routing. All current Marble QZ calls use PDF.
+The desktop's web-tab Print command does not provide direct routing. The previous Marble QZ calls used PDF.
 [Mantle's Shippo integration](../runtime/components/addon/mr-mantle/service/mantle/ext/shipment/Shippo.js)
 defaults to 4 × 6 inch PDF and offers other sizes, PNG and ZPL II.
 
@@ -433,6 +433,53 @@ assets and document the native setup, existing key-file handling and browser alt
 and offers no obsolete settings. Check existing accounts with legacy preferences and confirm that shared
 signing utilities and independent server printing still work.
 
+## Implementation results
+
+| Changes | Local commits and guides |
+| --- | --- |
+| L1–L2. Both user menus, full-height pages, Site Map removal and Workspace divider | Framework `43f4c2b4c`, `1d3bc0936`, `73be0ef8e`, `35dab7d24`, mr-boss `f673b17a` and the [Workspace guide](../docs/tools/Dev-AIDE.md) |
+| L3–L6. Reserved space, detached tabs and drawer, per-window state, saved layouts and bundled home | Framework `49753d848`, `6a2766ab7` and [Named layouts](../docs/ui/Qvt-Client.md#named-layouts) |
+| L7. Account cache and ordered offline saves | Framework `a328c32b6` and [Saved layouts](../docs/ui/Desktop-Client.md#saved-layouts) |
+| P1–P2. Native jobs, queue selection and workstation permissions | Framework `6c1a7dc7b` and [Direct shipment printing](../crates/moqui-desktop/README.md#direct-shipment-printing) |
+| P3–P4. Issued label references, one destination per purchase, document printing and deliberate reprints | mr-mantle `409b14c9` and mr-marble `c984f465` |
+| P5. Remove QZ Tray, its signing endpoint and client library | Framework `5ec99f9ee` and mr-l10n `527eb40`. [Deployment notes](../docs/Run-Deploy.md) cover existing keys and preferences. |
+
+**Focused checks.** The live portrait walks verified both account menus, the Inbox and Workspace bottom
+edges at 1080 × 1920, fitting the divider to enlarged tabs, stacking at 990 pixels, and retaining the
+same editor. Terminal and Assist snapped side by side, collapsed and restored. Chat kept its panel while
+moving between the drawer, a group window and its own window. Opening a layout in another browser window
+and resizing it left the first window unchanged.
+
+The server regressions covered ownership, invalid targets, retries, stale deletes and chained edits to a
+conflict copy. The desktop tests used a local account store and simulated transport. The browser sync walk
+used real server writes and a stand-in for the desktop cache and queue. It checked that a restart, another
+device's edit and a lost reply left exactly two versions without moving either window.
+
+The shipment walk used fixture shipments and real label PDFs with simulated queues. It covered a no-print
+override, the next purchase, uncertain submission, continuing to the next item and manual reprinting.
+The native bridge and queue adapters were exercised without sending a physical job. The retired signing
+route returned 404. Existing operator keys and old database preferences were left in place.
+
+### Regression results
+
+| Check | Result |
+| --- | --- |
+| `MOQ_TEST_PARALLEL=0 ./moq test-framework` | 10,781 workspace tests passed and 166 were ignored. The command-line scripts had 912 passes and one skip. All 1,506 server features and 13 demo features passed. |
+| Browser stages of the same framework run | 879 offline and 203 live browser features passed. Security proofs had 73 passes and 11 skips. |
+| `./moq test-apps --debug --nobuild` with the rebuilt server | 6,119 server features in 907 specs and 53 browser features passed. Security proofs had 31 passes and 3 skips. |
+| `./moq test-clients` | All six runs passed, including Tauri with speech, mobile with phone and the desktop app. Across configurations, 1,095 tests passed and 3 were ignored. |
+| `cargo lint`, `cargo lint-min` and `./moq verify-js` | Both Rust lints passed. Verified 857 files from 48 libraries. |
+| `moqui lint --scripts` and `moqui lint --screens` | 6,961 script files with no errors or warnings. No parse failures in 2,608 screen files. |
+
+The first framework run exposed an obsolete phone map test that still reserved space for the footer.
+It failed twice in isolation. The corrected test uses the shared sizing helper and passed twice in
+isolation. The framework component also exceeded the failure threshold during the overlapping run.
+Running the stages in sequence kept the server tests below that threshold, with warnings for framework
+(46.6 seconds against 43), basic-comms (15.2 against 13) and tools (16.1 against 13). The webroot
+offline run also warned at 78.1 seconds against 78. Budgets are unchanged.
+An earlier focused run timed out on the ShellSync voice and video check. It passed in isolation
+and in the framework suite.
+
 ## Verification and handoff
 
 **Phase completion.** The focused checks above belong in regression because they exercise a rule or a
@@ -442,19 +489,26 @@ particular, use `./moq test-framework` for framework changes, `./moq test-apps` 
 `./moq test-clients` for desktop and shared client changes. Review regenerated templates and declarations.
 Run `./moq verify-js` after changing JavaScript build inputs.
 
-**Proposed acceptance coverage.** These are complete workflows, filed under each component's
+**Acceptance coverage.** These are complete workflows, filed under each component's
 `test/acceptance/client/`. Extend an existing walk where it already covers the scenario. Run only an
 added or changed spec unless separately requested. Acceptance runs are independent of phase completion.
 
-| Component and proposed spec | Scenario |
+| Component and passing spec | Scenario |
 | --- | --- |
-| webroot · extend `ThemeLayout` | Check both user menus, no Site Map, the 1080 × 1920 bottom edge and normal page padding. |
-| dev-aide · `WorkspaceLayout` | Resize the tree using pointer and keyboard, change zoom and language, stack and return with an editor open. |
-| webroot · `PortraitLayout` | Snap Terminal and Assist, collapse and restore, move Chat with a draft, save the arrangement, then apply it in a second window. |
-| basic-comms · `DesktopLayoutSync` | Save offline, restart, edit on a second device and reconnect after a lost reply. Confirm one conflict copy and no unexpected window movement. |
+| webroot · `PortraitLayout` | Check both user menus, no Site Map, the 1080 × 1920 bottom edge and normal page padding. Snap Terminal and Assist, collapse and restore, move the same Chat panel and check saved layout isolation in a second window. The tray regression checks draft continuity. |
+| dev-aide · `WorkspaceLayout` | Resize the tree using pointer and keyboard, enlarge the tabs, stack and return with an editor open. |
+| webroot · `DesktopLayoutSync` | Save offline, restart, edit on a second device and reconnect after a lost reply. Confirm one conflict copy and no unexpected window movement. |
 | mr-marble · `ShipmentPrintRouting` | Use fixture labels and simulated queues to check a workstation override, the next purchase, a partial failure and selected reprints. |
 
+The first sync walk could not start under basic-comms because its unrelated `PresenterWalkFixtures`
+setup attempted a protected `ArtifactAuthz` change. The walk exercises the shared shell and layout
+service, so it now lives in webroot, where it passed twice. The presenter fixture remains unchanged.
+
 ### Physical printer checks
+
+**Pending on hardware.** The Linux test machine had no running print scheduler or installed queues.
+Windows and macOS were unavailable. The QZ removal followed the simulated routing checks, before physical
+qualification. Verify each intended workstation and driver before enabling automatic printing there.
 
 Record these separately from automated tests. Print a multipage Letter document and a 4 × 6 inch label
 to separate queues. Measure the label and scan its barcode. Repeat with a different stock size, a PNG
@@ -463,5 +517,5 @@ no raw data. Record missing hardware and any unverified platform combinations wi
 
 ## Open questions
 
-No scope questions remain. Record verification results and outstanding platform checks
-as each batch lands.
+No scope questions remain. A visual check of the packaged desktop home and BOSS Files and the
+[printer checks](#physical-printer-checks) remain open.
