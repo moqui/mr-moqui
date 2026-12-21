@@ -7,6 +7,9 @@ goes until speed is roughly level with llama.cpp's Vulkan backend on the same de
 Burn's build options, out of the packages and the default checks since V6, were removed from the code on 2026-12-13
 ([ML-Burn-Engine](archive/ML-Burn-Engine.md) names the last commit with them).
 
+For the Glimmer prompt, generation and DFlash measurements and the next kernel work, see
+[Vulkan-Glimmer](Vulkan-Glimmer.md).
+
 ## 1. What exists
 
 **Upstream candle** has no Vulkan backend. Issues #1810 and #3985 ask for one. Three pull requests are open, and none
