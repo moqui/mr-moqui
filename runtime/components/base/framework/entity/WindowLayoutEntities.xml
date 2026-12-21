@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
+    <!-- Named layouts belong to a user across devices. The live arrangement is local to one window. -->
+    <entity entity-name="UserWindowLayout" package="moqui.screen" use="transactional" cache="never">
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="layoutId" type="id" is-pk="true"><description>Client-generated ID of the first save, including offline.</description></field>
+        <field name="layoutName" type="text-medium"/>
+        <field name="revision" type="id"><description>Request ID of the last successful change.</description></field>
+        <field name="definition" type="text-long"><description>Versioned window geometry and tool references, as JSON.</description></field>
+        <relationship type="one" related="moqui.security.UserAccount" short-alias="userAccount"/>
+    </entity>
+    <!-- Keep a small receipt even after deletion. A delayed retry must never resurrect a deleted layout. -->
+    <entity entity-name="WindowLayoutSave" package="moqui.screen" use="transactional" cache="never">
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="clientRef" type="id" is-pk="true"/>
+        <field name="sourceId" type="id"/>
+        <field name="layoutId" type="id"><description>The actual destination, including a conflict copy.</description></field>
+        <field name="saveAction" type="text-short"/>
+        <field name="conflict" type="text-indicator"/>
+        <relationship type="one" related="moqui.security.UserAccount" short-alias="userAccount"/>
+    </entity>
+</entities>

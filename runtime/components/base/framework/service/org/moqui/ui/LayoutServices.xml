@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="get" noun="WindowLayouts" allow-remote="false">
+        <description>The signed-in user's layouts. Read one definition by ID, or all for the desktop offline cache.</description>
+        <in-parameters>
+            <parameter name="layoutId"/>
+            <parameter name="includeDefinitions" type="Boolean"/>
+        </in-parameters>
+        <out-parameters><parameter name="layouts" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll({layouts: ec.resource.script('component://framework/service/org/moqui/ui/LayoutServices.js').list(context)})</script></actions>
+    </service>
+    <service verb="save" noun="WindowLayout" allow-remote="false">
+        <description>Save, rename or delete one of the user's layouts. Replayed saves return their receipt.
+            A concurrent save creates a separate copy. Stale renames and deletes are refused.</description>
+        <in-parameters>
+            <parameter name="clientRef" required="true"/>
+            <parameter name="layoutId" required="true"/>
+            <parameter name="saveAction" required="true"/>
+            <parameter name="baseRevision"/>
+            <parameter name="layoutName"/>
+            <parameter name="definition"/>
+        </in-parameters>
+        <out-parameters><parameter name="receipt" type="Map"/></out-parameters>
+        <actions><script>ec.context.putAll({receipt: ec.resource.script('component://framework/service/org/moqui/ui/LayoutServices.js').save(context)})</script></actions>
+    </service>
+</services>
