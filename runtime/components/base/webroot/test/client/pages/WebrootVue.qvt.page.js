@@ -1,6 +1,5 @@
 // The qvt components, in the page. Was js/WebrootVue.qvt.test.js.
 // WebrootVue.qvt.js starts the Vue app only when the page has #moqui-config plus Vue and Quasar. This page has none of those.
-// MoquiQzComponent.js is fetched inside its test, after qz is set. Loaded earlier, the file returns without the component.
 const compiler = globalThis.VueCompilerDOM;
 const qvt = moqui.qvt;
 
@@ -513,17 +512,6 @@ test("a message info with a link notifies with a button that follows it: an app 
         delete moqui.webrootVue;
         globalThis.open = savedOpen;
     }
-});
-
-test("the QZ Tray component compiles and defines the print functions", async () => {
-    globalThis.qz = { websocket: { isActive: () => false }, security: {}, printers: {}, api: {}, configs: {}, print() {} };
-    // The file returns without the component when qz is missing, so it is evaluated here, after qz is set.
-    eval(await (await fetch("/js/MoquiQzComponent.js")).text());
-    const errors = [];
-    compiler.compile(moqui.qzComponent.template, { mode: "function", onError: (err) => errors.push(err.message) });
-    assert.deepEqual(errors, []);
-    ["printUrlMain", "printUrlLabel", "printUrlFile", "getQzConfig", "isQzActive"].forEach((name) => assert.equal(typeof moqui[name], "function", name));
-    delete globalThis.qz;
 });
 
 test("an m-form keeps its own field errors and leaves the rest to notify", () => {

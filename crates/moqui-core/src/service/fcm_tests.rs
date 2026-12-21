@@ -16,8 +16,8 @@ use std::cell::RefCell;
 
 use super::*;
 
-/// The RSA test key of the QZ signer, as a service account's private_key.
-const KEY: &str = include_str!("../../../moqui-lib/testdata/qz-test-key-pkcs8.pem");
+/// The shared RSA test key, as a service account's private_key.
+const KEY: &str = include_str!("../../../moqui-lib/testdata/rsa-test-key-pkcs8.pem");
 const TOKEN_URI: &str = "https://oauth2.fcm-test.invalid/token";
 const BASE_URL: &str = "https://fcm.fcm-test.invalid";
 const NOW: i64 = 1_800_000_000;

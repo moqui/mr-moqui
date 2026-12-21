@@ -15,10 +15,8 @@
 //! `SimpleSigner`: an RSA signature over a PEM private key, a port of `org.moqui.impl.util.SimpleSigner`.
 //!
 //! The Java class loads a PKCS#8 key from a classpath resource, signs with `SHA1withRSA`, and returns the
-//! signature as Base64. QZ Tray asks the server to sign each print job string with it (`qzSign` transition in
-//! `apps.xml`, `WebFacadeImpl.sendQzSignedResponse`). This port keeps that output byte for byte under the same
-//! signature name and also reads a PKCS#1 `RSA PRIVATE KEY` PEM. The server signs for QZ Tray with `SHA512withRSA`
-//! instead (`moqui-core` `web/mod.rs` `qz_signer`), which the page tells QZ Tray to check.
+//! signature as Base64. This port keeps the same output for that signature name and also reads a
+//! PKCS#1 `RSA PRIVATE KEY` PEM.
 //!
 //! RSA PKCS#1 v1.5 signing is deterministic, so a signature made here equals the Java one for the same key and
 //! data. The `rsa` crate's private-key operations are constant time since 0.10.0 (on `crypto-bigint`), which fixes
@@ -225,8 +223,8 @@ fn parse_private_key(der: &[u8]) -> Result<PrivateKey, Error> {
 mod tests {
     use super::*;
 
-    const PKCS8: &str = include_str!("../testdata/qz-test-key-pkcs8.pem");
-    const PKCS1: &str = include_str!("../testdata/qz-test-key-pkcs1.pem");
+    const PKCS8: &str = include_str!("../testdata/rsa-test-key-pkcs8.pem");
+    const PKCS1: &str = include_str!("../testdata/rsa-test-key-pkcs1.pem");
 
     // Produced by Java 21 running the body of SimpleSigner (PKCS8EncodedKeySpec, SHA1withRSA, Base64) on
     // PKCS8, and cross-checked with `openssl dgst -sha1 -sign key.pem | base64`.
@@ -296,7 +294,7 @@ mod tests {
         assert_eq!(signer.sign(MSG2).unwrap(), SHA256_MSG2);
     }
 
-    /// What QZ Tray is signed with (`web/mod.rs` `qz_signer`). The vectors are
+    /// The SHA-512 vectors are
     /// `openssl dgst -sha512 -sign key.pem | base64` on PKCS8.
     #[test]
     fn sha512_with_rsa_matches_openssl() {
@@ -336,14 +334,14 @@ mod tests {
     #[test]
     fn a_bad_key_fails_at_sign_not_at_construction() {
         let signer = SimpleSigner::from_pem(
-            "classpath://qz-private-key.pem",
+            "classpath://missing-key.pem",
             "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
         );
         assert!(!signer.is_loaded());
         let err = signer.sign("x").unwrap_err();
         assert!(
             err.message()
-                .contains("Cannot sign message, key could not be loaded from resource classpath://qz-private-key.pem"),
+                .contains("Cannot sign message, key could not be loaded from resource classpath://missing-key.pem"),
             "{}",
             err.message()
         );
@@ -354,7 +352,7 @@ mod tests {
         assert!(SimpleSigner::from_pem_with("t", PKCS8, None, Some("MD5withRSA"))
             .sign("x")
             .is_err());
-        assert!(SimpleSigner::from_file(Path::new("/nonexistent/qz.pem"), None)
+        assert!(SimpleSigner::from_file(Path::new("/nonexistent/missing.pem"), None)
             .sign("x")
             .is_err());
     }

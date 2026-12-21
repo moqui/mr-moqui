@@ -465,7 +465,6 @@ const HLJS_LANGS = ['bash', 'css', 'diff', 'groovy', 'java', 'javascript', 'json
   'python', 'rust', 'sql', 'typescript', 'xml', 'yaml'];
 const QUASAR_LANGS = ['en-US', 'de', 'es', 'fr', 'it', 'pt-BR', 'ja', 'zh-CN', 'ru', 'nl'];
 
-const LGPL_URL = 'https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt';
 // The crates compiled into matrix-sdk-crypto-wasm's WebAssembly module, with their versions, licenses and license texts.
 // Made for each pin from the Cargo.lock of the package's git tag: `cargo metadata --locked --filter-platform
 // wasm32-unknown-unknown` on that Cargo.toml and lock (which fetches the crates), then every normal dependency reachable
@@ -972,12 +971,6 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`,
   },
   {
-    id: 'qz-tray', name: 'QZ Tray connector (qz-tray.js)', npm: 'qz-tray', license: 'LGPL-2.1-only',
-    licenseNote: 'The file is served unmodified as its own script, and only when printing is enabled. Never concatenated or minified into another file.',
-    copy: [['qz-tray.js', 'qz-tray/qz-tray.js']],
-    noticeText: () => `Copyright (c) QZ Industries, LLC. The file header states "@license LGPL-2.1-only". The package carries no license file.\n\nThe full text is in licenses/LGPL-2.1.txt, from ${LGPL_URL}.\nSource: https://github.com/qzind/tray (tag v2.3.0), and the npm package qz-tray@2.3.0 contains the same file unmodified.`,
-  },
-  {
     // End-to-end encryption in the browser (plans/archive/Comms-Framework.md §4.5, C7 core): matrix-sdk-crypto's OlmMachine (on
     // vodozemac) built to WebAssembly by its maintainers. js/WebrootCrypto.js imports index.mjs only when a device is
     // needed, never on a page load: the module is 7.8 MB. 19.0.1 pinned Dec 4, 2026; it was published Nov 6, 2026.
@@ -998,7 +991,6 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 LIBS.push(...fontLibraries());
 
 const LICENSE_TEXTS = [
-  { path: 'licenses/LGPL-2.1.txt', url: LGPL_URL },
   { path: 'licenses/OFL-1.1.txt', url: OFL_URL },
   { path: 'licenses/Unicode-3.0.txt', url: UNICODE_URL },
   // Kept as committed (no url): made once per pin from the crates' own license files (see CRYPTO_CRATES_NOTICE).

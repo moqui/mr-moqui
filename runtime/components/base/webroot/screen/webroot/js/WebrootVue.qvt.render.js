@@ -12698,7 +12698,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-qapps-root": { hash: "7d09c58f", make: function (Vue) {
+        "m-qapps-root": { hash: "33469fe5", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, resolveDynamicComponent: _resolveDynamicComponent, vShow: _vShow } = Vue
 
             return function render(_ctx, _cache) {
@@ -13273,7 +13273,6 @@
                                       }, 1032, ["id", "icon", "aria-label", "class", "onClick"])
                                     ], 64))
                                   }), 128)),
-                                  (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.qzVue), { ref: "qzVue" }, null, 512)),
                                   (_ctx.documentMenuList.length)
                                     ? (_openBlock(), _createBlock(_component_q_btn, {
                                         key: 1,

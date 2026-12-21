@@ -67,7 +67,7 @@ are Java Assist checks and out of scope.
 | `test_kibana_proxy_without_login_is_401` | ported: SecurityProxy > A01 /dashboard without a login is 401
 | `test_unauthenticated_data_import_does_not_fetch_location` | ported: SecurityScreens > A01 an anonymous data import does not fetch a location
 | `test_apps_get_preferences_without_login_is_401` | ported: SecurityAccess > A01 getPreferences without a login is 401 with no preferences |
-| `test_apps_qzsign_without_login_is_401` | ported: SecurityScreens > A01 qzSign without a login is 401 and not a signature
+| `test_apps_qzsign_without_login_is_401` | ported: SecurityScreens > A01 the retired print signing route is absent even with a login
 | `test_htmlr_anonymous_error_does_not_include_stack` | ported: SecurityScreens > A01 no HTML renderer is mounted at #path
 | `test_htmlr_tools_without_login_is_not_a_pdf` | ported: SecurityScreens > A01 no HTML renderer is mounted at #path
 | `test_system_message_unknown_remote_is_rejected` | ported: SecurityMessages > A01 an unknown /rest/sm remote is rejected

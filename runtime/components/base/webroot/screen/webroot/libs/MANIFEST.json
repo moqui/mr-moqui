@@ -2,7 +2,7 @@
   "generatedBy": "build/libs/refresh.mjs",
   "notices": {
     "path": "NOTICES.md",
-    "sha256": "dd338e281f57e91f19ce892a0eb7dbf3fc4c2dd0b0b2fa03482a1ce3ef27fd7e"
+    "sha256": "7cf1d6fc0908fbfabd59399fb64c0a10b80fbb32506e6fdf00114e49df37a4f9"
   },
   "libraries": [
     {
@@ -1382,24 +1382,6 @@
           "from": "dist/style.min.css",
           "size": 1965,
           "sha256": "334d222824ebab92111f7db3231829847443a86ae26326cf4f68d5c5fdee40f9"
-        }
-      ]
-    },
-    {
-      "id": "qz-tray",
-      "name": "QZ Tray connector (qz-tray.js)",
-      "version": "2.3.0",
-      "license": "LGPL-2.1-only",
-      "note": "The file is served unmodified as its own script, and only when printing is enabled. Never concatenated or minified into another file.",
-      "source": "https://registry.npmjs.org/qz-tray/-/qz-tray-2.3.0.tgz",
-      "npm": "qz-tray@2.3.0",
-      "tarballIntegrity": "sha512-hviWThaaUHdjSTjs1q7D8ow8F7l1iBUhbM3J+sOL2DgkTlXO5DmxQewMdirdQgnUQAuaiSzVB9wIhiltOn1aaQ==",
-      "files": [
-        {
-          "path": "qz-tray/qz-tray.js",
-          "from": "qz-tray.js",
-          "size": 150507,
-          "sha256": "2516fe196e7b7db0ae10a6c90f6210f08d8bc52a65d203d70795637d2c4340be"
         }
       ]
     },
@@ -4674,12 +4656,6 @@
       "license": "n/a",
       "source": "see each file",
       "files": [
-        {
-          "path": "licenses/LGPL-2.1.txt",
-          "from": "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt",
-          "size": 26419,
-          "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95"
-        },
         {
           "path": "licenses/OFL-1.1.txt",
           "from": "https://openfontlicense.org/documents/OFL.txt",

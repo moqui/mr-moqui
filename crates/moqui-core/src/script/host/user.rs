@@ -993,9 +993,9 @@ mod tests {
 
     #[test]
     fn a_preference_key_pattern_matches_whole_keys_in_linear_time_and_is_capped() {
-        let print = key_matcher("qz\\.print.*").unwrap();
-        assert!(print.is_match("qz.print.label"));
-        assert!(!print.is_match("xqz.print"));
+        let print = key_matcher("desk\\.print.*").unwrap();
+        assert!(print.is_match("desk.print.label"));
+        assert!(!print.is_match("xdesk.print"));
         assert!(key_matcher("a|b").unwrap().is_match("b"));
         assert!(!key_matcher("a|b").unwrap().is_match("ab"));
         // a pattern that backtracks without end in a script's engine answers at once

@@ -77,11 +77,11 @@ instead; the two never share a page (both define `window.moqui`). The full refer
 | `WebrootCrypto.js` | `moqui.crypto`: this browser's crypto device (matrix-sdk-crypto's OlmMachine, loaded only when needed), its keys and Olm-encrypted to-device messages ([Chat keys](../../../../../../../docs/interfaces/Chat-Keys.md)) |
 | `WebrootReAuth.js` | `moqui.reauth`: the recent sign-in check of sensitive actions, asking for the password and the second factor (or a fresh SSO sign-in) in a dialog ([Recent sign-in](../../../../../../../docs/security/Recent-Auth.md)) |
 | `WebrootTerminal.js` | `moqui.terminal`: the browser terminal's sessions, their xterm.js instances and sockets, the views that show them (`m-terminal-view`, `m-terminal-node`), the header button, the key bar and the floating terminals ([Terminal](../../../../../../../docs/ui/Terminal.md)) |
-| `WebrootFloats.js` | `moqui.floats`: the floating windows over the shell (`m-float-layer`, `m-float`) that Assist, the tray's tabs and a terminal undock into ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#floats)) |
+| `WebrootLayouts.js` | Saved layouts in Arrange windows, with account storage and tool restoration ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#named-layouts)) |
+| `WebrootFloats.js` | `moqui.floats`: the floating windows over the shell (`m-float-layer`, `m-float`) with reserved space and snap targets for Assist, the drawer, its tabs and a terminal ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#floats)) |
 | `WebrootAssist.js` | `moqui.assist`: the Assist drawer, its store, transport and follow ([Assist](../../../../../../../docs/ai/Assist.md)) |
 | `WebrootAssistPage.js`, `WebrootAssistAct.js`, `WebrootAssistCover.js`, `WebrootAssistPicture.js` | `moqui.assist.page`: the user's page for Assist, read and pointed at, worked where that writes nothing, and pictured ([Assist, The user's page](../../../../../../../docs/ai/Assist.md#the-users-page)) |
 | `MoquiFind.js` | `moqui.find`: the semantic find of a page an app turns on with `moqui.find.attach` (Ctrl+F by meaning, ranked by `/find/rank`); it needs no other file and works on any page ([Semantic find](../../../../../../../docs/ui/Semantic-Find.md)) |
-| `MoquiQzComponent.js` | QZ Tray printing, loaded only when the user preference `qz.print.enabled` is `true` |
 | `../css/WebrootVue.qvt.css` | the styles of the shell, the div tables and the widgets |
 
 An app around the page (the desktop app, `crates/moqui-desktop/src/bridge.js`) may define `window.moquiDesktop` with

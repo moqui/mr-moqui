@@ -126,7 +126,7 @@ listed under both.
 |  | [v5.0.0-15.1.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-15.2.1](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 |  | [v5.0.0-3.7.1](V3-Web-Frontend-Security.md) | Framework | `V3WebFrontend` |  |
-| A04:2025 Cryptographic Failures | [v5.0.0-11.1.1](V11-Cryptography.md) | Gap | none | A stored field is written as AES-256-GCM with associated data under random keyring keys (11.3), but a value in a Moqui Java format (CBC with no MAC, a key from 10 PBKDF2 iterations, DES and MD5) is still read until the rewrap marks its entity v2 only (`known_gap_des_ciphertext_still_decrypts_through_the_alternates` in `crypto_tests.rs`). The QZ Tray signature is SHA-1. Key management has no written policy; the keys are under a sealed root key (13.3.1). Transport is proved. |
+| A04:2025 Cryptographic Failures | [v5.0.0-11.1.1](V11-Cryptography.md) | Gap | none | A stored field is written as AES-256-GCM with associated data under random keyring keys (11.3), but a value in a Moqui Java format (CBC with no MAC, a key from 10 PBKDF2 iterations, DES and MD5) is still read until the rewrap marks its entity v2 only (`known_gap_des_ciphertext_still_decrypts_through_the_alternates` in `crypto_tests.rs`). Key management has no written policy; the keys are under a sealed root key (13.3.1). Transport is proved. |
 |  | [v5.0.0-11.1.2](V11-Cryptography.md) | Gap | none |  |
 |  | [v5.0.0-11.2.1](V11-Cryptography.md) | Framework | `cryptography_comes_from_the_validated_libraries_and_none_is_home_made` (`tls_tests.rs`) |  |
 |  | [v5.0.0-11.2.2](V11-Cryptography.md) | Gap | none |  |

@@ -389,7 +389,7 @@ fn gcp_cloud_kms_wraps_and_unwraps_with_the_metadata_servers_token_or_a_service_
     let account = json!({
         "type": "service_account",
         "client_email": "seal@p.iam.gserviceaccount.com",
-        "private_key": include_str!("../../../../moqui-lib/testdata/qz-test-key-pkcs8.pem"),
+        "private_key": include_str!("../../../../moqui-lib/testdata/rsa-test-key-pkcs8.pem"),
         "token_uri": format!("{}/token", stub.base),
     });
     let by_account = conf(CloudConf {

@@ -51,7 +51,7 @@
 - W9 A dependency, a contributor or a release channel puts code or data into a release that a user cannot detect. Where: S12, S17. Why: the plan's unit E [Plan:273-274]; order [Owner].
 
 ## Not wanted
-- N1 That a designed administrator tool (Tools' SQL with Allow Changes, Service Run, Data Load, Data Snapshots, `qzSign`) runs code or reaches the host for an administrator. Reason: trusted principal, privileged on purpose. Source: Map:41; Tools:9, 13.
+- N1 That a designed administrator tool (Tools' SQL with Allow Changes, Service Run, Data Load, Data Snapshots) runs code or reaches the host for an administrator. Reason: trusted principal, privileged on purpose. Source: Map:41; Tools:9, 13.
 - N2 A secret read by host root, by a reader of process memory or by code that already runs in the server. Reason: stated limit of the stored secrets design. Source: Data:112.
 - N3 Code execution or file access by a dev tools user on a dev instance. Reason: by design; that user has the equivalent of full system administrator access, and the dev set does not load on production. A dev instance exposed outside a local network by default, or dev tools reached by someone without that access, stays wanted. Source: Dev:7-17, 44, 73; Owner.
 - N4 A weakness with no stated gain, or a gap in a second line of defence with no way to reach it, at a severity above Low. Reason: it is a hardening note. Source: Plan:226-227, 412-413.

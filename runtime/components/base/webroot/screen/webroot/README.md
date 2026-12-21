@@ -72,7 +72,6 @@ hashes, licenses and package integrity. `libs/NOTICES.md` contains the notices. 
 | Noto Sans, the map label fonts | 5.3.0 (npm `@fontsource/noto-sans`) | `mapfonts/noto-sans/{400,400-italic,500,700}.css` and `mapfonts/noto-sans/files/*.woff2` (every subset, 0.7 MB), in the Fontsource layout | `m-map`, as ol-mapbox-style's webfonts template `/libs/mapfonts/{font-family}/{fontweight}{-fontstyle}.css`: only the faces and subsets a map draws |
 | Protomaps basemap styles and sprites (the styles generated from `@protomaps/basemaps` at build time; the sprites of protomaps/basemaps-assets, committed under `build/libs/assets/protomaps-sprites-v4`) | 5.7.2 | `protomaps/light.json`, `protomaps/dark.json`, `protomaps/sprites/v4/{light,dark}{,@2x}.{json,png}` | `m-map`, for a registered PMTiles archive of the local Protomaps profile (`LOCAL_PROTOMAPS`; docs/tools/Maps.md Archives) |
 | xterm.js, with `@xterm/addon-fit` | 6.0.0, 0.11.0 | `xterm/xterm.js`, `xterm/xterm.css`, `xterm/addon-fit.js`, globals `Terminal` and `FitAddon` | Lazy, the Terminal screen (`apps/Terminal.qvue`, the browser terminal on `/termws`) |
-| QZ Tray | 2.3.0 | `qz-tray/qz-tray.js` (LGPL-2.1, served unmodified) | Only when the user preference `qz.print.enabled` is `true`. The page needs the `qzSign` transition of `apps.xml`. |
 | matrix-sdk-crypto-wasm | 19.0.1 | `matrix-sdk-crypto/index.mjs`, `pkg/matrix_sdk_crypto_wasm_bg.js` and `.wasm` (7.8 MB; its crates in `licenses/matrix-sdk-crypto-wasm-19.0.1-crates.txt`) | `js/WebrootCrypto.js`, by a dynamic import only when a crypto device is needed ([Chat keys](../../../../../../docs/interfaces/Chat-Keys.md)) |
 
 The `html` mode theme (`WebrootThemeData.xml`) links Font Awesome, the style sheet and `moqui-html.js`. A widget that needs Tom Select or
@@ -82,8 +81,8 @@ a page loads later has no footer, so the client loads the library itself the fir
 The `/qapps` shell loads `vue/vue.global.prod.js` (the compiler build, because server-merged `qvt` is compiled in the browser), `quasar/quasar.umd.prod.js`, the
 language pack that matches the user locale, the Material Symbols icon set, `MoquiLib.js`, `MoquiL10n.js` and `WebrootVue.qvt.js`, in that order, with the Font
 Awesome, Material Symbols, Material Icons, Quasar and `WebrootVue.qvt.css` style sheets of the `DEFAULT_QUASAR` theme (`data/WebrootQuasarThemeData.xml`; the
-icon fonts come before Quasar, whose icon rules set their size). Chart.js, Mermaid, Marked, DOMPurify, Tiptap and
-QZ Tray are loaded by the component that needs them, from the paths in the table.
+icon fonts come before Quasar, whose icon rules set their size). Chart.js, Mermaid, Marked, DOMPurify and Tiptap
+are loaded by the component that needs them, from the paths in the table.
 
 A screen marked `server-static` for `qvt` is sent as a script (`X-Moqui-Qvt: static-template`) that registers a compiled render function in
 `moqui.qvtStatic[path]`, and the client loads it with a script element, so the page needs no `unsafe-eval` for it. The runtime build of Vue

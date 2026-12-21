@@ -78,7 +78,7 @@ A spec marked (proof) is one of the security proofs in `test/proofs/`, named for
 | `/notws` from a foreign origin is refused (logged-in session) | A01 | `V4ApiWebService` (proof) |
 | An anonymous `/notws` upgrade is 401 | A01 | `V4ApiWebService` (proof) |
 | The server's host on another port or scheme is refused for `/notws` | A01 | `V4ApiWebService` (proof) |
-| Screen proofs: escaped extra path, FOP without login, login form action, VIEW-only service run, anonymous data import, `qzSign`, `GET` login with a password, `WEB-INF`, `GET /notws`, SQL query string, menu data, FOP `filename`, DataSnapshot download and parent segments, `/resources` put, Tools CSV, remote data import | A01, A03, A05 | `SecurityScreens`; the VIEW-only service run and DataSnapshot download are `V8Authorization` and the FOP `filename` `V5FileHandling` (proof) |
+| Screen proofs: escaped extra path, FOP without login, login form action, VIEW-only service run, anonymous data import, removed print signing route, `GET` login with a password, `WEB-INF`, `GET /notws`, SQL query string, menu data, FOP `filename`, DataSnapshot download and parent segments, `/resources` put, Tools CSV, remote data import | A01, A03, A05 | `SecurityScreens`; the VIEW-only service run and DataSnapshot download are `V8Authorization` and the FOP `filename` `V5FileHandling` (proof) |
 | `/email/NOTAREALID.png` is HTTP 200, `image/png` with no charset, inline, and the 1x1 tracking PNG | A01 | `SecurityScreens` |
 | `/htmlr` and `/htmlr/...` are 404, not a PDF and not a stack trace | A10 | `SecurityScreens` (the renderer is not mounted) |
 | `/status` from loopback is public JSON (no heap, datasources, or VmVendor) | A01 | `SecurityAccess` |

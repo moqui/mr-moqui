@@ -4946,18 +4946,6 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## QZ Tray connector (qz-tray.js) 2.3.0
-
-License: LGPL-2.1-only. Source: npm `qz-tray@2.3.0`.
-The file is served unmodified as its own script, and only when printing is enabled. Never concatenated or minified into another file.
-
-```text
-Copyright (c) QZ Industries, LLC. The file header states "@license LGPL-2.1-only". The package carries no license file.
-
-The full text is in licenses/LGPL-2.1.txt, from https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt.
-Source: https://github.com/qzind/tray (tag v2.3.0), and the npm package qz-tray@2.3.0 contains the same file unmodified.
-```
-
 ## matrix-sdk-crypto-wasm 19.1.0
 
 License: Apache-2.0 AND MIT AND BSD-3-Clause AND ISC AND Zlib AND Unicode-3.0 AND BSL-1.0 AND MPL-2.0. Source: npm `@matrix-org/matrix-sdk-crypto-wasm@19.1.0`.

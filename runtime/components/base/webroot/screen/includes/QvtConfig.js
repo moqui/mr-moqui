@@ -22,7 +22,6 @@ function build(ec, sri, options) {
     const localeTag = options.localeTag
     const quasarLang = options.quasarLang
     const rumSettings = options.rumSettings || null
-    const qzEnabled = ec.user.getPreference('qz.print.enabled') == 'true'
     // The snapshot of the user for the browser ec of a server-static screen: the account without its password columns, and the
     // preferences the user has set (ec.user.getPreference falls back to group and default values, so each is read through it).
     const account = ec.user.userAccount || {}
@@ -33,6 +32,8 @@ function build(ec, sri, options) {
         const found = (ec.artifactExecution.authzLocked() ? query : query.disableAuthz()).list()
         for (let i = 0; i < found.length; i++) {
             const key = found.get(i).get('preferenceKey')
+            // Upgraded accounts may still have local queue names saved by the retired browser connector.
+            if (key.startsWith('qz.')) continue
             preferences[key] = ec.user.getPreference(key)
         }
     }
@@ -85,7 +86,6 @@ function build(ec, sri, options) {
         // the account menu's Terminal, when the host serves the browser terminal (the /termws endpoint)
         terminalUrl: (ec.user.userId && System.getProperty('webapp_terminal_endpoint')) ? '/qapps/Terminal' : '',
         navPlugins: sri.getThemeValues('STRT_HEADER_NAVBAR_COMP'), accountPlugins: sri.getThemeValues('STRT_HEADER_ACCOUNT_COMP'),
-        qz: { enabled: qzEnabled },
         // Assist (js/WebrootAssist.js): the agents are built and on, and the user may use them (AgentUse); else the drawer makes no request
         assist: !!(ec.user.userId && ec.llm && ec.llm.isEnabled() && ec.user.hasPermission('AgentUse')),
         userAccount: { partyId: account.partyId || '', emailAddress: account.emailAddress || '', userFullName: account.userFullName || '' },

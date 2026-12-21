@@ -11921,7 +11921,6 @@
         "        </q-btn>\n" +
         "        </template>\n" +
         "\n" +
-        "        <component :is=\"qzVue\" ref=\"qzVue\"></component>\n" +
         "\n" +
         "        <q-btn v-if=\"documentMenuList.length\" flat round dense icon=\"help_outline\" :aria-label=\"labels.documentation\">\n" +
         "            <q-tooltip>{{labels.documentation}}</q-tooltip>\n" +
@@ -12125,7 +12124,7 @@
                 desktopPrinting: config.userId && root.moquiDesktop?.printing ? locText("Desktop printers…") : "",
                 terminalUrl: config.terminalUrl || "", pushOn: !!(config.userId && moqui.push && !root.moquiDesktop),
                 reLoginShow: false, reLoginPassword: null, reLoginMfaData: null, reLoginOtp: null,
-                notificationClient: null, sessionTokenBc: null, qzVue: null, leftOpen: !!config.leftOpen, leftMini: !!config.leftMini,
+                notificationClient: null, sessionTokenBc: null, leftOpen: !!config.leftOpen, leftMini: !!config.leftMini,
                 // the drawer's width (QUASAR_LEFT_WIDTH), and while its border is dragged
                 leftWidth: moqui.drawerWidth(config.leftWidth), leftResizing: false, leftResizeTimer: null, leftResizeFrom: null,
                 // the m-screen-context registrations, oldest first; formsVersion changes as the forms of the screens come and go
@@ -13436,7 +13435,6 @@
                 { immediate: true });
             // the Comms app the desktop app's mailto:, tel: and sip: links open (it cannot read a sidecar node's conf)
             if (host && host.setCommsRoot && config.calls && config.calls.appRoot) host.setCommsRoot(config.calls.appRoot);
-            if (config.qz && config.qz.enabled) this.loadQz();
             // A form-list's columns type="mobile" is chosen by the _uiType the screen loads with (moqui.loadComponent: 600 px
             // wide at most, or a Quasar mobile platform); the style guide defines a phone by width, so crossing 600 px loads
             // the screen again in the other set (not on a mobile platform, mobile at any width).
@@ -13470,16 +13468,7 @@
         }
     });
 
-    // QZ Tray printing, when the user turned it on: qz-tray.js and the print component are loaded now and not before.
-    qvt.rootMethods = {
-        t(text) { return moqui.t(text); },
-        loadQz() {
-            Promise.all([moqui.loadScript("/libs/qz-tray/qz-tray.js", null, () => !!root.qz), moqui.loadScript("/js/MoquiQzComponent.js")]).then(() => {
-                if (moqui.qzComponent) this.qzVue = markRaw(moqui.qzComponent);
-            }, (err) => console.error("QZ Tray scripts did not load: " + err));
-        }
-    };
-
+    qvt.rootMethods = { t(text) { return moqui.t(text); } };
     qvt.rootOptions = rootOptions;
 
     // Quasar link components call a vue-router. This is the part of one that they use, over setUrl.

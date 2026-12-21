@@ -169,11 +169,11 @@ fn scripts_reach_preferences_groups_permissions_and_session_attributes() {
     crate::script::clear_context_stack();
     crate::script::run_actions(
         r#"<actions><script><![CDATA[
-                ec.user.setPreference("qz.print.enabled", "true")
-                ec.user.setPreference("qz.printer", "Front Desk")
-                const prefs = ec.user.getPreferences("qz\\..*")
+                ec.user.setPreference("desk.print.enabled", "true")
+                ec.user.setPreference("desk.printer", "Front Desk")
+                const prefs = ec.user.getPreferences("desk\\..*")
                 prefKeys = Object.keys(prefs).sort().join(",")
-                printer = ec.user.getPreference("qz.printer")
+                printer = ec.user.getPreference("desk.printer")
                 pageSize = ec.user.getPreference("page.size")
                 canEdit = ec.user.hasPermission("EDIT_PAGES")
                 canDelete = ec.user.hasPermission("DELETE_PAGES")
@@ -186,7 +186,7 @@ fn scripts_reach_preferences_groups_permissions_and_session_attributes() {
     )
     .unwrap();
     let text = |name: &str| crate::script::context_value(name).map(|value| to_plain_string(&value));
-    assert_eq!(text("prefKeys").as_deref(), Some("qz.print.enabled,qz.printer"));
+    assert_eq!(text("prefKeys").as_deref(), Some("desk.print.enabled,desk.printer"));
     assert_eq!(text("printer").as_deref(), Some("Front Desk"));
     assert_eq!(text("pageSize").as_deref(), Some("50"));
     assert_eq!(crate::script::context_value("canEdit"), Some(Value::Bool(true)));

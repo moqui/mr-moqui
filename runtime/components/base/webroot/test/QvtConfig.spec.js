@@ -20,21 +20,31 @@ function configFor(policy, savedMode) {
     const configModule = runInContext(ec.resource.getLocationText('component://webroot/screen/includes/QvtConfig.js'), {
         System: {getProperty: () => ''}
     })
-    const preferences = {QUASAR_DARK: savedMode}
+    const preferences = {QUASAR_DARK: savedMode, 'qz.print.enabled': 'true', 'qz.printer.main.active': 'Legacy queue'}
+    const keys = Object.keys(preferences)
     const appearance = {policy}
     const service = {name() { return this }, parameter() { return this }, disableAuthz() { return this }, call: () => ({appearance})}
-    const find = {condition() { return this }, disableAuthz() { return this }, list: () => []}
+    const find = {condition() { return this }, disableAuthz() { return this }, list: () => ({length: keys.length, get: index => ({get: () => keys[index]})})}
     const context = {
         user: {userId: 'UI_TEST', username: 'ui.test', userAccount: {}, getPreference: key => preferences[key] || null},
         entity: {find: () => find}, service: {sync: () => service}, context: {sharedMap: {}},
         artifactExecution: {authzLocked: () => false},
         web: {getHostName: () => 'localhost'}, l10n: {localize: text => text},
+        resource: {expand: text => text},
         factory: {moquiVersion: 'test', getConfValue: () => null},
         logger: {error: message => { throw new Error(message) }}
     }
     const sri = {getThemeValues: () => [], getCurrentThemeId: () => 'DEFAULT_QUASAR', buildUrl: path => ({url: path})}
     return configModule.build(context, sri, {localeTag: 'en-US', quasarLang: 'en-US'})
 }
+
+feature('the shell ignores obsolete printer preferences on upgraded accounts', {
+    expect() {
+        const cfg = configFor({}, 'true')
+        assert.equal(cfg.qz, undefined)
+        assert.deepEqual(Object.keys(cfg.preferences), ['QUASAR_DARK'])
+    }
+})
 
 feature('the shell restores saved dark, light and automatic choices when mode changes are allowed', {
     expect() {

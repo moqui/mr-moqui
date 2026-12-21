@@ -1731,10 +1731,18 @@ moqui operator listener HTTPS on --service dav   # a service carried on a listen
 
 **The role report** (`moqui operator surface`, Sealed-Secrets §3.9): for the serving node, the build's package and
 features and what it leaves out, each listener as `listeners` prints it, each integration and its state, each key file
-on disk (a TLS private key in `runtime/cert`, `db/edge_member_key`, a QZ Tray `qz-private-key.pem`: a usable key
-on disk, whose secret belongs in the seal's store), the names of secrets `runtime/.env` still sets (never a value),
+on disk (TLS keys in `runtime/cert`, `db/edge_member_key` and loose `*-private-key.pem` files in `runtime/conf`
+or `runtime/classes`), the names of secrets `runtime/.env` still sets (never a value),
 and the accounts in privileged groups. Compare it with what the node's role needs; a manager reads the same report
 over its link (`surface-report`).
+
+**Upgrading shipment printing.** Configure [desktop printers](../crates/moqui-desktop/README.md#direct-shipment-printing)
+on each workstation. Browser users can keep using network printers and document downloads. The old QZ Tray
+signing route has been removed. Upgrading leaves any `qz-private-key.pem` in place. Once no other deployment
+needs the corresponding certificate, retire its trust on the workstations and remove the key using your
+key-retirement procedure. The shell ignores the old printer preferences. A seed reload can leave obsolete
+`qz.*` entries in the generic administrative preference lists. Retire any user and group overrides before
+removing their `UserPreferenceKey` enumeration rows.
 
 **Methods** (`seal@method`, or `init --method`):
 

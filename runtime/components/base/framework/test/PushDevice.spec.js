@@ -15,7 +15,7 @@ const TOKEN_PREFIX = "pushdevice-spec-"
 const TOKEN_URI = "https://oauth2.pushdevice-spec.invalid/token"
 const FCM_BASE = "https://fcm.pushdevice-spec.invalid"
 const SEND_URL = FCM_BASE + "/v1/projects/demo-project/messages:send"
-// the QZ signer's RSA test key (crates/moqui-lib/testdata/qz-test-key-pkcs8.pem)
+// the shared RSA test key (crates/moqui-lib/testdata/rsa-test-key-pkcs8.pem)
 const KEY = [
     "-----BEGIN PRIVATE KEY-----",
     "MIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQC6yj4GKhXZtCnO",

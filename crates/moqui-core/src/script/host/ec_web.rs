@@ -109,7 +109,6 @@ pub(super) static WEB: HostClass = HostClass {
     methods: &[
         method!("ec.web", "sendJsonResponse", [Value], send_json_response),
         method!("ec.web", "sendJsonError", [Int, Text, OptValue], send_json_error),
-        method!("ec.web", "sendQzSignedResponse", [Text], send_qz_signed_response),
         method!("ec.web", "viewEmailMessage", [], view_email_message),
         method!("ec.web", "getPageMessages", [], get_page_messages),
         method!("ec.web", "getScreenHistory", [], get_screen_history),
@@ -223,12 +222,6 @@ fn send_error(call: &mut Call<'_>) -> Result<Ret, HostError> {
         call.text(1).unwrap_or_default(),
         (!throwable.is_empty()).then_some(throwable),
     );
-    Ok(Ret::Undefined)
-}
-
-/// The QZ Tray signature of `message`, as `text/plain`. See `apps.xml` transition `qzSign`.
-fn send_qz_signed_response(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    crate::web::send_qz_signed_response(call.text(0).unwrap_or_default());
     Ok(Ret::Undefined)
 }
 
