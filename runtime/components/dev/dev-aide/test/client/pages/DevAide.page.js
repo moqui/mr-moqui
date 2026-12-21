@@ -5,6 +5,15 @@
 
 const pure = moqui.devAide.pure;
 
+test("the tree fits its tabs and the editor, retaining the preferred width when the frame stacks", () => {
+    const layout = pure.treeLayout(1100, 294.4, 280, false);
+    assert.deepEqual(layout, { min: 295, max: 620, width: 295, stacked: false });
+    assert.equal(pure.treeLayout(800, 294.4, 520, false).width, 320);
+    assert.ok(pure.treeLayout(740, 294.4, 520, false).stacked);
+    assert.ok(pure.treeLayout(1000, 294.4, 520, true).stacked);
+    assert.equal(pure.treeLayout(1100, 294.4, 520, false).width, 520);
+});
+
 test("tabs open once, and a close moves to the neighbour", () => {
     let state = pure.openTab([], { path: "a.xml" });
     state = pure.openTab(state.tabs, { path: "b.xml" });

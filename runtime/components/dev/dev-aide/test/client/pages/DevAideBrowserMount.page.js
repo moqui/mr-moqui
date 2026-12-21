@@ -16,19 +16,43 @@ test("the Workspace rail keeps the file commands together inside the tree pane",
     const start = source.indexOf('<div class="m-dev-side ');
     const end = source.indexOf('<div v-show="rail', start);
     const host = document.createElement("div");
-    host.style.width = "280px";
+    host.style.width = "1080px";
     document.body.appendChild(host);
-    const app = Vue.createApp({ template: source.slice(start, end) + "</div>",
-        data: () => ({ guided: false, rail: "files", canWrite: true }), methods: { t: text => text } });
+    const workspace = moqui.devAide.components["m-dev-workspace"];
+    const app = Vue.createApp({ template: '<div ref="code">' + source.slice(start, end) + '</div><input id="editor"></div>',
+        data: () => ({ ...workspace.data(), guided: false, narrow: false, canWrite: true }),
+        computed: { treeLayout: workspace.computed.treeLayout },
+        methods: { ...workspace.methods, t: text => text, treeSave(width) { this.treePreferred = width; } } });
     app.use(Quasar);
     try {
-        app.mount(host);
+        const vm = app.mount(host);
         await document.fonts.ready;
+        vm.measureTree();
+        await Vue.nextTick();
         const pane = host.querySelector(".m-dev-side");
         const commands = Array.from(pane.querySelectorAll("button[aria-label]")).filter(button => !button.closest("#DevRail"));
         assert.equal(commands.length, 4);
-        assert.ok(commands.every(button => button.offsetTop === commands[0].offsetTop));
+        assert.ok(commands.every(button => button.offsetTop === commands[0].offsetTop), "command row");
         assert.ok(pane.scrollWidth <= pane.clientWidth);
+        const editor = host.querySelector("#editor"), handle = host.querySelector("[role=separator]"), width = pane.offsetWidth;
+        handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+        await Vue.nextTick();
+        assert.equal(pane.offsetWidth, width + 16);
+        handle.dispatchEvent(new PointerEvent("pointerdown", { clientX: width + 16 }));
+        handle.dispatchEvent(new PointerEvent("pointermove", { clientX: width + 80 }));
+        handle.dispatchEvent(new PointerEvent("pointerup", { clientX: width + 80 }));
+        await Vue.nextTick();
+        assert.equal(pane.offsetWidth, width + 80);
+        vm.treeAvailable = 620;
+        await Vue.nextTick();
+        assert.equal(host.querySelector("[role=separator]"), null);
+        vm.measureTree();
+        await Vue.nextTick();
+        assert.equal(pane.offsetWidth, width + 80);
+        assert.equal(host.querySelector("#editor"), editor);
+        host.querySelector("[role=separator]").dispatchEvent(new MouseEvent("dblclick"));
+        await Vue.nextTick();
+        assert.equal(pane.offsetWidth, width);
     } finally {
         app.unmount();
         host.remove();

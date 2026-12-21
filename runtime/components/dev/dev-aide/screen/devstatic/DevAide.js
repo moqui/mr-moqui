@@ -824,6 +824,12 @@
         };
     };
 
+    // Keep a preferred width independent of the frame. A smaller frame can temporarily narrow the
+    // tree or stack it without replacing that preference or remounting the editor.
+    pure.treeLayout = (available, minimum, preferred, narrow) => {
+        const min = Math.max(200, Math.ceil(minimum)), max = Math.floor(available) - 480;
+        return { min, max, stacked: narrow || max < min, width: Math.max(min, Math.min(preferred || 280, max)) };
+    };
     const workspace = {
         name: "mDevWorkspace",
         // mode "guided" (D18): one artifact in its view, with no tree, tabs or repository bar
@@ -843,6 +849,7 @@
                 refs: { title: "", items: [], loading: false }, artifactGoto: { open: false, text: "", results: [], loading: false, error: "" },
                 // an agent's change set under review (?review=<approvalId>): its files with their texts on disk and as proposed
                 review: null, editorView: null, viewsLoaded: {},
+                treeAvailable: 0, treeMinimum: 280, treePreferred: 0, treeDragging: false,
                 narrow: !!(root.innerWidth && root.innerWidth < 1024), offReload: null, reloadTimer: null,
                 // shared mode (D19): the other users with files of this root open
                 editors: [],
@@ -897,6 +904,7 @@
                         : "Editing them in place needs the full Dev AIDE tier; Dev AIDE › Settings has the site components.");
             },
             guided() { return this.mode === "guided"; },
+            treeLayout() { return pure.treeLayout(this.treeAvailable, this.treeMinimum, this.treePreferred, this.narrow); },
             siteComponent() { const root = this.roots.find((item) => !item.upstream); return root ? ((root.components || []).find((c) => c.site) || {}).name : null; },
             currentViews() { return this.current ? pure.viewsFor(devAide.viewSpecs, this.current.path, pure.rootElement(this.current.saved || this.current.text)) : []; },
             currentSpec() { return this.current && this.current.view !== "text" ? devAide.viewSpecs.find((spec) => spec.name === this.current.view) || null : null; },
@@ -924,7 +932,15 @@
                 });
             }
             this.presenceTimer = setInterval(() => this.tellPresence(true), 60000);
-            this.onResize = () => { this.narrow = root.innerWidth < 1024; };
+            this.onResize = () => { this.narrow = root.innerWidth < 1024; this.measureTree(); };
+            if (!this.guided) {
+                this.treeKeyName = moqui.scopedKey("moqui.devAide.treeWidth." + (this.$root.userId || ""));
+                try { this.treePreferred = Number(root.sessionStorage.getItem(this.treeKeyName)) || 0; } catch (err) { /* session storage disabled */ }
+                this.measureTree();
+                this.treeObserver = new root.ResizeObserver(() => this.measureTree());
+                this.treeObserver.observe(this.$refs.code);
+                this.treeObserver.observe(this.$refs.railHead.firstElementChild);
+            }
             root.addEventListener("resize", this.onResize);
             this.keysOff = this.registerKeys();
             this.loadEditorSettings();
@@ -972,6 +988,7 @@
             root.removeEventListener("pagehide", this.onPageHide);
             if (this.rootId) this.post("presence", { rootId: this.rootId, paths: [] }).catch(() => {});
             root.removeEventListener("resize", this.onResize);
+            if (this.treeObserver) this.treeObserver.disconnect();
             if (this.restoreDrawer) this.restoreDrawer();
             this.unmounted = true;
             if (this.keysOff) this.keysOff();
@@ -998,6 +1015,39 @@
             t(text) { return moqui.t(text); },
             get(name, params) { return moqui.request(this.base + "/" + name, { params: params || {} }).then((result) => result.json || {}); },
             post(name, params) { return moqui.request(this.base + "/" + name, { method: "POST", params: params || {} }).then((result) => result.json || {}); },
+            measureTree() {
+                const head = this.$refs.railHead, code = this.$refs.code;
+                if (!head || !code.clientWidth) return;
+                const style = root.getComputedStyle(head), side = root.getComputedStyle(head.parentElement);
+                this.treeMinimum = head.firstElementChild.getBoundingClientRect().width +
+                    parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(side.borderRightWidth) + parseFloat(side.borderLeftWidth);
+                this.treeAvailable = code.clientWidth;
+            },
+            treeSave(width) {
+                this.treePreferred = width;
+                try { root.sessionStorage.setItem(this.treeKeyName, String(width)); } catch (err) { /* session storage disabled */ }
+            },
+            treeAdjust(event) {
+                const {min, max, width} = this.treeLayout;
+                const next = {ArrowLeft: width - 16, ArrowRight: width + 16, Home: min, End: max, Enter: 0}[event.key];
+                if (next === undefined) return;
+                event.preventDefault();
+                this.treeSave(next === 0 ? 0 : Math.max(min, Math.min(next, max)));
+            },
+            treeStart(event) {
+                if (!moqui.pointer.primary(event) || this.treeDragging) return;
+                event.preventDefault();
+                const initial = this.treePreferred, left = event.clientX, width = this.treeLayout.width;
+                this.treeDragging = true;
+                moqui.pointer.track(event, {
+                    move: (x) => {
+                        const {min, max} = this.treeLayout;
+                        this.treePreferred = Math.max(min, Math.min(max, Math.round(width + x - left)));
+                    },
+                    cancel: () => { this.treeDragging = false; this.treePreferred = initial; },
+                    end: () => { this.treeDragging = false; this.treeSave(this.treePreferred); }
+                });
+            },
             // Notes and failures at the bottom: at the app's top right they would cover the editor's toolbar (Save) while shown.
             fail(error) { this.busy = ""; this.$q.notify({ type: "negative", message: pure.errorText(error), timeout: 8000, position: "bottom-right" }); },
             openSettings() { root.location.assign("/qapps/dev/Settings"); },
@@ -2307,9 +2357,13 @@
     <m-dev-git-sessions v-if="tab === 'sessions'" :ws="this" :key="'w' + rootId"></m-dev-git-sessions>
   </template>
   <q-separator></q-separator>
-  <div class="col row no-wrap m-dev-body" v-show="tab === 'code'">
-    <div class="m-dev-side column no-wrap" v-if="!guided">
-      <div class="row items-center q-px-xs">
+  <div class="col row no-wrap m-dev-body" ref="code" v-show="tab === 'code'" :class="{'m-dev-stack': !guided && treeLayout.stacked}">
+    <div class="m-dev-side column no-wrap relative-position" v-if="!guided" :style="treeLayout.stacked ? null : {width: treeLayout.width + 'px'}">
+      <div v-if="!treeLayout.stacked" class="m-drawer-resize" :class="{'m-drawer-resize-active': treeDragging}"
+          role="separator" aria-orientation="vertical" tabindex="0" :aria-label="t('File tree width')"
+          :aria-valuemin="treeLayout.min" :aria-valuemax="treeLayout.max" :aria-valuenow="treeLayout.width"
+          @pointerdown="treeStart" @keydown="treeAdjust" @dblclick="treeSave(0)"></div>
+      <div class="row items-center q-px-xs" ref="railHead">
         <q-btn-toggle dense flat no-caps v-model="rail" :options="[{ label: 'Files', value: 'files' }, { label: 'Search', value: 'search' }, { label: 'Tasks', value: 'tasks' }, { label: 'Reloads', value: 'reloads' }]"
             @update:model-value="$event === 'tasks' && loadTasks(); $event === 'reloads' && loadReloads()" id="DevRail"></q-btn-toggle>
         <div class="row q-ml-auto">
@@ -2862,15 +2916,18 @@
                 const style = root.document.createElement("style");
                 style.id = "m-dev-aide-style";
                 // from 1024 px the workspace fills the page to the footer: the page is held at its min-height (the window
-                // less the header and footer, which Quasar sets), and each element between it and the workspace is a
+                // less the header and any reserved space), and each element between it and the workspace is a
                 // column that fills it, its other children keeping their height; no guess at the header's height
                 style.textContent = ".m-dev-workspace{min-height:28rem}" +
-                    "@media (min-width:1024px){.q-page:has(.m-dev-workspace){display:flex;flex-direction:column;height:0}" +
-                    ".q-page :has(.m-dev-workspace){display:flex;flex-direction:column;flex:1 1 auto;min-height:0}" +
-                    ".q-page :has(.m-dev-workspace)>:not(.m-dev-workspace):not(:has(.m-dev-workspace)){flex-shrink:0}" +
+                    "@media (min-width:1024px){:is(.q-page,.m-float-screen):has(.m-dev-workspace){display:flex;flex-direction:column;height:0}" +
+                    ":is(.q-page,.m-float-screen) :has(.m-dev-workspace){display:flex;flex-direction:column;flex:1 1 auto;min-height:0}" +
+                    ":is(.q-page,.m-float-screen) :has(.m-dev-workspace)>:not(.m-dev-workspace):not(:has(.m-dev-workspace)){flex-shrink:0}" +
                     ".m-dev-workspace{flex:1 1 auto}}" +
                     ".m-dev-repo-bar{row-gap:4px}.m-dev-side{width:280px;min-width:200px;border-right:1px solid var(--m-border,rgba(0,0,0,.12))}" +
-                    "#DevRail{flex:auto;flex-wrap:wrap}#DevRail .q-btn{flex:auto}" +
+                    ".m-dev-side .m-drawer-resize{right:0}.m-dev-side .m-drawer-resize:after{left:6px}" +
+                    "#DevRail{flex:none;width:max-content;flex-wrap:nowrap}#DevRail .q-btn{flex:auto}" +
+                    ".m-dev-stack.row{flex-direction:column;overflow:auto}.m-dev-stack .m-dev-side{width:auto;max-height:40vh;min-height:12rem}" +
+                    ".m-dev-stack .m-dev-main{min-height:60vh}.m-dev-stack #DevRail{max-width:100%;flex-wrap:wrap}" +
                     ".m-dev-editor-tabs{overflow-x:auto;border-bottom:1px solid var(--m-border,rgba(0,0,0,.12))}" +
                     ".m-dev-editor-tab{padding:2px 4px 2px 10px;cursor:pointer;max-width:14rem;border-right:1px solid var(--m-border,rgba(0,0,0,.08))}" +
                     ".m-dev-editor-tab.active{background:var(--m-surface-2,rgba(127,127,127,.12))}.m-dev-dirty{margin-left:4px;color:#e2a400}" +
