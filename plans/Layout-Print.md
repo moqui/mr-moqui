@@ -98,9 +98,16 @@ snapped windows. This example shows one possible arrangement.
 └───────────────────┴──────────────────┘
 ```
 
-**Snap and resize.** Moving the bottom handle resizes both snapped tools. A free window can overlap the
-boundary and keeps its own size. Collapsing an area minimizes its snapped windows and remembers their
-arrangement. Expanding it restores them. The opposite area and free windows stay as they were.
+**Snap and resize.** Moving the bottom handle resizes both snapped tools. A free window joins the row
+if its top edge is within 16 CSS pixels of the boundary when the drag starts. The top handle works
+the same way with a window's bottom edge. Each window keeps its width and opposite edge. The handle
+leaves other windows alone, even if it passes their edges during the drag.
+
+The handle pauses at the smallest height that fits the row. Allow 200 pixels per window or the
+tool's own minimum if larger, plus its outer margin. With a 200-pixel stop, dragging to 216 through
+184 pixels holds the row at 200. At 183 it snaps shut and minimizes the row. Double-click the handle
+to close or reopen the space at its last open height. Manually minimized windows stay minimized.
+Empty space still adjusts freely.
 
 **Align free windows.** Park two windows near the bottom. If the browser or desktop window grows
 taller, each free window within 16 CSS pixels of the old bottom moves down by the same amount,
@@ -110,8 +117,8 @@ Drag a left or right resize grip within 16 CSS pixels of the center line or eith
 The upper grip can meet the top of the lower reserved area. The lower grip can meet the bottom of
 the upper area. A corner grip can align both at once. Drag past the 16-pixel range to release the
 edge. Minimum sizes still apply. These adjustments leave the opposite edge and neighboring windows
-in place. They keep the window free when an area collapses. The existing title-bar drop targets
-and keyboard adjustments are unchanged.
+in place. Move the edge more than 16 pixels away to leave the window independent of the handle.
+The existing title-bar drop targets and keyboard adjustments for individual windows are unchanged.
 
 **Proposed controls and limits**
 
@@ -335,8 +342,8 @@ height and which tools it minimized. Coordinate changes with terminal fitting, m
 and the window strip.
 
 **Check.** Extend `WebrootFloats` and `WebrootVue.qvt.layout` for zero heights, both edges open, minimum
-sizes, drag out, manual minimization, resize and reload. Check a free window stays free. A smaller viewport
-must leave a way to bring every tool back.
+sizes, drag out, manual minimization, resize and reload. Check a free window away from the boundary
+stays independent. A smaller viewport must leave a way to bring every tool back.
 
 ### L4. Float the Commons/Comms drawer as a group
 
@@ -534,6 +541,25 @@ exceeded 15 seconds, and four other browser specs could not start their fixture 
 On three workers, the browser and proof stages passed. The server run found an existing task
 where the SupportChannels fixture expected a project with the queue's ID. ProductsSuppliers
 took 15.23 seconds. All affected checks passed twice in focused runs.
+
+### Handle drag and double-click follow-up
+
+In Chromium on the running development instance, two windows starting 0 and 16 pixels from the
+lower boundary moved together. A third at 17 pixels kept its position. All three retained their
+360-pixel widths. The lower handle held at 200 pixels through 184 and shut at 183. Double-clicking
+restored the row, including after resizing it to 420 pixels. The upper handle also closed at 183,
+reopened with a short drag and restored its 330-pixel height on double-click.
+
+Session and named layouts remember the side and outer margin of a free window minimized by the
+handle. Opening the area restores the original width even on a taller monitor. Restoring a window
+from its chip makes it independent again.
+
+All 159 focused browser checks and 5 layout service checks passed. Script and screen lint were
+clean. The framework run passed 1,507 server, 13 demo, 885 offline browser and 203 live browser
+features, plus 73 security proofs with 11 skips. Framework and basic-comms had timing warnings.
+The run exited with one failure in the Rust workspace. An Assist HTTP test received the previous
+scripted reply instead of an approval request. It passed twice alone and the complete host
+integration target passed on rerun (318 passed, 56 ignored).
 
 ### Initial regression results
 

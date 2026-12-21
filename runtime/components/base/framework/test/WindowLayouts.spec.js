@@ -34,6 +34,18 @@ feature("the list omits content and a replay after deletion returns its original
         replay.revision === first.revision
     }
 })
+feature("a window minimized by a space handle remembers its side and custom width", {
+    when() {
+        const floats = [{...tool, snap: "top-free", edgeGap: 10, minimized: true},
+            {...tool, kind: "terminal", snap: "bottom-free", edgeGap: 0, minimized: true}]
+        write("handles", "handles", null, {definition: JSON.stringify({...preset, floats})})
+        return {saved: JSON.parse(read({layoutId: "handles"})[0].definition).floats}
+    },
+    then({saved}) {
+        saved[0].snap === "top-free" && saved[0].w === 480 && saved[0].edgeGap === 10
+        saved[1].snap === "bottom-free" && saved[1].collapsed
+    }
+})
 feature("a stale save forks once, following queued edits stay on that copy and a stale delete is rejected", {
     when() {
         write("base", "base")
@@ -73,7 +85,8 @@ feature("reject transitions, unknown screens, arbitrary data, terminal identitie
     when() {
         const invalid = [{main: "/apps/setPreference"}, {main: "/apps/AppList?sessionId=private"}, {main: "/apps/MissingScreen"},
             {main: "https://example.org/"}, {floats: [{...tool, data: {draft: "private"}}]},
-            {floats: [{...tool, kind: "terminal", key: "other"}]}, {floats: [{...tool, w: -1}]}, {version: 99}]
+            {floats: [{...tool, kind: "terminal", key: "other"}]}, {floats: [{...tool, w: -1}]}, {version: 99},
+            {floats: [{...tool, snap: "bottom-free", edgeGap: -1}]}, {floats: [{...tool, snap: "left-free"}]}]
         return {errors: invalid.map((patch, i) => write("bad" + i, "bad" + i, null, {definition: JSON.stringify({...preset, ...patch})}).error)}
     },
     then({errors}) { errors.every(Boolean) }

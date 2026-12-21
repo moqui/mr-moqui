@@ -3,7 +3,7 @@
 const LAYOUT = "moqui.screen.UserWindowLayout"
 const SAVE = "moqui.screen.WindowLayoutSave"
 const ID = /^[a-zA-Z0-9_-]{1,40}$/
-const POSITIONS = ["top", "top-left", "top-right", "bottom", "bottom-left", "bottom-right"]
+const POSITIONS = ["top", "top-left", "top-right", "top-free", "bottom", "bottom-left", "bottom-right", "bottom-free"]
 const TOOLS = ["screen", "terminal", "assist", "tray", "trayGroup", "homeChat"]
 const TABS = ["today", "chat", "notifications", "dialer"]
 const MAX_LAYOUTS = 100
@@ -69,6 +69,8 @@ function validDefinition(text) {
         if (f.snap != null && !POSITIONS.includes(f.snap)) return false
         for (const [k, v] of Object.entries(f)) {
             if (["kind", "key", "snap"].includes(k)) continue
+            if (k === "edgeGap" && (f.snap === "top-free" || f.snap === "bottom-free") &&
+                Number.isFinite(v) && v >= 0 && v <= 1000000) continue
             if (["hidden", "minimized", "maximized", "collapsed"].includes(k) && typeof v === "boolean") continue
             if (["x", "y", "w", "h", "z"].includes(k) && Number.isFinite(v) && Math.abs(v) <= 1000000) continue
             return false

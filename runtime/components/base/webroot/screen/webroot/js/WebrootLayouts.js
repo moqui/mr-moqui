@@ -35,7 +35,7 @@
                 if (!key || f.data?.recordPanel) continue;
             } else if (kind === "tray" && tabs.includes(f.key)) key = f.key;
             else if (!["assist", "trayGroup", "terminal", "homeChat"].includes(kind)) continue;
-            layout.floats.push({ kind, key, x, y, w, h, z, hidden, minimized, maximized, collapsed, snap: snap || undefined });
+            layout.floats.push({ kind, key, x, y, w, h, z, hidden, minimized, maximized, collapsed, snap: snap || undefined, edgeGap: f.edgeGap });
         }
         return layout;
     }

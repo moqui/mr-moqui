@@ -4,7 +4,7 @@ const { layouts, floats } = moqui;
 const edges = { top: {height: 0, last: 260}, bottom: {height: 360, last: 360} };
 const rect = { x: 10, y: 50, w: 420, h: 240, z: 5, hidden: false, minimized: false };
 const first = { edges, floats: [
-    { ...rect, kind: "terminal", key: "private", title: "private", data: { session: "private" }, snap: "bottom-left" },
+    { ...rect, kind: "terminal", key: "private", title: "private", data: { session: "private" }, snap: "top-free", edgeGap: 10, minimized: true, collapsed: true },
     { ...rect, kind: "assist", key: "", data: { draft: "private" }, snap: "bottom-right" },
     { ...rect, kind: "screen", key: "/qapps/Tools?sessionId=private&partyId=DEMO" }
 ] };
@@ -23,6 +23,7 @@ const answer = value => ({dialog() { return {onOk(cb) { if (value) cb(value); re
 test("presets carry tool roles and record IDs, never private tool state, and only explicitly include a main screen", () => {
     const one = saved(false);
     assert.equal(one.definition.includes("private"), false);
+    assert.equal(JSON.parse(one.definition).floats[0].edgeGap, 10);
     assert.equal(JSON.parse(one.definition).main, undefined);
     assert.equal(JSON.parse(one.definition).activeTab, undefined);
     shell.trayOpen = true;

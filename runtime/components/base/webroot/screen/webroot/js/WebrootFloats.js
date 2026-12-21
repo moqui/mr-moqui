@@ -61,7 +61,9 @@
     const edgeNames = ["top", "bottom"];
     const pageMinimum = 360;
     const edgeOf = (zone) => zone && zone.split("-")[0];
-    const validSnap = (zone) => typeof zone === "string" && /^(top|bottom)(-left|-right)?$/.test(zone);
+    const validSnap = (zone) => typeof zone === "string" && /^(top|bottom)(-left|-right|-free)?$/.test(zone);
+    const freeSnap = (zone) => zone === "top-free" || zone === "bottom-free";
+    const edgeMinimum = (f) => Math.max(200, floats.kinds[f.kind]?.minSize?.h || MIN_SIZE.h);
     const edgesOf = (saved) => Object.fromEntries(edgeNames.map((name) => {
         const edge = saved?.[name];
         const height = num(edge?.height) ? Math.max(0, Math.round(edge.height)) : 0;
@@ -208,6 +210,7 @@
                 z: floats.topZ() + 1, minimized: !!(was && was.minimized), maximized: !!(was && was.maximized), hidden: !!(was && was.hidden), restoreRect: null };
             if (was && num(was.z)) f.z = was.z;
             f.snap = validSnap(was?.snap) ? was.snap : null;
+            f.edgeGap = was?.edgeGap;
             f.collapsed = !!(f.snap && was.collapsed);
             floats.fitSnap(f);
             s.floats.push(f);
@@ -391,17 +394,55 @@
             const s = floats.state;
             return Math.max(0, s.area.h - pageMinimum - s.reserved[name === "top" ? "bottom" : "top"]);
         },
-        setEdge(name, value, save = true) {
+        // Capture the facing edges once per gesture. Passing another window mid-drag must
+        // not pick it up. The outer gap stays fixed, including across a collapse and reload.
+        edgeGroup(name) {
+            const {area, reserved, floats: windows} = floats.state;
+            const top = name === "top", bottom = area.y + area.h;
+            const line = top ? area.y + reserved.top : bottom - reserved.bottom;
+            const followers = [];
+            let minimum = 0;
+            for (const f of windows) {
+                if (f.maximized || f.hidden || (f.minimized && !f.collapsed)) continue;
+                if (f.snap && edgeOf(f.snap) !== name) continue;
+                if (f.snap && !freeSnap(f.snap)) {
+                    minimum = Math.max(minimum, edgeMinimum(f));
+                    continue;
+                }
+                const facing = top ? f.y + f.h : f.y;
+                if (!f.snap && (f.restoreRect || !reserved[name] || Math.abs(facing - line) > MAGNET)) continue;
+                const gap = f.snap ? f.edgeGap || 0 : top ? f.y - area.y : bottom - f.y - f.h;
+                minimum = Math.max(minimum, edgeMinimum(f) + gap);
+                const before = {y: f.y, h: f.h, snap: f.snap, edgeGap: f.edgeGap, collapsed: f.collapsed, minimized: f.minimized};
+                followers.push({f, gap, before});
+            }
+            return {followers, minimum};
+        },
+        setEdge(name, value, save = true, group) {
             const s = floats.state;
             if (!edgeNames.includes(name) || !num(value)) return;
             const edge = s.edges[name];
-            const height = Math.max(0, Math.min(Math.round(value), floats.edgeLimit(name)));
+            const {followers, minimum} = group || floats.edgeGroup(name);
+            const limit = floats.edgeLimit(name);
+            let height = Math.max(0, Math.min(Math.round(value), limit));
+            // Keep the whole row visible or close it. Arrow keys step onto the minimum
+            // before closing and reopen directly to a usable height.
+            if (height && height < minimum) {
+                if (minimum > limit) height = height < s.reserved[name] ? 0 : s.reserved[name];
+                else height = height < s.reserved[name] && s.reserved[name] <= minimum ? 0 : minimum;
+            }
             // During a temporary viewport reduction the stored heights can exceed the available
             // room. A key at the limit must not change either preference. On a real adjustment
             // hold the opposite boundary at its visible position.
             if (height === s.reserved[name] && edge.height !== height) return;
             const other = name === "top" ? "bottom" : "top";
-            if (height !== s.reserved[name]) s.edges[other].height = s.reserved[other];
+            if (height !== s.reserved[name]) {
+                s.edges[other].height = s.reserved[other];
+                for (const {f, gap} of followers) {
+                    f.snap = name + "-free";
+                    f.edgeGap = gap;
+                }
+            }
             edge.height = height;
             if (height && save) edge.last = height;
             floats.layout();
@@ -425,14 +466,29 @@
             if (!primary(event)) return;
             event.preventDefault();
             const s = floats.state, before = edgesOf(s.edges), start = s.reserved[name], y0 = event.clientY;
+            const group = floats.edgeGroup(name);
+            // A shorter viewport may already have compressed a snapped row below its
+            // preferred height. Pulling outward at that limit must never close it.
+            const minimum = Math.min(group.minimum, floats.edgeLimit(name));
+            let opening = start < minimum;
             const move = (_, y, save) => {
-                const height = start + (name === "bottom" ? y0 - y : y - y0);
-                if (Math.abs(y - y0) >= SLOP || start !== s.reserved[name]) floats.setEdge(name, height < EDGE ? 0 : height, save);
+                if (Math.abs(y - y0) < SLOP && start === s.reserved[name]) return;
+                let height = start + (name === "bottom" ? y0 - y : y - y0);
+                // An empty area can be any height. With tools, hold the last usable size
+                // across the magnet, then jump straight to zero without a blank strip.
+                if (height >= minimum) opening = false;
+                if (height < Math.min(EDGE, start || EDGE) || (!opening && height < minimum - MAGNET)) height = 0;
+                else if (minimum && height <= minimum + MAGNET) height = minimum;
+                floats.setEdge(name, height, save, group);
             };
             track(event, {
                 move: (x, y) => move(x, y, false),
                 end: (x, y) => move(x, y, true),
-                cancel: () => { s.edges = before; floats.layout(); }
+                cancel: () => {
+                    for (const item of group.followers) Object.assign(item.f, item.before);
+                    s.edges = before;
+                    floats.layout();
+                }
             });
         },
         // Full width at the center or half at a corner. Closed edges retain their half/quarter zones.
@@ -446,12 +502,30 @@
         },
         targetRect(f, zone) {
             if (!zone) return null;
-            const rect = floats.edgeRect(zone) || floats.snapRect(zone, floats.state.area);
+            const edge = floats.edgeRect(zone);
+            const rect = edge || floats.snapRect(zone, floats.state.area);
             const min = floats.kinds[f.kind]?.minSize || MIN_SIZE;
-            return rect.w >= min.w && rect.h >= min.h ? rect : null;
+            return rect.w >= min.w && rect.h >= (edge ? edgeMinimum(f) : min.h) ? rect : null;
         },
         fitSnap(f) {
             if (!f.snap || f.maximized) return;
+            // A custom-width window keeps its opposite edge. Remember the side only while
+            // collapsed, so another drag can restore it without turning it into a half or tile.
+            if (freeSnap(f.snap)) {
+                const {area, reserved} = floats.state;
+                const gap = num(f.edgeGap) ? Math.max(0, f.edgeGap) : 0;
+                const height = reserved[edgeOf(f.snap)] - gap;
+                if (height >= edgeMinimum(f)) {
+                    f.h = height;
+                    if (f.collapsed) f.minimized = f.collapsed = false;
+                } else if (!f.minimized) {
+                    f.minimized = f.collapsed = true;
+                }
+                const y = f.snap === "top-free" ? area.y + gap : area.y + area.h - gap - f.h;
+                f.y = Math.max(area.y, Math.min(y, area.y + area.h - f.h));
+                if (!f.collapsed) f.snap = null;
+                return;
+            }
             if (!f.restoreRect) f.restoreRect = rectOf(f);
             const rect = floats.edgeRect(f.snap) && floats.targetRect(f, f.snap);
             if (rect) {
@@ -715,6 +789,7 @@
                 const rect = rectOf(f.restoreRect || f);
                 places[placeKey(f.kind, f.key)] = rect;
                 return {kind: f.kind, key: f.key, z: f.z, minimized: f.minimized, maximized: f.maximized, hidden: f.hidden,
+                    edgeGap: freeSnap(f.snap) ? f.edgeGap : undefined,
                     snap: f.snap || undefined, collapsed: !!f.collapsed, title: f.title || undefined, data: f.data, ...rect};
             });
             return {edges: edgesOf(s.edges), floats: windows, places};
@@ -726,7 +801,7 @@
                 const f = floats.find(item.kind, item.key);
                 if (!f) continue;
                 const rect = floats.clampRect(item, floats.state.area, floats.kinds[f.kind]?.minSize);
-                Object.assign(f, rect, {restoreRect: null, snap: validSnap(item.snap) ? item.snap : null, z: num(item.z) ? item.z : f.z,
+                Object.assign(f, rect, {restoreRect: null, snap: validSnap(item.snap) ? item.snap : null, edgeGap: item.edgeGap, z: num(item.z) ? item.z : f.z,
                     hidden: !!item.hidden, minimized: !!item.minimized, maximized: !!item.maximized, collapsed: !!item.collapsed});
             }
             floats.layout();
@@ -765,7 +840,7 @@
             (Array.isArray(kept.floats) ? kept.floats : []).forEach((f) => {
                 if (!f || typeof f.kind !== "string") return;
                 const pk = placeKey(f.kind, f.key);
-                floats.restoring[pk] = { snap: f.snap, collapsed: !!f.collapsed, z: num(f.z) ? f.z : 0, minimized: !!f.minimized, maximized: !!f.maximized, hidden: !!f.hidden,
+                floats.restoring[pk] = { snap: f.snap, edgeGap: f.edgeGap, collapsed: !!f.collapsed, z: num(f.z) ? f.z : 0, minimized: !!f.minimized, maximized: !!f.maximized, hidden: !!f.hidden,
                     title: typeof f.title === "string" ? f.title : "", data: f.data && typeof f.data === "object" ? f.data : undefined };
                 if (num(f.x) && num(f.y) && num(f.w) && num(f.h)) floats.saved.places[pk] = rectOf(f);
             });

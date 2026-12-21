@@ -741,9 +741,14 @@ desktop shell, so its components are precompiled; its tests are `test/client/Web
 - **Reserved space.** Drag the center handle under the header or at the bottom of the window to leave room
   above or below the page. A focused handle responds to the up and down arrows. Double-click it or press
   Enter or Space to collapse or restore the area. Drag a window's title bar to the open edge for full width
-  or to a corner for half. The outline appears when the window fits. These windows follow the boundary
-  and minimize when it closes. Expanding it brings back only windows it minimized. A window dragged away
-  keeps its own size and may overlap the boundary.
+  or to a corner for half. The outline appears when the window fits.
+- **Resizing a row.** When you start dragging a handle, it picks up snapped windows and free windows
+  whose facing edge is within 16 CSS pixels of the boundary. Their widths and outer edges stay put.
+  Move a free window's edge farther away to leave it out of the next drag. The handle holds at the
+  smallest height that fits the whole row, allowing 200 pixels per window or more if a tool needs it
+  (320 for Assist), plus each window's outer gap. Drag more than 16 pixels past that stop to close
+  the space and minimize the row. Double-click the handle to toggle between closed and the last open
+  height. Only windows minimized by the handle return. An empty area has no 200-pixel stop.
 - **Live arrangement.** Each tab or window has an account-scoped `sessionStorage` entry for its tool windows,
   their positions and visibility, the reserved areas and snap targets. Only free positions are read from
   the older shared `localStorage` entry. On reload a kind asks `wasFloated(kind, key)` and opens itself with
