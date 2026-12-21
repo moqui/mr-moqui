@@ -13,7 +13,7 @@
  */
 
 //! Load Muse Glimmer weights from one GGUF, with the metadata and tensors read from the same file handle (GL1).
-use super::{Config, Glimmer, Layer, Shape};
+use super::{Config, Glimmer, Layer, Projections, Shape};
 use crate::weights::gguf::Source;
 use candle_core::quantized::{
     gguf_file::{Content, Value},
@@ -111,7 +111,7 @@ impl File {
         {
             candle_core::bail!("invalid Glimmer context, chunk or split")
         }
-        let (d, h, k, w) = (s.d, s.heads * s.width, s.kv * s.width, s.width);
+        let (d, h, w) = (s.d, s.heads * s.width, s.width);
         let mut layers = Vec::with_capacity(n);
         for (i, local) in pattern.into_iter().enumerate() {
             let dev = config
@@ -124,10 +124,7 @@ impl File {
                 local,
                 device: dev.clone(),
                 attn_norm: self.dense(&p("attn_norm"), &[d], dev)?,
-                q: self.linear(&p("attn_q"), h, d, dev)?,
-                k: self.linear(&p("attn_k"), k, d, dev)?,
-                v: self.linear(&p("attn_v"), k, d, dev)?,
-                gate: self.linear(&p("attn_gate"), h, d, dev)?,
+                projections: Projections::load(self, s, dev, &p)?,
                 q_norm: self.dense(&p("attn_q_norm"), &[w], dev)?,
                 k_norm: self.dense(&p("attn_k_norm"), &[w], dev)?,
                 o: self.linear(&p("attn_output"), d, h, dev)?,

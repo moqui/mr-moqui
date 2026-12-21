@@ -273,7 +273,7 @@ impl Cache {
 
     /// The offset of the new keys, relative to the start of this cache. Keep the previous window intact until
     /// we know how many tokens of this step will become part of the sequence.
-    fn prepare(&mut self, position: usize, rows: usize) -> Result<usize> {
+    pub(super) fn prepare(&mut self, position: usize, rows: usize) -> Result<usize> {
         let cap = self.kv.dim(2)?;
         let Some(past) = position.checked_sub(self.start) else {
             candle_core::bail!("Glimmer cache no longer holds position {position}")

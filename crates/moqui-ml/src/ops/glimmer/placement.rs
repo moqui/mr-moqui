@@ -68,13 +68,20 @@ fn cache_size(kind: GlobalCache, context: u64, chunk: u64, unit: u64, cuda: bool
     }
 }
 
+// 128 MiB of packed keys and values, 2 KV heads × 128 elements × 2 bytes per half.
+pub(super) const VULKAN_FP8_POSITIONS: usize = 131072;
+
 // One scratch buffer shared across layers on each Vulkan device. Dense FP8
 // prompts convert a live prefix up to 128 MiB, then read FP8 in place. Short
 // decode steps use the same allocation for up to 4 MiB of partial sums.
 fn vulkan_scratch(kind: GlobalCache, context: u64, chunk: u64) -> u64 {
     let decode = if context > 1024 { 4 * MIB } else { 0 };
     if matches!(kind, GlobalCache::Fp8) && chunk >= 32 && context >= 32 {
-        decode.max((context * 1024).next_power_of_two().min(128 * MIB))
+        decode.max(
+            (context * 1024)
+                .next_power_of_two()
+                .min(VULKAN_FP8_POSITIONS as u64 * 1024),
+        )
     } else {
         decode
     }

@@ -1584,6 +1584,38 @@ fn a_stop_reaches_a_call_in_its_prompt() {
     });
 }
 
+/// A pipeline can poll several times in one step. A late poll and a late token must both see the deadline,
+/// even when the step returns a completed response before yielding to the scheduler.
+#[test]
+fn a_batched_deadline_reaches_polls_within_one_step() {
+    let scratch = Scratch::new("batch-poll-deadline");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let script = r"
+    ({
+      load() { return {} },
+      info(m) { return {poll: m.poll, sent: m.sent} },
+      start(m, messages, opts, onToken) { return {onToken} },
+      step(m, jobs) {
+        const j = jobs[0];
+        j.onToken();
+        const t = Date.now();
+        while (Date.now() - t < 100) {}
+        m.poll = j.onToken();
+        m.sent = j.onToken('late');
+        return [{text: '', finish: 'stop'}];
+      }
+    })";
+    let mut model = spec(&scratch, "batch-poll-deadline", Mode::Chat, script, 1);
+    model.settings = serde_json::json!({"batches": true, "contexts": 1});
+    let session = engine.open(&model, "a", serde_json::json!({})).expect("open");
+    let mut pending = session.send_within(steps(1), Duration::from_millis(50));
+    match pending.next() {
+        Some(Event::Done(Err(e))) => assert!(matches!(e.kind, ErrorKind::Interrupted(_)), "{e}"),
+        other => panic!("expected interruption without a token, got {other:?}"),
+    }
+    assert_eq!(info_of(&session), serde_json::json!({"poll": false, "sent": false}));
+}
+
 /// A shared model whose settings set no `contexts` is shared among as many sessions as its loaded model says (Qwen4's
 /// plan's number, `contexts` on its model): one until it has loaded, then three here; a fourth waits for a place. A
 /// number written `2.0` reads as 2.

@@ -18,7 +18,9 @@
 
 mod cache;
 mod dflash;
+mod pipeline;
 pub(crate) mod placement;
+mod projection;
 pub mod vision;
 mod weights;
 
@@ -30,6 +32,7 @@ use std::path::Path;
 
 use crate::error::{Error, Result};
 use cache::{Cache, Scratch};
+use projection::Projections;
 use weights::File;
 
 const OP: &str = "Glimmer";
@@ -86,10 +89,7 @@ struct Layer {
     device: Device,
     local: bool,
     attn_norm: Tensor,
-    q: QMatMul,
-    k: QMatMul,
-    v: QMatMul,
-    gate: QMatMul,
+    projections: Projections,
     q_norm: Tensor,
     k_norm: Tensor,
     o: QMatMul,
@@ -222,23 +222,8 @@ impl Layer {
         batch: &mut [Segment<'_>],
         scratch: &mut Scratch,
     ) -> CandleResult<Tensor> {
-        let (rows, heads, kv, d) = (h.dim(0)?, shape.heads, shape.kv, shape.width);
         let input = rms_norm(h, &self.attn_norm, shape.eps)?;
-        let norm = |w: &QMatMul, norm: &Tensor, n: usize| -> CandleResult<Tensor> {
-            let proj = w.forward(&input)?.reshape((rows, n, d))?;
-            let values = rms_norm(&proj, norm, shape.eps)?;
-            if self.local {
-                turns.apply(&values)
-            } else {
-                Ok(values)
-            }
-        };
-        let q = norm(&self.q, &self.q_norm, heads)?;
-        let k = norm(&self.k, &self.k_norm, kv)?;
-        let v = self.v.forward(&input)?.reshape((rows, kv, d))?;
-        let gate = self.gate.forward(&input)?.reshape((rows, heads, d))?;
-        // The fused kernel expects each head's gate after its query.
-        let qg = Tensor::cat(&[&q, &gate], 2)?.reshape((rows, heads * 2 * d))?;
+        let (q, k, v, qg) = self.project(&input, shape, turns)?;
         let mut outputs = Vec::with_capacity(batch.len());
         for seg in batch {
             let chunk = |t: &Tensor| t.narrow(0, seg.start, seg.rows)?.contiguous();
@@ -253,7 +238,7 @@ impl Layer {
                 &cache.attention_in(at + seg.rows, scratch)?,
                 &chunk(&qg)?,
                 at,
-                1.0 / (d as f32).sqrt(),
+                1.0 / (shape.width as f32).sqrt(),
                 selected,
                 1,
             )?);
@@ -530,28 +515,48 @@ impl Glimmer {
     }
 
     fn run(&self, batch: &mut [Segment<'_>], ids: &[u32], all: bool, images: Option<&Tensor>) -> CandleResult<Tensor> {
-        let shape = self.shape;
-        let first = &self.layers[0].device;
-        let mut h = if let Some(images) = images {
-            images.contiguous()?.to_device(first)?
+        let h = if let Some(images) = images {
+            images.contiguous()?.to_device(&self.layers[0].device)?
         } else {
-            let tokens = Tensor::from_slice(ids, ids.len(), first)?;
-            let x = self.embed.embedding(&tokens)?;
-            rms_norm(&x, &Tensor::ones(shape.d, DType::F32, first)?, shape.eps)?
+            self.embeddings(ids)?
         };
+        let mut taps = Vec::new();
+        let (h, turns) = self.run_layers(batch, h, 0..self.layers.len(), &mut taps, &self.config.device)?;
+        self.inject(batch, &taps, &turns)?;
+        self.logits(h, all)
+    }
+
+    fn embeddings(&self, ids: &[u32]) -> CandleResult<Tensor> {
+        let first = &self.layers[0].device;
+        let tokens = Tensor::from_slice(ids, ids.len(), first)?;
+        let x = self.embed.embedding(&tokens)?;
+        rms_norm(&x, &Tensor::ones(self.shape.d, DType::F32, first)?, self.shape.eps)
+    }
+
+    /// Each segment owns the stage's contiguous slice of layer caches. Draft taps use absolute layer numbers.
+    fn run_layers(
+        &self,
+        batch: &mut [Segment<'_>],
+        mut h: Tensor,
+        range: std::ops::Range<usize>,
+        taps: &mut Vec<Tensor>,
+        destination: &Device,
+    ) -> CandleResult<(Tensor, Turns)> {
+        let shape = self.shape;
+        let rows = h.dim(0)?;
         let turns_on = |batch: &[Segment<'_>], dev: &Device| {
             Turns::at(
                 batch.iter().flat_map(|s| s.ctx.position..s.ctx.position + s.rows),
-                ids.len(),
+                rows,
                 shape,
                 dev,
             )
         };
-        let mut turns = turns_on(batch, first)?;
+        let mut turns = turns_on(batch, h.device())?;
         let longest = batch.iter().map(|s| s.ctx.position + s.rows).max().unwrap_or(0);
         let mut scratch = Scratch::new(longest);
-        let mut taps = Vec::new();
-        for (i, layer) in self.layers.iter().enumerate() {
+        let base = range.start;
+        for (i, layer) in self.layers[range].iter().enumerate() {
             if !h.device().same_device(&layer.device) {
                 h = h.to_device(&layer.device)?;
                 turns = turns_on(batch, &layer.device)?;
@@ -560,11 +565,15 @@ impl Glimmer {
                     seg.selection = None;
                 }
             }
-            if self.draft.is_some() && dflash::TAPS.contains(&i) {
-                taps.push(h.to_device(&self.config.device)?);
+            if self.draft.is_some() && dflash::TAPS.contains(&(base + i)) {
+                taps.push(h.to_device(destination)?);
             }
             h = layer.forward(&h, shape, i, &turns, batch, &mut scratch)?;
         }
+        Ok((h, turns))
+    }
+
+    fn inject(&self, batch: &mut [Segment<'_>], taps: &[Tensor], turns: &Turns) -> CandleResult<()> {
         if let Some(d) = &self.draft {
             for seg in batch.iter_mut() {
                 let part = |t: &Tensor| t.narrow(0, seg.start, seg.rows)?.contiguous();
@@ -576,8 +585,13 @@ impl Glimmer {
                 d.inject(&features, &angles, &mut seg.ctx.draft, seg.ctx.position)?;
             }
         }
+        Ok(())
+    }
+
+    fn logits(&self, mut h: Tensor, all: bool) -> CandleResult<Tensor> {
+        let shape = self.shape;
         if !all {
-            h = h.narrow(0, ids.len() - 1, 1)?;
+            h = h.narrow(0, h.dim(0)? - 1, 1)?;
         }
         let h = rms_norm(&h, &self.norm, shape.eps)?;
         let logits = self.head.forward(&h)?;

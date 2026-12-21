@@ -63,8 +63,15 @@ fn sequence(s: &mut Scope<'_>) -> Res<Rc<Sequence>> {
 }
 
 impl Sequence {
+    // A prefill interrupt callback can call back into the model. Never allow re-entry on its active context.
+    fn borrow(&self) -> Res<std::cell::RefMut<'_, Option<State>>> {
+        self.state
+            .try_borrow_mut()
+            .map_err(|_| Fail::Error("Glimmer context is busy".into()))
+    }
+
     fn with<T>(&self, parked: bool, f: impl FnOnce(&Glimmer, &mut State) -> Res<T>) -> Res<T> {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.borrow()?;
         let state = state
             .as_mut()
             .ok_or_else(|| Fail::Error("disposed Glimmer context".into()))?;
@@ -72,6 +79,42 @@ impl Sequence {
             return Err(Fail::Error("resume the parked Glimmer context first".into()));
         }
         f(&self.model.body, state)
+    }
+}
+
+fn wrap_logits(s: &mut Scope<'_>, ml: &Ml, logits: candle_core::Tensor) -> Res<Value> {
+    super::tensor::wrap(
+        s,
+        ml,
+        crate::tensor::Tensor::from_candle(logits.flatten_all().map_err(|e| Fail::Error(e.to_string()))?)
+            .map_err(|e| Fail::Error(e.to_string()))?,
+    )
+}
+
+fn prefill(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
+    let ids = ids_at(s, 0, "GlimmerContext.prefill")?;
+    let poll = match s.arg(1) {
+        Value::Object(o) => s.as_callable(&o)?,
+        _ => None,
+    }
+    .ok_or_else(|| Fail::Type("GlimmerContext.prefill requires a polling function".into()))?;
+    let logits = sequence(s)?.with(false, |m, st| {
+        let mut thrown = None;
+        let result = m.prefill(&mut st.ctx, &ids, || match s.call(&poll, Value::Undefined, &[]) {
+            Ok(v) => matches!(v, Value::Bool(false)),
+            Err(e) => {
+                thrown = Some(e);
+                true
+            }
+        });
+        if let Some(e) = thrown {
+            return Err(Fail::Js(e));
+        }
+        Ok(result?)
+    })?;
+    match logits {
+        Some(logits) => wrap_logits(s, ml, logits),
+        None => Ok(Value::Null),
     }
 }
 
@@ -133,7 +176,7 @@ fn step_many(s: &mut Scope<'_>, _: &Ml) -> Res<Value> {
         args.push((history, sampling, drafts));
     }
     // Read and validate every JS value before borrowing any mutable state.
-    let mut guards = sequences.iter().map(|seq| seq.state.borrow_mut()).collect::<Vec<_>>();
+    let mut guards = sequences.iter().map(|seq| seq.borrow()).collect::<Res<Vec<_>>>()?;
     let mut jobs = Vec::with_capacity(n);
     for (i, state) in guards.iter_mut().enumerate() {
         let st = state
@@ -270,6 +313,9 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     getter(context, ml, &p, "contexts", |s, _| {
         Ok(Value::from(model(s)?.contexts as f64))
     })?;
+    getter(context, ml, &p, "pipeline", |s, _| {
+        Ok(Value::Bool(model(s)?.body.pipeline_split().is_some()))
+    })?;
     func(context, ml, &p, "tokenizer", 0, |s, ml| {
         let tokenizer = crate::tokenizer::Tokenizer::from_gguf(&model(s)?.body.metadata)?;
         Ok(Value::Object(s.new_host_object(tokenizer, Some(&ml.protos.tokenizer))?))
@@ -302,7 +348,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         sequence(s)?.with(true, |_, st| Ok(Value::from(st.ctx.position() as f64)))
     })?;
     func(context, ml, &c, "dispose", 0, |s, _| {
-        sequence(s)?.state.borrow_mut().take();
+        sequence(s)?.borrow()?.take();
         Ok(Value::Undefined)
     })?;
     let snapshot = c.clone();
@@ -342,6 +388,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             Ok(Value::Undefined)
         })
     })?;
+    func(context, ml, &c, "prefill", 2, prefill)?;
     func(context, ml, &c, "forward", 1, |s, ml| {
         let ids = ids_at(s, 0, "GlimmerContext.forward")?;
         let images = if matches!(s.arg(1), Value::Undefined) {
@@ -365,12 +412,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         let logits = sequence(s)?.with(false, |m, st| {
             Ok(m.forward_with(&mut st.ctx, &ids, false, images.as_ref())?)
         })?;
-        super::tensor::wrap(
-            s,
-            ml,
-            crate::tensor::Tensor::from_candle(logits.flatten_all().map_err(|e| Fail::Error(e.to_string()))?)
-                .map_err(|e| Fail::Error(e.to_string()))?,
-        )
+        wrap_logits(s, ml, logits)
     })?;
     func(context, ml, &c, "step", 3, |s, _| {
         let anchor = u32::try_from(arg_usize(s, 0, "GlimmerContext.step anchor")?)

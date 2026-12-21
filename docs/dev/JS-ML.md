@@ -302,7 +302,11 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   `framework/ml/glimmer.js` for template and ATEM handling. `tokenizer()`, `meta(name)`, `plan`,
   `contexts` and `held()` describe the loaded model. When `vision` is true, `encode(bytes)` produces
   image embeddings. Each `context(seed)` owns its own position and attention state. `forward(ids,
-  embeds?, offset?, length?)` returns the next-token logits. `step(anchor, options, history)` verifies
+  embeds?, offset?, length?)` returns the next-token logits. When the model's `pipeline` is true,
+  `prefill(ids, poll)` can overlap text chunks on two Vulkan devices. It polls the caller before
+  each configured chunk. Returning `false` interrupts prefill, which returns `null` instead of logits.
+  Dispose of an interrupted context and avoid accessing it from `poll`.
+  `step(anchor, options, history)` verifies
   drafts and returns accepted tokens and the correction or bonus token. The model's `step(contexts,
   anchors, options, histories)` combines target verification for concurrent callers. A context's
   `snapshot()` makes an independent parked copy of just its live prefix, including the drafter's

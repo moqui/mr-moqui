@@ -194,15 +194,23 @@ function advance(m, j, verified) {
     const {ctx, r} = j
     const at = ctx.position
     const prefill = at < j.ids.length
-    if (prefill && j.onToken() === false) return finish(m, j, true)
     let tokens
     if (prefill || !j.drafts) {
         const image = prefill && j.images.find(i => i.start + i.embeds.shape[0] > at)
         const inside = image && at >= image.start
         const end = image ? (inside ? image.start + image.embeds.shape[0] : image.start)
             : j.stop > at ? j.stop : j.ids.length
-        const chunk = prefill ? j.ids.slice(at, Math.min(at + m.chunk, end)) : [j.anchor]
-        const logits = inside ? ctx.forward(chunk, image.embeds, at - image.start, chunk.length) : ctx.forward(chunk)
+        // A multi-context scheduler yields to the other jobs after each chunk. Keep vision
+        // embeddings and the shared-prefix boundary on their own side of every handoff.
+        let logits
+        if (prefill && !inside && m.contexts === 1 && m.q.pipeline && ctx.prefill && end - at >= m.chunk) {
+            logits = ctx.prefill(j.ids.slice(at, Math.min(end, at + 8 * m.chunk)), () => j.onToken())
+            if (logits === null) return finish(m, j, true)
+        } else {
+            if (prefill && j.onToken() === false) return finish(m, j, true)
+            const chunk = prefill ? j.ids.slice(at, Math.min(at + m.chunk, end)) : [j.anchor]
+            logits = inside ? ctx.forward(chunk, image.embeds, at - image.start, chunk.length) : ctx.forward(chunk)
+        }
         if (j.stop && ctx.position === j.stop) snapshot(m, j, j.shared)
         if (ctx.position < j.ids.length) return null
         if (prefill) {

@@ -5,8 +5,8 @@ Investigation on 2026-12-21, starting from MR Moqui `820e80654` and moqui/candle
 
 The first pass used Candle `ee6c64c6`. The [second pass](#second-pass) uses `fa202c51` and
 compact sliding windows in MR Moqui. The [long-context follow-up](#retrieval) is Candle
-`d09abe78`, now pinned in MR Moqui. The experiments used isolated Cargo workspaces overriding
-`candle-core` and `candle-nn` together.
+`d09abe78`. The [two-GPU pipeline](#overlapping-vulkan-prompt-chunks) uses `05871b2b`.
+The experiments used isolated Cargo workspaces overriding `candle-core` and `candle-nn` together.
 
 ## Where the time went
 
@@ -277,15 +277,177 @@ Vulkan-enabled ML and helper suites on `d09abe78` passed 447 tests with 75 ignor
 device selection. Clippy passed for both crates with Vulkan enabled. The AMD device
 exercises fallback logic. No Intel hardware was measured.
 
+## Overlapping Vulkan prompt chunks
+
+This pass starts from MR Moqui `50386b491` and Candle `d09abe78`. It combines three changes.
+
+1. [Candle 05871b2b](https://github.com/moqui/candle/tree/05871b2be2b918adee7b37b4c085e8f0c8388b9c) prefetches packed Q4_K
+   words for the next 64 columns during cooperative multiplication. Each 256-column superblock
+   supplies eight scale and minimum pairs once. The shader uses 22,528 bytes of shared memory for
+   a 64 × 64 tile or 45,056 for 128 × 128. Dispatch requires a full tile, K ≥ 4,096, at least
+   128 tokens and 1,024 output channels, a 32-lane subgroup, 16 × 16 × 16 cooperative matrices
+   and sufficient shared memory. Smaller and partial products retain the old paths.
+   Inputs to the matrix operations are FP16, accumulators FP32.
+2. At load time [Glimmer](../crates/moqui-ml/src/ops/glimmer/projection.rs) pairs query and gate
+   rows by head and stacks keys above values. On the 30B Q4_K target these are two matrices
+   of 8,192 and 512 rows. The GPU keeps one copy of each original row with its exact GGUF bytes.
+   The two products replace four and preserve the ≤8,192-row reduction order during decode.
+   The gate kernel reads the second half of each head and takes the normalized query separately.
+   Other geometries, mixed types and other backends retain separate weights.
+3. The [pipeline](../crates/moqui-ml/src/ops/glimmer/pipeline.rs) overlaps the first layers of
+   chunk i+1 on the secondary card with the remaining layers of chunk i on the primary. The devices
+   keep their own KV, exchanging residuals and early DFlash features through host memory. A rendezvous
+   channel bounds work in flight. No model replica or peer-memory extension is required. Existing
+   layer placement still applies. The helper groups up to eight chunks of text with one context.
+   It stops at vision and prefix boundaries. Multiple contexts retain scheduler fairness.
+
+For full 512-token chunks use four 128-token steps for spans under 1,024 tokens, otherwise two
+256-token steps. Rotate the rolling cache once per original chunk so rollback still covers it.
+Preserve partial tails, INT4 page boundaries and chunks crossing the FP8 conversion limit. A
+caller can cancel between logical chunks. Drop a partially written context on interruption or
+failure. The batched scheduler also checks deadlines on polls, token sends and step completion.
+
+### Experiments and controls
+
+- Measured feed-forward gate/up (19,968 × 6,656) and down (6,656 × 19,968) separately. In one
+  512-row sweep on the 5060 Ti, median product times went from 3,117 and 3,174 µs to 2,963
+  and 3,041 µs with scale reuse and prefetch. On the 5070 Ti the down result varied across
+  sweeps, and the gate result was nearly flat. The driver reported 255 registers per thread
+  for the large tile, limiting the number of resident workgroups. NVIDIA cooperative matrix 2 with FP32 sums was
+  slower on these products. FP16 sums changed outputs and were excluded.
+- Holding the old weights and kernels fixed, overlapping 512-token chunks reached 1,408
+  tokens/s on 2,560 tokens. Subdividing them into 256 brought this to 1,504. Four 128-token
+  steps gave 1,312 on a 512-token prompt. Scale reuse and prefetch then reached 1,378 on 512.
+- In a separate matched sweep at 512 the same prefetch variant achieved 1,384 tokens/s
+  with separate projections, 1,457 with pairs and 1,464 with a single 8,704-row product.
+  The last option crosses the vector reduction threshold. Combining the large feed-forward
+  inputs lost throughput (1,425 versus 1,465 with 17 layers on the secondary). Changing
+  tiles by projection also produced no consistent additional gain across splits.
+- A further microbenchmark grouped headers and packed bytes across 8, 32, 64 or 128 rows
+  without increasing the 144-byte superblock. Tested subgroup shuffles and different read
+  orders too. At 128 tokens the fastest repacked down product took 481 versus 528 µs on
+  the 5070 Ti and 924 versus 994 µs on the 5060 Ti. But the paired query/gate product
+  got slower. Summing a layer's six projection times (including gate and up separately),
+  the best uniform layout saved 0.7% and 2.4% respectively, and under 1% at 256 tokens.
+  These were synthetic products with identical outputs, no decode implementation. Keep
+  standard GGUF superblocks for both paths.
+
+### Prompt and generation rates
+
+Use the [same protocol](#how-to-repeat), replacing the per-chunk loop with one
+`prefill(&mut ctx, &ids, || false)` call for the pipeline. A temporary benchmark exposed this
+crate-private method. The serial control uses the new shader and paired weights. Alternate
+the order each round, synchronizing both devices. Rates below are medians after a warmup.
+The original control uses `d09abe78` and separate projections. The freshly built llama.cpp
+reference at `08c00f2` uses its own generator and Vulkan layer placement. Its numbers are
+three-run averages, so small differences near parity should be treated cautiously.
+
+| Prompt | Original | New serial | New pipeline | llama.cpp default | llama.cpp without stream-K |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 512 | 959.6 | 1,049.9 | 1,446.9 | 1,471.5 | 1,603.1 |
+| 2,560 | 890.5 | 959.2 | 1,749.2 | 1,415.2 | 1,535.3 |
+| 2,560 with draft | — | 904.8 | 1,450.2 | — | — |
+| 2,560 with FP8 global KV | — | 950.2 | 1,761.7 | — | — |
+
+The pipeline gained 51% and 96% against the original at 512 and 2,560. It is 1.7% below
+the default reference at 512 and 23.6% ahead at 2,560. With `GGML_VK_DISABLE_STREAM_K=1`
+the respective gaps are −9.7% and +13.9%. With only `GGML_VK_DISABLE_COOPMAT2=1` llama.cpp
+measured 1,316.7 and 1,271.0. Compilation overlapped some native measurements. A separate
+seven-run check without concurrent builds measured 1,447.4 at 512. Moving one layer to the
+primary (17 on the secondary) measured 1,460.1. One exploratory 17-layer run reached 1,475.3.
+Eight 64-token chunks with paired weights reached only 1,257 tokens/s.
+The shorter prompt does not consistently match the default reference.
+
+With the original 18-layer split, 64 ordinary generation steps ran at 33.64 tokens/s after
+512 and 34.39 after 2,560. FP8 after 2,560 gave 34.17 over 24 steps. DFlash produced 73
+tokens in eight blocks at 98.21 tokens/s. Serial and pipelined runs agreed on every last-row
+logit bit and subsequent token for each configuration. The full FP16 512-token vector also
+matched the old unpaired implementation. No Vulkan CPU fallbacks were reported.
+
+To compare serial and pipelined execution on Vulkan devices 0 and 1, set `GLIMMER_GGUF`
+to the target file and run the following opt-in test. Optionally set `GLIMMER_FP8=1` or
+`GLIMMER_DRAFT` to the draft file. It uses 4,608 positions for both lengths, warms each
+path, alternates their order, and checks the next two steps. It reports prompt rates only.
+
+```sh
+cargo test --locked -p moqui-ml --lib --features vulkan vulkan_pipeline_prompt -- --ignored --nocapture
+```
+
+### Identical Assist inputs
+
+Captured the 63 helper input frames from the seed 9 shared-word negative and unknown-tool
+recovery scenarios. Replayed those exact bytes into fresh helpers, preserving the captured
+tool responses, times, seed and session order. A diagnostic copy of the script collected token
+IDs, final prompt logits before sampling and the lengths of accepted verification blocks.
+The capture and per-token diagnostics remain private local test artifacts.
+
+The first pass (`ee6c64c6`), previous default (`d09abe78`) and new production helper
+(`05871b2b` with paired weights and the pipeline) agreed on all 12 calls. Seven pipeline
+calls covered 15,158 tokens across five generations. The other seven reused enough history
+to stay on the shorter path.
+
+The shared-word negative still chose Metrics instead of Artifacts. Unknown-tool recovery passed.
+Across 87,767 input tokens (70,603 reused), all 2,424,576 final-row FP32 logit values matched bit
+for bit. All 944 output IDs and 141 verification block lengths matched. Each run accepted
+803 of 2,115 draft proposals. Visible text, finish reasons and token counts also matched.
+
+On the first build, changing only the prompt times from 16:34 and 16:35 to 14:27
+and 14:39 changed eight of twelve generations. Subsequent messages stayed fixed to the
+captured history even after different output. This control measures sensitivity to the
+clock and cache reuse. It cannot explain every difference in the 75 interactive runs.
+
+### Interactive Assist on the pipeline
+
+The unchanged [Assist protocol](#assist) used the same host, an isolated copy of the runtime,
+the updated script and a fresh helper with FP16 global KV. The older host reports a helper
+build revision difference at startup. The evaluation completed on the new helper.
+
+| FP16 build, seeds 7–9 | Pass | All three seeds | Wrong calls | Expected approvals |
+| --- | ---: | ---: | ---: | ---: |
+| First pass | 68/75 | 21/25 | 15/402 | 75/75 |
+| Second pass | 66/75 | 20/25 | 16/399 | 75/75 |
+| Pipeline | 65/75 | 20/25 | 13/393 | 75/75 |
+
+Seed 7 passed 22/25. Across the three seeds, 62 cases passed on both the second pass and
+the pipeline, six failed on both, four changed to failures and three to passes. Unknown-tool
+recovery passed all three times. All three shared-word negatives and bulk-change plans
+failed, plus two resolved-date queries, one permission refusal and one tool call written
+as text. There were no repairs or invented references. The observed pass rate is slightly
+lower. The two fixed scenarios provide no evidence of numerical regression there, and
+the live sample cannot establish equivalence for the other cases.
+
+### Long prompts and regression checks
+
+Repeat the [standalone retrieval test](#retrieval) with the normal 120-second deadline and
+primary-heavy placement. Each case ran once with a warm model. Seconds to first token include
+template handling and tokenization. Peak memory is the device-wide reading on each card in MiB.
+
+| Actual tokens | Label returned | Earlier FP16 / FP8 s | Pipeline FP16 / FP8 s | FP16 peaks | FP8 peaks |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 7,934 | CEDAR-482 | 9.67 / 9.17 | 6.85 / 6.99 | 15,835 / 5,831 | 15,834 / 4,711 |
+| 32,511 | MANGO-931 | 44.81 / 41.93 | 32.52 / 32.57 | 15,835 / 5,863 | 15,834 / 4,743 |
+
+With INT4 global KV the same 7,934-token test returned CEDAR-482 in 6.05 seconds to
+first token (15,833 / 5,306 MiB). This single label tests the page-boundary path only.
+No new 128k or million-token accuracy claim follows from these checks.
+
+The Candle Vulkan backend, quantized and multi-row products, fused operations and attention
+tests passed, including the focused products on both NVIDIA devices and AMD integrated graphics.
+The standalone shader metadata test and Clippy passed. The new two-device test passed with
+FP16 (1,454 and 1,690 tokens/s). With Vulkan enabled the ML and helper suites passed 454 tests
+with 76 ignored. Eight type-generation tests, both workspace lints, package checks, clients
+and Android passed. The framework run failed one SMTP timeout test in `moqui-mail`, which
+passed twice in isolation. All other framework stages passed.
+
 ## Next experiments
 
-1. Focus on the 427 Q4_K products in a full prompt chunk. Profile the two large feed-forward
-   projections separately. Try overlapping weight unpacking with cooperative matrix multiplies,
-   tracking register pressure, occupancy and full-chunk time on each device. Keep FP32 sums.
-2. For single-token generation, measure contiguous reads and reduction cost in the 428 Q4_K
-   products. Test a fused residual and normalization pass against the remaining 1.8 ms norm cost.
-3. To extend grouped FP8 beyond 128k without another large allocation, process the cache in
-   segments and carry the online softmax state across segments. Measure the crossover at the
-   current boundary, check memory under concurrent contexts and repeat retrieval before trying 1M.
-4. Replay identical captured tool inputs through each build, including the Metrics versus Artifacts
-   cases. Compare logits, sampled tokens and draft acceptance before interpreting small Assist deltas.
+1. Close the remaining 512-token gap. Measure per-stage idle time and synchronization on
+   both cards, separately for the first, middle and final 128 rows. Compare against both
+   llama.cpp configurations above. Keep the unpaired implementation as a numerical control.
+2. For single-token generation, measure contiguous reads and reduction cost, then test
+   fusing residual addition and normalization. Check DFlash acceptance on identical prompts.
+3. For grouped FP8 beyond 128k, process the cache in segments and carry online softmax state
+   between segments. Check the crossover, concurrent memory and retrieval before trying 1M.
+4. Capture the resolved-date, permission and bulk-plan cases at the helper boundary as well.
+   Use the same scripted conversation and clock on both sides and report the first differing
+   input, logits, sampled ID or tool result.

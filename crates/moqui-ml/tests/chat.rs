@@ -1863,3 +1863,60 @@ fn glimmer_script_maps_efforts_and_resumes_only_matching_prefixes() {
         assert_eq!(result["usage"]["cached"], cached);
     }
 }
+
+#[test]
+fn glimmer_pipelines_only_plain_text_and_stops_at_cache_and_interrupt_boundaries() {
+    let dir = scratch("glimmer-pipeline");
+    let script = dir.join("glimmer-pipeline.js");
+    std::fs::write(
+        &script,
+        r#";(() => {
+        const glimmer = ec.ml.require("glimmer.js")
+        function generate(m, messages, options, onToken) {
+            let polls = 0, disposed = false
+            const ctx = {
+                position: 5,
+                prefill(ids, poll) {
+                    if (ids.length !== 1024) throw Error("crossed a snapshot or image")
+                    if (!poll() || !poll()) return null
+                    this.position += ids.length
+                    return {}
+                },
+                forward(ids, embeds) {
+                    if (this.position === 2053 && embeds !== image.embeds) throw Error("lost the image")
+                    this.position += ids.length
+                },
+                dispose() { disposed = true }
+            }
+            const image = {start:2053, embeds:{shape:[3,6656]}}
+            const job = {ctx, ids:Array(4200).fill(1), stop:1029, cached:5, images:[],
+                started:Date.now(), drafts:3, stats:{steps:0},
+                r:{generated:[], end:()=>({output:0,text:""})}, onToken:()=>++polls < 8}
+            const step = () => glimmer.step(m,[job])[0]
+            if (step() !== null || ctx.position !== 1029) throw Error("snapshot boundary")
+            job.images = [image]
+            if (step() !== null || ctx.position !== 2053) throw Error("text before image")
+            if (step() !== null || ctx.position !== 2056) throw Error("image chunk")
+            m.contexts = 2
+            if (step() !== null || ctx.position !== 2568) throw Error("multi-context fairness")
+            m.contexts = 1
+            delete m.q.pipeline
+            if (step() !== null || ctx.position !== 3080) throw Error("older helper")
+            m.q.pipeline = true
+            job.stop = 4104
+            const result = step()
+            if (!disposed || result.finish !== "stop" || result.usage.cached !== 5 ||
+                result.usage.output !== 0 || result.mtp.steps !== 0) throw Error("interrupt")
+            onToken("ok")
+            return {text:"ok",finish:"stop",usage:{input:1,output:1}}
+        }
+        return {load:()=>({q:{pipeline:true},contexts:1,chunk:512}),generate,info:()=>({context:5000}),reset:()=>{}}
+    })()"#,
+    )
+    .unwrap();
+    let spec = spec("glimmer-pipeline", Mode::Chat, script, &dir, &[], json!({}));
+    let engine = engine(common::tiny_device());
+    let session = engine.open(&spec, "test", json!({})).unwrap();
+    let (_, result) = generate(&session, json!([user("test")]), json!({}));
+    assert_eq!(result["text"], "ok");
+}
