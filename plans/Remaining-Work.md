@@ -27,6 +27,12 @@ Guides [Assist](../docs/ai/Assist.md), [A2A](../docs/ai/A2A.md), [MCP](../docs/a
 
 ### Muse Glimmer 1.5 on the built-in engine
 
+**Implementation and validation.** The catalog now includes `muse-glimmer-1.5-30b-int4` on
+`framework/ml/glimmer.js`. See [Glimmer validation](Glimmer-Validation.md) for the decoding, cache,
+images and multi-device results. The development profile `glimmer` is the native model, while
+`muse-glimmer` remains the llama.cpp reference. Metal hardware validation, long-context quality
+beyond the window-wrap probe and video remain open. Keep another Auto-approve judge.
+
 The user, 2026-12-18: support Meta's Muse Glimmer 1.5 30B in `moqui-ml-helper`, its drafter included. It runs now on a llama.cpp
 server beside ours, with the dev conf's `muse-glimmer` ([Assist, Models on a llama.cpp server](../docs/ai/Assist.md#models-on-a-llamacpp-server)).
 It stands beside [Qwen4](Qwen4-Local.md), which stays the model for one 16 GB card, for 8 GB and for the CPU: Glimmer is dense, so no

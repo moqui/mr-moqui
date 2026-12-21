@@ -3365,6 +3365,24 @@ into every prompt of the agent, and `planInstructionsLocation` into its note of 
 or other location. The page sends the `lastUpdatedStamp` it read, so a change made elsewhere since is not overwritten.
 A shipped agent (`isSystem`) can be changed; loading the seed again puts its values back.
 
+### Native Glimmer and the llama.cpp reference
+
+Use the development profile `glimmer` for `muse-glimmer-1.5-30b-int4` on the built-in helper.
+The separate `muse-glimmer` profile still targets llama.cpp on loopback port 8080. Both use low
+effort for `none`. Keep a separately validated Auto-approve judge. Good tool-use results alone do
+not clear the two prior failures on the leakage gate.
+
+For a like-for-like evaluation, install the [catalog files](Built-In-Models.md#muse-glimmer-15-30b),
+check placement and run each profile with the same prompts, effort, run count and seed. For example,
+
+```sh
+moqui test tools --agents --spec assist --llm-profile glimmer --reasoning low --runs 3 --seed 7
+moqui test tools --agents --spec images --llm-profile glimmer --reasoning low --seed 7
+```
+
+The images run needs the matching projector. Inspect each call's first-token time, decode rate
+and tool errors alongside the evaluation scores. A skipped profile has supplied no evidence.
+
 ### Models
 
 **Keeping data on site.** An endpoint is marked local (`local="true"`, `LlmEndpoint.isLocal`). An agent's **Local models

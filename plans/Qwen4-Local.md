@@ -996,6 +996,10 @@ dot products on the CPU for all but IQ1_M (IQ4_XS and IQ4_NL as well). The GSQ-R
 
 ### Phases
 
+QV2's storage and setup work is in the [built-in model store](../docs/ai/Built-In-Models.md#unique-files-and-read-only-directories)
+and the comparison group on the catalog variants. The recommendation compares download size and fit
+at the chosen context. Establish quality and performance defaults separately on the target hardware.
+
 | Phase | Work | Done when |
 |---|---|---|
 | QV1 | UD-Q6_K_XL and Q8_0: Q8_0 experts on CUDA (MMQ and mat-vec) and in `moe_x86`; the Q8_0 and Q5_1 engrams with `RowCache`; catalog entries; placement measured on the reference box | Both agree with llama.cpp on CUDA, and their decode and prompt are recorded beside UD-Q4_K_XL |

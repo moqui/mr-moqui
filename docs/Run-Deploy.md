@@ -3179,6 +3179,43 @@ index the data again on the second instance. Another component's drill names its
 
 ## Managed instances
 
+### Provisioning an ML helper
+
+The Linux host must support Landlock ABI 4 or later and allow the helper to install its seccomp
+filter. The managed transfer worker requires Landlock even for a loopback test.
+
+In **System › Instances** choose an environment and its Docker or Podman host. A request to
+provision an ML helper, including one required as a dependency, needs both INSTANCE_ADMIN and
+ML_MODEL_ADMIN and the environment's approval. Automatic pairing is part of that provision.
+Managing the helper from **LLM and Agents** also requires AgentAdmin. Provision the
+`ml-helper` kind with a verified image digest. The seed image names are
+`ghcr.io/moqui/moqui-ml-helper:vulkan` and `ghcr.io/moqui/moqui-ml-helper:cuda`.
+These are build and registry targets. Check that the chosen image is available on the host or in
+your registry before using it. The Vulkan image also serves CPU models.
+
+- Leave the GPU field empty for CPU. On Docker, `nvidia:0,1` requests two specific devices or
+  `nvidia:all` requests all. Podman needs corresponding CDI devices. Install and test the host's
+  GPU runtime separately. The build host's CUDA toolkit alone cannot provide container devices.
+- For a Vulkan render node use e.g. `render:128:105` for `/dev/dri/renderD128` with supplementary
+  group 105. Substitute the actual device and group. A rootless Podman host may require the
+  `:keep-id` suffix for the container user namespace. Confirm the device inside the helper with
+  **Refresh**. Do not disable confinement to work around a device permission error.
+- Keep the models and control volumes across replacements. The host store option uses the
+  instance's directory under `/mnt/moqui-models`. Prepare it for the container user (1000:1000).
+  Keep administration state separate from model files.
+
+The instance receives its TLS and bootstrap secrets from the environment. Provision attempts
+[pairing](interfaces/Ml-Helper.md#pairing-with-a-managing-server) over HTTPS. Check the instance
+action report for recovery instructions if the instance started but the handover failed. Go to
+**Helpers** to select models and set locality. The container health check needs no management key.
+Check the authenticated status and run Try before putting a new copy into a pool.
+
+For upgrades, disable the helper for new requests, let active calls finish, then use the usual
+instance deployment by digest. Retain the previous digest and volumes for rollback. Refresh, check
+the API version, load a model and re-enable the helper. Roll back if status or inference fails.
+
+### Instance management
+
 A server can provision and run other instances, MR Moqui, Postgres, MySQL and OpenSearch, on Docker and Podman hosts,
 with every credential in an operational vault ([Vaults](security/Vaults.md#operational-vaults)). This is System ›
 Instances, the services of `org.moqui.dev.InstanceServices` (Rust, `crates/moqui-instance`, in the Enterprise and

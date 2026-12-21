@@ -449,6 +449,60 @@ Edit `helper.toml` first: the models location, the `[[model]]`s to offer (none o
 there), the device, and for another machine `listen` off loopback with `keys` and `tls-cert` and `tls-key` (above).
 The server's side is [A server on a remote helper](#a-server-on-a-remote-helper).
 
+### Pairing with a managing server
+
+Managed mode requires Linux with Landlock ABI 4 or later for the transfer worker, even on
+loopback. Off loopback it also requires TLS and seccomp and refuses `--allow-unconfined`.
+Serve mode is inference-only unless the operator supplies `--admin-key`. Start with two different
+random bearer keys in private files, one key in the administration file. On a GPU host with an
+existing TLS key and certificate and the standalone distribution's catalog and scripts, run
+
+```sh
+moqui-ml-helper serve --listen 0.0.0.0:8090 --models /srv/ml/models \
+  --keys /srv/ml/keys/inference --admin-key /srv/ml/keys/bootstrap \
+  --admin-state /srv/ml/state --tls-cert /srv/ml/tls/server.pem --tls-key /srv/ml/tls/key.pem
+```
+
+The initial model list may be empty. Keep the administration directory private (0700), persistent
+and separate from the store and every read-only `model-roots` directory. Use `--copy-from` for
+each exact mirror base the operator trusts. The worker handles transfers under its own confinement.
+For a test on the same host bind to `127.0.0.1:8090` and omit both TLS arguments.
+
+In **System › LLM and Agents › Helpers**, choose **Add helper**. Give it a permanent short name,
+the HTTPS origin without a path and the initial administration key. HTTP requires a numeric loopback
+address. A hand-installed server needs a trusted certificate. A provisioned instance uses its recorded
+certificate. The manager requires persistent, unsealed storage. It saves two independent replacement
+keys as sealed `SecretValue` rows bound to the helper name and origin before sending the handover.
+For a provisioned helper it also deposits recovery copies in the environment's operational vault.
+For a hand-installed helper, supply **Recovery environment** to request that deposit. Keep that
+environment's approver group and deposit key current. The helper persists key hashes and model selections. The bootstrap and original inference keys stop
+working. Only one manager owns the helper. Other servers can use that manager's [gateway](../ai/Gateway.md).
+
+If the response is lost, **Refresh** first. If the helper is still unpaired, repeat **Add helper** with
+the same name, URL and bootstrap key. For a provisioned helper also supply its instance ID and use the
+environment vault's bootstrap item. Preserve the manager's seal and database and the helper state volume
+together when moving or restoring a pair. Losing the active keys requires a controlled re-enrollment.
+Disable the old registration and isolate the old helper before bringing up a fresh identity.
+
+#### Management protocol
+
+Send the administration bearer key to `/moqui/v1/`. An inference credential works only on `/v1`.
+Check `version: 1` and `paired` in status. Before handover the bootstrap key can only read status and pair.
+POST operations take JSON objects up to 64 KiB. A concurrent change can return HTTP 409.
+
+| Method and path after the prefix | Request or result |
+|---|---|
+| GET `status` | Build, devices, free memory, queues, active sessions, offered models and transfer progress |
+| POST `pair` | `adminKey` and `inferenceKey`, both fresh and different |
+| GET `models`, GET `log` | Catalog with file state and overrides, or the recent helper log |
+| POST `fit`, `place` | `model`, optional `device`, `dtype`, `contextLength`, `settings`. Preview without a load |
+| POST `configure` | Persist the same settings. `filesLocation` selects a read-only directory. Null detaches it |
+| POST `load`, `unload` | `model` selects a configured session |
+| POST `pull`, `copy`, `check`, `remove` | `model`, optional `vision`. Copy takes `source`, a permitted directory or exact approved mirror base |
+
+The file operations accept `Accept: text/event-stream` for progress and a final `done` or `error` event.
+Disconnecting the observer leaves the transfer running. Check status before retrying.
+
 ### A server on a remote helper
 
 A server uses a serving helper ([Candle-Vulkan](../../plans/Candle-Vulkan.md) §6, RH4) as it uses any OpenAI-compatible

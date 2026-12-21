@@ -51,6 +51,28 @@ quota still apply (an admin could not make a row for it anyway, without the key)
 (`loginKey`) still applies its aliases and limits; revoking the key (`revoke#UserDeviceKey`) or the permission ends it.
 `require-client` stays for the account's own key, which opens everything.
 
+### Serving one model from several helpers
+
+Pair the machines in [Helpers](../interfaces/Ml-Helper.md#pairing-with-a-managing-server) and configure
+the same catalog model on each. Point the gateway alias or feature at the discovered model (`mh-` and
+the catalog ID for short names). Keep that binding when adding or disabling machines. The manager
+authenticates to a member with its inference key. Clients keep their usual gateway credentials.
+
+Use the same context length on all copies where possible. Discovery sets the registered model's
+context window when it first creates the model. After adding or resizing a copy, check that
+the registered window fits the smallest enabled copy. A retry can reach any eligible member.
+
+Lower numerical priorities run first among members with room. A stable `prompt_cache_key` keeps
+a conversation on a preferred machine, weighted by the pool settings and scoped to the caller.
+A busy machine can yield to one with capacity. A transient failure before the response starts can
+move to another eligible member within the call deadline. A started stream is never replayed on
+another machine. **Calls** records each attempt's helper, response, timing and token counts.
+
+Every registered or provisioned helper starts remote. Mark a helper local only after deciding that
+it may receive Local Only data. That filter applies before affinity and retries. A pool without an
+eligible local member cannot serve a Local Only request. Existing manual endpoints retain their
+own locality flag.
+
 ## Calling it
 
 Any OpenAI client works with `base_url` `https://<host>/llm/v1` and the key as its API key:

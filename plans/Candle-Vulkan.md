@@ -277,6 +277,20 @@ UI in the System app beside the other instance management:
   - `LlmFeatureBinding` is keyed by `featureId`: each feature has one model and one fallback.
   - `Registry::unreachable_fallback` falls back to an endpoint marked `local`.
 
+**Implementation.** See the [integration checks](ML-Helper-Validation.md). For the current operator flow see [pairing](../docs/interfaces/Ml-Helper.md#pairing-with-a-managing-server),
+[setup](../docs/ai/Built-In-Models.md#choosing-a-helper), [routing](../docs/ai/Gateway.md#serving-one-model-from-several-helpers)
+and [provisioning](../docs/Run-Deploy.md#provisioning-an-ml-helper). MH1–4 use a distinct registration
+for each remote machine. The local child stays on the local engine. Its existing settings rows and
+manual inference endpoints require no key migration. Remote model settings belong to the paired
+helper's state and the manager caches them under its `LlmHelper`. `LlmModelServer` retains routing
+overrides when discovery retires a copy. The authenticated health poll is a scheduled service.
+Only explicit designation allows a remote member to receive Local Only data.
+
+Docker and Podman ran the helper with default seccomp, persistent control data and TLS through
+a replacement and rollback. Both exposed the AMD render node. The NVIDIA device requests still need
+a host with the NVIDIA Container Toolkit and CDI installed. Registry publication, MH5 and an executable
+host driver remain separate.
+
 ### Decisions (the user, 2026-12-13)
 
 The decisions are VK7 to VK14 in §5:
