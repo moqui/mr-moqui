@@ -50,6 +50,7 @@ pub mod gguf;
 pub mod hand;
 pub mod location;
 pub mod need;
+mod shared;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -283,6 +284,7 @@ enum Own {
         dir: PathBuf,
         files: Vec<String>,
         mount: bool,
+        in_place: bool,
     },
     /// Refused, and why: the model has no files.
     Refused(String),
@@ -400,6 +402,46 @@ impl Store {
     /// `Some(Err(why))` one it refused (the model then has no files), `None` its directory in the store. Whether that
     /// changed anything.
     pub fn set_files_location(&self, entry: &CatalogEntry, location: Option<Result<OwnLocation, String>>) -> bool {
+        self.set_location(entry, location, false)
+    }
+
+    /// A directory supplied for reading alone. Neither fetch, verify nor remove may modify the owner's files.
+    /// Detach by calling this with `None`; the managed copy, if any, becomes visible again.
+    pub fn set_files_in_place(&self, entry: &CatalogEntry, location: Option<Result<OwnLocation, String>>) -> bool {
+        self.set_location(entry, location, true)
+    }
+
+    pub fn is_in_place(&self, id: &str) -> bool {
+        matches!(self.own(id), Some(Own::At { in_place: true, .. }))
+    }
+
+    fn writable(&self, id: &str) -> Result<(), StoreError> {
+        if self.is_in_place(id) {
+            return Err(StoreError::Refused {
+                path: id.to_string(),
+                reason: "its files are used in place, read-only. Detach them to use the managed store".to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    // Keep the choice of directory and whether we may write to it together throughout an operation,
+    // even if an administrator changes the setting on another thread.
+    fn snapshot(&self) -> Self {
+        Self {
+            files: Arc::new(RwLock::new(
+                self.files.read().unwrap_or_else(PoisonError::into_inner).clone(),
+            )),
+            ..self.clone()
+        }
+    }
+
+    fn set_location(
+        &self,
+        entry: &CatalogEntry,
+        location: Option<Result<OwnLocation, String>>,
+        in_place: bool,
+    ) -> bool {
         let mut files = self.files.write().unwrap_or_else(PoisonError::into_inner);
         let own = location.map(|location| match location {
             Ok(OwnLocation { dir, mount }) => Own::At {
@@ -411,6 +453,7 @@ impl Store {
                     .map(|file| file.path.clone())
                     .collect(),
                 mount,
+                in_place,
             },
             Err(why) => Own::Refused(why),
         });
@@ -617,6 +660,10 @@ impl Store {
     /// Checks each of `entry`'s files by size and then SHA-256. A file of the wrong size or hash is removed (left in
     /// place in the model's own files location), and the model refused naming each file and why.
     pub fn verify(&self, entry: &CatalogEntry) -> Result<(), StoreError> {
+        self.snapshot().verify_files(entry)
+    }
+
+    fn verify_files(&self, entry: &CatalogEntry) -> Result<(), StoreError> {
         let own = self.files_location(&entry.id).is_some();
         let mut missing = Vec::new();
         let mut removed = Vec::new();
@@ -651,7 +698,9 @@ impl Store {
             };
             let Some(why) = why else {
                 // a catalog file checked, made read-only as a fetch leaves one (a file fetched before that did)
-                read_only(&path);
+                if !self.is_in_place(&entry.id) {
+                    read_only(&path);
+                }
                 continue;
             };
             if own {
@@ -693,12 +742,15 @@ impl Store {
         }
         let location = self.location.canonicalize().map_err(io_error(&self.location))?;
         let real = dir.canonicalize().map_err(io_error(&dir))?;
-        if real.parent() != Some(location.as_path()) {
+        if real != location.join(id) {
             return Err(StoreError::Outside {
                 path: real,
                 message: format!("not a model directory of {}", location.display()),
             });
         }
+        let _running = FetchGuard::take(&dir, id)?;
+        let _managed = shared::model_lock(self, id)?;
+        let _locked = lock_fetch(&dir, id)?;
         fs::remove_dir_all(&real).map_err(io_error(&real))
     }
 
@@ -706,6 +758,11 @@ impl Store {
     /// size and SHA-256), with a fetch's parts and lock, leaving the directory and anything else in it. Answers the
     /// files left there for not being the catalog's, and why.
     pub fn remove_entry(&self, entry: &CatalogEntry) -> Result<Vec<(String, String)>, StoreError> {
+        self.snapshot().remove_files(entry)
+    }
+
+    fn remove_files(&self, entry: &CatalogEntry) -> Result<Vec<(String, String)>, StoreError> {
+        self.writable(&entry.id)?;
         let Some(own) = self.files_location(&entry.id) else {
             return self.remove(&entry.id).map(|()| Vec::new());
         };
@@ -713,6 +770,9 @@ impl Store {
         if !own.is_dir() {
             return Ok(kept);
         }
+        self.still_mounted(&entry.id, &own)?;
+        let _running = FetchGuard::take(&own, &entry.id)?;
+        let _locked = lock_fetch(&own, &entry.id)?;
         let gone = |path: &Path| match fs::remove_file(path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(io_error(path)(e)),
             _ => Ok(()),
@@ -780,9 +840,25 @@ impl Store {
         fetch: &dyn Fetch,
         progress: &mut dyn FnMut(&Progress) -> bool,
     ) -> Result<(), StoreError> {
+        self.snapshot().fetch_files(entry, fetch, progress)
+    }
+
+    fn fetch_files(
+        &self,
+        entry: &CatalogEntry,
+        fetch: &dyn Fetch,
+        progress: &mut dyn FnMut(&Progress) -> bool,
+    ) -> Result<(), StoreError> {
+        self.writable(&entry.id)?;
         let dir = self.model_dir(&entry.id)?;
         let _running = FetchGuard::take(&dir, &entry.id)?;
         for file in &entry.files {
+            if file.sha256.len() != 64 || !file.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(StoreError::Refused {
+                    path: file.path.clone(),
+                    reason: "invalid SHA-256".into(),
+                });
+            }
             catalog::check_file_kind(&file.path, file.size).map_err(|reason| StoreError::Refused {
                 path: file.path.clone(),
                 reason,
@@ -791,22 +867,26 @@ impl Store {
         // a files location of its own is made by its owner, never here (a disk not mounted leaves an empty directory
         // where it would be)
         self.still_mounted(&entry.id, &dir)?;
-        if self.files_location(&entry.id).is_some() {
+        let own = self.files_location(&entry.id).is_some();
+        let _managed = if own {
             if !dir.is_dir() {
                 return Err(StoreError::Outside {
                     path: dir,
                     message: format!("the files location of model '{}' is not a directory", entry.id),
                 });
             }
+            None
         } else {
+            let lock = shared::model_lock(self, &entry.id)?;
             fs::create_dir_all(&dir).map_err(io_error(&dir))?;
-        }
+            shared::check_dir(&dir)?;
+            Some(lock)
+        };
         self.held(&dir, &self.root_of(&entry.id))?;
         // Another process (the server and `moqui models fetch`) never writes the same parts: an OS lock on the
         // model's lock file, held until the fetch returns.
         let _locked = lock_fetch(&dir, &entry.id)?;
         // What is to fetch: a file of the right size and hash is kept; any other is fetched again.
-        let own = self.files_location(&entry.id).is_some();
         let mut todo: Vec<(&ModelFile, PathBuf)> = Vec::new();
         for file in &entry.files {
             let path = self.file_path(&entry.id, &file.path)?;
@@ -824,6 +904,9 @@ impl Store {
             }
             match fs::symlink_metadata(&path) {
                 Ok(meta) if meta.is_file() && meta.len() == file.size && sha256_file(&path)? == file.sha256 => {
+                    if !own {
+                        shared::remember(&dir, file);
+                    }
                     continue;
                 }
                 // the model's own files location is the admin's: a file there that is not the catalog's is theirs
@@ -838,6 +921,7 @@ impl Store {
                         ),
                     })
                 }
+                _ if !own && shared::reuse(self, &dir, file, &path)? => continue,
                 _ => todo.push((file, path)),
             }
         }
@@ -859,7 +943,37 @@ impl Store {
         for (file, path) in todo {
             // a disk taken away during a long download is not filled beneath, file by file
             self.still_mounted(&entry.id, &dir)?;
-            self.fetch_file(entry, file, &path, fetch, done_before, total, progress)?;
+            // A second variant may have finished the same download since the disk-space check.
+            // Hold one digest at a time, even if two variants list their files in a different order.
+            let _hash = if own {
+                None
+            } else {
+                Some(shared::hash_lock(self, file, &entry.id, || {
+                    progress(&Progress {
+                        id: entry.id.clone(),
+                        file: file.path.clone(),
+                        file_done: 0,
+                        file_total: file.size,
+                        done: done_before,
+                        total,
+                    })
+                })?)
+            };
+            if own || !shared::reuse(self, &dir, file, &path)? {
+                self.fetch_file(entry, file, &path, fetch, done_before, total, progress)?;
+                if !own {
+                    shared::remember(&dir, file);
+                }
+            } else if !progress(&Progress {
+                id: entry.id.clone(),
+                file: file.path.clone(),
+                file_done: file.size,
+                file_total: file.size,
+                done: done_before + file.size,
+                total,
+            }) {
+                return Err(StoreError::Cancelled { id: entry.id.clone() });
+            }
             done_before += file.size;
         }
         Ok(())

@@ -91,6 +91,17 @@ const TTS: &str = r"
 /// The weight file each fake model lists.
 const WEIGHTS: &[u8] = b"{\"fake\": true}";
 
+// Distinct hashes keep the download tests on the network even when the other model is installed.
+const TTS_WEIGHTS: &[u8] = br#"{"says": true}"#;
+
+fn weights(id: &str) -> &'static [u8] {
+    if id == "fake-tts" {
+        TTS_WEIGHTS
+    } else {
+        WEIGHTS
+    }
+}
+
 fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -101,8 +112,8 @@ fn entry(id: &str, mode: &str, script: &str, voices: &str) -> String {
             "files": [{{"path": "config.json", "url": "https://models.example/{id}/config.json", "sha256": "{}", "size": {}}}],
             "licence": {{"code": "Apache-2.0", "weights": "Apache-2.0"}}, "attribution": "Fake {id} by the tests",
             "languages": ["en"], "voices": [{voices}], "working_memory_mb": 1}}"#,
-        sha256(WEIGHTS),
-        WEIGHTS.len()
+        sha256(weights(id)),
+        weights(id).len()
     )
 }
 
@@ -212,7 +223,7 @@ fn speech(scratch: &Scratch, fetch: Arc<FakeFetch>) -> Arc<DeviceSpeech> {
 
 /// The model's files put in the store, as a download leaves them.
 fn install(scratch: &Scratch, id: &str) {
-    scratch.write(&format!("models/{id}/config.json"), WEIGHTS);
+    scratch.write(&format!("models/{id}/config.json"), weights(id));
 }
 
 fn state_of(speech: &DeviceSpeech, id: &str) -> ModelInfo {
@@ -249,7 +260,7 @@ fn only_the_frameworks_speech_models_are_offered_each_with_how_it_stands() {
     let tts = &models[1];
     assert_eq!(
         (tts.mode, tts.state, tts.bytes),
-        (Mode::Tts, "missing", WEIGHTS.len() as u64)
+        (Mode::Tts, "missing", TTS_WEIGHTS.len() as u64)
     );
     assert_eq!(tts.licence.weights, "Apache-2.0");
     assert_eq!(tts.attribution, "Fake fake-tts by the tests");
@@ -361,7 +372,7 @@ fn a_model_is_downloaded_when_asked_checked_and_removed() {
     });
     fetch.files.lock().expect("files").push((
         "https://models.example/fake-tts/config.json".to_string(),
-        WEIGHTS.to_vec(),
+        TTS_WEIGHTS.to_vec(),
     ));
     let speech = speech(&scratch, Arc::clone(&fetch));
     assert!(speech.download("nothing-such", false).is_err());
@@ -488,7 +499,7 @@ fn a_download_kept_to_unmetered_networks_waits_while_the_network_is_metered() {
             .files
             .lock()
             .expect("files")
-            .push((format!("https://models.example/{id}/config.json"), WEIGHTS.to_vec()));
+            .push((format!("https://models.example/{id}/config.json"), weights(id).to_vec()));
     }
     let speech = speech(&scratch, Arc::clone(&fetch));
     let network = Arc::new(FakeNetwork(std::sync::atomic::AtomicBool::new(true)));
@@ -834,7 +845,7 @@ fn a_download_pauses_when_the_network_turns_metered_and_goes_on_from_there() {
     });
     fetch.files.lock().expect("files").push((
         "https://models.example/fake-tts/config.json".to_string(),
-        WEIGHTS.to_vec(),
+        TTS_WEIGHTS.to_vec(),
     ));
     let speech = speech(&scratch, Arc::clone(&fetch));
     let network = Arc::new(FakeNetwork(std::sync::atomic::AtomicBool::new(false)));
@@ -843,7 +854,10 @@ fn a_download_pauses_when_the_network_turns_metered_and_goes_on_from_there() {
     std::thread::sleep(Duration::from_millis(250));
     network.0.store(true, Ordering::SeqCst);
     let waiting = wait_for(&speech, "fake-tts", "waiting");
-    assert!(waiting.done > 0 && waiting.done < WEIGHTS.len() as u64, "{waiting:?}");
+    assert!(
+        waiting.done > 0 && waiting.done < TTS_WEIGHTS.len() as u64,
+        "{waiting:?}"
+    );
     network.0.store(false, Ordering::SeqCst);
     wait_for(&speech, "fake-tts", "present");
     let offsets = fetch.offsets.lock().expect("offsets").clone();
@@ -925,7 +939,7 @@ fn a_waiting_download_goes_now_when_asked() {
     let fetch = Arc::new(FakeFetch::default());
     fetch.files.lock().expect("files").push((
         "https://models.example/fake-tts/config.json".to_string(),
-        WEIGHTS.to_vec(),
+        TTS_WEIGHTS.to_vec(),
     ));
     let speech = speech(&scratch, Arc::clone(&fetch));
     let network = Arc::new(FakeNetwork(std::sync::atomic::AtomicBool::new(true)));

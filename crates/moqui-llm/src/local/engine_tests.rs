@@ -661,7 +661,12 @@ fn a_model_not_downloaded_says_how_its_files_arrive_and_auto_fetches_it_in_the_b
     let vectors = auto.embed(&embedder, &texts, EmbedKind::Query, &within()).unwrap();
     assert_eq!(vectors, [vec![101.0, 1.0, 0.0, 0.0]]);
 
-    // a fetch that fails is reported, and not tried again at once
+    auto.shutdown();
+
+    // The tiny models share CONFIG. Use a fresh store so verified file reuse cannot satisfy
+    // the classifier's request. A failed fetch is reported and not tried again at once.
+    let empty = Scratch::new("missing-download");
+    let auto = empty.engine("auto", Arc::new(MemoryFetch::default()));
     let classifier = model("classify-model", "tiny-classify");
     let first = auto
         .classify(&classifier, "x", &["a".to_string()], None, None, &within())
