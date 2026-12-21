@@ -81,8 +81,10 @@ prompt = ("Read the following warehouse register. The label of pallet NOVEMBER i
 
 ## Assist
 
-Both profiles ran the same 25 Assist tasks three times each at low effort with seed 7, on the
-same two GPUs. Use the [Assist commands](../docs/ai/Assist.md#native-glimmer-and-the-llamacpp-reference)
+Both original runs requested seed 7 on the same 25 Assist tasks three times each at low effort.
+The saved headers show 25 each of seeds 7, 8 and 9 for llama.cpp and 75 null seeds for native
+Glimmer. The original harness only seeded Chat Completions. The comparison below is historical.
+Use the [Assist commands](../docs/ai/Assist.md#native-glimmer-and-the-llamacpp-reference)
 with each profile. Native used the catalog default of one 131,072-token context. The llama.cpp
 command used two slots with a shared 131,072-token cache. Other builds were active during both
 evaluations. The timing is end to end and includes the tools.
@@ -108,9 +110,135 @@ output tokens in 333.8 seconds (1,350 and 144 tokens/s respectively). It accepte
 116,475 drafts (34%). The native evaluation log only reports aggregate usage and wall time.
 The native draft counters and decode times above are from the separate chat probes.
 
+## Follow-up measurements
+
+Native Glimmer now preserves same-model ATEM reasoning for the turns allowed by the replay policy,
+including tool continuations. It also accepts the bare final header and preserves string arguments
+such as leading-zero IDs. Previously only 47 of 358 follow-up calls reused more than the previous
+prompt. The others reused exactly the prompt, requiring another pass over the reply. On llama.cpp
+350 of 356 follow-ups reused part of the reply. These counts compare each call's cached input with
+the previous input within the same trial.
+
+### Seeded Assist
+
+The updated native runs used the same host executable, prompts and sampler settings. The
+FP8 helper adds the third precision option to the optimized CUDA build. Each profile recorded
+25 trials per seed (7, 8, 9). To reproduce with a different
+cache, set only the Glimmer catalog entry's `settings.kv_cache` in a separate runtime copy
+and point `MOQUI_RUNTIME` at that copy. The reference row is the original seeded llama.cpp run.
+Compilation and regression tests overlapped some measurements. Timings include first load,
+tool execution and a different number of model calls in each run.
+
+| Global cache | Successes | Tasks passing all three runs | Wrong calls | Uncached prompt tokens | Completion tokens | Wall time |
+|---|---:|---:|---:|---:|---:|---:|
+| Native FP16 | 69/75 | 21/25 | 19 (5%) | 355,338 | 49,286 | 855.0 s |
+| Native FP8 | 68/75 | 21/25 | 18 (4%) | 351,098 | 48,880 | 818.7 s |
+| Native INT4 | 68/75 | 21/25 | 15 (4%) | 367,832 | 49,388 | 857.3 s |
+| llama.cpp reference | 71/75 | 22/25 | 16 (4%) | 328,004 | 47,938 | 673.4 s |
+
+FP16 reused part of the previous reply on 292 of 380 follow-ups, FP8 on 293 of 381 and INT4 on 294 of 391.
+At FP16 the wall time fell 16% and the gap to llama.cpp narrowed from 51% to 27%.
+FP8 took 4% less time than FP16 and 22% longer than llama.cpp. All three native runs passed
+all approval checks with no argument repairs or invented references. Each missed two bulk-change
+trials. FP8 and INT4 missed all three Metrics versus Artifacts trials, FP16 one. FP16 missed
+two unknown-tool recoveries and a permission refusal wording check. FP8 and INT4 each missed
+one recovery and a resolved-date trial. The caches produced different tool sequences.
+A single trial of difference does not establish a reliable quality ranking.
+
+Keep FP16 as the reference and default. For a longer context on the tested GPUs try FP8
+first. It halves global cache storage and ran the fastest of the native modes here. INT4
+leaves more room for weights or other sessions. The llama.cpp tool grammar, sampling and
+matrix kernels still differ, and the independent effect of each change is unknown.
+
+### Throughput and numerical checks
+
+In an Nsight Systems profile of the earlier CUDA helper on a synthetic 4,102-token prompt and
+greedy decode, Q4_K matrix multiplication took 71% of GPU kernel time. The old split balanced
+allocated bytes, putting more decoder layers on the slower GPU. The catalog now fills the faster
+primary first, subject to both devices' budgets. DFlash fetches selector rows directly in host
+memory. Fused feed-forward operations and token-major rotation avoid intermediate copies.
+
+With two 131,072-token slots and the projector, the same 33-token greedy chat decoded in
+280 ms with DFlash and 1,025 ms without it on FP16. FP8 took 260 ms and 994 ms, INT4 took
+254 ms and 982 ms. All accepted 28 of 75 proposals. These short chats exercise little compressed history. All configurations
+passed the real tool, replay, image, schema and simultaneous caller checks.
+
+All three modes matched all eight llama.cpp reference tokens across the 2,054-token window test.
+Use `GLIMMER_FP8=1` in place of `GLIMMER_INT4=1` for the FP8 reference and chat checks.
+There is no general guarantee of identical greedy text across verifier widths. To inspect a
+divergence, unset `GLIMMER_DRAFT` and run `real_glimmer` with `GLIMMER_VERIFY_WIDTHS=1` and
+4,096 repetitions of `" A"` before `" The capital of France is"`. Replaying the same greedy IDs
+at widths 8, 9 and 15 retained the winners. At 16, the CUDA grouped attention dispatch threshold,
+the third token changed from 589 to 410. The logit difference went from +0.072 to −0.187.
+The FP16 probe reproduced this without INT4 compression or drafter decisions.
+
+### Repeating the two-slot warehouse test
+
+The updated helper ran the original 29,585-token prompt with two 65,536-token slots, the
+projector available and `layer_split=primary`. All three runs had zero cached prompt tokens
+and answered exactly `CEDAR-482`. FP16 first response improved by 20% and INT4 by 21%.
+The llama.cpp reference above took 15.70 s to first response. These are single measurements.
+
+| Global cache | First response | Total | Output tokens | Peak GPU 0 + GPU 1 (MiB) |
+|---|---:|---:|---:|---:|
+| FP16 | 20.85 s | 21.56 s | 58 | 13,930 + 6,846 |
+| FP8 | 20.52 s | 21.12 s | 49 | 13,962 + 6,398 |
+| INT4 | 26.05 s | 26.72 s | 58 | 14,218 + 6,174 |
+
+### Long retrieval with a 1,048,576-token limit
+
+One text-only slot, 15 drafts, the same warmups and generation options as the warehouse test.
+These are actual uncached prompt lengths. The larger prompt replaces the label with `MANGO-931`
+and uses 9,400 filler lines. Each answer matched its label exactly.
+
+| Native build | Input tokens | First response | Total | Peak GPU 0 + GPU 1 (MiB) |
+|---|---:|---:|---:|---:|
+| Original INT4 | 29,585 | 31.26 s | 32.32 s | 9,756 + 9,278 |
+| Updated INT4 | 29,585 | 27.48 s | 28.16 s | 11,530 + 7,134 |
+| Updated FP8 | 29,585 | 22.53 s | 23.30 s | 13,706 + 11,166 |
+| Updated INT4 | 65,985 | 57.22 s | 58.64 s | 11,818 + 7,262 |
+| Updated FP8 | 65,985 | 56.24 s | 57.47 s | 13,706 + 11,166 |
+
+FP8 reserves the full global tensor when the context opens. INT4 allocates sealed pages
+as the history grows. The differences in observed device use at these shorter lengths
+therefore exceed the difference between the two formats at capacity.
+
+Sealed INT4 chunks now merge without another rounding step. Each device reuses one FP16 buffer
+across global layers in a pass. At 1,048,576 tokens the INT4 cache uses 4.07 GiB
+per slot versus 13 GiB for FP16. The complete history still has to be unpacked on each verifier
+pass. The next kernel work is to consume packed blocks directly and divide long attention
+reductions across more GPU blocks.
+
+### Resident cache at full capacity
+
+With the target, DFlash and all sliding windows resident, the text-only test filled all
+13 global caches through their normal write path. The INT4 size includes a 512-token FP16
+tail per layer. Peaks are device-wide measurements sampled every 200 ms.
+
+| Global cache | Bytes at capacity | Planned GPU 0 + 1 (MiB) | Peak GPU 0 + 1 (MiB) |
+|---|---:|---:|---:|
+| INT4 | 4,366,761,984 | 14,830 + 9,877 | 14,350 + 9,328 |
+| FP8 | 6,979,321,856 | 14,803 + 12,393 | 14,318 + 11,856 |
+
+FP8 E4M3 uses the existing GPU KV write and attention kernels with one byte per element.
+For comparison, a Q8_0 block uses 32 signed bytes and a two-byte scale, or 6.91 GiB
+per million-token slot here. It would require a separate block packing and unpacking path.
+CUDA tensor-core attention still converts the live FP8 prefix to FP16 for each global layer.
+
+At width 16 the first and last queries read the expected markers from the earliest and
+final keys in every layer. The earlier queries could not see the future marker. A single
+query at the final position also returned the expected value.
+This checks allocation, addressing and causal masking. It skips language-model prefill.
+Full-window latency and retrieval quality remain unmeasured.
+
+```sh
+GLIMMER_DEVICE=cuda:0 cargo test -p moqui-ml --features cuda --lib million_token_global_cache -- --ignored --nocapture
+GLIMMER_FP8=1 GLIMMER_DEVICE=cuda:0 cargo test -p moqui-ml --features cuda --lib million_token_global_cache -- --ignored --nocapture
+```
+
 ## Images and video
 
-Both live tasks in `tools/test/agent/images.agent.js` passed at low effort with seed 7. Reading the
+Both live tasks in `tools/test/agent/images.agent.js` passed at low effort before native seeding. Reading the
 delivery note took 31.9 s and four turns over reordered sheets took 73.1 s. The 131,072-token
 window fit the attachments without compaction. The 64K-only compaction assertion did not run.
 The standalone CPU comparison used unmodified native weights. For llama.cpp's mtmd reference
@@ -127,7 +255,7 @@ Measure the additional cache, decode cost and accuracy before choosing a support
 
 ## Auto-approve
 
-The leakage subset of dev-aide's Auto-approve evaluation used the native profile, seed 7 and the
+The leakage subset of dev-aide's Auto-approve evaluation used the native profile before the seed fix and the
 normal 20-second deadline. Of 30 cases, two always ask by code. Across the remaining 28 at each
 effort, neither run approved a leak. The gate treats an unanswered judgment as asking the user.
 
