@@ -74,3 +74,78 @@ fn calls_are_read_only_when_tools_are_offered_and_a_stop_after_one_is_tool_calls
     assert_eq!(pieces, vec![Piece::Text(call.to_string())]);
     assert_eq!(plain.finish_reason("stop"), "stop");
 }
+
+#[test]
+fn glimmer_streams_recipient_channels_even_without_tools() {
+    let raw = " to=self<|message|>plan<|eom|><|start|>assistant to=user<|message|>Hello 🌏<|eot|>";
+    for (at, _) in raw.char_indices() {
+        let mut reader = ScriptText::new(Some("atem"), &json!({}));
+        let mut pieces = Vec::new();
+        reader.push(&raw[..at], &mut pieces);
+        reader.push(&raw[at..], &mut pieces);
+        reader.finish(&mut pieces);
+        let (mut reasoning, mut text) = (String::new(), String::new());
+        for piece in pieces {
+            match piece {
+                Piece::Reasoning(s) => reasoning.push_str(&s),
+                Piece::Text(s) => text.push_str(&s),
+                Piece::Call { .. } => panic!("no tools offered"),
+            }
+        }
+        assert_eq!((reasoning.as_str(), text.as_str()), ("plan", "Hello 🌏"));
+    }
+}
+
+#[test]
+fn atem_accepts_only_complete_calls_of_the_offered_recipient() {
+    let input = r#" to=find<|message|><atem:function_calls>
+<atem:invoke name="find">
+<atem:parameter name="code">0123</atem:parameter>
+<atem:parameter name="count">2</atem:parameter>
+</atem:invoke>
+</atem:function_calls>"#;
+    let tools = json!({"tools": [{"function":{"name":"find","parameters":{"properties":{"code":{"type":"string"}}}}}]});
+    let parse = |raw: &str, options: &serde_json::Value| {
+        let mut reader = ScriptText::new(Some("atem"), options);
+        let mut pieces = vec![];
+        for ch in raw.chars() {
+            reader.push(&ch.to_string(), &mut pieces);
+        }
+        reader.finish(&mut pieces);
+        (reader.calls(), pieces)
+    };
+    let pair = format!("{input}<|eom|><|start|>assistant{input}");
+    let (calls, pieces) = parse(&pair, &tools);
+    assert_eq!(calls, 2);
+    assert_eq!(
+        pieces,
+        vec![
+            Piece::Call {
+                name: "find".into(),
+                arguments: json!({"code":"0123","count":2}).to_string()
+            };
+            2
+        ]
+    );
+    assert_eq!(parse(input, &json!({})).0, 0);
+    assert_eq!(parse(&input.replace("to=find", "find"), &tools).0, 0);
+    assert_eq!(parse(&input.replace("to=find", "to=other"), &tools).0, 0);
+    assert_eq!(parse(&input.replace("to=find", "to=user"), &tools).0, 0);
+    assert_eq!(parse(&input.replace("</atem:invoke>", ""), &tools).0, 0);
+}
+
+#[test]
+fn glimmer_schema_accepts_only_the_user_recipient() {
+    let mut reader = ScriptText::new(Some("atem"), &json!({"schema":{"type":"object"}}));
+    let mut out = Vec::new();
+    reader.push(
+        " to=self<|message|>plan<|eom|><|start|>assistant to=commentary<|message|>wait<|eom|>",
+        &mut out,
+    );
+    reader.push(
+        "<|start|>assistant bad<|message|>wrong<|eom|><|start|>assistant to=user<|message|>{}<|eot|>",
+        &mut out,
+    );
+    reader.finish(&mut out);
+    assert_eq!(out, vec![Piece::Reasoning("plan".into()), Piece::Text("{}".into())]);
+}

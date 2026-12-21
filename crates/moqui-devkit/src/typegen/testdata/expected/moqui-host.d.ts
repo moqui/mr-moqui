@@ -2514,6 +2514,35 @@ interface MoquiMlGrammar {
     reset(): void;
 }
 
+/** Muse Glimmer 1.5. Contexts share immutable weights and keep separate attention caches. */
+interface MoquiMlGlimmer {
+    readonly plan: string;
+    readonly vision: boolean;
+    encode(bytes: Uint8Array): MoquiTensor;
+    readonly contexts: number;
+    tokenizer(): MoquiMlTokenizer;
+    meta(name: string): unknown;
+    held(): Omit<ReturnType<MoquiMlQwen4["held"]>, "aside">;
+    context(seed: number): MoquiMlGlimmerContext;
+    step(
+        contexts: MoquiMlGlimmerContext[],
+        anchors: number[],
+        options: (MoquiMlSampleOptions & { drafts?: number })[],
+        histories: number[][]
+    ): number[][];
+}
+
+interface MoquiMlGlimmerContext {
+    readonly position: number;
+    forward(ids: ArrayLike<number>, embeds?: MoquiTensor, offset?: number, length?: number): MoquiTensor;
+    step(anchor: number, options: MoquiMlSampleOptions & { drafts?: number }, history: ArrayLike<number>): number[];
+    /** A parked, independent copy of the current prefix, including the draft caches. */
+    snapshot(): MoquiMlGlimmerContext;
+    park(): number;
+    resume(seed?: number): void;
+    dispose(): void;
+}
+
 /** Qwen4, whole in Rust (`ml/qwen4.js`): placed by its own plan over the GPUs and the RAM. */
 interface MoquiMlQwen4 {
     /** What its plan put where. */
@@ -2871,6 +2900,22 @@ interface MoquiMl {
         ): MoquiMlGrammar;
     };
     sample(logits: MoquiTensor, options?: MoquiMlSampleOptions): number | number[];
+    Glimmer: {
+        new (
+            body: string,
+            options?: {
+                draft?: string;
+                vision?: string;
+                max_tokens?: number;
+                contexts?: number;
+                drafts?: number;
+                prefill_chunk?: number;
+                kv_cache?: string;
+                second_device?: string;
+                reserve_mb?: number;
+            },
+        ): MoquiMlGlimmer;
+    };
     Qwen4: {
         new (
             body: string,

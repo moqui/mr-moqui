@@ -826,7 +826,7 @@ type Pairs = Vec<(u32, f32)>;
 /// each row's drafts not yet kept. With a top-k, on a GPU, a top-k there gives each row's candidates (the top-k and the
 /// tokens the penalties count) in one small copy; otherwise, or where those cannot decide (ties at the k-th), a row is
 /// read whole.
-struct Dists<'a> {
+pub(crate) struct Dists<'a> {
     logits: &'a Tensor,
     opts: &'a SampleOptions,
     generated: &'a [u32],
@@ -836,7 +836,12 @@ struct Dists<'a> {
 
 impl<'a> Dists<'a> {
     /// `logits`' rows, their drafts among `drafts`.
-    fn new(logits: &'a Tensor, opts: &'a SampleOptions, generated: &'a [u32], drafts: &[u32]) -> Result<Self> {
+    pub(crate) fn new(
+        logits: &'a Tensor,
+        opts: &'a SampleOptions,
+        generated: &'a [u32],
+        drafts: &[u32],
+    ) -> Result<Self> {
         let mut dists = Dists {
             logits,
             opts,
@@ -879,7 +884,7 @@ impl<'a> Dists<'a> {
     }
 
     /// Row `i`'s distribution, its drafts `extra`.
-    fn row(&self, i: usize, extra: &[u32]) -> Result<Vec<(u32, f32)>> {
+    pub(crate) fn row(&self, i: usize, extra: &[u32]) -> Result<Vec<(u32, f32)>> {
         let mut previous = self.generated.to_vec();
         previous.extend_from_slice(extra);
         if let Some([top, pen]) = self.candidates.as_ref().and_then(|c| c.get(i)) {
@@ -901,7 +906,7 @@ fn row(logits: &Tensor, i: usize) -> Result<Vec<f32>> {
 /// Each row's largest logit's index (of equal ones the first), on the logits' device: on a GPU from each row's 4
 /// highest (`candle_nn::fused::top_k`, a quarter of `argmax`'s time over a vocabulary), the full argmax where those
 /// all tie.
-fn argmax_rows(logits: &Tensor) -> Result<Vec<u32>> {
+pub(crate) fn argmax_rows(logits: &Tensor) -> Result<Vec<u32>> {
     let c = logits
         .as_candle()
         .ok_or_else(|| Error::op(OP, &[("logits", logits)], "needs candle's tensors"))?;

@@ -22,6 +22,8 @@
 //! A reply of JSON that is not such a call is text. A Qwen3 `<think>…</think>` is reasoning. A call's arguments given
 //! as a JSON string are read as the object it holds.
 
+mod atem;
+
 use serde_json::{json, Map, Value as Json};
 
 /// A piece of a reply.
@@ -65,12 +67,15 @@ pub enum ToolFormat {
     Hermes,
     /// Llama 3's JSON reply.
     Llama3,
+    /// Muse Glimmer recipients and ATEM calls.
+    Atem,
 }
 
 impl ToolFormat {
     /// The format a script names (`llama3`), Hermes' otherwise.
     pub fn of(name: Option<&str>) -> ToolFormat {
         match name {
+            Some("atem") => ToolFormat::Atem,
             Some("llama3") => ToolFormat::Llama3,
             _ => ToolFormat::Hermes,
         }
@@ -85,6 +90,8 @@ pub struct ToolText {
     /// The offered tools' names (none: no call is read).
     tools: Vec<String>,
     state: State,
+    pub(crate) schema: bool,
+    channel: atem::Channel,
     buffer: String,
     /// Whitespace held until text follows (dropped before a call and at the end).
     pending_ws: String,
@@ -106,6 +113,8 @@ impl ToolText {
             format,
             tools,
             state: State::Start,
+            schema: false,
+            channel: atem::Channel::default(),
             buffer: String::new(),
             pending_ws: String::new(),
             trim_next: true,
@@ -147,11 +156,19 @@ impl ToolText {
     /// More of the model's text.
     pub fn push(&mut self, text: &str, out: &mut Vec<Piece>) {
         self.buffer.push_str(text);
-        self.scan(false, out);
+        if self.format == ToolFormat::Atem {
+            self.atem(false, out);
+        } else {
+            self.scan(false, out);
+        }
     }
 
     /// The end of the text: what is held is given out (an unclosed call read as far as it goes).
     pub fn finish(&mut self, out: &mut Vec<Piece>) {
+        if self.format == ToolFormat::Atem {
+            self.atem(true, out);
+            return;
+        }
         self.scan(true, out);
         match self.state {
             State::Call => {

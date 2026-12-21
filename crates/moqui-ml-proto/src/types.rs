@@ -504,7 +504,8 @@ impl ModelSpec {
 
 /// A model's own settings over its catalog entry's: an `LlmLocalModel` row's on a server, a `[[model]]` of the
 /// standalone helper's settings file (plans/Candle-Vulkan.md §6, RH3).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct OwnSettings {
     /// A JSON object merged over the entry's settings.
     pub settings: Option<Value>,
@@ -602,12 +603,26 @@ pub struct FitReport {
     pub plan: Option<PlanReport>,
 }
 
+/// The bytes Glimmer would put on one device. The dense model has no routed experts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GlimmerDevice {
+    pub device: String,
+    pub weights: u64,
+    pub global_kv: u64,
+    pub window_kv: u64,
+    pub drafter: u64,
+    pub vision: u64,
+    pub working: u64,
+}
+
 /// What a model that places itself would put where at its settings on this machine now, before it loads (the Built-in
 /// page's preview; `moqui_ml::ops::qwen4::Plan`): the device and its budget, what it puts there, the layers whose
 /// experts stay in RAM, the first layers on a second GPU, and the contexts it holds with their caches. When the plan
 /// refuses, `refused` says why with its numbers and the figures are zero.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glimmer: Option<Vec<GlimmerDevice>>,
     /// The device it would load on (`cuda:0`).
     pub device: String,
     /// What it may use there: its free memory less the reserve, or the configured budget.

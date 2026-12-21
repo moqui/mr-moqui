@@ -1,0 +1,275 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Regression checks for Glimmer's rolling cache, plus opt-in checks with Meta's quantized GGUF (GL1).
+use super::*;
+
+#[test]
+fn rejection_at_window_rollover_restores_every_previous_key() {
+    let mut c = Cache::new(&Device::Cpu, 1, 2, 64, Some(4), 16).unwrap();
+    let rows = |start: usize, n: usize| {
+        let v: Vec<f32> = (start..start + n).flat_map(|i| [i as f32, 0.0]).collect();
+        Tensor::from_vec(v, (n, 1, 2), &Device::Cpu).unwrap()
+    };
+    assert_eq!(
+        c.selection(2, 3).unwrap().unwrap().to_vec2::<u32>().unwrap(),
+        [[0, 1, 2, u32::MAX], [0, 1, 2, 3], [1, 2, 3, 4]]
+    );
+    for (at, n) in [(0, 4), (4, 16), (20, 16), (20, 2), (22, 3)] {
+        let r = rows(at, n);
+        let offset = c.write(at, &r, &r).unwrap();
+        if at == 20 {
+            assert_eq!(offset, 4);
+            let past = c.kv.get(0).unwrap().get(0).unwrap().narrow(0, 0, 4).unwrap();
+            assert_eq!(
+                past.to_vec2::<f32>().unwrap(),
+                rows(16, 4).squeeze(1).unwrap().to_vec2::<f32>().unwrap()
+            );
+            assert_eq!(
+                c.selection(offset, n)
+                    .unwrap()
+                    .unwrap()
+                    .get(0)
+                    .unwrap()
+                    .to_vec1::<u32>()
+                    .unwrap(),
+                [1, 2, 3, 4]
+            );
+        }
+        if at == 22 {
+            assert_eq!(
+                c.selection(offset, n)
+                    .unwrap()
+                    .unwrap()
+                    .get(0)
+                    .unwrap()
+                    .to_vec1::<u32>()
+                    .unwrap(),
+                [3, 4, 5, 6]
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "acceptance: the 15.7 GB Glimmer target, GLIMMER_GGUF and optional GLIMMER_DEVICE"]
+fn real_glimmer() {
+    let path = std::env::var("GLIMMER_GGUF").unwrap();
+    let mut cfg = Config {
+        int4: std::env::var_os("GLIMMER_INT4").is_some(),
+        ..Default::default()
+    };
+    if let Ok(name) = std::env::var("GLIMMER_DEVICE") {
+        let dev = crate::device::device(crate::device::DeviceKind::parse(&name).unwrap()).unwrap();
+        cfg.device = dev.as_candle().unwrap().clone();
+        if let Some(second) = crate::device::other_gpus(&dev).first() {
+            cfg.second = Some((second.as_candle().unwrap().clone(), 20));
+        }
+    }
+    let model = Glimmer::load(Path::new(&path), cfg).unwrap();
+    let draft = std::env::var("GLIMMER_DRAFT").ok();
+    let model = if let Some(file) = &draft {
+        model.with_draft(Path::new(file)).unwrap()
+    } else {
+        model
+    };
+    let tok = crate::tokenizer::Tokenizer::from_gguf(&model.metadata).unwrap();
+    let input = std::env::var("GLIMMER_INPUT").unwrap_or_else(|_| "The capital of France is".into());
+    let ids = tok.encode(&input, true).unwrap();
+    eprintln!("prompt {} {:?}", ids.len(), &ids[..ids.len().min(16)]);
+    let mut ctx = model.context().unwrap();
+    let start = std::time::Instant::now();
+    let mut logits = None;
+    for chunk in ids.chunks(512) {
+        logits = Some(model.forward(&mut ctx, chunk, false).unwrap());
+    }
+    let mut logits = logits.unwrap();
+    eprintln!("prefill {:?}", start.elapsed());
+    let start = std::time::Instant::now();
+    let mut output = vec![];
+    let mut scores = vec![];
+    for _ in 0..8 {
+        let vals = logits.get(0).unwrap().to_vec1::<f32>().unwrap();
+        let (id, value) = vals.iter().enumerate().max_by(|(_, x), (_, y)| x.total_cmp(y)).unwrap();
+        assert!(value.is_finite());
+        eprintln!("token {id} logit {value}");
+        scores.push(*value);
+        output.push(id as u32);
+        logits = model.forward(&mut ctx, &[id as u32], false).unwrap();
+    }
+    eprintln!("answer {:?}", tok.decode(&output, false).unwrap());
+    eprintln!("decode {:?}", start.elapsed());
+    if input == "The capital of France is" {
+        assert_eq!(ids, [200000, 954, 7963, 323, 11698, 373]);
+    }
+    // llama.cpp 08c00f2 on Meta's Q4_K weights, full prompt with eight single-token greedy steps.
+    let reference = if input == "The capital of France is" {
+        Some([17.8, 18.2741, 15.9765, 18.3388, 19.481, 17.0811, 19.4926, 18.6187])
+    } else if input == format!("{} The capital of France is", " A".repeat(2048)) {
+        assert_eq!(ids.len(), 2054);
+        Some([17.4817, 18.2746, 16.8207, 17.566, 19.1542, 17.5955, 19.1485, 17.0896])
+    } else {
+        None
+    };
+    if let Some(reference) = reference {
+        assert_eq!(output, [13796, 26, 589, 7963, 323, 11698, 373, 13796]);
+        for (score, expected) in scores.iter().zip(reference) {
+            assert!((score - expected).abs() < 0.25, "{score} vs {expected}");
+        }
+    }
+    if draft.is_some() {
+        let mut ctx = model.context().unwrap();
+        for chunk in ids.chunks(512) {
+            model.forward(&mut ctx, chunk, false).unwrap();
+        }
+        ctx.park().unwrap();
+        model.resume(&mut ctx).unwrap();
+        let mut got = vec![output[0]];
+        let mut rng = crate::ops::Sampler::new(0);
+        let opts = crate::ops::SampleOptions {
+            temperature: 0.0,
+            ..Default::default()
+        };
+        let limit = std::env::var("GLIMMER_DECODE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(output.len());
+        let start = std::time::Instant::now();
+        let mut steps = 0;
+        while got.len() < limit {
+            steps += 1;
+            let more = model
+                .step(&mut ctx, *got.last().unwrap(), 15, &opts, &got, &mut rng)
+                .unwrap();
+            eprintln!("verified {more:?}");
+            got.extend_from_slice(&more);
+        }
+        eprintln!(
+            "{} verified tokens in {steps} blocks in {:?}",
+            got.len() - 1,
+            start.elapsed()
+        );
+        assert_eq!(&got[..output.len()], &output);
+    }
+}
+
+#[test]
+fn int4_pages_commit_only_the_verified_rows_and_preserve_a_native_tail() {
+    let mut c = Cache::compact(&Device::Cpu, 1, 32, 16).unwrap();
+    let rows = |n: usize, v: f32| Tensor::full(v, (n, 1, 32), &Device::Cpu).unwrap();
+    let write = |c: &mut Cache, at: usize, n: usize, v: f32| {
+        assert_eq!(c.write(at, &rows(n, v), &rows(n, -v)).unwrap(), at);
+    };
+    write(&mut c, 0, 14, 1.0);
+    write(&mut c, 14, 2, 2.0);
+    // Reject one row. Only 15 rows may be compressed when the next call begins.
+    write(&mut c, 15, 16, 3.0);
+    write(&mut c, 17, 15, 4.0);
+    let full = c.attention(32).unwrap();
+    assert_eq!(full.dims(), [2, 1, 32, 32]);
+    for (at, expected) in [(0, 1.), (13, 1.), (14, 2.), (15, 3.), (16, 3.), (17, 4.), (31, 4.)] {
+        for side in 0..=1 {
+            let got = full
+                .get(side)
+                .unwrap()
+                .get(0)
+                .unwrap()
+                .get(at)
+                .unwrap()
+                .get(0)
+                .unwrap()
+                .to_scalar::<f32>()
+                .unwrap();
+            assert_eq!(got, if side == 0 { expected } else { -expected });
+        }
+    }
+    assert_eq!(c.bytes(), 16 * 2 * 32 * 4 + 17 * 2 * 20);
+}
+
+#[test]
+fn only_global_cache_scales_with_context() {
+    use serde_json::json;
+    let plan = |tokens: u64, kv: &str| {
+        let conf = json!({"max_tokens":tokens,"contexts":2,"kv_cache":kv});
+        let (_, report) = placement::plan(&conf, &crate::tensor::Device::Cpu, &[], true, true).unwrap();
+        assert_eq!(report.device_layers, 52);
+        assert_eq!(report.contexts, 2);
+        report.glimmer.unwrap().remove(0)
+    };
+    let small = plan(8192, "auto");
+    let big = plan(131072, "auto");
+    assert_eq!(small.window_kv, big.window_kv);
+    assert_eq!(small.drafter, big.drafter);
+    assert_eq!(big.global_kv, 16 * small.global_kv);
+    let quantized = plan(131072, "int4");
+    assert_eq!(big.window_kv, quantized.window_kv);
+    assert!(quantized.global_kv < big.global_kv / 4);
+    for bad in [
+        json!({"contexts":0}),
+        json!({"prefill_chunk":99999}),
+        json!({"kv_cache":"unknown"}),
+    ] {
+        assert!(placement::plan(&bad, &crate::tensor::Device::Cpu, &[], false, false).is_err());
+    }
+}
+
+#[test]
+fn parking_copies_only_live_rows_and_restores_the_reserved_capacity() {
+    let mut cache = Cache::new(&Device::Cpu, 1, 2, 2048, None, 16).unwrap();
+    let row = Tensor::from_vec(vec![1f32, 2.], (1, 1, 2), &Device::Cpu).unwrap();
+    let full = cache.bytes();
+    cache.write(0, &row, &row).unwrap();
+    cache.park(1).unwrap();
+    assert_eq!(cache.bytes(), 16);
+    cache.move_to(&Device::Cpu).unwrap();
+    assert_eq!(cache.bytes(), full);
+    cache.write(1, &row, &row).unwrap();
+    assert_eq!(
+        cache
+            .kv
+            .get(0)
+            .unwrap()
+            .get(0)
+            .unwrap()
+            .narrow(0, 0, 2)
+            .unwrap()
+            .to_vec2::<f32>()
+            .unwrap(),
+        [[1., 2.], [1., 2.]]
+    );
+}
+
+#[test]
+fn a_parked_prompt_survives_window_rollover_and_rejected_drafts() {
+    let mut c = Cache::new(&Device::Cpu, 1, 32, 64, Some(4), 16).unwrap();
+    let rows = |n: usize, v: f32| Tensor::full(v, (n, 1, 32), &Device::Cpu).unwrap();
+    let initial = rows(20, 1.);
+    c.write(0, &initial, &initial).unwrap();
+    let mut copy = c.snapshot(20).unwrap();
+    let updated = rows(16, 2.);
+    c.write(20, &updated, &updated).unwrap();
+    let retry = rows(2, 3.);
+    c.write(21, &retry, &retry).unwrap();
+    copy.move_to(&Device::Cpu).unwrap();
+    assert!(copy
+        .kv
+        .flatten_all()
+        .unwrap()
+        .to_vec1::<f32>()
+        .unwrap()
+        .iter()
+        .all(|x| *x == 1.));
+    assert_eq!(copy.write(20, &retry, &retry).unwrap(), 4);
+    assert_eq!(c.write(23, &retry, &retry).unwrap(), 7);
+}

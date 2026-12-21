@@ -294,6 +294,18 @@ D35, D40); the catalog sets it for both.
 A model whose forward pass, sampling and drafting run whole in Rust, the script rendering, keeping and streaming
 (plans/Qwen4-Local.md §5; `ml/qwen4.js`).
 
+- `new ec.ml.Glimmer(body, options)` opens the Muse Glimmer target GGUF. Options include `draft`,
+  `vision`, `max_tokens`, `contexts`, `kv_cache`, `second_device` and `prefill_chunk`. See
+  `framework/ml/glimmer.js` for template and ATEM handling. `tokenizer()`, `meta(name)`, `plan`,
+  `contexts` and `held()` describe the loaded model. When `vision` is true, `encode(bytes)` produces
+  image embeddings. Each `context(seed)` owns its own position and attention state. `forward(ids,
+  embeds?, offset?, length?)` returns the next-token logits. `step(anchor, options, history)` verifies
+  drafts and returns accepted tokens and the correction or bonus token. The model's `step(contexts,
+  anchors, options, histories)` combines target verification for concurrent callers. A context's
+  `snapshot()` makes an independent parked copy of just its live prefix, including the drafter's
+  state. Use `park()` to move a context to host memory and report its bytes, `resume(seed?)` to
+  restore it, and `dispose()` to release it.
+
 - `new ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
   cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads, vision})`: Qwen4 (`qwen4exp`) from its body's and its
   engram's GGUF, placed by its own plan on `device` (the session's by default), `second_device` (`auto`, the default:

@@ -204,6 +204,7 @@ pub fn report(plan: &Plan, config: &PlacementConfig) -> PlanReport {
         (KvCache::Auto, false) | (KvCache::F32, _) => "f32",
     };
     PlanReport {
+        glimmer: None,
         device: config.device.clone(),
         budget: plan.budget,
         fixed: plan.fixed,

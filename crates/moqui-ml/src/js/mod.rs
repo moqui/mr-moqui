@@ -46,6 +46,7 @@ mod decoder;
 mod files;
 mod functional;
 mod generate;
+mod glimmer;
 mod library;
 mod memory;
 mod nn;
@@ -194,6 +195,8 @@ pub(crate) struct Protos {
     pub kv_cache: ObjectRef,
     pub sampler: ObjectRef,
     pub grammar: ObjectRef,
+    pub glimmer: ObjectRef,
+    pub glimmer_context: ObjectRef,
     pub qwen4: ObjectRef,
     pub qwen4_context: ObjectRef,
     pub qwen4_parked: ObjectRef,
@@ -450,6 +453,8 @@ fn install_on(context: &mut Context, env: MlEnv) -> JsResult<()> {
         kv_cache: new_proto(context)?,
         sampler: new_proto(context)?,
         grammar: new_proto(context)?,
+        glimmer: new_proto(context)?,
+        glimmer_context: new_proto(context)?,
         qwen4: new_proto(context)?,
         qwen4_context: new_proto(context)?,
         qwen4_parked: new_proto(context)?,
@@ -490,6 +495,7 @@ fn install_on(context: &mut Context, env: MlEnv) -> JsResult<()> {
     define(context, &ml_obj, "nn", Value::Object(nn_obj))?;
     weights::install(context, &ml, &ml_obj)?;
     generate::install(context, &ml, &ml_obj)?;
+    glimmer::install(context, &ml, &ml_obj)?;
     qwen4::install(context, &ml, &ml_obj)?;
     tokens::install(context, &ml, &ml_obj)?;
     files::install(context, &ml, &ml_obj)?;

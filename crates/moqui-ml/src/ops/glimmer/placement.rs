@@ -1,0 +1,214 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! Whole-layer placement for the catalog's Muse Glimmer 1.5 30B Q4_K files (GL1/GL3). The same calculation
+//! drives the preview and loader. The target alone uses a global cache, the drafter keeps local windows only.
+
+use super::Config;
+use crate::device::{device, device_name, gpu_memory, DeviceKind};
+use crate::error::{Error, Result};
+use crate::tensor::Device;
+use moqui_ml_proto::types::{GlimmerDevice, PlanReport};
+use serde_json::Value;
+
+const MIB: u64 = 1024 * 1024;
+const HEAD: u64 = 202048 * 6656 * 144 / 256;
+const BODY: u64 = 15_686_273_440;
+const DRAFT: u64 = 1_883_980_192;
+const LAYER: u64 = (BODY - 2 * HEAD) / 52;
+
+pub(crate) fn total(d: &GlimmerDevice) -> u64 {
+    d.weights + d.global_kv + d.window_kv + d.working + d.drafter + d.vision
+}
+
+fn budget(dev: &Device, others: &[(String, i64)], reserve: u64) -> Result<u64> {
+    if dev.is_cpu() {
+        return Ok(u64::MAX);
+    }
+    let name = device_name(dev);
+    let free = gpu_memory(dev)
+        .and_then(|m| m.available_bytes)
+        .ok_or_else(|| Error::Device(format!("no memory reading for {name}")))?;
+    let taken = others
+        .iter()
+        .filter(|(on, _)| on == &name)
+        .fold(0i64, |sum, (_, n)| sum.saturating_add(*n));
+    Ok(free
+        .saturating_add_signed(taken.saturating_neg())
+        .saturating_sub(reserve))
+}
+
+/// Glimmer uses groups of 32 in an asymmetric INT4 cache with two half precision coefficients per group.
+/// The transfer scratch holds one unpacked global layer on each device. A rejected draft rewinds within
+/// the active chunk on each layer, so no committed chunk ever has to be repacked.
+pub(crate) fn plan(
+    settings: &Value,
+    dev: &Device,
+    others: &[(String, i64)],
+    draft: bool,
+    vision: bool,
+) -> Result<(Config, PlanReport)> {
+    let number = |name: &str, default: u64, low: u64, high: u64| -> Result<u64> {
+        let Some(n) = settings.get(name) else {
+            return Ok(default);
+        };
+        match n.as_f64() {
+            Some(n) if n.fract() == 0.0 && n >= low as f64 && n <= high as f64 => Ok(n as u64),
+            _ => Err(Error::invalid(
+                "Glimmer",
+                format!("{name} must be an integer in {low}..={high}"),
+            )),
+        }
+    };
+    let context = number("max_tokens", 8192, 1, 1048576)?;
+    let chunk = number("prefill_chunk", 512, 16, 4096)?;
+    let contexts = number("contexts", 1, 1, 16)?;
+    let reserve = number("reserve_mb", 512, 0, 65536)? * MIB;
+    let name = device_name(dev);
+    let body_budget = budget(dev, others, reserve)?;
+    let unit = if dev.is_cpu() { 4 } else { 2 };
+    let local = unit * 512 * context.min(2048 + chunk) * contexts;
+    let int4 = match settings.get("kv_cache").and_then(Value::as_str).unwrap_or("auto") {
+        "auto" | "f16" => false,
+        "int4" => true,
+        other => return Err(Error::invalid("Glimmer", format!("unknown global cache type {other}"))),
+    };
+    let global = contexts
+        * if int4 {
+            512 * (context * 20 / 32 + unit * chunk)
+        } else {
+            512 * unit * context
+        };
+    let device_size = |device: String, n: u64, full: u64, weights: u64, main: bool| {
+        GlimmerDevice {
+            device,
+            weights,
+            window_kv: (n - full) * local,
+            global_kv: full * global,
+            // BF16 selector tables and conv projections are expanded to f32 on load.
+            drafter: if main && draft {
+                DRAFT + 448 * MIB + 5 * local * 4
+            } else {
+                0
+            },
+            vision: if main && vision { 2 * 1024 * MIB } else { 0 },
+            working: 512 * MIB + chunk * 512 * 1024 + if int4 { context * 512 * unit } else { 0 },
+        }
+    };
+    let used = |split: u64| {
+        device_size(
+            name.clone(),
+            52 - split,
+            13 - split / 4,
+            BODY - split * LAYER - if split > 0 { HEAD } else { 0 },
+            true,
+        )
+    };
+    let mut report = PlanReport {
+        device: name.clone(),
+        context: context as usize,
+        contexts: contexts as usize,
+        layers: 52,
+        budget: if dev.is_cpu() { 0 } else { body_budget },
+        kv_cache: (if int4 {
+            "int4"
+        } else if dev.is_cpu() {
+            "f32"
+        } else {
+            "f16"
+        })
+        .to_string(),
+        ..Default::default()
+    };
+    let mut split = None;
+    let mut info = vec![];
+    if total(&used(0)) > body_budget {
+        let other = match settings.get("second_device").and_then(Value::as_str) {
+            Some("none" | "") => None,
+            None | Some("auto") => crate::device::other_gpus(dev).first().map(device_name),
+            Some(name) => Some(name.to_string()),
+        };
+        if let Some(second) = other {
+            let second = device(DeviceKind::parse(&second)?)?;
+            if !(second.is_cuda() && dev.is_cuda() || second.is_vulkan() && dev.is_vulkan())
+                || device_name(&second) == name
+            {
+                return Err(Error::invalid(
+                    "Glimmer",
+                    "a split needs two different CUDA or two different Vulkan GPUs",
+                ));
+            }
+            let b = budget(&second, others, reserve)?;
+            let other_size = |n: u64| device_size(device_name(&second), n, n / 4, HEAD + n * LAYER, false);
+            let candidate = (1..52)
+                .filter(|&n| total(&used(n)) <= body_budget && total(&other_size(n)) <= b)
+                .min_by_key(|&n| total(&used(n)).abs_diff(total(&other_size(n))));
+            if let Some(n) = candidate {
+                let device = other_size(n);
+                report.second_layers = n as usize;
+                report.second_budget = b;
+                report.second_used = total(&device);
+                report.second_free = b - report.second_used;
+                report.second_device = Some(device.device.clone());
+                split = Some((
+                    second.as_candle().cloned().unwrap_or(candle_core::Device::Cpu),
+                    n as usize,
+                ));
+                info.push(device);
+            }
+        }
+    }
+    let body = used(report.second_layers as u64);
+    report.fixed = total(&body);
+    report.device_layers = 52 - report.second_layers;
+    if vision {
+        report.vision = Some(name.clone())
+    }
+    if report.fixed > body_budget {
+        if vision {
+            let (cfg, mut text) = plan(settings, dev, others, draft, false)?;
+            text.text.push_str(", image tower omitted for lack of room");
+            return Ok((cfg, text));
+        }
+        report.refused = Some(format!(
+            "Glimmer needs {} MiB on one device, {} has {} MiB available and no fitting split was found",
+            report.fixed / MIB,
+            name,
+            body_budget / MIB
+        ));
+    }
+    report.device_free = report.budget.saturating_sub(report.fixed);
+    info.insert(0, body);
+    report.cache = info.iter().map(|d| d.global_kv + d.window_kv).sum();
+    report.text = format!(
+        "Glimmer, {contexts} × {context} tokens, {} global cache, {}",
+        report.kv_cache,
+        info.iter()
+            .map(|d| format!("{} {} MiB", d.device, total(d) / MIB))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    report.glimmer = Some(info);
+    Ok((
+        Config {
+            device: dev.as_candle().cloned().unwrap_or(candle_core::Device::Cpu),
+            second: split,
+            context: context as usize,
+            chunk: chunk as usize,
+            int4,
+            map_weights: true,
+        },
+        report,
+    ))
+}

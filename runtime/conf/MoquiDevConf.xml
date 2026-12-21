@@ -178,6 +178,16 @@
             <reasoning level="high">{"output_config":{"effort":"high"}}</reasoning>
             <reasoning level="max">{"output_config":{"effort":"xhigh"}}</reasoning>
         </model>
+        <!-- Native Glimmer, with the same sampling and effort as muse-glimmer on llama.cpp below. -->
+        <model id="glimmer" endpoint="local" name="muse-glimmer-1.5-30b-int4" tier="balanced" context-window="131072"
+                max-output="16000" temperature="1.0">
+            <api-config>{"top_p":0.95,"top_k":64,"min_p":0}</api-config>
+            <reasoning level="none">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="medium">{"reasoning_effort":"medium"}</reasoning>
+            <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
+            <reasoning level="max">{"reasoning_effort":"xhigh"}</reasoning>
+        </model>
         <!-- Qwen4 35B-A3B on the built-in engine (the framework's local endpoint, the catalog's
             qwen4-35b-a3b-ud-q4_k_xl in runtime/models), for the dev instance and the live agent evals (its id is their
             llm-profile name): the CUDA helper (moq build with ml-helper cuda) on two 16 GB GPUs. Its chat template's

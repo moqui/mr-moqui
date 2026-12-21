@@ -228,6 +228,23 @@ fn gguf_pipelines_follow_their_pre_tokenizer_and_flags() {
 }
 
 #[test]
+fn glimmer_recognizes_whole_words_and_only_inserts_bos_when_requested() {
+    let (mut target, bos) = tiny_gguf("inkling2");
+    target.insert("tokenizer.ggml.add_bos_token".into(), Value::Bool(true));
+    target.insert("tokenizer.ggml.bos_token_id".into(), Value::U32(bos));
+    let tok = Tokenizer::from_gguf(&target).unwrap();
+    assert_eq!(tok.encode("zzq", true).unwrap(), [bos, bos + 1]);
+    assert_eq!(tok.encode("<|im_start|>zzq", false).unwrap(), [bos, bos + 1]);
+    let sample = "HTTPclient isn't e\u{301} 12345";
+    assert_eq!(tok.decode(&tok.encode(sample, false).unwrap(), false).unwrap(), sample);
+    let (head, _) = tiny_gguf("llama4");
+    assert_eq!(
+        Tokenizer::from_gguf(&head).unwrap().encode("zzq", false).unwrap().len(),
+        3
+    );
+}
+
+#[test]
 fn a_tokenizer_config_asking_for_bos_adds_it() {
     let tiny = dir("tokenizer").join("tiny");
     let scratch = std::env::temp_dir().join(format!("moqui-ml-{}-bos", std::process::id()));

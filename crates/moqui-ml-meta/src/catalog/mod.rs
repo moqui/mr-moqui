@@ -335,6 +335,8 @@ pub struct CatalogEntry {
     /// The family it is a variant of (plans/archive/ML-Helper.md §2.2): a binding naming the family resolves to a
     /// variant.
     pub family: Option<String>,
+    /// Groups comparable choices on the setup screen only. Never used for runtime resolution.
+    pub comparison_group: Option<String>,
     /// The devices it is meant for among its family's variants; empty is both.
     pub devices: Vec<DeviceHint>,
     /// The device classes ([`DEVICE_CLASSES`]) it keeps up on, for its family; empty is every one.
@@ -587,6 +589,8 @@ struct RawEntry {
     #[serde(default)]
     family: Option<String>,
     #[serde(default)]
+    comparison_group: Option<String>,
+    #[serde(default)]
     devices: Vec<DeviceHint>,
     #[serde(default)]
     keeps_up_on: Vec<String>,
@@ -727,6 +731,9 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
             return Err(format!("dtype '{dtype}': f32, f16 or bf16"));
         }
     }
+    if let Some(group) = &raw.comparison_group {
+        check_id(group).map_err(|e| format!("comparison_group: {e}"))?;
+    }
     if let Some(family) = &raw.family {
         check_id(family).map_err(|e| format!("family: {e}"))?;
     }
@@ -769,6 +776,7 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
             .unwrap_or(DEFAULT_WORKING_MB)
             .saturating_mul(1024 * 1024),
         family: raw.family,
+        comparison_group: raw.comparison_group,
         devices,
         keeps_up_on,
         settings_offered: raw.settings_offered,

@@ -154,14 +154,14 @@ impl ScriptText {
     /// `info`'s `tool_format`); with no tools offered no call is read, whatever the format.
     pub fn new(format: Option<&str>, options: &Json) -> Self {
         let tools = offered_tools(options);
-        let format = if tools.is_empty() {
+        let format = if tools.is_empty() && format != Some("atem") {
             ToolFormat::Hermes
         } else {
             ToolFormat::of(format)
         };
-        Self {
-            parser: ToolText::new(format, tools).with_schemas(options.get("tools")),
-        }
+        let mut parser = ToolText::new(format, tools).with_schemas(options.get("tools"));
+        parser.schema = !options["schema"].is_null();
+        Self { parser }
     }
 
     /// More of the model's text.

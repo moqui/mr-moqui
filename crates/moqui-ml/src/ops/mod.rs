@@ -27,6 +27,7 @@ pub mod batch_norm;
 pub mod conv;
 pub mod decoder;
 pub mod einsum;
+pub mod glimmer;
 pub mod interpolate;
 pub mod kv_cache;
 pub mod linear;

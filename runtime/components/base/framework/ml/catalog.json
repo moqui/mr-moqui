@@ -831,7 +831,97 @@
       }
     },
     {
+      "id": "muse-glimmer-1.5-30b-int4",
+      "mode": "chat",
+      "name": "Muse Glimmer 1.5 30B (INT4 Q4_K)",
+      "description": "Meta's dense 30B model with DFlash-2, ATEM tools, reasoning and optional images. The built-in engine can split the weights across two CUDA or Vulkan GPUs. Global attention uses one layer in four. The others keep a 2048-token window.",
+      "script": "component://framework/ml/glimmer.js",
+      "settings": {
+        "places_itself": true,
+        "max_tokens": 131072,
+        "contexts": 1,
+        "kv_cache": "auto",
+        "second_device": "auto",
+        "drafts": 15,
+        "top_k": 64,
+        "batches": true
+      },
+      "repository": "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+      "revision": "916bf4e6737f6e99751310a7d4c569f21da516aa",
+      "files": [
+        {
+          "path": "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "sha256": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+          "size": 15686273440
+        },
+        {
+          "path": "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "sha256": "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2",
+          "size": 1883980192
+        }
+      ],
+      "vision": {
+        "path": "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+        "url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+        "sha256": "7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827",
+        "size": 1664293760
+      },
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "Muse Glimmer 1.5 30B by Meta Superintelligence Labs (Apache-2.0), in Meta's GGUF format",
+      "notice": "Meta intends Muse Glimmer for adults (18+). Its policy prohibits harmful, deceptive, illegal and rights-infringing uses and calls for disclosure of known risks to end users. Before downloading, read the full Muse Glimmer Usage Policy at https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B/blob/main/USAGE_POLICY.md",
+      "languages": [
+        "en"
+      ],
+      "devices": [
+        "gpu",
+        "cpu"
+      ],
+      "keeps_up_on": ["cuda"],
+      "working_memory_mb": 4096,
+      "settings_offered": [
+        {"name": "contexts", "title": "Concurrent contexts", "type": "integer", "min": 1, "max": 16, "description": "Each conversation has independent global and window caches."},
+        {"name": "kv_cache", "title": "Global cache precision", "type": "choice", "choices": ["auto", "f16", "int4"], "description": "Auto uses FP16 on GPUs and FP32 on the CPU. Experimental INT4 compresses completed global key and value blocks and may change output."},
+        {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["auto", "none", "cuda:0", "cuda:1", "cuda:2", "cuda:3", "vulkan:0", "vulkan:1", "vulkan:2", "vulkan:3"], "description": "Auto places whole decoder layers on another GPU of the same backend if needed."},
+        {"name": "drafts", "title": "DFlash-2 proposals per step", "type": "integer", "min": 0, "max": 15, "description": "Zero skips loading the drafter. The target verifies every proposal."},
+        {"name": "vision", "title": "Images", "type": "boolean", "unset": "when the vision file is present", "description": "Load the image tower when its optional file is installed."},
+        {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "RAM for saved conversations. Zero disables reuse."},
+        {"name": "prefill_chunk", "title": "Prompt chunk (tokens)", "type": "integer", "min": 16, "max": 4096, "description": "Maximum prompt tokens per step. Defaults to 512."},
+        {"name": "reserve_mb", "title": "GPU reserve (MiB)", "type": "integer", "min": 0, "max": 65536, "description": "Space on each GPU left for the driver and other applications. Defaults to 512 MiB."},
+        {"name": "reasoning_effort", "title": "Reasoning effort", "type": "choice", "choices": ["low", "medium", "high", "xhigh"], "description": "Default low. The model always supports reasoning."},
+        {"name": "temperature", "type": "number", "min": 0, "max": 2, "description": "Default 1. Set 0 for greedy sampling."},
+        {"name": "top_k", "title": "Sampling candidates", "type": "integer", "min": 0, "max": 1000, "description": "Limits sampling to the most likely tokens. Zero disables the limit."},
+        {"name": "top_p", "type": "number", "min": 0, "max": 1, "description": "Sample from the tokens covering this much probability."}
+      ],
+      "agent": {
+        "tier": "balanced",
+        "max_output": 16000,
+        "reasoning": {
+          "none": {
+            "reasoning_effort": "low"
+          },
+          "low": {
+            "reasoning_effort": "low"
+          },
+          "medium": {
+            "reasoning_effort": "medium"
+          },
+          "high": {
+            "reasoning_effort": "high"
+          },
+          "max": {
+            "reasoning_effort": "xhigh"
+          }
+        }
+      }
+    },
+    {
       "id": "qwen4-35b-a3b-ud-q4_k_xl",
+      "comparison_group": "qwen4-35b-a3b",
       "mode": "chat",
       "name": "Qwen4 35B-A3B (UD-Q4_K_XL)",
       "description": "A large mixture-of-experts chat model (35B weights, about 3B active a token) at about 4.5 bits, for tool use, coding and long documents: on one or two CUDA GPUs of 16 GB, the experts that do not fit in RAM, its multi-token prediction drafting 2 tokens a step. 131072 tokens of context by default; 262144 with the fp8 cache (kv_cache) on two GPUs. As many conversations as the GPUs hold beside the weights stay there (contexts), and those past them are parked in RAM (parked_mb) and resumed when they go on. Sampling at the model card's settings, by thinking or not.",
@@ -935,6 +1025,7 @@
     },
     {
       "id": "qwen4-35b-a3b-ud-iq4_nl",
+      "comparison_group": "qwen4-35b-a3b",
       "mode": "chat",
       "name": "Qwen4 35B-A3B (UD-IQ4_NL)",
       "description": "Qwen4-35B-A3B at about 4 bits, for a Mac with 32 GB of memory: whole on its GPU (Metal), 65536 tokens of context with the fp8 cache. It drafts no tokens (mtp_drafts), which on an M1 Pro gains a tenth on reasoning and loses a third on prose. A larger machine or a pair of CUDA GPUs runs the UD-Q4_K_XL variant, with more context. Sampling at the model card's settings, by thinking or not.",
@@ -1038,6 +1129,7 @@
     },
     {
       "id": "qwen4-35b-a3b-ud-q3_k_xl",
+      "comparison_group": "qwen4-35b-a3b",
       "mode": "chat",
       "name": "Qwen4 35B-A3B (UD-Q3_K_XL)",
       "description": "Qwen4-35B-A3B at 3 to 4 bits, for a Mac with 32 GB of memory: whole on its GPU (Metal), 65536 tokens of context with the fp8 cache, in 2 GB less than the UD-IQ4_NL variant at about its speed (the GSQ-RCO IQ3_S variant takes 3 GB less again). It drafts no tokens (mtp_drafts). Sampling at the model card's settings, by thinking or not.",
@@ -1141,6 +1233,7 @@
     },
     {
       "id": "qwen4-35b-a3b-gsq-rco-iq3_s",
+      "comparison_group": "qwen4-35b-a3b",
       "mode": "chat",
       "name": "Qwen4 35B-A3B (GSQ-RCO IQ3_S)",
       "description": "Qwen4-35B-A3B at about 3.5 bits, ISTA-DASLab's GSQ-RCO quantization, for a Mac with 32 GB of memory that runs other things beside it: whole on its GPU (Metal), 65536 tokens of context with the fp8 cache, in 5 GB less than the UD-IQ4_NL variant, and a little slower. On a CUDA or Vulkan GPU of 16 GB (tested on NVIDIA cards) all but a few layers' experts fit on the card, where UD-Q4_K_XL keeps about 20 in RAM. It drafts no tokens (mtp_drafts). Sampling at the model card's settings, by thinking or not.",

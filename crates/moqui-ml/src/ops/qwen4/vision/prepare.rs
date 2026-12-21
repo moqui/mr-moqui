@@ -252,6 +252,14 @@ fn resize_columns(rgb: &[u8], width: usize, from: usize, to: usize) -> Vec<u8> {
     out
 }
 
+/// Share the decoder's format checks, EXIF handling and memory permit with models
+/// that have a different patch grid and resize filter. Keep the permit through resize.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) fn with_decoded<T>(bytes: &[u8], resize: impl FnOnce(Vec<u8>, usize, usize) -> Result<T>) -> Result<T> {
+    let (pixels, _permit) = decode(bytes, &ImageLimits::default())?;
+    resize(pixels.rgb, pixels.width, pixels.height)
+}
+
 #[cfg(test)]
 #[path = "prepare_tests.rs"]
 mod tests;

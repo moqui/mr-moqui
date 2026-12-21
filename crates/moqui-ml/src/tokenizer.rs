@@ -52,6 +52,9 @@ pub const QWEN35_SPLIT: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?
 /// Llama 3's split (llama.cpp's `llama-bpe`): as Qwen2's with digits in runs of up to three.
 pub const LLAMA3_SPLIT: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
+/// Muse Glimmer and its DFlash2 head use the GPT-4o split. Only the target bypasses merges for whole words.
+const GLIMMER_SPLIT: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
 /// GPT-2's own split, which tokenizers' byte level applies with `use_regex`.
 pub const GPT2_SPLIT: &str = r"'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+";
 
@@ -400,6 +403,11 @@ impl Tokenizer {
             Some("qwen2") => BpePipeline::qwen2(),
             Some("qwen35") => BpePipeline::qwen35(false),
             Some("qwen4") => BpePipeline::qwen35(true),
+            Some("inkling2" | "llama4") => BpePipeline {
+                split: GLIMMER_SPLIT,
+                ignore_merges: pre == Some("inkling2"),
+                ..BpePipeline::gpt2()
+            },
             Some("llama-bpe") | Some("llama3") => BpePipeline::llama3(),
             Some("gpt2") | Some("default") | None => BpePipeline::gpt2(),
             Some(other) => {

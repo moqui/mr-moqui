@@ -142,14 +142,14 @@ pub(crate) fn map_file(file: &File) -> std::io::Result<Arc<Mmap>> {
 /// Where a GGUF file's tensors are read from: its map for tensors on the CPU and Metal, which borrow their blocks from
 /// it, or the file for another GPU's, read and uploaded (read through a map, their pages would stay mapped in the
 /// process).
-enum Source {
+pub(crate) enum Source {
     Mapped(Arc<Mmap>),
     Read(File),
 }
 
 impl Source {
     /// The file at `path` and its header, then mapped when `device` borrows from a map and mapping is on ([`map_for`]).
-    fn open(path: &Path, device: &candle_core::Device, map_weights: bool) -> Result<(Content, Source)> {
+    pub(crate) fn open(path: &Path, device: &candle_core::Device, map_weights: bool) -> Result<(Content, Source)> {
         let mut file = File::open(path).map_err(|e| Error::io(path, e))?;
         let content = Content::read(&mut file).map_err(|e| Error::format(path, e))?;
         if let Some(map) = borrows(device).then(|| map_for(path, &file, map_weights)).flatten() {
@@ -159,7 +159,12 @@ impl Source {
     }
 
     /// The tensor `info` (its data at `offset` in the file) on `device`: borrowed from the map where there is one.
-    fn read(&mut self, info: &TensorInfo, offset: u64, device: &candle_core::Device) -> candle_core::Result<QTensor> {
+    pub(crate) fn read(
+        &mut self,
+        info: &TensorInfo,
+        offset: u64,
+        device: &candle_core::Device,
+    ) -> candle_core::Result<QTensor> {
         match self {
             Source::Mapped(map) => info.read_mapped(map, offset, device),
             Source::Read(file) => info.read(file, offset, device),

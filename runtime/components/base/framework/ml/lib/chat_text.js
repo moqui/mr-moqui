@@ -53,6 +53,7 @@ function ids_of(value) {
 // (`<function=name><parameter=p>value</parameter></function>`, Qwen3-Coder's and Qwen4's) before Hermes' JSON in them.
 function tool_format(template) {
     if (!template) return null
+    if (template.includes("<atem:invoke") && template.includes("<|message|>")) return "atem"
     if (template.includes("<tool_call>") && template.includes("<function=")) return "qwen_xml"
     if (template.includes("<tool_call>")) return "hermes"
     if (template.includes("<|python_tag|>") || (template.includes("ipython") && template.includes("parameters")))
@@ -61,8 +62,12 @@ function tool_format(template) {
 }
 
 // A RegExp of every added token's text (the longest first), or null.
-function added_pattern(tok) {
+function added_pattern(tok, format) {
     const texts = tok.added_tokens.filter(t => t.length > 1 && t.trim() === t && t.trim().length > 0)
+    if (format === "atem") {
+        // The tool markup and recipient boundaries remain special even on a tokenizer that lists only BOS and EOS.
+        texts.push("<|patch|>", "<|image_start|>", "<|image_end|>", "<|video|>", "<|start|>", "<|message|>", "<|eom|>", "<|eot|>", "<atem:", "</atem:", "<tool_output", "</tool_output>")
+    }
     if (!texts.length) return null
     texts.sort((a, b) => b.length - a.length)
     const escaped = texts.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
@@ -80,7 +85,7 @@ function chat_model(tok, template, conf, extra) {
             tool_call: tok.token_to_id("<tool_call>"),
             python_tag: tok.token_to_id("<|python_tag|>"),
             bos_token: "",
-            added: added_pattern(tok),
+            added: added_pattern(tok, format),
             think_open: tok.token_to_id("<think>"),
             think_close: tok.token_to_id("</think>")
         },
@@ -189,14 +194,20 @@ function reply(model, o, tools, ids, started, onToken) {
     const tool_spec = key_name => ({tools, name_key: "name", args_key: key_name})
     // a reply that starts inside a think block (a template whose generation prompt opens one)
     let thinking_now = model.think_open !== null && ids.lastIndexOf(model.think_open) > ids.lastIndexOf(model.think_close)
+    // Glimmer starts with a recipient header. A schema constrains only the body addressed to the user.
+    const atem = model.format === "atem"
+    const eom = atem ? model.tok.token_to_id("<|eom|>") : null
+    const eot = atem ? model.tok.token_to_id("<|eot|>") : null
+    const message = atem ? model.tok.token_to_id("<|message|>") : null
+    let header = atem ? [] : null
     const schema_reply = !!o.schema
     const schema_grammar = () => new ec.ml.Grammar(model.tok, {schema: o.schema})
     const r = {
         // the reply's own grammar (a response schema), or a tool call's once the model opens one
-        grammar: schema_reply && !thinking_now ? schema_grammar() : null,
+        grammar: schema_reply && !thinking_now && !atem ? schema_grammar() : null,
         // the schema's holds what comes after the thought: until then the caller takes a token at a time, as the one
         // after the thought's end is chosen under its mask
-        schema_waits: schema_reply && thinking_now,
+        schema_waits: schema_reply && (thinking_now || atem),
         generated: [],
         text: "",
         finish: "length",
@@ -222,12 +233,26 @@ function reply(model, o, tools, ids, started, onToken) {
         if (id === model.think_open) thinking_now = true
         if (thinking_now) r.reasoning++
         if (id === model.think_close) thinking_now = false
-        if (model.eos.has(id)) {
+        if (id === eot || (id !== eom && model.eos.has(id))) {
             r.finish = "stop"
             return false
         }
+        let final_answer = false
+        if (id === eom) {
+            thinking_now = false
+            header = []
+        } else if (header) {
+            if (id === message) {
+                const recipient = model.tok.decode(header).replace(/^<\|start\|>assistant/, "").trim()
+                thinking_now = recipient === "to=self"
+                final_answer = recipient === "to=user"
+                header = null
+            } else {
+                header.push(id)
+            }
+        }
         if (r.schema_waits) {
-            if (!thinking_now) {
+            if (atem ? final_answer : !thinking_now) {
                 r.schema_waits = false
                 r.grammar = schema_grammar()
             }

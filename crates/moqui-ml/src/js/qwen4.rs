@@ -235,7 +235,7 @@ fn device_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<crate::tensor::Devi
 }
 
 /// Token ids from an array or a typed array.
-fn ids_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<u32>> {
+pub(super) fn ids_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<u32>> {
     let value = s.arg(i);
     let numbers = numbers_of(s, &value, what)?;
     numbers
@@ -308,7 +308,7 @@ fn this_image(s: &mut Scope<'_>, what: &str) -> Res<Rc<Image>> {
 }
 
 /// The bytes of a typed array.
-fn bytes_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<u8>> {
+pub(super) fn bytes_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<u8>> {
     let view = match s.arg(i) {
         Value::Object(o) => s.typed_array_view(&o)?,
         _ => None,
