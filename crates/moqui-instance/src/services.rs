@@ -43,6 +43,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     moqui_core::rust_service!(map, store_instance_image)?;
     moqui_core::rust_service!(map, store_database_host)?;
     moqui_core::rust_service!(map, create_app_instance)?;
+    moqui_core::rust_service!(map, deposit_ml_helper_recovery)?;
     moqui_core::rust_service!(map, preview_app_instance_provision)?;
     moqui_core::rust_service!(map, request_instance_action)?;
     moqui_core::rust_service!(map, provision_app_instance)?;
@@ -323,6 +324,8 @@ pub struct NewInstance {
     pub instance_name: String,
     pub host_name: String,
     pub host_port: String,
+    pub helper_gpu: String,
+    pub helper_model_store: String,
     pub database_instance_id: String,
     pub database_host_id: String,
     pub search_instance_id: String,
@@ -382,6 +385,25 @@ pub fn create_instance(facade: &EntityFacade, given: &NewInstance) -> Result<Str
     }
     if !given.host_port.is_empty() && given.host_port.parse::<u16>().ok().filter(|port| *port > 0).is_none() {
         return Err(fail(format!("hostPort {} is not a port", given.host_port)));
+    }
+    if kind_id == "ml-helper" {
+        if name.len() > 32
+            || name == "local"
+            || name.ends_with('-')
+            || !name
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        {
+            return Err(fail(
+                "Use a helper name of 1–32 lowercase letters, digits and internal hyphens. The name local is reserved.",
+            ));
+        }
+        kinds::helper_gpu(&given.helper_gpu)?;
+        if !matches!(given.helper_model_store.as_str(), "" | "host" | "volume") {
+            return Err(fail("The helper model store must be host or volume"));
+        }
+    } else if !given.helper_gpu.is_empty() || !given.helper_model_store.is_empty() {
+        return Err(fail("GPU and model storage settings require an ML helper image"));
     }
     let mut values: BTreeMap<&str, String> = BTreeMap::new();
     values.insert("appInstanceId", id.clone());
@@ -518,6 +540,9 @@ pub fn create_instance(facade: &EntityFacade, given: &NewInstance) -> Result<Str
         env.create(facade)?;
     }
     for template in rows(facade, KIND_VOLUME, "instanceKindId", &kind_id)? {
+        if given.helper_model_store == "host" && field(&template, "mountPoint") == "/models" {
+            continue;
+        }
         let volume_name = kinds::expand(&field(&template, "volumeName"), &values)?;
         if !valid_name(&volume_name) {
             return Err(fail(format!("The volume name {volume_name:?} is not a name")));
@@ -533,6 +558,16 @@ pub fn create_instance(facade: &EntityFacade, given: &NewInstance) -> Result<Str
         config.set("appInstanceId", Value::string(&id));
         config.set("hostConfigName", Value::string(field(&template, "hostConfigName")));
         config.set("hostConfigValue", Value::string(field(&template, "hostConfigValue")));
+        config.create(facade)?;
+    }
+    for (name, value) in [("Gpu", &given.helper_gpu), ("ModelStore", &given.helper_model_store)] {
+        if value.is_empty() {
+            continue;
+        }
+        let mut config = facade.make_value(INSTANCE_HOST_CONFIG)?;
+        config.set("appInstanceId", Value::string(&id));
+        config.set("hostConfigName", Value::string(name));
+        config.set("hostConfigValue", Value::string(value));
         config.create(facade)?;
     }
     let roles: Vec<&str> = dependencies.iter().map(|(role, _, _)| *role).collect();
@@ -575,6 +610,8 @@ fn create_app_instance(params: &Params, facade: &EntityFacade) -> Out {
         instance_name: required(params, "instanceName")?,
         host_name: text(params, "hostName"),
         host_port: text(params, "hostPort"),
+        helper_gpu: text(params, "helperGpu"),
+        helper_model_store: text(params, "helperModelStore"),
         database_instance_id: text(params, "databaseInstanceId"),
         database_host_id: text(params, "databaseHostId"),
         search_instance_id: text(params, "searchInstanceId"),
@@ -587,6 +624,45 @@ fn create_app_instance(params: &Params, facade: &EntityFacade) -> Out {
 
 // ----- the preview and the actions -----
 
+/// Internal part of helper registration. The caller has checked the instance and environment
+/// permissions before disabling authorization. No service parameters or results contain keys.
+pub(crate) fn deposit_ml_helper_recovery(params: &Params, facade: &EntityFacade) -> Out {
+    if !ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) {
+        return Err(fail("Only an internal pairing operation may deposit ML helper keys"));
+    }
+    let id = required(params, "helperId")?;
+    let helper = one(facade, "moqui.llm.LlmHelper", "helperId", &id)?
+        .filter(|row| field(row, "state") == "pairing")
+        .ok_or_else(|| fail("The helper is not awaiting pairing"))?;
+    let app = field(&helper, "appInstanceId");
+    let env = field(&helper, "environmentId");
+    if app != text(params, "appInstanceId") {
+        return Err(fail("The instance does not match the pending helper"));
+    }
+    let environment = if app.is_empty() {
+        one(facade, ENVIRONMENT, "environmentId", &env)?.ok_or_else(|| fail("Missing helper environment"))?
+    } else {
+        let instance = instance(facade, &app)?;
+        if field(&instance, "instanceKindId") != "ml-helper" {
+            return Err(fail("Only an ML helper instance may deposit helper credentials"));
+        }
+        environment_of(facade, &instance)?
+    };
+    let environment_id = field(&environment, "environmentId");
+    let requested = text(params, "environmentId");
+    if (!env.is_empty() && env != environment_id) || (!requested.is_empty() && requested != environment_id) {
+        return Err(fail("The environment does not match the pending helper"));
+    }
+    let vault = field(&environment, "vaultId");
+    let base = field(&helper, "baseUrl");
+    if vault.is_empty() || base.is_empty() {
+        return Err(fail("Missing helper URL or operational vault"));
+    }
+    let keeper = factory()?.seal_keeper().ok_or_else(|| fail("Missing server seal"))?;
+    let bindings = crate::provision::deposit_helper_keys(facade, &keeper, &vault, &id, &base)?;
+    Ok(out([("recoveryBindings", Value::List(bindings))]))
+}
+
 /// `preview#AppInstanceProvision`: what a provision will make and the lease it needs (§4.3, step 2).
 fn preview_app_instance_provision(params: &Params, facade: &EntityFacade) -> Out {
     require_instance_admin()?;
@@ -598,9 +674,7 @@ fn preview_app_instance_provision(params: &Params, facade: &EntityFacade) -> Out
 /// `request#InstanceAction`: from a screen; runs now, or asks for its lease and runs once it opens.
 pub(crate) fn request_instance_action(params: &Params, facade: &EntityFacade) -> Out {
     let id = required(params, "appInstanceId")?;
-    // the caller's own authorization: INSTANCE_ADMIN and the environment's group, before it is turned off
-    crate::actions::check_instance_caller(facade, &id)?;
-    let _authz = authz_off();
+    // actions::request checks the caller before delegating work to a lease worker.
     let verb = crate::actions::verb(&required(params, "actionEnumId")?)?;
     let requested = crate::actions::request(
         &factory()?,
@@ -626,8 +700,6 @@ fn action_out(outcome: &crate::provision::Outcome) -> BTreeMap<String, Value> {
 
 pub(crate) fn act(params: &Params, facade: &EntityFacade, verb: &str) -> Out {
     let id = required(params, "appInstanceId")?;
-    crate::actions::check_instance_caller(facade, &id)?;
-    let _authz = authz_off();
     let lease = text(params, "leaseId");
     let outcome = crate::actions::run(
         facade,
@@ -702,11 +774,9 @@ fn container_out(info: Option<moqui_lib::docker::ContainerInfo>) -> Out {
 
 /// `init#InstanceContainer`: the provision of the instance, under the lease the thread runs under.
 fn init_instance_container(params: &Params, facade: &EntityFacade) -> Out {
-    require_instance_admin()?;
-    let _authz = authz_off();
     let id = required(params, "appInstanceId")?;
     let lease = moqui_vault_server::lease::current_lease();
-    let outcome = crate::provision::provision(facade, &*registry()?, &id, lease.as_deref())?;
+    let outcome = crate::actions::run(facade, &*registry()?, &id, "provision", lease.as_deref(), false)?;
     let row = instance(facade, &id)?;
     Ok(out([
         ("instanceCreated", Value::Bool(true)),

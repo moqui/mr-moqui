@@ -141,3 +141,32 @@ The offline source check uses Chromium as user 1000 in a network-disabled contai
 the namespace calls Chromium uses for its browser sandbox. The container drops capabilities except the chroot
 capability used by the sandbox. `chromium-seccomp.json` is the Apache-2.0 profile published by Playwright v1.64.1.
 [Upstream profile](https://github.com/microsoft/playwright/blob/v1.64.1/utils/docker/seccomp_profile.json)
+
+## ML helper images
+
+`podman/build-ml-helper.sh` builds a local helper-only image from a Linux download or build. It never pushes.
+Set `ENGINE=docker` to use Docker. Supply a third argument to choose a different tag.
+
+```sh
+podman/build-ml-helper.sh vulkan target/release/moqui-ml-helper
+podman/build-ml-helper.sh cuda target/release/moqui-ml-helper-cuda
+```
+
+In **System › Instances**, create an instance with image `MlHelperVulkan` (CPU or Vulkan) or `MlHelperCuda`.
+Use a lower-case name with up to 32 letters, digits and internal hyphens. For LocalDocker publish a loopback
+port. Otherwise the manager must resolve the instance name and reach port 8090 on its network. Provision
+generates a TLS certificate for both names and stores the keys in the environment vault. A successful start
+pairs the helper with this server. If that fails see the provisioning report and
+[managed serve](../crates/moqui-ml-helper/README.md#managed-serve).
+
+Leave the GPU field empty for CPU on the Vulkan image. Enter `nvidia:all` or `nvidia:0,1` for the NVIDIA
+Container Toolkit on Docker or NVIDIA CDI on Podman. For Mesa drivers enter e.g. `render:128:105` to grant
+`/dev/dri/renderD128` and supplementary group 105. Use the actual group on the engine host. For rootless Podman,
+`render:128:105:keep-id` maps the engine user's render-node access to container UID 1000. The helper requires Landlock and seccomp with the engine's default
+profile. Check the helper log and its reported devices after starting.
+
+Keep both volumes when deploying or rolling back a digest. The private state and script cache live under
+`/control`, model files and compiled kernels under `/models`. For a big local disk, choose host storage and
+prepare `/mnt/moqui-models/INSTANCE` on that host, owned by container UID and GID 1000. The parent must
+be controlled by the host administrator. The engine's health probe verifies the pinned TLS endpoint returns
+401 without credentials. Helpers uses the server's separate sealed administrative credential for status.

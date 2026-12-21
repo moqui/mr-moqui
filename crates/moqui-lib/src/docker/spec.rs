@@ -169,6 +169,60 @@ impl HealthCheck {
     }
 }
 
+/// The GPU grant for a managed container. The engine chooses the device mechanism. Arbitrary device
+/// paths, CDI names and group names cannot be supplied by a caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Gpu {
+    /// All NVIDIA GPUs, or only the numbered devices when the list is nonempty.
+    Nvidia(Vec<u16>),
+    /// One DRM render node with the numeric group that owns it.
+    Render { node: u8, group: u32, keep_id: bool },
+}
+
+impl Gpu {
+    fn docker(&self, host: &mut serde_json::Value) {
+        match self {
+            Self::Nvidia(ids) => {
+                let mut request = json!({"Driver":"nvidia", "Capabilities":[["gpu"]]});
+                if ids.is_empty() {
+                    request["Count"] = json!(-1);
+                } else {
+                    request["DeviceIDs"] = json!(ids.iter().map(u16::to_string).collect::<Vec<_>>());
+                }
+                host["DeviceRequests"] = json!([request]);
+            }
+            Self::Render { node, group, .. } => {
+                let path = format!("/dev/dri/renderD{node}");
+                host["Devices"] = json!([{"PathOnHost":path,"PathInContainer":path,"CgroupPermissions":"rw"}]);
+                host["GroupAdd"] = json!([group.to_string()]);
+            }
+        }
+    }
+
+    fn podman(&self, body: &mut serde_json::Value) {
+        match self {
+            Self::Nvidia(ids) if ids.is_empty() => {
+                body["devices"] = json!([{"path":"nvidia.com/gpu=all"}]);
+            }
+            Self::Nvidia(ids) => {
+                body["devices"] = json!(ids
+                    .iter()
+                    .map(|id| json!({"path":format!("nvidia.com/gpu={id}")}))
+                    .collect::<Vec<_>>());
+            }
+            Self::Render { node, group, keep_id } => {
+                body["devices"] = json!([{"path":format!("/dev/dri/renderD{node}")}]);
+                body["groups"] = json!([group.to_string()]);
+                if *keep_id {
+                    // Rootless Podman can use the render node's host-user ACL when the owning
+                    // identity maps to the helper image's unprivileged user inside the namespace.
+                    body["userns"] = json!({"nsmode":"keep-id","value":"uid=1000,gid=1000"});
+                }
+            }
+        }
+    }
+}
+
 /// A container that stays: made by [`super::DockerHost::create_spec`], started, stopped and removed by its id.
 #[derive(Debug, Default)]
 pub struct ContainerSpec {
@@ -189,6 +243,7 @@ pub struct ContainerSpec {
     /// The network it is on, when not the engine's default.
     pub network: Option<String>,
     pub ports: Vec<PortBinding>,
+    pub gpu: Option<Gpu>,
     pub restart: RestartPolicy,
     pub health: Option<HealthCheck>,
     /// The user it runs as (`uid:gid`), when not the image's.
@@ -466,6 +521,9 @@ impl ContainerSpec {
             "PortBindings": bindings,
             "RestartPolicy": { "Name": self.restart.name(), "MaximumRetryCount": self.restart.retries() },
         });
+        if let Some(gpu) = &self.gpu {
+            gpu.docker(&mut host);
+        }
         if let Some(network) = &self.network {
             host["NetworkMode"] = json!(network);
         }
@@ -569,6 +627,9 @@ impl ContainerSpec {
             "portmappings": ports,
             "restart_policy": self.restart.name(),
         });
+        if let Some(gpu) = &self.gpu {
+            gpu.podman(&mut body);
+        }
         if let RestartPolicy::OnFailure(retries) = self.restart {
             body["restart_tries"] = json!(retries);
         }

@@ -1,0 +1,17 @@
+# Runtime only. podman/build-ml-helper.sh stages one Linux helper from the distribution.
+ARG BASE=docker.io/library/ubuntu:26.04
+FROM ${BASE}
+ARG FLAVOR
+LABEL org.opencontainers.image.source="https://github.com/moqui/mr-moqui"
+RUN set -eu; libs=""; \
+    if [ "$FLAVOR" = vulkan ]; then libs="libvulkan1 mesa-vulkan-drivers"; fi; \
+    apt-get update && apt-get install -y --no-install-recommends ca-certificates curl libstdc++6 $libs && \
+    rm -rf /var/lib/apt/lists/* && \
+    install -d -m 0700 -o 1000 -g 1000 /control /models && \
+    install -d -m 0755 /run/secrets
+COPY moqui-ml-helper /usr/local/bin/moqui-ml-helper
+ENV HOME=/control XDG_CACHE_HOME=/control/cache MESA_SHADER_CACHE_DIR=/models/.kernels
+USER 1000:1000
+EXPOSE 8090
+ENTRYPOINT ["/usr/local/bin/moqui-ml-helper"]
+CMD ["serve", "--listen", "0.0.0.0:8090", "--models", "/models", "--admin-state", "/control/private", "--keys", "/run/secrets/helper-inference", "--admin-key", "/run/secrets/helper-admin", "--tls-cert", "/run/secrets/tls.crt", "--tls-key", "/run/secrets/tls.key"]

@@ -77,6 +77,7 @@ fn database() -> ContainerSpec {
         entrypoint: Vec::new(),
         secrets: vec![secret("postgres-password", PASSWORD)],
         pull: false,
+        gpu: None,
         allow_host_access: false,
     }
 }

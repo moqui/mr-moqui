@@ -117,6 +117,24 @@ along with this software (see the LICENSE.md file). If not, see
                 rotateByHand="Make a new ingest key in Monitor › Sources for the source instance:{id} and write it to this item in your vault client, marked rotated; deploy the instance's image again so its new container has the new file, then revoke the old key"/>
     </moqui.server.instance.InstanceKind>
 
+    <!-- A helper's TLS certificate is pinned at provision. Bootstrap keys are files. Pairing replaces
+        both before any inference, persisting the new hashes in a separate private volume. -->
+    <moqui.server.instance.InstanceKind instanceKindId="ml-helper" description="ML helper" containerPort="8090" runAsUser="1000:1000">
+        <vols mountPoint="/models" volumeName="${instanceName}-models"/>
+        <vols mountPoint="/control" volumeName="${instanceName}-control"/>
+        <hostConfigs hostConfigName="RestartPolicy" hostConfigValue="unless-stopped"/>
+        <hostConfigs hostConfigName="User" hostConfigValue="1000:1000"/>
+        <hostConfigs hostConfigName="HealthCmd" hostConfigValue="test &quot;$(curl --cacert /run/secrets/tls.crt -s -o /dev/null -w '%{http_code}' https://127.0.0.1:8090/moqui/v1/status)&quot; = 401"/>
+        <secrets secretName="helper-admin" vaultItemTypeId="api-key" bindingPattern="AppInstance:{id}:helper-admin"
+                fieldName="secret" fileName="helper-admin" generated="Y" description="One-time helper administration credential"/>
+        <secrets secretName="helper-inference" vaultItemTypeId="api-key" bindingPattern="AppInstance:{id}:helper-inference"
+                fieldName="secret" fileName="helper-inference" generated="Y" description="Initial inference credential, replaced at pairing"/>
+        <secrets secretName="tls" vaultItemTypeId="tls-key-pair" bindingPattern="AppInstance:{id}:tls" fieldName="privateKey"
+                fileName="tls.key" generated="Y" description="The helper TLS key, with the certificate on its instance"/>
+    </moqui.server.instance.InstanceKind>
+    <moqui.server.instance.InstanceImage instanceImageId="MlHelperVulkan" instanceKindId="ml-helper" imageName="ghcr.io/moqui/moqui-ml-helper:vulkan"/>
+    <moqui.server.instance.InstanceImage instanceImageId="MlHelperCuda" instanceKindId="ml-helper" imageName="ghcr.io/moqui/moqui-ml-helper:cuda"/>
+
     <moqui.server.instance.InstanceKind instanceKindId="postgres" description="Postgres" confName="postgres" containerPort="5432"
             runAsUser="999:999" createDatabaseService="org.moqui.dev.InstanceServices.create#DatabasePostgres"
             checkDatabaseService="org.moqui.dev.InstanceServices.check#DatabasePostgres"

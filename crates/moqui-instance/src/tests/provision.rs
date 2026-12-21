@@ -402,6 +402,88 @@ fn a_provision_makes_dependencies_first_deposits_its_items_and_puts_no_secret_in
     provisions_on(FakeEngine::podman(), "podman");
 }
 
+/// A fake engine has no listener for handover. Preserve the running instance and report a
+/// recoverable pairing failure without exposing any of the three generated secrets.
+#[test]
+fn a_helper_provision_installs_private_files_and_survives_an_unavailable_manager() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fleet = fleet(&facade, "helper", FakeEngine::docker());
+    let id = fleet.instance(
+        &facade,
+        NewInstance {
+            instance_name: "helper-one".into(),
+            instance_image_id: "MlHelperVulkan".into(),
+            helper_gpu: "render:129:992".into(),
+            ..NewInstance::default()
+        },
+    );
+    login(&fleet.vault.maker.user);
+    let mut services = BTreeMap::new();
+    crate::register_services(&mut services).unwrap();
+    let params = |id: &str| {
+        BTreeMap::from([
+            ("appInstanceId".to_string(), Value::string(id)),
+            ("actionEnumId".to_string(), Value::string("IatProvision")),
+        ])
+    };
+    let dependent = fleet.instance(
+        &facade,
+        NewInstance {
+            instance_name: "needs-helper".into(),
+            instance_image_id: "Postgres18".into(),
+            ..NewInstance::default()
+        },
+    );
+    create(
+        &facade,
+        crate::common::INSTANCE_DEPENDENCY,
+        json!({
+            "appInstanceId":dependent, "dependencyRole":"helper", "dependsOnInstanceId":id
+        }),
+    );
+    for target in [&id, &dependent] {
+        for service in [
+            "request_instance_action",
+            "provision_app_instance",
+            "init_instance_container",
+        ] {
+            let run = services[format!("moqui_instance::services::{service}").as_str()];
+            let refused = run(&params(target), &facade).unwrap_err();
+            assert!(refused.message().contains("ML_MODEL_ADMIN"), "{refused}");
+        }
+    }
+    assert!(fleet.engine.requests().is_empty());
+    assert!(sys(crate::provision::may_pair), "internal jobs retain their authority");
+    create(
+        &facade,
+        "moqui.security.UserGroupPermission",
+        json!({"userGroupId":"IT_helper","userPermissionId":"ML_MODEL_ADMIN","fromDate":0}),
+    );
+    login(&fleet.vault.maker.user);
+    let provision = services["moqui_instance::services::provision_app_instance"];
+    let outcome = provision(&params(&id), &facade).unwrap();
+    let report = moqui_lib::object::to_plain_string(&outcome["report"]);
+    assert!(report.contains("pairing not confirmed"), "{report}");
+    let body = fleet.body_of(&id);
+    let host = &body["HostConfig"];
+    assert_eq!(host["Devices"][0]["PathOnHost"], "/dev/dri/renderD129");
+    assert_eq!(host["Mounts"].as_array().unwrap().len(), 2);
+    let files = fleet.secret_files();
+    for (secret, file) in [
+        ("helper-admin", "helper-admin"),
+        ("helper-inference", "helper-inference"),
+        ("tls", "tls.key"),
+    ] {
+        assert_eq!(deposited(&facade, &format!("AppInstance:{id}:{secret}")), "VwDeposit");
+        let value = std::str::from_utf8(&files[&(id.clone(), file.to_string())]).unwrap();
+        assert!(!value.is_empty() && !report.contains(value) && !body.to_string().contains(value));
+    }
+    let certificate = field_of(&facade, INSTANCE, "appInstanceId", &id, "tlsCertificate");
+    assert!(!certificate.is_empty());
+    assert_eq!(files[&(id, "tls.crt".to_string())], certificate.as_bytes());
+}
+
 /// A failed provision is undone, all of it: its containers and volumes removed, its deposits withdrawn; then it runs
 /// again. A user or database there already on the server is refused and named, and undone the same way.
 #[test]
@@ -906,4 +988,61 @@ fn stop_start_and_remove_go_through_the_host_type_and_the_reconcile_job_observes
     for verb in ["IatProvision", "IatStop", "IatStart", "IatRemove"] {
         assert!(verbs.contains(&verb.to_string()), "{verbs:?}");
     }
+}
+
+#[test]
+fn helper_recovery_is_internal_bound_to_the_environment_and_retries_partial_deposits() {
+    use crate::services::deposit_ml_helper_recovery;
+    use moqui_core::seal::{file, secrets, Keeper, Mode, SealConf};
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let dir = std::env::temp_dir().join(super::new_id("moqui-helper-recovery"));
+    std::fs::create_dir(&dir).unwrap();
+    let keeper = Keeper::open(&file::path_in(&dir), SealConf::with_purpose("dev")).unwrap();
+    keeper.start(Mode::Unattended).unwrap();
+    ctx.factory().set_seal_keeper(std::sync::Arc::new(keeper));
+    let fleet = fleet(&facade, "recover", FakeEngine::docker());
+    login(&fleet.vault.maker.user);
+    let id = "worker";
+    let base = "https://worker:8090";
+    let entity = "moqui.llm.LlmHelper";
+    create(
+        &facade,
+        entity,
+        json!({"helperId":id,"baseUrl":base,"environmentId":fleet.environment,"state":"pairing"}),
+    );
+    let mut p = BTreeMap::from([
+        ("helperId".to_string(), Value::string(id)),
+        ("environmentId".to_string(), Value::string(&fleet.environment)),
+    ]);
+    assert!(deposit_ml_helper_recovery(&p, &facade).is_err());
+    let pending = |params: &BTreeMap<String, Value>| sys(|| deposit_ml_helper_recovery(params, &facade));
+    let admin = secrets::random_password().unwrap();
+    let infer = secrets::random_password().unwrap();
+    secrets::put_named(&secrets::helper_key_name(id, base, "admin"), &admin).unwrap();
+    assert!(pending(&p).is_err());
+    secrets::put_named(&secrets::helper_key_name(id, base, "inference"), &infer).unwrap();
+    let answer = pending(&p).unwrap();
+    assert_eq!(answer, pending(&p).unwrap());
+    let Some(Value::List(bindings)) = answer.get("recoveryBindings") else {
+        panic!("missing bindings")
+    };
+    assert_eq!(bindings.len(), 2);
+    for binding in bindings {
+        let binding = moqui_lib::object::to_plain_string(binding);
+        assert_eq!(deposited(&facade, &binding), "VwDeposit");
+        let cipher = field_of(&facade, ITEM, "bindingKey", &binding, "bodyCipher");
+        for key in [&admin, &infer] {
+            assert!(!binding.contains(key.as_str()) && !cipher.contains(key.as_str()));
+        }
+    }
+    p.insert("appInstanceId".to_string(), Value::string("elsewhere"));
+    assert!(pending(&p).is_err());
+    p.remove("appInstanceId");
+    p.insert("environmentId".to_string(), Value::string("elsewhere"));
+    assert!(pending(&p).is_err());
+    p.insert("environmentId".to_string(), Value::string(&fleet.environment));
+    set_row(&facade, entity, "helperId", id, &[("state", "ready")]);
+    assert!(pending(&p).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
 }

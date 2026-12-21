@@ -342,8 +342,23 @@ pub fn end_lease(facade: &EntityFacade, registry: &LeaseRegistry, opened: &Opene
 /// The vault items an action needs, by binding, and the operation its lease names (with where each item goes): a
 /// provision's plan, else the host's client key.
 pub fn needs(facade: &EntityFacade, instance_id: &str, verb: &str) -> Result<(Vec<String>, String), LibError> {
+    needs_as(
+        facade,
+        instance_id,
+        verb,
+        verb == "provision" && crate::provision::may_pair(),
+    )
+}
+
+fn needs_as(
+    facade: &EntityFacade,
+    instance_id: &str,
+    verb: &str,
+    may_pair: bool,
+) -> Result<(Vec<String>, String), LibError> {
     if verb == "provision" {
         let plan = crate::plan::build(facade, instance_id)?;
+        crate::provision::check_helpers(&plan, may_pair)?;
         return Ok((plan.lease_bindings, plan.operation));
     }
     if verb == "rollback" {
@@ -366,8 +381,23 @@ pub fn run(
     lease_id: Option<&str>,
     remove_volumes: bool,
 ) -> Result<crate::provision::Outcome, LibError> {
+    check_instance_caller(facade, instance_id)?;
+    let may_pair = verb == "provision" && crate::provision::may_pair();
+    let _authz = crate::common::authz_off();
+    run_as(facade, registry, instance_id, verb, lease_id, remove_volumes, may_pair)
+}
+
+fn run_as(
+    facade: &EntityFacade,
+    registry: &LeaseRegistry,
+    instance_id: &str,
+    verb: &str,
+    lease_id: Option<&str>,
+    remove_volumes: bool,
+    may_pair: bool,
+) -> Result<crate::provision::Outcome, LibError> {
     match verb {
-        "provision" => crate::provision::provision(facade, registry, instance_id, lease_id),
+        "provision" => crate::provision::provision_as(facade, registry, instance_id, lease_id, may_pair),
         "rollback" => crate::deploy::rollback_last(facade, registry, instance_id, lease_id),
         _ => crate::lifecycle::act(facade, registry, instance_id, verb, lease_id, remove_volumes),
     }
@@ -392,12 +422,17 @@ pub fn request(
     verb: &str,
     remove_volumes: bool,
 ) -> Result<Requested, LibError> {
+    crate::common::require_instance_admin()?;
     let row = instance(facade, instance_id)?;
     let environment = environment_of(facade, &row)?;
     check_caller(&environment)?;
-    let (bindings, operation) = needs(facade, instance_id, verb)?;
+    // Preserve the requesting operator's permission across the lease wait. The worker runs
+    // with authorization disabled and cannot infer this from its own execution context.
+    let may_pair = verb == "provision" && crate::provision::may_pair();
+    let _authz = crate::common::authz_off();
+    let (bindings, operation) = needs_as(facade, instance_id, verb, may_pair)?;
     if bindings.is_empty() || field(&environment, "machineAccess") == "Y" {
-        let outcome = run(facade, registry, instance_id, verb, None, remove_volumes)?;
+        let outcome = run_as(facade, registry, instance_id, verb, None, remove_volumes, may_pair)?;
         return Ok(Requested {
             action_id: outcome.action_id,
             status: DONE.to_string(),
@@ -436,8 +471,16 @@ pub fn request(
         limit,
         &format!("instance-{verb}-{instance_id}"),
         move |facade, registry, lease_id| {
-            run(facade, registry, &instance, &verb_owned, Some(lease_id), remove_volumes)
-                .map(|outcome| format!("ran as action {}", outcome.action_id))
+            run_as(
+                facade,
+                registry,
+                &instance,
+                &verb_owned,
+                Some(lease_id),
+                remove_volumes,
+                may_pair,
+            )
+            .map(|outcome| format!("ran as action {}", outcome.action_id))
         },
     )?;
     Ok(Requested {

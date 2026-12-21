@@ -78,7 +78,39 @@ pub fn provision(
     instance_id: &str,
     lease_id: Option<&str>,
 ) -> Result<Outcome, LibError> {
+    provision_as(facade, registry, instance_id, lease_id, may_pair())
+}
+
+/// Capture before a service disables authorization. Internal jobs inherit their existing
+/// authority. An operator who provisions an ML helper also takes it under server management.
+pub(crate) fn may_pair() -> bool {
+    use moqui_core::context::ExecutionContext;
+    ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false)
+        || moqui_core::user::has_permission("ML_MODEL_ADMIN").unwrap_or(false)
+}
+
+pub(crate) fn check_helpers(plan: &Plan, may_pair: bool) -> Result<(), LibError> {
+    if !may_pair
+        && plan
+            .steps
+            .iter()
+            .any(|step| field(&step.kind, "instanceKindId") == "ml-helper")
+    {
+        return Err(fail("Provisioning an ML helper needs the ML_MODEL_ADMIN permission"));
+    }
+    Ok(())
+}
+
+/// Check the actual plan again after a wait. A new dependency might have been added.
+pub(crate) fn provision_as(
+    facade: &EntityFacade,
+    registry: &LeaseRegistry,
+    instance_id: &str,
+    lease_id: Option<&str>,
+    may_pair: bool,
+) -> Result<Outcome, LibError> {
     let plan = plan::build(facade, instance_id)?;
+    check_helpers(&plan, may_pair)?;
     if plan.steps.is_empty() {
         return Err(fail(format!(
             "AppInstance {instance_id} has its container: it is provisioned"
@@ -184,6 +216,7 @@ enum Made {
 fn execute(facade: &EntityFacade, plan: &Plan, report: &mut Vec<String>) -> Result<(), LibError> {
     preflight(facade, plan)?;
     let mut made: Vec<Made> = Vec::new();
+    let mut helpers = Vec::new();
     let ran = (|| -> Result<(), LibError> {
         let mut made_admins: BTreeMap<String, MadeAdmin> = BTreeMap::new();
         let mut ingest_keys = Vec::new();
@@ -210,6 +243,12 @@ fn execute(facade: &EntityFacade, plan: &Plan, report: &mut Vec<String>) -> Resu
                 make_database(step, database, &values, &made_admins, report, &mut made)?;
             }
             make_container(facade, plan, step, &values, report, &mut made)?;
+            if field(&step.kind, "instanceKindId") == "ml-helper" {
+                let bootstrap = values
+                    .get("helper-admin")
+                    .ok_or_else(|| fail("Missing helper-admin credential"))?;
+                helpers.push((step, bootstrap.clone()));
+            }
         }
         // step 6, register (§4.3, §4.8): each ingest key and scrape target, once every instance is up
         crate::monitor::register(facade, plan, &ingest_keys, report);
@@ -217,8 +256,64 @@ fn execute(facade: &EntityFacade, plan: &Plan, report: &mut Vec<String>) -> Resu
     })();
     if ran.is_err() {
         undo(facade, made, report);
+    } else {
+        // A lost handover response may mean the server has already taken ownership. Never undo the
+        // container or its persistent volumes after that point. Refresh or retry with the vaulted key.
+        for (step, bootstrap) in helpers {
+            let name = field(&step.instance, "instanceName");
+            let host_port = field(&step.instance, "hostPort");
+            let base = if !host_port.is_empty() && field(&step.host, "instanceHostId") == "LocalDocker" {
+                format!("https://127.0.0.1:{host_port}")
+            } else {
+                format!("https://{name}:8090")
+            };
+            if pair_helper(facade, step, &name, &base, &bootstrap).is_ok() {
+                report.push(format!("paired ML helper {name} at {base}"));
+            } else {
+                report.push(format!("ML helper {name} provisioned but pairing not confirmed. Check its health, sealed storage and connectivity. Refresh in Helpers or pair {base} with instance {} and the helper-admin vault item.", step.id()));
+            }
+        }
     }
     ran
+}
+
+/// Wait for the TLS listener under the same engine health check used for digest deployments. Only
+/// the secret-bearing service input gets the bootstrap value. Neither its result nor errors enter the report.
+fn pair_helper(facade: &EntityFacade, step: &Step, name: &str, base: &str, bootstrap: &str) -> Result<(), LibError> {
+    if moqui_core::transaction::thread_in_transaction() {
+        return Err(fail("Cannot pair a helper inside a transaction"));
+    }
+    let instance = plan::instance(facade, &step.id())?;
+    let container = field(&instance, "instanceUuid");
+    let host = connect_host(&step.host)?;
+    let started = Instant::now();
+    loop {
+        let info = host
+            .inspect(&container)?
+            .ok_or_else(|| fail("Helper container disappeared"))?;
+        if !info.running || info.health.as_deref() == Some("unhealthy") {
+            return Err(fail("Helper container did not start"));
+        }
+        if info.health.as_deref() != Some("starting")
+            && (info.health.is_some() || started.elapsed() > Duration::from_secs(2))
+        {
+            break;
+        }
+        if started.elapsed() > Duration::from_secs(30) {
+            return Err(fail("Helper container is still starting"));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let parameters = BTreeMap::from([
+        ("operation".to_string(), Value::string("pair")),
+        ("helperId".to_string(), Value::string(name)),
+        ("description".to_string(), Value::string(name)),
+        ("baseUrl".to_string(), Value::string(base)),
+        ("adminPassword".to_string(), Value::string(bootstrap)),
+        ("appInstanceId".to_string(), Value::string(step.id())),
+    ]);
+    crate::lifecycle::call("org.moqui.agent.MlHelperServices.manage#MlHelper", &parameters)?;
+    Ok(())
 }
 
 /// What is refused before anything is made: a volume that is there already (an earlier instance's data, with its own
@@ -321,6 +416,59 @@ fn undo(facade: &EntityFacade, made: Vec<Made>, report: &mut Vec<String>) {
     }
 }
 
+/// Recovery copies of the two replacement credentials, separate from the one-time files put
+/// into a container. A retry recognizes an existing deposit for this same random key generation,
+/// including when a member has taken it in. No vault read lease is required or granted.
+pub(crate) fn deposit_helper_keys(
+    facade: &EntityFacade,
+    keeper: &moqui_core::seal::Keeper,
+    vault: &str,
+    id: &str,
+    base: &str,
+) -> Result<Vec<Value>, LibError> {
+    use moqui_core::seal::secrets::{helper_key_name, row_value};
+    let mut bindings = Vec::with_capacity(2);
+    for purpose in ["admin", "inference"] {
+        let handle = helper_key_name(id, base, purpose);
+        let key = row_value(keeper, facade, &handle)
+            .map_err(|_| fail("Could not open the pending helper credential"))?
+            .ok_or_else(|| fail(format!("Missing sealed helper {purpose} key")))?;
+        let generation = moqui_lib::codec::hex_encode(&sha2::Sha256::digest(key.as_bytes())[..16]);
+        let binding = format!("MlHelper:{id}:{purpose}:{generation}");
+        let name = format!("ML helper {id} {purpose}");
+        let existing = crate::common::find(facade, "moqui.security.vault.VaultItem")?
+            .eq("vaultId", Value::string(vault))
+            .eq("bindingKey", Value::string(&binding))
+            .one()?;
+        if let Some(item) = existing {
+            if field(&item, "vaultItemTypeId") != "api-key" || field(&item, "itemName") != name {
+                return Err(fail("The helper recovery binding is occupied by a different item"));
+            }
+        } else {
+            let body = Zeroizing::new(
+                json!({
+                    "v": 1, "type": "api-key", "name": name,
+                    "fields": { "keyId": format!("{id}-{purpose}"), "secret": key.as_str() }
+                })
+                .to_string(),
+            );
+            deposit_item(
+                facade,
+                &Deposit {
+                    vault_id: vault,
+                    item_id: &new_item_id(),
+                    item_type: "api-key",
+                    binding: &binding,
+                    name: &name,
+                    body: body.as_bytes(),
+                },
+            )?;
+        }
+        bindings.push(Value::string(binding));
+    }
+    Ok(bindings)
+}
+
 /// Makes each credential the instance's kind generates and deposits it into the environment's vault; the values, by
 /// secret name, for this provision only.
 fn deposit_credentials(
@@ -347,7 +495,7 @@ fn deposit_credentials(
         } else if item_type == "tls-key-pair" {
             // a database's TLS: the key is the item's (and its file); the certificate, public, goes on the instance's
             // row too, whence its own file and its clients' come (parts)
-            let (key, certificate) = kinds::tls_key_pair(&name)?;
+            let (key, certificate) = kinds::instance_key_pair(&name, kind == "ml-helper")?;
             fields.insert("certificate".to_string(), json!(certificate));
             let mut row = one(facade, crate::common::APP_INSTANCE, "appInstanceId", &id)?
                 .ok_or_else(|| fail(format!("No AppInstance {id}")))?;

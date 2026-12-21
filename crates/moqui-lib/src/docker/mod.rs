@@ -34,8 +34,8 @@ pub use archive::secrets_tar;
 pub use container::{demux_logs, ContainerInfo, VolumeInfo, MAX_LOG_LINES};
 pub use podman::{is_podman, LIBPOD};
 pub use spec::{
-    valid_name, valid_network, ContainerSpec, HealthCheck, Mount, MountKind, PortBinding, RestartPolicy, SecretFile,
-    NETWORK_KEYWORDS, SECRETS_DIR, SECRETS_LABEL,
+    valid_name, valid_network, ContainerSpec, Gpu, HealthCheck, Mount, MountKind, PortBinding, RestartPolicy,
+    SecretFile, NETWORK_KEYWORDS, SECRETS_DIR, SECRETS_LABEL,
 };
 
 use std::collections::BTreeMap;

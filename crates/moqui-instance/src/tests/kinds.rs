@@ -78,3 +78,66 @@ fn a_secret_is_a_file_named_by_its_setting_and_never_in_what_inspect_shows() {
         .contains("/run/secrets/opensearch-admin-password"));
     spec.check().unwrap();
 }
+
+#[test]
+fn helper_devices_are_explicit_grants_and_bootstrap_stays_in_secret_files() {
+    let helper = |gpu: &str| ContainerInput {
+        kind: "ml-helper".into(),
+        name: "inference-a".into(),
+        image: "ghcr.io/moqui/moqui-ml-helper:vulkan".into(),
+        run_as: Some("1000:1000".into()),
+        host_config: BTreeMap::from([("Gpu".into(), gpu.into()), ("ModelStore".into(), "host".into())]),
+        secrets: vec![(
+            "helper-admin".into(),
+            None,
+            Zeroizing::new(b"example-one-time-key".to_vec()),
+        )],
+        ..ContainerInput::default()
+    };
+    let cpu = kinds::container_spec(helper("")).unwrap();
+    cpu.check().unwrap();
+    assert_eq!(cpu.mounts[0].source, "/mnt/moqui-models/inference-a");
+    assert!(cpu.gpu.is_none());
+    assert!(cpu
+        .env
+        .contains(&("NVIDIA_VISIBLE_DEVICES".to_string(), "void".to_string())));
+    assert!(!cpu.allow_host_access);
+    let gpu = kinds::container_spec(helper("nvidia:0,2")).unwrap();
+    assert!(gpu
+        .env
+        .contains(&("NVIDIA_VISIBLE_DEVICES".to_string(), "0,2".to_string())));
+    gpu.check().unwrap();
+    let docker = gpu.docker_body();
+    let podman = gpu.podman_body(&["secret-name".to_string()]);
+    assert_eq!(
+        docker["HostConfig"]["DeviceRequests"][0]["DeviceIDs"],
+        serde_json::json!(["0", "2"])
+    );
+    assert_eq!(podman["devices"][1]["path"], "nvidia.com/gpu=2");
+    for body in [docker, podman] {
+        assert!(!body.to_string().contains("example-one-time-key"));
+    }
+    let all = kinds::container_spec(helper("nvidia:all")).unwrap();
+    assert_eq!(all.docker_body()["HostConfig"]["DeviceRequests"][0]["Count"], -1);
+    assert_eq!(all.podman_body(&[])["devices"][0]["path"], "nvidia.com/gpu=all");
+    let render = kinds::container_spec(helper("render:128:105")).unwrap();
+    assert_eq!(
+        render.docker_body()["HostConfig"]["Devices"][0]["PathOnHost"],
+        "/dev/dri/renderD128"
+    );
+    assert_eq!(render.podman_body(&[])["groups"][0], "105");
+    let rootless = kinds::container_spec(helper("render:128:105:keep-id")).unwrap();
+    assert_eq!(rootless.podman_body(&[])["userns"]["nsmode"], "keep-id");
+    assert!(render.podman_body(&[])["userns"].is_null());
+    for denied in [
+        "nvidia:0,0",
+        "nvidia:xxx",
+        "render:0:0",
+        "render:128:0",
+        "render:keep-id",
+        "/dev/sda",
+        "nvidia.com/gpu=all",
+    ] {
+        assert!(kinds::container_spec(helper(denied)).is_err());
+    }
+}

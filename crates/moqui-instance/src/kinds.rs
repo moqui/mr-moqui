@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The instance kinds (plans/archive/Vault-Instances.md §4.1, §4.2): `mr-moqui`, `postgres`, `mysql` and `opensearch`. A kind's
+//! The instance kinds (plans/archive/Vault-Instances.md §4.1, §4.2): `mr-moqui`, `postgres`, `mysql`, `opensearch` and `ml-helper`. A kind's
 //! rows (`InstanceKind` with its env, volume, host config, secret and dependency rows, framework/data/
 //! InstanceTypeData.xml) say what its container is made of; this module turns an instance's rows into the container
 //! that stays ([`ContainerSpec`]), with each secret a file under `/run/secrets` and the image's `*_FILE` setting naming
@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use moqui_lib::docker::{
-    ContainerSpec, HealthCheck, Mount, MountKind, PortBinding, RestartPolicy, SecretFile, SECRETS_DIR,
+    ContainerSpec, Gpu, HealthCheck, Mount, MountKind, PortBinding, RestartPolicy, SecretFile, SECRETS_DIR,
 };
 use moqui_lib::error::Error as LibError;
 
@@ -53,10 +53,19 @@ pub const DATABASE_CA_SETTING: &str = "moqui_conf__entity_facade__datasource__TR
 ///
 /// When the key cannot be made, or `name` is not a name a certificate holds.
 pub fn tls_key_pair(name: &str) -> Result<(Zeroizing<String>, String), LibError> {
+    instance_key_pair(name, false)
+}
+
+/// A helper can also be reached by a published loopback port. Keep database certificates name-only.
+pub(crate) fn instance_key_pair(name: &str, helper: bool) -> Result<(Zeroizing<String>, String), LibError> {
+    let mut names = vec![name.to_string()];
+    if helper {
+        names.push("127.0.0.1".to_string());
+    }
     let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
         .map_err(|err| fail(format!("a TLS key for {name}: {err}")))?;
-    let mut params = rcgen::CertificateParams::new(vec![name.to_string()])
-        .map_err(|err| fail(format!("a TLS certificate for {name}: {err}")))?;
+    let mut params =
+        rcgen::CertificateParams::new(names).map_err(|err| fail(format!("a TLS certificate for {name}: {err}")))?;
     params.distinguished_name.push(rcgen::DnType::CommonName, name);
     let certificate = params
         .self_signed(&key)
@@ -157,6 +166,39 @@ pub struct ContainerInput {
     pub secrets: Vec<(String, Option<String>, Zeroizing<Vec<u8>>)>,
 }
 
+/// Parse a helper GPU setting. The driver derives the vendor-specific paths and requests.
+pub(crate) fn helper_gpu(value: &str) -> Result<Option<Gpu>, LibError> {
+    let invalid = || fail("Helper GPU must be empty, nvidia:all, nvidia:0,1 or render:128:105 (node and group)");
+    match value.trim() {
+        "" => Ok(None),
+        "nvidia:all" => Ok(Some(Gpu::Nvidia(Vec::new()))),
+        value if value.starts_with("nvidia:") => {
+            let mut ids = Vec::new();
+            for id in value[7..].split(',') {
+                let id = id.parse::<u16>().map_err(|_| invalid())?;
+                if ids.contains(&id) || ids.len() >= 32 {
+                    return Err(invalid());
+                }
+                ids.push(id);
+            }
+            Ok(Some(Gpu::Nvidia(ids)))
+        }
+        value if value.starts_with("render:") => {
+            let value = &value[7..];
+            let keep_id = value.ends_with(":keep-id");
+            let value = value.strip_suffix(":keep-id").unwrap_or(value);
+            let (node, group) = value.split_once(':').ok_or_else(invalid)?;
+            let node = node.parse::<u8>().map_err(|_| invalid())?;
+            let group = group.parse::<u32>().map_err(|_| invalid())?;
+            if node < 128 || group == 0 || group == u32::MAX {
+                return Err(invalid());
+            }
+            Ok(Some(Gpu::Render { node, group, keep_id }))
+        }
+        _ => Err(invalid()),
+    }
+}
+
 /// The container that stays for `input`: settings that are not secret, each secret a file owned by the kind's user
 /// (0400) and named by its `*_FILE` setting, the volumes, the environment's network, the published port, the restart
 /// policy and health check. [`ContainerSpec::check`] refuses it, before anything is sent, when a secret's value is in
@@ -183,7 +225,7 @@ pub fn container_spec(input: ContainerInput) -> Result<ContainerSpec, LibError> 
         }
         secrets.push(SecretFile::new(file, bytes, uid, gid));
     }
-    let mounts = input
+    let mut mounts: Vec<Mount> = input
         .volumes
         .into_iter()
         .map(|(target, source)| Mount {
@@ -193,6 +235,37 @@ pub fn container_spec(input: ContainerInput) -> Result<ContainerSpec, LibError> 
             read_only: false,
         })
         .collect();
+    let mut gpu = None;
+    if input.kind == "ml-helper" {
+        gpu = helper_gpu(input.host_config.get("Gpu").map_or("", String::as_str))?;
+        // Override a CUDA base image's default "all" even on a host where the NVIDIA
+        // runtime runs by default. CPU and render-node instances get no NVIDIA grant.
+        env.retain(|(key, _)| !matches!(key.as_str(), "NVIDIA_VISIBLE_DEVICES" | "NVIDIA_DRIVER_CAPABILITIES"));
+        let visible = match &gpu {
+            Some(Gpu::Nvidia(ids)) if ids.is_empty() => "all".to_string(),
+            Some(Gpu::Nvidia(ids)) => ids.iter().map(u16::to_string).collect::<Vec<_>>().join(","),
+            _ => "void".to_string(),
+        };
+        env.push(("NVIDIA_VISIBLE_DEVICES".to_string(), visible));
+        if matches!(gpu, Some(Gpu::Nvidia(_))) {
+            env.push((
+                "NVIDIA_DRIVER_CAPABILITIES".to_string(),
+                "compute,utility,graphics".to_string(),
+            ));
+        }
+        if input.host_config.get("ModelStore").is_some_and(|value| value == "host") {
+            if !moqui_lib::docker::valid_name(&input.name) {
+                return Err(fail("Invalid helper instance name"));
+            }
+            // Only an instance's own directory under a host-admin-controlled root can be mounted.
+            mounts.push(Mount {
+                kind: MountKind::Bind,
+                source: format!("/mnt/moqui-models/{}", input.name),
+                target: "/models".to_string(),
+                read_only: false,
+            });
+        }
+    }
     let restart = match input.host_config.get("RestartPolicy").map(String::as_str) {
         None | Some("" | "no") => RestartPolicy::No,
         Some("always") => RestartPolicy::Always,
@@ -246,6 +319,7 @@ pub fn container_spec(input: ContainerInput) -> Result<ContainerSpec, LibError> 
         mounts,
         network: input.network,
         ports,
+        gpu,
         restart,
         health,
         user: input.host_config.get("User").filter(|user| !user.is_empty()).cloned(),

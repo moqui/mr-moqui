@@ -60,6 +60,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="hostName"><default-field tooltip="The name it is reached by, when it serves the web"><text-line size="40"/></default-field></field>
                 <field name="hostPort"><default-field tooltip="The host's port its service is published on, on the host's loopback only (a proxy on the host reaches it)">
                     <text-line size="8"/></default-field></field>
+                <field name="helperGpu"><default-field title="ML helper GPU" tooltip="Leave empty for CPU. Enter nvidia:all, nvidia:0,1 or render:128:105 (DRM render node number and host render group ID). Append :keep-id for a rootless Podman user with direct access to the render node.">
+                    <text-line size="24"/></default-field></field>
+                <field name="helperModelStore"><default-field title="ML helper models" tooltip="Host storage requires a writable directory at /mnt/moqui-models/INSTANCE on the container host.">
+                    <drop-down allow-empty="true"><option key="volume" text="Named volume (default)"/><option key="host" text="Host directory"/></drop-down>
+                </default-field></field>
                 <field name="databaseInstanceId"><default-field title="Database instance">
                     <drop-down allow-empty="true">
                         <entity-options key="${appInstanceId}" text="${instanceName} (${instanceKindId})">

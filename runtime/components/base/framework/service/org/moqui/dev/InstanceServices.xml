@@ -195,6 +195,17 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="environmentId"/></out-parameters>
     </service>
+    <service verb="deposit" noun="MlHelperRecovery" type="rust" location="moqui_instance::services::deposit_ml_helper_recovery"
+            allow-remote="false">
+        <description>During helper pairing only, deposit recovery copies of the sealed admin and inference keys into the
+            bound environment's operational vault. Accepts and returns identifiers only.</description>
+        <in-parameters>
+            <parameter name="helperId" required="true"/>
+            <parameter name="appInstanceId"/>
+            <parameter name="environmentId"/>
+        </in-parameters>
+        <out-parameters><parameter name="recoveryBindings" type="List"/></out-parameters>
+    </service>
     <service verb="store" noun="InstanceCluster" type="rust" location="moqui_instance::services::store_instance_cluster"
             allow-remote="false">
         <in-parameters>
@@ -249,6 +260,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="hostName"/>
             <parameter name="hostPort"><description>The host's port its service is published on, on the host's loopback
                 only</description></parameter>
+            <parameter name="helperGpu"><description>ML helpers only. nvidia:all, nvidia:0,1 or render:128:105 for a DRM render node and group.</description></parameter>
+            <parameter name="helperModelStore"><description>ML helpers only. A named volume by default, or host for /mnt/moqui-models/INSTANCE.</description></parameter>
             <parameter name="databaseInstanceId"/>
             <parameter name="databaseHostId"/>
             <parameter name="searchInstanceId"/>
@@ -271,7 +284,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>An action from a screen (IatProvision, IatStart, IatStop, IatRestart, IatRemove): run now when it opens
             no vault item or its environment has machine access; else its lease is asked for, the action recorded as
             waiting with it (approve it in System › Vaults › Lease), and run on this server once the lease
-            opens.</description>
+            opens. Provisioning an ML helper, including as a dependency, also needs ML_MODEL_ADMIN.</description>
         <in-parameters>
             <parameter name="appInstanceId" required="true"/>
             <parameter name="actionEnumId" required="true"/>
@@ -289,7 +302,8 @@ along with this software (see the LICENSE.md file). If not, see
             credentials its kinds make, deposited; its database and user, made with the admin login; its volumes,
             network and container with secrets as files; started and checked. One that opens vault items runs only
             under leaseId (a lease this server holds, asked for this provision and opened by an approver) or its
-            environment's machine access, and is refused otherwise. An InstanceAction row records it.</description>
+            environment's machine access, and is refused otherwise. Provisioning an ML helper, including as a
+            dependency, also needs ML_MODEL_ADMIN. An InstanceAction row records it.</description>
         <in-parameters>
             <parameter name="appInstanceId" required="true"/>
             <parameter name="leaseId"/>
