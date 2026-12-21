@@ -434,6 +434,9 @@ is the page.
   whether it is developed here or not. A worktree has its main tree's. See [Dev Assist](#dev-assist).
 - The rail switches the side panel: **Files** (the tree with each file's git status), **Search**, **Tasks** and
   **Reloads** (the reload log: what each save or outside edit reloaded, and its problems).
+  Drag the divider beside the tree, or focus it and press Left or Right. Double-click it or press Enter to
+  reset the width. The tabs set the minimum width and the editor keeps at least 480 px. If the panes
+  stack, the divider disappears until the preferred width can be used or adjusted again.
 - **Tabs**: a file opens in Text (CodeMirror, with schema completion, artifact completion and checks) or in its file
   kind's visual view (Entity, Service, Screen, Rules, Design for a `.qvue`). Text and the view are one buffer with one
   undo history (Mod+Z in a view undoes its last operation) and one Save. A view may hold companion buffers (an entity's

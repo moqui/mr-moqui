@@ -274,6 +274,7 @@ body.m-drawer-resizing .q-drawer, body.m-drawer-resizing .q-page-container, body
 .q-page-sticky.m-tray-sticky { z-index:1000; align-items:stretch; justify-content:flex-end; max-width:100%; }
 .m-tray { width:400px; max-width:100%; height:100%; border-top:none; border-bottom:none; border-right:none; }
 @media (max-width: 599.98px) { .q-page-sticky.m-tray-sticky, .m-tray { width:100%; } }
+.m-float-body > .m-tray { width:100%; border:none; }
 .m-tray > .row .q-tab { padding:0 8px; min-height:40px; }
 /* With all four tabs docked, put counts beside the icons and leave the labels clear. */
 .m-tray > .row .q-tab__content.column .q-badge { top:2px; right:-10px; }
@@ -281,6 +282,15 @@ body.m-drawer-resizing .q-drawer, body.m-drawer-resizing .q-page-container, body
 @media print { .m-tray-sticky { display:none!important; } }
 /* floats (WebrootFloats.js, plans/archive/Terminal-Fancy.md §10): a fixed layer over the page, the header (2000) and the docked drawers,
    below the call's ring bar (2100), an overlay drawer (3000), dialogs and menus (6000) and notices; it takes no pointer itself */
+/* A reserved page scrolls in its own frame. Windows and the handles stay on the full viewport. */
+body.m-layout-open:not(.m-chat-single, .m-terminal-solo) :is(.m-layout-page, .m-assist-canvas) {
+    margin-top:var(--m-layout-top); height:var(--m-layout-height) !important; min-height:0 !important; overflow:auto;
+}
+.m-layout-handle { position:absolute; left:50%; transform:translateX(-50%); width:64px; height:12px; display:grid; place-items:center;
+    z-index:100002; pointer-events:auto; touch-action:none; cursor:row-resize; }
+.m-layout-handle::after { content:""; width:44px; height:4px; border-radius:4px; background:var(--m-muted, #808080); opacity:.55; }
+.m-layout-handle:is(:hover,:focus-visible,:active)::after { background:var(--q-primary); opacity:1; }
+body.m-chat-single .m-layout-handle { display:none; }
 .m-float-layer { position:fixed; inset:0; z-index:2050; pointer-events:none; }
 .m-float { position:absolute; pointer-events:auto; background:var(--m-panel-bg); color:var(--m-text); border:1px solid var(--m-border);
     border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.12); overflow:hidden; min-width:0; min-height:0; }
@@ -322,8 +332,9 @@ body.m-float-over-modal .q-menu, body.m-float-over-modal .q-dialog.m-assist-popu
 .m-float-snap--home { border-style:dashed; display:flex; align-items:center; justify-content:center; }
 .m-float-snap-label { padding:2px 10px; border-radius:12px; background:var(--q-primary); color:#fff; font-size:13px; font-weight:500; }
 /* the strip at the bottom: Arrange and the minimized windows */
-.m-float-strip { position:absolute; left:8px; bottom:8px; max-width:calc(100% - 16px); gap:4px; overflow-x:auto; pointer-events:none; z-index:100001; }
+.m-float-strip { position:absolute; left:8px; bottom:calc(8px + var(--m-layout-bottom, 0px)); max-width:calc(100% - 16px); gap:4px; overflow-x:auto; pointer-events:none; z-index:100001; }
 .m-float-strip > * { pointer-events:auto; }
+.m-layout-handle ~ .m-float-strip { max-width:calc(50% - 48px); }
 .m-float-strip-btn { background:var(--m-panel-bg); border:1px solid var(--m-border); }
 .m-float-chip.q-chip { margin:0; max-width:220px; background:var(--m-panel-bg); color:var(--m-text); border:1px solid var(--m-border); }
 @media print { .m-float-layer { display:none!important; } }

@@ -11555,13 +11555,16 @@
         // the containers and scroll elements of the tabs, by key, from the function refs: not reactive
         data() { return { containers: markRaw({}), bodies: markRaw({}) }; },
         computed: {
+            // Move the card as a unit. Individual tab teleports remain independent.
+            groupTarget() { return this.$root.trayGroup && moqui.floats.target("trayGroup", ""); },
             // the floated tabs whose window has its body, as text: a change is a move
             moved() { return this.$root.trayTabs.filter((tab) => this.$root.trayFloatTarget(tab.key)).map((tab) => tab.key).join(","); },
             // Undock is offered where something may float (not below 600 px nor on a handheld screen)
             canFloat() { return !!(moqui.floats && moqui.floats.canFloat()); }
         },
         template:
-            '<q-page-sticky v-if="$root.trayMounted" v-show="$root.trayOpen && $root.trayDockedTabs.length" position="right" expand class="m-tray-sticky">' +
+            '<q-page-sticky v-if="$root.trayMounted" v-show="!groupTarget && $root.trayOpen && $root.trayDockedTabs.length" position="right" expand class="m-tray-sticky">' +
+                '<teleport :to="groupTarget || \'body\'" :disabled="!groupTarget">' +
                 '<q-card id="m-tray" flat bordered square class="m-tray column no-wrap">' +
                     '<div class="row items-center no-wrap q-pl-xs">' +
                         '<q-tabs :model-value="$root.trayTab" @update:model-value="$root.openTray($event)" dense no-caps :inline-label="$root.trayDockedTabs.length < 4" narrow-indicator align="left"' +
@@ -11571,7 +11574,9 @@
                         '</q-tabs>' +
                         '<q-btn v-if="canFloat" flat round dense icon="sym_o_picture_in_picture_alt" id="m-tray-undock" :aria-label="$root.labels.undockTab" @click="$root.undockTrayTab($root.trayTab)">' +
                             '<q-tooltip>{{$root.labels.undockTab}}</q-tooltip></q-btn>' +
-                        '<q-btn flat round dense icon="sym_o_close" :aria-label="$root.labels.closeTray" @click="$root.closeTray()"><q-tooltip>{{$root.labels.closeTray}}</q-tooltip></q-btn>' +
+                        '<q-btn v-if="canFloat && !$root.trayGroup" flat round dense icon="sym_o_open_in_new" id="m-tray-undock-group" :aria-label="$root.labels.undockDrawer" @click="$root.undockTrayGroup()">' +
+                            '<q-tooltip>{{$root.labels.undockDrawer}}</q-tooltip></q-btn>' +
+                        '<q-btn v-if="!$root.trayGroup" flat round dense icon="sym_o_close" :aria-label="$root.labels.closeTray" @click="$root.closeTray()"><q-tooltip>{{$root.labels.closeTray}}</q-tooltip></q-btn>' +
                     '</div>' +
                     '<q-separator></q-separator>' +
                     '<template v-for="tab in $root.trayTabs" :key="tab.key">' +
@@ -11582,7 +11587,7 @@
                             '</div>' +
                         '</teleport>' +
                     '</template>' +
-                '</q-card>' +
+                '</q-card></teleport>' +
             '</q-page-sticky>',
         methods: {
             onScroll(key, event) { this.$root.keepTrayScroll(key, event.target.scrollTop); },
@@ -11605,6 +11610,7 @@
         watch: {
             "$root.trayTab"(key) { if (key) this.restoreScroll(key); },
             "$root.trayOpen"(open) { if (open && this.$root.trayTab) this.restoreScroll(this.$root.trayTab); },
+            groupTarget() { if (this.$root.trayTab) this.restoreScroll(this.$root.trayTab); },
             // a tab moved into a float or back: its scroll put back
             moved(now, before) {
                 const was = before ? before.split(",") : [], is = now ? now.split(",") : [];
@@ -12086,7 +12092,7 @@
 
     // The text of the suite shell when the page's labels (qapps.xml, localized there) do not have it.
     qvt.shellLabels = { terminal: "Terminal UI", menu: "Menu", applications: "Applications", allApplications: "All applications", search: "Search", quickCreate: "Create", paletteCreate: "Create: {label}",
-        quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", notifications: "Notifications", dialer: "Dialer", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", openInWindow: "Open in a window",
+        quickCreateFirst: "Create in this app", today: "Today", chat: "Chat", mail: "Mail", messages: "Messages", notifications: "Notifications", dialer: "Dialer", trayNotifications: "Alerts", trayDialer: "Call", missedCalls: "Missed calls", close: "Close", closeTray: "Close tray", undockTab: "Undock this tab", undockDrawer: "Undock drawer", openInWindow: "Open in a window",
         closeTopmost: "Close the dialog, menu or panel", keyboardShortcuts: "Keyboard shortcuts", keysEverywhere: "Everywhere", keysScreen: "This screen", recent: "Recent",
         keysList: "A list row", listMove: "Move to the row before or after", listEnds: "Go to the first or last row", listOpen: "Open the row", listEdit: "Edit the row",
         listSelect: "Select the row", listFind: "Find in the list", listNothingToOpen: "Nothing to open on this row", listKeysHint: "Up and Down move between rows, Enter opens, e edits, Space selects, f finds",
@@ -12454,7 +12460,7 @@
             },
             // the tabs in view: the tray's open tab and every floated one (a floated tab refreshes as a docked one, §10.6)
             reloadShownTrayTabs() {
-                const keys = (this.trayOpen && !this.trayFloating[this.trayTab] ? [this.trayTab] : []).concat(Object.keys(this.trayFloating));
+                const keys = ((this.trayOpen || this.trayFloatShown(this.trayTab)) && !this.trayFloating[this.trayTab] ? [this.trayTab] : []).concat(Object.keys(this.trayFloating));
                 keys.forEach((key) => this.reloadTrayTab(key));
             },
             // A message of the notification socket: shellCounts sets the badges and reloads the open tab; todayItems, a chatRoom:
@@ -12503,7 +12509,8 @@
                 this.trayTab = key;
                 this.trayLoaded[key] = true;
                 this.trayMounted = true;
-                this.trayOpen = true;
+                this.trayOpen = !this.trayGroup;
+                if (this.trayGroup) moqui.floats.focus(this.trayGroup.id);
                 this.saveTray();
             },
             closeTray() { this.trayOpen = false; this.saveTray(); },
@@ -12536,6 +12543,7 @@
                 if (key === null || key === undefined) {
                     const docked = this.trayDockedTabs;
                     if (this.trayOpen) this.closeTray();
+                    else if (!docked.length && this.trayTabs.length) this.openTray(this.trayTabs[0].key);
                     else if (docked.length) this.openTray(docked.some((tab) => tab.key === this.trayTab) ? this.trayTab : docked[0].key);
                     return;
                 }
@@ -12544,11 +12552,26 @@
             },
             // a header button's tab floating and in view
             trayFloatShown(key) {
-                const float = key && this.trayFloating[key] ? moqui.floats.find("tray", key) : null;
+                const float = key && this.trayFloating[key] ? moqui.floats.find("tray", key) :
+                    key === this.trayTab ? this.trayGroup : null;
                 return !!float && moqui.floats.shown(float);
             },
             // the float body a tab's teleport targets, while it floats and the body is mounted (moqui.floats.target)
             trayFloatTarget(key) { return this.trayFloating[key] ? moqui.floats.target("tray", key) : null; },
+            undockTrayGroup(restore) {
+                const floats = this.trayFloatKind();
+                if (!floats || !floats.canFloat() || !this.trayTabs.length) return false;
+                const current = this.trayDockedTabs.find(tab => tab.key === this.trayTab) || this.trayDockedTabs[0];
+                const id = floats.open("trayGroup", "", { restore: !!restore });
+                if (!id) return false;
+                this.trayOpen = false;
+                this.trayMounted = true;
+                this.trayTab = current?.key || "";
+                if (current) this.trayLoaded[current.key] = true;
+                else floats.hide(id);
+                this.saveTray();
+                return true;
+            },
             // Undock (§10.6): the tab becomes a float, 400 by 560 at the right to start, with the tab's label and its count, and
             // leaves the strip; the tray, when it was open on it, closes. restore: at a load, as it was. Answers whether it floats.
             undockTrayTab(key, restore) {
@@ -12561,6 +12584,10 @@
                     const next = this.trayDockedTabs[0];
                     this.trayTab = next ? next.key : "";
                     this.trayOpen = false;
+                    if (this.trayGroup) {
+                        if (next) this.trayLoaded[next.key] = true;
+                        else floats.hide(this.trayGroup.id);
+                    }
                 }
                 this.saveTray();
                 return true;
@@ -12575,7 +12602,10 @@
                     defaultSize: { w: 400, h: 560 }, minSize: { w: 280, h: 240 },
                     title: (key) => tabOf(key).label || key, icon: (key) => tabOf(key).icon,
                     badge: (key) => (this.countOf(key) ? this.countText(key) : ""),
-                    dock: (shown, key) => { if (shown) this.openTray(key); else this.saveTray(); },
+                    dock: (shown, key) => {
+                        if (shown || (this.trayGroup && !this.trayTab)) this.openTray(key);
+                        else this.saveTray();
+                    },
                     // dragged to the right edge it docks: the tray panel's strip at the right of the canvas
                     home: () => {
                         const area = floats.state.area;
@@ -12585,6 +12615,13 @@
                         const w = Math.min(400, area.w);
                         return { edge: "right", rect: { x: right - w, y: area.y, w, h: area.h } };
                     } });
+                if (!floats.kinds.trayGroup || floats.kinds.trayGroup.owner !== this) floats.register("trayGroup", {
+                    owner: this, inReach: true, place: "right", defaultSize: { w: 420, h: 620 }, minSize: { w: 320, h: 280 },
+                    title: () => this.trayDockedTabs.map(tab => tab.label).join(" · "), icon: "sym_o_dock_to_right",
+                    badge: () => this.trayDockedTabs.reduce((sum, tab) => sum + this.countOf(tab.key), 0),
+                    home: floats.kinds.tray.home,
+                    dock: (shown) => { if (shown) this.openTray(this.trayTab); else this.closeTray(); }
+                });
                 return floats;
             },
             reloadTrayTab(key) { if (key && this.trayLoaded[key] && this.shellTray) this.shellTray.reload(key); },
@@ -12597,15 +12634,16 @@
             saveTray() {
                 try { root.sessionStorage.setItem("moqui.shell.tray", JSON.stringify({ open: this.trayOpen, tab: this.trayTab, scroll: this.trayScroll })); } catch (err) { /* no storage */ }
             },
-            // the tabs that floated come back floated (localStorage, per device, §10.9); then the tray's own state (sessionStorage)
+            // Restore detached tabs first, then their group. Opening a minimized group would raise it.
             restoreTray() {
                 let saved = null;
                 try { saved = JSON.parse(root.sessionStorage.getItem("moqui.shell.tray") || "null"); } catch (err) { saved = null; }
                 if (moqui.isPlainObject(saved) && moqui.isPlainObject(saved.scroll)) this.trayScroll = Object.assign({}, saved.scroll);
                 if (moqui.floats) this.trayTabs.forEach((tab) => { if (moqui.floats.wasFloated("tray", tab.key)) this.undockTrayTab(tab.key, true); });
-                if (!moqui.isPlainObject(saved) || !saved.tab || !this.trayDockedTabs.some((tab) => tab.key === saved.tab)) return;
-                if (saved.open) this.openTray(saved.tab);
-                else this.trayTab = saved.tab;
+                const selected = this.trayDockedTabs.find(tab => tab.key === saved?.tab);
+                if (selected) this.trayTab = selected.key;
+                if (moqui.floats?.wasFloated("trayGroup", "")) this.undockTrayGroup(true);
+                else if (selected && saved.open) this.openTray(selected.key);
             },
 
             // This screen in a window of its own (Terminal-Fancy2 §4.8): it loads anew there, and its links open in the page.
@@ -12964,6 +13002,20 @@
             qLayoutMinHeight(offset) { return { minHeight: offset ? "calc(100vh - " + offset + "px)" : "100vh" }; }
         },
         watch: {
+            // A changed theme can remove or replace tabs while the windows are open.
+            trayTabs(tabs) {
+                const floats = moqui.floats;
+                if (!floats || !this.trayMounted) return;
+                for (const f of [...floats.state.floats]) {
+                    if (f.kind === "tray" && !tabs.some(tab => tab.key === f.key)) floats.close(f.id);
+                }
+                if (!this.trayDockedTabs.some(tab => tab.key === this.trayTab)) {
+                    this.trayTab = this.trayDockedTabs[0]?.key || "";
+                    if (this.trayTab) this.trayLoaded[this.trayTab] = true;
+                    else if (this.trayGroup) floats.hide(this.trayGroup.id);
+                    else this.closeTray();
+                }
+            },
             // a screen with a record (its context) is kept as one the user last opened, for an app home's recent-records
             screenRecord(record) { this.noteRecentRecord(record); },
             // the palette's Recent asked again as it opens, once a minute old
@@ -13174,6 +13226,7 @@
                 if (moqui.floats) moqui.floats.state.floats.forEach((float) => { if (float.kind === "tray") out[float.key] = true; });
                 return out;
             },
+            trayGroup() { return moqui.floats?.find("trayGroup", "") || null; },
             trayDockedTabs() { return this.trayTabs.filter((tab) => !this.trayFloating[tab.key]); },
             // the header's count buttons in their order: the ones that open the tray, in the tray's tab order (Today, Chat, Notifications),
             // then the links to screens (Mail and Messages, Missed calls), each when its theme value is set; `counts` are the shellCounts
@@ -13289,6 +13342,7 @@
         },
         created() {
             moqui.webrootVue = this;
+            if (moqui.floats?.bindAccount) moqui.floats.bindAccount(this.userId);
             moqui.sessionToken = this.moquiSessionToken;
             moqui.pageTraceId = config.pageTraceId || "";
             moqui.appRootPath = this.appRootPath;

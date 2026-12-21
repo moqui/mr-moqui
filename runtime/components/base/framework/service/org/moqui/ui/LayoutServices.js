@@ -79,7 +79,13 @@ function validDefinition(text) {
 }
 
 function receipt(record) {
-    return {layoutId: record.layoutId, revision: record.clientRef, conflict: record.conflict === "Y", deleted: record.saveAction === "delete"}
+    const result = {layoutId: record.layoutId, revision: record.clientRef, conflict: record.conflict === "Y", deleted: record.saveAction === "delete"}
+    // Store no name in the durable receipt after deletion. Give the desktop the actual localized name while current.
+    if (!result.deleted) {
+        const current = ec.entity.find(LAYOUT).condition({userId: ec.user.userId, layoutId: result.layoutId}).disableAuthz().one()
+        if (current && current.revision === result.revision) result.layoutName = current.layoutName
+    }
+    return result
 }
 
 function repeat(previous, sourceId, saveAction) {
@@ -120,7 +126,9 @@ function save(p) {
         if (saveAction === "delete") row.delete()
         else {
             const next = row || ec.entity.makeValue(LAYOUT).setAll({userId, layoutId})
-            const suffix = conflict ? " (" + ec.l10n.localize("conflict copy") + ")" : ""
+            // A second offline edit may still use the original ID and name. Preserve the conflict marker
+            // until the user explicitly renames the copy or saves it under its own ID.
+            const suffix = conflict || (saveAction === "save" && sourceId !== layoutId) ? " (" + ec.l10n.localize("conflict copy") + ")" : ""
             next.setAll({layoutName: name.slice(0, 200 - suffix.length) + suffix, revision: clientRef})
             if (saveAction === "save") next.set("definition", definition)
             if (row) next.update()

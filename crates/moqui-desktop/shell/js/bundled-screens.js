@@ -1248,6 +1248,7 @@ const unsentItems = (found) => {
         if (op.kind === 'mail-send') return { key: op.id, icon: 'sym_o_mail', label: fields.subject || t('(no subject)'), caption: t('Mail') };
         if (op.kind === 'chat-read') return { key: op.id, icon: 'sym_o_done_all', label: t('A room marked read'), caption: '' };
         if (op.kind === 'mail-state') return { key: op.id, icon: 'sym_o_inbox', label: t('A change to mail threads'), caption: String(payload.action || '') };
+        if (op.kind === 'window-layout') return { key: op.id, icon: 'sym_o_dashboard_customize', label: payload.layoutName || t('Saved layout'), caption: t('Layout changes') };
         if (op.kind === 'map-place') return { key: op.id, icon: 'sym_o_add_location_alt', label: payload.label || t('A saved place'), caption: t('Maps') };
         return { key: op.id, icon: 'sym_o_outbox', label: String(op.kind || ''), caption: '' };
     });
@@ -1323,6 +1324,11 @@ module.exports = {
     computed: {
         // the Android app (its notifications are its pushes, as MapsOffline's): its speech is on this device, and a
         // model's download may wait for an unmetered network
+        layoutEnabled() { return !this.phone && !!moqui.floats?.bindAccount; },
+        handheld() { return this.phone; },
+        keepHomeChat() { return this.layoutEnabled && !this.startPath && !!this.chatPanel; },
+        homeChatFloating() { return this.keepHomeChat && !!moqui.floats.find('homeChat', ''); },
+        homeChatTarget() { return this.homeChatFloating ? moqui.floats.target('homeChat', '') : null; },
         phone() { return !!(window.moquiDesktop && window.moquiDesktop.pushDelivers === true); },
         speechTitle() { return this.phone ? t('Speech on this device') : t('Speech on this computer'); },
         // the carrier call's bar: "On a call · 2:31" and who
@@ -1688,6 +1694,10 @@ module.exports = {
         }
     },
     watch: {
+        startPath(value) {
+            const chat = this.layoutEnabled && moqui.floats.find('homeChat', '');
+            if (value && chat) moqui.floats.end(chat.id, false);
+        },
         // another person's request to verify that nothing here shows: asked in the shell's dialog; one asked that ended or
         // that a screen shows now (Chat, an encrypted room on the home, My devices) leaves the dialog to it
         shellVerifyFlows(list) {
@@ -1858,6 +1868,23 @@ module.exports = {
         t,
         // what a host command that failed says, in a toast
         failed(err) { this.$q.notify({ type: 'negative', message: String((err && err.message) || err) }); },
+        floatHomeChat(restore) {
+            if (!this.keepHomeChat || !moqui.floats.canFloat()) return false;
+            const id = moqui.floats.open('homeChat', '', { restore: !!restore });
+            if (id && !restore) moqui.floats.show(id);
+            return !!id;
+        },
+        // Only a bundled screen can replace this window's page. Never fetch a server component into the home.
+        async layoutScreen(url, floating) {
+            const target = this.route(url);
+            if (target && !floating) { this.setUrl(url); return true; }
+            if (target?.view === 'chat' && floating) return this.floatHomeChat() && 'homeChat';
+            if (this.isOffline) return false;
+            return new Promise(resolve => {
+                this.$q.dialog({ title: t('Open in an application window?'), message: url, html: false, cancel: true, focus: 'cancel' })
+                    .onOk(() => { this.openNewTab(url); resolve(true); }).onDismiss(() => resolve(false));
+            });
+        },
         // ---- the screens shown here, and the rest in app windows ----
         // the bundled comms screen of a view, under the paths shell.js named it
         componentOf(view) {
@@ -2518,6 +2545,11 @@ module.exports = {
     created() {
         // the root the client's helpers talk to (toasts, links, a 401), as m-qapps-root is on /qapps
         moqui.webrootVue = this;
+        if (this.layoutEnabled) {
+            moqui.floats.bindAccount(this.currentId + '.' + this.userId);
+            moqui.floats.register('homeChat', { title: t('Chat'), icon: 'sym_o_chat', defaultSize: { w: 480, h: 560 },
+                minSize: { w: 300, h: 260 }, place: 'right', dock: shown => { if (shown) this.goHome(); } });
+        }
         // the keys' Mod is Cmd on a Mac (moqui.keymap; the Search tooltip says so from the first render)
         if (moqui.keymap) { const nav = window.navigator || {}; moqui.keymap.isMac = /Mac|iPhone|iPad|iPod/.test(nav.platform || nav.userAgent || ''); }
         moqui.appRootPath = '';
@@ -2533,6 +2565,8 @@ module.exports = {
         }
     },
     mounted() {
+        if (this.layoutEnabled && moqui.layouts) this.layoutOff = moqui.layouts.watchAccount(this);
+        if (this.layoutEnabled && moqui.floats.wasFloated('homeChat', '')) this.floatHomeChat(true);
         // Back with no layer open goes back in the shell's history, and at the home answers that it did nothing (so
         // Android's back leaves the app there). With a start screen, the home is that screen: from anywhere else Back
         // goes back towards it, never to the chat panel or the apps. With no view (the shell itself showing: a start screen
@@ -2603,6 +2637,7 @@ module.exports = {
         }, 5 * 60 * 1000);
     },
     unmounted() {
+        if (this.layoutOff) this.layoutOff();
         if (this.onSimToldEvent) window.removeEventListener('moqui-sim-told', this.onSimToldEvent);
         if (this.onBrowseEvent) window.removeEventListener('moqui-browse', this.onBrowseEvent);
         if (this.onPageContextEvent) window.removeEventListener('moqui-page-context', this.onPageContextEvent);
@@ -2621,7 +2656,7 @@ module.exports = {
         {
             const target = component;
             target.render = (function () {
-                const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Fragment: _Fragment, createElementBlock: _createElementBlock, createElementVNode: _createElementVNode, renderList: _renderList, resolveDirective: _resolveDirective, withDirectives: _withDirectives, vShow: _vShow, normalizeClass: _normalizeClass, withKeys: _withKeys, resolveDynamicComponent: _resolveDynamicComponent } = Vue
+                const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Fragment: _Fragment, createElementBlock: _createElementBlock, createElementVNode: _createElementVNode, renderList: _renderList, resolveDirective: _resolveDirective, withDirectives: _withDirectives, vShow: _vShow, normalizeClass: _normalizeClass, withKeys: _withKeys, resolveDynamicComponent: _resolveDynamicComponent, Teleport: _Teleport } = Vue
 
                 return function render(_ctx, _cache) {
                   const _component_q_btn = _resolveComponent("q-btn")
@@ -2657,12 +2692,14 @@ module.exports = {
                   const _component_m_assist_canvas = _resolveComponent("m-assist-canvas")
                   const _component_q_page = _resolveComponent("q-page")
                   const _component_q_page_container = _resolveComponent("q-page-container")
+                  const _component_m_float_layer = _resolveComponent("m-float-layer")
                   const _component_q_layout = _resolveComponent("q-layout")
                   const _directive_close_popup = _resolveDirective("close-popup")
 
                   return (_openBlock(), _createBlock(_component_q_layout, { view: "hHh lpR fFf" }, {
                     default: _withCtx(() => [
                       _withDirectives(_createVNode(_component_q_header, {
+                        id: "top",
                         elevated: "",
                         class: "bg-primary text-white"
                       }, {
@@ -3244,7 +3281,7 @@ module.exports = {
                         ]),
                         _: 1
                       }, 512), [
-                        [_vShow, !(_ctx.homeRoom && !_ctx.view && _ctx.$q.screen.lt.md)]
+                        [_vShow, !(_ctx.homeRoom && !_ctx.homeChatFloating && !_ctx.view && _ctx.$q.screen.lt.md)]
                       ]),
                       _createVNode(_component_q_drawer, {
                         modelValue: _ctx.drawer,
@@ -4981,7 +5018,7 @@ module.exports = {
                           (_ctx.view)
                             ? _withDirectives((_openBlock(), _createBlock(_component_q_page, {
                                 key: 1,
-                                class: "m-shell-view"
+                                class: "m-shell-view m-layout-page"
                               }, {
                                 default: _withCtx(() => [
                                   (_ctx.viewComponent)
@@ -4995,27 +5032,43 @@ module.exports = {
                               }, 512)), [
                                 [_vShow, !_ctx.assistCanvasShown]
                               ])
-                            : _withDirectives((_openBlock(), _createBlock(_component_q_page, {
+                            : _createCommentVNode("", true),
+                          (!_ctx.view || _ctx.homeChatFloating)
+                            ? _withDirectives((_openBlock(), _createBlock(_component_q_page, {
                                 key: 2,
-                                class: "m-shell-home"
+                                class: "m-shell-home m-layout-page"
                               }, {
                                 default: _withCtx(() => [
                                   (!_ctx.startPath)
-                                    ? (_openBlock(), _createElementBlock("div", {
-                                        key: 0,
-                                        class: "m-shell-chat"
-                                      }, [
-                                        (_ctx.chatPanel)
-                                          ? (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.chatPanel), {
+                                    ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                                        (_openBlock(), _createBlock(_Teleport, {
+                                          to: _ctx.homeChatTarget || 'body',
+                                          disabled: !_ctx.homeChatTarget
+                                        }, [
+                                          _createElementVNode("div", { class: "m-shell-chat" }, [
+                                            (_ctx.chatPanel)
+                                              ? (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.chatPanel), {
+                                                  key: 0,
+                                                  home: "",
+                                                  onRoom: $event => (_ctx.homeRoom = $event)
+                                                }, null, 40, ["onRoom"]))
+                                              : (_openBlock(), _createElementBlock("div", {
+                                                  key: 1,
+                                                  class: "q-pa-md m-muted"
+                                                }, _toDisplayString(_ctx.t('Chat is not available on this server.')), 1))
+                                          ])
+                                        ], 8, ["to", "disabled"])),
+                                        (_ctx.homeChatFloating)
+                                          ? (_openBlock(), _createBlock(_component_q_btn, {
                                               key: 0,
-                                              home: "",
-                                              onRoom: $event => (_ctx.homeRoom = $event)
-                                            }, null, 40, ["onRoom"]))
-                                          : (_openBlock(), _createElementBlock("div", {
-                                              key: 1,
-                                              class: "q-pa-md m-muted"
-                                            }, _toDisplayString(_ctx.t('Chat is not available on this server.')), 1))
-                                      ]))
+                                              flat: "",
+                                              "no-caps": "",
+                                              icon: "sym_o_chat",
+                                              label: _ctx.t('Show Chat'),
+                                              onClick: $event => (_ctx.floatHomeChat())
+                                            }, null, 8, ["label", "onClick"]))
+                                          : _createCommentVNode("", true)
+                                      ], 64))
                                     : (_ctx.startWaiting)
                                       ? (_openBlock(), _createElementBlock("div", {
                                           key: 1,
@@ -5025,11 +5078,45 @@ module.exports = {
                                 ]),
                                 _: 1
                               }, 512)), [
-                                [_vShow, !_ctx.assistCanvasShown]
+                                [_vShow, !_ctx.view && !_ctx.assistCanvasShown]
                               ])
+                            : _createCommentVNode("", true)
                         ]),
                         _: 1
-                      })
+                      }),
+                      (_ctx.layoutEnabled)
+                        ? (_openBlock(), _createBlock(_component_m_float_layer, { key: 3 }, {
+                            default: _withCtx(() => [
+                              (!_ctx.startPath && _ctx.chatPanel && !_ctx.homeChatFloating)
+                                ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                    key: 0,
+                                    clickable: "",
+                                    "data-home-chat-float": "",
+                                    onClick: $event => (_ctx.floatHomeChat())
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_item_section, { avatar: "" }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_icon, { name: "sym_o_chat" })
+                                        ]),
+                                        _: 1
+                                      }),
+                                      _createVNode(_component_q_item_section, null, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(_ctx.t('Float Chat')), 1)
+                                        ]),
+                                        _: 1
+                                      })
+                                    ]),
+                                    _: 1
+                                  }, 8, ["onClick"])), [
+                                    [_directive_close_popup]
+                                  ])
+                                : _createCommentVNode("", true)
+                            ]),
+                            _: 1
+                          }))
+                        : _createCommentVNode("", true)
                     ]),
                     _: 1
                   }))

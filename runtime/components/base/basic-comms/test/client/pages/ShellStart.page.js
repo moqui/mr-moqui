@@ -273,4 +273,31 @@ test("a start screen of Chat's single-room mode: the room alone, as a phone's me
     await until(() => !document.body.classList.contains("m-chat-single"), "the chrome back");
     assert.notEqual(getComputedStyle(document.querySelector(".q-header")).display, "none");
 });
+
+test("desktop layouts reuse the home Chat panel while Inbox takes the page and never load server UI into home", async () => {
+    await mount();
+    shellState.startPath = "";
+    root.goHome();
+    await until(() => document.querySelector(".m-shell-chat"), "home Chat");
+    const panel = document.querySelector(".m-shell-chat");
+    assert.ok(root.layoutEnabled);
+    assert.ok(root.floatHomeChat());
+    await until(() => panel.closest("[data-float-kind=homeChat]"), "Chat in its own window");
+    const before = host.remotes.length;
+    await root.layoutScreen("/apps/BasicComms/Inbox/Mail", false);
+    await until(() => root.view === "mail", "the bundled Inbox");
+    assert.equal(document.querySelector(".m-shell-chat"), panel);
+    moqui.connection.offline = true;
+    assert.equal(await root.layoutScreen("/apps/other", true), false);
+    assert.equal(host.remotes.length, before);
+    moqui.connection.offline = false;
+    moqui.floats.dock(moqui.floats.find("homeChat", "").id);
+    await until(() => panel.closest(".m-shell-home"), "same panel docked again");
+    assert.equal(root.view, null);
+    assert.equal(document.querySelectorAll(".m-shell-chat").length, 1);
+    assert.ok(root.floatHomeChat());
+    shellState.startPath = "/qapps/BasicComms/Chat";
+    await Vue.nextTick();
+    assert.equal(moqui.floats.find("homeChat", ""), null);
+});
 })();

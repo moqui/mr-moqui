@@ -49,6 +49,7 @@ feature("a stale save forks once, following queued edits stay on that copy and a
         stale.conflict && stale.layoutId === "offline" && retry.layoutId === stale.layoutId
         copy.layoutName.includes("conflict")
         next.layoutId === "offline" && !next.conflict
+        next.layoutName === copy.layoutName && stale.layoutName === copy.layoutName && retry.layoutName === copy.layoutName
         !!refused.error && original.revision === "other"
     }
 })

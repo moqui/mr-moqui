@@ -9,7 +9,7 @@ const compiler = globalThis.VueCompilerDOM;
 // a known viewport: 1200 by 850 with a 50 px header, so the area the windows keep to is 1200 by 800 from y 50
 const view = { w: 1200, h: 850, top: 50 };
 floats.viewport = () => Object.assign({}, view);
-try { localStorage.removeItem("moqui.floats"); } catch (err) { /* no storage */ }
+try { sessionStorage.removeItem("moqui.floats"); localStorage.removeItem("moqui.floats"); } catch (err) { /* no storage */ }
 floats.load(true);
 floats.measure();
 
@@ -64,13 +64,13 @@ const reset = async () => {
     await settle();
 };
 
-test("the components compile, and the layer draws nothing until a window opens", () => {
+test("the components compile, and the handles are available before a window opens", () => {
     Object.keys(floats.components).forEach((name) => {
         const errors = [];
         compiler.compile(floats.components[name].template, { mode: "function", onError: (err) => errors.push(err.message) });
         assert.deepEqual(errors, [], name);
     });
-    assert.equal($("[data-float-layer]"), null);
+    assert.ok($("[data-layout-edge=top]") && $("[data-layout-edge=bottom]"));
     assert.equal(floats.canFloat(), true);
     assert.equal(floats.target("note", "a"), null);
 });
@@ -296,12 +296,12 @@ test("tile, cascade, column at the right and minimize all; a chip shows its wind
     await reset();
 });
 
-test("places, sizes, order and minimized are kept in localStorage; a kind that asks at the next load floats again as it was", async () => {
+test("places, sizes, order and minimized are kept in sessionStorage; a kind that asks at the next load floats again as it was", async () => {
     const a = floats.open("note", "a", { rect: { x: 100, y: 120, w: 420, h: 320 } });
     const b = floats.open("note", "b", { rect: { x: 500, y: 200, w: 300, h: 260 } });
     floats.minimize(b);
     floats.raise(a);
-    const kept = JSON.parse(localStorage.getItem(moqui.scopedKey("moqui.floats")));
+    const kept = JSON.parse(sessionStorage.getItem(moqui.scopedKey("moqui.floats")));
     assert.deepEqual(kept.floats.map((f) => [f.kind, f.key, f.x, f.y, f.w, f.h, f.minimized]),
         [["note", "a", 100, 120, 420, 320, false], ["note", "b", 500, 200, 300, 260, true]]);
     const za = floats.get(a).z, zb = floats.get(b).z;
@@ -329,6 +329,98 @@ test("places, sizes, order and minimized are kept in localStorage; a kind that a
     Storage.prototype.setItem = () => { throw new Error("quota"); };
     try { floats.raise(b); } finally { Storage.prototype.setItem = setItem; }
     await reset();
+});
+
+test("top and bottom keep free windows independent, resize their snaps, and restore only what collapse minimized", async () => {
+    const top = $("[data-layout-edge=top]"), bottom = $("[data-layout-edge=bottom]");
+    drag(bottom, [600, 846], [600, 586]);
+    top.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown"}));
+    assert.deepEqual(floats.state.reserved, {top: 16, bottom: 260});
+    assert.ok(document.body.classList.contains("m-layout-open"));
+    assert.equal(document.body.style.getPropertyValue("--m-layout-height"), "524px");
+    const a = floats.open("note", "a"), b = floats.open("note", "b"), free = floats.open("note", "free");
+    const own = rect(floats.get(free));
+    await settle();
+    const bar = win(a).querySelector("[data-float-bar]");
+    pointer(bar, "pointerdown", 400, 310);
+    pointer(bar, "pointermove", 5, 848);
+    assert.deepEqual(floats.state.snap.rect, {x: 0, y: 590, w: 600, h: 260});
+    pointer(bar, "pointerup", 5, 848);
+    assert.equal(floats.snapTo(b, "bottom-right"), true);
+    assert.equal(floats.snapTo(free, "top"), false);
+    floats.setEdge("bottom", 280);
+    assert.deepEqual(rect(floats.get(b)), {x: 600, y: 570, w: 600, h: 280});
+    assert.deepEqual(rect(floats.get(free)), own);
+    floats.minimize(b);
+    bottom.dispatchEvent(new MouseEvent("dblclick"));
+    assert.equal(floats.get(a).collapsed, true);
+    assert.equal(floats.get(b).collapsed, false);
+    assert.equal(floats.state.reserved.top, 16);
+    bottom.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter"}));
+    assert.equal(floats.state.reserved.bottom, 280);
+    assert.ok(floats.shown(floats.get(a)));
+    assert.equal(floats.get(b).minimized, true);
+    const saved = floats.snapshot();
+    drag(bar, [305, 580], [600, 310]);
+    assert.equal(floats.get(a).snap, null);
+    floats.applyGeometry(saved);
+    assert.equal(floats.get(a).snap, "bottom-left");
+    view.h = 500;
+    floats.onViewport();
+    assert.equal(floats.get(a).collapsed, true);
+    view.h = 850;
+    floats.onViewport();
+    assert.ok(floats.shown(floats.get(a)));
+    assert.equal(floats.get(a).h, 280);
+    floats.maximize(a);
+    floats.setEdge("bottom", 320);
+    floats.maximize(a);
+    assert.equal(floats.get(a).h, 320);
+    floats.setEdge("top", 0);
+    floats.setEdge("bottom", 0);
+    assert.ok(!document.body.classList.contains("m-layout-open"));
+    await reset();
+});
+
+test("resizing one of two constrained edges never reverses a key or moves the opposite boundary", async () => {
+    view.h = 1100;
+    floats.onViewport();
+    floats.setEdge("top", 300);
+    floats.setEdge("bottom", 300);
+    view.h = 810;
+    floats.onViewport();
+    assert.deepEqual(floats.state.reserved, {top: 200, bottom: 200});
+    floats.edgeKey("top", {key: "ArrowDown", preventDefault() {}});
+    assert.equal(floats.state.edges.top.height, 300);
+    assert.deepEqual(floats.state.reserved, {top: 200, bottom: 200});
+    floats.edgeKey("top", {key: "ArrowUp", preventDefault() {}});
+    assert.deepEqual(floats.state.reserved, {top: 184, bottom: 200});
+    floats.setEdge("top", 0);
+    floats.setEdge("bottom", 0);
+    await reset();
+});
+
+test("a collapsed snap survives a reload of this tab, scoped to the active account", async () => {
+    floats.bindAccount("one");
+    floats.setEdge("top", 300);
+    const a = floats.open("note", "a");
+    floats.snapTo(a, "top");
+    floats.toggleEdge("top");
+    floats.bindAccount("two");
+    assert.ok(!floats.wasFloated("note", "a"));
+    assert.equal(floats.state.edges.top.height, 0);
+    floats.bindAccount("one");
+    assert.ok(floats.wasFloated("note", "a"));
+    floats.open("note", "a", {restore: true});
+    assert.ok(floats.get(a).collapsed);
+    floats.toggleEdge("top");
+    assert.deepEqual(rect(floats.get(a)), {x: 0, y: 50, w: 1200, h: 300});
+    assert.ok(floats.shown(floats.get(a)));
+    floats.toggleEdge("top");
+    floats.focus(a);
+    assert.ok(floats.shown(floats.get(a)) && !floats.get(a).snap);
+    await reset();
+    floats.bindAccount("");
 });
 
 test("nothing floats below 600 px or on a handheld screen: open refuses, and what floats docks closed", async () => {

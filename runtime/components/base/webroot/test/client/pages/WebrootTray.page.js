@@ -16,7 +16,7 @@ const reloads = [];
 const options = qvt.rootOptions({ basePath: "/apps", linkBasePath: "/qapps", appRootPath: "" });
 const host = document.createElement("div");
 document.body.appendChild(host);
-const app = Vue.createApp({ data: options.data, computed: options.computed, methods: options.methods, provide: options.provide,
+const app = Vue.createApp({ data: options.data, computed: options.computed, watch: {trayTabs: options.watch.trayTabs}, methods: options.methods, provide: options.provide,
     template: '<q-layout view="hHh LpR fFf"><q-header id="top"><div style="height:50px"></div></q-header>' +
         '<q-page-container id="m-canvas"><q-page><m-shell-tray v-if="trayTabs.length"></m-shell-tray></q-page></q-page-container></q-layout><m-float-layer></m-float-layer>' });
 app.use(Quasar);
@@ -142,6 +142,77 @@ test("Dock puts a tab back and opens the tray on it; Close puts it back in the s
     assert.deepEqual(tabs(), ["Today", "Chat", "Alerts"]);
     vm.closeTray();
     floats.close(floats.find("tray", "chat") ? floats.find("tray", "chat").id : "");
+});
+
+test("the drawer and Chat move independently, preserving one input, its draft, scroll, badge and focus", async () => {
+    vm.openTray("chat");
+    await settle();
+    const input = body("chat").querySelector("input");
+    const draft = input.value;
+    assert.equal(draft, "half a message");
+    body("chat").scrollTop = 180;
+    body("chat").dispatchEvent(new Event("scroll"));
+    $("#m-tray-undock").click();
+    await settle();
+    vm.openTray("today");
+    await settle();
+    $("#m-tray-undock-group").click();
+    await settle();
+    const group = vm.trayGroup, chat = floats.find("tray", "chat");
+    assert.ok($("#m-float-trayGroup #m-tray"));
+    assert.ok(body("chat").closest("#m-float-tray-chat"));
+    assert.equal(vm.trayOpen, false);
+    assert.deepEqual(tabs(), ["Today", "Alerts"]);
+    floats.minimize(group.id);
+    vm.toggleTray("today");
+    assert.ok(floats.shown(group));
+    floats.minimize(chat.id);
+    vm.toggleTray("notifications");
+    assert.ok(chat.minimized);
+    floats.dock(chat.id);
+    await settle();
+    assert.equal(vm.trayTab, "chat");
+    assert.equal(body("chat").closest(".m-float").id, "m-float-trayGroup");
+    assert.equal(body("chat").scrollTop, 180);
+    assert.equal(body("chat").querySelector("input"), input);
+    assert.equal(input.value, draft);
+    vm.shellCounts.chat = 8;
+    await settle();
+    assert.equal($("#m-float-trayGroup [data-float-badge]").textContent, "8");
+    assert.equal(document.querySelectorAll("[data-tray-tab=chat]").length, 1);
+    floats.dock(group.id);
+    await settle();
+    assert.ok(vm.trayOpen);
+    assert.equal(body("chat").closest(".m-float"), null);
+    assert.equal(body("chat").querySelector("input"), input);
+    assert.equal(body("chat").scrollTop, 180);
+    assert.equal(input.value, draft);
+});
+
+test("the last tab leaving hides the empty group, Dock revives it, a changed theme removes unavailable tabs", async () => {
+    const shell = vm.shellData.shell;
+    vm.undockTrayGroup();
+    await settle();
+    for (const tab of vm.trayTabs) vm.undockTrayTab(tab.key);
+    await settle();
+    assert.ok(vm.trayGroup.hidden);
+    const chat = floats.find("tray", "chat");
+    floats.dock(chat.id);
+    await settle();
+    assert.ok(floats.shown(vm.trayGroup));
+    assert.deepEqual(tabs(), ["Chat"]);
+    vm.shellData.shell = {trayChat: shell.trayChat, trayToday: shell.trayToday};
+    await settle();
+    assert.equal(floats.find("tray", "notifications"), null);
+    assert.ok(floats.find("tray", "today"));
+    floats.close(vm.trayGroup.id);
+    await settle();
+    assert.equal(vm.trayOpen, false);
+    assert.equal(vm.trayGroup, null);
+    assert.ok(floats.find("tray", "today"));
+    floats.close(floats.find("tray", "today").id);
+    vm.shellData.shell = shell;
+    await settle();
 });
 
 test("restored at a load: a floated tab floats again; the tray's own open state stays in sessionStorage", async () => {

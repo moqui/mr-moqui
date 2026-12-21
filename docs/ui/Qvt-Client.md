@@ -322,8 +322,12 @@ macros write the rows themselves; this component is for the screens that fetch.
 
 The shell is a `q-layout` with a `q-header` (menu button, the launcher, the current app's title, which in an app opens the menu of the app root's subscreens, the screen path as `q-breadcrumbs`, Search,
 the `+` menu, the Today, Chat, Inbox and Notifications buttons, the documentation, the notify history when there is no Notifications tab, and
-the account menu: see Shell data and providers), a `q-drawer` with the screen menu (`m-menu-drawer`, below; `QUASAR_LEFT_OPEN`; an overlay below 1024px), the page, and a `q-footer` with the
-theme's footer items. The `LoadingBar` plugin runs while the root's `loading` count is above zero. `config.quasar` (brand, notify, loadingBar) is the
+the account menu: see Shell data and providers), a `q-drawer` with the screen menu (`m-menu-drawer`, below; `QUASAR_LEFT_OPEN`; an overlay below 1024px), and the page.
+The account menu ends with Logout and a small, centered Built on MR Moqui link showing the version.
+A full-height screen marks its wrapper `m-page-fill` to remove the page's bottom padding.
+`moqui.contentHeight(element, minimum)` measures from the element to the bottom of its page or floating window.
+`moqui.observeContent(element, measure)` watches the header and containing frame for resizes. Disconnect the observer
+when the screen unmounts. The `LoadingBar` plugin runs while the root's `loading` count is above zero. `config.quasar` (brand, notify, loadingBar) is the
 JSON of the theme's `STRT_QUASAR_CONFIG` resource, merged over the defaults. Quasar's `Notify`, `LoadingBar` and `Dialog` plugins are installed in
 the `/qapps` shell and in the public shell (`qvt.quasarPlugins`), so a `.qvue` screen confirms with
 `this.$q.dialog({title, message, cancel: true, persistent: true}).onOk(() => ...)` rather than `window.confirm` (`data-confirm` on a button stays
@@ -556,7 +560,7 @@ the tab's content until the new one is there (`m-dynamic-container.reload`). Whi
 minutes (`/shellCounts`) and the open tab reloaded. **A tab's screen that refreshes itself**: when the component the tab loaded has a
 `shellRefresh()` method, the tray calls it instead of mounting the screen again (`m-dynamic-container.shellRefresh`), so what it shows stays (an
 open chat room, a half-typed text); a `.qvue` tray screen that listens to the chat store refreshes its lists there. A tab's screen loads in its
-best client mode, so a `STRT_TRAY_*` value names a `.qvue` screen without the extension. **Undock** (`#m-tray-undock`, in
+best client mode, so a `STRT_TRAY_*` value names a `.qvue` screen without the extension. **Undock this tab** (`#m-tray-undock`, in
 the strip; not below 600 px nor on a handheld screen) makes the current tab a float of kind `tray` (400 by 560, its label
 and count badge) and takes it out of the strip; each tab floats on its own, and the root's `trayFloating` and
 `trayDockedTabs` say which. The tab's body is held in a teleport, so its screen is the same instance (a chat's draft stays)
@@ -565,7 +569,11 @@ the drop), puts it back and opens the tray on it; Close puts it back in the stri
 as it was. The header's Today, Chat and Notifications buttons show, raise or hide a floated tab's window in place of the
 tray; with every tab floated the tray has nothing to open. A floated tab reloads as a docked one (`shellCounts`, its
 topics, `reloadTrayTab`); Esc still closes the tray and never a float; its links still open in the page. Which tabs float
-is kept with the float places and comes back at a load; the tray's open state stays in `sessionStorage`.
+is kept with the float places and comes back at a load. The tray's open state stays in `sessionStorage`.
+
+**Undock drawer** (`#m-tray-undock-group`) floats all remaining tabs together as `trayGroup`. The header buttons
+raise the window containing the requested tab. Dock a separate tab to return it to the group wherever it is.
+Dock the group to move it back to the right edge. When the last tab leaves, the empty group hides until a tab returns.
 
 **Palette** (`m-shell-palette`, id `m-palette`): a `q-dialog` at the top, Ctrl+K or Cmd+K anywhere but in a rich-text editor (which keeps
 Ctrl+K). Groups (`moqui.shellPalette.groups`): Recent before any text; then Screens (the
@@ -728,9 +736,16 @@ desktop shell, so its components are precompiled; its tests are `test/client/Web
   selector only once the body is mounted, so the teleport never names an element that is not there. Content that is an
   element of its own (a terminal) takes `await floats.whenReady(kind, key)`, the body element or null. A moved element
   loses its scroll position; the owner puts it back.
-- **Kept**: places, sizes, the order, minimized, maximized, hidden, a window's title and data, and which (kind, key) float, in `localStorage` under
-  `moqui.scopedKey("moqui.floats")`, per device (D13), with the last place of a docked one. At a load a kind asks
-  `wasFloated(kind, key)` and opens itself with `{restore: true}`.
+- **Reserved space.** Drag the center handle under the header or at the bottom of the window to leave room
+  above or below the page. A focused handle responds to the up and down arrows. Double-click it or press
+  Enter or Space to collapse or restore the area. Drag a window's title bar to the open edge for full width
+  or to a corner for half. The outline appears when the window fits. These windows follow the boundary
+  and minimize when it closes. Expanding it brings back only windows it minimized. A window dragged away
+  keeps its own size and may overlap the boundary.
+- **Live arrangement.** Each tab or window has an account-scoped `sessionStorage` entry for its tool windows,
+  their positions and visibility, the reserved areas and snap targets. Only free positions are read from
+  the older shared `localStorage` entry. On reload a kind asks `wasFloated(kind, key)` and opens itself with
+  `{restore: true}`.
 - **Small screens**: below 600 px, and on a `density="handheld"` screen, nothing floats: `open` answers false,
   `canFloat()` is false (an owner hides its Undock button), and what floats docks, closed.
 - **Assist's reach** (§10.7): `floats.reach()` is the ids of the shown bodies of a kind with `inReach`, which the root adds
@@ -750,6 +765,23 @@ desktop shell, so its components are precompiled; its tests are `test/client/Web
     where windows float; below 600 px the small card stays. Close minimizes and the call goes on; Leave is on the title bar;
     Dock opens the side panel where the page is wide, else the Call screen. Never in Assist's reach. Its media are made in
     the window, and a video in it is played again after a move.
+
+### Named layouts
+
+Use **Arrange windows › Saved layouts…** to save, apply, rename, replace or delete an arrangement.
+The button at the lower left is available even with no floating windows. **Include current screen**
+also records the main screen. Leave it unchecked to keep the main screen you are using when you apply
+the layout. Applying or adjusting a layout affects only this window. Save again to update the named copy.
+
+`js/WebrootLayouts.js` projects `moqui.floats.snapshot()` to a versioned definition of the tools, positions,
+drawer grouping and optional screen path. It omits drafts, terminal session IDs and active calls. On
+restore it reuses open tools, offers a choice of idle terminals when needed, reports unavailable tools and
+uses `applyGeometry` to fit the windows. The bundled home supplies its own navigation and account store
+([Desktop client](Desktop-Client.md)).
+
+The signed-in user's layouts are listed by `/apps/windowLayouts`. A browser fetches a definition by
+`layoutId` when needed. A write to `/apps/saveWindowLayout` carries a unique `clientRef` for retries and
+the previous revision for changes. Concurrent replacements create a conflict copy so both edits survive.
 
 ## The terminal store
 
