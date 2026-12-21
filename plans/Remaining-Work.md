@@ -204,7 +204,8 @@ work in [Future-Plans](Future-Plans.md#desktop-and-mobile-apps). Checked against
 
 | Item | Source |
 |---|---|
-| Previews and extracted text of docx, pptx and odt (deferred); PDF fonts, cmaps and JPEG 2000 or JBIG2 images (pdf.js `standard_fonts`, `cmaps` and `wasm` are not vendored: License-Review) | mr-boss `plan/impl-drawers-commons.md` §5 M8 |
+| Previews and extracted text of docx, pptx and odt ([document reading plan](Document-Reading.md#implementation-plan)) | mr-boss `plan/impl-drawers-commons.md` §5 M8 |
+| PDF fonts, cmaps and JPEG 2000 or JBIG2 images (pdf.js `standard_fonts`, `cmaps` and `wasm` are not vendored: License-Review) | mr-boss `plan/impl-drawers-commons.md` §5 M8 |
 | WebDAV: locks are per server (a client stays on one, `resource/locks.rs`), dead properties are not kept, no quota properties | [Sync](../docs/interfaces/Sync.md) |
 
 ## Calendar and contacts
