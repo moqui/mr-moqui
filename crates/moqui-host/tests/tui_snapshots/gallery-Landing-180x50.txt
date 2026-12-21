@@ -6,8 +6,8 @@
      Detail              │ ┃ The counters are number-card elements in a dashboard. Fallbacks for §8: the assigned-to-me list is an inline list because the framework has no       │
      360                 │ ┃ work-item entity; the status chips are tonal anchor-button links until the m-tonal chip exists.                                                      │
      Task                │ └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-     Board               │ ┌─ All enumerations ───┐ ┌─ Screen Theme Resour─┐ ┌─ Vault event ────────┐ ┌─ DB Form Field Type ─┐ ┌─ Map Layer Format ───┐ ┌─ Chat Bridge Type ───┐
-     Calendar            │ │ ###                  │ │ 35                   │ │ 35                   │ │ 20                   │ │ 19                   │ │ 17                   │
+     Board               │ ┌─ All enumerations ───┐ ┌─ Vault event ────────┐ ┌─ Screen Theme Resour─┐ ┌─ DB Form Field Type ─┐ ┌─ Map Layer Format ───┐ ┌─ Chat Bridge Type ───┐
+     Calendar            │ │ ###                  │ │ 35                   │ │ 34                   │ │ 20                   │ │ 19                   │ │ 17                   │
      Split               │ └──────────────────────┘ └──────────────────────┘ └──────────────────────┘ └──────────────────────┘ └──────────────────────┘ └──────────────────────┘
      Settings            │ ┌─ Assigned to me ─────────────────────────────────────────────────────────────────────┐ ┌─ Shortcuts ────────────────────────────────────────────────┐
      Wizard              │ │ All enumerations                                                                     │ │ New enumeration  Find enumerations  Theme type detail      │
@@ -15,8 +15,8 @@
      Report              │ │   Translate Inspired        Example Type             Tomorrow  In progress           │ └────────────────────────────────────────────────────────────┘
      Panel               │ │   Approve Made Up           Example Type             Yesterday     Overdue           │ ┌─ Enumerations by type ─────────────────────────────────────┐
      Widgets             │ │   Retire Real World         Example Type             Fri               New           │ │                           Enumerations                     │
-     Editor              │ │   Check Approve device      Agent Code Access Action Mon       In progress           │ │ Screen Theme Resource T…            35  ██████████████████ │
-     Message             │ │   Describe Full access mode Agent Code Access Action Today       Due today           │ │ Vault event                         35  ██████████████████ │
+     Editor              │ │   Check Approve device      Agent Code Access Action Mon       In progress           │ │ Vault event                         35  ██████████████████ │
+     Message             │ │   Describe Full access mode Agent Code Access Action Today       Due today           │ │ Screen Theme Resource T…            34  █████████████████  │
      Views               │ │   Rows 1–6 of 6 · Page 1/1                                                           │ │ DB Form Field Type                  20  ██████████         │
      Handheld            │ └──────────────────────────────────────────────────────────────────────────────────────┘ │ Map Layer Format                    19  ██████████         │
      Nav cards           │ ┌─ Changed last ───────────────────────────────────────────────────────────────────────┐ │ Chat Bridge Type                    17  █████████          │
