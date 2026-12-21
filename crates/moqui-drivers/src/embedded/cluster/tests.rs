@@ -269,7 +269,7 @@ fn postmaster_memory_stays_small_for_both_roles() {
     }
 }
 
-/// Only a cluster marked as scratch runs without waiting for the disk.
+/// Only a cluster marked as scratch can parallelize restores and run without waiting for the disk.
 #[test]
 fn a_scratch_cluster_alone_does_not_sync() {
     for (scratch, expected) in [(false, "on"), (true, "off")] {
@@ -279,7 +279,11 @@ fn a_scratch_cluster_alone_does_not_sync() {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join(SCRATCH_MARK), "").unwrap();
         }
-        let (_cluster, driver) = EmbeddedCluster::start_with(&dir, &StartOptions::new(20)).unwrap();
+        let (cluster, driver) = EmbeddedCluster::start_with(&dir, &StartOptions::new(20)).unwrap();
+        assert_eq!(cluster.restore_jobs(DATABASE, 4), 1);
+        assert_eq!(cluster.restore_jobs(DATABASE, 8), if scratch { 2 } else { 1 });
+        assert_eq!(cluster.restore_jobs(DATABASE, 32), if scratch { 4 } else { 1 });
+        assert_eq!(cluster.restore_jobs("moqui_content", 32), 1);
         let mut conn = driver.connect_postgres().unwrap();
         for name in ["fsync", "full_page_writes", "synchronous_commit"] {
             let rows = conn

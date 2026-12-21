@@ -589,7 +589,8 @@ Options:
                                   not set database: false is refused before boot.
                                   fresh loads every data type into a scratch runtime and removes
                                   it at the end. It needs embedded-postgres.
-                                  snapshot saves that load under runtime/save and restores it
+                                  snapshot in a moq regression suite shares a fresh load only
+                                  within that run. Standalone it saves under runtime/save and restores it
                                   while the components the run loads, their entity and data
                                   files and the crate version are unchanged (a relink
                                   keeps it; remove runtime/save/test-* to reload).

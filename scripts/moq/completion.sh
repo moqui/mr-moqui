@@ -357,8 +357,7 @@ complete_task() {
             filter_prefix "$cur" dev build --release --no-gpl-helper --bundles
             ;;
         android) filter_prefix "$cur" emulator init dev build --release --phone --no-speech --window ;;
-        test-all | test-framework) filter_prefix "$cur" --single-build --lite --debug --release --enterprise --nobuild ;;
-        test-apps) filter_prefix "$cur" --lite --debug --release --enterprise --nobuild ;;
+        test-all | test-framework | test-apps) filter_prefix "$cur" --single-build --lite --debug --release --enterprise --nobuild ;;
         test-clients) filter_prefix "$cur" client tauri mobile desktop --nobuild ;;
         test-baseline) filter_prefix "$cur" --record ;;
         accept) filter_prefix "$cur" $(spec_components test/acceptance "${COMPONENT_SETS[@]}") --spec --junit \

@@ -635,7 +635,8 @@ impl Drop for PropertyReset {
     }
 }
 
-/// The seeded cluster every gate starts from, built once and kept under `target/<profile>/moqui-test-template`.
+/// The seeded cluster every gate starts from, built once per moq suite. Standalone Cargo runs keep it under
+/// `target/<profile>/moqui-test-template`.
 ///
 /// Loading the seed (the framework files and each component's data), the demo users and the grants is most of the time a gate
 /// takes to start. Its result does not depend on the test, so it is loaded once into a template, and each gate copies the
@@ -754,9 +755,12 @@ pub fn profile_dir() -> PathBuf {
 }
 
 fn build_template() -> Template {
-    let profile_dir = profile_dir();
-    let cache = profile_dir.join("moqui-test-template");
-    let key = template_key();
+    // moq gives all the suite's processes one new directory. No source-tree scan or prior seed is needed.
+    let run_cache = std::env::var_os("MOQUI_TEST_TEMPLATE_DIR").filter(|dir| !dir.is_empty());
+    let (cache, key) = match &run_cache {
+        Some(dir) => (PathBuf::from(dir), "seed".to_string()),
+        None => (profile_dir().join("moqui-test-template"), template_key()),
+    };
     let fixtures = cache.join(format!("fixtures-{key}"));
     let done = cache.join(&key);
     std::fs::create_dir_all(&fixtures).unwrap();
@@ -800,11 +804,13 @@ fn build_template() -> Template {
             // Another process built the same template first.
             let _ = std::fs::remove_dir_all(&building);
         }
-        // Templates and fixtures of other keys are stale.
-        for entry in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !name.contains(&key) {
-                let _ = std::fs::remove_dir_all(entry.path());
+        // Only the persistent cache has other keys to prune. moq removes the whole run directory.
+        if run_cache.is_none() {
+            for entry in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !name.contains(&key) {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
             }
         }
     }

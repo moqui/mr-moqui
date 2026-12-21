@@ -299,3 +299,33 @@ fn the_scratch_runtime_gets_the_manifest_the_runtime_reads_from_the_binary() {
         super::super::interrupt::remove_scratch(&dir);
     }
 }
+
+/// An existing snapshot provides the coordinator with the runtime settings for discovery.
+/// Only the children should try to read the dump or open a cluster.
+#[test]
+fn the_coordinator_leaves_the_snapshot_restore_to_workers() {
+    let runtime = runtime_named("coordinator");
+    let framework = framework();
+    let scratch = scratch_runtime(&runtime).unwrap();
+    let hash = data_hash(&scratch, &framework).unwrap();
+    let snapshot = runtime.join(format!("save/test-{hash:016x}"));
+    std::fs::create_dir_all(&snapshot).unwrap();
+    std::fs::write(snapshot.join("moqui.dump"), "unreadable as a dump").unwrap();
+    std::fs::write(snapshot.join(RUNTIME_SEAL), "test seal").unwrap();
+    let prepared = super::prepare_database(
+        &runtime,
+        &framework,
+        &scratch,
+        super::DbMode::Snapshot,
+        super::Role::Coordinator,
+    )
+    .unwrap();
+    assert_eq!(prepared.snapshot.as_ref(), Some(&snapshot));
+    assert!(snapshot.join(USED_MARK).is_file());
+    assert_eq!(
+        std::fs::read_to_string(moqui_core::seal::file::path_in(&scratch)).unwrap(),
+        "test seal"
+    );
+    super::super::interrupt::remove_scratch(&scratch);
+    super::super::interrupt::remove_scratch(&runtime);
+}

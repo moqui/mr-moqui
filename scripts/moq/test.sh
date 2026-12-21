@@ -253,6 +253,16 @@ TEST_WORKERS=${MOQ_TEST_WORKERS:-4}
 # parse_suite_opts <task> <args...>: the package options and --nobuild into SUITE_MOQ_OPTS.
 parse_suite_opts() {
     SUITE_START=$SECONDS
+    # Every invocation owns its seed databases. Child processes share them, even across
+    # the two halves of test-all. Concurrent suites never remove one another's snapshots.
+    if ! dry_run; then
+        mkdir -p "$ROOT/target" || die "cannot create target/"
+        SUITE_DB_DIR=$(mktemp -d "$ROOT/target/test-db.XXXXXXXX") || die "cannot create a test database directory"
+        trap 'rm -rf -- "$SUITE_DB_DIR"' EXIT
+        MOQUI_TEST_TEMPLATE_DIR=$(win_path "$SUITE_DB_DIR/template") || die "cannot resolve the test template directory"
+        export MOQUI_TEST_TEMPLATE_DIR
+        SUITE_SNAPSHOTS=$(win_path "$SUITE_DB_DIR/snapshots") || die "cannot resolve the snapshot directory"
+    fi
     SINGLE_BUILD=
     local task=$1 arg
     shift
@@ -265,8 +275,8 @@ parse_suite_opts() {
             --lite | --debug | --release | --enterprise | --nobuild) SUITE_MOQ_OPTS+=("$arg") ;;
             --single-build)
                 case $task in
-                    test-framework | test-all) SINGLE_BUILD=1 ;;
-                    *) die "use test-apps --debug to reuse the server from test-framework --single-build" ;;
+                    test-framework | test-apps | test-all) SINGLE_BUILD=1 ;;
+                    *) die "unknown option $arg (./moq help $task)" ;;
                 esac
                 ;;
             *) die "unknown option $arg (./moq help $task)" ;;
@@ -276,6 +286,14 @@ parse_suite_opts() {
     if [ -n "$SINGLE_BUILD" ]; then
         [ ${#SUITE_MOQ_OPTS[@]} -eq 0 ] || die "--single-build takes no package option or --nobuild"
         [ -z "$(app_crate_dirs)" ] || die "Rust components need the generated application crate, drop --single-build"
+    elif [ "$task" != release-test ] && [ ${#SUITE_MOQ_OPTS[@]} -eq 0 ] && [ -z "$(app_crate_dirs)" ]; then
+        # Application-only checkouts may already have a release server. Keep using it until
+        # test-framework has built the shared server, or when another build replaced it.
+        if [ "$task" != test-apps ] || has_test_server || [ ! -x "$(binary_path release)" ]; then
+            SINGLE_BUILD=1
+        fi
+    fi
+    if [ -n "$SINGLE_BUILD" ]; then
         # Cargo builds both moqui and the CPU ML helper for the workspace integration tests.
         # Keep the test assertions and the dev dependency cache, optimizing the workspace too
         # so the server can run the specs within their budgets.
@@ -283,7 +301,7 @@ parse_suite_opts() {
         SUITE_MOQ_OPTS=(--debug)
         return
     fi
-    # With no package option every step runs the same one, named here: the release package, which the first step
+    # Outside the shared build, pin the package across steps: release, which the first step
     # builds, or with --nobuild the newer binary as the suite starts. Each step's own choice would be the newer binary
     # when it runs, and the suite's cargo test writes target/debug/moqui, so the specs after it ran on the unoptimized
     # debug binary, twice as slow, and failed their time budgets.
@@ -308,17 +326,35 @@ parse_suite_opts() {
     fi
 }
 
+# Cargo replaces target/debug/moqui when switching profiles. A hard link identifies the
+# optimized test server even when Cargo switches back to an older cached executable.
+has_test_server() {
+    local server
+    server=$(binary_path debug)
+    [ -x "$server" ] && [ "$server" -ef "$server.test" ]
+}
+
+build_test_server() {
+    need_cargo
+    ensure_pg_archive
+    suite "workspace build" "${WORKSPACE_TEST[@]}" --no-run "$@"
+    # A failed build may have left an older server. No suite can use that safely.
+    [ "$SUITE_FAILED" -eq 0 ] || return 1
+    dry_run && return 0
+    local server
+    server=$(binary_path debug)
+    [ -x "$server" ] || die "workspace tests did not build $server"
+    has_test_server || ln -f "$server" "$server.test" || warn "cannot mark $server for reuse by test-apps"
+}
+
 # The framework's suites: cargo test, the tests of this script, and the specs, client specs and security proofs of
 # components/base and components/dev.
 framework_suites() {
     export MOQUI_SHARED_RUNTIME=off
-    need_cargo
     if [ -n "$SINGLE_BUILD" ]; then
-        ensure_pg_archive
-        suite "workspace build" "${WORKSPACE_TEST[@]}" --no-run
-        # A failed build may have left an older server. No suite can use that safely.
-        [ "$SUITE_FAILED" -eq 0 ] || return 1
-        dry_run || [ -x "$(binary_path debug)" ] || die "workspace tests did not build target/debug/moqui"
+        build_test_server || return 1
+    else
+        need_cargo
     fi
     speed_baseline
     if parallel_framework; then
@@ -387,6 +423,8 @@ framework_parallel() {
 
 framework_specs() {
     local name step
+    # Only the component commands use these snapshots. Cargo's CLI tests have their own runtimes.
+    local -x MOQUI_TEST_SNAPSHOT_DIR=${SUITE_SNAPSHOTS:-}
     local -a server client proofs
     server=()
     client=()
@@ -435,9 +473,10 @@ framework_specs() {
 }
 
 # The applications' suites: the specs, client specs and security proofs of the components under
-# runtime/components/addon. No cargo; the binary is built only when it is missing.
+# runtime/components/addon. The binary is built only when it is missing.
 apps_suites() {
     local name step
+    local -x MOQUI_TEST_SNAPSHOT_DIR=${SUITE_SNAPSHOTS:-}
     local -a server client proofs
     server=()
     client=()
@@ -454,6 +493,11 @@ apps_suites() {
     if [ ${#server[@]} -eq 0 ] && [ ${#client[@]} -eq 0 ] && [ ${#proofs[@]} -eq 0 ]; then
         info "No application component under runtime/components/addon has specs."
         return 0
+    fi
+    # On a clean checkout request just the integration targets that produce the server
+    # and helper. This uses the same workspace features and runs no Rust tests.
+    if [ "${1:-}" = standalone ] && [ -n "$SINGLE_BUILD" ] && ! has_test_server; then
+        build_test_server --test cli --test serve_mode || return 1
     fi
     if [ ${#server[@]} -gt 0 ]; then
         step="moqui test (apps)"
@@ -489,7 +533,7 @@ task_test_apps() {
     release_stale_shm
     ensure_js
     ensure_vault_wasm
-    apps_suites
+    apps_suites standalone
     suite_summary test-apps
 }
 
@@ -1031,6 +1075,7 @@ help_test_framework() {
 Runs the framework's regression tests, lists which passed with elapsed times and exits 1 when any
 failed. For work on the framework: crates/, runtime/components/base,
 runtime/components/dev, moq or the scripts.
+  workspace build                   tests, server and CPU ML helper together by default
   speed baseline                    this machine's speed for the test budgets, alone, first (./moq help
                                     test-baseline); skipped with MOQUI_TEST_SPEED set
   cargo test --workspace            the unit and integration tests of every crate
@@ -1059,9 +1104,10 @@ Left out: the timings (cargo test --release --test entity_speed and the other *_
 Clippy over every feature set (scripts/check-packages.sh, which runs tui_screens too).
 
 Options:
-$PACKAGE_OPTIONS_HELP
-      --single-build   Build tests and server together at opt-level 1. Use alone, without a package
-                       option or --nobuild. Requires no extra Rust component crates.
+      --lite, --debug, --release, --enterprise
+                       Select a package instead of the shared build (./moq help build).
+      --single-build   Require the default shared test build at opt-level 1. Use alone.
+                       Extra Rust component crates select the release package by default.
       --nobuild        Skip the build before moqui test and test-client
 EOF
 }
@@ -1080,12 +1126,15 @@ which passed and exits 1 when any failed. The command for application work, befo
   moqui test-client --serve --proofs <components>
                                     their security proofs (test/proofs/), each against the server
                                     its test/proofs/suite.js declares
-No cargo build or test, no moq-test.sh, and no components/base or components/dev spec. The binary is
-built only when it is missing (as --nobuild). Use --debug after test-framework --single-build.
+Reuses the test-framework server by default, or an existing release server if there is no shared
+build. With neither, builds just the targets needed for the server and helper. Runs no Rust tests,
+moq-test.sh or framework specs.
 
 Options:
-$PACKAGE_OPTIONS_HELP
-      --nobuild        Accepted; the binary is built only when it is missing in any case
+      --lite, --debug, --release, --enterprise
+                       Select a package instead of the shared build (./moq help build).
+      --single-build   Require the shared test build. Use alone, without extra Rust component crates.
+      --nobuild        With no package option, use the newer debug or release binary
 EOF
 }
 
@@ -1097,9 +1146,10 @@ and exits 1 when any failed. Before a release, after a framework change that app
 asked; not for application work. The acceptance suite is not part of it (./moq accept-all).
 
 Options:
-$PACKAGE_OPTIONS_HELP
-      --single-build   Build tests and server together at opt-level 1. Use alone, without a package
-                       option or --nobuild. Requires no extra Rust component crates.
+      --lite, --debug, --release, --enterprise
+                       Select a package instead of the shared build (./moq help build).
+      --single-build   Require the default shared test build at opt-level 1. Use alone.
+                       Extra Rust component crates select the release package by default.
       --nobuild        Skip the build before moqui test and test-client
 EOF
 }

@@ -29,7 +29,7 @@ use std::time::Instant;
 use moqui_devkit::testkit::{spec_depends_on, CaseResult, Failure, Outcome, SpecResult};
 use moqui_lib::error::Error;
 
-use super::{report, DbMode, TestArgs, TestComponent};
+use super::{report, TestArgs, TestComponent};
 
 /// One unit: specs that run together, in order, as `(component index, spec index)`.
 #[derive(Debug, Clone, PartialEq)]
@@ -241,14 +241,7 @@ pub(crate) fn run(
     components: &mut Vec<TestComponent>,
     started: Instant,
 ) -> Result<(), Error> {
-    // The snapshot, made once here so the workers only restore it; and the load order of the components. With a data file
-    // that fails there is none, and each worker loads its own database.
-    let missing = {
-        let fixture = super::fixture::open(runtime, framework, DbMode::Snapshot, false)?;
-        super::drop_unloaded(components, &fixture.factory);
-        super::order_by_load(components, &fixture.factory);
-        fixture.failed_files.clone()
-    };
+    let missing = super::fixture::prepare_workers(runtime, framework, components)?;
     let bins = deal(units(components, args.acceptance), args.workers);
     let out_dir = runtime.join("tmp").join(format!("test-workers-{}", std::process::id()));
     std::fs::create_dir_all(&out_dir)

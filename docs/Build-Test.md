@@ -1062,7 +1062,7 @@ help and their helpers, and `scripts/moq-test.sh` tests them all.
 ./moq test mr-mantle           # run a component's JavaScript specs; extra args go to moqui test (--spec, --db snapshot)
 ./moq test-client framework    # a component's test/client specs against the running server (docs/dev/JS-Test-Client.md)
 ./moq test-load mr-marble --script OrderToCash   # a load script against the running server (docs/tools/Load-Runner.md)
-./moq test-apps                # the application tests: the specs of runtime/components/addon, no cargo
+./moq test-apps                # the application specs under runtime/components/addon, no Rust tests
 ./moq test-framework           # the framework tests: cargo, moq, the specs of components/base and components/dev
 ./moq test-all                 # the whole regression suite: test-framework, then test-apps
 ./moq accept mr-boss           # a component's acceptance suite (test/acceptance/), only with the user's permission
@@ -1352,29 +1352,39 @@ there. The engine's GPU builds are linted where their toolkits are: candle's Vul
 `scripts/moq-test.sh` (the tests of `./moq`), `moqui test` for the components of `runtime/components/base` and
 `runtime/components/dev`, the demo component's specs (it is off by default, so the suite turns it on, with SSH off as on a demo server), the offline client
 specs of webroot and dev-aide, and the served client specs of those components. `./moq test-apps` runs `moqui test` and
-`moqui test-client --serve` over the components of `runtime/components/addon` only, with no cargo build or test; it builds the
-binary only when it is missing. `./moq test-all` is both in turn. `./moq help <task>` lists each one's suites.
+`moqui test-client --serve` over the application components. It runs no Rust tests. `./moq test-all` is both in turn.
+`./moq help <task>` lists each one's suites.
+
+By default `./moq test-framework` builds the workspace tests, server and CPU ML helper together. The integration
+tests already need `target/debug/moqui` and the helper. One build avoids compiling dependencies again for
+release, especially without sccache. The workspace uses level 1 optimization with line tables and debug
+assertions. Third-party dependencies keep their usual test profile settings. Cargo checks freshness for the
+baseline and workspace tests after building all targets up front.
+
+Run `./moq test-apps` next to reuse that server without Cargo. A hard link beside the server identifies it
+even if another debug build replaces the executable. Without a matching server, the app task uses an existing
+release binary. With neither, it builds just the two integration targets that produce the server and helper.
+`./moq test-all` shares the build across both suites. Use `--single-build` to require the shared build, or
+`--release` to select the release package. Extra Rust component crates require the generated application
+crate and default to the release package. Desktop and mobile builds remain separate.
+
+Each invocation of `test-framework`, `test-apps` or `test-all` creates a private directory under
+`target/test-db.*` and removes it on exit. The first use of a component set loads and snapshots its data.
+Workers and browser servers restore independent databases from that snapshot. A different component set
+or instance purpose may need another load. The Rust integration tests share their own freshly seeded
+cluster template within the run. `test-all` keeps both caches across its framework and app stages.
+Running the two commands separately reuses the server binary and starts the databases afresh.
 
 Each regression command saves its latest summary under `target/` as `test-framework-times.txt`,
 `test-apps-times.txt` or `test-all-times.txt`. Step times include any build the step runs and can overlap.
-The speed baseline runs alone first. It selects just the host's `it` target with the workspace's features so
-Cargo reuses that executable. On machines with at least eight logical CPUs the Rust tests then run alongside
-the component tests. The shell checks run before the component tests by default. With `--single-build` they
-run alongside the server specs, before the Rust tests, to reduce competition between database workers.
-Component output goes to the log named at the start and prints after both groups
-finish. Set `MOQ_TEST_PARALLEL=0` to run in sequence on a machine short of memory, or `1` to overlap on fewer
-CPUs. Explicit `--debug` runs stay sequential because Cargo writes `target/debug/moqui`. Release reports also stay sequential.
-The default component tests use the optimized `target/release/moqui` across both suites.
-
-To avoid compiling dependencies again for release, especially without sccache, use
-`./moq test-framework --single-build` followed by `./moq test-apps --debug`. For a combined regression run
-`./moq test-all --single-build` uses the same server throughout. The workspace integration tests already
-build `target/debug/moqui` and the CPU ML helper. This option builds all test targets up front, then Cargo
-checks freshness for the baseline and workspace tests. The workspace uses level 1 optimization with line
-tables and debug assertions. Third-party dependencies keep the usual test profile settings. Switching back
-to plain `cargo test` can recompile workspace crates and replace the server, so run the app command before
-another debug build. Additional Rust component crates need the generated application crate and the usual
-package build. Desktop and mobile builds remain separate.
+The speed baseline runs alone before the tests. It selects just the host's `it` target with the workspace's
+features so Cargo reuses that executable. On machines with at least eight logical CPUs the Rust tests then
+run alongside the component tests. With a shared build, the shell checks overlap the server specs before
+the Rust tests start, to reduce competition between database workers. With a separate package build the
+shell checks run before the component tests. Component output goes to the log named at the start and prints
+after both groups finish. Set `MOQ_TEST_PARALLEL=0` to run in sequence on a machine short of memory, or `1`
+to overlap on fewer CPUs. Explicit `--debug` runs stay sequential because Cargo writes `target/debug/moqui`.
+Release reports also stay sequential.
 
 ### The script engine
 
@@ -1555,10 +1565,10 @@ binary.
 |---|---|
 | `--spec Name[,Name]` | The specs to run, by file name without `.spec.js` (`component/Name` for one component's, where two have a spec of the name), with the specs their `dependsOn` names, each run before the spec that names it. With components named, a name is a spec of those components; a `dependsOn` name the spec's own component lacks is found in the other components of the pool, and its component joins the run (`moqui test mr-boss --spec X` brings the mr-pass specs X depends on) |
 | `--feature text` | Only the features whose names contain the text |
-| `--workers N` | Run the specs in N child processes, each on its own copy of the `--db snapshot` database, which the run makes once first. A component's `suite.js` chain and what a spec's `dependsOn` names stay in one worker; every other spec may run in any worker, on a database without the other specs' writes, so a spec that reads another spec's data names it in `dependsOn`. The summary, JUnit files and feature times are of the whole run; each worker's results and log are under `runtime/tmp/test-workers-<pid>`, kept when the run does not pass (or with `--keep`) and removed when it does. Not with `--serve` |
+| `--workers N` | Run the specs in N child processes, each on its own copy of the `--db snapshot` database. The parent makes a missing snapshot once and leaves restores to the children. For the main scratch database each restore uses one job per four available CPUs, at least one and at most four. A component's `suite.js` chain and what a spec's `dependsOn` names stay in one worker; every other spec may run in any worker, on a database without the other specs' writes, so a spec that reads another spec's data names it in `dependsOn`. The summary, JUnit files and feature times are of the whole run; each worker's results and log are under `runtime/tmp/test-workers-<pid>`, kept when the run does not pass (or with `--keep`) and removed when it does. Not with `--serve` |
 | `--acceptance` | The acceptance specs (`test/acceptance/`) in place of the regression specs; `--spec` and `dependsOn` resolve across both ([The two suites](#the-two-suites)) |
 | `--db fresh` | The default: load every data type into a scratch runtime beside the source runtime’s other temporary files on Unix (`$MOQUI_RUNTIME/tmp/mt-*`). Windows uses a short path for embedded Postgres. The runner removes its scratch runtime at exit unless `--keep` is set. Needs `embedded-postgres`. Its Postgres does not wait for the disk (`fsync` off), as nothing of it outlives the run |
-| `--db snapshot` | As fresh, but save the load under `runtime/save` and restore it while the components the run loads (which the conf and the instance purpose decide: a dev component loads only on a dev instance), their entity and data files and the crate version are unchanged. On a dev instance the snapshot also holds the artifact index (the Dev AIDE's), built after the data, so a spec's server reads only the files changed since rather than every component's. When a run ends it removes the other snapshots no run has used for an hour (superseded by another day or changed files); the one it used stays for the next run. A relink keeps the snapshots; after a change to how the binary loads data, remove `runtime/save/test-*`. The key leaves out services and entity rules too: where a change to one makes a data file fail, the day's snapshot hides it, and `--db fresh` shows it |
+| `--db snapshot` | The moq regression suites share snapshots only within one invocation. Standalone, save the load under `runtime/save` and restore it while the components the run loads (which the conf and the instance purpose decide: a dev component loads only on a dev instance), their entity and data files and the crate version are unchanged. On a dev instance the snapshot also holds the artifact index (the Dev AIDE's), built after the data, so a spec's server reads only the files changed since rather than every component's. When a run ends it removes the other snapshots no run has used for an hour (superseded by another day or changed files); the one it used stays for the next run. A relink keeps the snapshots; after a change to how the binary loads data, remove `runtime/save/test-*`. The standalone key leaves out services and entity rules too. Use `--db fresh` to check data loading after a code change |
 | `--db existing` | The runtime's embedded database as it is. The specs change its data |
 | `--db none` | Boot the factory and skip Postgres, so `ec.resource` works and the entity facade stays unset. A build without `embedded-postgres` can run this. Every selected spec must set `database: false`; one that does not is named and the run stops before boot. When every selected spec sets it, and the run is not `--serve`, `--agents`, `--skills`, or `--coverage`, this is the default |
 | `--junit dir` | `TEST-<component>.<Spec>.xml` per spec |

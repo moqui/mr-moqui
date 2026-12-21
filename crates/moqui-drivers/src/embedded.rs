@@ -239,8 +239,29 @@ mod cluster {
             args.push("--format=custom".to_string());
             args.push("--clean".to_string());
             args.push("--if-exists".to_string());
+            let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+            let jobs = self.restore_jobs(database, cpus);
+            if jobs > 1 {
+                args.push(format!("--jobs={jobs}"));
+            }
             args.push(dump.display().to_string());
             run_tool(self, "pg_restore", &args)
+        }
+
+        // The main test snapshot rebuilds thousands of indexes and foreign keys. Share the CPUs
+        // among the usual four simultaneous test workers, with at most four jobs per restore.
+        // Keep ordinary restores and the small sibling databases serial.
+        fn restore_jobs(&self, database: &str, cpus: usize) -> usize {
+            if database == DATABASE
+                && self
+                    .data_dir
+                    .parent()
+                    .is_some_and(|dir| dir.join(SCRATCH_MARK).is_file())
+            {
+                (cpus / 4).clamp(1, 4)
+            } else {
+                1
+            }
         }
 
         /// A driver for another database of the cluster than `moqui`, such as the content group's, which is created
