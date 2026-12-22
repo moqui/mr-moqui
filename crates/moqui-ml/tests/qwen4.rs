@@ -2556,6 +2556,7 @@ fn tokenizes_as_llama_cpp() {
 
 /// Compare against the same weights, devices and chunk boundaries, with a blocking
 /// serial forward per chunk. MOQUI_QWEN4_LONG selects the 3,000 or 12,000 token fixture.
+/// MOQUI_QWEN4_MTP also checks draft acceptance after the pipelined prefix.
 #[cfg(feature = "vulkan")]
 #[test]
 #[ignore = "needs the Qwen4 GGUFs, two Vulkan devices and MOQUI_QWEN4_SPLIT"]
@@ -2619,6 +2620,26 @@ fn pipelined_prompt_on_gpu() {
     restored.prefill(&model, &ids[width..]).unwrap();
     compare(&restored.logits(&model).unwrap(), &expected);
 
+    if placement.mtp {
+        let greedy = moqui_ml::ops::SampleOptions {
+            temperature: 0.0,
+            ..Default::default()
+        };
+        let decode = |mut c: moqui_ml::ops::qwen4::Context| {
+            let mut out = Vec::new();
+            for _ in 0..10 {
+                out.push(c.step(&model, &greedy, 2).unwrap());
+            }
+            (out, c.stats().accepted)
+        };
+        let piped = decode(restored);
+        let mut serial = model.context(len + 32, 7).unwrap();
+        for piece in ids.chunks(width) {
+            serial.prefill(&model, piece).unwrap();
+        }
+        assert_eq!(piped, decode(serial));
+    }
+
     // A producer error must reach the caller even after a successful handoff.
     let mut broken = ids[..width * 2].to_vec();
     broken[width] = u32::MAX;
@@ -2637,4 +2658,79 @@ fn pipelined_prompt_on_gpu() {
     let error = model.forward(&ids, &mut state).unwrap_err();
     assert!(error.to_string().contains("fill the context"), "{error}");
     assert!(state.mixers.is_empty());
+}
+
+/// Compare MTP on the same long prompt with serial and overlapping prefill.
+/// Time decode after the first token, with the draft block resident in all cases.
+/// A warm-up per shape excludes first-use Vulkan compilation from the medians.
+#[cfg(feature = "vulkan")]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs, two Vulkan devices and MOQUI_QWEN4_SPLIT"]
+fn pipelined_mtp_on_gpu() {
+    use std::time::Instant;
+
+    let placement = placed(0, true);
+    let mut model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    model.prefill_chunk = 512;
+    assert!(model.device.is_vulkan() && !model.layers[0].device.same_device(&model.device));
+    assert!(model.layers.last().unwrap().device.same_device(&model.device));
+    let ids = prompt_of(&long_reference(env("MOQUI_QWEN4_LONG", 3000)));
+    let count = env("MOQUI_QWEN4_TOKENS", 96);
+    let runs = env("MOQUI_QWEN4_REPEATS", 3);
+    assert!(count > 1 && runs > 0);
+    let opts = moqui_ml::ops::SampleOptions {
+        temperature: 0.0,
+        ..Default::default()
+    };
+    let mut reference = None;
+    let mut plain = Vec::new();
+    let mut serial_two = None;
+    for (serial, drafts) in [(false, 0), (false, 1), (true, 2), (false, 2), (false, 3)] {
+        let mut prompt = Vec::new();
+        let mut decode = Vec::new();
+        let mut samples = None;
+        for run in 0..=runs {
+            let mut ctx = model.context((ids.len() + count + 32).max(4096), 7).unwrap();
+            placement.device.synchronize().unwrap();
+            model.layers[0].device.synchronize().unwrap();
+            let start = Instant::now();
+            let width = if serial { model.prefill_chunk } else { ids.len() };
+            for piece in ids.chunks(width) {
+                ctx.prefill(&model, piece).unwrap();
+            }
+            let logits = ctx.logits(&model).unwrap();
+            let pp = ids.len() as f64 / start.elapsed().as_secs_f64();
+            assert!(logits.iter().all(|x| x.is_finite()));
+            assert_eq!(logits, *reference.get_or_insert_with(|| logits.clone()));
+            let mut out = ctx.step(&model, &opts, 0).unwrap();
+            let start = Instant::now();
+            while out.len() < count {
+                let want = drafts.min(count - out.len() - 1);
+                out.extend(ctx.step(&model, &opts, want).unwrap());
+            }
+            let tg = (count - 1) as f64 / start.elapsed().as_secs_f64();
+            let stats = ctx.stats();
+            let sample = (out, stats.steps, stats.accepted, stats.drafted);
+            assert_eq!(sample, *samples.get_or_insert_with(|| sample.clone()));
+            if run > 0 {
+                prompt.push(pp);
+                decode.push(tg);
+            }
+        }
+        let sample = samples.unwrap();
+        if drafts == 0 {
+            plain.clone_from(&sample.0);
+        } else if drafts == 2 {
+            assert_eq!(sample, *serial_two.get_or_insert_with(|| sample.clone()));
+        }
+        let common = sample.0.iter().zip(&plain).take_while(|(a, b)| a == b).count();
+        let median = |mut rates: Vec<f64>| {
+            rates.sort_by(f64::total_cmp);
+            (rates[(runs - 1) / 2] + rates[runs / 2]) / 2.
+        };
+        println!(
+            "serial={serial} drafts={drafts} prompt {:.1} decode {:.1} tok/s, accepted {}/{}, common prefix {common}/{count}",
+            median(prompt), median(decode), sample.2, sample.3
+        );
+    }
 }
