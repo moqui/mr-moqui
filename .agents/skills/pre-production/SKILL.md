@@ -37,7 +37,11 @@ acceptance suite: ask the user before each run. Steps 1, 7 and 10, and the soak 
    `release` pipeline does. A release's ML helper has candle's Vulkan: on Linux and Windows a `glslc` must
    be installed (release-test refuses to start without one). The helpers' downloads (`moqui-ml-helper-<version>-<os>-
    <arch>-<kind>` with their `.sha256`) are built on each system they are for, the CUDA ones with `--ml-helper cuda`
-   ([Build-Test, The ML helpers](../../../docs/Build-Test.md#the-ml-helpers)).
+   ([Build-Test, The ML helpers](../../../docs/Build-Test.md#the-ml-helpers)). Before the tag, move the two mr-moqui
+   revisions in `helpers/mr-gpl-helper/Cargo.toml` to the commit being released and build it alone, so that its own
+   source builds what is shipped; then tag it with the add-ons. `./moq release-archives` refuses a component or helper
+   that is not a clean clone at the tag, and with `--sign` signs `SHA256SUMS`
+   ([Build-Test, Release archives](../../../docs/Build-Test.md#release-archives)).
 9. **The source release**: produce the offline source archive from the clean release tag. Verify the unpacked artifact in the network-disabled release job with `./moq build --offline --release` and `./moq test-framework`.
 10. **The upgrade**: boot the target runtime's conf once (a retired `default-property`, a `${}` in an attribute or a
    renamed attribute refuses the start, naming each and its replacement), check its names with `moqui conf env`, and

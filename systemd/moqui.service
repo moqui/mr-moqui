@@ -39,13 +39,24 @@ Sockets=moqui-operator.socket
 NoNewPrivileges=true
 PrivateTmp=true
 # The whole file system is read-only to the server but its runtime: the database, logs, certificates, the generated
-# secrets in .env, and the components a deploy writes (docs/tools/Component-Deploy.md). The binary and the conf stay
-# read-only inside it, whoever owns them, so a compromised server cannot replace what runs at its next start
-# (SEC-OUT-13). A path that is not there (the conf of a single-binary install) is skipped.
+# secrets in .env, and the components a deploy writes (docs/tools/Component-Deploy.md). The binary, the helper programs
+# beside it that it starts, and the conf stay read-only inside it, whoever owns them, so a compromised server cannot
+# replace what runs at its next start (SEC-OUT-13, SEC-OUT-202). A path that is not there (a Lite package's helpers, the
+# conf of a single-binary install) is skipped.
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/opt/moqui /opt/moqui/components
-ReadOnlyPaths=/opt/moqui/moqui -/opt/moqui/MoquiConf.xml -/opt/moqui/conf
+ReadOnlyPaths=/opt/moqui/moqui -/opt/moqui/moqui-ml-helper -/opt/moqui/moqui-gpl-helper -/opt/moqui/MoquiConf.xml -/opt/moqui/conf
+# What the server never does (SEC-OUT-204). Not here, since something it does needs them: PrivateDevices (the TPM seal,
+# GPUs, serial radios), ProtectClock (a mesh gateway's clock), RestrictNamespaces (Chromium's sandbox), and an empty
+# CapabilityBoundingSet (the drop-in for port 443).
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectHostname=true
+LockPersonality=true
+RestrictSUIDSGID=true
 
 [Install]
 WantedBy=multi-user.target

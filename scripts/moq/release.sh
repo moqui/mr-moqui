@@ -597,26 +597,33 @@ release_archive_files() {
     fi
 }
 
-# release_archives_repos: the repositories of the release, the root's and those of the add-ons addons.xml names that
-# are checked out, one a line.
+# release_archives_repos: the repositories of the release: the root's, those of the add-ons addons.xml names, and the
+# GPL helper's, whose program and source the archives carry; one a line.
 release_archives_repos() {
     local name
     printf '%s\n' "$ROOT"
     while IFS= read -r name; do
-        [ -e "$ROOT/runtime/components/addon/$name/.git" ] && printf '%s\n' "$ROOT/runtime/components/addon/$name"
+        printf '%s\n' "$ROOT/runtime/components/addon/$name"
     done < <(compat_addons)
+    gpl_helper_dir
 }
 
-# release_archives_ready <version> <untagged>: each add-on of addons.xml checked out, and each repository of the release
-# clean and at its tag v<version>; with <untagged> (a rehearsal) a repository not at the tag, or with changes, is a
-# warning.
+# release_archives_ready <version> <untagged>: each add-on of addons.xml and the GPL helper checked out, and each
+# repository of the release clean and at its tag v<version>; with <untagged> (a rehearsal) a repository not at the tag,
+# with changes, or with no git to tell by (an unpacked zip), is a warning (SEC-SUP-201).
 release_archives_ready() {
     local version=$1 untagged=$2 name repo tag
     while IFS= read -r name; do
         [ -f "$ROOT/runtime/components/addon/$name/component.xml" ] ||
-            die "addons.xml names $name, which is not in runtime/components/addon: ./moq component-get"
+            die "addons.xml names $name, which is not in runtime/components/addon: ./moq component-get $name"
     done < <(compat_addons)
     while IFS= read -r repo; do
+        if [ ! -e "$repo/.git" ]; then
+            if [ -n "$untagged" ]; then warn "$(rel "$repo") is no git clone: a rehearsal goes on"; else
+                die "$(rel "$repo") is no git clone, so nothing says what is in it: clone it at v$version (./moq component-get --tag v$version, or ./moq build for the GPL helper)"
+            fi
+            continue
+        fi
         if [ -n "$(git -C "$repo" status --porcelain 2>/dev/null)" ]; then
             if [ -n "$untagged" ]; then warn "$(rel "$repo") has changes: a rehearsal goes on"; else
                 die "$(rel "$repo") has changes: a release is made from clean repositories (./moq git-status)"
@@ -735,6 +742,45 @@ release_archives_sums() {
     done < <(release_archive_files "$version")
 }
 
+# The name the release's key signs under and the use it signs for (ssh-keygen -Y), as docs/release-signers has them.
+RELEASE_SIGNER=mr-moqui
+RELEASE_NAMESPACE=mr-moqui-release
+
+# release_signers: the file with the release's public key, when it has one.
+release_signers() {
+    local file=$ROOT/docs/release-signers
+    grep -q '^[^#[:space:]]' "$file" 2>/dev/null && printf '%s\n' "$file"
+}
+
+# release_archives_verify <dir>: SHA256SUMS.sig there is the release key's signature of SHA256SUMS. Non-zero with
+# what is wrong on standard output.
+release_archives_verify() {
+    local dir=$1 signers
+    signers=$(release_signers) || { printf 'docs/release-signers has no public key\n'; return 1; }
+    [ -f "$dir/SHA256SUMS.sig" ] || { printf 'no SHA256SUMS.sig\n'; return 1; }
+    ssh-keygen -Y verify -f "$signers" -I "$RELEASE_SIGNER" -n "$RELEASE_NAMESPACE" -s "$dir/SHA256SUMS.sig" \
+        <"$dir/SHA256SUMS" 2>&1 >/dev/null
+}
+
+# release_archives_sign <dir> <version> <key>: once all the release's files are there and match, SHA256SUMS of them all
+# and its signature by the SSH key <key> (a private key file, or the public key of one an agent holds), SHA256SUMS.sig
+# (SEC-SUP-203).
+release_archives_sign() {
+    local dir=$1 version=$2 key=$3 said
+    command -v ssh-keygen >/dev/null 2>&1 || die "ssh-keygen (OpenSSH 8.0 or later) signs the release"
+    [ -f "$key" ] || die "--sign: no key file $key"
+    rm -f "$dir/SHA256SUMS.sig"
+    (release_archives_check "$dir" "$version") || die "not signed: every file of the release must be there and match"
+    release_archives_sums "$dir" "$version"
+    ssh-keygen -Y sign -f "$key" -n "$RELEASE_NAMESPACE" "$dir/SHA256SUMS" || die "ssh-keygen could not sign SHA256SUMS"
+    if said=$(release_archives_verify "$dir"); then
+        info "Signed: $(rel "$dir")/SHA256SUMS.sig, which docs/release-signers verifies"
+    else
+        rm -f "$dir/SHA256SUMS.sig"
+        die "the signature does not verify, so it is removed: ${said:-ssh-keygen refused it}. docs/release-signers needs the key's line: $RELEASE_SIGNER namespaces=\"$RELEASE_NAMESPACE\" <the public key>"
+    fi
+}
+
 # release_archives_notes <dir> <version> <untagged>: DOWNLOADS.md, docs/Downloads.md with the version and the commit.
 release_archives_notes() {
     local dir=$1 version=$2 untagged=$3 commit
@@ -749,10 +795,10 @@ release_archives_notes() {
     } >"$dir/DOWNLOADS.md"
 }
 
-# release_archives_check <dir> <version>: each file of the release there, matching its .sha256; exit 1 naming what is
-# missing or does not match.
+# release_archives_check <dir> <version>: each file of the release there, matching its .sha256, and a signature there
+# is the release key's, over sums that name every file; exit 1 naming what is missing or does not match.
 release_archives_check() {
-    local dir=$1 version=$2 name sum missing=0 bad=0
+    local dir=$1 version=$2 name sum said missing=0 bad=0
     [ -d "$dir" ] || die "no directory $dir"
     while IFS= read -r name; do
         if [ ! -f "$dir/$name" ]; then
@@ -769,6 +815,19 @@ release_archives_check() {
         fi
     done < <(release_archive_files "$version")
     [ -f "$dir/DOWNLOADS.md" ] || { printf '  missing   DOWNLOADS.md\n'; missing=$((missing + 1)); }
+    if [ ! -f "$dir/SHA256SUMS.sig" ]; then
+        printf '  unsigned  SHA256SUMS (./moq release-archives --sign <key> --dir %s)\n' "$(rel "$dir")"
+    elif ! said=$(release_archives_verify "$dir"); then
+        printf '  mismatch  SHA256SUMS.sig (%s)\n' "${said:-not by the release key}"
+        bad=$((bad + 1))
+    else
+        while IFS= read -r name; do
+            grep -qxF "$(cat "$dir/$name.sha256" 2>/dev/null)" "$dir/SHA256SUMS" && continue
+            printf '  mismatch  SHA256SUMS (signed without %s as it is here)\n' "$name"
+            bad=$((bad + 1))
+        done < <(release_archive_files "$version")
+        printf '  signed    SHA256SUMS\n'
+    fi
     if [ "$missing" -gt 0 ] || [ "$bad" -gt 0 ]; then
         printf 'release-archives %s: %d missing, %d not matching their sums, in %s\n' "$version" "$missing" "$bad" "$(rel "$dir")"
         exit 1
@@ -777,7 +836,7 @@ release_archives_check() {
 }
 
 task_release_archives() {
-    local version='' dir='' check='' untagged='' system part
+    local version='' dir='' check='' sign='' untagged='' system part
     RELEASE_SKIP=
     while [ $# -gt 0 ]; do
         case $1 in
@@ -789,6 +848,8 @@ task_release_archives() {
             --skip=*) RELEASE_SKIP=${1#--skip=} ;;
             --check) check=${2:-} && shift ;;
             --check=*) check=${1#--check=} ;;
+            --sign) sign=${2:-} && shift ;;
+            --sign=*) sign=${1#--sign=} ;;
             --untagged) untagged=1 ;;
             *) die "release-archives: unknown option $1 (./moq help release-archives)" ;;
         esac
@@ -798,6 +859,12 @@ task_release_archives() {
     [ -n "$version" ] || die "no version: --version X, or the workspace's in Cargo.toml"
     if [ -n "$check" ]; then
         release_archives_check "$check" "$version"
+        return
+    fi
+    if [ -n "$sign" ]; then
+        dir=${dir:-$ROOT/target/release-archives/$version}
+        [ -d "$dir" ] || die "no directory $dir"
+        release_archives_sign "$dir" "$version" "$sign"
         return
     fi
     for part in ${RELEASE_SKIP//,/ }; do
@@ -831,7 +898,7 @@ task_release_archives() {
     while IFS= read -r part; do
         if [ -f "$dir/$part" ]; then printf '  %s\n' "$part"; else printf '  (not made) %s\n' "$part"; fi
     done < <(release_archive_files "$version" "$system")
-    info "Copy the other system's files beside them, then: ./moq release-archives --check $(rel "$dir")"
+    info "Copy the other system's files beside them, then: ./moq release-archives --check $(rel "$dir"), and --sign <key> --dir $(rel "$dir")"
 }
 
 help_release_archives() {
@@ -853,8 +920,8 @@ Makes the release's downloads (docs/Downloads.md) on this machine, into target/r
 with <file>.sha256 beside each, SHA256SUMS, and DOWNLOADS.md (docs/Downloads.md with the version and the
 commit). Every other system, package or option is built from the source archive.
 
-Each repository of the release (mr-moqui and the add-ons addons.xml names, which must be checked out) must
-be clean and at its tag v<version> (./moq release-tag), unless --untagged. The Linux binaries are built in
+Each repository of the release (mr-moqui, the add-ons addons.xml names and helpers/mr-gpl-helper, which must
+be git clones) must be clean and at its tag v<version> (./moq release-tag), unless --untagged. The Linux binaries are built in
 localhost/moqui-build (podman/build.sh --build-image --desktop), whose target directory is
 target/build-image, and each must need glibc 2.39 (Ubuntu 24.04) or older; the APK needs the Android SDK
 and the signing variables of ./moq help android.
@@ -865,10 +932,15 @@ Options:
       --skip PARTS     Leave out parts, separated by commas: source, server, desktop, android
       --untagged       A rehearsal: repositories not at the tag, or with changes, are warnings
       --check DIR      Check that DIR has all the release's files and each matches its .sha256 (after
-                       copying the other system's files beside these); exit 1 naming what is missing
+                       copying the other system's files beside these), and that a SHA256SUMS.sig there is
+                       the release key's; exit 1 naming what is missing or wrong
+      --sign KEY       With every file in the release's directory (--dir): check them, write SHA256SUMS of
+                       them all and sign it with the SSH key file KEY (ssh-keygen -Y sign), as
+                       SHA256SUMS.sig. Makes nothing else. The public key is in docs/release-signers
 
 Examples:
   ./moq release-archives --untagged --skip android
   ./moq release-archives --check target/release-archives/0.1.0
+  ./moq release-archives --sign ~/.ssh/mr-moqui-release --dir target/release-archives/0.1.0
 HELP
 }

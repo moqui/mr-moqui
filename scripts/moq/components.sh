@@ -154,6 +154,10 @@ download_component() {
     fi
     url=$(addons_location "$repository" "$type") || die "repository $repository has no $type location in myaddons.xml or addons.xml"
     url=$(expand_url "$url" "$element")
+    if [ -n "$COMPONENT_TAG" ]; then
+        [ "$type" = git ] || die "--tag clones, so it takes no -t $type"
+        branch=$COMPONENT_TAG
+    fi
     info "Getting $name ($type) from $url${branch:+ at $branch} to $(rel "$target")"
     if [ "$type" = git ]; then
         need_tool git
@@ -293,11 +297,13 @@ components_checked_summary() {
     [ -z "$list" ] || info "Checked: $list"
 }
 
-# Sets REPOSITORY and LOCATION_TYPE from -r and -t, COMPONENT_BASE from --dev (runtime/components/dev, else
+# Sets REPOSITORY and LOCATION_TYPE from -r and -t, COMPONENT_TAG from --tag (v0.1.0 or refs/tags/v0.1.0: git, at that
+# tag in place of the branch), COMPONENT_BASE from --dev (runtime/components/dev, else
 # runtime/components/addon), and COMPONENT_ARGS from the other words.
 parse_component_args() {
     LOCATION_TYPE=$(default_location_type)
     REPOSITORY=
+    COMPONENT_TAG=
     COMPONENT_BASE=$RUNTIME_DIR/$ADDON_SET
     COMPONENT_ARGS=()
     while [ $# -gt 0 ]; do
@@ -316,6 +322,13 @@ parse_component_args() {
                 shift
                 ;;
             --repo=*) REPOSITORY=${1#--repo=} ;;
+            --tag)
+                [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a tag"
+                COMPONENT_TAG=${2#refs/tags/}
+                LOCATION_TYPE=git
+                shift
+                ;;
+            --tag=?*) COMPONENT_TAG=${1#--tag=} COMPONENT_TAG=${COMPONENT_TAG#refs/tags/} LOCATION_TYPE=git ;;
             -*) die "unknown option $1" ;;
             *) COMPONENT_ARGS+=("$1") ;;
         esac
@@ -801,6 +814,8 @@ Options:
       --test           Get them into runtime/components/test, the test-only components that load on
                        a dev or test instance, never on production and not in ./moq archive unless
                        --with-tests; what they depend on still goes in runtime/components/addon
+      --tag TAG        Clone each at the tag TAG (v0.1.0) in place of its branch, what they depend on too:
+                       the components of a release. One already present is left as it is
 $COMPONENT_TYPE_HELP
 $COMPONENT_REPO_HELP
 EOF

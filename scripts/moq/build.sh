@@ -1030,6 +1030,10 @@ gpl_helper_clone() {
     # from the main checkout's clone, its master branch, whatever that clone has checked out
     local -a branch=()
     [ -z "$source" ] || branch=(--branch master)
+    # a release's pipeline (a v tag's) takes the helper at the same tag, not its default branch (SEC-SUP-202)
+    if [ -z "$source" ] && [ "${MOQUI_CI_EVENT:-}" = tag ] && [ -n "${MOQUI_CI_REF:-}" ]; then
+        branch=(--branch "${MOQUI_CI_REF#refs/tags/}")
+    fi
     if ! run_cmd env GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= git -c credential.helper= clone --quiet \
         ${branch[@]+"${branch[@]}"} "${source:-$GPL_HELPER_URL}" "$dir" >&2; then
         gpl_helper_failed "$explicit" "could not clone the GPL helper, ${source:-$GPL_HELPER_URL}, into $(rel "$dir")"
