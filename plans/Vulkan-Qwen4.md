@@ -960,3 +960,136 @@ profile shows 2.57 ms in two downloads and 1.80 ms in five uploads, including
 transfers that also occur without the split. Next isolate the layer handoff
 from the other transfers and measure the cost of running the first layer
 on the smaller card. IQ3_S remains the largest individual kernel cost.
+
+## Two-GPU handoff and packed projections
+
+On 2026-12-22, compared MR Moqui `0ba615c20` (Candle `8f49a4df`) with
+the changes here and [Candle `f56391a0`](https://github.com/moqui/candle/commit/f56391a037a48006af968518fca08551cbb7bbe0).
+The one-layer split keeps the first layer on the RTX 5060 Ti and the
+remaining 39 on the RTX 5070 Ti. As above, Qwen4 35B GSQ-RCO IQ3_S,
+4,096 positions, chunks of 512, direct FP8 KV reads, FP32 accumulation,
+no CPU experts or drafts. Placement and precision defaults are unchanged.
+
+### Where the split spent time
+
+In separate instrumented runs, synchronized the first card immediately
+before the residual cast and the second immediately after its conversion
+back to FP32. Median of seven warm runs on the [512-token cycle](#matched-prompt-comparison).
+The extra waits isolate each stage and affect scheduling, so these times
+are separate from the throughput measurements.
+
+| Stage | Before | Staging relay only |
+|---|---:|---:|
+| From initial residual to end of first layer | 7.23 ms | 7.23 ms |
+| Cast, transfer and widen | 4.09 ms | 3.49 ms |
+
+The four residual streams still cross the host as 8 MiB of FP16. Candle
+now copies directly between the devices' staging buffers after the source
+fence. This removes two CPU allocations and copies and bounds the temporary
+memory for large transfers. Neither running the cast kernels on mapped
+storage nor submitting the upload in 2 MiB pieces improved throughput.
+
+Three other changes closed the remaining gap.
+
+- Upload BF16 token embeddings in their stored representation. When at
+  least one eighth of a wide, uncached gather repeats, read and send
+  distinct rows and restore their order on the GPU. The 20-token cycle has 19 distinct IDs and
+  needs 76 KiB of BF16 rows plus 2 KiB of indices, down from 4 MiB
+  of FP32. The same path also handles F16 and Q8_0 rows.
+- While the 5060 Ti runs layer zero, the engram reader sends Q8_0 rows
+  to the 5070 Ti and runs the second layer's key and value projections.
+  The residual, gating and history update remain on the caller. This
+  applies to single-sequence prompts of at least 32 tokens whose first
+  embedding layer is on the other Vulkan device. In two 15-run sets
+  with reversed order, upload alone reached 4,796 and 4,786 tokens/s.
+  Overlapping the projections reached 4,846 and 4,842.
+- Read the QKV columns for causal convolution and the gate columns for
+  Gated DeltaNet directly from the same packed projection. This removes
+  60 copies at 512 tokens, two per recurrent layer, on either placement.
+
+The final warm GPU timestamp sample, separate from the throughput runs,
+shows why the change helps even on one card. The strided reads add time
+in the consumers, but save more time than they cost.
+
+| GPU work on the split at 512 | Before | After |
+|---|---:|---:|
+| Copies of 32-bit elements | 202 calls, 2.08 ms | 142 calls, 0.43 ms |
+| Causal convolution | 1.40 ms | 1.65 ms |
+| Gated DeltaNet output normalization and gate | 0.61 ms | 0.85 ms |
+| Uploads | 5 calls, 1.80 ms | 6 calls, 0.40 ms |
+| Downloads | 2 calls, 2.57 ms | 2 calls, 2.57 ms |
+
+### Throughput at 512 tokens
+
+Warm medians in tokens/s on the same input IDs. Native runs used four
+greedy steps after prefill and included the readback of the final logits.
+Rechecked llama.cpp `08c00f2` with FP16 KV and flash attention using
+the same command and device orders as above. Compare the orders by GPU,
+since the two engines account for the output layer differently.
+
+| 512-token cycle, 15 runs | Before | After | Decode before | Decode after |
+|---|---:|---:|---:|---:|
+| Native 5060 Ti first, 1/39 | 4,635 | 4,843 | 102.1 | 101.5 |
+| Native 5070 Ti alone | 4,973 | 5,087 | 104.4 | 104.4 |
+
+The split gained 4.5%, saving 4.75 ms per 512 tokens. The fastest
+llama.cpp median was 4,816 on the 5070 Ti alone, followed by 4,807
+with that card first at 39/1. Native on two cards also matched the
+previous high of 4,835 to within 0.2%. Treat the result as parity.
+One card remains fastest here when the workload fits.
+
+### Longer decode check
+
+Medians of seven warm runs after the builds finished, in tokens/s.
+Each run generated 32 greedy tokens with logits read back at every step.
+An earlier run during compilation varied between 3,649 and 4,846
+tokens/s on the split at 512, so the table uses the complete rerun.
+
+| Prompt | Split before | Split after | Single before | Single after | Split decode before → after | Single decode before → after |
+|---|---:|---:|---:|---:|---:|---:|
+| 128 | 2,689 | 2,769 | 2,830 | 2,859 | 110.4 → 111.4 | 114.3 → 115.1 |
+| 512 | 4,628 | 4,862 | 4,988 | 5,110 | 101.7 → 101.5 | 105.0 → 104.9 |
+| 3,000 | 3,974 | 4,018 | 3,879 | 3,944 | 99.5 → 99.6 | 103.0 → 103.0 |
+
+At 512 the split saved 5.33 ms (+5.1% throughput). Decode changed by
+less than 1% at each length. Longer prompts already overlap complete
+chunks in the pipeline, so the gain there was smaller.
+
+On the [Assist sample](#same-inputs-from-assist) with 242 distinct IDs,
+seven warm runs and four output steps, the split rose from 4,406 to
+4,602 tokens/s and one card from 4,707 to 4,786. The fastest of the three
+15-run llama.cpp medians was 4,148 on one card, followed by 4,144 at
+39/1 and 3,701 at 1/39. This sample checks less repetitive routing.
+
+Within each placement, the 192 greedy token decisions above and eight
+on the Assist sample matched the previous build. Every pair of prompt
+and final FP32 logit arrays matched bit for bit. No CPU fallbacks were
+reported. Serial and pipelined 3,000-token runs also agreed through the
+next token and prefix restoration with both one and two layers on the
+smaller card. The pipeline still stages its residual on the host so the
+worker can start the next chunk independently of the primary queue.
+
+### Accuracy and seeded Assist replay
+
+Replayed the 13 diagnostic requests after the staging and embedding changes,
+after removing the two copies per recurrent layer, with the projections
+overlapped and again from the published Candle pin. Each run reproduced
+all 3,228,160 prompt logits bit for bit and all 746 generated tokens.
+
+The pinned helper matched all 657 [captured requests](#replaying-all-75-seeded-trials)
+on response text, finish reason and usage with automatic placement and
+65,536 positions. The replay took 293,859 new input tokens, 6,619,409 cached
+tokens and 37,998 output tokens. The recorded prompts and tool results
+include the earlier failures. The last live score remains 54/75.
+
+| Script measurement | Before | After |
+|---|---:|---:|
+| Total prompt time | 144.06 s | 141.57 s |
+| Median time to first token | 192 ms | 188 ms |
+| Median time to first token for 512–1,023 new tokens | 272 ms | 270 ms |
+| Total decode time | 412.54 s | 416.44 s |
+
+On the 182 calls in that length range without prefix saves, parking
+or resumption, total prompt time fell 3.4%, from 50.49 s to 48.76 s.
+Both replays overlapped CPU builds. The increase in total decode time
+was concentrated in calls with fewer than 128 new tokens.

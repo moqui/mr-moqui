@@ -63,7 +63,22 @@ impl PleState {
     }
 }
 
+/// The two projections that depend only on the engram rows, independent of the residual and history.
+pub(super) struct Projected {
+    key: Tensor,
+    value: Tensor,
+}
+
 impl Ple {
+    pub(super) fn project(&self, emb: &Tensor) -> Result<Projected> {
+        let (hc, d) = self.norm_key.dims2().op(OP, &[("norm", &self.norm_key)])?;
+        let key = self.key.forward(emb)?.reshape(((), hc, d)).op(OP, &[("emb", emb)])?;
+        Ok(Projected {
+            key: streams_norm(&key, &self.norm_key, self.eps)?,
+            value: self.value.forward(emb)?,
+        })
+    }
+
     /// The rows of history the convolution needs.
     pub fn history(&self) -> Result<usize> {
         let k = self.conv.dim(1).op(OP, &[("conv", &self.conv)])?;
@@ -80,21 +95,21 @@ impl Ple {
 
     /// The residual `hidden` `(T, hc, d)` with the n-gram embeddings `emb` `(T, ple_dim)` added.
     pub fn forward(&self, hidden: &Tensor, emb: &Tensor, state: &mut PleState) -> Result<Tensor> {
-        Ok(self.run(hidden, emb, state, false)?.0)
+        Ok(self.forward_projected(hidden, self.project(emb)?, state, false)?.0)
     }
 
     /// [`Self::forward`], with the convolution's rows before the call and the call's own, `(history + T, hc * d)`: the
     /// state after the first `keep` tokens is `rows[keep..keep + history]` ([`PleState::after`]).
     pub fn forward_recorded(&self, hidden: &Tensor, emb: &Tensor, state: &mut PleState) -> Result<(Tensor, Tensor)> {
-        let (out, rows) = self.run(hidden, emb, state, true)?;
+        let (out, rows) = self.forward_projected(hidden, self.project(emb)?, state, true)?;
         let rows = rows.ok_or_else(|| crate::error::Error::op(OP, &[("hidden", hidden)], "no rows recorded"))?;
         Ok((out, rows))
     }
 
-    fn run(
+    pub(super) fn forward_projected(
         &self,
         hidden: &Tensor,
-        emb: &Tensor,
+        Projected { key, value }: Projected,
         state: &mut PleState,
         record: bool,
     ) -> Result<(Tensor, Option<Tensor>)> {
@@ -103,9 +118,7 @@ impl Ple {
             let x = x.reshape((t, hc, d)).op(OP, &[("x", x)])?;
             streams_norm(&x, w, self.eps)
         };
-        let key = streams(&self.key.forward(emb)?, &self.norm_key)?;
         let query = streams(hidden, &self.norm_query)?;
-        let value = self.value.forward(emb)?;
         let gated = (|| {
             let s = (key.clone() * query.clone())?
                 .sum_keepdim(D::Minus1)?

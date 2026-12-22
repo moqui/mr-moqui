@@ -86,7 +86,7 @@ impl Qwen4 {
                             ple: early_ple,
                             check: None,
                         }];
-                        let h = self.run_layers(&mut batch, 0, res, || Ok(engram.clone()), &mut |_, _| {})?;
+                        let h = self.run_layers(&mut batch, 0, res, || Ok((engram.clone(), None)), &mut |_, _| {})?;
                         let residual = (|| h.to_dtype(DType::F16)?.to_device(&Device::Cpu))().op(OP, &[("res", &h)])?;
                         if send.send(Handoff { residual, engram }).is_err() {
                             break;
@@ -108,7 +108,7 @@ impl Qwen4 {
                     ple: late_ple,
                     check: None,
                 }];
-                let h = self.run_layers(&mut batch, split, res, || Ok(engram.clone()), &mut |_, _| {})?;
+                let h = self.run_layers(&mut batch, split, res, || Ok((engram.clone(), None)), &mut |_, _| {})?;
                 consume(tokens, &h, images)?;
                 last = Some(h);
             }
