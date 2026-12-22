@@ -351,4 +351,4 @@ These are gaps in this pass. A line that was read is stated above and is not rep
 - What `ec.factory.getStatusMap()` and `getStartupReport()` show (System Home, Thread List) was not read.
 - The hashed credential fields (about 40 fields named `*Hash`, `*Digest` or `*Verifier` in the base framework and mr-mantle: `tokenHash`, `passwordHash`, `codeHash`, `credentialHash`, `refreshTokenDigest`, `verifierHash` and the like) were not listed here: the hash function of each was not read.
 - Queued-call JSON holds whatever the caller passed: whether a secret parameter is masked there was not traced.
-- `Cargo.lock` was not checked against the advisory database.
+- `Cargo.lock` was checked against the advisory database on 2026-12-20 (none known); `./moq release-audit` checks it again for each release.

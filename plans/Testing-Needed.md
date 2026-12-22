@@ -240,7 +240,7 @@ The parts of the security review's last findings that need a device, a build or 
 | Item | Source |
 |---|---|
 | The desktop's lock (SEC-CLI-104; its Android half, Gradle dependency verification, is checked) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
-| With cargo-deny installed: a run over the whole graph (`--all-features`, no target filter), to see whether the licenses check passes on the feature-gated crates (SEC-DAT-13) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
+| With cargo-deny installed: a run over the whole graph (`--all-features`, no target filter), to see whether the licenses check passes on the feature-gated crates (SEC-DAT-13). Advisories, sources and bans were run so on 2026-12-20 and pass | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
 | Real UDP phones and a PBX against the dialog-aware SIP target, once it is built (SEC-COM-84, [Remaining-Work](Remaining-Work.md#sessions-notifications-and-security)) | [-Medium](archive/Security-Review-Medium.md), [-Low](archive/Security-Review-Low.md) |
 
 ### Build and release
