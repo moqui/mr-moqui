@@ -120,6 +120,16 @@ impl Layer {
         cache: &mut Memory,
         checkpoints: Option<&mut Vec<gdp::Steps>>,
     ) -> CandleResult<Tensor> {
+        // The routed branch reads the incoming residual. Its inputs
+        // can leave this GPU before attention and the shared FFN start.
+        let early = if streams.device().is_vulkan() {
+            match self.ffn.as_ref().and_then(|f| f.routed.as_ref()) {
+                Some((read, r)) if r.off_device(streams.device()) => Some(r.prepare(&read.apply(streams)?)?),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let x = self.residual.read.apply(streams)?;
         let update = match (&self.attn, cache) {
             (Attention::Gdp(g), Memory::Gdp(s)) => match checkpoints {
@@ -147,7 +157,17 @@ impl Layer {
         let x = ffn.residual.read.apply(&after)?;
         let mut y = ffn.dense.forward(&x)?;
         if let Some((read, r)) = &ffn.routed {
-            y = (y + r.forward(&read.apply(streams)?)?)?;
+            let routes = match early {
+                Some(routes) => {
+                    // Start the main GPU now, before computing the
+                    // independent expert products on CPU or GPU 1.
+                    #[cfg(feature = "vulkan")]
+                    streams.device().as_vulkan_device()?.submit_pending()?;
+                    routes
+                }
+                None => r.prepare(&read.apply(streams)?)?,
+            };
+            y = (y + r.finish(routes, streams.device())?)?;
         }
         ffn.residual.update(&after, &y)
     }
