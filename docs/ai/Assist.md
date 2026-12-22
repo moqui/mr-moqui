@@ -830,9 +830,14 @@ The tools are tested by `SheetTools.spec.js`, `GridTools.spec.js` and `Dashboard
 To compare an invoice with a price list, use **Ask Assist** on the mail attachment, then the paper clip and
 **From Files** to search for the workbook by name. Check the drive and folder, remove any unwanted chips and
 ask for the amount, price and difference for each item. A selection does not import an invoice or save a second
-copy of the attachment. The terminal has [Files commands](../ui/TUI.md#assist).
+copy of the attachment. In Inbox, `mail_attachments` lists up to 20 attachments by message in the thread
+shown by the tab following the conversation. It skips drafts and returns no files without an open thread.
+Ask which file when names match. The user still selects the attachment to share.
+The terminal has [Files commands](../ui/TUI.md#assist).
 
-An upload has a conversation file reference such as `F12`. A linked document has a reference such as `D7`.
+An upload has a conversation file reference such as `F12`. The model can read it only after it goes with
+a message. Removing a draft upload before sending keeps it out of both the document tools and `data`.
+A linked document has a reference such as `D7`.
 The agent can discover three read tools through `describe_tools` and invoke them with `run_tool`.
 
 | Tool | Example arguments | Use |
@@ -847,21 +852,25 @@ without text, use the existing Transcribe action first. See [the service referen
 for selectors, formats and limits. A saved workbook and a live sheet preview can differ. Identify which provided a price.
 
 In the conversation, open the document or a location on its tool step to check the evidence. These controls
-come from the server's receipts. The viewer checks current access and version again. Select the source again
+come from the server's receipts and match the tool call and file reference. The viewer checks the conversation,
+current source access, tool permissions and version again. Select the source again
 if it changed. A receipt preserves locations without retaining the tool's extracted text or images for replay.
 As with any conversation, the user's words and the agent's answer can themselves contain quotations.
 
 `POST documentFiles` takes `text` and returns eligible drive hits. `POST turn` accepts a `documents` array of
 [typed source keys](../dev/JS-Framework-Services.md#documentservices) alongside `attachments`. The combined
-default is five files, with 10 MiB per upload. Screen actions use `moqui.assist.addDocument(source, label)`.
+default is five files, with 10 MiB per upload. The smaller of the upload and document reader limits applies.
+Assist checks the current size and type policies again when sending a draft or reusing a cached upload image.
+Screen actions use `moqui.assist.addDocument(source, label)`.
 The label is for display. The source is resolved again on the server. A linked message part carries `kind:
 "document"`, the source kind in `fileName` and a `ref` or a `reasonCode`. `GET document` takes `conversationId`
 and `ref`. For a short text preview add `preview=true` and the receipt's `at` as JSON.
 
 A job can specify source keys in `documentsJson` for its run-as user. A worker receives linked references
 only when delegated explicitly in `documents`. Uploads and room references stay in their own conversation.
-Chat uses files on the addressed message or an eligible reply or thread root. Room membership, retention,
-redaction, encryption and outside participants limit what can be used. Dev Assist also requires access to the
+Chat uses files on the addressed message or an eligible reply or thread root. Both the requesting user and the
+agent must still be members. Removing either message invalidates the link. Retention, redaction, encryption
+and outside participants also limit what can be used. Dev Assist requires access to the
 `source` tool and a file in an eligible root. These tools do not accept arbitrary paths, remote URLs or SQL.
 
 ## Choosing a model

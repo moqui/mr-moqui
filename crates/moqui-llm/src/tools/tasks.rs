@@ -481,6 +481,20 @@ impl AgentTool for DelegateTask {
                 if let Some(refused) = refused.or_else(|| refused_to_read(class, &facade, &worker.agent_id)) {
                     return refused;
                 }
+                let refs = match args.get("documents") {
+                    None => &[][..],
+                    Some(Json::Array(refs))
+                        if refs.is_empty() || crate::assist::documents::may_transfer(&facade, ctx, refs) =>
+                    {
+                        refs.as_slice()
+                    }
+                    Some(_) => {
+                        return fails(
+                            "unavailable",
+                            "Only linked documents you can read may be given to a worker.",
+                        )
+                    }
+                };
                 let mut keys = paths.clone();
                 for registered in inventory::iter::<TaskAddsRegistration> {
                     match registered.adds.resolves(ctx, &giving) {
@@ -538,19 +552,7 @@ impl AgentTool for DelegateTask {
                         held: giving.writes,
                     },
                 };
-                let documents = if let Some(refs) = args["documents"].as_array() {
-                    let max = crate::tools::apps::factory()
-                        .ok()
-                        .and_then(|f| usize::try_from(crate::facade(&f).conf().assist.max_attachments).ok())
-                        .unwrap_or_default();
-                    if refs.len() > max
-                        || !matches!(
-                            ctx.surface,
-                            crate::prompt::Surface::Drawer | crate::prompt::Surface::Tui | crate::prompt::Surface::Job
-                        )
-                    {
-                        return with_notes(fails("arguments", "Too many documents or unsupported surface."), &made);
-                    }
+                let documents =
                     match crate::assist::documents::transfer(&facade, &ctx.user.user_id, &conversation_id, refs) {
                         Ok(parts) => parts,
                         Err(_) => {
@@ -562,10 +564,7 @@ impl AgentTool for DelegateTask {
                                 &made,
                             )
                         }
-                    }
-                } else {
-                    Vec::new()
-                };
+                    };
                 let begun = match workers::start_with_documents(&manager_id, &ask, limits_of(ctx), documents) {
                     Ok(begun) => begun,
                     Err(why) => return with_notes(fails("worker", why), &made),

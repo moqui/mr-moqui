@@ -1332,10 +1332,34 @@ test("linked documents stay separate from uploaded files, including retries, and
     assert.deepEqual(item.documents, [source]);
     const turn = assist.turnParams({ text: "compare", attachments: item.attachmentIds, documents: item.documents });
     assert.equal(assist.callParams(turn).documents, JSON.stringify([source]));
-    const row = { kind: "step", toolCallId: "c", name: "document_read", result: JSON.stringify({ callId: "c", documentRef: "D2",
+    const row = { kind: "step", toolCallId: "c", name: "document_read", arguments: '{"ref":"D2"}', result: JSON.stringify({ callId: "c", documentRef: "D2",
         citations: [{ cite: "D2.a.0.0", at: { cells: "B2:B3" } }, { cite: "javascript:unsafe", at: {} }] }) };
     assert.deepEqual(assist.documentCitations(row).map((c) => c.label), ["D2 · cells B2:B3"]);
     assert.deepEqual(assist.documentCitations(Object.assign({}, row, { kind: "text" })), []);
     assert.deepEqual(assist.documentCitations(Object.assign({}, row, { toolCallId: "other" })), []);
+    assert.deepEqual(assist.documentCitations({ ...row, name: "data" }), []);
+    assert.deepEqual(assist.documentCitations({ ...row, arguments: '{"ref":"D3"}' }), []);
+    const lazy = { ...row, name: "run_tool", arguments: { name: "document_search", parameters: { ref: "D2" } } };
+    assert.equal(assist.documentCitations(lazy).length, 1);
+    assert.equal(assist.documentCitations({ ...lazy, arguments: { name: " document_read ", parameters: '{"ref":"D2"}' } }).length, 1);
+    assert.deepEqual(assist.documentCitations({ ...lazy, arguments: { name: "other", parameters: { ref: "D2" } } }), []);
     assert.equal(assist.documentUrl({ kind: "unknown", url: "https://example.org" }), null);
+});
+
+test("a screen opt-out covers document selection even when a menu has focus outside the screen", () => {
+    const before = assist.state;
+    const screen = document.createElement("div");
+    screen.setAttribute("data-ai-opt-out", "screen");
+    document.body.appendChild(screen);
+    try {
+        assist.state = { available: true, bootstrap: { features: { documents: true } }, off: {}, attachments: [] };
+        assert.equal(assist.featureOn("documents"), false);
+        assert.equal(assist.addDocument({ kind: "drive", driveId: "private", path: "file" }), false);
+        assert.equal(assist.state.attachments.length, 0);
+        screen.remove();
+        assert.equal(assist.featureOn("documents"), true);
+    } finally {
+        screen.remove();
+        assist.state = before;
+    }
 });

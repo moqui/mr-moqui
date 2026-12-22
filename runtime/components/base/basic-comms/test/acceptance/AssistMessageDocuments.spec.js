@@ -20,6 +20,28 @@ function open(username) {
     try { return call("org.moqui.resource.DocumentSourceServices.open#DocumentSource", {source}) }
     finally { ec.user.logoutUser() }
 }
+function listed(username, thread, simulatedPage = false) {
+    ec.user.internalLoginUser(username)
+    ec.artifactExecution.enableAuthz()
+    ec.message.pushErrors()
+    try {
+        if (simulatedPage) return agentTool("/apps/BasicComms/Inbox/Mail?thread=" + thread, "mail_attachments", {thread})
+        // The screen supplies the inherited service grant. Still run under the actual mailbox user.
+        ec.artifactExecution.push("component://basic-comms/screen/BasicComms.xml", "AT_XML_SCREEN", "AUTHZA_VIEW", true)
+        try {
+            return ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js").mailAttachments(thread)
+        } finally {
+            ec.artifactExecution.pop()
+        }
+    } catch (e) {
+        if (username === owner) throw e
+        return {refused: true}
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
+        ec.user.logoutUser()
+    }
+}
 spec({
     setupSpec() {
         system(() => {
@@ -48,15 +70,26 @@ spec({
 })
 feature("only the mailbox owner can read the reply attachment until the message is removed", {
     when() {
+        const thread = "email:" + P
+        const files = listed(owner, thread)
+        const noPage = listed(owner, thread, true)
+        const denied = listed(other, thread)
         const mine = open(owner)
         const theirs = open(other)
         system(() => {
             ec.entity.find("moqui.basic.email.EmailMessageAttachment").condition("emailMessageAttachmentId", P).deleteAll()
             ec.entity.find("moqui.basic.email.EmailMessage").condition("emailMessageId", P + "_REPLY").deleteAll()
         })
-        return {mine, theirs, removed: open(owner)}
+        return {files, noPage, denied, mine, theirs, removed: open(owner), after: listed(owner, thread)}
     },
-    then({mine, theirs, removed}) {
+    then({files, noPage, denied, mine, theirs, removed, after}) {
+        files.attachments.length == 1
+        files.attachments[0].name == "figures.txt"
+        files.attachments[0].message == "email:" + P + "_REPLY"
+        !JSON.stringify(files).includes("See attached") && !JSON.stringify(files).includes("dbresource")
+        noPage.attachments.length == 0
+        denied.refused || denied.attachments.length == 0
+        after.attachments.length == 0
         mine.fileName == "figures.txt" && mine.location == null
         Array.from(mine.contentBytes).length == 7
         theirs.reasonCode == "unavailable"

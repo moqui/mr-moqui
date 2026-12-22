@@ -25,6 +25,7 @@ use serde_json::{json, Value as Json};
 use super::{files, Answer, Caller, DrawerError, Params};
 use crate::run::{context::RunRef, now_millis, quietly, stamp};
 use crate::text_of;
+use crate::tools::documents::{allowed, Access};
 
 const ARTIFACT: &str = "moqui.agent.AgentArtifact";
 const PART: &str = "moqui.agent.AgentArtifactPart";
@@ -196,35 +197,12 @@ pub(crate) fn open(
         return Err(MISSING);
     }
     if !linked {
-        let (row, data) = quietly(|| files::load(facade, id))
+        let data = quietly(|| files::sent_upload(facade, user, conversation, id))
             .map_err(|_| MISSING)?
             .ok_or(MISSING)?;
-        if text_of(&row, "conversationId").as_deref() != Some(conversation) || data["userId"].as_str() != Some(user) {
-            return Err(MISSING);
-        }
-        // A composer can upload and remove a file without ever sending it. Its artifact already
-        // has a conversation then. Require evidence that the upload went with a message.
-        let location = data["location"].as_str().filter(|s| !s.is_empty()).ok_or(MISSING)?;
-        let sent = quietly(|| {
-            facade
-                .find("moqui.agent.AgentMessagePart")?
-                .eq("partKindEnumId", Value::string("AgpkFile"))
-                .eq("fileLocation", Value::string(location))
-                .disable_authz()
-                .count()
-        })
-        .map_err(|_| MISSING)?;
-        if sent == 0 {
-            return Err(MISSING);
-        }
         let factory = crate::tools::apps::factory().map_err(|_| MISSING)?;
-        let bytes = quietly(|| factory.resource().location_bytes(location))
-            .map_err(|_| MISSING)?
-            .ok_or(MISSING)?;
-        let version = moqui_core::resource::blob::blob_id(&bytes);
-        if data["sha256"].as_str() != Some(&version) {
-            return Err("changed");
-        }
+        let bytes = quietly(|| files::upload_bytes(factory.resource(), &data))?;
+        let version = data["sha256"].as_str().ok_or(MISSING)?.to_owned();
         let name = data["fileName"].as_str().unwrap_or("file").to_owned();
         let mime = data["mediaType"].as_str().unwrap_or_default().to_owned();
         return Ok((
@@ -253,31 +231,75 @@ pub(crate) fn open(
     Ok((file, source.clone()))
 }
 
+/// A citation is an agent-originated read. Rebuild its grants outside the drawer
+/// transition's authorization stack, keeping any restrictions on the request itself.
+fn citation(caller: &Caller, id: &str, reference: &str, preview: bool) -> Result<(Source, Json), &'static str> {
+    use crate::run::{self, narrow};
+    use moqui_core::user::withhold;
+    let facade = &caller.facade;
+    let run = quietly(|| run::last_run(facade, id))
+        .map_err(|_| MISSING)?
+        .ok_or(MISSING)?;
+    if run.acting_user() != caller.user_id
+        || !matches!(
+            run.surface,
+            crate::prompt::Surface::Drawer | crate::prompt::Surface::Tui | crate::prompt::Surface::Job
+        )
+    {
+        return Err(MISSING);
+    }
+    let username = narrow::username_of(facade, &caller.user_id).map_err(|_| MISSING)?;
+    let mut withheld = narrow::for_run(&run).map_err(|_| MISSING)?;
+    if let Some(current) = withhold::withheld() {
+        let joined = std::sync::Arc::make_mut(withheld.get_or_insert_with(Default::default));
+        joined.permissions.extend(current.permissions.iter().cloned());
+        joined.artifact_groups.extend(current.artifact_groups.iter().cloned());
+        joined.tools.extend(current.tools.iter().cloned());
+    }
+    narrow::on_own_context(&caller.factory, &username, withheld, || {
+        let guard = fence::enter("Assist document details".to_string());
+        let agent = quietly(|| run::AgentDef::load(facade, &run.agent_id))
+            .map_err(|_| MISSING)?
+            .ok_or(MISSING)?;
+        let access = Access::load(facade, id, &agent, &run.caps).map_err(|_| MISSING)?;
+        if !agent.serves(run.surface)
+            || !allowed(&agent, reference, run.surface)
+            || !(if preview { access.read } else { access.info })
+        {
+            return Err(MISSING);
+        }
+        let result = open(facade, &caller.user_id, id, reference, None, access.dev);
+        if guard.violations().is_empty() {
+            result
+        } else {
+            Err(MISSING)
+        }
+    })
+    .map_err(|_| MISSING)?
+}
+
 pub(super) fn details(caller: &Caller, params: &Params) -> Answer {
     let id = params.required("conversationId")?;
     caller.conversation(&id)?;
     let reference = params.required("ref")?;
-    let guard = fence::enter("Assist document details".to_string());
-    let (file, source) = open(&caller.facade, &caller.user_id, &id, &reference, None, true).map_err(|code| {
+    let with_preview = params.flag("preview") == Some(true);
+    let (file, source) = citation(caller, &id, &reference, with_preview).map_err(|code| {
         if code == "changed" {
             DrawerError::new(409, code, "This file changed. Select it again.")
         } else {
             DrawerError::not_found("document", &reference)
         }
     })?;
-    if !guard.violations().is_empty() {
-        return Err(DrawerError::not_found("document", &reference));
-    }
     let mut result =
         json!({"ref":reference,"source":source,"fileName":file.name,"version":file.version,"mediaType":file.mime});
-    if params.flag("preview") == Some(true) {
+    if with_preview {
         let at = params.json("at").unwrap_or_default();
         match preview(&file, &at) {
             Ok((text, complete)) => {
                 // Revalidate on return from a potentially long parse just as for model delivery.
-                let (current, _) = open(&caller.facade, &caller.user_id, &id, &reference, None, true)
+                let (current, _) = citation(caller, &id, &reference, true)
                     .map_err(|_| DrawerError::not_found("document", &reference))?;
-                if current.version != file.version || !guard.violations().is_empty() {
+                if current.version != file.version {
                     return Err(DrawerError::not_found("document", &reference));
                 }
                 result["preview"] = json!(text);
@@ -439,6 +461,33 @@ pub(crate) fn prepare(facade: &EntityFacade, user: &str, conversation: &str, dev
         }
     }
     Ok(())
+}
+
+/// The manager may hand off only documents it can still read. Run this before preparing
+/// a worktree or lifting the read fence. The worker rechecks in its own context on use.
+pub(crate) fn may_transfer(facade: &EntityFacade, ctx: &crate::run::TurnContext<'_>, refs: &[Json]) -> bool {
+    let Some(run) = ctx.run else { return false };
+    let Some(max) = crate::tools::apps::factory()
+        .ok()
+        .and_then(|f| usize::try_from(crate::facade(&f).conf().assist.max_attachments).ok())
+    else {
+        return false;
+    };
+    if refs.len() > max || !crate::tools::documents::linked(ctx.agent, ctx.surface) {
+        return false;
+    }
+    let Ok(access) = Access::load(facade, &run.conversation_id, ctx.agent, ctx.caps) else {
+        return false;
+    };
+    let guard = fence::enter("Assist document handoff".to_string());
+    access.read
+        && refs.iter().all(|reference| {
+            reference.as_str().is_some_and(|name| {
+                name.starts_with('D')
+                    && open(facade, &ctx.user.user_id, &run.conversation_id, name, None, access.dev).is_ok()
+            })
+        })
+        && guard.violations().is_empty()
 }
 
 /// Explicit handoff creates fresh refs, scoped to the worker's conversation. The worker never sees

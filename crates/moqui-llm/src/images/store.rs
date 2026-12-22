@@ -211,6 +211,9 @@ pub fn copy(
     place: &Place<'_>,
     image: &ImageRef,
 ) -> Result<ImageRef, Error> {
+    check_upload(facade, image).map_err(|error| match error {
+        Unread::Passing(error) | Unread::Lasting(error) => error,
+    })?;
     let (bytes, _) = read(resources, facade, image).map_err(|error| match error {
         Unread::Passing(error) | Unread::Lasting(error) => error,
     })?;
@@ -446,9 +449,23 @@ fn owned(
         Some(id) => ("conversationId", Some(id)),
         None => ("agentRunId", place.run_id),
     };
-    let bound = row.and_then(|row| text_of(&row, field));
+    let bound = row.as_ref().and_then(|row| text_of(row, field));
     if id.is_none() || bound.as_deref() != id {
         return Ok(None);
+    }
+    match row.and_then(|row| text_of(&row, "artifactKind")).as_deref() {
+        Some("image") => {}
+        Some("file") => {
+            let Some(conversation) = place.conversation_id else {
+                return Ok(None);
+            };
+            if quietly(|| crate::assist::files::sent_upload(facade, place.user_id, conversation, artifact_id))?
+                .is_none()
+            {
+                return Ok(None);
+            }
+        }
+        _ => return Ok(None),
     }
     let image = part(facade, artifact_id, part_seq)?;
     Ok(image
@@ -507,6 +524,18 @@ fn read(resources: &ResourceFacade, facade: &EntityFacade, image: &ImageRef) -> 
     Ok((bytes, data))
 }
 
+/// Only store_beside puts a model image in the upload's STORED_SIDE part.
+/// Independent chat pictures, screenshots and generated images use part 1.
+fn check_upload(facade: &EntityFacade, image: &ImageRef) -> Result<(), Unread> {
+    if image.part_seq == i64::from(STORED_SIDE) && !crate::assist::files::permits_rendition(facade, &image.artifact_id)?
+    {
+        return Err(Unread::lasting(
+            "the image attachment is no longer permitted".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// `image` with its long side at most `side`, as its media type and bytes: itself when it fits, else the one stored for
 /// that side, made and stored the first time. Nothing else is ever sent in its place: other bytes would not be what the
 /// model was sent before ([`super::steady`]).
@@ -520,6 +549,7 @@ pub fn rendition(
     image: &ImageRef,
     side: u32,
 ) -> Result<(String, Vec<u8>), Unread> {
+    check_upload(facade, image)?;
     if image.width.max(image.height) <= side {
         let (bytes, _) = read(resources, facade, image)?;
         return Ok((image.media_type.clone(), bytes));

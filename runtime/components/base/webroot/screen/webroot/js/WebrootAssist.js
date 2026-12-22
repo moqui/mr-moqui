@@ -167,7 +167,7 @@
             const text = String(name);
             return (form.aiOff || []).some((off) => text === off || (text.startsWith(off + "_") && /^(\d+|op|not|ic|from|thru|period|poffset|pdate)$/.test(text.slice(off.length + 1))));
         },
-        // Whether the page shows a screen opted out of AI: the drawer then does not dictate.
+        // Screen opt-out also covers actions in menus and dialogs rendered outside the screen element.
         pageAiOff(doc) {
             return !!(doc && doc.querySelector && doc.querySelector('[data-ai-opt-out="screen"]'));
         },
@@ -1777,7 +1777,10 @@
         isAdmin() { return !!(S().bootstrap && S().bootstrap.features && S().bootstrap.features.admin); },
         features() { return (S().bootstrap && S().bootstrap.features) || {}; },
         // a feature of the bootstrap that the server has not answered 501 or 404 for
-        featureOn(name) { return !!(S().available && assist.features()[name] && !S().off[name]); },
+        featureOn(name) {
+            return !!(S().available && assist.features()[name] && !S().off[name] &&
+                (name !== "documents" || !assist.pageAiOff(root.document)));
+        },
         // whether a rich-text field offers Assist's text actions (m-rich-text's toolbar)
         textActionsOn() { return assist.featureOn("textActions"); },
         // what a Translate may target ([{code, name}], the user's language first: bootstrap features.languages)
@@ -3061,6 +3064,7 @@
             return true;
         },
         searchDrive(text) {
+            if (!assist.featureOn("documents")) { S().driveSearch = null; return; }
             const key = assist.newId("search-");
             S().driveSearch = { key, text, busy: !!text, files: [] };
             if (!text) return;
@@ -3076,10 +3080,18 @@
         },
         // Only tool result receipts carry links. Text in the answer never supplies a URL.
         documentCitations(row) {
-            if (!row || row.kind !== "step" || !row.result || row.isError) return [];
-            let data;
-            try { data = JSON.parse(row.result); } catch (_) { return []; }
+            if (!row || row.kind !== "step" || !row.toolCallId || !row.result || row.isError) return [];
+            let data, args, name = row.name;
+            try {
+                data = JSON.parse(row.result);
+                args = typeof row.arguments === "string" ? JSON.parse(row.arguments) : row.arguments;
+                if (name === "run_tool") {
+                    name = args.name.trim();
+                    args = typeof args.parameters === "string" ? JSON.parse(args.parameters) : args.parameters;
+                }
+            } catch (_) { return []; }
             if (!data || !/^[DF][a-zA-Z0-9_-]{1,80}$/.test(data.documentRef) || !Array.isArray(data.citations) || data.callId !== row.toolCallId) return [];
+            if (!["document_read", "document_search"].includes(name) || args?.ref !== data.documentRef) return [];
             return data.citations.filter((c) => c && String(c.cite).startsWith(data.documentRef + ".") && c.at).map((c) => {
                 const place = Object.entries(c.at).map(([key, value]) => key + " " + (Array.isArray(value) ?
                     (value[0] === value[1] ? value[0] : value.join("–")) : value)).join(", ");

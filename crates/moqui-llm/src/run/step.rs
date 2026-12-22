@@ -2134,9 +2134,17 @@ impl Turn {
             }
         }
         compactor.settle_images(target, &frozen, &mut history, &mut request)?;
-        let dev = !self.tool_off("source") && self.offered.iter().any(|entry| entry.tool.spec().name == "source");
-        if self.run.surface == crate::prompt::Surface::Job || dev {
-            crate::assist::documents::prepare(&self.facade, &self.user.user_id, &self.run.conversation_id, dev)?;
+        let access = tools::documents::Access::of(
+            &self.run.caps,
+            &self.policy,
+            |name| self.tool_off(name),
+            || self.offered.iter().any(|entry| entry.tool.spec().name == "source"),
+        );
+        if (self.run.surface == crate::prompt::Surface::Job || access.dev)
+            && (access.read || access.info || access.search)
+            && tools::documents::linked(&self.agent, self.run.surface)
+        {
+            crate::assist::documents::prepare(&self.facade, &self.user.user_id, &self.run.conversation_id, access.dev)?;
         }
         self.local.documents.send(
             &mut request,
@@ -2147,11 +2155,7 @@ impl Turn {
                 user: &self.user.user_id,
                 surface: self.run.surface,
                 run: &self.run_ref,
-                permitted: &|name| {
-                    (name != "source" || dev)
-                        && !self.tool_off(name)
-                        && self.policy.rule_as(name, Classification::Read).offered
-                },
+                access,
             },
             |r| self::estimate(r, &history, target) <= window.budget && !image_tokens::over_limits(r, target),
         );

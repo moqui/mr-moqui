@@ -117,14 +117,86 @@ reader!(Search,"search","Find a literal phrase in one document's text and saved 
 const MISSING: &str = "unavailable";
 const SOURCE: &str = "org.moqui.resource.DocumentSourceServices.open#DocumentSource";
 
-fn allowed(agent: &run::context::AgentDef, reference: &str, surface: Surface) -> bool {
+pub(crate) fn linked(agent: &run::AgentDef, surface: Surface) -> bool {
+    matches!(surface, Surface::Drawer | Surface::Tui | Surface::Job)
+        && super::catalog::role_refusal(&agent.role_groups(), "AT_SERVICE", SOURCE, "view").is_none()
+}
+
+pub(crate) fn allowed(agent: &run::AgentDef, reference: &str, surface: Surface) -> bool {
     match surface {
         Surface::Chat => reference.starts_with('D'),
-        Surface::Drawer | Surface::Tui | Surface::Job => {
-            reference.starts_with('F')
-                || super::catalog::role_refusal(&agent.role_groups(), "AT_SERVICE", SOURCE, "view").is_none()
-        }
+        Surface::Drawer | Surface::Tui | Surface::Job => reference.starts_with('F') || linked(agent, surface),
         _ => false,
+    }
+}
+
+/// Check the same policy and grants for a citation or handoff as for a tool call.
+/// A lazy reader goes through run_tool unless the agent pins it. Dev additionally
+/// needs the actual source tool, with this run's client capabilities.
+pub(crate) struct Access {
+    pub dev: bool,
+    pub read: bool,
+    pub info: bool,
+    pub search: bool,
+}
+
+impl Access {
+    pub fn load(
+        facade: &EntityFacade,
+        conversation: &str,
+        agent: &run::AgentDef,
+        caps: &super::ClientCaps,
+    ) -> Result<Self, moqui_lib::error::Error> {
+        let frozen = quietly(|| crate::prompt::frozen_tools_withheld(facade, conversation))?.unwrap_or_default();
+        let current = moqui_core::user::withhold::withheld();
+        let policy = quietly(|| super::ToolPolicy::load(facade, &agent.agent_id))?;
+        let off = |name: &str| {
+            agent.disabled || frozen.contains(name) || current.as_ref().is_some_and(|w| w.tools.contains(name))
+        };
+        Ok(Self::of(caps, &policy, off, || {
+            super::offered(
+                caps,
+                crate::conf::PromptVariant::Standard,
+                &policy,
+                &agent.role_groups(),
+                &[],
+            )
+            .iter()
+            .any(|tool| tool.tool.spec().name == "source")
+        }))
+    }
+
+    pub fn of(
+        caps: &super::ClientCaps,
+        policy: &super::ToolPolicy,
+        off: impl Fn(&str) -> bool,
+        source_offered: impl FnOnce() -> bool,
+    ) -> Self {
+        let on = |name: &str| !off(name) && policy.rule_as(name, Classification::Read).offered;
+        let variant = crate::conf::PromptVariant::Standard;
+        let reader = |name: &str| {
+            on(name)
+                && (policy.pins(name) || on(super::lazy::RUN))
+                && super::registered()
+                    .iter()
+                    .any(|tool| tool.spec().name == name && tool.spec().fits(caps, variant))
+        };
+        Self {
+            dev: caps.has(super::caps::DEV) && policy.dev_agent() && on("source") && source_offered(),
+            read: reader("document_read"),
+            info: reader("document_info"),
+            search: reader("document_search"),
+        }
+    }
+
+    pub fn permits(&self, tool: &str) -> bool {
+        match tool {
+            "document_read" => self.read,
+            "document_info" => self.info,
+            "document_search" => self.search,
+            "source" => self.dev,
+            _ => false,
+        }
     }
 }
 
@@ -168,12 +240,18 @@ fn read(ctx: &TurnContext<'_>, op: &str, mut args: Json) -> Result<ToolResult, &
     let factory = super::apps::factory().map_err(|_| MISSING)?;
     let facade = factory.entity().ok_or(MISSING)?;
     let chat = (ctx.surface == Surface::Chat).then_some(run);
-    let dev = ctx.caps.has(super::caps::DEV)
-        && super::lazy::policy_of(ctx, &facade).is_ok_and(|p| p.rule_as("source", Classification::Read).offered)
-        && !moqui_core::user::withhold::withheld().is_some_and(|v| v.tools.contains("source"))
-        && quietly(|| crate::prompt::frozen_tools_withheld(&facade, &run.conversation_id))
-            .is_ok_and(|v| !v.is_some_and(|w| w.contains("source")));
-    let (file, source) = documents::open(&facade, &ctx.user.user_id, &run.conversation_id, &reference, chat, dev)?;
+    let access = Access::load(&facade, &run.conversation_id, ctx.agent, ctx.caps).map_err(|_| MISSING)?;
+    if !access.permits(&format!("document_{op}")) {
+        return Err(MISSING);
+    }
+    let (file, source) = documents::open(
+        &facade,
+        &ctx.user.user_id,
+        &run.conversation_id,
+        &reference,
+        chat,
+        access.dev,
+    )?;
     let target = quietly(|| {
         let row = run::load_run(&facade, &run.run_id)?.ok_or_else(|| moqui_lib::error::Error::new("missing run"))?;
         run::model::of_run(&crate::facade(&factory).registry(&facade), &facade, ctx.agent, &row)
@@ -235,14 +313,18 @@ pub(crate) struct Recent(Mutex<Vec<Arc<Pending>>>);
 
 impl Recent {
     pub(crate) fn keep(&self, result: &mut ToolResult, provider_id: &str, call_id: &str) -> bool {
-        let Some(data) = result
-            .data
-            .as_ref()
-            .filter(|v| v["documentReceipt"]["callId"] == call_id)
-        else {
+        let Some(data) = result.data.as_ref().filter(|v| v.get("documentReceipt").is_some()) else {
             return false;
         };
         let note = &data["documentReceipt"];
+        if note["callId"] != call_id {
+            // A mismatched receipt must never fall through to the generic artifact writer.
+            *result = ToolResult {
+                text: "Document unavailable.".into(),
+                ..ToolResult::default()
+            };
+            return true;
+        }
         let receipt = note.to_string();
         let body = std::mem::replace(&mut result.text, receipt.clone());
         let images = std::mem::take(&mut result.images)
@@ -293,7 +375,7 @@ impl Recent {
                 continue;
             };
             let guard = fence::enter("Assist document delivery".to_string());
-            if !(caller.permitted)(&entry.tool) || !allowed(caller.agent, &entry.reference, caller.surface) {
+            if !caller.access.permits(&entry.tool) || !allowed(caller.agent, &entry.reference, caller.surface) {
                 request.history[i].text = "Document unavailable.".into();
                 continue;
             }
@@ -304,7 +386,7 @@ impl Recent {
                 &caller.run.conversation_id,
                 &entry.reference,
                 chat,
-                (caller.permitted)("source"),
+                caller.access.dev,
             ) {
                 Ok((file, _)) if file.version == entry.version && guard.violations().is_empty() => {}
                 _ => {
@@ -349,7 +431,7 @@ pub(crate) struct Caller<'a> {
     pub user: &'a str,
     pub surface: Surface,
     pub run: &'a RunRef,
-    pub permitted: &'a dyn Fn(&str) -> bool,
+    pub access: Access,
 }
 
 /// The content log is optional but it can outlive a grant. Never write a document call or its body there.
@@ -388,6 +470,36 @@ pub(crate) fn omit(request: &mut ModelRequest) {
 mod tests {
     use super::*;
     use crate::tools::ClientCaps;
+
+    #[test]
+    fn document_access_requires_the_live_reader_and_dev_source_grants() {
+        use crate::tools::{caps, ApprovalMode, PolicyRule, ToolPolicy};
+        let caps = ClientCaps::for_surface(Surface::Drawer).with([caps::DEV]);
+        let mut policy = ToolPolicy::default();
+        let access = |policy: &ToolPolicy, off: &str, source| Access::of(&caps, policy, |name| name == off, || source);
+        assert!(!access(&policy, "", true).dev, "stored caps alone do not authorize Dev");
+        let pin = |name: &str| PolicyRule {
+            sequence: 1,
+            pattern: name.to_owned(),
+            ceiling: Some(Classification::Read),
+            mode: ApprovalMode::Policy,
+            allow_destructive: false,
+            calls_per_run: None,
+        };
+        policy.rules.push(pin("source"));
+        assert!(access(&policy, "", true).dev);
+        assert!(!access(&policy, "source", true).dev);
+        assert!(!access(&policy, "", false).dev);
+        assert!(!access(&policy, "document_read", true).read);
+        assert!(!access(&policy, "run_tool", true).read);
+        policy.rules.push(pin("document_read"));
+        let direct = access(&policy, "run_tool", true);
+        assert!(direct.read && !direct.info && !direct.search);
+        policy.rules[0].mode = ApprovalMode::Never;
+        assert!(!access(&policy, "", true).dev);
+        let guest = Access::of(&ClientCaps::for_surface(Surface::A2a), &policy, |_| false, || true);
+        assert!(!guest.read && !guest.dev);
+    }
 
     #[test]
     fn document_tools_are_lazy_read_only_and_never_mcp() {
@@ -430,7 +542,9 @@ mod tests {
             ..ToolResult::default()
         };
         let recent = Recent::default();
-        assert!(!recent.keep(&mut result, "provider", "other"));
+        let mut wrong = result.clone();
+        assert!(recent.keep(&mut wrong, "provider", "other"));
+        assert!(!wrong.text.contains("private") && wrong.images.is_empty() && wrong.data.is_none());
         assert!(recent.keep(&mut result, "provider", "call"));
         assert!(result.text.contains("rows"));
         assert!(!result.text.contains("sensitive") && !result.text.contains("private"));

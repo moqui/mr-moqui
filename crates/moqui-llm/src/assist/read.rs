@@ -243,7 +243,7 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             // the user's Turns allowed, else the conf's (an agent may set its own)
             "maxSteps": crate::turns::user_turns(&caller.user_id, &conf.limits).unwrap_or(conf.limits.max_steps),
             "maxRunSeconds": conf.limits.max_run_seconds,
-            "maxAttachmentBytes": conf.assist.max_attachment_bytes,
+            "maxAttachmentBytes": super::files::attachment_limit(&conf.assist),
             "maxAttachments": conf.assist.max_attachments,
             "attachmentTypes": conf.assist.attachment_types,
             "attachmentExtensions": moqui_core::document::media_types(),

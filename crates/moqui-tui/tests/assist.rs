@@ -1555,12 +1555,16 @@ fn drive_documents_are_selected_for_one_turn_and_citations_reopen_in_their_conve
 fn reopened_documents_show_reference_reason_and_partial_locations() {
     let mut thread = moqui_tui::assist_state::Thread::default();
     let receipt = json!({"callId":"t","documentRef":"D4","complete":false,"citations":[{"cite":"D4.ab.1.0","at":{"pages":[1,3]}}]});
+    let mut unrelated = receipt.clone();
+    unrelated["callId"] = json!("other");
     thread.snapshot(
         &json!({"items":[
             {"role":"user","parts":[{"kind":"document","fileName":"drive","ref":"D4"},
                 {"kind":"document","fileName":"mail","reasonCode":"changed"}]},
-            {"role":"assistant","parts":[{"kind":"tool-call","toolCallId":"t","name":"document_read"},{"kind":"tool-call","toolCallId":"other","name":"other"}]},
-            {"role":"tool","parts":[{"kind":"tool-result","toolCallId":"t","text":receipt.to_string()},{"kind":"tool-result","toolCallId":"other","text":receipt.to_string()}]}
+            {"role":"assistant","parts":[{"kind":"tool-call","toolCallId":"t","name":"run_tool",
+                "arguments":json!({"name":" document_read ","parameters":json!({"ref":"D4"}).to_string()}).to_string()},
+                {"kind":"tool-call","toolCallId":"other","name":"other","arguments":json!({"ref":"D4"}).to_string()}]},
+            {"role":"tool","parts":[{"kind":"tool-result","toolCallId":"t","text":receipt.to_string()},{"kind":"tool-result","toolCallId":"other","text":unrelated.to_string()}]}
         ]}),
         "client",
     );

@@ -111,9 +111,11 @@ fn gather(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, asked: 
     };
     if text_of(&room, "encrypted").as_deref() == Some("Y")
         || crate::chat::member_role(facade, room_id, asked.sender)?.is_none()
+        || text_of(&message, "senderUserId").as_deref() != Some(asked.sender)
     {
         return Ok(Given::default());
     }
+    let eligible_request = kept_back(&room, &message).is_none();
     // the message it quotes; else, for the first message of the conversation, the one its thread is on
     let referred = int_of(&message, "replyToEventSeq")
         .or_else(|| int_of(&message, "threadRootEventSeq").filter(|_| asked.conversation_id.is_none()));
@@ -124,10 +126,12 @@ fn gather(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, asked: 
     let mut given = Given::default();
     let mut notes: Vec<String> = Vec::new();
     let mut found: Vec<Source> = Vec::new();
-    let external = crate::chat::external_members(facade, room_id)?;
+    let documents = eligible_request
+        && !crate::chat::external_members(facade, room_id)?
+        && agent_in_room(facade, room_id, asked.agent_id)?;
     for (row, quoted) in sources {
         let mut files = pictures_of(facade, room_id, &row)?;
-        if external {
+        if !documents {
             files.retain(picture);
         }
         if files.is_empty() {
@@ -175,13 +179,13 @@ fn gather(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, asked: 
         let mut names = Vec::new();
         for (at, file) in source.files.iter().enumerate() {
             let own_name = text_of(file, "fileName").unwrap_or_else(|| "picture".to_string());
-            names.push(one_line(&own_name, 80));
             if given.parts.len() >= most {
                 left_out += 1;
                 continue;
             }
             if !picture(file) {
-                let selection = json!({"kind":"chat","roomId":room_id,"eventSeq":int_of(&source.row,"eventSeq"),"chatAttachmentId":text_of(file,"chatAttachmentId")});
+                let selection = json!({"kind":"chat", "roomId":room_id, "eventSeq":int_of(&source.row,"eventSeq"),
+                    "askedEventSeq":asked.seq, "agentId":asked.agent_id, "chatAttachmentId":text_of(file,"chatAttachmentId")});
                 if let Some(document) = document_file(factory, file) {
                     match crate::assist::documents::link(facade, asked.sender, &selection, &document.version) {
                         Ok(part) => given.parts.push(part),
@@ -192,6 +196,7 @@ fn gather(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, asked: 
                 }
                 continue;
             }
+            names.push(one_line(&own_name, 80));
             // another person's file is named by its place, and its own name stands with their words
             let name = if source.quoted {
                 format!("picture {} of the message replied to", at + 1)
@@ -206,13 +211,13 @@ fn gather(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, asked: 
                 )),
             }
         }
-        if source.quoted {
+        if source.quoted && !names.is_empty() {
             notes.insert(0, referred_to(facade, &source.row, &names));
         }
     }
     if left_out > 0 {
         notes.push(format!(
-            "[{left_out} more not given to you: a message brings at most {most} pictures. Say so.]"
+            "[{left_out} more not given to you: a message brings at most {most} attachments. Say so.]"
         ));
     }
     given.note = notes.join("\n");
@@ -241,24 +246,12 @@ fn picture(file: &EntityValue) -> bool {
 }
 
 fn document_file(factory: &Arc<ExecutionContextFactory>, file: &EntityValue) -> Option<moqui_core::document::Source> {
-    use std::io::Read as _;
-    let llm = crate::facade(factory);
-    let limits = &llm.conf().assist;
     let mime = text_of(file, "contentType")?;
     let name = text_of(file, "fileName")?;
-    if !limits.allows_type(&mime) || picture(file) {
+    if picture(file) {
         return None;
     }
-    let max = limits.max_attachment_bytes.min(16 * 1024 * 1024);
-    let opened = factory.resource().open(&text_of(file, "location")?).ok()??;
-    let mut bytes = Vec::new();
-    moqui_core::resource::source::SourceReader::from(opened.source, 0)
-        .take(max + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > max {
-        return None;
-    }
+    let bytes = crate::assist::files::document_bytes(factory.resource(), &text_of(file, "location")?, &mime).ok()?;
     let version = moqui_core::resource::blob::blob_id(&bytes);
     Some(moqui_core::document::Source {
         name,
@@ -268,8 +261,21 @@ fn document_file(factory: &Arc<ExecutionContextFactory>, file: &EntityValue) -> 
     })
 }
 
-/// Chat links can only be minted by gather. Recheck both the room and the original message
-/// on every read, even for a reference already used on an earlier turn.
+fn agent_in_room(facade: &EntityFacade, room_id: &str, agent_id: &str) -> Result<bool, Error> {
+    let Some(agent) = run::AgentDef::load(facade, agent_id)? else {
+        return Ok(false);
+    };
+    if agent.disabled || !agent.serves(crate::prompt::Surface::Chat) {
+        return Ok(false);
+    }
+    let Some(user) = agent.row.as_ref().and_then(|row| text_of(row, "chatUserId")) else {
+        return Ok(false);
+    };
+    Ok(crate::chat::member_role(facade, room_id, &user)?.as_deref() == Some("CmrAgent"))
+}
+
+/// Chat links can only be minted by gather. Recheck both members, the request and
+/// the original message, even for a reference already used on an earlier turn.
 pub(crate) fn resolve_document(
     facade: &EntityFacade,
     user: &str,
@@ -286,8 +292,12 @@ pub(crate) fn resolve_document(
             .disable_authz()
             .one()
             .ok()??;
+        let agent = source["agentId"].as_str()?;
         if text_of(&conversation, "chatRoomId").as_deref() != Some(room_id)
-            || crate::chat::member_role(facade, room_id, user).ok()??.is_empty()
+            || text_of(&conversation, "agentId").as_deref() != Some(agent)
+            || text_of(&conversation, "userId").as_deref() != Some(user)
+            || crate::chat::member_role(facade, room_id, user).ok()?? == "CmrAgent"
+            || !agent_in_room(facade, room_id, agent).ok()?
             || crate::chat::external_members(facade, room_id).ok()?
         {
             return None;
@@ -302,14 +312,30 @@ pub(crate) fn resolve_document(
         if text_of(&room, "encrypted").as_deref() == Some("Y") {
             return None;
         }
-        let message = facade
-            .find(EVENT)
-            .ok()?
-            .eq("chatRoomId", Value::string(room_id))
-            .eq("eventSeq", Value::I64(source["eventSeq"].as_i64()?))
-            .disable_authz()
-            .one()
-            .ok()??;
+        let event = |seq| {
+            facade
+                .find(EVENT)
+                .ok()?
+                .eq("chatRoomId", Value::string(room_id))
+                .eq("eventSeq", Value::I64(seq))
+                .disable_authz()
+                .one()
+                .ok()?
+        };
+        let seq = source["eventSeq"].as_i64()?;
+        let asked = source["askedEventSeq"].as_i64()?;
+        let request = event(asked)?;
+        if text_of(&request, "senderUserId").as_deref() != Some(user) || kept_back(&room, &request).is_some() {
+            return None;
+        }
+        let message = if asked == seq {
+            request
+        } else {
+            if int_of(&request, "replyToEventSeq").or_else(|| int_of(&request, "threadRootEventSeq")) != Some(seq) {
+                return None;
+            }
+            event(seq)?
+        };
         if kept_back(&room, &message).is_some() {
             return None;
         }

@@ -704,11 +704,7 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
         // agent whose tool policy pins one of them (the dev agent; another an admin opts in)
         let dev_agent = || {
             quietly(|| crate::tools::ToolPolicy::load(&facade, &agent.agent_id))
-                .map(|policy| {
-                    ["artifact", "source", "check", "propose_edit"]
-                        .iter()
-                        .any(|tool| policy.pins(tool))
-                })
+                .map(|policy| policy.dev_agent())
                 .unwrap_or(false)
         };
         if moqui_core::devtools::dev_aide_user(factory, &request.user_id) && dev_agent() {

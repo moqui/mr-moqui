@@ -425,10 +425,55 @@ fn replying_can_link_a_document_until_the_message_is_deleted() {
         &[("notes.txt", b"never inline".to_vec())],
         &[],
     );
-    let parts = room.given(seq).parts;
+    let given = room.given(seq);
+    assert!(!given.note.contains("notes.txt"));
+    let parts = given.parts;
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0]["document"], "chat");
     assert!(!parts[0].to_string().contains("never inline"));
+    let run = run::context::RunRef {
+        conversation_id: "chat-documents".to_owned(),
+        run_id: "run".to_owned(),
+        step_seq: 1,
+    };
+    row(
+        &room.bed.facade,
+        run::CONVERSATION,
+        &[
+            ("conversationId", &run.conversation_id),
+            ("chatRoomId", &room.id),
+            ("userId", "ann"),
+            ("agentId", "assist"),
+        ],
+    );
+    let open = |source: &Json| resolve_document(&room.bed.facade, "ann", source, &run);
+    let source = &parts[0]["selection"]["source"];
+    assert_eq!(open(source).unwrap().bytes, b"never inline");
+    let asking = source["askedEventSeq"].as_i64().unwrap();
+    room.set(
+        EVENT,
+        Some(asking),
+        &[("redactedDate", moqui_core::user::stamp_value(1))],
+    );
+    assert!(open(source).is_err(), "the request was redacted");
+    let fresh = room.given(seq);
+    let source = &fresh.parts[0]["selection"]["source"];
+    let membership = |role| {
+        room.bed
+            .facade
+            .find("moqui.chat.ChatRoomMember")
+            .unwrap()
+            .eq("chatRoomId", text(&room.id))
+            .eq("userId", text(AGENT_USER))
+            .disable_authz()
+            .update_all([("roleEnumId".to_string(), text(role))])
+            .unwrap();
+    };
+    membership("CmrMember");
+    assert!(open(source).is_err(), "agent lost its role");
+    membership("CmrAgent");
+    assert!(open(source).is_ok());
     room.set(EVENT, Some(seq), &[("redactedDate", moqui_core::user::stamp_value(1))]);
+    assert!(open(source).is_err(), "the attachment's message was redacted");
     assert!(room.given(seq).parts.is_empty());
 }

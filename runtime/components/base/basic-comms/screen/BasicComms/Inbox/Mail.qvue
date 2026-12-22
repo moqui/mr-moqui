@@ -26,6 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     discarded stays listed (Open, Delete). None of it on the web. Brand color names and Quasar classes only (style-guide §4.8, §5);
     the m-* inputs for what is typed. -->
 <template><div class="m-inbox-root m-page-fill"><div class="m-inbox column no-wrap" :style="{height: height + 'px'}">
+    <m-screen-context :state="inboxState"></m-screen-context>
     <!-- the search line and the view's tools -->
     <div class="row items-center no-wrap q-px-sm q-py-xs q-gutter-x-xs">
         <q-btn v-if="isPhone" flat round dense icon="sym_o_menu" :aria-label="t('Folders')" @click="railDialog = true"><q-tooltip>{{t('Folders')}}</q-tooltip></q-btn>
@@ -997,6 +998,11 @@ module.exports = {
     },
     computed: {
         canAskAssist() { return !!(moqui.assist?.addDocument && moqui.assist.featureOn('documents')); },
+        inboxState() {
+            // Clear the previous thread while loading. A truncated key could name a different thread.
+            const key = this.thread && this.openKey;
+            return { mailThread: key && key.length < 200 ? key : '' };
+        },
         self() { return this; },
         // the desktop client's server out of reach (moqui.connection; never on the web): what needs it says so
         noConnection() { return !!(moqui.connection && moqui.connection.offline); },

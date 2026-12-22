@@ -389,7 +389,7 @@ fn wiki_pages(factory: &Arc<ExecutionContextFactory>) {
 }
 
 /// A text file of `username`'s personal drive at `path`: its drive id.
-fn drive_file(factory: &Arc<ExecutionContextFactory>, username: &str, path: &str, text: &str) -> String {
+pub(crate) fn drive_file(factory: &Arc<ExecutionContextFactory>, username: &str, path: &str, text: &str) -> String {
     let context = factory.new_context();
     let _entered = context.enter();
     moqui_core::user::internal_login_user(username).unwrap();
