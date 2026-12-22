@@ -341,6 +341,8 @@ page's `moqui-config` JSON. The session sends it as `X-CSRF-Token`.
 **Logins.** `login(user, password)`, on `http` or any session, posts `/rest/login`, the API login, which needs no
 session token, and returns that response. The password is `moqui` when left out. It throws when the login fails
 (`login of no.such.user failed: HTTP 401: ...`) or needs a second factor (`login of <user> needs a second factor`).
+In the `deployment` profile a login the server's limit refuses (429) waits as long as its `Retry-After` says, up to 90
+seconds, and tries once more.
 `logout()` gets `/rest/logout`. `formLogin(user, password, { returnTo, headers })` gets `/Login` for its cookie, then posts `/Login/login` with
 redirects off and returns that response, for the redirect proofs.
 
@@ -383,7 +385,7 @@ http.raw("GET /js/../../Login.xml HTTP/1.1\r\nHost: localhost\r\nConnection: clo
 
 ### WebSocket
 
-`ws.connect(path, { session, headers, origin, timeout })` opens a socket with the session's cookies (`http` by default)
+`ws.connect(path, { session, headers, origin, timeout })` opens a socket to the server, or to the server of a full URL (`http://host/notws`), with the session's cookies (`http` by default)
 and returns `{ status, headers, open, send(text), receive({ timeout }), close() }`. `headers` are the handshake
 response's, by lower-case name. A refused handshake does not throw: `open` is false and `status` is the HTTP answer,
 such as 401 or 403, because the security proofs check refusals. `receive` returns the next text frame, or null on

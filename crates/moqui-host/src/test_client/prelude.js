@@ -370,8 +370,16 @@
         // The REST login, which needs no session token. Throws when it fails or needs a second factor.
         login(user, password) {
             const username = String(user);
-            const res = this.post("/rest/login", { form: { username, password: password == null ? "moqui" : String(password) },
+            const send = () => this.post("/rest/login", { form: { username, password: password == null ? "moqui" : String(password) },
                 accept: "json", csrf: false });
+            let res = send();
+            // A deployment limits the sign-ins of one client (ten a minute by default), and each spec makes its own: wait
+            // as long as the server says, once.
+            const wait = Number(res.header("retry-after"));
+            if (res.status === 429 && config.profile === "deployment" && wait > 0 && wait <= 90) {
+                host("sleep", { ms: wait * 1000 });
+                res = send();
+            }
             let body = null;
             try { body = JSON.parse(res.text); } catch (e) { /* the status says what failed */ }
             if (res.status < 400 && body && body.loggedIn === true) return res;
