@@ -703,3 +703,117 @@ used 182.79 s and 161.84 s for prompts. Among those, the 144 requests with
 timings from one sequential replay per build, including prompt setup, with CPU
 regression checks running in the background. The captures contain conversation
 data and stay out of version control.
+
+## GPU routing, paired FP8 attention and Q5_K
+
+Repeated the [fixed-token benchmark](#matched-prompt-comparison) on 2026-12-22
+with MR Moqui `dd164cae5` and the Vulkan routing change. Compared Candle
+`6b4cd1d0` with [`86975cf2`](https://github.com/moqui/candle/commit/86975cf2ef7c1b0d50d15d1263e8a892438a8960).
+Same Qwen4 GSQ-RCO IQ3_S files, 4,096 positions, 512-token prompt chunks,
+direct FP8 reads and FP32 accumulation. No drafts, CPU experts or CPU fallbacks.
+The main comparison again puts the first layer on the 5060 Ti, the rest on the
+5070 Ti. Medians of seven warm runs, 32 greedy output steps with full logit
+readback. Rates in tokens/s. The two llama.cpp columns are fresh 15-run medians
+on the same token cycle, stock FP16 KV at `08c00f2`.
+
+| Prompt length | Before | After | Gain | llama.cpp 1/39 | llama.cpp reversed 39/1 | Decode before | Decode after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 128 | 2,276 | 2,529 | +11.1% | 2,093 | 2,199 | 110.3 | 110.0 |
+| 512 | 3,614 | 4,189 | +15.9% | 4,247 | 4,806 | 101.9 | 101.6 |
+| 3,000 | 2,532 | 3,649 | +44.1% | — | — | 97.6 | 99.5 |
+
+At 512 tokens the two-card run is within 1.3% of llama.cpp with matching device
+order and 12.8% behind its faster order. At 128 it leads both. Decode again moved
+little. With the 5070 Ti alone the new build reached 2,659 and 4,488 prompt
+tokens/s and 115.4 and 105.2 decode tokens/s respectively. That narrows the 512
+gap to 6.6% where the model and cache fit. The small benchmark context permits
+this placement. Keep automatic placement for longer conversations.
+
+### What changed at 512
+
+| GPU timestamps and transfers | Before | After |
+|---|---:|---:|
+| Gated attention, 10 calls | 14.58 ms | 4.29 ms |
+| Q5_K, 39 products | 11.22 ms | 8.24 ms |
+| Indexed IQ3_S, 91 products | 29.04 ms | 28.94 ms |
+| Expert grouping, 40 layers | Host | 0.41 ms |
+| Download / upload calls | 42 / 125 | 2 / 5 |
+
+- **Expert grouping.** A workgroup counts and groups up to 8,192 routed pairs from
+  up to 256 experts. The projections reuse the same tile list, one map for input
+  rows per token and one per choice. They skip unused tiles so the host never
+  needs to read the tile count. Arbitrary IDs retain host validation. Qwen4
+  passes its router's expert count and each product checks it against its weights.
+- **Temporary memory.** Removing 40 waits initially dropped throughput to 2,911
+  tokens/s. The second request of the diagnostic replay ran out of device memory.
+  More queued work kept more temporary buffers alive. Limiting the queue to one
+  or two batches of 64 commands gave about 3,792. The final implementation keeps
+  the queue depth and recycles exact-size unmapped device ranges. Vulkan orders
+  the next use after earlier readers and writers through the existing range
+  barriers. Mapped and staging ranges still wait for their fences.
+- **Gated attention.** On NVIDIA, two query heads sharing one KV head load eight
+  FP8 values per lane and share a conversion table. The path takes aligned
+  256-wide heads with an even query-to-KV ratio and at least 64 query positions.
+  It covers both dense and selected attention. The NaN branch and multiply-add
+  order mattered for exact agreement on this driver. Explicit FP16 staging
+  retains precedence on dense prompts. Both direct readers skip indices beyond
+  cache capacity.
+- **Q5_K.** The paired Q4_K prefetch now also handles Q5_K. Each lane keeps a word
+  of high bits for four 64-column steps. The NVIDIA path selects full tiles
+  according to the projection size and number of cores. Tail prompts retain
+  the previous kernel.
+
+With eight decode steps and five warm runs, the same split gave 3,620 at 512
+before changes, 3,690 with Q5_K alone, 3,743 with grouping and reuse alone,
+and 4,164 with all three changes. The timestamp profiles were separate from
+the throughput measurements.
+
+### Accuracy and real prompts
+
+All 96 greedy decisions and the 1,489,920 prompt and final logits matched the
+previous pin bit for bit with the one-layer split. On the 5070 Ti alone the
+previous pin reached 2,408 and 3,872 at 128 and 512 tokens. All four arrays also
+matched between pins on that card. Moving a layer between devices changed
+logits in both builds. Compare like placements when checking precision.
+
+The [seeded Assist capture](#replaying-all-75-seeded-trials) used automatic
+placement and 65,536 positions. Q5_K alone, grouping with buffer reuse alone
+and the combined changes each reproduced all 13 diagnostic requests with
+3,228,160 identical prompt logits and the same 746 output tokens. Then replayed
+the entire stream against the combined build. **All 657 responses matched**
+the previous capture on text, finish reason and usage. This includes the 21
+failed trials. The replay fixes tool results and later inputs. The last live
+score remains 54/75, below the 75% gate.
+
+| Script measurements for the same requests | Previous pin | Combined | Rebuilt from published pin |
+|---|---:|---:|---:|
+| Total prompt time | 208.69 s | 149.79 s | 149.18 s |
+| Median time to first token | 284 ms | 204 ms | 202 ms |
+| Total decode time | 420.18 s | 399.29 s | 407.30 s |
+
+The full replay covers 6,913,268 input tokens, including 6,619,409 cached,
+and 37,998 output tokens. The helper rebuilt from the published pin reproduced
+the 13-call logit check and every response again. Total prompt time fell 28.5%
+on that build. For the 182 requests
+with 512–1,023 new tokens and no prefix saves, parking or resumption, median
+time to first token fell from 411.5 to 285 ms. These are separate runs. CPU
+builds overlapped the previous and published-pin replays, so use the matched
+throughput tests above to judge decode.
+
+### Validation and remaining work
+
+On each RTX card, ran the Vulkan backend unit checks and all nine Vulkan
+integration binaries with synchronization validation enabled, including
+direct and explicitly staged attention checks. The route-capacity and buffer
+reuse tests also passed on the AMD integrated GPU and lavapipe. Initially
+the validator rejected device-scoped atomics on workgroup memory. The shader
+now explicitly uses workgroup scope. The tests cover 8,192 pairs, empty tiles,
+both row maps, nonzero offsets, an independent writer reusing a pending input,
+Q5_K tails and selected FP8 attention. Equality on these cards and driver
+does not guarantee the same rounding on other devices.
+
+At 512 tokens the one-layer split still needs about 16 ms to catch the faster
+llama.cpp order. The 91 indexed IQ3_S products still take 28.94 ms. The next
+largest individual cost is the 30 Gated DeltaNet calls at 13.28 ms. Measure
+these on diverse routes as well as the repeated prompt, and check whether the
+one-card gain persists with larger KV allocations before changing placement.
