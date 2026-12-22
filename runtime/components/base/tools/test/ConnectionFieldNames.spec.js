@@ -43,6 +43,32 @@ feature("each configuration control of a connection is named by its setting", {
         const named = labels(page.output.slice(start, page.output.indexOf("ConnectionFacts", start)))
         assert.ok(named.includes("Reason"), "the reason control is named Reason: " + JSON.stringify(named))
         assert.ok(!named.includes("Value"), "no control is named only Value: " + JSON.stringify(named))
+        assert.ok(page.output.includes("enumOptions"), "the mapping dialog should search for enumerations on demand")
+    }
+})
+
+feature("remote mappings can search for an enumeration beyond the first page and resolve its label", {
+    expect() {
+        const choices = term => {
+            const result = ec.screen
+                .makeTest()
+                .rootScreen(systemRoot)
+                .renderMode("qvt")
+                .header("Accept", "application/json")
+                .render(
+                    "Integrations/ConnectionDetail/enumOptions",
+                    {adapterKey: "remote", connectionKey: remoteId, term},
+                    "post"
+                )
+            assert.equal(result.status, 200, result.errorMessages.join(" | "))
+            return Array.from(result.jsonObject)
+        }
+        const first = choices("")
+        assert.equal(first.length, 20)
+        assert.ok(!first.some(row => row.value === "CrtMix"))
+        const mix = choices("mixed AUDIO").find(row => row.value === "CrtMix")
+        assert.ok(mix && mix.label.includes("Mixed audio"))
+        assert.ok(choices("CrtMix").some(row => row.value === mix.value && row.label === mix.label))
     }
 })
 
