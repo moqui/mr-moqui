@@ -622,6 +622,9 @@ pub fn before_selective_find(
     selective: &Selective,
 ) -> Result<Option<EntityList>, Error> {
     let meta = read_meta(facade, &lookup.entity_name)?;
+    if selective.lock.is_some() {
+        tx::forget_misses(facade, &meta.full_name);
+    }
     if meta.is_view {
         // read as `before_find` reads a view
         return Ok(None);

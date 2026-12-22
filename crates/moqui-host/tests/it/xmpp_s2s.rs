@@ -703,3 +703,123 @@ fn first_conversations_at_once_make_one_federation_bridge() {
         .unwrap();
     assert!(bridge.is_some(), "the federation bridge");
 }
+
+/// Wait for the competing transaction to reach the row held by this transaction. Checking the
+/// blocker lets the test force both lock orders without relying on scheduling or fixed sleeps.
+fn wait_for_contender(facade: &moqui_core::entity::EntityFacade) {
+    let until = Instant::now() + crate::xmpp::WAIT;
+    loop {
+        let waiting = moqui_core::entity::info::run_sql(
+            facade,
+            "transactional",
+            "SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))",
+            1,
+        )
+        .unwrap();
+        if !waiting.records.is_empty() {
+            return;
+        }
+        assert!(Instant::now() < until, "no transaction waited for our row");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Two callers see the same new pair, and another pair is opened while its first sender is joining.
+/// Neither a cached miss nor a foreign-key check should make a second room or lose a message.
+#[test]
+fn opening_remote_rooms_while_a_first_message_arrives() {
+    if !crate::common::own_process() {
+        return;
+    }
+    const LOCAL: &str = "xmpp.ann@moqui.local";
+    const FRIEND: &str = "friend@b.example";
+    let gate = crate::common::start_with_conf_files(
+        "xmpp-opening",
+        Some(DATA),
+        r#"<xmpp-server port="" tls-port=""/>"#,
+        &[
+            ("moqui_conf__xmpp_server__enabled", "true"),
+            ("moqui_conf__xmpp_server__domain", "moqui.local"),
+        ],
+        &[],
+    );
+    let factory = gate.server.factory();
+    let facade = factory.entity().unwrap();
+    let tx = facade.transactions_for("moqui.chat.ChatRoom").unwrap();
+    let open = |jid: &str| {
+        crate::xmpp::get(
+            &crate::xmpp::call(
+                "org.moqui.chat.XmppServices.get#RemoteRoom",
+                &[("localJid", Value::string(LOCAL)), ("remoteJid", Value::string(jid))],
+            ),
+            "chatRoomId",
+        )
+    };
+    crate::xmpp::as_user(factory, "xmpp.ann", || {
+        use moqui_core::transaction::TransactionAttribute;
+        // The first creator holds the account row. The second must read the mapping again after
+        // the first commits, even if its transaction already read an empty list.
+        let (first, second) = std::thread::scope(|scope| {
+            let (room, other) = tx
+                .run(TransactionAttribute::Cache, None, || {
+                    let room = open(FRIEND);
+                    let other = scope.spawn(|| crate::xmpp::as_user(factory, "xmpp.ann", || open(FRIEND)));
+                    wait_for_contender(&facade);
+                    Ok((room, other))
+                })
+                .unwrap();
+            (room, other.join().unwrap())
+        });
+        assert!(!first.is_empty());
+        assert_eq!(first, second, "the same XMPP pair must share a room");
+
+        // Ingest of a first sender locks the bridge before recording Ann's chat change. While
+        // that waits, opening another conversation must be able to reference the same bridge.
+        let received = std::thread::scope(|scope| {
+            let incoming = tx
+                .run(TransactionAttribute::Cache, None, || {
+                    let state = facade
+                        .find("moqui.chat.ChatUserState")?
+                        .eq("userId", Value::string("XMPP_ANN"))
+                        .for_update(true)
+                        .one()?;
+                    assert!(state.is_some());
+                    let incoming = scope.spawn(|| {
+                        let context = factory.new_context();
+                        let _entered = context.enter();
+                        let _authz = context.disable_authz();
+                        let params = [
+                            ("domain", "b.example"),
+                            ("from", FRIEND),
+                            ("to", LOCAL),
+                            ("username", "xmpp.ann"),
+                            ("stanza", "message"),
+                            ("type", "chat"),
+                            ("body", "First message"),
+                            ("id", "first"),
+                        ]
+                        .into_iter()
+                        .map(|(key, value)| (key.to_string(), Value::string(value)))
+                        .collect();
+                        moqui_core::service::sync("org.moqui.chat.XmppServices.receive#RemoteStanza", &params).unwrap()
+                    });
+                    wait_for_contender(&facade);
+                    let another = open("another@b.example");
+                    assert!(!another.is_empty() && another != first);
+                    Ok(incoming)
+                })
+                .unwrap();
+            incoming.join().unwrap()
+        });
+        assert_eq!(crate::xmpp::get(&received, "outcome"), "accepted", "{received:?}");
+        assert_eq!(crate::xmpp::get(&received, "chatRoomId"), first);
+        let timeline = crate::xmpp::call(
+            "org.moqui.chat.ChatServices.get#Timeline",
+            &[("chatRoomId", Value::string(&first))],
+        );
+        assert!(
+            format!("{:?}", timeline.get("eventList")).contains("First message"),
+            "{timeline:?}"
+        );
+    });
+}

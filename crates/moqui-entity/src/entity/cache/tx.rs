@@ -291,6 +291,18 @@ pub(super) fn forget_reads_of_others(token: u64, entity: &str) {
     });
 }
 
+/// A locking find goes to the database. Rechecks after it must see rows committed while it waited.
+pub(super) fn forget_misses(facade: &EntityFacade, entity: &str) {
+    let Some(token) = hold_token(facade, entity) else {
+        return;
+    };
+    TX_HOLD.with(|slot| {
+        if let Some(frame) = slot.borrow_mut().get_mut(&token) {
+            frame.forget_misses();
+        }
+    });
+}
+
 /// Drop what the frame `token` read of `entity`, or of every entity (plans/archive/TX-Cache.md D2).
 pub(super) fn forget_reads(token: u64, entity: Option<&str>) {
     TX_HOLD.with(|slot| {

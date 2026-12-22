@@ -524,13 +524,15 @@ along with this software (see the LICENSE.md file). If not, see
             }
             let actor = ownerActorId ? {chatActorId: ownerActorId} : null
             if (!actor) {
-                // the sender: its external user and actor, and a member of the room. A new one is made under the bridge's row lock,
-                // looked for again, so two batches of one new person at once make one (a lock on a missing row locks nothing)
-                const findExternal = () => Array.from(ec.entity.find('moqui.chat.ChatExternalUser').condition('chatBridgeId', chatBridgeId)
-                        .condition('externalUserId', externalUserId).list())[0]
+                // A first sender is made under the bridge lock. Limit the lookup so the second read
+                // after waiting for another creator does not reuse a cached empty list.
+                const findExternal = () => ec.entity.find('moqui.chat.ChatExternalUser').condition('chatBridgeId', chatBridgeId)
+                        .condition('externalUserId', externalUserId).limit(1).one()
                 let externalUser = findExternal()
                 if (!externalUser) {
-                    ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).selectField('chatBridgeId').forUpdate(true).one()
+                    // Serialize creators but allow a concurrent ChatRoomBridge insert to check its foreign key.
+                    // That insert can hold the ChatUserState lock this sender's join needs.
+                    ec.entity.find('moqui.chat.ChatBridge').condition('chatBridgeId', chatBridgeId).selectField('chatBridgeId').forNoKeyUpdate(true).one()
                     externalUser = findExternal()
                 }
                 if (!externalUser) {

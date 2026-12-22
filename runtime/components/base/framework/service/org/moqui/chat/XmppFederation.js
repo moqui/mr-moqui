@@ -130,8 +130,10 @@ function pairKey(localJid, remoteJid) {
 }
 
 function mappingOf(externalRoomId) {
-  return Array.from(find(MAPPING).condition('chatBridgeId', FEDERATION).condition('externalRoomId', externalRoomId)
-    .condition('thruDate', null).list())[0] || null
+  // One active mapping per pair. A limited find bypasses the transaction's list cache, so the
+  // second lookup after waiting for the account lock sees a competing creator's committed row.
+  return find(MAPPING).condition('chatBridgeId', FEDERATION).condition('externalRoomId', externalRoomId)
+    .condition('thruDate', null).limit(1).one()
 }
 
 /**

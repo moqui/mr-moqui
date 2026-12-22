@@ -89,6 +89,8 @@ struct EntityHold {
     /// while it holds them they are not on the database, so these rows stay as read. A write of the frame to the
     /// database (an early flush, or any write in read-through mode) drops them.
     stored: HashMap<String, Option<Arc<FieldMap>>>,
+    /// Avoid scanning all stored rows on each lock when every lookup found its row.
+    has_misses: bool,
     /// List finds of the entity with no limit or offset, by the find's key, as the database answered them
     /// (plans/archive/TX-Cache.md D3); dropped as `stored` is.
     lists: HashMap<String, KeptList>,
@@ -251,6 +253,7 @@ impl FrameHold {
             Some(hold) => hold,
             None => self.entities.entry(entity.to_string()).or_default(),
         };
+        hold.has_misses |= row.is_none();
         if hold.stored.insert(pk.to_string(), row).is_none() {
             self.kept += 1;
         }
@@ -277,12 +280,28 @@ impl FrameHold {
         hold.lists.insert(key.to_string(), rows);
     }
 
+    /// A lock can serialize creation on a different entity. Even a nonempty list can be missing
+    /// the new row. Keep individual rows already found, held writes and the locks themselves.
+    pub(super) fn forget_misses(&mut self) {
+        self.kept = 0;
+        for hold in self.entities.values_mut() {
+            if hold.has_misses {
+                hold.stored.retain(|_, row| row.is_some());
+                hold.has_misses = false;
+            }
+            hold.lists.clear();
+            hold.projected.clear();
+            self.kept += hold.stored.len();
+        }
+    }
+
     /// Drop what the frame read of `entity`, or of every entity: the database changed under it.
     pub(super) fn forget_reads(&mut self, entity: Option<&str>) {
         for (name, hold) in &mut self.entities {
             if entity.is_none_or(|entity| entity == name) {
                 self.kept = self.kept.saturating_sub(hold.stored.len());
                 hold.stored.clear();
+                hold.has_misses = false;
                 hold.lists.clear();
                 hold.projected.clear();
             }

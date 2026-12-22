@@ -138,7 +138,7 @@ memory and sends them to the database at the commit, in one batch: each row's wr
 statements sent without waiting (an entity's creates joined into multi-row inserts on Postgres) and, on Postgres,
 the `COMMIT` sent behind them, one wait for it all (an update that must change a row is checked by the server, so it
 fails the transaction rather than holding the `COMMIT` back).
-While it holds them its finds see them, and a row it has read or written is not read from the database again. The
+While it holds them its finds see them, and ordinary reads reuse rows the transaction has already read. The
 design and the numbers are in [plans/archive/TX-Cache.md](../../plans/archive/TX-Cache.md); the code is `moqui-entity`
 `entity/cache/tx.rs`, `hold.rs` and `batch.rs`. The `transaction-facade@use-transaction-cache` property (default true; `-Dmoqui_conf__transaction_facade__use_transaction_cache=false`) turns it
 off everywhere, each `cache` service then running as `use` does.
@@ -150,17 +150,22 @@ that transaction, as Java's `initTransactionCache` does, so a shared inner servi
 `transaction` attribute on a `service-call` decides the cache for that call, as in Java: `force-new` (or `use`) there
 runs a `cache` service without it, so call one in a transaction of its own with `transaction="force-cache"`.
 
-**What reads see.** Within the transaction, the rows it holds and every row it has read, kept as first read: a row
-another transaction commits a change to after this one read it is not seen again until this one ends (between
-repeatable read and the database's read committed; usually what a service wants, and cheaper). A row it has not read
-yet is read as last committed. A find by the whole key of a row the transaction created, or a list of the children of
+**What reads see.** The transaction keeps rows by primary key, including missing keys, and lists without a limit
+or offset. Repeating a find can therefore return the earlier answer even after another transaction commits.
+A find by the whole key of a row the transaction created, or a list of the children of
 a row it created (a condition on a type-one relationship's key), reads nothing from the database. A find the shared
-entity cache answers is left to it. A service that must see another transaction's commit mid-way runs without the
-cache.
+entity cache answers is left to it. A service that needs every ordinary read to see the latest commits runs
+without the transaction cache.
 
-**Locks.** A `for-update` find always goes to the database and locks there, then sees the held writes. The locks that
-creates, updates and deletes take come at the commit, when the batch writes them, so they are held for the shortest
-time. A service that needs an interim lock from a write (an insert that makes another request wait, a counter row
+**Locks.** A `for-update` or `for-no-key-update` find goes to the database and locks there, then sees the held writes.
+Either kind of locking find drops the transaction's missing keys and cached lists across all entities, including
+lists of selected fields. A list with matches can still lack a newly created row. For example, two requests can
+both miss a case, lock the same party and look up the case again. At read committed, the second request can now
+see the case the first committed while it waited. The transaction keeps its pending writes and individual rows
+already found by key. To refresh an existing row, lock that row itself.
+
+Creates, updates and deletes take their locks at commit when the batch writes them, keeping the lock time short.
+A service that needs an interim lock from a write (an insert that makes another request wait, a counter row
 created so the next one waits on it) takes it with a `for-update` find of a row that is there, or makes that row in a
 `force-new` call first (as `ChatServices.record#UserChange` makes a user's `ChatUserState` with `ensure#UserStates`),
 or runs without the cache. A very large operation may want its locks as it goes, and runs without it too.
