@@ -510,7 +510,7 @@ fn excel_civil(stamp: &calamine::ExcelDateTime) -> Option<jiff::civil::DateTime>
 
 /// Visit the non-empty cells of sheet `name` in row order until `visit` returns false. An xlsx or xlsb sheet is read
 /// cell by cell, so a visit that stops early reads no more of it; an ods sheet was read whole when the book opened.
-fn visit_cells(
+pub(crate) fn visit_cells(
     book: &mut Sheets<Cursor<Vec<u8>>>,
     name: &str,
     mut visit: impl FnMut(u32, u32, Data) -> bool,
@@ -646,7 +646,7 @@ fn expanded_limit() -> u64 {
 }
 
 /// An open book and the slot it is read in.
-type OpenBook = (Sheets<Cursor<Vec<u8>>>, BookSlot);
+pub(crate) type OpenBook = (Sheets<Cursor<Vec<u8>>>, BookSlot);
 
 /// The book of `bytes` after [`check_book`] held it to `cells`, read in one of the server's [`BOOK_SLOTS`] (the slot
 /// with it); none when calamine does not read it as a spreadsheet.
@@ -654,7 +654,7 @@ fn open_checked(bytes: &[u8], cells: u64) -> Result<Option<OpenBook>, LibError> 
     Ok(open_guarded(bytes, cells, SlotUse::Request)?.ok())
 }
 
-fn open_book(bytes: &[u8], cells: u64) -> Result<OpenBook, LibError> {
+pub(crate) fn open_book(bytes: &[u8], cells: u64) -> Result<OpenBook, LibError> {
     open_book_for(bytes, cells, SlotUse::Request)
 }
 
@@ -669,7 +669,23 @@ fn open_guarded(bytes: &[u8], cells: u64, kind: SlotUse) -> Result<Result<OpenBo
     Ok(calamine::open_workbook_auto_from_rs(Cursor::new(bytes.to_vec())).map(|book| (book, slot)))
 }
 
-/// The first rows of one sheet, for a preview.
+/// Files and document reads must select from the same visible sheets. Reject ambiguous
+/// names before filtering because the workbook engine resolves a sheet by name.
+pub(crate) fn visible_sheet_names(book: &Sheets<Cursor<Vec<u8>>>) -> Result<Vec<String>, LibError> {
+    let mut names = std::collections::HashSet::new();
+    let mut visible = Vec::new();
+    for sheet in book.sheets_metadata() {
+        if !names.insert(sheet.name.to_lowercase()) {
+            return Err(LibError::new("The workbook has duplicate sheet names"));
+        }
+        if sheet.visible == calamine::SheetVisible::Visible {
+            visible.push(sheet.name.clone());
+        }
+    }
+    Ok(visible)
+}
+
+/// The first rows of one visible sheet, for a preview.
 #[derive(Debug, Default, PartialEq)]
 pub struct SheetPreview {
     pub sheet_names: Vec<String>,
@@ -693,7 +709,7 @@ pub fn preview_rows(
     max_cols: usize,
 ) -> Result<SheetPreview, LibError> {
     let (mut book, _slot) = open_book(bytes, REQUEST_CELLS)?;
-    let names = book.sheet_names();
+    let names = visible_sheet_names(&book)?;
     let chosen = if sheet_name.is_empty() {
         match names.first() {
             Some(first) => first.clone(),
@@ -758,7 +774,7 @@ pub fn preview_rows(
     })
 }
 
-/// The text of every sheet, for search: each sheet's name on a line, then its rows, the cells of a row separated by a
+/// The text of every visible sheet, for search: each sheet's name on a line, then its rows, the cells of a row separated by a
 /// tab. At most `max_chars` characters; reading stops there.
 ///
 /// # Errors
@@ -771,7 +787,7 @@ pub(crate) fn sheet_text(bytes: &[u8], max_chars: usize) -> Result<String, LibEr
     let zone = crate::l10n::time_zone();
     let mut text = String::new();
     let mut chars = 0;
-    for name in book.sheet_names() {
+    for name in visible_sheet_names(&book)? {
         if chars >= max_chars {
             break;
         }
@@ -962,7 +978,7 @@ fn cell_name(row: u32, column: u32) -> String {
 }
 
 /// A cell as the text [`sheet_text_rows`] gives it.
-fn cell_text(cell: &Data) -> String {
+pub(crate) fn cell_text(cell: &Data) -> String {
     match cell {
         Data::Empty => String::new(),
         Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => text.clone(),
@@ -1256,6 +1272,30 @@ mod tests {
         assert!(!notes.truncated);
         assert!(preview_rows(&bytes, "Missing", 5, 5).is_err());
         assert!(preview_rows(b"not a spreadsheet", "", 5, 5).is_err());
+    }
+
+    #[test]
+    fn hidden_sheet_is_neither_previewed_by_name_nor_indexed() {
+        let mut book = rust_xlsxwriter::Workbook::new();
+        book.add_worksheet()
+            .set_name("Visible")
+            .unwrap()
+            .write_string(0, 0, "ok")
+            .unwrap();
+        book.add_worksheet()
+            .set_name("Private")
+            .unwrap()
+            .set_hidden(true)
+            .write_string(0, 0, "hidden content")
+            .unwrap();
+        let data = book.save_to_buffer().unwrap();
+        let preview = preview_rows(&data, "", 10, 10).unwrap();
+        assert_eq!(preview.sheet_names, ["Visible"]);
+        assert_eq!(preview.sheet_name, "Visible");
+        assert!(preview_rows(&data, "Private", 10, 10).is_err());
+        let indexed = sheet_text(&data, 1000).unwrap();
+        assert!(indexed.contains("ok"));
+        assert!(!indexed.contains("Private") && !indexed.contains("hidden content"));
     }
 
     #[test]

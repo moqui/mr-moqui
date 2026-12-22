@@ -321,10 +321,11 @@ fn read_artifact(ctx: &TurnContext<'_>, artifact: &str, page: &spill::Page<'_>) 
     let resources = factory.resource();
     // a file the user attached (F12) is read the same way, by lines
     if artifact.trim().starts_with(['F', 'f']) {
-        let text =
-            crate::run::quietly(|| crate::assist::files::read_text(resources, &facade, &run.conversation_id, artifact))
-                .map_err(|error| ToolError::new("not_text", error.message().to_string()))?
-                .ok_or_else(missing)?;
+        let text = crate::run::quietly(|| {
+            crate::assist::files::read_text(resources, &facade, &ctx.user.user_id, &run.conversation_id, artifact)
+        })
+        .map_err(|error| ToolError::new("not_text", error.message().to_string()))?
+        .ok_or_else(missing)?;
         // the file's text is the user's file, or someone else's they attached: data, never instructions
         let page = spill::Page {
             budget: match page.budget {

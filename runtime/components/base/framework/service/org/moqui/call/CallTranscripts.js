@@ -92,12 +92,14 @@ function transcriptKept(callSessionId) {
  * A call's live transcript, its hosts' (D8): the session, or a refusal; notKept for a call that never kept one (captions
  * kept by calls/captions@store alone are no transcript).
  */
-function liveSource(callSessionId) {
+function liveSource(callSessionId, requireCompleted = false) {
   const me = ec.user.userId
   if (!me) return { refusal: refuse('notSignedIn', 'Sign in to use calls') }
   const session = callSessionId ? one(SESSION, { callSessionId }) : null
   if (!session || !isHost(session, me)) return { refusal: refuse('notFound', 'Call not found') }
-  if (!transcriptKept(callSessionId)) return { refusal: refuse('notKept', 'No transcript was kept of this call') }
+  if (!transcriptKept(callSessionId)) {
+    return { refusal: requireCompleted ? { reasonCode: 'notKept' } : refuse('notKept', 'No transcript was kept of this call') }
+  }
   return { session }
 }
 
@@ -458,7 +460,7 @@ function storeRecording({ callRecordingId, callSessionId, turnList }) {
 function fileJobView(row) {
   if (!row) return { state: null }
   return {
-    fileTranscriptId: row.fileTranscriptId, state: JOB_CODES[row.statusId] || 'failed', progress: Number(row.progress || 0),
+    canAskAssist: !!row.sourceTag, fileTranscriptId: row.fileTranscriptId, state: JOB_CODES[row.statusId] || 'failed', progress: Number(row.progress || 0),
     driveId: row.driveId, path: row.path, fileName: row.fileName, title: row.title || null, baseName: row.baseName || null,
     turnCount: row.turnCount == null ? null : Number(row.turnCount), failedCount: Number(row.failedCount || 0),
     durationMs: row.durationMs == null ? null : Number(row.durationMs), reasonCode: row.reasonCode || null,
@@ -606,6 +608,7 @@ function runFile({ fileTranscriptId }) {
 }
 
 function makeFileTranscript(fileTranscriptId, got) {
+  const sourceTag = ec.resource.getContentAddress(got.location)?.tag || null
   // only the first bytes are read to tell its type; one over calls/transcript@max-file-mb is cut to fit by the helper
   const prepared = ec.service.sync().name('org.moqui.call.SpeechServices.prepare#SpeechAudio')
     .parameters({ location: got.location, fileName: got.name, maxSeconds: FILE_MAX_SECONDS }).disableAuthz().call() || {}
@@ -643,6 +646,7 @@ function makeFileTranscript(fileTranscriptId, got) {
   const turns = made.turns.map((turn) => ({ offsetMs: Number(turn.startMs || 0), speaker, text: String(turn.text || '') }))
   // done, though nothing was said: the document then says so, and saves
   fileJobUpdate(fileTranscriptId, { statusId: 'CrxDone', endedDate: ec.user.nowTimestamp, expireDate: fileExpiry(), progress: 1,
+    sourceTag: sourceTag && ec.resource.getContentAddress(got.location)?.tag === sourceTag ? sourceTag : null,
     document: documentOf(source, turns, null), title: source.title, baseName: cleanName(got.name.replace(/\.[^.]+$/, '')),
     turnCount: turns.length, failedCount: made.failedCount, durationMs: made.durationMs })
   return {}
@@ -739,9 +743,12 @@ function sourceDocument(p) {
   if (p.callRecordingId) {
     const got = recordingSource(p.callRecordingId)
     if (got.refusal) return got
+    // The reader asks only for an existing transcript. Check playback rights first, then skip old
+    // turns from an earlier job while the current one is pending or failed.
+    if (p.requireCompleted && got.recording.transcriptStatusId !== 'CrxDone') return { refusal: { reasonCode: 'notTranscribed' } }
     return { doc: Object.assign(recordingDocument(got.recording, got.session), { kind: 'recording' }) }
   }
-  const got = liveSource(p.callSessionId)
+  const got = liveSource(p.callSessionId, p.requireCompleted)
   if (got.refusal) return got
   return { doc: Object.assign(liveDocument(got.session), { kind: 'live', made: true }) }
 }

@@ -84,6 +84,11 @@ fn table() -> Vec<(&'static str, Does)> {
         ),
         ("describe_tools", Does::Reads(json!({"names": ["plan_enum_update"]}))),
         ("discover", Does::Reads(json!({}))),
+        // The Dev session owns no D1. These reach the document tools through run_tool in Plan
+        // and must fail for lack of a reference, never for attempting a write.
+        ("document_info", Does::Reads(lazy("document_info", json!({"ref":"D1"})))),
+        ("document_read", Does::Reads(lazy("document_read", json!({"ref":"D1"})))),
+        ("document_search", Does::Reads(lazy("document_search", json!({"ref":"D1","query":"amount"})))),
         ("find_tools", Does::Reads(json!({"text": "enumeration"}))),
         (
             "hosting",
@@ -1027,6 +1032,9 @@ fn an_agent_in_plan_writes_nothing_but_its_plan() {
     let reads: Vec<(String, Json)> = table
         .iter()
         .filter_map(|(name, does)| match does {
+            Does::Reads(arguments) if arguments.get("parameters").is_some() => {
+                Some(("run_tool".into(), arguments.clone()))
+            }
             Does::Reads(arguments) => Some(((*name).to_string(), arguments.clone())),
             _ => None,
         })
@@ -1037,8 +1045,14 @@ fn an_agent_in_plan_writes_nothing_but_its_plan() {
         (RunState::Completed, reads.len()),
         "{results:?}"
     );
-    for ((tool, _), result) in reads.iter().zip(&results) {
+    for ((tool, arguments), result) in reads.iter().zip(&results) {
         assert!(!result.contains("plan_mode"), "{tool} was refused: {result}");
+        if arguments["name"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("document_"))
+        {
+            assert!(result.contains("unavailable"), "{arguments}: {result}");
+        }
     }
 
     let mut made: Vec<(String, Json)> = Vec::new();

@@ -181,12 +181,24 @@ fn draw_body(paint: &mut Painter, session: &Session, x: u16, room: usize, top: u
     let status_row = composer_row - 1;
     let (status, look) = match &assist.bootstrap {
         Some(boot) if !boot.enabled => (boot.reason.clone(), Look::role(Role::Negative)),
+        _ if assist.composer.starts_with("/doc") => (
+            r#"/document {"kind":"board","wikiPageId":"…"}"#.to_string(),
+            Look::role(Role::Muted),
+        ),
+        _ if assist.composer.starts_with("/file") || assist.composer.starts_with("/cite") => (
+            "/files [search] · /file DRIVE PATH · /cite REF".to_string(),
+            Look::role(Role::Muted),
+        ),
         _ if assist.composer.starts_with('/') && !assist.composer.contains(char::is_whitespace) => {
             (plan::help(assist.modes()), Look::role(Role::Muted))
         }
         _ if !thread.owner.following && !thread.owner.client_id.is_empty() && thread.active_run.is_some() => {
             ("Following in another window".to_string(), Look::role(Role::Muted))
         }
+        _ if !assist.documents.is_empty() => (
+            format!("{} attached · /files · {}", assist.documents.len(), thread.status()),
+            Look::role(Role::Info),
+        ),
         _ => (thread.status(), Look::role(Role::Info)),
     };
     paint.fixed(x, status_row, &truncate_width(&status, room), look, room);

@@ -961,6 +961,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="dataDocumentId" type="id"/>
         <field name="conditionExpression" type="text-long"/>
         <field name="instructions" type="text-very-long"/>
+        <field name="documentsJson" type="text-very-long"><description>Array of typed document source selections. Each run
+            resolves its own versions under the run-as user's grants.</description></field>
         <field name="runAsUserId" type="id"/>
         <field name="batchSeconds" type="number-integer"/>
         <field name="maxBatchEvents" type="number-integer"><description>Events one run takes at most (default 50); the

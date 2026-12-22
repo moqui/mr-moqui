@@ -25276,6 +25276,12 @@ module.exports = {
         };
     },
     computed: {
+        canAskAssist() { return !!(moqui.assist?.addDocument && moqui.assist.featureOn('documents')); },
+        inboxState() {
+            // Clear the previous thread while loading. A truncated key could name a different thread.
+            const key = this.thread && this.openKey;
+            return { mailThread: key && key.length < 200 ? key : '' };
+        },
         self() { return this; },
         // the desktop client's server out of reach (moqui.connection; never on the web): what needs it says so
         noConnection() { return !!(moqui.connection && moqui.connection.offline); },
@@ -25540,6 +25546,9 @@ module.exports = {
         pane() { this.$nextTick(() => this.measure()); }
     },
     methods: {
+        askAttachment(message, file) {
+            moqui.assist.addDocument({ kind: 'mail', store: message.store, attachmentId: String(file.id) }, file.name);
+        },
         t,
         fill,
         // ---- paths ----
@@ -27059,9 +27068,10 @@ module.exports = {
         {
             const target = component;
             target.render = (function () {
-                const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, withModifiers: _withModifiers, withKeys: _withKeys, createElementVNode: _createElementVNode, renderList: _renderList, Fragment: _Fragment, createElementBlock: _createElementBlock, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeStyle: _normalizeStyle, normalizeClass: _normalizeClass, vShow: _vShow } = Vue
+                const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, withModifiers: _withModifiers, withKeys: _withKeys, createElementVNode: _createElementVNode, renderList: _renderList, Fragment: _Fragment, createElementBlock: _createElementBlock, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeStyle: _normalizeStyle, normalizeClass: _normalizeClass, vShow: _vShow } = Vue
 
                 return function render(_ctx, _cache) {
+                  const _component_m_screen_context = _resolveComponent("m-screen-context")
                   const _component_q_tooltip = _resolveComponent("q-tooltip")
                   const _component_q_btn = _resolveComponent("q-btn")
                   const _component_m_text_line = _resolveComponent("m-text-line")
@@ -27103,6 +27113,7 @@ module.exports = {
                       class: "m-inbox column no-wrap",
                       style: _normalizeStyle({height: _ctx.height + 'px'})
                     }, [
+                      _createVNode(_component_m_screen_context, { state: _ctx.inboxState }, null, 8, ["state"]),
                       _createElementVNode("div", { class: "row items-center no-wrap q-px-sm q-py-xs q-gutter-x-xs" }, [
                         (_ctx.isPhone)
                           ? (_openBlock(), _createBlock(_component_q_btn, {
@@ -30525,9 +30536,31 @@ module.exports = {
                                                                     ]),
                                                                     _: 2
                                                                   }, 1032, ["icon", "onClick"]),
-                                                                  (_ctx.hasDrive)
+                                                                  (_ctx.canAskAssist)
                                                                     ? (_openBlock(), _createBlock(_component_q_btn, {
                                                                         key: 0,
+                                                                        flat: "",
+                                                                        round: "",
+                                                                        dense: "",
+                                                                        size: "sm",
+                                                                        icon: "sym_o_auto_awesome",
+                                                                        "aria-label": _ctx.t('Ask Assist'),
+                                                                        onClick: $event => (_ctx.askAttachment(item.message, file))
+                                                                      }, {
+                                                                        default: _withCtx(() => [
+                                                                          _createVNode(_component_q_tooltip, null, {
+                                                                            default: _withCtx(() => [
+                                                                              _createTextVNode(_toDisplayString(_ctx.t('Ask Assist')) + " · " + _toDisplayString(file.name), 1)
+                                                                            ]),
+                                                                            _: 2
+                                                                          }, 1024)
+                                                                        ]),
+                                                                        _: 2
+                                                                      }, 1032, ["aria-label", "onClick"]))
+                                                                    : _createCommentVNode("", true),
+                                                                  (_ctx.hasDrive)
+                                                                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                                                                        key: 1,
                                                                         flat: "",
                                                                         round: "",
                                                                         dense: "",

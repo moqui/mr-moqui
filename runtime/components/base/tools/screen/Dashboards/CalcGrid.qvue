@@ -23,6 +23,8 @@
             <div v-if="room && room.memoryBytes >= 1048576" class="text-caption" :class="mutedClass">{{(room.memoryBytes / 1048576).toFixed(1)}} MB in memory</div>
             <q-btn v-if="access.canAuthor" flat dense no-caps icon="add" label="New" @click="newOpen = true"></q-btn>
             <q-btn flat dense no-caps icon="refresh" label="Refresh" :disable="!room || busy" :loading="busy" @click="refresh"><q-tooltip>Read the data sheets again</q-tooltip></q-btn>
+            <q-btn v-if="room && canAskAssist" flat dense no-caps icon="sym_o_auto_awesome" label="Ask Assist" @click="askSheet">
+                <q-tooltip>Attach a preview of this open sheet</q-tooltip></q-btn>
             <q-btn flat dense no-caps icon="download" label="XLSX" :disable="!room" @click="exportXlsx"></q-btn>
             <q-btn flat dense no-caps icon="dashboard_customize" label="Add to dashboard" :disable="!room || !room.definitionId" @click="openPanel">
                 <q-tooltip>{{room && !room.definitionId ? 'Save the document first' : 'The cells selected as a panel of one of your dashboards'}}</q-tooltip></q-btn>
@@ -113,6 +115,7 @@ module.exports = {
         };
     },
     computed: {
+        canAskAssist() { return !!(moqui.assist?.addDocument && moqui.assist.featureOn('documents')); },
         screenPath() { return this.$root.basePath + '/' + this.$root.currentPathList.join('/'); },
         mutedClass() { return this.$q.dark.isActive ? 'text-grey-5' : 'text-grey-7'; },
         parameters() { return this.$root.currentParameters || {}; },
@@ -144,6 +147,7 @@ module.exports = {
         }
     },
     methods: {
+        askSheet() { moqui.assist.addDocument({ kind: 'sheet', roomId: this.room.roomId }, this.room.title || 'CalcGrid'); },
         url(name) { return this.screenPath + '/' + name; },
         // a transition's answer, with the profile chosen; its errors shown, null then
         call(name, params, method) {

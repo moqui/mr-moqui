@@ -106,7 +106,8 @@
             canvasFailed: "The canvas could not be loaded", canvasWriteCanceled: "Not saved: the write was not confirmed",
             canvasWriteTitle: "Save with {transition}?", canvasWriteNone: "No parameters",
             externalTitle: "Open this link?", externalNote: "The answer's link carries data in its address, which goes to {host}:", externalOpen: "Open",
-            attach: "Attach", attachFile: "Attach a file", shareTab: "Share this tab with Assist", shareTabNote: "One picture, which you see first",
+            attach: "Attach", attachFile: "Attach a file", fromFiles: "From Files", findFile: "Find a file by name", noFiles: "No matching files",
+            openSource: "Open source", partialDocument: "Partial view", sourceChanged: "This document changed or is no longer available.", shareTab: "Share this tab with Assist", shareTabNote: "One picture, which you see first",
             shareTabNone: "This browser cannot share a tab", remove: "Remove", attachTooMany: "At most {n} files", attachTooBig: "{name} is larger than {size}",
             attachType: "{name}: this kind of file cannot be attached", attachFailed: "{name} was not attached", uploading: "Uploading",
             waitUploads: "Wait for the files to upload", dictate: "Dictate", stopDictation: "Stop dictation", transcribing: "Transcribing",
@@ -166,7 +167,7 @@
             const text = String(name);
             return (form.aiOff || []).some((off) => text === off || (text.startsWith(off + "_") && /^(\d+|op|not|ic|from|thru|period|poffset|pdate)$/.test(text.slice(off.length + 1))));
         },
-        // Whether the page shows a screen opted out of AI: the drawer then does not dictate.
+        // Screen opt-out also covers actions in menus and dialogs rendered outside the screen element.
         pageAiOff(doc) {
             return !!(doc && doc.querySelector && doc.querySelector('[data-ai-opt-out="screen"]'));
         },
@@ -650,10 +651,11 @@
         // a message of this tab before the server answers it, with the files attached to it (POST attachments' answers)
         addOutgoing(state, clientMessageId, text, files) {
             const parts = [{ part: 1, kind: "text", text: String(text || "") }];
-            (files || []).forEach((file) => parts.push({ part: parts.length + 1, kind: "file", attachmentId: String(file.attachmentId), ref: file.ref || null,
+            (files || []).forEach((file) => parts.push({ part: parts.length + 1, kind: file.document ? "document" : "file", attachmentId: file.document ? null : String(file.attachmentId), ref: file.ref || null,
                 fileName: file.fileName || file.name || "", mediaType: file.mediaType || "", size: Number(file.size) || 0, image: file.image || null }));
             state.items.push({ messageId: null, seq: null, role: "user", runId: null, clientMessageId, parts, feedback: null, local: "sending",
-                attachmentIds: (files || []).map((file) => String(file.attachmentId)) });
+                documents: (files || []).filter((file) => file.document).map((file) => file.document),
+                attachmentIds: (files || []).filter((file) => !file.document).map((file) => String(file.attachmentId)) });
             return state;
         },
         turnFailed(state, clientMessageId, error) {
@@ -1020,6 +1022,7 @@
                     rows.push({ key, kind: "user", text: item.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"),
                         local: item.local, error: item.error || null, clientMessageId: item.clientMessageId, segments: assist.segments(
                             item.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"), null, true),
+                        documents: item.parts.filter((part) => part.kind === "document"),
                         files: item.parts.filter((part) => part.kind === "file" && part.attachmentId),
                         images: item.parts.filter((part) => part.kind === "file" && part.image).map((part) => part.image) });
                 } else if (item.role === "assistant") {
@@ -1316,9 +1319,10 @@
         // a file's media type: the browser's, else by its extension for the text kinds a browser leaves empty
         fileType(file) {
             const type = String((file && file.type) || "").toLowerCase();
-            if (type) return type;
+            if (type && type !== "application/octet-stream") return type;
             const match = /\.([a-z0-9]+)$/i.exec(String((file && file.name) || ""));
-            return (match && TEXT_TYPES[match[1].toLowerCase()]) || "application/octet-stream";
+            const ext = match && match[1].toLowerCase();
+            return (ext && ((assist.limits().attachmentExtensions || {})[ext] || TEXT_TYPES[ext])) || "application/octet-stream";
         },
         // Why a file cannot be attached ({code: count | size | type, text}), or null: the files attached already count, then its
         // size and its type against the limits (the server checks again, and refuses a program).
@@ -1353,6 +1357,7 @@
             const ids = (i.attachments || []).map((one) => (one && typeof one === "object" ? (one.status && one.status !== "ready" ? null : one.attachmentId) : one))
                 .filter((id) => id !== null && id !== undefined && id !== "").map(String);
             if (ids.length) params.attachments = ids;
+            if (i.documents && i.documents.length) params.documents = i.documents;
             return params;
         },
         // How the composer dictates, in the order of plans/archive/Machine-Learning.md §2.10: "device" (recorded and transcribed by this
@@ -1694,7 +1699,7 @@
         streaming: false, polling: false, error: "", announce: "", busy: {}, canvasLoaded: false, canvasError: "",
         // 13.14: the files of the draft, the suggested prompts and response actions of the page, dictation, the panes' lists, the
         // skill editor, and the features a call the server does not have (501, 404) turned off
-        attachments: [], workerDrafts: {}, prompts: { list: [], actions: null, pageActions: [], key: "" }, codeActionCount: 0, dictation: { recording: false, busy: false }, off: {},
+        attachments: [], driveSearch: null, workerDrafts: {}, prompts: { list: [], actions: null, pageActions: [], key: "" }, codeActionCount: 0, dictation: { recording: false, busy: false }, off: {},
         // listening for the assistant's name on this device (on, and its state: waiting, transcribing, following, speaking)
         listen: { on: false, state: "off", followUntil: 0 },
         // a web page the desktop app handed over (plans/archive/Autofill-Tools.md §3.11): {url, title, text}, sent with the next turn
@@ -1772,7 +1777,10 @@
         isAdmin() { return !!(S().bootstrap && S().bootstrap.features && S().bootstrap.features.admin); },
         features() { return (S().bootstrap && S().bootstrap.features) || {}; },
         // a feature of the bootstrap that the server has not answered 501 or 404 for
-        featureOn(name) { return !!(S().available && assist.features()[name] && !S().off[name]); },
+        featureOn(name) {
+            return !!(S().available && assist.features()[name] && !S().off[name] &&
+                (name !== "documents" || !assist.pageAiOff(root.document)));
+        },
         // whether a rich-text field offers Assist's text actions (m-rich-text's toolbar)
         textActionsOn() { return assist.featureOn("textActions"); },
         // what a Translate may target ([{code, name}], the user's language first: bootstrap features.languages)
@@ -2032,6 +2040,7 @@
             assist.closeStream();
             Object.assign(S().convo, assist.emptyState());
             S().pane = "chat";
+            S().driveSearch = null;
             S().attachments = [];
             keep("sessionStorage", "moqui.assist.conversation", null);
             assist.focusComposer();
@@ -2047,7 +2056,11 @@
                 const convo = S().convo;
                 if (opts.onlyIf && convo.conversationId !== opts.onlyIf) return;
                 // in place of another, or of a new one not made yet: nothing of that one stays, the mode picked for it above all
-                if (convo.conversationId !== String(conversationId)) Object.assign(convo, assist.emptyState());
+                if (convo.conversationId !== String(conversationId)) {
+                    S().attachments = [];
+                    S().driveSearch = null;
+                    Object.assign(convo, assist.emptyState());
+                }
                 assist.snapshot(convo, json, Object.assign({ modeSeq }, assist.ctx()));
                 keep("sessionStorage", "moqui.assist.conversation", convo.conversationId);
                 S().pane = opts.pane || S().pane;
@@ -2229,14 +2242,15 @@
             const clientMessageId = assist.newId("m-");
             assist.addOutgoing(S().convo, clientMessageId, value, files);
             if (typed) Object.assign(S().convo.items[S().convo.items.length - 1], { typed: true }, heard ? { heard: true } : {});
-            return assist.sendTurn(clientMessageId, value, files.map((file) => file.attachmentId), web);
+            return assist.sendTurn(clientMessageId, value, files.filter((file) => !file.document).map((file) => file.attachmentId), web,
+                files.filter((file) => file.document).map((file) => file.document));
         },
-        sendTurn(clientMessageId, text, attachmentIds, webContext) {
+        sendTurn(clientMessageId, text, attachmentIds, webContext, documents) {
             const convo = S().convo;
             S().error = "";
             convo.followHeld = false;
             const params = assist.turnParams({ text, clientMessageId, clientId: assist.clientId, conversationId: convo.conversationId,
-                contextVersion: convo.contextVersion, state: assist.currentPageState(), agentId: S().agentId, tier: S().tier, attachments: attachmentIds,
+                contextVersion: convo.contextVersion, state: assist.currentPageState(), agentId: S().agentId, tier: S().tier, attachments: attachmentIds, documents,
                 webContext });
             const item = convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (item) item.local = "sending";
@@ -2268,7 +2282,7 @@
         resend(clientMessageId) {
             const item = S().convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (!item) return Promise.resolve(null);
-            return assist.sendTurn(clientMessageId, item.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"), item.attachmentIds);
+            return assist.sendTurn(clientMessageId, item.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"), item.attachmentIds, null, item.documents);
         },
         dropLocal(clientMessageId) {
             const convo = S().convo;
@@ -3033,6 +3047,80 @@
 
         // ---- attachments and dictation ----
 
+        // Keep selections as typed keys. The server resolves them when sending and again on each read.
+        addDocument(source, label) {
+            if (!source || !source.kind || !assist.featureOn("documents")) return false;
+            const trigger = root.document && root.document.activeElement;
+            if (trigger && trigger.closest && trigger.closest("[data-ai-opt-out], [data-ai-field]")) return false;
+            assist.openDrawer(true);
+            S().pane = "chat";
+            const max = assist.limits().maxAttachments;
+            if (S().attachments.filter((one) => one.status !== "failed").length >= max) {
+                S().error = assist.labels.attachTooMany.replace("{n}", max);
+                return false;
+            }
+            const title = [source.kind, label || source.path, source.versionName || source.revision].filter(Boolean).join(" · ");
+            S().attachments.push({ key: assist.newId("d-"), fileName: title, status: "ready", document: Object.assign({}, source) });
+            return true;
+        },
+        searchDrive(text) {
+            if (!assist.featureOn("documents")) { S().driveSearch = null; return; }
+            const key = assist.newId("search-");
+            S().driveSearch = { key, text, busy: !!text, files: [] };
+            if (!text) return;
+            return assist.call("documentFiles", { text }, "POST").then((json) => {
+                if (S().driveSearch && S().driveSearch.key === key) Object.assign(S().driveSearch, { busy: false, files: json.files || [] });
+            }, (err) => {
+                if (S().driveSearch && S().driveSearch.key === key) { S().error = err.errors; S().driveSearch = null; }
+            });
+        },
+        pickDriveDocument(file) {
+            S().driveSearch = null;
+            return assist.addDocument({ kind: "drive", driveId: file.driveId, path: file.path }, (file.driveName || file.driveId) + " / " + file.path);
+        },
+        // Only tool result receipts carry links. Text in the answer never supplies a URL.
+        documentCitations(row) {
+            if (!row || row.kind !== "step" || !row.toolCallId || !row.result || row.isError) return [];
+            let data, args, name = row.name;
+            try {
+                data = JSON.parse(row.result);
+                args = typeof row.arguments === "string" ? JSON.parse(row.arguments) : row.arguments;
+                if (name === "run_tool") {
+                    name = args.name.trim();
+                    args = typeof args.parameters === "string" ? JSON.parse(args.parameters) : args.parameters;
+                }
+            } catch (_) { return []; }
+            if (!data || !/^[DF][a-zA-Z0-9_-]{1,80}$/.test(data.documentRef) || !Array.isArray(data.citations) || data.callId !== row.toolCallId) return [];
+            if (!["document_read", "document_search"].includes(name) || args?.ref !== data.documentRef) return [];
+            return data.citations.filter((c) => c && String(c.cite).startsWith(data.documentRef + ".") && c.at).map((c) => {
+                const place = Object.entries(c.at).map(([key, value]) => key + " " + (Array.isArray(value) ?
+                    (value[0] === value[1] ? value[0] : value.join("–")) : value)).join(", ");
+                return { ref: data.documentRef, cite: c.cite, at: c.at, label: [data.documentRef, place].filter(Boolean).join(" · ") };
+            });
+        },
+        documentUrl(source) {
+            if (source.kind === "upload") return assist.attachmentUrl(source.attachmentId);
+            const base = assist.vm && assist.vm.linkBasePath;
+            if (!base || source.versionName) return null;
+            if (source.kind === "drive") return base + "/Commons/Files?drive=" + encodeURIComponent(source.driveId) +
+                "&file=" + encodeURIComponent(source.path) + "&path=" + encodeURIComponent(source.path.split("/").slice(0, -1).join("/"));
+            if (source.kind === "wiki" || source.kind === "board") return base + "/Commons/Knowledge?wikiPageId=" + encodeURIComponent(source.wikiPageId);
+            return null;
+        },
+        openDocument(ref, locator) {
+            const conversationId = S().convo.conversationId;
+            return assist.call("document", { conversationId, ref, preview: true, at: locator || {} }).then((data) => {
+                if (conversationId !== S().convo.conversationId) return;
+                const url = assist.documentUrl(data.source || {});
+                const message = [locator && JSON.stringify(locator), data.preview, data.reasonCode,
+                    data.complete === false && assist.labels.partialDocument].filter(Boolean).join("\n");
+                const opts = { title: ref + " · " + data.fileName, message, html: false, style: "white-space:pre-wrap;overflow-wrap:anywhere" };
+                if (url) Object.assign(opts, { ok: assist.labels.openSource, cancel: true });
+                const dialog = assist.vm && assist.vm.$q ? assist.vm.$q.dialog(opts) : root.Quasar.Dialog.create(opts);
+                if (url) dialog.onOk(() => root.open(url, "_blank", "noopener"));
+                return data;
+            }, () => { S().error = assist.labels.sourceChanged; });
+        },
         attachmentUrl(attachmentId) { return assist.base() + assist.paths().calls + "/attachment?attachmentId=" + encodeURIComponent(attachmentId); },
         // Files the user attaches (the button, a drop or a paste): each checked against the limits, then uploaded (POST
         // attachments, with the conversation when there is one); a chip each above the composer, with its status.
@@ -4054,6 +4142,8 @@
             doneText(row) { return assist.doneText(row); },
             earlier() { assist.loadEarlier(); },
             choosePrompt(prompt) { assist.choosePrompt(prompt); },
+            citations(row) { return assist.documentCitations(row); },
+            openDocument(ref, at) { return assist.openDocument(ref, at); },
             attachmentUrl(id) { return assist.attachmentUrl(id); },
             sizeText(size) { return assist.sizeText(size); },
             respond(action, row) { assist.runResponseAction(action, row.text); },
@@ -4085,6 +4175,9 @@
                             '<span v-if="segment.text !== undefined" class="m-assist-pre">{{segment.text}}</span>' +
                             '<q-chip v-else dense square size="sm" icon="sym_o_link" class="m-assist-record-chip">{{segment.chip.label}}</q-chip>' +
                         '</template></div>' +
+                        '<div v-if="row.documents && row.documents.length" class="row justify-end q-gutter-xs q-mt-xs">' +
+                            '<q-btn v-for="doc in row.documents" :key="doc.part" flat dense no-caps icon="sym_o_description" :disable="!doc.ref" :data-assist-document="doc.ref"' +
+                            ' @click="openDocument(doc.ref)">{{doc.ref}} {{doc.fileName}} {{doc.reasonCode}}</q-btn></div>' +
                         '<div v-if="row.files && row.files.length" class="row justify-end q-gutter-xs q-mt-xs m-assist-files">' +
                             '<a v-for="file in row.files" :key="file.attachmentId" class="m-assist-file" :href="attachmentUrl(file.attachmentId)" :download="file.fileName || true" target="_blank" rel="noopener"' +
                                 ' :data-assist-file="file.attachmentId" :title="file.mediaType"><q-icon name="sym_o_attach_file" size="xs"></q-icon>{{file.fileName}} <span class="m-muted">{{sizeText(file.size)}}</span></a></div>' +
@@ -4119,6 +4212,8 @@
                             '<div v-if="row.output" class="m-assist-step-output ellipsis" aria-hidden="true">{{row.output}}</div>' +
                             '<m-assist-images v-if="row.images && row.images.length" :images="row.images"></m-assist-images>' +
                             '<div v-if="openSteps[row.key]" class="m-assist-step-detail q-pl-md">' +
+                                '<q-btn v-for="citation in citations(row)" :key="citation.cite" flat no-caps dense size="sm" icon="sym_o_description" :data-assist-cite="citation.cite"' +
+                                    ' :label="citation.label" @click="openDocument(citation.ref, citation.at)"></q-btn>' +
                                 '<div class="m-assist-pre">{{row.arguments}}</div><div v-if="row.result" class="m-assist-pre q-mt-xs">{{row.result}}</div>' +
                                 '<q-btn flat dense no-caps size="xs" icon="sym_o_content_copy" :label="labels.copy" @click="copy(row.arguments + \'\\n\' + row.result)"></q-btn>' +
                             '</div>' +
@@ -4610,6 +4705,7 @@
             s() { return st(); },
             draft: { get() { return st().draft; }, set(value) { st().draft = value; } },
             running() { return !!st().convo.activeRunId; },
+            documentsOn() { return assist.featureOn("documents"); },
             attachOn() { return assist.featureOn("attachments"); },
             shareOn() { return !!(assist.share && assist.share.available()); },
             accept() { return (assist.limits().attachmentTypes || []).join(","); },
@@ -4699,6 +4795,8 @@
             stop() { assist.stop(); },
             choosePrompt(prompt) { assist.choosePrompt(prompt); },
             shareTab() { if (assist.share) assist.share.start(); },
+            searchDrive(text) { assist.searchDrive(text); },
+            pickDrive(file) { assist.pickDriveDocument(file); },
             pickFiles() { const el = this.$refs.files; if (el) el.click(); },
             onFiles(event) { const files = event.target.files; assist.addFiles(files); event.target.value = ""; },
             removeFile(file) { assist.removeAttachment(file.key); },
@@ -4729,11 +4827,18 @@
                 '<div v-if="prompts.length" class="row q-gutter-xs q-mb-xs m-assist-prompts" id="m-assist-prompts">' +
                     '<q-chip v-for="(prompt, index) in prompts" :key="prompt.promptId || index" clickable dense size="sm" :icon="prompt.send ? \'sym_o_send\' : undefined" data-assist-prompt' +
                         ' :data-send="prompt.send ? \'true\' : \'false\'" @click="choosePrompt(prompt)">{{prompt.label || prompt.text}}</q-chip></div>' +
+                '<div v-if="s.driveSearch" class="q-mb-xs">' +
+                    '<q-input outlined dense autofocus :label="labels.findFile" :model-value="s.driveSearch.text" debounce="250" :loading="s.driveSearch.busy" @update:model-value="searchDrive">' +
+                    '<template #append><q-btn flat round dense icon="sym_o_close" :aria-label="labels.close" @click="s.driveSearch = null"></q-btn></template></q-input>' +
+                    '<q-list dense bordered style="max-height:14rem;overflow:auto" v-if="s.driveSearch.files.length">' +
+                    '<q-item v-for="hit in s.driveSearch.files" :key="[hit.driveId,hit.path].join()" clickable @click="pickDrive(hit)">' +
+                    '<q-item-section><q-item-label>{{hit.name}}</q-item-label><q-item-label caption>{{hit.driveName}} / {{hit.path}}</q-item-label></q-item-section></q-item></q-list>' +
+                    '<div v-else-if="s.driveSearch.text && !s.driveSearch.busy" class="text-caption">{{labels.noFiles}}</div></div>' +
                 '<div v-if="s.attachments.length" class="row q-gutter-xs q-mb-xs" id="m-assist-attachments">' +
                     '<q-chip v-for="file in s.attachments" :key="file.key" dense square removable size="sm" :icon="file.status === \'failed\' ? \'sym_o_error\' : \'sym_o_attach_file\'"' +
                         ' :color="file.status === \'failed\' ? \'negative\' : undefined" :text-color="file.status === \'failed\' ? \'white\' : undefined" :title="file.error || file.mediaType"' +
                         ' :data-assist-attachment="file.status" :remove-aria-label="labels.remove" @remove="removeFile(file)">' +
-                        '<q-spinner v-if="file.status === \'uploading\'" size="12px" class="q-mr-xs" :aria-label="labels.uploading"></q-spinner>{{file.fileName || file.name}}<span class="q-ml-xs m-muted">{{sizeText(file.size)}}</span></q-chip>' +
+                        '<q-spinner v-if="file.status === \'uploading\'" size="12px" class="q-mr-xs" :aria-label="labels.uploading"></q-spinner>{{file.fileName || file.name}}<span v-if="!file.document" class="q-ml-xs m-muted">{{sizeText(file.size)}}</span></q-chip>' +
                 '</div>' +
                 '<div v-if="s.webContext" class="row q-gutter-xs q-mb-xs" id="m-assist-web">' +
                     '<q-chip dense square removable size="sm" icon="sym_o_public" :title="s.webContext.url" :remove-aria-label="labels.remove" @remove="s.webContext = null">' +
@@ -4748,6 +4853,7 @@
                 '<div class="row items-end no-wrap q-gutter-x-xs">' +
                     '<template v-if="attachOn"><q-btn flat round dense icon="sym_o_attach_file" id="m-assist-attach" :aria-label="labels.attach" aria-haspopup="menu"><q-tooltip>{{labels.attach}}</q-tooltip>' +
                         '<q-menu class="m-assist-popup" anchor="top left" self="bottom left"><q-list dense>' +
+                            '<q-item v-if="documentsOn" clickable v-close-popup @click="searchDrive(\'\')" data-assist-action="from-files"><q-item-section avatar><q-icon name="sym_o_folder" size="xs"></q-icon></q-item-section><q-item-section>{{labels.fromFiles}}</q-item-section></q-item>' +
                             '<q-item clickable v-close-popup @click="pickFiles" data-assist-action="attach-file"><q-item-section avatar><q-icon name="sym_o_attach_file" size="xs"></q-icon></q-item-section><q-item-section>{{labels.attachFile}}</q-item-section></q-item>' +
                             '<q-item clickable v-close-popup :disable="!shareOn" @click="shareTab" data-assist-action="share-tab"><q-item-section avatar><q-icon name="sym_o_screenshot_monitor" size="xs"></q-icon></q-item-section>' +
                                 '<q-item-section><q-item-label>{{labels.shareTab}}</q-item-label><q-item-label caption>{{shareOn ? labels.shareTabNote : labels.shareTabNone}}</q-item-label></q-item-section></q-item>' +

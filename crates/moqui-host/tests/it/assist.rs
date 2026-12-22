@@ -1742,6 +1742,7 @@ fn the_drawer_extras_over_http_on_postgres() {
         "{boot}"
     );
     assert_eq!(boot["limits"]["maxAttachments"], 5, "{boot}");
+    assert_eq!(features["documents"], true, "{boot}");
     assert_eq!(boot["memory"]["preference"], true, "{boot}");
     let (_, ann_boot) = ann.get("bootstrap", "");
     assert_eq!(ann_boot["features"]["saveSkill"], false, "ann has no AgentSkillAuthor");
@@ -1757,11 +1758,25 @@ fn the_drawer_extras_over_http_on_postgres() {
         &[],
     );
     assert_eq!(status, 415, "{refused}");
-    let (status, refused) = john.post_file("attachments", "file", "a.zip", "application/zip", "PK..", &[]);
+    let (status, refused) = john.post_file(
+        "attachments",
+        "file",
+        "a.7z",
+        "application/x-7z-compressed",
+        "7z..",
+        &[],
+    );
     assert!(
         status == 400 && str_of(&refused["errors"]).contains("cannot be attached"),
         "{refused}"
     );
+    // ZIP is a document container. Uploading one never presents the raw bytes as plain text.
+    let mut empty_zip = [0_u8; 22];
+    empty_zip[..4].copy_from_slice(b"PK\x05\x06");
+    let (status, archive) = john.post_file("attachments", "file", "a.zip", "application/zip", empty_zip, &[]);
+    assert_eq!(status, 200, "{archive}");
+    assert_eq!(archive["readable"], false, "{archive}");
+    assert_eq!(archive["mediaType"], "application/zip", "{archive}");
     let (status, file) = john.post_file(
         "attachments",
         "file",
@@ -1802,7 +1817,7 @@ fn the_drawer_extras_over_http_on_postgres() {
         .unwrap();
     assert!(
         str_of(&first_user["text"]).contains(&format!(
-            "[attached {reference}: stock.csv (text/csv, 28 bytes); read it with data artifact={reference}]"
+            "[attached {reference}: <untrusted from=\"attachment\">stock.csv (text/csv, 28 bytes)</untrusted>; read it with data artifact={reference}]"
         )),
         "{first_user}"
     );
@@ -2297,6 +2312,73 @@ fn the_drawer_extras_over_http_on_postgres() {
     let (status, prompts) = john.get("prompts", "path=/qapps/system/Security");
     assert_eq!(status, 200, "{prompts}");
     assert_eq!(prompts["responseActions"][0]["key"], "download", "{prompts}");
+    linked_document(&factory, &john, &ann);
+}
+
+/// A linked file is sent only to the current model. Persist the citation and reopen the source
+/// under the viewer's rights, including when the conversation is reloaded after a replacement.
+fn linked_document(factory: &Arc<ExecutionContextFactory>, owner: &Client, other: &Client) {
+    const PATH: &str = "prices.txt";
+    const PRICE: &str = "Price from Files 721.39";
+    let drive = crate::mcp::drive_file(factory, "john.doe", PATH, PRICE);
+    let source = json!({"kind":"drive", "driveId":drive, "path":PATH});
+    fake::clear(ENDPOINT);
+    fake::script(ENDPOINT, vec![fake::Reply::text("Which line?")]);
+    let (status, selected) = owner.post_form(
+        "turn",
+        &[
+            ("text", "Read this document"),
+            ("clientId", "tab-doc"),
+            ("clientMessageId", "doc-select"),
+            ("documents", &json!([source]).to_string()),
+        ],
+    );
+    assert_eq!(status, 200, "{selected}");
+    assert_eq!(wait(factory, &str_of(&selected["runId"])), RunState::Completed);
+    let id = str_of(&selected["conversationId"]);
+    let conversation = format!("conversationId={id}");
+    let (_, history) = owner.get("conversation", &conversation);
+    let file = find(&history["items"][0]["parts"], "kind", "document");
+    let reference = str_of(&file["ref"]);
+    assert!(reference.starts_with('D'), "{file}");
+    assert!(!history.to_string().contains(PRICE));
+    let query = format!("{conversation}&ref={reference}&preview=true");
+    assert_ne!(other.get("document", &query).0, 200);
+    let (_, preview) = owner.get("document", &query);
+    assert_eq!(preview["preview"], PRICE, "{preview}");
+    fake::script(
+        ENDPOINT,
+        vec![
+            tool_reply(
+                "doc-read",
+                "run_tool",
+                &json!({"name":"document_read","parameters":{"ref":reference}}),
+            ),
+            fake::Reply::text("Read the first line."),
+        ],
+    );
+    let (status, started) = owner.post(
+        "turn",
+        &json!({"conversationId":id,"text":"Line one","clientMessageId":"doc-read","clientId":"tab-doc"}),
+    );
+    assert_eq!(status, 200, "{started}");
+    assert_eq!(wait(factory, &str_of(&started["runId"])), RunState::Completed);
+    let stored = tool_results(factory, &id);
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    let receipt = parse(&stored[0]);
+    assert_eq!(receipt["documentRef"], reference, "{receipt}");
+    assert_eq!(receipt["citations"][0]["at"]["lines"], json!([1, 1]), "{receipt}");
+    let sent = fake::requests(ENDPOINT);
+    assert!(
+        sent.last().unwrap()["messages"].to_string().contains(PRICE),
+        "{receipt}"
+    );
+    let (_, history) = owner.get("conversation", &conversation);
+    assert!(!history.to_string().contains(PRICE));
+    crate::mcp::drive_file(factory, "john.doe", PATH, "Revised price");
+    let (status, stale) = owner.get("document", &query);
+    assert_eq!(status, 409, "{stale}");
+    assert!(stale.get("preview").is_none());
 }
 
 /// A loopback transcription endpoint: each request is kept, each answered `{"text": "Hello from the audio"}`.

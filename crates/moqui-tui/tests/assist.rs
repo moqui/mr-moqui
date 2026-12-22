@@ -1504,3 +1504,114 @@ fn the_workers_of_a_run_are_lines_with_keys_to_stop_open_and_decide() {
     );
     assert_eq!(assist_calls(&link, "turn").len(), 1, "nothing was written there");
 }
+
+#[test]
+fn drive_documents_are_selected_for_one_turn_and_citations_reopen_in_their_conversation() {
+    let (mut view, link, _) = asked("/files report");
+    link.answer_json(
+        "/assist/documentFiles",
+        params(&[("text", "report")]),
+        json!({"files":[{"driveId":"D","driveName":"Shared","path":"Reports/Q1 report.pdf"}]}),
+    );
+    press(&mut view, Key::Enter);
+    assert!(view.screen_text(100, 40).contains("Q1 report.pdf"));
+    press(&mut view, Key::Enter);
+    assert_eq!(view.session().assist().documents.len(), 1);
+    typed(&mut view, "/files");
+    press(&mut view, Key::Enter);
+    press(&mut view, Key::Enter);
+    assert!(view.session().assist().documents.is_empty());
+    typed(&mut view, "/file D Reports/Q1 report.pdf");
+    press(&mut view, Key::Enter);
+    typed(&mut view, "Read it");
+    press(&mut view, Key::Enter);
+    let turns = assist_calls(&link, "turn");
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0]["text"], "Read it");
+    assert_eq!(
+        serde_json::from_str::<Value>(&turns[0]["documents"]).unwrap(),
+        json!([{"kind":"drive","driveId":"D","path":"Reports/Q1 report.pdf"}])
+    );
+    assert!(view.session().assist().documents.is_empty());
+    let expected = params(&[("ref", "D4"), ("conversationId", "c1")]);
+    link.answer_json(
+        "/assist/document",
+        expected.clone(),
+        json!({"ref":"D4","source":{"kind":"drive","path":"Reports/Q1 report.pdf"},"fileName":"Q1 report.pdf"}),
+    );
+    view.session_mut().paste("/cite D4.ab.1.0");
+    press(&mut view, Key::Enter);
+    assert!(view.session().assist().pasted.is_empty());
+    assert_eq!(assist_calls(&link, "document"), vec![expected]);
+    assert!(view.screen_text(100, 40).contains("Q1 report.pdf"));
+    typed(&mut view, "/file D example.pdf");
+    press(&mut view, Key::Enter);
+    typed(&mut view, "/new");
+    press(&mut view, Key::Enter);
+    assert!(view.session().assist().documents.is_empty());
+}
+
+#[test]
+fn reopened_documents_show_reference_reason_and_partial_locations() {
+    let mut thread = moqui_tui::assist_state::Thread::default();
+    let receipt = json!({"callId":"t","documentRef":"D4","complete":false,"citations":[{"cite":"D4.ab.1.0","at":{"pages":[1,3]}}]});
+    let mut unrelated = receipt.clone();
+    unrelated["callId"] = json!("other");
+    thread.snapshot(
+        &json!({"items":[
+            {"role":"user","parts":[{"kind":"document","fileName":"drive","ref":"D4"},
+                {"kind":"document","fileName":"mail","reasonCode":"changed"}]},
+            {"role":"assistant","parts":[{"kind":"tool-call","toolCallId":"t","name":"run_tool",
+                "arguments":json!({"name":" document_read ","parameters":json!({"ref":"D4"}).to_string()}).to_string()},
+                {"kind":"tool-call","toolCallId":"other","name":"other","arguments":json!({"ref":"D4"}).to_string()}]},
+            {"role":"tool","parts":[{"kind":"tool-result","toolCallId":"t","text":receipt.to_string()},{"kind":"tool-result","toolCallId":"other","text":unrelated.to_string()}]}
+        ]}),
+        "client",
+    );
+    let text = thread.rows().into_iter().map(|r| r.text).collect::<Vec<_>>().join(" ");
+    assert!(
+        text.contains("drive · /cite D4") && text.contains("mail unavailable · changed"),
+        "{text}"
+    );
+    assert_eq!(text.matches("pages [1,3] · partial").count(), 1, "{text}");
+}
+
+#[test]
+fn typed_source_keys_are_consumed_once_without_pasting_the_command_into_the_turn() {
+    let (mut view, link, _) = asked("");
+    for bad in [
+        r#"{"kind":"mail","store":"email","attachmentId":"A\u001b42"}"#,
+        r#"{"kind":"drive","driveId":"D","path":"a","location":"hidden"}"#,
+        r#"{"kind":"sheet","documentId":"x","roomId":"y"}"#,
+        r#"{"kind":"chat","chatAttachmentId":"A42"}"#,
+        r#"{"kind":"board","wikiPageId":{"data":"hidden"}}"#,
+    ] {
+        view.session_mut().paste(&format!("/document {bad}"));
+        press(&mut view, Key::Enter);
+        assert!(view.session().assist().documents.is_empty(), "{bad}");
+    }
+    let mail = json!({"kind":"mail","store":"email","attachmentId":"A42"});
+    view.session_mut().paste(&format!("/document {mail}"));
+    press(&mut view, Key::Enter);
+    typed(&mut view, "/files");
+    press(&mut view, Key::Enter);
+    assert!(view.screen_text(100, 40).contains("A42"));
+    press(&mut view, Key::Enter);
+    assert!(view.session().assist().documents.is_empty());
+    view.session_mut().paste(&format!("/document {mail}"));
+    press(&mut view, Key::Enter);
+    let git = json!({"kind":"git","repositoryId":"R1","path":"a review.md","revision":"main"});
+    view.session_mut().paste(&format!("/document {git}"));
+    press(&mut view, Key::Enter);
+    typed(&mut view, "Compare these");
+    press(&mut view, Key::Enter);
+    let turns = assist_calls(&link, "turn");
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0]["text"], "Compare these");
+    assert!(!turns[0].contains_key("pasted"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&turns[0]["documents"]).unwrap(),
+        json!([mail, git])
+    );
+    assert!(view.session().assist().documents.is_empty());
+}

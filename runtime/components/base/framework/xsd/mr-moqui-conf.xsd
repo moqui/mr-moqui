@@ -1367,6 +1367,15 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="upload-calls-per-requester" type="non-neg-int-expandable" default="60"><xs:annotation><xs:documentation>Upload calls from one requester in an hour.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="document-reader">
+                    <xs:complexType>
+                        <xs:attribute name="max-bytes" type="non-neg-int-expandable" default="16777216"/>
+                        <xs:attribute name="result-chars" type="non-neg-int-expandable" default="12000"/>
+                        <xs:attribute name="max-concurrent" type="non-neg-int-expandable" default="4"/>
+                        <xs:attribute name="max-per-user" type="non-neg-int-expandable" default="2"/>
+                        <xs:attribute name="timeout-seconds" type="non-neg-int-expandable" default="30"/>
+                    </xs:complexType>
+                </xs:element>
                 <xs:element minOccurs="0" maxOccurs="1" name="rich-text-images">
                     <xs:annotation><xs:documentation>The limits of each user's rich-text images (ResourceServices
                         upload#RichTextImage, POST /richTextImage; SEC-CLI-92), counted from the moqui.resource.RichTextImage

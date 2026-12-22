@@ -250,7 +250,14 @@ fn append_in_tx(
             part_row.set("textValue", Value::string(text));
         }
         if let Some(data) = &part.data {
-            part_row.set("dataJson", Value::string(data.to_string()));
+            let bound;
+            let stored = if part.kind == "AgpkFile" && data.get("selection").is_some() {
+                bound = crate::assist::documents::bind(facade, conversation_id, data)?;
+                &bound
+            } else {
+                data
+            };
+            part_row.set("dataJson", Value::string(stored.to_string()));
         }
         if let Some(tool_call_id) = &part.tool_call_id {
             part_row.set("toolCallId", Value::string(tool_call_id));
@@ -2127,6 +2134,31 @@ impl Turn {
             }
         }
         compactor.settle_images(target, &frozen, &mut history, &mut request)?;
+        let access = tools::documents::Access::of(
+            &self.run.caps,
+            &self.policy,
+            |name| self.tool_off(name),
+            || self.offered.iter().any(|entry| entry.tool.spec().name == "source"),
+        );
+        if (self.run.surface == crate::prompt::Surface::Job || access.dev)
+            && (access.read || access.info || access.search)
+            && tools::documents::linked(&self.agent, self.run.surface)
+        {
+            crate::assist::documents::prepare(&self.facade, &self.user.user_id, &self.run.conversation_id, access.dev)?;
+        }
+        self.local.documents.send(
+            &mut request,
+            target,
+            tools::documents::Caller {
+                facade: &self.facade,
+                agent: &self.agent,
+                user: &self.user.user_id,
+                surface: self.run.surface,
+                run: &self.run_ref,
+                access,
+            },
+            |r| self::estimate(r, &history, target) <= window.budget && !image_tokens::over_limits(r, target),
+        );
         closed(self.closing.is_some(), &mut request);
         let mut message = quietly(|| -> Result<EntityValue, Error> {
             let mut row = facade.make_value(MESSAGE)?;
@@ -2644,6 +2676,7 @@ impl Turn {
                 self.run_ref.step_seq
             );
             let mut again = request.clone();
+            tools::documents::omit(&mut again);
             again.history.push(Message::assistant(reply.text.clone()));
             again.history.push(Message::user(json_mode::RETRY_NOTE));
             let llm = crate::facade(&self.factory);
@@ -3534,10 +3567,14 @@ impl Turn {
             format!("\nignored: {} (not arguments of {})", ignored.join(", "), call.name)
         };
         match outcome {
-            ToolOutcome::Done(result) => {
+            ToolOutcome::Done(mut result) => {
+                let document = self
+                    .local
+                    .documents
+                    .keep(&mut result, &call.provider_id, &call.tool_call_id);
                 // outside the read fence: an over-cap result is stored as the call's artifact, with the result
                 // (a page of an artifact is never stored as another: it fits the cap, else it is cut)
-                let (text, artifact) = if call.name == "data" && call.arguments.get("artifact").is_some() {
+                let (text, artifact) = if document || call.name == "data" && call.arguments.get("artifact").is_some() {
                     (spill.fit(&result.text), None)
                 } else {
                     spill.finish(&result.text)
@@ -3550,7 +3587,8 @@ impl Turn {
                 };
                 let (images, unkept) =
                     crate::images::store::keep(self.factory.resource(), &facade, &place, result.images);
-                let mut text = text + &unkept + &note;
+                // A document receipt is structured JSON, also consumed by the client's citation links.
+                let mut text = if document { text } else { text + &unkept + &note };
                 if let Some(told) = &result.told {
                     text.push('\n');
                     text.push_str(&told.text);

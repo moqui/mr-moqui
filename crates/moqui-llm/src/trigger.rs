@@ -237,6 +237,13 @@ fn store_state(facade: &EntityFacade, trigger_id: &str, fields: &[(&str, Value)]
 
 // ---- configuration ----
 
+fn attachment_cap() -> usize {
+    crate::tools::apps::factory()
+        .ok()
+        .and_then(|f| usize::try_from(crate::facade(&f).conf().assist.max_attachments).ok())
+        .unwrap_or_default()
+}
+
 /// `store#AgentTrigger`: create or change a trigger (AgentAdmin) and keep what fires it: the cron job (paused while the
 /// trigger is paused, its breaker open, or it is no cron trigger) and the link of its DataDocument to the trigger feed.
 fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
@@ -250,6 +257,7 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
         "cronExpression",
         "dataDocumentId",
         "instructions",
+        "documentsJson",
         "runAsUserId",
         "batchSeconds",
         "maxBatchEvents",
@@ -310,6 +318,9 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
                         format!("a trigger runs as an agent's service user or as yourself, not as {run_as}"),
                     ));
                 }
+            }
+            if let Some(raw) = text_of(&row, "documentsJson") {
+                crate::assist::documents::job_sources(&raw, attachment_cap())?;
             }
             if creating {
                 row.create(facade)?;
@@ -675,7 +686,17 @@ pub fn fire(factory: &Arc<ExecutionContextFactory>, trigger_id: &str, cause: &st
                 // a write its policy does not approve waits for the run-as user in the inbox
                 extra_caps.push(caps::APPROVAL_LINK.to_string());
             }
+            let attachments = if let Some(raw) = text_of(&row, "documentsJson") {
+                // A schedule can be fired by another user. Resolve the source on the worker after login.
+                crate::assist::documents::job_sources(&raw, attachment_cap())?
+                    .iter()
+                    .map(|source| crate::assist::documents::link(&facade, &user_id, source, ""))
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                Vec::new()
+            };
             let request = run::StartRequest {
+                attachments,
                 user_id,
                 agent_id: trigger.agent_id.clone(),
                 surface: Surface::Job,

@@ -645,8 +645,17 @@ pub fn editor_key(user_id: &str) -> String {
 /// Run `body` as within a tool an agent called, for the tests of what an editor key is for.
 #[cfg(any(test, feature = "test-support"))]
 pub fn as_agent<T>(body: impl FnOnce() -> T) -> T {
+    within_agent("test", body)
+}
+
+/// Source providers use the same AI exclusions as a tool on the originating screen.
+/// Preserve any agent and run that the tool invocation already established.
+pub(crate) fn within_agent<T>(agent_id: &str, body: impl FnOnce() -> T) -> T {
+    if for_agent() {
+        return body();
+    }
     let agent = RenderOrigin::Agent {
-        agent_id: "test".to_string(),
+        agent_id: agent_id.to_owned(),
         run_id: None,
     };
     let _origin = OriginGuard::install(agent, false);

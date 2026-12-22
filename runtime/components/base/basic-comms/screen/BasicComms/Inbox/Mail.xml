@@ -269,6 +269,18 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
 
+    <!-- The page supplies the thread. A tool argument cannot select a different one, even with no thread open. -->
+    <agent-tool name="mail_attachments" title="List attachments in the open Inbox thread" authz-action="view">
+        <description>List file names by message. Ask which file if ambiguous. The user chooses Ask Assist beside
+            an attachment to share it for reading.</description>
+        <actions><script><![CDATA[
+            // Only the following tab supplies the thread. run_tool.screen may name any URL.
+            const page = ec.service.sync().name("org.moqui.agent.AgentServices.get#PageState").disableAuthz().call()
+            const sources = ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js")
+            return sources.mailAttachments(page?.shown?.mailThread)
+        ]]></script></actions>
+    </agent-tool>
+
     <widgets>
         <render-mode>
             <text type="qvue" location="component://basic-comms/screen/BasicComms/Inbox/Mail.qvue" template="false"/>

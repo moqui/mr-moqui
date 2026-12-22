@@ -361,6 +361,7 @@ impl DelegateTask {
                     "string",
                     "async (default): you go on at once. wait: you go on when it ended",
                 ),
+                Property::optional("documents","array","Explicit linked document refs, e.g. [D7]. The worker must have access and receives new references."),
                 Property::optional(
                     "paths",
                     "array",
@@ -480,6 +481,20 @@ impl AgentTool for DelegateTask {
                 if let Some(refused) = refused.or_else(|| refused_to_read(class, &facade, &worker.agent_id)) {
                     return refused;
                 }
+                let refs = match args.get("documents") {
+                    None => &[][..],
+                    Some(Json::Array(refs))
+                        if refs.is_empty() || crate::assist::documents::may_transfer(&facade, ctx, refs) =>
+                    {
+                        refs.as_slice()
+                    }
+                    Some(_) => {
+                        return fails(
+                            "unavailable",
+                            "Only linked documents you can read may be given to a worker.",
+                        )
+                    }
+                };
                 let mut keys = paths.clone();
                 for registered in inventory::iter::<TaskAddsRegistration> {
                     match registered.adds.resolves(ctx, &giving) {
@@ -537,7 +552,20 @@ impl AgentTool for DelegateTask {
                         held: giving.writes,
                     },
                 };
-                let begun = match workers::start(&manager_id, &ask, limits_of(ctx)) {
+                let documents =
+                    match crate::assist::documents::transfer(&facade, &ctx.user.user_id, &conversation_id, refs) {
+                        Ok(parts) => parts,
+                        Err(_) => {
+                            return with_notes(
+                                fails(
+                                    "unavailable",
+                                    "Only linked documents of this conversation may be given to the worker.",
+                                ),
+                                &made,
+                            )
+                        }
+                    };
+                let begun = match workers::start_with_documents(&manager_id, &ask, limits_of(ctx), documents) {
                     Ok(begun) => begun,
                     Err(why) => return with_notes(fails("worker", why), &made),
                 };

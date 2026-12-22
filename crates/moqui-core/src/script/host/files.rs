@@ -749,16 +749,6 @@ fn bounded(number: f64, min: usize, max: usize, default: usize) -> usize {
     }
 }
 
-/// The bytes at `location`, or the error naming it, without throwing into the script.
-fn read_location(location: &str) -> Result<Result<Vec<u8>, crate::context::Error>, HostError> {
-    with_ec(|ec| {
-        ec.factory()
-            .resource()
-            .get(location)
-            .and_then(|found| found.read_bytes())
-    })
-}
-
 /// Log once per process that there is no PDF engine, so PDFs get no preview and no text.
 fn log_no_pdf_engine() {
     static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -777,10 +767,10 @@ fn files_pdf_preview(call: &mut Call<'_>) -> Result<Ret, HostError> {
         log_no_pdf_engine();
         return Ok(Ret::Value(Value::Null));
     }
-    let bytes = match read_location(&source)? {
+    let bytes = match read_at_most(&source, crate::document::max_bytes() as u64) {
         Ok(bytes) => bytes,
         Err(err) => {
-            tracing::error!(location = %source, "PDF preview not made: {err}");
+            tracing::error!(location = %source, "PDF preview not made: {err:?}");
             return Ok(Ret::Value(Value::Null));
         }
     };
@@ -812,10 +802,10 @@ fn files_sheet_preview(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let sheet_name = call.text_or_empty(1);
     let max_rows = call.number(2).unwrap_or_default();
     let max_cols = call.number(3).unwrap_or_default();
-    let bytes = match read_location(&location)? {
+    let bytes = match read_at_most(&location, SHEET_MAX_BYTES as u64) {
         Ok(bytes) => bytes,
         Err(err) => {
-            tracing::error!(location = %location, "spreadsheet preview not made: {err}");
+            tracing::error!(location = %location, "spreadsheet preview not made: {err:?}");
             return Ok(Ret::Value(Value::Null));
         }
     };
@@ -936,22 +926,33 @@ fn files_read_sheet(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 /// The bytes at `location`, read as a stream and refused once they pass `max`, so a large file is never read whole.
 fn read_at_most(location: &str, max: u64) -> Result<Vec<u8>, HostError> {
-    use std::io::Read as _;
-    let opened = with_ec(|ec| ec.factory().resource().open(location))?
-        .map_err(HostError::Context)?
-        .ok_or_else(|| HostError::message(format!("readSheet: no file at {location}")))?;
-    let mut bytes = Vec::new();
-    crate::resource::source::SourceReader::from(opened.source, 0)
-        .take(max.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|err| HostError::message(format!("readSheet: {location} could not be read: {err}")))?;
+    let bytes = read_prefix(location, max.saturating_add(1))?;
     if bytes.len() as u64 > max {
         return Err(HostError::message(format!(
-            "The spreadsheet is larger than {} KiB",
+            "The file is larger than {} KiB",
             max / 1024
         )));
     }
     Ok(bytes)
+}
+
+/// Read only a bounded prefix, even when storage gives no length.
+fn read_prefix(location: &str, max: u64) -> Result<Vec<u8>, HostError> {
+    use std::io::Read as _;
+    let opened = with_ec(|ec| ec.factory().resource().open(location))?
+        .map_err(HostError::Context)?
+        .ok_or_else(|| HostError::message(format!("No file at {location}")))?;
+    let mut bytes = Vec::new();
+    crate::resource::source::SourceReader::from(opened.source, 0)
+        .take(max)
+        .read_to_end(&mut bytes)
+        .map_err(|err| HostError::message(format!("{location} could not be read: {err}")))?;
+    Ok(bytes)
+}
+
+fn text_prefix(location: &str, max_chars: usize) -> Result<String, HostError> {
+    let bytes = read_prefix(location, (max_chars as u64).saturating_mul(4))?;
+    Ok(String::from_utf8_lossy(&bytes).chars().take(max_chars).collect())
 }
 
 /// The extensions of the spreadsheets [`files_extract_text`] reads. An xls is not read (`spreadsheet_guard.rs`).
@@ -979,12 +980,26 @@ fn files_extract_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
             "extractText needs a cacheKey of letters, digits, - and _",
         ));
     }
+    let max_chars = bounded(max_chars, 1, 1_000_000, 100_000);
+    let name = location.rsplit('/').next().unwrap_or("");
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    // A tighter input policy must apply even to a cache-only lookup. A period is never
+    // part of a caller-supplied key, so an unscoped lookup cannot name this entry.
+    let limited = extension == "pdf" || crate::document::office_text(&extension);
+    let cache_key = if limited {
+        format!("{cache_key}.{}.{max_chars}", crate::document::max_bytes())
+    } else {
+        cache_key
+    };
     let kept = format!("runtime://tmp/file-text/{cache_key}.txt");
     let none = format!("runtime://tmp/file-text/{cache_key}.none");
     let exists = |location: &str| with_ec(|ec| ec.factory().resource().get(location).is_ok_and(|found| found.exists()));
     if exists(&kept)? {
-        if let Ok(text) = read_location(&kept)? {
-            return Ok(Ret::Value(Value::string(String::from_utf8_lossy(&text).into_owned())));
+        if let Ok(text) = text_prefix(&kept, max_chars) {
+            return Ok(Ret::Value(Value::string(text)));
         }
     }
     if exists(&none)? {
@@ -993,46 +1008,49 @@ fn files_extract_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
     if cache_only {
         return Ok(Ret::Value(Value::Null));
     }
-    let max_chars = bounded(max_chars, 1, 1_000_000, 100_000);
-    let name = location.rsplit('/').next().unwrap_or("");
-    let extension = name
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_ascii_lowercase())
-        .unwrap_or_default();
     let extracted: Result<String, String> = if extension == "pdf" {
         if crate::screen::PdfRenderer::available() {
-            read_location(&location)?
-                .map_err(|err| err.message().to_string())
-                .and_then(|bytes| {
-                    crate::screen::PdfRenderer::preview(&bytes, false, 0, TEXT_PAGES, max_chars)
-                        .map(|preview| preview.text)
-                        .map_err(|err| err.message().to_string())
-                })
+            let bytes = read_at_most(&location, crate::document::max_bytes() as u64)?;
+            // A browser failure is temporary. Leave no marker so a later job can retry.
+            let preview = crate::screen::PdfRenderer::preview(&bytes, false, 0, TEXT_PAGES, max_chars)
+                .map_err(HostError::Context)?;
+            Ok(preview.text)
         } else {
             log_no_pdf_engine();
-            Ok(String::new())
+            // The engine may become available later. Do not leave a negative cache entry.
+            return Ok(Ret::Value(Value::string("")));
         }
     } else if SHEET_EXTENSIONS.contains(&extension.as_str()) {
-        let bytes = read_location(&location)?.map_err(|err| err.message().to_string());
-        match bytes.map(|bytes| sheet_text(&bytes, max_chars)) {
-            Ok(Ok(text)) => Ok(text),
-            Ok(Err(SheetTextError::Busy(err))) => {
+        let bytes = read_at_most(&location, SHEET_MAX_BYTES as u64)?;
+        match sheet_text(&bytes, max_chars) {
+            Ok(text) => Ok(text),
+            Err(SheetTextError::Busy(err)) => {
                 // not read for want of a slot: nothing is kept, so the next index run reads it again
                 return Err(HostError::message(format!(
                     "extractText: {location} not read now: {err}"
                 )));
             }
-            Ok(Err(SheetTextError::Unreadable(err))) | Err(err) => Err(err),
+            Err(SheetTextError::Unreadable(err)) => Err(err),
+        }
+    } else if crate::document::office_text(&extension) {
+        let bytes = read_at_most(&location, crate::document::max_bytes() as u64)?;
+        match crate::document::extracted_text(name, "", &bytes, max_chars) {
+            Err(reason @ ("busy" | "timeout" | "canceled" | "limit")) => {
+                return Err(HostError::message(format!(
+                    "extractText: {location} not read now: {reason}"
+                )))
+            }
+            result => result.map_err(str::to_owned),
         }
     } else if moqui_lib::resource::content_type_for_name(name).is_some_and(moqui_lib::resource::is_text_content_type) {
-        read_location(&location)?
-            .map_err(|err| err.message().to_string())
-            .map(|bytes| String::from_utf8_lossy(&bytes).chars().take(max_chars).collect())
+        Ok(text_prefix(&location, max_chars)?)
     } else {
         return Ok(Ret::Value(Value::string("")));
     };
     let text = match extracted {
-        Ok(text) => text.trim().to_string(),
+        Ok(text) if limited || SHEET_EXTENSIONS.contains(&extension.as_str()) => text.trim().to_string(),
+        // Plain text previews preserve indentation and line breaks.
+        Ok(text) => text,
         Err(err) => {
             tracing::error!(location = %location, "text not extracted: {err}");
             String::new()
@@ -1317,6 +1335,21 @@ fn files_check_grant(call: &mut Call<'_>) -> Result<Ret, HostError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_text_prefix_honors_character_and_stream_limits() {
+        let ctx = crate::context::ExecutionContextFactory::test_context();
+        let _entered = ctx.enter();
+        let dir = ScratchDir::new("file-text");
+        let path = dir.0.join("sample.txt");
+        let text = "📝é report";
+        std::fs::write(&path, text).unwrap();
+        let location = format!("file://{}", path.display());
+        assert_eq!(text_prefix(&location, 2).unwrap(), "📝é");
+        assert_eq!(read_prefix(&location, 4).unwrap(), "📝".as_bytes());
+        assert!(read_at_most(&location, 4).is_err());
+        assert_eq!(read_at_most(&location, text.len() as u64).unwrap(), text.as_bytes());
+    }
 
     /// A source whose bytes fail part way, as a file whose storage goes away while it is read.
     struct FailingSource;

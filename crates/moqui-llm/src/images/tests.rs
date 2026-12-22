@@ -620,7 +620,7 @@ fn a_pdf_without_a_browser_says_what_to_do() {
             ("conversationId", "C1"),
         ],
     );
-    let data = json!({"userId": USER, "mediaType": "application/pdf", "fileName": "scan.pdf"}).to_string();
+    let data = json!({"userId": USER, "mediaType": "application/pdf", "fileName": "scan.pdf","location":"dbresource://scan.pdf","size":4}).to_string();
     let mut part = bed.facade.make_value("moqui.agent.AgentArtifactPart").unwrap();
     part.set("agentArtifactId", Value::string("900"));
     part.set("partSeq", Value::I64(1));
@@ -644,6 +644,98 @@ fn a_pdf_without_a_browser_says_what_to_do() {
             &crate::provider::CancelToken::new(),
         )
     };
+    assert!(read(USER).unwrap().is_none(), "unsent draft");
+    let mut message = bed.facade.make_value(crate::run::MESSAGE).unwrap();
+    for (key, value) in [
+        ("agentMessageId", "pdf"),
+        ("userId", USER),
+        ("conversationId", "C2"),
+        ("role", "user"),
+    ] {
+        message.set(key, Value::string(value));
+    }
+    message.create(&bed.facade).unwrap();
+    let mut sent = bed.facade.make_value(crate::run::PART).unwrap();
+    sent.set("agentMessageId", Value::string("pdf"));
+    sent.set("partSeq", Value::I64(1));
+    sent.set("partKindEnumId", Value::string("AgpkFile"));
+    sent.set("fileLocation", Value::string("dbresource://scan.pdf"));
+    sent.create(&bed.facade).unwrap();
+    assert!(read(USER).unwrap().is_none(), "file part in another conversation");
+    message.set("conversationId", Value::string("C1"));
+    message.update(&bed.facade).unwrap();
     assert_eq!(read(USER).unwrap_err().code, "no_pdf_reader");
     assert!(read("another").unwrap().is_none());
+}
+
+/// Exercise the actual catalog, result writer, and next provider request. Document bodies are ephemeral.
+#[test]
+fn document_read_reaches_the_model_once_and_only_the_receipt_is_replayed() {
+    let bed = bed("document", "");
+    let _entered = bed.ctx.enter();
+    let conversation = turn(&bed, None, &json!({}));
+    let upload = crate::assist::files::attach(
+        bed.factory.resource(),
+        &bed.facade,
+        USER,
+        Some(&conversation),
+        "values.txt",
+        "text/plain",
+        b"test-value-852",
+    )
+    .unwrap();
+    let reference = upload["ref"].as_str().unwrap().to_owned();
+    let field = reference.as_str();
+    let legacy = |user: &str| {
+        crate::assist::files::read_text(bed.factory.resource(), &bed.facade, user, &conversation, field).unwrap()
+    };
+    assert_eq!(legacy(USER), None, "legacy data cannot see an unsent draft");
+    {
+        let open = |user: &str, id: &str, reference: &str| {
+            crate::assist::documents::open(&bed.facade, user, id, reference, None, false)
+        };
+        assert!(open(USER, &conversation, field).is_err(), "unsent draft");
+        assert!(open(USER, &conversation, &field.replacen('F', "D", 1)).is_err());
+        assert!(open(USER, "other", field).is_err());
+        assert!(open("other", &conversation, field).is_err());
+    }
+    let result = Step::Tool {
+        id: "read-file".into(),
+        name: "run_tool".into(),
+        arguments: json!({"name":"document_read", "parameters":{"ref":field}}).to_string(),
+        pieces: 1,
+    };
+    let answer = || fake::Reply::steps(vec![Step::Text("Done.".into()), Step::Finish("stop".into())]);
+    fake::script(
+        &bed.endpoint,
+        vec![
+            fake::Reply::steps(vec![result, Step::Finish("tool_calls".into())]),
+            answer(),
+            answer(),
+        ],
+    );
+    let send = |attachments| {
+        let request = StartRequest {
+            user_id: USER.into(),
+            text: "Look again".into(),
+            conversation_id: Some(conversation.clone()),
+            attachments,
+            ..StartRequest::default()
+        };
+        let started = start_run(&bed.factory, &request).unwrap();
+        assert_eq!(
+            wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+            RunState::Completed
+        );
+        fake::requests(&bed.endpoint).last().unwrap()["messages"].to_string()
+    };
+    let body = send(vec![upload]);
+    assert!(body.contains("test-value-852"), "{body}");
+    assert_eq!(legacy(USER).as_deref(), Some("test-value-852"));
+    assert_eq!(legacy("other"), None);
+    let history = send(vec![]);
+    assert!(
+        history.contains("documentRef") && !history.contains("test-value-852"),
+        "{history}"
+    );
 }

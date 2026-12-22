@@ -21,6 +21,7 @@ pub mod cluster;
 pub mod comms;
 pub mod context;
 pub mod devtools;
+pub mod document;
 pub mod drain;
 pub mod edge;
 pub use moqui_entity::driver;

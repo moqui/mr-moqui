@@ -80,6 +80,8 @@ feature("an entity opens as the data sheet of a workbook, read a rectangle at a 
         const opened = call("calcOpen", {sourceJson: JSON.stringify(source), columnsJson: JSON.stringify(["enumId", "description", "enumTypeId"]),
             sortJson: JSON.stringify([{field: "enumId", dir: "asc"}])}, "post")
         const roomId = opened.json.roomId
+        const preview = ec.service.sync().name("org.moqui.resource.DocumentServices.read#Document")
+            .parameter("source", {kind: "sheet", roomId}).call()
         const sheet = (opened.json.sheets || [])[0] || {}
         const cells = call("calcCells", {roomId, sheet: 0, row: 1, column: 1, width: 3, height: 3})
         const texts = (cells.json.texts || []).map(text => text.row + ":" + text.column + "=" + text.text)
@@ -93,12 +95,14 @@ feature("an entity opens as the data sheet of a workbook, read a rectangle at a 
         login("john.doe")
         call("calcClose", {roomId}, "post")
         const closed = call("calcCells", {roomId, sheet: 0, row: 1, column: 1, width: 3, height: 3})
-        return {opened, sheet, cells, texts, tooMany, exported, others, closed}
+        return {opened, sheet, cells, texts, tooMany, exported, others, closed, preview}
     },
-    then({opened, sheet, cells, texts, tooMany, exported, others, closed}) {
+    then({opened, sheet, cells, texts, tooMany, exported, others, closed, preview}) {
         opened.status == 200
         !opened.json.errors
         !!opened.json.roomId
+        preview.result.parts.some(p => p.text.includes("Enumeration"))
+        !preview.result.parts.some(p => p.text.includes(opened.json.roomId))
         sheet.name == "Enumeration"
         sheet.data === true
         sheet.columns == 3

@@ -315,10 +315,12 @@ along with this software (see the LICENSE.md file). If not, see
             member with no user; a failed check counts as outside), whose messages are not sent to an agent's model, the
             rule the chat agent follows (crates/moqui-llm/src/chat.rs). For a read (forRead, the default) by a remote chat
             member's user (docs/ai/Assist.md "Remote members"), also every room but those of its open turns
-            (RemoteAgentServices.get#TurnRooms). None when the context works for no agent.</description>
+            (RemoteAgentServices.get#TurnRooms). A document selection or citation open sets forAgent to apply the
+            same exclusions before or outside a run. Otherwise none when the context works for no agent.</description>
         <in-parameters>
             <parameter name="chatRoomIdList" type="List"/>
             <parameter name="forRead" type="Boolean" default="true"/>
+            <parameter name="forAgent" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="hiddenRoomIdList" type="List"/>
@@ -326,7 +328,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script><![CDATA[
             hiddenRoomIdList = []; reasonByRoom = {}
-            if (!ec.user.agentId || !chatRoomIdList || !chatRoomIdList.length) return
+            if ((!ec.user.agentId && !forAgent) || !chatRoomIdList || !chatRoomIdList.length) return
             const ids = Array.from(new Set(Array.from(chatRoomIdList).map(String)))
             for (const row of ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', 'in', ids).condition('encrypted', 'Y')
                     .selectField('chatRoomId').disableAuthz().list()) reasonByRoom[row.chatRoomId] = 'encryptedRoom'

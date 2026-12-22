@@ -476,3 +476,57 @@ fn a_streamed_completion_reaches_entities_only_inside_the_lend() {
     assert!(texts > 1, "{texts} texts");
     assert_eq!(lends, 2, "one attempt: its admission and its row");
 }
+
+/// A text-only model receives the document text through the same checked schema as an image task.
+#[test]
+fn document_extract_reads_rtf_and_workbook_values() {
+    use serde_json::json;
+
+    let conf = CONF.replace("script-fake", "document-extract-fake");
+    let context = ExecutionContextFactory::test_context_with_conf(&conf);
+    let facade = moqui_core::testing::open();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    crate::provider::fake::clear("document-extract-fake");
+    let extract = |name: &str, bytes: &[u8], input| {
+        let file = crate::task_file::Given {
+            name: name.into(),
+            bytes: bytes.into(),
+        };
+        crate::ai_task::extract(
+            context.factory(),
+            &facade,
+            input,
+            Some(&file),
+            "",
+            &json!({"total":"Amount"}),
+            false,
+        )
+    };
+    let rtf = br"{\rtf1\ansi Total 12.50\par}";
+    let results = extract("receipt.rtf", rtf, json!({})).unwrap();
+    assert!(results.get("total").is_some());
+    let rejected = extract("receipt.rtf", rtf, json!({"pages":"1-2"}))
+        .unwrap_err()
+        .to_string();
+    assert!(rejected.contains("PDF only"), "{rejected}");
+    let book = include_bytes!("../../moqui-calc/src/testdata/formulas.ods");
+    let workbook = extract("costs.ods", book, json!({}));
+    let sent = crate::provider::fake::requests("document-extract-fake");
+    assert!(sent[0]["messages"][0]["text"].as_str().unwrap().contains("Total 12.50"));
+    match workbook {
+        Ok(values) => {
+            assert!(values.get("total").is_some());
+            assert_eq!(sent.len(), 2);
+            assert!(sent[1]["messages"][0]["text"].as_str().unwrap().contains("120.5"));
+        }
+        Err(error) => {
+            // moqui-llm built alone does not enable the optional workbook reader.
+            assert!(error.to_string().contains("featureOff"), "{error}");
+            assert_eq!(sent.len(), 1);
+        }
+    }
+    for request in sent {
+        assert_eq!(request["schema"]["properties"]["values"]["required"], json!(["total"]));
+    }
+}

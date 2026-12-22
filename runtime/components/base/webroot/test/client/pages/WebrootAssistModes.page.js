@@ -665,9 +665,11 @@ test("what a component shows is told by itself while the agent works, by the tab
     app.mount(at);
     const told = async (unsaved) => {
         calls = [];
+        const before = assist.stateTimer;
         shown.unsaved = unsaved;
-        await Vue.nextTick();
-        await new Promise((resolve) => setTimeout(resolve, 600));
+        await settle();
+        // Only a change queued by the component has a debounce to wait through.
+        if (assist.stateTimer !== before) await new Promise((resolve) => setTimeout(resolve, 600));
         return made("context").map((one) => [one.stateOnly, one.contextVersion]);
     };
     Object.assign(s.convo, { conversationId: "C1", activeRunId: null, contextVersion: 4, follow: { clientId: "tab-a", contextVersion: 4, following: true } });

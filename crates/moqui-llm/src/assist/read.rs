@@ -215,6 +215,7 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             // the user lets a Vue SFC canvas open other sites and show their images (ASSIST_CANVAS_EXTERNAL)
             "canvasExternal": canvas_external(&caller.user_id),
             "attachments": true,
+            "documents": true,
             // dictation through the model bound to transcribe; else the browser's speech API only when the admin allows it
             "transcribe": transcribe,
             "browserDictation": !transcribe && conf.assist.browser_dictation,
@@ -242,9 +243,10 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             // the user's Turns allowed, else the conf's (an agent may set its own)
             "maxSteps": crate::turns::user_turns(&caller.user_id, &conf.limits).unwrap_or(conf.limits.max_steps),
             "maxRunSeconds": conf.limits.max_run_seconds,
-            "maxAttachmentBytes": conf.assist.max_attachment_bytes,
+            "maxAttachmentBytes": super::files::attachment_limit(&conf.assist),
             "maxAttachments": conf.assist.max_attachments,
             "attachmentTypes": conf.assist.attachment_types,
+            "attachmentExtensions": moqui_core::document::media_types(),
             "maxAudioBytes": conf.assist.max_audio_bytes,
             "maxTextActionChars": conf.assist.max_text_action_chars,
         },
@@ -635,6 +637,9 @@ pub(crate) fn part_json(
         }
         "AgpkFile" => {
             let data = json_field(part, "dataJson");
+            if let Some(kind) = data.get("document") {
+                return json!({"part":seq,"kind":"document","ref":data["ref"],"fileName":kind,"reasonCode":data["reasonCode"]});
+            }
             json!({
                 "part": seq,
                 "kind": "file",

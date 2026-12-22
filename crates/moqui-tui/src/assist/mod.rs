@@ -33,6 +33,14 @@ pub mod workers;
 
 pub use state::{Follow, Thread};
 
+/// Both conversation uploads and linked sources may have citations.
+pub(crate) fn document_reference(reference: &str) -> bool {
+    let Some(id) = reference.strip_prefix(['D', 'F']) else {
+        return false;
+    };
+    !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
 /// The pane's columns when it docks, and the room the canvas keeps beside it: it docks while the canvas stays md.
 pub const PANE_WIDTH: u16 = 48;
 
@@ -63,6 +71,8 @@ pub enum Act {
     Tasks,
     Agent,
     Follow,
+    /// Toggle a document in the next turn, from a search or the pending list.
+    Document(BTreeMap<String, String>),
     /// The modes to choose from, and one chosen.
     Modes,
     Mode(String),
@@ -127,6 +137,7 @@ pub struct Bootstrap {
     pub judges: BTreeMap<String, Judge>,
     pub screen_follow: bool,
     pub max_chars: usize,
+    pub max_attachments: Option<usize>,
 }
 
 impl Bootstrap {
@@ -185,6 +196,9 @@ impl Bootstrap {
             judges,
             screen_follow: flag("screenFollow").unwrap_or(true),
             max_chars,
+            max_attachments: value["limits"]["maxAttachments"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok()),
         }
     }
 }
@@ -218,6 +232,8 @@ pub struct Assist {
     pub asked: BTreeMap<String, Asked>,
     /// What was pasted into the message being written.
     pub pasted: Vec<String>,
+    /// Only typed source keys for documents explicitly selected for the next turn.
+    pub documents: Vec<BTreeMap<String, String>>,
     /// What was pasted into the answer or the rejection being written.
     pub card_pasted: Vec<String>,
     /// The user was told what Auto-approve is, in this session.

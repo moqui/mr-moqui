@@ -622,16 +622,20 @@ impl Default for AssistConf {
             max_attachments: 5,
             attachment_types: [
                 "text/*",
-                "application/json",
-                "application/xml",
-                "application/pdf",
+                "application/x-yaml",
+                "application/x-zip-compressed",
+                "application/x-gzip",
+                "application/csv",
                 "image/png",
                 "image/jpeg",
                 "image/gif",
                 "image/webp",
             ]
-            .iter()
-            .map(|kind| (*kind).to_string())
+            .into_iter()
+            .chain(moqui_core::document::media_types().into_values())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .map(str::to_string)
             .collect(),
             max_audio_bytes: 10 * 1024 * 1024,
             browser_dictation: false,

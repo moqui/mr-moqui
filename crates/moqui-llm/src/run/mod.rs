@@ -98,6 +98,7 @@ pub const MAX_ATTEMPTS: i64 = 3;
 /// (a lost run writes nothing more and leaves its state alone), and the lease generation this node holds it at
 /// ([`lease::claim_generation`]; [`NO_GENERATION`] until a claim sets it).
 pub(crate) struct LocalRun {
+    documents: crate::tools::documents::Recent,
     pub(crate) cancel: CancelToken,
     pub(crate) busy: AtomicBool,
     pub(crate) lost: AtomicBool,
@@ -116,6 +117,7 @@ impl Default for LocalRun {
 impl LocalRun {
     fn at(generation: i64) -> Self {
         Self {
+            documents: Default::default(),
             cancel: CancelToken::default(),
             busy: AtomicBool::new(false),
             lost: AtomicBool::new(false),
@@ -702,11 +704,7 @@ pub fn start_run(factory: &Arc<ExecutionContextFactory>, request: &StartRequest)
         // agent whose tool policy pins one of them (the dev agent; another an admin opts in)
         let dev_agent = || {
             quietly(|| crate::tools::ToolPolicy::load(&facade, &agent.agent_id))
-                .map(|policy| {
-                    ["artifact", "source", "check", "propose_edit"]
-                        .iter()
-                        .any(|tool| policy.pins(tool))
-                })
+                .map(|policy| policy.dev_agent())
                 .unwrap_or(false)
         };
         if moqui_core::devtools::dev_aide_user(factory, &request.user_id) && dev_agent() {

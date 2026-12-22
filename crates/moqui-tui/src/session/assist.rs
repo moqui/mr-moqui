@@ -380,10 +380,12 @@ impl Session {
                 self.assist.thread.context_version = version;
                 self.assist.serial += 1;
                 self.assist.queue.clear();
+                self.assist.documents.clear();
                 self.timers.remove(&Timer::Assist);
                 self.assist.focused = true;
                 self.assist.area = Area::Composer;
             }
+            Act::Document(source) => self.toggle_document(source),
             Act::History => self.assist_call(
                 "conversations",
                 "conversations",
@@ -924,6 +926,10 @@ impl Session {
             // written in the composer here, but for what was pasted into it
             ("typed".to_string(), "true".to_string()),
         ]);
+        let documents = std::mem::take(&mut self.assist.documents);
+        if !documents.is_empty() {
+            params.insert("documents".to_string(), serde_json::json!(documents).to_string());
+        }
         let pasted: Vec<String> = std::mem::take(&mut self.assist.pasted);
         if !pasted.is_empty() {
             params.insert("pasted".to_string(), serde_json::json!(pasted).to_string());
@@ -1153,6 +1159,7 @@ impl Session {
                     self.assist.thread.take_follow(follow, &client);
                 }
             }
+            "documentFiles" | "document" => self.document_reply(lane, &value),
             "conversations" => {
                 let items = value
                     .get("conversations")

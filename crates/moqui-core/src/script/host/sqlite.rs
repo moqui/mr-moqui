@@ -90,7 +90,80 @@ fn read(source: &Value, wal: &Value, queries: &Value, limits: &Value) -> Result<
 }
 
 #[cfg(feature = "sqlite")]
+pub(crate) use native::document;
+#[cfg(not(feature = "sqlite"))]
+pub(crate) fn document(_: &[u8], _: &mut crate::document::Document) -> Result<(), &'static str> {
+    Err("featureOff")
+}
+
+#[cfg(feature = "sqlite")]
 mod native {
+    /// Enumerate ordinary tables, and read only a selected table by its verified name.
+    /// Never run a caller's SQL or return blobs, virtual tables, views or schema definitions.
+    pub(crate) fn document(bytes: &[u8], doc: &mut crate::document::Document) -> Result<(), &'static str> {
+        use serde_json::json;
+        let dir = scratch().map_err(|_| "unavailable")?;
+        let path = dir.0.join("data.db");
+        copy_to(&path, &Value::Bytes(bytes.to_vec()), bytes.len() as u64, "file").map_err(|_| "unavailable")?;
+        let conn = open(&path, Instant::now() + Duration::from_secs(5)).map_err(|_| "malformed")?;
+        conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, 1_000_000)
+            .map_err(|_| "limit")?;
+        // Use the pragma directly. A file can contain a view named pragma_table_list.
+        let mut names = conn.prepare("PRAGMA main.table_list").map_err(|_| "malformed")?;
+        let mut entries = names.query([]).map_err(|_| "malformed")?;
+        let mut tables = Vec::new();
+        while let Some(row) = entries.next().map_err(|_| "malformed")? {
+            let name: String = row.get(1).map_err(|_| "malformed")?;
+            let kind: String = row.get(2).map_err(|_| "malformed")?;
+            if kind == "table" && !name.to_ascii_lowercase().starts_with("sqlite_") {
+                tables.push(name);
+                if tables.len() > 1000 {
+                    return Err("limit");
+                }
+            }
+        }
+        tables.sort_unstable();
+        doc.views.push("rows");
+        for name in &tables {
+            doc.outline.push(json!({"table":name}));
+        }
+        if doc.info {
+            return Ok(());
+        }
+        let name = doc.range["table"]
+            .as_str()
+            .filter(|s| tables.iter().any(|t| t == s))
+            .ok_or("invalidRange")?
+            .to_owned();
+        let sql = format!("SELECT * FROM main.\"{}\" LIMIT 10001", name.replace('"', "\"\""));
+        let mut stmt = conn.prepare(&sql).map_err(|_| "malformed")?;
+        let fields: Vec<_> = stmt.column_names().take(26).map(str::to_owned).collect();
+        if stmt.column_count() > 26 {
+            doc.warn("Only the first 26 columns are shown.")
+        }
+        let mut rows = stmt.query([]).map_err(|_| "malformed")?;
+        let mut i = 0;
+        while let Some(row) = rows.next().map_err(|_| "malformed")? {
+            i += 1;
+            if i > 10000 {
+                doc.warn("Only the first 10000 rows were inspected.");
+                break;
+            }
+            let mut values = serde_json::Map::new();
+            for (n, k) in fields.iter().enumerate() {
+                let value = match row.get_ref(n).map_err(|_| "malformed")? {
+                    ValueRef::Blob(_) => json!("[blob omitted]"),
+                    v => moqui_lib::json::to_json(&cell(v)),
+                };
+                values.insert(k.clone(), value);
+            }
+            if !doc.push(json!({"table":name,"rows":[i,i]}), "rows", json!([values])) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     use std::io::{Read, Write};
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};

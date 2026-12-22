@@ -51,6 +51,15 @@ pub(crate) struct Ask<'a> {
 ///
 /// The text to give the model: no manager run, a worker's run, or the start refused.
 pub(crate) fn start(manager_id: &str, ask: &Ask<'_>, limits: RunLimits) -> Result<Started, String> {
+    start_with_documents(manager_id, ask, limits, Vec::new())
+}
+
+pub(crate) fn start_with_documents(
+    manager_id: &str,
+    ask: &Ask<'_>,
+    limits: RunLimits,
+    attachments: Vec<Json>,
+) -> Result<Started, String> {
     let factory = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
         .ok_or_else(|| "There is no server context to start the worker in.".to_string())?;
     let facade = factory
@@ -73,6 +82,7 @@ pub(crate) fn start(manager_id: &str, ask: &Ask<'_>, limits: RunLimits) -> Resul
     })
     .map_err(|error| format!("The worker's mode could not be read: {error}"))?;
     let request = StartRequest {
+        attachments,
         user_id: run.user_id.clone(),
         agent_id: ask.worker_id.to_string(),
         conversation_id: ask.conversation_id.map(str::to_string),

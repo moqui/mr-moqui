@@ -380,6 +380,52 @@ The administration services (`find#`, `store#` and `delete#` of `VoiceTrunk`, `P
 
 Files in drives (`FileServices`), wiki pages (`WikiServices`), spreadsheets, rich-text images, co-edited documents, and the DAV server's address. `FileServices` and `WikiServices` are inline actions; the rest are Rust. A git-backed drive or wiki space keeps versions as commits ([Revision-Management](../data/Revision-Management.md)).
 
+### DocumentServices
+
+The internal services `get#DocumentInfo`, `read#Document` and `search#Document` take a `source` map. The
+dispatcher `DocumentSourceServices.open#DocumentSource` resolves it as the caller. No location or credentials
+are accepted. `DocumentSourceServices.find#DocumentFiles` takes `text` and returns up to 20 eligible Files hits.
+
+| `kind` | Keys and scope |
+| --- | --- |
+| `drive` | `driveId`, `path`, optional `versionName` under the drive's access rules |
+| `mail` | `store` (`email` or `internal`), `attachmentId` in the mounted Inbox provider |
+| `wiki` | `wikiPageId` and optional `versionName` for committed text, or `attachment` for a current page attachment. Room exclusions apply even before an agent run. Saved boards describe visible shapes at that revision. |
+| `git` | `repositoryId`, `path` and optional `revision` in a hosted repository. Use the owning drive or wiki for their repositories. |
+| `record` | `providerId: "invoice"`, `recordId`, `recordContentId` under the invoice provider's checks |
+| `sheet`, `board` | `documentId` or `roomId` for a CalcGrid JSON preview (top three rows and up to 30 columns from the first 20 visible sheets), `wikiPageId` for the live board's visible shapes as text |
+| `transcript` | One of `callSessionId`, `callRecordingId`, `fileTranscriptId` for a completed, retained transcript. Authorized call readers get `needsTranscript` when none is available. Files jobs require the requester and unchanged source content. |
+| `statement` | `driveId`, `path`, `paymentMethodId` and `formatEnumId` (`SifOfx`, `SifBai2` or `NachaReturn`) through Mantle |
+
+Uploads, room attachments and Dev worktree files use Assist's own conversation checks. See
+[Reading documents](../ai/Assist.md#reading-documents). The three services return `result` with a version,
+format, views, coverage, warnings, `nextCursor` and either `outline` or ordered `parts`. Each part has an `at`
+locator and a `cite` ID. `image` is a one-based index into the separate `images` output. Check `reasonCode`
+before using a result. A missing or denied source returns `unavailable`. Pass `version` for follow-up reads
+to detect replacement (`changed`). A cursor expires in 15 minutes and binds the source, version, caller and
+arguments. Supply the original request plus `cursor` to continue.
+
+`range` selects one domain. Counts start at one and both endpoints are included, except `timeMs`, which is a
+half-open interval from zero. Use `limit` for fewer parts and `maxChars` for less text. `search#Document` takes
+`query` and optional `caseSensitive`. It returns one snippet per matching part. A read accepts `view` of `auto`,
+`text`, `image`, `rows` or `transcript` where available.
+
+| Input | Selectors and fidelity |
+| --- | --- |
+| Plain text, Markdown, source, JSON, XML, YAML, logs, CSV and TSV | `lines:[1,10]` or logical delimited `rows:[1,10]`. HTML and EPUB skip directly hidden content. They do not evaluate external stylesheets. |
+| PDF, PNG, JPEG, WebP, GIF, BMP, TIFF, HEIC and HEIF | `pages:[2,3]` for PDF. PDF requires the server's PDF engine, pictures require image support and HEIC/HEIF require `heic`. First frame or image only. |
+| XLSX, XLSM, XLSB, ODS | `sheet:"Prices"` or visible `sheetIndex:1`, `cells:"A2:E10"`. Saved values, no recalculation. Requires `xlsx`. |
+| DOCX, ODT, RTF, EPUB, PPTX, ODP | `section` and `paragraphs` for body text (paragraphs only for RTF), `slides` for slide text. Slide notes and hidden slides require `includeNotes` and `includeHidden` respectively. Layout and embedded graphics can be omitted. |
+| EML, MBOX, ZIP, TAR, GZIP, TGZ | Select `message` or one listed `member` ID, then pass `childRange` for the member. No extraction to disk. |
+| ICS, VCF, transcript text, EDI | `section` for an event or contact, `timeMs` for timestamped text, `segments` for X12, EDIFACT and iTrade. No imports or transcription. |
+| SQLite | With `sqlite`, select an ordinary `table` by name from the outline and optionally `rows`. The preview omits blobs and inspects at most 10,000 rows. |
+| DOC, PPT, XLS, MSG | Export a copy as DOCX, PPTX, XLSX or EML respectively. See the [decision](../../plans/Document-Legacy-Review.md). |
+
+The default `resource-facade/document-reader` settings allow 16 MiB, 30 seconds, two concurrent reads per
+user and four per server. Results have at most 12,000 characters, 100 parts or 20 hits, 26 columns per tabular part and five
+images. The reader bounds work at two million decoded characters or 200 PDF pages, and containers at
+1,000 members and 64 MiB expanded across the parent and child. Source and model limits may be smaller.
+
 ### FileServices
 
 A drive is a tree of files with members and permissions; every user has a personal drive.

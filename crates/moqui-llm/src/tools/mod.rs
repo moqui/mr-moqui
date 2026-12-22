@@ -39,6 +39,7 @@ pub mod data;
 pub mod dates;
 pub mod delegate;
 pub mod discover;
+pub(crate) mod documents;
 pub mod format;
 pub mod lazy;
 pub mod live;
@@ -490,6 +491,16 @@ pub struct ToolInput {
 pub trait AgentTool: Send + Sync {
     fn spec(&self) -> &ToolSpec;
 
+    /// The Dev Assist source tool alone can open a workspace selection in this session's tree.
+    fn workspace_document(
+        &self,
+        _user: &str,
+        _conversation: &str,
+        _selection: &Json,
+    ) -> Option<moqui_core::document::Source> {
+        None
+    }
+
     /// The name an agent's policy rules know it by: its own, or that of a part of a tool which a rule offers alone
     /// ([`data::RESULTS`]).
     fn policy_name(&self) -> &str {
@@ -684,6 +695,13 @@ pub struct ToolPolicy {
 }
 
 impl ToolPolicy {
+    /// Agents opt in to Dev AIDE by pinning at least one development tool.
+    pub(crate) fn dev_agent(&self) -> bool {
+        ["artifact", "source", "check", "propose_edit"]
+            .iter()
+            .any(|tool| self.pins(tool))
+    }
+
     /// Whether nothing the agent does under these rules changes anything: each rule allows no more than a read, up to one
     /// that fits every tool. Without that last one, a tool no rule names is offered whatever it does.
     pub fn only_reads(&self) -> bool {

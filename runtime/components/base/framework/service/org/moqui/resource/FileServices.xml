@@ -656,6 +656,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="includeArchived" type="Boolean" default="false"/>
             <parameter name="includeUsage" type="Boolean" default="false"/>
+            <parameter name="skipPersonalCreation" type="Boolean" default="false"/>
             <parameter name="includeRecordsUsage" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
@@ -667,7 +668,7 @@ along with this software (see the LICENSE.md file). If not, see
             personalDriveId = null
             const userId = ec.user.userId
             if (!userId) return
-            personalDriveId = ec.service.sync().name('org.moqui.resource.FileServices.ensure#PersonalDrive').call().driveId
+            if (!skipPersonalCreation) personalDriveId = ec.service.sync().name('org.moqui.resource.FileServices.ensure#PersonalDrive').call().driveId
             const cf = ec.entity.conditionFactory
             const groups = Array.from(ec.user.getUserGroupIdSet() || [])
             const memberIds = new Set()
@@ -682,6 +683,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameter('driveId', row.driveId).call()
                 if (!access.drive || access.level < 1) continue
                 const drive = access.drive
+                if (skipPersonalCreation && drive.driveKindEnumId === "RdkPersonal" && access.isOwner) personalDriveId = row.driveId
                 let usedBytes = null
                 if (includeUsage && (drive.driveKindEnumId !== 'RdkRecords' || includeRecordsUsage)) {
                     try { usedBytes = ec.resource.getTreeSize(drive.rootLocation) }
@@ -944,9 +946,9 @@ along with this software (see the LICENSE.md file). If not, see
                 if (contentType.startsWith('video/')) return 'video'
                 if (contentType.startsWith('audio/')) return 'audio'
                 if (ext === 'pdf') return 'pdf'
-                if (['xls', 'xlsx', 'ods', 'csv'].includes(ext)) return 'spreadsheet'
+                if (['xls', 'xlsx', 'xlsb', 'xlsm', 'ods', 'csv'].includes(ext)) return 'spreadsheet'
                 if (['ppt', 'pptx', 'odp'].includes(ext)) return 'presentation'
-                if (['doc', 'docx', 'odt', 'rtf'].includes(ext)) return 'document'
+                if (['doc', 'docx', 'odt', 'rtf', 'epub'].includes(ext)) return 'document'
                 if (['zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'tar'].includes(ext)) return 'archive'
                 if (contentType.startsWith('text/') || ['md', 'txt', 'json', 'xml', 'yaml', 'yml', 'csv'].includes(ext)) return 'text'
                 return 'other'
@@ -1041,6 +1043,7 @@ along with this software (see the LICENSE.md file). If not, see
             search's filter on every branch, and each hit is checked again.</description>
         <in-parameters>
             <parameter name="text"/>
+            <parameter name="skipPersonalCreation" type="Boolean" default="false"/>
             <parameter name="retrieval" default-value="lexical"><description>lexical (the words, newest first), or hybrid (by
                 meaning too, best match first, where an embedding model is set up and a text is given)</description></parameter>
             <parameter name="driveId"/>
@@ -1082,7 +1085,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (String(path.split('/')[0]).toLowerCase() === '.trash' && !access.isOwner) return
                 drives[driveId] = Object.assign({}, access.drive, {level: access.level})
             } else {
-                for (const drive of ec.service.sync().name('org.moqui.resource.FileServices.get#UserDrives').parameter('includeUsage', false).call().driveList)
+                for (const drive of ec.service.sync().name('org.moqui.resource.FileServices.get#UserDrives').parameters({includeUsage: false, skipPersonalCreation}).call().driveList)
                     drives[drive.driveId] = drive
             }
             const now = Number(ec.user.nowTimestamp)
@@ -1099,9 +1102,9 @@ along with this software (see the LICENSE.md file). If not, see
                 if (contentType.startsWith('video/')) return 'video'
                 if (contentType.startsWith('audio/')) return 'audio'
                 if (ext === 'pdf') return 'pdf'
-                if (['xls', 'xlsx', 'ods', 'csv'].includes(ext)) return 'spreadsheet'
+                if (['xls', 'xlsx', 'xlsb', 'xlsm', 'ods', 'csv'].includes(ext)) return 'spreadsheet'
                 if (['ppt', 'pptx', 'odp'].includes(ext)) return 'presentation'
-                if (['doc', 'docx', 'odt', 'rtf'].includes(ext)) return 'document'
+                if (['doc', 'docx', 'odt', 'rtf', 'epub'].includes(ext)) return 'document'
                 if (['zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'tar'].includes(ext)) return 'archive'
                 if (contentType.startsWith('text/') || ['md', 'txt', 'json', 'xml', 'yaml', 'yml'].includes(ext)) return 'text'
                 return 'other'
@@ -2764,7 +2767,8 @@ along with this software (see the LICENSE.md file). If not, see
                 kind = 'pdf'
                 contentType = 'application/pdf'
                 const box = Math.max(16, Math.min(Number(size) || 256, 2048))
-                const key = keyOf(`pdf\n${box}`)
+                const limit = ec.factory.getConfValue('resource-facade/document-reader@max-bytes')
+                const key = keyOf(`pdf-v2\n${limit}\n${box}`)
                 const cached = `runtime://tmp/preview/${key}.png`
                 const infoRef = ec.resource.getLocationReference(`runtime://tmp/preview/${key}.json`)
                 let info = ec.resource.getLocationReference(cached).exists ? readJson(infoRef) : null
@@ -2780,7 +2784,7 @@ along with this software (see the LICENSE.md file). If not, see
             } else if (['xlsx', 'xlsm', 'xlsb', 'ods'].includes(ext)) {
                 kind = 'spreadsheet'
                 contentType = fileType || null
-                const ref = ec.resource.getLocationReference(`runtime://tmp/preview/${keyOf(`sheet\n${askedSheet}`)}.json`)
+                const ref = ec.resource.getLocationReference(`runtime://tmp/preview/${keyOf(`sheet-v2-100x26\n${askedSheet}`)}.json`)
                 let sheet = readJson(ref)
                 if (sheet == null) {
                     sheet = ec.resource.readSheetPreview(location, askedSheet, 100, 26)
@@ -2829,11 +2833,18 @@ along with this software (see the LICENSE.md file). If not, see
                 peaks = info?.peaks ?? null
                 if (poster?.thumbnailLocation) { previewLocation = poster.thumbnailLocation; contentType = poster.contentType || 'image/jpeg' }
                 else contentType = fileType
+            } else if (['docx', 'odt', 'pptx', 'odp', 'epub', 'rtf'].includes(ext)) {
+                try {
+                    text = ec.resource.extractText(location, keyOf('document-v2-preview-4000'), 4000, false)
+                } catch (e) {
+                    ec.logger.warn(`Preview of drive ${driveId} file ${path} unavailable: ${e}`)
+                    return
+                }
+                if (text) { kind = 'text'; contentType = 'text/plain' }
             } else if (ec.resource.isTextFilename(name)) {
                 kind = 'text'
                 contentType = fileType || 'text/plain'
-                const full = ec.resource.getLocationReference(location).getText()
-                text = full == null ? null : String(full).slice(0, 4000)
+                text = ec.resource.extractText(location, keyOf('plain-preview-4000'), 4000, false)
             }
         ]]></script></actions>
     </service>
@@ -2960,7 +2971,7 @@ along with this software (see the LICENSE.md file). If not, see
             removedCount = 0
             if (!ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('index#DriveFiles is internal')); return }
             // the text cache key: the file and its version and size (the same in index#DriveFiles and extract#DriveFileText)
-            const textKey = (driveId, path, change) => ec.user.singleUseCodeHash(`${driveId}\n${path}\n${change.versionName || change.date}\n${change.size}\ntext`).replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
+            const textKey = (driveId, path, change) => ec.user.singleUseCodeHash(`${driveId}\n${path}\n${change.versionName || change.date}\n${change.size}\ntext-v3-100000`).replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
             let available = false
             try { available = ec.search.isAvailable() } catch (e) { available = false }
             if (!available) return
@@ -2990,9 +3001,9 @@ along with this software (see the LICENSE.md file). If not, see
                     if (contentType.startsWith('video/')) return 'video'
                     if (contentType.startsWith('audio/')) return 'audio'
                     if (ext === 'pdf') return 'pdf'
-                    if (['xls', 'xlsx', 'ods', 'csv'].includes(ext)) return 'spreadsheet'
+                    if (['xls', 'xlsx', 'xlsb', 'xlsm', 'ods', 'csv'].includes(ext)) return 'spreadsheet'
                     if (['ppt', 'pptx', 'odp'].includes(ext)) return 'presentation'
-                    if (['doc', 'docx', 'odt', 'rtf'].includes(ext)) return 'document'
+                    if (['doc', 'docx', 'odt', 'rtf', 'epub'].includes(ext)) return 'document'
                     if (['zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'tar'].includes(ext)) return 'archive'
                     if (contentType.startsWith('text/') || ['md', 'txt', 'json', 'xml', 'yaml', 'yml'].includes(ext)) return 'text'
                     return 'other'
@@ -3000,7 +3011,8 @@ along with this software (see the LICENSE.md file). If not, see
                 const documents = []
                 const missing = []
                 const textOf = (path, name, change, fileType) => {
-                    if (!change.isFile || !['pdf', 'spreadsheet', 'text'].includes(fileType)) return null
+                    if (!change.isFile || /\.xls$/i.test(name) || (!['pdf', 'spreadsheet', 'text'].includes(fileType) &&
+                            !/\.(docx|odt|pptx|odp|epub|rtf)$/i.test(name))) return null
                     const found = ec.resource.extractText(`${root}/${path}`, textKey(driveId, path, change), 100000, true)
                     if (found == null && missing.length < 200) missing.push(path)
                     return found ? found : null
@@ -3067,7 +3079,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             extractedCount = 0
             // the text cache key: the file and its version and size (the same in index#DriveFiles and extract#DriveFileText)
-            const textKey = (driveId, path, change) => ec.user.singleUseCodeHash(`${driveId}\n${path}\n${change.versionName || change.date}\n${change.size}\ntext`).replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
+            const textKey = (driveId, path, change) => ec.user.singleUseCodeHash(`${driveId}\n${path}\n${change.versionName || change.date}\n${change.size}\ntext-v3-100000`).replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
             const drive = ec.entity.find('moqui.resource.ResourceDrive').condition('driveId', driveId).disableAuthz().one()
             if (drive == null) return
             const root = String(drive.rootLocation).replace(/\/+$/, '')

@@ -494,7 +494,7 @@ impl Thread {
             self.plan = plan.is_object().then(|| Plan::over(self.plan.as_ref(), plan, ""));
         }
         let mut items: Vec<Item> = Vec::new();
-        let mut results: BTreeMap<String, (&str, String)> = BTreeMap::new();
+        let mut results: BTreeMap<String, (&str, &Value)> = BTreeMap::new();
         for item in list(json, "items") {
             let role = match text(item, "role").as_str() {
                 "user" => Role::User,
@@ -506,7 +506,7 @@ impl Thread {
                             true => refused(part).unwrap_or("failed"),
                             false => "done",
                         };
-                        results.insert(text(part, "toolCallId"), (status, brief_of(part)));
+                        results.insert(text(part, "toolCallId"), (status, part));
                     }
                     continue;
                 }
@@ -516,6 +516,16 @@ impl Thread {
                     "text" => Some(Part::Text(text(part, "text"))),
                     // a terminal names a file or an image: the drawer shows it
                     "file" => Some(Part::Text(format!("[attached {}]", text(part, "fileName")))),
+                    "document" => {
+                        let name = text(part, "fileName");
+                        let reason = text(part, "reasonCode");
+                        let reference = text(part, "ref");
+                        Some(Part::Text(if reason.is_empty() {
+                            format!("[{name} · /cite {reference}]")
+                        } else {
+                            format!("[{name} unavailable · {reason}]")
+                        }))
+                    }
                     "tool-call" => Some(Part::Step(Step {
                         tool_call_id: text(part, "toolCallId"),
                         name: text(part, "name"),
@@ -562,9 +572,9 @@ impl Thread {
         for item in &mut items {
             for part in &mut item.parts {
                 if let Part::Step(step) = part {
-                    if let Some((status, brief)) = results.remove(&step.tool_call_id) {
+                    if let Some((status, result)) = results.remove(&step.tool_call_id) {
                         step.status = status.to_string();
-                        step.brief = brief;
+                        step.brief = brief_of(step, result);
                     }
                 }
             }
@@ -916,7 +926,7 @@ impl Thread {
                 let status = refused(&p).filter(|_| failed).map_or(status, str::to_string);
                 if let Some(step) = self.step_mut(&text(&p, "toolCallId")) {
                     step.status = status;
-                    step.brief = brief_of(&p);
+                    step.brief = brief_of(step, &p);
                 }
                 self.tool = None;
                 self.judge_loading = false;
@@ -1269,10 +1279,78 @@ fn follow_of(kind: &str, p: &Value) -> Option<Follow> {
     })
 }
 
+/// Show the receipt's locations, never the document body or an arbitrary tool's text.
+fn document_brief(step: &Step, result: &Value) -> Option<String> {
+    if step.tool_call_id.is_empty() || result["isError"] == true {
+        return None;
+    }
+    let receipt = result.get("text")?.as_str()?.trim_start();
+    if !receipt.starts_with('{') {
+        return None;
+    }
+    let note: Value = serde_json::from_str(receipt).ok()?;
+    let reference = note["documentRef"].as_str()?;
+    if !super::document_reference(reference) || note["callId"].as_str()? != result["toolCallId"].as_str()? {
+        return None;
+    }
+    let args: Value = serde_json::from_str(&step.arguments).ok()?;
+    let nested;
+    let (name, params) = if step.name == "run_tool" {
+        let params = match &args["parameters"] {
+            Value::String(raw) => {
+                nested = serde_json::from_str::<Value>(raw).ok()?;
+                &nested
+            }
+            params => params,
+        };
+        (args["name"].as_str()?.trim(), params)
+    } else {
+        (step.name.as_str(), &args)
+    };
+    if !matches!(name, "document_info" | "document_read" | "document_search") || params["ref"] != reference {
+        return None;
+    }
+    let citations = note["citations"].as_array()?;
+    let mut parts = vec![format!("/cite {reference}")];
+    for citation in citations.iter().take(3) {
+        if citation["cite"].as_str()?.split_once('.')?.0 != reference {
+            return None;
+        }
+        let fields = citation["at"].as_object()?;
+        let location = fields
+            .iter()
+            .filter(|(name, value)| {
+                name.len() <= 32
+                    && name.chars().all(|c| c.is_ascii_alphabetic())
+                    && (value.is_number()
+                        || value
+                            .as_array()
+                            .is_some_and(|v| v.len() == 2 && v.iter().all(Value::is_number))
+                        || (matches!(name.as_str(), "cells" | "member" | "section")
+                            && value.as_str().is_some_and(|s| {
+                                s.len() <= 32 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == ':')
+                            })))
+            })
+            .map(|(name, value)| format!("{name} {value}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !location.is_empty() {
+            parts.push(location);
+        }
+    }
+    if citations.len() > 3 || note["moreCitations"] == true {
+        parts.push("…".to_string());
+    }
+    if note["complete"] == false {
+        parts.push("partial".to_string());
+    }
+    Some(parts.join(" · "))
+}
+
 /// The short result of a tool's result, with the names of the images that came with it.
-fn brief_of(result: &Value) -> String {
+fn brief_of(step: &Step, result: &Value) -> String {
     let images = list(result, "images").map(|image| format!("image {}", text(image, "name")));
-    let brief = Some(text(result, "brief")).filter(|brief| !brief.is_empty());
+    let brief = document_brief(step, result).or_else(|| Some(text(result, "brief")).filter(|brief| !brief.is_empty()));
     brief.into_iter().chain(images).collect::<Vec<_>>().join(", ")
 }
 

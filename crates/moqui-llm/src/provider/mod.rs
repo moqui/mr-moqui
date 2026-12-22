@@ -1401,6 +1401,9 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
             routed.to_mut().endpoint = endpoint.clone();
         }
         let target = routed.as_ref();
+        if attempts > 1 && crate::tools::documents::private(&request) {
+            crate::tools::documents::omit(request.to_mut());
+        }
         // the images are read for this target, when the caller did not; one that cannot be read for now is a failure
         // of this attempt, never a request without it
         let mut unread = None;
@@ -1558,7 +1561,8 @@ fn exchange(
     let log_content = options
         .recorder
         .as_ref()
-        .is_some_and(|recorder| recorder.llm.conf().content_log.enabled);
+        .is_some_and(|recorder| recorder.llm.conf().content_log.enabled)
+        && !crate::tools::documents::private(request);
     let mut events_log = EventsLog::default();
     let mut first_token: Option<i64> = None;
     let mut http_status = None;
@@ -1842,7 +1846,10 @@ fn exchange(
     }
     record.usage = reply.usage;
     record.usage_estimated = reply.usage_estimated && !reply.usage.is_zero();
-    if log_content && record.response_json.is_none() {
+    if log_content
+        && record.response_json.is_none()
+        && !reply.tool_calls.iter().any(crate::tools::documents::reads_document)
+    {
         record.response_json = Some(events_log.into_json());
     }
     // the row and the reservation's release reach entities: in the caller's lend, if it has one

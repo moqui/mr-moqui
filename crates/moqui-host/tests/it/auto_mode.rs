@@ -63,6 +63,9 @@ fn table() -> Vec<(&'static str, Does)> {
         ("data", reads()),
         ("describe_tools", reads()),
         ("discover", reads()),
+        ("document_info", reads()),
+        ("document_read", reads()),
+        ("document_search", reads()),
         ("find_tools", reads()),
         ("rule", reads()),
         (

@@ -887,8 +887,18 @@ Assist **Approve, show me each step**), **Approve, auto-approve** where the serv
 what should change. Approved, its steps end the thread, `[x]` for one that is done. A plan is edited in its file or in the
 browser. A write that Plan refused is a step that says `not done, Plan is on`.
 
+Type `/files SEARCH` to choose a drive file by name, or `/file DRIVE PATH` to attach a known file to the
+next message. For other documents, use `/document` followed by a JSON object with
+[the source keys](../dev/JS-Framework-Services.md#documentservices). For example,
+`/document {"kind":"mail","store":"email","attachmentId":"A42"}` selects an Inbox attachment.
+Use string values for all keys. For a Dev AIDE worktree, supply `kind` of `dev`, `rootId` and a relative `path`.
+The server checks access when you send. Use `/files` to list and remove pending selections. Sending a message
+clears the list. `/cite D7` checks a reference in the current conversation and shows the source details.
+A tool step also shows the locations returned by the reader.
+[Reading documents](../ai/Assist.md#reading-documents) describes the formats and access checks.
+
 **Not in the terminal.** Canvases are not drawn (the canvas line and `o` open the browser), nor Markdown in the answers
-(they show as written), record chips, attachments, dictation, suggested prompts, response actions, thumbs, the approval's
+(they show as written), record chips, local file uploads, dictation, suggested prompts, response actions, thumbs, the approval's
 argument editor, Preview effects and the context meter; History and Tasks open a conversation but do not search,
 rename or delete. The mouse does nothing in the pane.
 
