@@ -1163,6 +1163,13 @@ impl Guard {
                 addressing.header()
             );
         }
+        if !self.conf().enabled && moqui_core::listeners::public_without_limits(factory) {
+            tracing::warn!(
+                "this production server is reached over the network with no limit on each client (sign-in attempts, \
+                 requests, connections): name the proxy in front in the webroot webapp's trusted-proxies, or with none \
+                 set its web-protection enabled=\"true\" (false says that something in front limits)"
+            );
+        }
         let shed_mode = self.shedder.mode();
         if shed_mode != crate::shed::ShedMode::Off && !self.conf().enabled {
             tracing::warn!(
@@ -1195,12 +1202,14 @@ impl Guard {
 }
 
 /// Routes that the HTTP edge shedder never sheds: health/metrics probes, recovery callbacks, and OTLP ingest paths
-/// (which shed by `IngestKey` inside the telemetry receiver).
+/// (which shed by `IngestKey` inside the telemetry receiver). The cluster's `/cluster/{topic}` is not one: its members
+/// post to a listener of their own (`cluster_edge/listen.rs`), so on this one it is a client's path as any other is
+/// (SEC-CLU-201).
 fn is_shed_exempt_path(path: &str) -> bool {
     matches!(
         path,
         "/health" | "/metrics" | "/v1/traces" | "/v1/logs" | "/v1/metrics" | "/v1/annotations" | "/v1/recovery"
-    ) || path.starts_with("/cluster/")
+    )
 }
 
 /// A 503 for adaptive load shedding: carries `Retry-After` and `X-Moqui-Overload: load-shed`.

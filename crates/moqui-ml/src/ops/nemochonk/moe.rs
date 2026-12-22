@@ -102,6 +102,12 @@ fn routes(logits: &[f32], bias: &[f32], device: &Device) -> Result<(Tensor, Tens
         Tensor::from_vec(weights, shape, device)?,
     ))
 }
+pub(super) struct Routes {
+    input: Tensor,
+    ids: Tensor,
+    weights: Tensor,
+}
+
 impl Routed {
     pub fn load(w: &mut Weights<'_>, i: usize, device: &Device) -> Result<Self> {
         let p = |key: &str| format!("blk.{i}.{key}.weight");
@@ -120,12 +126,25 @@ impl Routed {
         })
     }
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
+        self.finish(self.prepare(x)?, x.device())
+    }
+
+    pub(super) fn off_device(&self, dev: &Device) -> bool {
+        !self.device.same_device(dev)
+    }
+
+    pub(super) fn prepare(&self, x: &Tensor) -> Result<Routes> {
         let logits = x.matmul(&self.router)?;
         let input = self.latent_down.forward(x)?;
         let (ids, weights) = routes(&logits.flatten_all()?.to_vec1::<f32>()?, &self.bias, &self.device)?;
         let input = input.to_device(&self.device)?;
+        Ok(Routes { input, ids, weights })
+    }
+
+    pub(super) fn finish(&self, routes: Routes, device: &Device) -> Result<Tensor> {
+        let Routes { input, ids, weights } = routes;
         let y = self.experts(&input, &ids)?;
-        let out = candle_nn::fused::weighted_sum(&y, &weights)?.to_device(x.device())?;
+        let out = candle_nn::fused::weighted_sum(&y, &weights)?.to_device(device)?;
         self.latent_up.forward(&rms_norm(&out, &self.norm, 1e-5)?)
     }
     fn experts(&self, x: &Tensor, ids: &Tensor) -> Result<Tensor> {

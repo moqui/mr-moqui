@@ -273,8 +273,11 @@
         return moqui.reauth && moqui.reauth.retry ? moqui.reauth.retry(fn) : fn();
     }
 
+    // The server closes a socket on a message over 1 MiB (termws.rs MAX_MESSAGE), so a long paste goes in pieces.
+    const MAX_SEND = 256 * 1024;
     function send(session, bytes) {
-        if (session.socket && session.socket.readyState === 1 && session.attached) session.socket.send(bytes);
+        if (!session.socket || session.socket.readyState !== 1 || !session.attached) return;
+        for (let from = 0; from < bytes.length; from += MAX_SEND) session.socket.send(bytes.subarray(from, from + MAX_SEND));
     }
 
     function control(session, message) {

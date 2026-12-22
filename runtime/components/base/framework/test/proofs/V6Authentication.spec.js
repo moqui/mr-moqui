@@ -3,10 +3,12 @@
 // with a login page of its own proves its page in its own suite.
 
 // The <input> tags of the anonymous /Login page whose name is one of `names`.
+// The inputs of these names in the page's forms, but for a demo server's Test Login, a form of hidden fields alone.
 const loginInputs = (names) => {
     const res = session().get("/Login")
     assert(res.status == 200, `GET /Login answered ${res.status}`)
-    return (res.text.match(/<input\b[^>]*>/g) ?? []).filter((tag) => names.some((name) => tag.includes(`name="${name}"`)))
+    const page = res.text.replace(/<form\b[^>]*\bid="TestLoginLink"[\s\S]*?<\/form>/g, "")
+    return (page.match(/<input\b[^>]*>/g) ?? []).filter((tag) => names.some((name) => tag.includes(`name="${name}"`)))
 }
 const attribute = (tag, name) => (tag.match(new RegExp(`\\b${name}="([^"]*)"`)) ?? [])[1] ?? null
 const ADMIN_ERROR = "Can only create initial admin account if there are no UserAccount records"
@@ -173,7 +175,8 @@ feature("v5.0.0-6.3.1: one client's sign-ins are limited after ten tries a minut
     when() {
         const statuses = []
         for (let i = 0; i < 11; i++) {
-            statuses.push(restLogin(`proof.unknown.${Date.now()}.${i}`, "NotAPassword1!").status)
+            statuses.push(session().post("/rest/login", { json: { username: `proof.unknown.${Date.now()}.${i}`, password: "NotAPassword1!" },
+                accept: "json", csrf: false, waitLimit: false }).status)
         }
         return { statuses }
     },

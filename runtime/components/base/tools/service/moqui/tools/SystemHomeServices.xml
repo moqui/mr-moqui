@@ -23,7 +23,9 @@ along with this software (see the LICENSE.md file). If not, see
             the certificates the HTTPS listener serves, a name set up with ACME whose last order failed, swap), the most
             severe first; then the listeners and integrations that failed or were skipped at the start, a
             listener that failed after a change while running (its row's cause is not boot), plain HTTP on at a
-            public address with no proxy believed in front, SSH on where clients reach it with access open (anyone
+            public address with no proxy believed in front, HTTPS or HTTP of a production server on at a public address
+            with the per-client web protection off and nobody's word on it (neither trusted-proxies nor
+            web-protection enabled is set), SSH on where clients reach it with access open (anyone
             reaches its sign-in dialog), and no way in a client can reach left on after a change
             while running (HTTPS and HTTP off or on loopback with no proxy on this machine believed, and SSH off or on
             loopback; a server that started so, or one an app hosts in its own window, instance@host-app, is not listed), each linked to Conf › Services and ports (the last two
@@ -69,6 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
             const USERNAME_COLLISIONS = 'org.moqui.admin.IdentityServices.find#UsernameCollisions'
             // where a listener is switched and its settings shown
             const SERVICES_PORTS = '/apps/system/Conf/ServicesPorts'
+            const WEB_PROTECTION = '/apps/system/Security/WebProtection'
             const READINESS_SHOWN = 10
             const now = Date.now()
 
@@ -218,6 +221,11 @@ along with this software (see the LICENSE.md file). If not, see
                 if (http && http.plainPublic === true)
                     item(others, {key: 'publicHttp', severity: 'warning', link: SERVICES_PORTS,
                         text: say('HTTP serves plain HTTP at ${address} with no proxy believed in front: sign-ins and data cross the network unencrypted', {address: http.address})})
+                // a production server the network reaches with no limit on each client, which nobody decided (SEC-WEB-201)
+                const unlimited = rows.find((row) => row.limitsOff === true)
+                if (unlimited)
+                    item(others, {key: 'limitsOff', severity: 'warning', link: WEB_PROTECTION,
+                        text: say('${name} at ${address} limits no client\'s sign-in attempts or requests: name the proxy in front in trusted-proxies, or turn web protection on (web-protection enabled="true")', {name: unlimited.name, address: unlimited.address})})
                 // SSH where clients reach it with access open (the default, plans/archive/Runtime-Config.md §3.9): anyone gets its
                 // sign-in dialog, guessing passwords there as at the web sign-in
                 const ssh = rows.find((row) => row.name === 'SSH')

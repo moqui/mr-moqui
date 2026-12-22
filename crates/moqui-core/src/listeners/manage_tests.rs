@@ -1608,3 +1608,40 @@ fn ssh_on_a_public_address_with_access_open_is_open_public() {
         assert!(!open_public(on, host, access), "{on} {host} {access}");
     }
 }
+
+/// SEC-WEB-201: a production server the network reaches has per-client limits, or someone's word that it needs none.
+#[test]
+fn a_public_production_server_with_nobodys_word_on_its_limits_is_told_of() {
+    let production = CONF.replacen("<moqui-conf>", r#"<moqui-conf><instance purpose="production"/>"#, 1);
+    let with_protection = |enabled: &str| {
+        production
+            .replace(r#"trusted-proxies=""/>"#, r#"trusted-proxies="">"#)
+            .replace(
+                "</webapp-list>",
+                &format!(r#"<web-protection enabled="{enabled}"/></webapp></webapp-list>"#),
+            )
+    };
+    let told = |conf: &str| {
+        let ec = ExecutionContextFactory::test_context_with_conf(conf);
+        let found = rows(ec.factory(), None);
+        let row = |name: &str| found.iter().find(|row| row["name"] == name).unwrap().clone();
+        assert_eq!(row("HTTP")["limitsOff"], false, "HTTP is off");
+        assert_eq!(row("SSH").get("limitsOff"), None, "the web listeners' alone");
+        let https = row("HTTPS")["limitsOff"].as_bool().unwrap();
+        assert_eq!(
+            https,
+            super::public_without_limits(ec.factory()),
+            "the start says as the row does"
+        );
+        https
+    };
+    assert!(told(&production));
+    assert!(told(&with_protection("")));
+    assert!(!told(CONF), "a dev instance");
+    assert!(!told(&with_protection("true")));
+    assert!(!told(&with_protection("false")), "a decision");
+    let proxied = production.replace(r#"trusted-proxies="""#, r#"trusted-proxies="10.0.0.2""#);
+    assert!(!told(&proxied), "a proxy believed in front turns them on");
+    let local = production.replace(r#"http-bind="""#, r#"http-bind="127.0.0.1""#);
+    assert!(!told(&local), "this machine alone");
+}

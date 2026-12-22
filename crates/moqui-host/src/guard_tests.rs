@@ -863,6 +863,10 @@ fn load_shedding_enforces_503_with_headers_exempts_probes_and_never_bans() {
         assert!(guard.check_load(surger, "", path, &headers).is_ok(), "{path}");
     }
     assert!(guard.check_load(loopback, "", "/apps", &headers).is_ok());
+    // SEC-CLU-201: the cluster's paths are its own listener's, so here they shed as any other does
+    for path in ["/cluster/cache", "/cluster/none"] {
+        assert!(guard.check_load(surger, "", path, &headers).is_err(), "{path}");
+    }
 
     // Repeated load shedding never triggers a ban.
     for _ in 0..5 {

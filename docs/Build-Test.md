@@ -1312,10 +1312,14 @@ from the source archive or a clone. `./moq release-archives` makes them on the m
 
 Beside them: `<file>.sha256` for each, `SHA256SUMS`, and `DOWNLOADS.md`, which is [Downloads](Downloads.md) with the
 version and the commit. Copy the Mac's files beside the Linux ones and run `./moq release-archives --check <dir>`, which
-names a file that is missing or does not match its sum.
+names a file that is missing or does not match its sum. Then `./moq release-archives --sign <key> --dir <dir>` checks
+them again, writes `SHA256SUMS` of them all and signs it with the release's SSH key (`ssh-keygen -Y sign`) as
+`SHA256SUMS.sig`; from then on `--check` verifies the signature too. The public key is in
+[`release-signers`](release-signers), and what a user does with it in
+[Downloads](Downloads.md#check-what-you-downloaded).
 
-- **Ready.** Each repository of the release (mr-moqui and the add-ons `addons.xml` names, which must be checked out)
-  is clean and at its tag `v<version>`; `--untagged` makes a rehearsal, with those as warnings and `DOWNLOADS.md`
+- **Ready.** Each repository of the release (mr-moqui, the add-ons `addons.xml` names and `helpers/mr-gpl-helper`, all
+  git clones: an unpacked zip has no tag to be checked by) is clean and at its tag `v<version>`; `--untagged` makes a rehearsal, with those as warnings and `DOWNLOADS.md`
   marked. `--skip source,server,desktop,android` leaves parts out.
 - **The Linux binaries** are built in the build image, `localhost/moqui-build` (`podman/build.sh --build-image
   --desktop`, which adds GTK 4's headers, patchelf and the Tauri CLI), through `podman/build.sh --run-in-build-image`:

@@ -262,6 +262,30 @@ fn values_convert_back_as_on_quickjs() -> Result<(), Error> {
     Ok(())
 }
 
+/// SEC-SCR-201: an array's length is only what the script says it is, so one of holes is refused before room is made
+/// for it. An array with elements, or a short one with holes, is a list as before.
+#[test]
+fn an_array_that_is_nearly_all_holes_is_refused() -> Result<(), Error> {
+    for script in [
+        "(() => { const a = []; a.length = 4294967295; return a; })()",
+        "(() => { const a = [1]; a[100000] = 2; return {rows: a}; })()",
+    ] {
+        let err = value(script).unwrap_err();
+        assert!(err.message().contains("mostly empty"), "{script}: {}", err.message());
+    }
+    let Value::List(short) = value("(() => { const a = [1]; a[5] = 2; return a; })()")? else {
+        panic!("a list");
+    };
+    assert_eq!(short.len(), 6);
+    let Value::List(long) =
+        value("(() => { const a = Array.from({length: 70000}, (_, i) => i); a.name = 'x'; return a; })()")?
+    else {
+        panic!("a list");
+    };
+    assert_eq!((long.len(), long.last()), (70_000, Some(&Value::I32(69_999))));
+    Ok(())
+}
+
 #[test]
 fn an_integer_past_the_safe_range_is_an_error() -> Result<(), Error> {
     clear_context_stack();

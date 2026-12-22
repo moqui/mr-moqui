@@ -39,7 +39,8 @@ along with this software (see the LICENSE.md file). If not, see
             server's host did not build, null while no listeners run in this process), onValues (what a change may write to
             turn it on) and onDefault (what it writes when it names none). HTTPS, HTTP and SSH also have reachable (on, at an address clients reach,
             as the lockout guard counts it) and HTTP plainPublic (on at a public address with no proxy believed in front,
-            as the public HTTP guard sees it). While listeners run, one the registry has no entry of (TURN, which call
+            as the public HTTP guard sees it), and HTTPS and HTTP limitsOff (on at a public address of a production
+            server while neither trusted-proxies nor web-protection enabled is set, so no client is limited). While listeners run, one the registry has no entry of (TURN, which call
             media starts) is its startup report row. Also running (listeners run in this process), origin (the listener the
             caller's request came over) and recentChanges: the changes people made on this server since it started,
             from set#Listener and the operator socket, newest first, at most 20, each with time, name, service (the

@@ -352,11 +352,21 @@
         save(name) { return host("response.save", { id: this.id, name: String(name) }); }
     }
 
+    const SIGN_IN = /^\/(rest\/login|Login\/)/;
     class Session {
         constructor(id) { this.id = id; }
         request(method, path, opts) {
-            return new Response(host("http.request", { session: this.id, method: String(method).toUpperCase(), path: String(path),
-                opts: options(opts) }));
+            const { waitLimit, ...sent } = options(opts);
+            const send = () => new Response(host("http.request", { session: this.id, method: String(method).toUpperCase(),
+                path: String(path), opts: sent }));
+            const res = send();
+            // A deployment limits the sign-ins of one client (ten a minute by default), and each spec makes its own: wait
+            // as long as the server says, once, unless the spec is of the limit (waitLimit: false).
+            if (res.status !== 429 || config.profile !== "deployment" || waitLimit === false || !SIGN_IN.test(String(path))) return res;
+            const wait = Number(res.header("retry-after"));
+            if (!(wait > 0 && wait <= 90)) return res;
+            host("sleep", { ms: wait * 1000 });
+            return send();
         }
         get(path, opts) { return this.request("GET", path, opts); }
         post(path, opts) { return this.request("POST", path, opts); }

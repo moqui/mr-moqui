@@ -35,6 +35,9 @@ const MAX_NESTING: usize = crate::script::runtime::MAX_NESTING;
 /// The error for a function where a value is held (a `set` into the context, a service parameter).
 pub(super) const NOT_A_VALUE_FUNCTION: &str = "a function cannot be kept as a value";
 
+/// The longest array read with no look at how many elements it has, and the most room made for one ahead of them.
+const HOLES_MAX: u32 = 65_536;
+
 /// Why a conversion did not give a value.
 pub(super) enum Conv {
     /// The engine failed or a script it ran threw.
@@ -428,7 +431,14 @@ fn to_host_in<J: Js>(
         let length = js.to_number(&length)?;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let length = length as u32;
-        let mut items = Vec::with_capacity(length as usize);
+        // the length is the script's word: a dense array was read above, so one this long with fewer elements than half
+        // of it is holes, which would each be a value here (SEC-SCR-201)
+        if length > HOLES_MAX && js.own_property_keys(object)?.len() < length as usize / 2 {
+            return Err(Conv::Error(format!(
+                "an array of length {length} that is mostly empty cannot be kept as a value"
+            )));
+        }
+        let mut items = Vec::with_capacity(length.min(HOLES_MAX) as usize);
         for index in 0..length {
             let item = js.get_property(object, &PropertyKey::index(index))?;
             items.push(to_host_in(js, engine, &item, path)?);

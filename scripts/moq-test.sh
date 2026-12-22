@@ -1620,6 +1620,20 @@ EOF
     check "component-get nested set" 0 'Getting comp-c' -- "$M" component-get outer
     rm -rf "$R/runtime/components/addon/comp-b"
     check "component-depends" 0 'comp-a depends on comp-b' -- "$M" component-depends
+    # a release's components: each clone, and what it depends on, at the tag and not its branch's head (SEC-SUP-202)
+    for name in comp-a comp-b; do
+        git -C "$FIX/src/$name" tag v7 && git -C "$FIX/src/$name" push -q "$FIX/repos/$name.git" v7
+        (cd "$FIX/src/$name" && git commit -q --allow-empty -m "after the release" && git push -q "$FIX/repos/$name.git" master)
+    done
+    mv "$R/runtime/components/addon" "$FIX/addon-kept" && mkdir "$R/runtime/components/addon"
+    check "component-get --tag" 0 'Getting comp-b .* at v7 ' -- "$M" component-get --tag refs/tags/v7 comp-a
+    for name in comp-a comp-b; do
+        check "$name is at the tag" 0 '^v7$' -- git -C "$R/runtime/components/addon/$name" describe --tags --exact-match HEAD
+    done
+    check "component-get --tag with no such tag" 1 'git clone of comp-c failed' -- "$M" component-get --tag v7 comp-c
+    check "component-get --tag needs one" 1 'needs a tag' -- "$M" component-get --tag "" comp-a
+    check "component-get --tag is git's" 1 'takes no -t current' -- "$M" component-get --tag v7 -t current comp-e
+    rm -rf "$R/runtime/components/addon" && mv "$FIX/addon-kept" "$R/runtime/components/addon"
     check "component-get bad type" 1 'not git, current' -- "$M" component-get -t svn comp-a
     check "a depends-on names a fork by its component name" 0 'Getting mr-comp-d' -- "$M" component-get comp-e
     check "the fork goes in its own directory" 0 '' -- test -f "$R/runtime/components/addon/mr-comp-d/component.xml"
@@ -2393,13 +2407,77 @@ check "nasm.sh dry run prints the pinned download" 0 '^\+ curl -fsSL -o nasm-[0-
     win_tool MOQ_DRY_RUN=1 "$BASH" "$R/scripts/nasm.sh" ensure
 lacks "a dry run prints no directory" '^/' -- win_tool MOQ_DRY_RUN=1 "$BASH" "$R/scripts/cmake.sh" ensure
 
+# ========== release-archives: the check and the signature ==========
+
+A=$FIX/archives
+mkdir -p "$A" "$R/docs"
+for name in mr-moqui-9.9.9-source.tar.gz mr-moqui-9.9.9-linux-x86_64.tar.gz moqui-ml-helper-9.9.9-linux-x86_64-vulkan.tar.gz \
+    mr-moqui-desktop_9.9.9_amd64.deb mr-moqui-mobile-9.9.9-android.apk mr-moqui-9.9.9-macos-aarch64.tar.gz \
+    mr-moqui-desktop-9.9.9-macos-aarch64.dmg; do
+    echo "$name" >"$A/$name"
+    (cd "$A" && { sha256sum "$name" 2>/dev/null || shasum -a 256 "$name"; } >"$name.sha256")
+done
+echo notes >"$A/DOWNLOADS.md"
+rel999() { "$M" release-archives --version 9.9.9 "$@"; }
+check "release-archives --check says a release is unsigned" 0 'unsigned  SHA256SUMS' -- rel999 --check "$A"
+if have ssh-keygen; then
+    ssh-keygen -q -t ed25519 -N '' -C release -f "$FIX/release-key"
+    ssh-keygen -q -t ed25519 -N '' -C other -f "$FIX/other-key"
+    check "release-archives --sign needs the public key in docs" 1 'docs/release-signers has no public key' -- \
+        rel999 --sign "$FIX/release-key" --dir "$A"
+    check "and leaves no signature" 1 '' -- test -e "$A/SHA256SUMS.sig"
+    printf '# the release key\nmr-moqui namespaces="mr-moqui-release" %s\n' "$(cat "$FIX/release-key.pub")" >"$R/docs/release-signers"
+    check "release-archives --sign refuses another key" 1 'the signature does not verify' -- rel999 --sign "$FIX/other-key" --dir "$A"
+    check "release-archives --sign" 0 'Signed: ' -- rel999 --sign "$FIX/release-key" --dir "$A"
+    check "the sums name every file" 0 '^7$' -- sh -c "wc -l <'$A/SHA256SUMS' | tr -d ' '"
+    check "release-archives --check takes the signature" 0 'signed    SHA256SUMS' -- rel999 --check "$A"
+    # a file replaced with its own .sha256 beside it: only the signed list tells
+    echo tampered >"$A/mr-moqui-mobile-9.9.9-android.apk"
+    (cd "$A" && { sha256sum mr-moqui-mobile-9.9.9-android.apk 2>/dev/null || shasum -a 256 mr-moqui-mobile-9.9.9-android.apk; } \
+        >mr-moqui-mobile-9.9.9-android.apk.sha256)
+    check "a replaced file is not in the signed sums" 1 'signed without mr-moqui-mobile-9.9.9-android.apk' -- rel999 --check "$A"
+    cat "$A"/*.sha256 >"$A/SHA256SUMS"
+    check "nor may the sums change after they are signed" 1 'mismatch  SHA256SUMS.sig' -- rel999 --check "$A"
+    rm -f "$A/mr-moqui-mobile-9.9.9-android.apk"
+    check "release-archives --sign wants every file" 1 'not signed' -- rel999 --sign "$FIX/release-key" --dir "$A"
+    rm -f "$R/docs/release-signers"
+else
+    skipped="$skipped release-sign"
+fi
+# SEC-SUP-201: an add-on unpacked from a zip, or a GPL helper that is not there, has no tag to be at
+case $(uname -s)-$(uname -m) in
+    Linux-x86_64 | Darwin-arm64)
+        if have git; then
+            mkdir -p "$R/runtime/components/addon/zipped"
+            echo '<component name="zipped"/>' >"$R/runtime/components/addon/zipped/component.xml"
+            echo '<addons><component name="zipped" group="g" version="9.9.9"/></addons>' >"$R/addons.xml"
+            # the fixture's own files are no change of the release's
+            echo '*' >>"$R/.git/info/exclude"
+            git -C "$R" commit -q --allow-empty -am release && git -C "$R" tag v9.9.9
+            check "release-archives takes no add-on without git" 1 'addon/zipped is no git clone' -- rel999 --dir "$FIX/made"
+            (cd "$R/runtime/components/addon/zipped" && git init -q && git add . && git commit -qm init && git tag v9.9.9)
+            rm -rf "$R/helpers"
+            check "nor a GPL helper that is not cloned" 1 'helpers/mr-gpl-helper is no git clone' -- rel999 --dir "$FIX/made"
+            rm -rf "$R/addons.xml" "$R/runtime/components/addon/zipped"
+        fi
+        ;;
+esac
+
 # The deploy files (SEC-OUT-13): the unit leaves only the runtime and its components writable and keeps the binary and
 # the conf read-only in it; the image gives the moqui user neither the binary, the conf nor the runtime directory.
 unit=$SRC/systemd/moqui.service
 check "unit ProtectSystem strict" 0 '' -- grep -qx 'ProtectSystem=strict' "$unit"
 check "unit writes the runtime and its components" 0 '' -- grep -qx 'ReadWritePaths=/opt/moqui /opt/moqui/components' "$unit"
-check "unit keeps the binary and the conf read-only" 0 '' -- \
-    grep -qx 'ReadOnlyPaths=/opt/moqui/moqui -/opt/moqui/MoquiConf.xml -/opt/moqui/conf' "$unit"
+check "unit keeps the binary, its helpers and the conf read-only" 0 '' -- \
+    grep -qx 'ReadOnlyPaths=/opt/moqui/moqui -/opt/moqui/moqui-ml-helper -/opt/moqui/moqui-gpl-helper -/opt/moqui/MoquiConf.xml -/opt/moqui/conf' "$unit"
+# SEC-OUT-203: the browser worker's socket is plain ws, so its unit does not publish it on every address
+check "the browser worker is published on this machine alone" 0 '^PublishPort=127\.0\.0\.1:9480:9480$' -- \
+    grep '^PublishPort=' "$SRC/podman/quadlet/moqui-browser-worker.container"
+# SEC-SUP-202: a pipeline names the components it gets (with no names a clean checkout has no list to take), and the
+# release's are at its tag
+lacks "ci.xml names the components it gets" 'component-get"' -- cat "$SRC/ci.xml"
+check "the release pipeline's components are at its tag" 0 '^1$' -- \
+    sh -c "sed -n '/pipeline name=\"release\"/,/<\/pipeline>/p' '$SRC/ci.xml' | grep -c 'component-get --tag .*MOQUI_CI_REF.* apps mr-l10n'"
 check "image runtime directory root's and sticky" 0 '' -- \
     sh -c "grep -q 'chown root:moqui /opt/moqui ' '$SRC/podman/Containerfile' && grep -q 'chmod 1775 /opt/moqui\$' '$SRC/podman/Containerfile'"
 lacks "image gives moqui no binary or runtime directory" 'chown (-R )?moqui:moqui /opt/moqui( |$)|chown .*moqui:moqui .*/opt/moqui/moqui' -- \

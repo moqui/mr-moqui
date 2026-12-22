@@ -1,6 +1,12 @@
 # Security review, round 2
 
-> Status 2026-12-15: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
+> **Status 2026-12-22: under way.** Done: phase 0's threat model, phase 1, and the scripted parts of units E1 to E5 and E7
+> and of passes P1, P2, P4, P5 and P6, in three runs of December 20 and 21 ([Coverage](#coverage)). They found one High (fixed
+> the day it was found), 8 Medium and 7 Low, all fixed ([Findings by area](#findings-by-area)). Not done: the reading units,
+> the carried-over units, passes P3 and P7 to P9, and the final pin ([What is left](#what-is-left)). The runs' reports,
+> tables and scripts are in [mr-moqui-info](https://github.com/moqui/mr-moqui-info/tree/master/security-review2).
+>
+> Status 2026-12-15, when it was written: a plan, not started. It was written from a gap analysis of [Security-Review](archive/Security-Review.md)
 > (round 1, archived 2026-11-27) against Cloudflare's security-audit-skill (https://github.com/cloudflare/security-audit-skill,
 > commit `8304034`), from a measure of what changed in the code since round 1 read it, and from the security items of this
 > week's three reviews ([Redundancy](proposals/Redundancy-Review.md), [Gotcha](proposals/Gotcha-Review.md),
@@ -9,7 +15,6 @@
 > agrees with all fifteen. Nothing is left for the owner to decide before it starts.
 >
 > Big-Reviews1's security items were fixed on 2026-12-16; [check first](#state-after-the-fix-pass-of-december-16) says where each row stands.
-> The review itself (threat model, inventories, units, passes) is not started.
 >
 > Order, decided 2026-12-16: [Big-Reviews1](Big-Reviews1.md) goes first. It fixes the items of [check first](#check-first)
 > that the two share, and this review pins its commits after it. That pass read the items again on 2026-12-16, and its
@@ -20,8 +25,9 @@ record: the same areas and finding ids (`SEC-<AREA>-<nn>`), the same severity sc
 form, units cut by exposure, a lead's Re-check, fixes in batches each with its regression test, and the same closing
 sections (coverage, found sound, what is left, counts, findings by area). What it adds comes from the gap analysis: a
 threat model the owner writes, a second check of every finding, nine passes that cut across the units, a unit group for
-the build and the release, and checks that run something. Its scope is the whole release set, nine repositories: the
-five round 1 read and mr-l10n, mr-home, mr-three and mr-gpl-helper.
+the build and the release, and checks that run something. Its scope is the whole release set, seven repositories: the
+five round 1 read, mr-l10n and mr-gpl-helper. (It was nine: mr-home and mr-three have since left the 0.1 series, so
+unit E8 is dropped.)
 
 "Round 1" here means the whole of Security-Review: its three rounds of reading, the findings the proofs added, and its
 fixes. Inside this plan the cross-cutting steps are called passes (P1 to P9), so "round 3" keeps meaning round 1's third
@@ -317,7 +323,7 @@ dependency, a contributor or a release channel reaches.
 | E5 | Native code: every `unsafe` site, the JNI and `extern "C"` exports, the vendored patches, the parsers that come from dependencies; which of them see untrusted bytes; whether fuzzing a few is worth it before the release | The proofs' count of `unsafe` sites covers the server only |
 | E6 | mr-gpl-helper, whole (31 Rust files, about 13,000 lines): the media helper's jobs, probe, transcode and Landlock sandbox, the Meshtastic framing, link and session, the JSON lines protocol with the server, `build.rs` and the FFmpeg build script, its own lock and `deny.toml`, and its pin of mr-moqui's `moqui-mesh` and `moqui-media` by commit. Read with A22 and A23 | It links FFmpeg, the one C library that is fed untrusted media, and talks to a radio; never read |
 | E7 | mr-l10n, whole (301 data files for Spanish and Chinese, 73,572 localized messages, and a docs wiki seed): every message scanned by script for markup, expressions and placeholders that differ from the English; every message the scan flags read against how the framework renders a localized message; the messages that carry consent, sign-in, permission and warning text compared with the English. That is what "in full" means here; the meaning of every string is not checked (decision 11) | A translation is text the server shows as its own; 186 of the files hold markup or an expression somewhere |
-| E8 | mr-home and mr-three, whole (31 files, plans and demo data): what each `PlansWikiDemoData.xml` loads and who can read it, mr-three's seven agent cast files (`mod/cast/*/AGENT.md`) read as agent configuration a component supplies, the SVG and images, the component files | Small, but agent instructions and seed data ship with the release |
+| E8 (dropped 2026-12-22, out of the 0.1 series) | mr-home and mr-three, whole (31 files, plans and demo data): what each `PlansWikiDemoData.xml` loads and who can read it, mr-three's seven agent cast files (`mod/cast/*/AGENT.md`) read as agent configuration a component supplies, the SVG and images, the component files | Small, but agent instructions and seed data ship with the release |
 
 ### Carried over from round 1
 
@@ -541,6 +547,15 @@ where the plan carries it.
 | 14 | After 0.1.0, where a change review's report goes | To the maintainers only. The public log shows only that the review ran | [After the release](#after-the-release) |
 | 15 | The baseline file | In the repository | [After the release](#after-the-release) |
 
+Decided on 2026-12-22, with the results of the scripted runs. Decision 1's scope is now seven repositories.
+
+| # | Point | Decided 2026-12-22 | Where |
+| --- | --- | --- | --- |
+| 16 | What a demo visitor may put on its public sites | No text of their own. A message is generated from a seed, the only thing the form submits, and the button still works | SEC-DEV-201 |
+| 17 | Findings that touch the live demo | Recorded openly now, as decision 6 has it for the rest; the demo is updated as needed | This document, the evidence |
+| 18 | Per-client limits on a server with no proxy in front | The default stays (off until `trusted-proxies` is set). A production server says so at start and under Needs attention, and `MoquiDemoConf.xml` turns them on | SEC-WEB-201 |
+| 19 | Signing a release | `SHA256SUMS` is signed with an SSH key the owner holds | SEC-SUP-203 |
+
 ### How two of the answers fit the rest
 
 - **Decision 12 and step 8's "no network".** A registry check needs a network, and step 8 gave the four kinds of
@@ -560,27 +575,151 @@ SECURITY.md's private report to the Board is the model).
 
 ## Coverage
 
-Filled as the units report: one row for each unit and pass, with the commit it read, what was read whole, sampled
-and not reached, and its state. Beside it, one table of unit against class group (the eleven groups of the gap
-analysis), each cell covered, partly, not reached or not applicable, so a class with no reader shows as an empty cell.
+Three scripted runs, each approved by the owner and made in a cloud container, are recorded with their pinned commits,
+tools and commands: [chunk 1](https://github.com/moqui/mr-moqui-info/tree/master/security-review2/2026-12-20-rc2-chunk1/index.md) at `v0.1.0-rc2`,
+[chunk 2](https://github.com/moqui/mr-moqui-info/tree/master/security-review2/2026-12-20-master-chunk2/index.md) and [chunk 3](https://github.com/moqui/mr-moqui-info/tree/master/security-review2/2026-12-21-master-chunk3/index.md) at master
+(mr-moqui `5c22ecc4a` and `84d9310f5`). What they left were leads. Each lead above Low, and each Low one listed here, was
+read again against the code of 2026-12-22 before it was fixed or closed. That is a first reading, not the independent
+second check of step 6.
+
+| Unit or pass | Read at | State | What is left |
+| --- | --- | --- | --- |
+| Threat model | mr-moqui `3885baa6` | Done, with the owner's answers: [Threat-Model](../docs/security/Threat-Model.md) | |
+| Check first | rc2 | Done; its specs pass (429 features) and both lints are clean | |
+| E1 | rc2 | Scripts done: no advisory in the four lock files and the desktop app's | `ring` and the build scripts read; the licenses check over the whole graph |
+| E2 | rc2 | Scripts done: no npm advisory (656 packages); the 49 webroot libraries rebuilt and match | Gradle resolved (no Android SDK there), and a Gradle lock |
+| E3, E4 | rc2 | Read by script and by hand: 10 Medium leads, fixed below or closed | |
+| E5 | chunk 3 | Inventory done: 864 `unsafe` sites, the server's 20 exactly the reviewed list | Reading the 37 client and 13 desktop patch sites, the MySQL driver's `transmute`; fuzzing |
+| E6 | rc2 | Advisories only: none | The reading |
+| E7 | rc2 | The scan done: 74,547 messages, no markup, script or link added | The sensitive messages compared with the English |
+| P1 | chunk 2 | The table done: 3,734 screens, 13,231 transitions, 1,792 other entries | The peers compared; the anonymous ones read twice (the release gate) |
+| P2 | chunk 2 | The corpus done: 222 requests from loopback and from another address, no bypass, no traversal | The reading of each pair of readers |
+| P4 | chunk 3 | The table done: 4,012 bounds; no reader is unbounded on an anonymous path | The PDF, media, ML and audio parsers |
+| P5 | chunk 3 | 202 High and Medium rows of round 1 in 24 shapes, searched for over the tree: no variant an anonymous caller reaches; 12 of the 13 second-path fixes hold and the owner superseded the 13th | Four shapes to triage; the 246 security commits to read |
+| P6 | rc2 | The proofs run: none failed; the 333 places the threat model names exist | Round 1's found sound list line by line |
+| P3, P7, P8, P9 | | Not started | All |
+| A20 to A29, B18 to B27, C10, D16 to D20, and the carried-over units | | Not started | All. [What the reading starts from](#what-the-reading-starts-from) |
+
+The table of unit against class group waits for the reading units.
 
 ## Found sound
 
-Filled from the reports. Round 1's list is the start; pass P6 says which of its lines still hold at the pinned commit.
+From the scripted runs, each at the commit its run read:
+
+- No screen that needs a sign-in opened without one (3,490 asked); no request of the corpus reached a page or file it
+  should not, and only `/health` and `/metrics` answer loopback otherwise than another address.
+- Every router reads its body with a limit of its own, and the decoders carry caps.
+- The server's `unsafe` sites are the reviewed ones, and the GPL helper forbids them.
+- No known advisory in a Cargo or npm dependency. No live credential in the history of seven repositories.
+- The 154 places in JavaScript that turn authorization off put it back. The HTTP clients built outside
+  `moqui_lib::http` use its resolvers.
+- No localized message adds an expression the English lacks and gets it rendered: the framework refuses it.
+- On the demo server's conf the sign-in, burst and forwarded-address limits hold from another address, and the 12 stubbed
+  screens stay stubbed. On `MoquiDemoConf.xml`, where those three proofs failed on December 20, they pass since the fix
+  (run on 2026-12-22 from a container's gateway address).
+
+Round 1's list is the start for the rest; pass P6 says which of its lines still hold at the pinned commit.
 
 ## What is left
 
-Filled at the close, in round 1's form: the second checks not done, what each unit did not reach, the fixes and what
-they left, and the owner's decisions.
+Filled at the close, in round 1's form. As of 2026-12-22, besides the units and passes [Coverage](#coverage) shows as
+left:
+
+- **The final pin**, after the fixes below, and the second check (P8) of every entry here by someone who did not write it.
+- **For the reading units:** the MySQL driver's `transmute` of a lifetime (E5); a group name used as a permission in
+  mr-boss's `PriceNotices.js` and mr-pass's `ReportEvidence.js` (D19); `eventUrl` in invitations, and how an inbox matches
+  a sender (D17, D18); the four untriaged shapes of P5 (unbounded work, git, sign-in entry points, global flags).
+- **For Remaining-Work** ([its row](Remaining-Work.md#sessions-notifications-and-security)): the proofs from an address that
+  is not loopback as a standing run, tests of the limits, the entry points as a baseline, the l10n scan as a lint,
+  gitleaks in the release audit, LIKE escaping, a Gradle lock, and fuzzing the MMS, mesh and GGUF parsers.
+
+### What the reading starts from
+
+| Unit or pass | Starts from (folders of the evidence) |
+| --- | --- |
+| A20, A21 | chunk 3 `e5-native/` (the GGUF map), `p4-limits/` (the ML rows) |
+| A22, E6 | chunk 1 `e6-helper/` |
+| A23, B19 | chunk 3 `e5-native/`: radio frames and MMS messages into their parsers, the 65 JNI exports |
+| A26, A28, B24 | chunk 3 `p4-limits/`; chunk 2 `c-request-corpus/`, `d-remote-proofs/` |
+| A27 | chunk 3 `p4-limits/` (the DevTools pipe) |
+| B18 | chunk 3 `e5-native/`: the 13 sites the desktop patch adds, 8 with no SAFETY comment |
+| D16 to D20 | chunk 2 `a-entry-points/`, `b-demo-exposure/`; chunk 3 `p5-history/` |
+| P3 | Nothing yet |
+| P7 | The Low rows below and the closed leads |
 
 ## Counts
 
-Filled at the close: round 2's findings by area and severity, and a second table of both reviews together.
+As of 2026-12-22; filled at the close with a second table of both reviews together. All are fixed or kept as their row
+says.
+
+| Area | High | Medium | Low | All |
+| --- | ---: | ---: | ---: | ---: |
+| CLI | | | 1 | 1 |
+| CLU | | | 1 | 1 |
+| DEV | | 2 | | 2 |
+| FIL | | | 1 | 1 |
+| GIT | | | 1 | 1 |
+| OUT | 1 | 2 | 1 | 4 |
+| SCR | | | 1 | 1 |
+| SUP | | 3 | | 3 |
+| WEB | | 1 | 1 | 2 |
+| **All** | **1** | **8** | **7** | **16** |
+
+SEC-AI-103 to 109, found by the Assist presenter's own security pass, are listed below and not counted.
 
 ## Findings by area
 
-Filled by the area writers, in round 1's columns: ID, Location, Finding, Severity, Status. Critical and High entries
-in full after the tables, each with **Holds if**, **Re-check** and **Fix**.
+Filled by the area writers, in round 1's columns. Each fix has a regression test, named in its commit.
+
+| ID | Location | Finding | Severity | Status |
+| --- | --- | --- | --- | --- |
+| SEC-CLI-201 | webroot `js/WebrootChat.js` `plainText` | A message's HTML is read in an element of the page, which loads its images and runs their handlers | Low | fixed |
+| SEC-CLU-201 | `moqui-host/src/guard.rs` `is_shed_exempt_path` | Load shedding exempts every `/cluster/` path on the public listener, so an anonymous caller is never shed there | Low | fixed: the cluster has a listener of its own, and the path is no longer exempt |
+| SEC-DEV-201 | `components/dev/demo`; the demo server's community and Shop | Any visitor of the demo, signed in as John Doe, publishes text and links of their own on the project's hosts | Medium | fixed: generated from a seed or refused, in the services and at the rows ([the demo component](../runtime/components/dev/demo/README.md#the-public-sites)); live since 2026-12-22, when the demo went from rc2 to the latest code |
+| SEC-DEV-202 | `components/dev/demo/test/Demo.spec.js` | The spec that checks what the demo's ADMIN keeps reads four base components, not the add-ons, which give it 177 permissions and 37 grants | Medium | fixed: each is listed, and a new one fails the spec |
+| SEC-FIL-201 | `moqui-host/src/termws.rs` | `/termws` sets no message size, so the library's 64 MiB stands for a signed-in user | Low | fixed: 1 MiB, and the browser sends a long paste in pieces |
+| SEC-GIT-201 | `moqui-git/src/ci/runner/mod.rs` | A job that prints one unbroken line, or prints faster than the server takes it, grows the runner's memory without end | Low | fixed: a line is cut at a cap, and the channel is bounded |
+| SEC-OUT-201 | `chromium/process.rs`, `backup.rs`, `ci/runner/mod.rs`, `cdp.rs` | Ending a process group can end every process of the server's user | High | fixed (below) |
+| SEC-OUT-202 | `systemd/moqui.service`; Run-Deploy's `chown` lines | The ML and GPL helpers stay writable by the server that runs them (SEC-OUT-13 did the binary only) | Medium | fixed |
+| SEC-OUT-203 | `podman/quadlet/moqui-browser-worker.container` | The browser worker, which one bearer token drives, is published on every address | Medium | fixed: on loopback, with a comment for a private address |
+| SEC-OUT-204 | `podman/quadlet/moqui.container`, `systemd/moqui.service` | The server's units leave out hardening that costs nothing | Low | fixed: `NoNewPrivileges` and seven settings. Not `PrivateDevices` or an empty capability set, which break the TPM seal, GPUs, radios and port 443 |
+| SEC-SCR-201 | `moqui-core/src/script/oxide/convert.rs` | An array's claimed `length` sizes an allocation, so a script can ask for all the memory in one line | Low | fixed |
+| SEC-SUP-201 | `scripts/moq/release.sh` | `release-archives` packs a component that is no git clone, and does not check the GPL helper, so an archive can hold what no tag names | Medium | fixed: it refuses both |
+| SEC-SUP-202 | `ci.xml`, `scripts/moq/` | The release pipeline builds the tag of mr-moqui with whatever the add-ons' and the helper's `master` holds then | Medium | fixed: all at the tag |
+| SEC-SUP-203 | `scripts/moq/release.sh`, [Downloads](../docs/Downloads.md) | A download has a checksum from the page it came from and no signature, so who can change one can change both | Medium | fixed: `--sign`, `--check` and how to verify. **Holds once** the owner's public key is in `docs/release-signers` |
+| SEC-WEB-201 | `moqui-host/src/guard.rs` | A production server reached directly has no limit for each client, on sign-ins or requests, and nothing says so: three proofs failed on `MoquiDemoConf.xml` | Medium | fixed: a warning at start, an item under Needs attention, on in `MoquiDemoConf.xml` (decision 18) |
+| SEC-WEB-202 | `moqui-core/src/web/address.rs` | With `client-ip-header` set and no `trusted-proxies`, any caller names itself loopback, which no limit counts | Low | fixed: a peer elsewhere cannot name a loopback address |
+| SEC-AI-103, -105, -107, -109 | The presenter ([Attack-Surface-AI](../docs/security/Attack-Surface-AI.md)) | Outside a content session's fence; a removed director; a page's title unwrapped; handshakes held open | | fixed, December 2026 |
+| SEC-AI-104 | The browser worker's link | `ws://` carries the token in the clear | | kept by decision until after 0.1.0; a readiness check warns |
+| SEC-AI-106, -108 | The content tab's popups; the call tab's session | WebRTC outside the proxy; the call tab's session not held to its page | | -108 fixed in part; the rest deferred with the external web (AP5) |
+
+### SEC-OUT-201: ending a process group could end every process of the user
+
+**High, fixed 2026-12-20** (mr-moqui `d21b12cd8`, `6131c5c54`). Four places ran `kill -KILL -<group>`. The `kill` of
+procps-ng 4.0.4, before Debian's 4.0.4-8, misreads the group as an option and signals `-<its first digit>`: for a group
+whose number starts with 1, every process the user has. On Ubuntu 24.04 the first PDF's browser to close could take the
+server down, and the CI runner did it as root after a step.
+
+- **Holds if:** the host's `kill` is that build. Debian 13 ships 4.0.4-9, so the project's demo server was not open to it.
+- **Fix:** the group is signalled by `kill(2)`, with no program between.
+- **Re-check:** `ending_a_group_leaves_the_users_other_processes` (moqui-git).
+
+### Closed leads
+
+Read again and closed, so that a tool's next report of them is not a new question.
+
+- **Mistaken, or nothing to change:** the POP3 reader's size (bounded in `inbound.rs`, SEC-MAIL-85). `SharedLocation/read` with no
+  session token (a route token and a secret in the body stand in for it). The transitions `exportCsv` (writes nothing) and
+  `exportMembers` (writes its audit record), which are read-only as marked. `sendUrl` and the sender's expansion (entity
+  rules guard them). `ring`, which is in the lock and never built. The community Semgrep rules' 2,507 findings, none of
+  which was a fault.
+- **Accepted:** demo data loads only when all data is asked for (as SEC-BOS-09). GitHub's actions and the base images named
+  by tag, not digest (the token is read-only and there are no secrets). The legacy DES field cipher, which reads old data. OpenSearch
+  with no login on its compose file's private network. The size of a DevTools pipe message from the server's own browser.
+- **Superseded:** SEC-BOS-02, -94, -140 and SEC-BAP-86, by the owner's decision of 2026-12-18 that an app's administrator with
+  no organization active reaches every internal one.
+- **Not security, fixed:** 668 Chinese messages had a translated text inside a `${}` expression, so the framework
+  refused them and showed the English (mr-l10n).
 
 ## After the release
 

@@ -568,6 +568,31 @@ pub fn end_leftovers(job_seconds: u64, step_user: Option<&StepUser>) -> usize {
     }
 }
 
+/// The longest piece of a step's output held as one line, in bytes: a longer line is logged in pieces.
+const MAX_LINE: usize = 64 * 1024;
+
+/// How many lines of a step's output wait to be sent.
+const LINES_WAITING: usize = 256;
+
+/// The next line of a step's output, or its next [`MAX_LINE`] bytes when it is longer (SEC-GIT-201: output with no
+/// newline was held whole), `None` at its end. `rest` keeps the start of a character a piece would have cut.
+fn read_piece(reader: &mut impl BufRead, rest: &mut Vec<u8>) -> std::io::Result<Option<String>> {
+    let mut line = std::mem::take(rest);
+    let room = MAX_LINE - line.len();
+    reader.by_ref().take(room as u64).read_until(b'\n', &mut line)?;
+    if line.is_empty() {
+        return Ok(None);
+    }
+    if line.len() == MAX_LINE {
+        if let Err(cut) = std::str::from_utf8(&line) {
+            if cut.error_len().is_none() {
+                *rest = line.split_off(cut.valid_up_to());
+            }
+        }
+    }
+    Ok(Some(String::from_utf8_lossy(&line).into_owned()))
+}
+
 /// How a step ended.
 struct StepEnd {
     exit: Option<i64>,
@@ -614,7 +639,8 @@ fn run_step(
     let mut child = spawn
         .spawn()
         .map_err(|err| Stop::Error(format!("the shell {} did not start: {err}", options.shell)))?;
-    let (tx, rx) = mpsc::channel::<String>();
+    // bounded, so a step that prints faster than the log is sent waits on its pipe (SEC-GIT-201)
+    let (tx, rx) = mpsc::sync_channel::<String>(LINES_WAITING);
     let mut readers = Vec::new();
     let streams: [Option<Box<dyn Read + Send>>; 2] = [
         child.stdout.take().map(|out| Box::new(out) as Box<dyn Read + Send>),
@@ -624,16 +650,10 @@ fn run_step(
         let tx = tx.clone();
         readers.push(std::thread::spawn(move || {
             let mut reader = BufReader::new(stream);
-            let mut line = Vec::new();
-            loop {
-                line.clear();
-                match reader.read_until(b'\n', &mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if tx.send(String::from_utf8_lossy(&line).into_owned()).is_err() {
-                            break;
-                        }
-                    }
+            let mut rest = Vec::new();
+            while let Ok(Some(piece)) = read_piece(&mut reader, &mut rest) {
+                if tx.send(piece).is_err() {
+                    break;
                 }
             }
         }));

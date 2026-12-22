@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
         <env name="CARGO_BUILD_JOBS" value="4"/>
         <job name="regression" image="moqui-build" pool="linux" timeout-minutes="300">
             <cache key="cargo-test-${hash:Cargo.lock}-${hash:rust-toolchain.toml}" path="target"/>
-            <step name="Get the components" run="./moq component-get"/>
+            <step name="Get the components" run="./moq component-get apps mr-l10n"/>
             <env name="npm_config_cache" value="/workspace/src/.npm-cache"/>
             <cache key="npm-${hash:runtime/components/base/webroot/build/libs/package-lock.json}-${hash:runtime/components/base/webroot/build/whiteboard/package-lock.json}" path=".npm-cache"/>
             <step run="./moq build-js"/>
@@ -61,7 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
         <env name="CARGO_BUILD_JOBS" value="4"/>
         <job name="acceptance" image="moqui-build" pool="linux" timeout-minutes="360">
             <cache key="cargo-test-${hash:Cargo.lock}-${hash:rust-toolchain.toml}" path="target"/>
-            <step name="Get the components" run="./moq component-get"/>
+            <step name="Get the components" run="./moq component-get apps mr-l10n"/>
             <env name="npm_config_cache" value="/workspace/src/.npm-cache"/>
             <cache key="npm-${hash:runtime/components/base/webroot/build/libs/package-lock.json}-${hash:runtime/components/base/webroot/build/whiteboard/package-lock.json}" path=".npm-cache"/>
             <step run="./moq build-js"/>
@@ -80,7 +80,8 @@ along with this software (see the LICENSE.md file). If not, see
             <env name="npm_config_cache" value="/workspace/src/.npm-cache"/>
             <cache key="npm-${hash:runtime/components/base/webroot/build/libs/package-lock.json}-${hash:runtime/components/base/webroot/build/whiteboard/package-lock.json}" path=".npm-cache"/>
             <cache key="release-source-${hash:.git/HEAD}" path="target/release-source"/>
-            <step name="Get release components" run="./moq component-get"/>
+            <!-- at the release's own tag, as the GPL helper's clone is (SEC-SUP-202) -->
+            <step name="Get release components" run="./moq component-get --tag &quot;$MOQUI_CI_REF&quot; apps mr-l10n"/>
             <step name="Prepare offline sources" run="mkdir -p target/release-source &amp;&amp; ./moq source-archive target/source.tar.gz &amp;&amp; cp target/source.tar.gz target/release-source/mr-moqui-source.tar.gz"/>
             <step run="./moq build-js"/>
             <step run="./moq build --release"/>

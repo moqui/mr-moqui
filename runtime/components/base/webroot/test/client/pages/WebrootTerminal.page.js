@@ -361,3 +361,27 @@ test("the terminal's actions are in the command palette, and files with lines in
         screen.remove()
     }
 })
+
+test("a long paste goes to the socket in pieces, whole and in order: the server closes on a message over 1 MiB", async () => {
+    const store = moqui.terminal, key = "spec-paste"
+    const screen = document.createElement("div")
+    screen.style.cssText = "width:800px;height:320px"
+    document.body.appendChild(screen)
+    // no send of its own, so what is typed takes the socket's way, to one that keeps it
+    const session = store.create(key, {kind: "apps", connect: false})
+    store.attach(key, screen)
+    try {
+        const sent = []
+        Object.assign(session, {socket: {readyState: 1, send: piece => sent.push(piece), close() {}}, attached: true})
+        const paste = "0123456789abcdef".repeat(80 * 1024)
+        session.term.input(paste)
+        await write(session.term, "")
+        const pieces = sent.filter(piece => typeof piece !== "string")
+        assert.ok(pieces.length > 1, "more than one message")
+        assert.ok(pieces.every(piece => piece.length <= 256 * 1024), "none over 256 KiB")
+        assert.ok(pieces.map(piece => new TextDecoder().decode(piece)).join("") === paste, "what was pasted")
+    } finally {
+        store.end(key)
+        screen.remove()
+    }
+})

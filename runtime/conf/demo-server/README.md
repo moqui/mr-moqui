@@ -20,26 +20,31 @@ and the proxy's settings, and names the project's hosts.
 |---|---|
 | `MoquiDemoServerConf.xml` | The server's conf: what `MoquiDemoConf.xml` sets, the hosts, Cloudflare's addresses, the demo component |
 | `DemoServerData.json` | Gives the demo data's two sites their hosts here. JSON, as each XML file under `conf/` is a conf |
-| `Containerfile`, `entrypoint.sh` | The image: a release archive, the demo component and Chromium for PDF; the entrypoint makes the seal and opens it |
+| `Containerfile`, `entrypoint.sh` | The image: a server archive, the demo component and Chromium for PDF; the entrypoint makes the seal and opens it |
 | `compose.yml`, `reset.sh` | The container, and a new one in its place with the demo as it first was |
-| `build.sh`, `deploy.sh` | Make the image from a published release, and put it on the server |
+| `build-head.sh` | Makes the image of the latest, as committed here |
+| `build.sh`, `deploy.sh` | Make the image from a published release or an archive, and put it on the server |
 | `check.py`, `check-privacy.sh` | The pages the web site links to and what must be off; and no visitor's address kept |
 
-## A new release on the demo server
+## A new version on the demo server
 
-Needs Docker, and a checkout whose demo component is the one to run:
+The demo runs the latest code, shown as `<version>-head`. Needs Docker, the build image (`podman/build.sh --build-image`)
+and the add-ons and GPL helper as clones, all at the commits to run:
 
 ```sh
 cd runtime/conf/demo-server
-./build.sh 0.1.0            # the image from the release on GitHub, its checksum checked
+./build-head.sh             # the image of what is committed here; ./build.sh 0.1.0 makes it of a release on GitHub
 ./check-privacy.sh          # runs it here: check.py as a visitor, then a search of all it stored, about 2 minutes
 ./deploy.sh user@host       # the image and these files to ~/moqui-mr-demo there, and a reset
 ./check.py                  # the live hosts
 ```
 
-`--overlay runtime/<path>` on `build.sh` takes what was committed here since the release, in this repository or a
-component's, for files the server reads from the runtime (screens, scripts, styles, data), not for Rust code. A reset
-takes about 80 seconds on the server's 4 cores, when the demo does not answer.
+A reset takes about 80 seconds on the server's 4 cores, when the demo does not answer.
+
+With a release, `--overlay runtime/<path>` on `build.sh` takes what was committed here since the release, in this
+repository or a component's, for files the server reads from the runtime (screens, scripts, styles, data), not for Rust
+code. See first what the demo has (`docker inspect -f '{{.Config.Labels.overlays}}' moqui-mr-demo:latest` there): an
+image built without an overlay takes it off.
 
 ## The server, once
 
@@ -65,3 +70,5 @@ takes about 80 seconds on the server's 4 cores, when the demo does not answer.
 - **The community** is to read. What is written there is public at once and everyone has John Doe's password, so its
   sign-in is not served: the conf has no Account mount for the host, and the data turns the site's off.
 - **The Shop** takes orders and accounts from anyone, pays through the test gateways and sends no mail.
+- **No visitor's text on either.** What the apps can post there is generated or refused by the
+  [demo component](../../components/dev/demo/README.md#the-public-sites).

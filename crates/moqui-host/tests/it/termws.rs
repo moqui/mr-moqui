@@ -123,6 +123,9 @@ fn the_browser_terminal_runs_the_apps_as_the_signed_in_user() {
     let mut socket = open(address, &plain, 120, 40);
     let mut seen = Vec::new();
     read_until(&mut socket, &mut seen, "plain.user").unwrap();
+    // SEC-FIL-201: a message over 1 MiB is not taken whole; it closes the socket (the send may already fail for it)
+    let _ = socket.send(Message::Binary(vec![b' '; 1024 * 1024 + 1].into()));
+    read_until(&mut socket, &mut seen, "never").unwrap_err();
     drop(socket);
 
     let cookie = crate::common::sign_in(address, "john.doe", "moqui");
