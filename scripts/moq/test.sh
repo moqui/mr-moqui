@@ -357,8 +357,10 @@ framework_suites() {
         need_cargo
     fi
     speed_baseline
-    if parallel_framework; then
-        framework_parallel
+    local cpus
+    cpus=$(nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 1)
+    if parallel_framework "$cpus"; then
+        framework_parallel "$cpus"
     else
         suite "cargo test --workspace" "${WORKSPACE_TEST[@]}"
         suite "scripts/moq-test.sh" bash scripts/moq-test.sh
@@ -377,9 +379,7 @@ parallel_framework() {
         0) return 1 ;;
         1) return 0 ;;
     esac
-    local cpus
-    cpus=$(nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 1)
-    [ "$cpus" -ge 8 ]
+    [ "$1" -ge 8 ]
 }
 
 # Run both sides in the foreground so Ctrl-C reaches both. The pipe just lets bash run both
@@ -392,7 +392,7 @@ framework_parallel() {
     (
         SUITE_RESULTS=()
         SUITE_FAILED=0
-        # When the server is already built, overlap its four database workers with the shell
+        # When the server is already built, overlap its database workers with the shell
         # checks first. Running Rust's own server tests at the same time can exhaust spec budgets.
         if [ -n "$SINGLE_BUILD" ]; then suite "scripts/moq-test.sh" bash scripts/moq-test.sh >&3 2>&1; fi
         suite "cargo test --workspace" "${WORKSPACE_TEST[@]}" >&3 2>&1
@@ -403,6 +403,9 @@ framework_parallel() {
         SUITE_FAILED=0
         {
             if [ -z "$SINGLE_BUILD" ]; then suite "scripts/moq-test.sh" bash scripts/moq-test.sh; fi
+            # Each worker boots its own PostgreSQL and script runtimes. On eight CPUs or fewer leave
+            # room for the other branch. The subshell keeps this default local to the framework specs.
+            if [ "$1" -le 8 ] && [ -z "${MOQ_TEST_WORKERS:-}" ]; then TEST_WORKERS=2; fi
             framework_specs
         } </dev/null >"$dir/specs.log" 2>&1
         printf '%s\n' "${SUITE_RESULTS[@]}" >"$dir/specs"
@@ -1082,9 +1085,9 @@ runtime/components/dev, moq or the scripts.
                                     test-baseline); skipped with MOQUI_TEST_SPEED set
   cargo test --workspace            the unit and integration tests of every crate
   scripts/moq-test.sh               the tests of this script
-  moqui test <components> --workers 4
+  moqui test <components> --workers N
                                     the specs of components/base and components/dev (test/*.spec.js),
-                                    on 4 workers (MOQ_TEST_WORKERS)
+                                    4 workers, 2 when overlapping on up to 8 CPUs (MOQ_TEST_WORKERS)
   moqui test-client --serve --proofs <components>
                                     their security proofs (test/proofs/), each against the server its
                                     test/proofs/suite.js declares, with the summary by requirement

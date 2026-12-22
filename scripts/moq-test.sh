@@ -1381,6 +1381,19 @@ printf 'suite(["Walk"], { server: { components: ["app-x"] } })\n' >"$R/runtime/c
 : >"$R/runtime/components/addon/app-y/test/client/Page.spec.js"
 printf '// No server: offline\nsuite(["Page"])\n' >"$R/runtime/components/addon/app-y/test/client/suite.js"
 : >"$R/runtime/components/base/fw-x/test/Fw.spec.js"
+# The database workers share the machine with the workspace tests only in a parallel run.
+mkdir -p "$FIX/cpus"
+printf '#!/bin/sh\necho "$CPU_COUNT"\n' >"$FIX/cpus/nproc"
+chmod +x "$FIX/cpus/nproc"
+framework_workers() {
+    : >"$CALLS"
+    env PATH="$FIX/cpus:$PATH" CPU_COUNT="$1" MOQUI_TEST_SPEED=1 MOQ_TEST_PARALLEL=1 MOQ_TEST_WORKERS="${2:-}" \
+        "$M" test-framework --release --nobuild || return 1
+    cat "$CALLS"
+}
+check "parallel framework leaves room on eight CPUs" 0 'stub: test .*fw-x .*--workers 2' -- framework_workers 8
+check "parallel framework keeps four workers on a larger machine" 0 'stub: test .*fw-x .*--workers 4' -- framework_workers 12
+check "parallel framework honors the worker override" 0 'stub: test .*fw-x .*--workers 3' -- framework_workers 8 3
 check "test-apps without a shared build can use an installed release" 0 'moq test --release --nobuild -- app-x' -- dry "$M" test-apps
 check "build a shared test server for the app checks" 0 'passed  workspace build' -- \
     env MOQ_TEST_DB_LOG="$FIX/db-framework" MOQUI_TEST_SPEED=1 MOQ_TEST_PARALLEL=0 "$M" test-framework
