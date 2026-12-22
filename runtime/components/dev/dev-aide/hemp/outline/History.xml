@@ -31,6 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="e122h" kind="table" label="Blame">
             <shows>each line of a file with the commit that wrote it</shows>
             <link type="designs" ref="story/VersionAndPublish#as4nu"/>
+            <link type="designs" ref="story/Implement#agw9d"/>
         </element>
     </section>
     <section id="sysy6" title="Branches, tags and stashes">

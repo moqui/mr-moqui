@@ -43,6 +43,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>a comment on a line, a reply, Resolve</interaction>
             <link type="designs" ref="story/ReviewOnGroupServer#acfgb"/>
             <link type="designs" ref="story/ReviewOnGroupServer#ac2cy"/>
+            <link type="designs" ref="story/DesignUserInterface#acnpy"/>
+            <link type="designs" ref="story/Implement#agw9d"/>
         </element>
         <element id="eowgu" kind="form" label="Review">
             <interaction>Approve, Comment or Request changes, with a text</interaction>

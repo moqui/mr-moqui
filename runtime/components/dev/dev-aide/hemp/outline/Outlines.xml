@@ -51,6 +51,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the outline is shown below the list to edit</response>
             <link type="designs" ref="story/DesignUserInterface#akvup"/>
             <link type="designs" ref="story/DesignUserInterface#amkwp"/>
+            <link type="designs" ref="story/DesignUserInterface#arke8"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml#OutlineRows"/>
             <field id="f2i6b" label="Outline"><description>its title, a link that shows it</description></field>
             <field id="fhs3k" label="Contents"><description>its live sections, elements and fields</description></field>
@@ -70,6 +71,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>Open in screen builder clicked</interaction>
             <response>the screen builder opens on the screen</response>
             <link type="designs" ref="story/DesignUserInterface#a8sb9"/>
+            <link type="designs" ref="story/DesignUserInterface#akvw0"/>
+            <link type="designs" ref="story/DesignUserInterface#abhb7"/>
         </element>
         <element id="ecrsc" kind="button" label="Create screen">
             <shows>the component to make it in, the screen it is a subscreen of, its name, the archetype and the menu
@@ -94,6 +97,8 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the outline saved with the change, as one edit given the outline as it was read</response>
             <link type="designs" ref="story/DesignUserInterface#akvup"/>
             <link type="designs" ref="story/DesignUserInterface#ad8ef"/>
+            <link type="designs" ref="story/DesignUserInterface#azj2t"/>
+            <link type="designs" ref="story/Implement#a54nw"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml#SectionRows"/>
         </element>
     </section>
@@ -108,6 +113,9 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/DesignUserInterface#akvup"/>
             <link type="designs" ref="story/DesignUserInterface#agkdu"/>
             <link type="designs" ref="story/DesignUserInterface#ajtkz"/>
+            <link type="designs" ref="story/DesignUserInterface#azj2t"/>
+            <link type="designs" ref="story/Implement#a54nw"/>
+            <link type="designs" ref="story/Implement#ak9e9"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml#ElementRows"/>
             <link type="target" ref="outline/ArtifactBrowser"/>
             <field id="fugb6" label="Activities"><description>the sentences of the activities it designs</description></field>
@@ -120,6 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>an activity picked from the stories' sentences and Link, or one linked now picked and Remove</interaction>
             <response>its designs link added or taken out</response>
             <link type="designs" ref="story/DesignUserInterface#agkdu"/>
+            <link type="designs" ref="story/DesignUserInterface#a7h09"/>
         </element>
         <element id="e4lnk" kind="form" label="Form or transition">
             <shows>the forms and transitions of the outline's screen</shows>
@@ -136,6 +145,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>Edit, Data mapping, Move up, Move down or Delete on a row; Add field</interaction>
             <response>the outline saved with the change; an entity field picked from the artifact index by its exact id</response>
             <link type="designs" ref="story/DesignUserInterface#akvup"/>
+            <link type="designs" ref="story/DesignUserInterface#azj2t"/>
+            <link type="designs" ref="story/Implement#a54nw"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml#FieldRows"/>
             <field id="fpbnj" label="Entity fields"><description>its maps links: the Data Mapping</description></field>
         </element>
@@ -147,6 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the image shown on its own with the policy that runs nothing in an SVG; removed; or kept beside the
                 outline, named for it</response>
             <link type="designs" ref="story/DesignUserInterface#a8sb9"/>
+            <link type="designs" ref="story/DesignUserInterface#akvw0"/>
             <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/UiDesign/Outlines.xml#image:get"/>
         </element>
     </section>

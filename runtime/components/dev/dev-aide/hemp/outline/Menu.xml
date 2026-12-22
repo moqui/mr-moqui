@@ -98,6 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>clicked</interaction>
             <response>the tool opens</response>
             <link type="designs" ref="story/Implement#ar4da"/>
+            <link type="designs" ref="story/Implement#afp4r"/>
         </element>
         <element id="eg2yn" kind="link" label="Book">
             <shows>last: the HEMP book</shows>
