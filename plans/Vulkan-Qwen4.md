@@ -817,3 +817,146 @@ llama.cpp order. The 91 indexed IQ3_S products still take 28.94 ms. The next
 largest individual cost is the 30 Gated DeltaNet calls at 13.28 ms. Measure
 these on diverse routes as well as the repeated prompt, and check whether the
 one-card gain persists with larger KV allocations before changing placement.
+
+## IQ3 expert products and Gated DeltaNet
+
+On 2026-12-22, compared the previous Candle pin `86975cf2` with
+[`8f49a4df`](https://github.com/moqui/candle/commit/8f49a4df3279dcf91eaa90b76cf8724a5865f6bc)
+using MR Moqui `437fb1d39`. Only the Candle revision changed between release builds.
+Qwen4 35B GSQ-RCO IQ3_S on Vulkan, direct FP8 KV reads, FP32 accumulation,
+4,096 positions, prompt chunks of 512 and 32 greedy output steps with logit
+readback. No drafts, CPU experts or CPU fallbacks. The split runs one layer on
+the 5060 Ti and the rest on the 5070 Ti. The single card is the 5070 Ti.
+
+### Matched throughput
+
+Medians of seven warm runs, in tokens/s. The [matched prompt comparison](#matched-prompt-comparison)
+describes the token cycle and llama.cpp command. Used the same two llama.cpp
+orders at `08c00f2` with FP16 KV and 15 timed runs per order.
+
+| Prompt | Split before | Split after | Gain | Single before | Single after | Gain | llama.cpp 1/39 | llama.cpp 39/1 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128 | 2,534 | 2,674 | 5.5% | 2,654 | 2,831 | 6.6% | 2,116 | 2,199 |
+| 512 | 4,186 | 4,606 | 10.0% | 4,489 | 4,975 | 10.8% | 4,249 | 4,832 |
+| 3,000 | 3,655 | 3,945 | 7.9% | 3,592 | 3,877 | 7.9% | — | — |
+
+On the 512-token cycle the single card finished 2.9% ahead of the tuned
+llama.cpp split. The native split still trails that order by 4.7% (about
+5.2 ms) and leads the matching order by 8.4%. Reversing the order of native
+builds with 11 warm runs and four decode steps gave 4,202 → 4,635 on the
+split and 4,482 → 4,968 on one card. Decode after 512 stayed close to
+101 tokens/s on the split and 105 on one card.
+
+With the single card and a fresh state per run, reserving 8,192, 16,384,
+32,768 and 65,536 positions gave 5,003, 4,994, 5,001 and 5,000 tokens/s
+respectively for the **first 512 tokens**. This only checks the cache
+allocation and short prompt. An occupied long cache, image input, multiple
+sessions or retaining the draft block have different costs. Placement
+defaults remain unchanged.
+
+### Same inputs from Assist
+
+For a less repetitive comparison, used the final 512 input tokens of the
+first generated request in the [diagnostic replay](#replaying-all-75-seeded-trials)
+as a standalone prompt with an empty cache. These contained 242 distinct IDs.
+Fed exactly those IDs to both engines. The native measurements used seven
+warm runs and four output steps. The llama.cpp numbers are 15-run medians
+after the builds and replay finished. An earlier llama.cpp run during a
+build varied between 3,615 and 4,225 tokens/s on the reversed split.
+
+| 512-token Assist sample | Native before | Native after | llama.cpp |
+|---|---:|---:|---:|
+| 5060 Ti first, 1/39 | 3,997 | 4,364 | 3,765 |
+| 5070 Ti first, 39/1 | — | — | 4,129 |
+| 5070 Ti alone | 4,250 | 4,677 | 4,161 |
+
+On this sample the native split and single card both exceeded the fastest
+llama.cpp median by 4.9% and 12.4% respectively. One sample cannot predict
+the routing mix across Assist. On the repeated cycle, llama.cpp alone on
+the 5070 Ti reached 4,835 during the build and 4,809 in the quiet rerun,
+with 4,797 on the 39/1 split in that rerun. Even using the highest of these
+medians, native on one card was 2.9% ahead.
+
+### GPU time at 512
+
+The final warm timestamp sample on each build, separate from throughput runs.
+The changes saved 6.3 ms of GPU time in these kernels. The wall-clock
+change also includes host synchronization, transfers and scheduling.
+
+| Operation | Dispatches | Before | After |
+|---|---:|---:|---:|
+| IQ3_S experts | 91 | 28.90 ms | 27.53 ms |
+| IQ3_XXS experts | 16 | 7.21 ms | 4.43 ms |
+| Gated DeltaNet recurrence | 30 | 13.28 ms | 10.66 ms |
+| Gated DeltaNet preparation | 30 after | — | 0.45 ms |
+
+The wide IQ3 tile computes both routed input row addresses per invocation
+before the K loop. Padding repeats the last valid input row, and only real
+outputs are written. The shader separates a weight row's superblock base
+from the group's position in that block. IQ3_XXS uses the same tile on
+NVIDIA, with two 8-bit grid indices and an eighth sign bit reconstructed
+from the other seven. Both formats retain the GGUF layout and FP32 accumulation.
+
+Gated DeltaNet on NVIDIA computes Q and K normalization, beta and decay
+once per token and value head. The 32 subgroups processing that head's
+columns reuse the results. The temporary buffer costs 256 KiB for 512
+tokens and 32 value heads. The existing aligned 128-wide prefill criteria
+still apply. If the buffer is unavailable the original prefill runs.
+Decode is unchanged.
+
+In the sweeps, pairing adjacent IQ3_S tiles for the same expert took
+34.1 ms, and a 32-value K step took 43.1 ms. Some packed FP16 variants
+changed logits. Deeper Gated DeltaNet prefetch and larger workgroups
+failed to improve on one token of lookahead with one subgroup per workgroup.
+Processing two columns per subgroup almost doubled the recurrence time.
+
+### Accuracy checks
+
+Compared raw FP32 arrays on each placement separately. Across all three lengths
+and both placements, 192 greedy token decisions matched and 2,979,840 logits
+were bit-identical across the twelve prompt and final arrays. Both native
+builds also agreed bit for bit on the more varied 512-token sample. As in
+the previous round the layer boundary on the two-card run rounds the residual
+to FP16, so moving a layer between devices can change the output.
+
+Replayed the 13 diagnostic Assist requests after the Gated DeltaNet change
+alone, the IQ3_S change alone, both with IQ3_XXS, the production build and
+the build from the published pin. Each replay reproduced all 3,228,160
+prompt logits and 746 generated tokens exactly.
+
+Both RTX cards passed the Vulkan backend, quantized, Gated DeltaNet and
+general Vulkan tests under synchronization validation. Added checks for
+both IQ3 formats with input offsets, host and GPU routing, partial output
+tiles and 15, 16, 17 and 48 choices. The Gated DeltaNet check uses an odd
+513-token sequence, nonzero offsets and a SiLU gate. The kernel metadata
+test initially lacked the new IQ3_XXS variant in its list of half-operand
+shaders. Added it and checked both Gated DeltaNet output binding masks.
+
+### Seeded Assist replay
+
+With automatic placement and 65,536 positions, the helper rebuilt from
+`8f49a4df` reproduced all 657 responses from the [seeded Assist capture](#replaying-all-75-seeded-trials)
+on text, finish reason and usage. The replay covered 293,859 new input tokens,
+6,619,409 cached tokens and 37,998 output tokens. It fixes subsequent requests
+and tool results, including those from the 21 failed trials. The last live
+score remains 54/75 (72%), below the 75% gate.
+
+| Script measurement | Previous pin | New pin |
+|---|---:|---:|
+| Total prompt time | 149.18 s | 144.06 s |
+| Median time to first token | 202 ms | 192 ms |
+| Median time to first token for 512–1,023 new tokens | 285 ms | 272 ms |
+| Total decode time | 407.30 s | 412.54 s |
+
+The 512–1,023 group covers the same 182 calls without prefix saves, parking
+or resumption. CPU builds overlapped both replays. Use the matched throughput
+runs to judge decode performance.
+
+### Remaining gap on two cards
+
+The split still spends about 8.2 ms more than one card at 512 tokens.
+A single chunk cannot overlap the prefix and suffix stages. The split
+profile shows 2.57 ms in two downloads and 1.80 ms in five uploads, including
+transfers that also occur without the split. Next isolate the layer handoff
+from the other transfers and measure the cost of running the first layer
+on the smaller card. IQ3_S remains the largest individual kernel cost.
