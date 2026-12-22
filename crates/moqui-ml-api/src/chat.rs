@@ -230,6 +230,12 @@ fn forced_note(ask: &Ask) -> Option<String> {
     ))
 }
 
+/// The templates that replay reasoning before commentary and tool calls. Use the resolved model,
+/// never a caller's alias.
+pub fn replays_reasoning(model: &str) -> bool {
+    model.starts_with("muse-glimmer-") || model.starts_with("nemochonk-")
+}
+
 /// The local protocol's chat body for `ask` to `model`: the messages (with a required call's [`forced_note`] in the
 /// system message), and the options the chat script takes; the cache's namespace is `caller` and `conversation`.
 pub fn body(ask: &Ask, model: &str, caller: &str, conversation: &str) -> Json {
@@ -247,9 +253,7 @@ pub fn body(ask: &Ask, model: &str, caller: &str, conversation: &str) -> Json {
     options.insert("cache_whole".to_string(), json!(true));
     options.insert("neutral_assistant".to_string(), json!(true));
     let mut messages = ask.messages.clone();
-    // The ATEM template places a replayed thought before commentary and tool calls. Preserve
-    // existing histories for other templates. Use the resolved model here, not a caller's alias.
-    if !model.starts_with("muse-glimmer-") {
+    if !replays_reasoning(model) {
         for message in &mut messages {
             if let Some(map) = message.as_object_mut() {
                 map.remove("reasoning_content");

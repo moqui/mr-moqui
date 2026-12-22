@@ -25,7 +25,11 @@ fn the_native_chat_scripts_that_use_the_evaluation_seed_are_recognized_by_catalo
         let model = ModelConf::new("any-profile", "local", id);
         let seeded = matches!(
             entry["script"].as_str(),
-            Some("component://framework/ml/glimmer.js" | "component://framework/ml/qwen4.js")
+            Some(
+                "component://framework/ml/glimmer.js"
+                    | "component://framework/ml/qwen4.js"
+                    | "component://framework/ml/nemochonk.js"
+            )
         );
         assert_eq!(SeedBase::for_model(ProtocolId::Local, &model).is_some(), seeded, "{id}");
     }

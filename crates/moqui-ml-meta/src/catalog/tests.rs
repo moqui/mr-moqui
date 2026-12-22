@@ -431,6 +431,24 @@ fn the_framework_catalog_offers_qwen4_its_settings() {
 }
 
 #[test]
+fn nemochonk_pins_both_mxfp4_shards_and_maps_supported_efforts() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/ml/catalog.json");
+    let catalog = Catalog::parse(&std::fs::read_to_string(path).unwrap(), "framework").unwrap();
+    let model = catalog.get("nemochonk-nano-95b-a7b-preview-mxfp4_moe").unwrap();
+    assert_eq!(model.download_bytes(), 39_453_921_216 + 15_728_618_464);
+    assert_eq!(model.files.len(), 2);
+    assert!(model.files[0].path.ends_with("MXFP4_MOE-00001-of-00002.gguf"));
+    assert!(model.files[1].path.ends_with("MXFP4_MOE-00002-of-00002.gguf"));
+    assert!(model.vision.is_none());
+    assert!(model.notice.as_deref().unwrap().contains("LICENSE.md"));
+    let levels = &model.agent.as_ref().unwrap().reasoning;
+    assert_eq!(levels["none"]["reasoning_effort"], "low");
+    assert_eq!(levels["medium"]["reasoning_effort"], "high");
+    assert_eq!(levels["max"]["reasoning_effort"], "max");
+}
+
+#[test]
 fn glimmer_pins_a_target_drafter_and_optional_vision_with_a_usage_notice() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../runtime/components/base/framework/ml/catalog.json");

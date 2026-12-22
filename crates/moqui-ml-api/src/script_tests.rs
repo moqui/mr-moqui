@@ -41,6 +41,60 @@ fn the_scripts_answer_is_read_with_its_usage_and_a_stop_by_default() {
 }
 
 #[test]
+fn nemochonk_schema_keeps_markers_in_json_strings() {
+    let mut parser = ScriptText::new(Some("mistral"), &json!({"schema":{"type":"object"}}));
+    let mut pieces = Vec::new();
+    let body = r#"{"value":"[THINK]text[/THINK]"}"#;
+    parser.push(body, &mut pieces);
+    parser.finish(&mut pieces);
+    assert_eq!(pieces, [Piece::Text(body.into())]);
+}
+
+#[test]
+fn nemochonk_streams_reasoning_then_reads_only_complete_calls_of_offered_tools() {
+    let options = json!({"tools":[{"type":"function","function":{"name":"find"}}]});
+    let input = r#"[THINK]plan[/THINK]Checking[TOOL_CALLS]find[ARGS]{"q":"[TOOL_CALLS]"}[TOOL_CALLS]find[ARGS]{}"#;
+    for split in 0..=input.len() {
+        let mut parser = ScriptText::new(Some("mistral"), &options);
+        let mut pieces = Vec::new();
+        parser.push(&input[..split], &mut pieces);
+        parser.push(&input[split..], &mut pieces);
+        parser.finish(&mut pieces);
+        assert_eq!(parser.calls(), 2);
+        assert_eq!(parser.finish_reason("stop"), "tool_calls");
+        let mut thought = String::new();
+        let mut answer = String::new();
+        let mut calls = Vec::new();
+        for piece in pieces {
+            match piece {
+                Piece::Reasoning(s) => thought.push_str(&s),
+                Piece::Text(s) => answer.push_str(&s),
+                Piece::Call { name, arguments } => {
+                    assert_eq!(name, "find");
+                    calls.push(arguments);
+                }
+            }
+        }
+        assert_eq!(thought, "plan");
+        assert_eq!(answer, "Checking");
+        assert_eq!(calls, [r#"{"q":"[TOOL_CALLS]"}"#, "{}"]);
+    }
+    for (opts, tail) in [
+        (&options, "[TOOL_CALLS]other[ARGS]{}"),
+        (&options, "[TOOL_CALLS]find[ARGS]{}[TOOL_CALLS]find[ARGS]{"),
+        (&json!({}), "[TOOL_CALLS]find[ARGS]{}"),
+    ] {
+        let mut parser = ScriptText::new(Some("mistral"), opts);
+        let mut pieces = Vec::new();
+        parser.push("[THINK]private[/THINK]", &mut pieces);
+        parser.push(tail, &mut pieces);
+        parser.finish(&mut pieces);
+        assert_eq!(parser.calls(), 0);
+        assert_eq!(pieces, [Piece::Reasoning("private".into()), Piece::Text(tail.into())]);
+    }
+}
+
+#[test]
 fn calls_are_read_only_when_tools_are_offered_and_a_stop_after_one_is_tool_calls() {
     let call = r#"<tool_call>{"name": "f", "arguments": {"a": 1}}</tool_call>"#;
     let tools = json!({"tools": [{"type": "function", "function": {"name": "f", "parameters": {}}}]});

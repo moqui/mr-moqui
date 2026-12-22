@@ -2513,6 +2513,25 @@ interface MoquiMlGrammar {
     reset(): void;
 }
 
+/** Mistral 5 Nano Preview on two MXFP4_MOE shards. */
+interface MoquiMlNemoChonk {
+    readonly plan: string;
+    tokenizer(): MoquiMlTokenizer;
+    meta(name: string): unknown;
+    held(): Omit<ReturnType<MoquiMlQwen4["held"]>, "aside">;
+    context(seed: number): MoquiMlNemoChonkContext;
+}
+
+interface MoquiMlNemoChonkContext {
+    readonly position: number;
+    prefill(ids: ArrayLike<number>, poll: () => boolean | void): MoquiTensor | null;
+    step(anchor: number, history: ArrayLike<number>, options: MoquiMlSampleOptions): number[];
+    snapshot(): MoquiMlNemoChonkContext;
+    park(): number;
+    resume(seed?: number): void;
+    dispose(): void;
+}
+
 /** Muse Glimmer 1.5. Contexts share immutable weights and keep separate attention caches. */
 interface MoquiMlGlimmer {
     readonly pipeline: boolean;
@@ -2901,6 +2920,20 @@ interface MoquiMl {
         ): MoquiMlGrammar;
     };
     sample(logits: MoquiTensor, options?: MoquiMlSampleOptions): number | number[];
+    NemoChonk: {
+        new (
+            first: string,
+            second: string,
+            options?: {
+                max_tokens?: number;
+                contexts?: 1;
+                prefill_chunk?: number;
+                second_device?: string;
+                parked_mb?: number;
+                reserve_mb?: number;
+            },
+        ): MoquiMlNemoChonk;
+    };
     Glimmer: {
         new (
             body: string,

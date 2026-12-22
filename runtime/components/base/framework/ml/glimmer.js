@@ -18,6 +18,7 @@
 ;(() => {
 const C = ec.ml.require("lib/chat_text.js")
 const {pick} = C
+const {keep, snapshot, resume} = ec.ml.require("lib/chat_cache.js")
 const V = ec.ml.require("lib/glimmer_vision.js")
 
 function load(weights, conf) {
@@ -68,46 +69,6 @@ function info(m) {
     }
 }
 
-// A different message can begin at any point in a previous window. Only an exact continuation
-// can reuse it, since the keys for a shorter prefix may already have dropped out.
-function take(m, key) {
-    const old = m.kept.get(key)
-    if (old) {
-        m.parked -= old.bytes
-        m.kept.delete(key)
-    }
-    return old
-}
-
-// All three kinds of parked state count against one LRU budget. The only cross-conversation key
-// is the explicitly authorized scope for shared instructions and tool descriptions.
-function keep(m, key, ctx, ids) {
-    try {
-        const bytes = ctx.park()
-        if (bytes <= m.budget) {
-            const old = take(m, key)
-            if (old) old.ctx.dispose()
-            while (m.parked + bytes > m.budget) take(m, m.kept.keys().next().value).ctx.dispose()
-            m.kept.set(key, {ctx, ids: ids.slice(0, ctx.position), bytes})
-            m.parked += bytes
-            return true
-        }
-    } catch (e) {
-        ec.logger.error("Glimmer could not park a conversation: " + e)
-    }
-    return false
-}
-
-function snapshot(m, j, key) {
-    if (!key || !j.ctx.snapshot) return
-    try {
-        const copy = j.ctx.snapshot()
-        if (!keep(m, key, copy, j.ids)) copy.dispose()
-    } catch (e) {
-        ec.logger.error("Glimmer could not save a prompt: " + e)
-    }
-}
-
 function start(m, messages, opts, onToken) {
     const started = Date.now()
     const o = opts || {}
@@ -140,22 +101,7 @@ function start(m, messages, opts, onToken) {
     const base = key && JSON.stringify(["prompt", key])
     const shared = key && !o.cache_whole && typeof o.cache_prefix === "string" && o.cache_prefix
         ? JSON.stringify(["system", o.cache_prefix]) : null
-    let ctx = null
-    for (const handle of [reply, base, shared]) {
-        if (!handle) continue
-        const old = m.kept.get(handle)
-        if (!old || old.ids.length >= ids.length || C.common_prefix(old.ids, ids) !== old.ids.length) continue
-        take(m, handle)
-        try {
-            old.ctx.resume(seed)
-            ctx = old.ctx
-            break
-        } catch (e) {
-            old.ctx.dispose()
-            ec.logger.error("Glimmer could not restore a conversation: " + e)
-        }
-    }
-    if (!ctx) ctx = m.q.context(seed)
+    const ctx = resume(m, [reply, base, shared], ids, seed)
     const opening = shared && ctx.snapshot
         ? C.opening(m, ids, messages, tools, true, o.neutral_assistant === true, {reasoning_effort: level})
         : 0

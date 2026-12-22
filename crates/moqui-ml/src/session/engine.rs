@@ -1831,6 +1831,18 @@ pub(super) fn self_plan(
     }
     let on = device::device_name(device);
     match spec.script.file_name().and_then(|name| name.to_str()) {
+        Some("nemochonk.js") => {
+            return Some(
+                match crate::ops::nemochonk::placement::plan(&spec.settings, device, others) {
+                    Ok((_, report)) => report,
+                    Err(e) => moqui_ml_proto::types::PlanReport {
+                        device: on,
+                        refused: Some(e.to_string()),
+                        ..Default::default()
+                    },
+                },
+            );
+        }
         Some("glimmer.js") => {
             use crate::ops::glimmer::placement;
             let sizes = placement::Sizes::preview(&spec.dir, &spec.files, &spec.settings, device)?;
@@ -2006,11 +2018,24 @@ impl Inner {
     fn placement(&self, spec: &ModelSpec, device: &Device) -> Placement {
         let small = spec.mode != Mode::Chat;
         if places_itself(spec) {
+            let mut working = working_of(&spec.need) + parked_bytes(spec) + setting_mb(spec, "engram_cache_mb");
+            if spec.script.ends_with("nemochonk.js") {
+                if let Some(plan) = self_plan(spec, device, &[]) {
+                    // Charge the CPU cache even at a larger than default context. When
+                    // mapping is disabled the expert matrices are private memory too.
+                    if device.is_cpu() {
+                        working = working.max(plan.cache + parked_bytes(spec) + 1024 * MIB);
+                    }
+                    if !crate::weights::gguf::maps(self.config.map_weights) {
+                        working = working.saturating_add(crate::ops::nemochonk::placement::host_weights(&plan));
+                    }
+                }
+            }
             return Placement {
                 gpu: None,
                 need: Need {
                     weights_bytes: 0,
-                    working_bytes: working_of(&spec.need) + parked_bytes(spec) + setting_mb(spec, "engram_cache_mb"),
+                    working_bytes: working,
                     exact: true,
                 },
                 mapped: self.mapped_bytes(spec, device),
@@ -2092,6 +2117,11 @@ impl Inner {
         }
         let mapped = if !places_itself(spec) {
             gguf_quantized_bytes(spec)
+        } else if spec.script.ends_with("nemochonk.js") {
+            self_plan(spec, device, &[])
+                .filter(|p| p.refused.is_none())
+                .as_ref()
+                .map(crate::ops::nemochonk::placement::mapped)
         } else if spec.script.ends_with("glimmer.js") {
             crate::ops::glimmer::placement::Sizes::preview(&spec.dir, &spec.files, &spec.settings, device)
                 .map(|sizes| sizes.mapped_bytes(true))

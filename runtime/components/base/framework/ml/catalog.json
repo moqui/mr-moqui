@@ -1015,6 +1015,87 @@
       }
     },
     {
+      "id": "nemochonk-nano-95b-a7b-preview-mxfp4_moe",
+      "comparison_group": "nemochonk-nano-95b-a7b-preview",
+      "mode": "chat",
+      "name": "NemoChonk Nano 95B-A7B Preview (MXFP4_MOE)",
+      "description": "Mistral 5 Nano Preview, a 95B mixture-of-experts model with 6.7B active parameters per token. Text chat, reasoning and tools. Both GGUF shards are required (51.4 GiB). One active context. Vulkan can run experts on the primary GPU and an optional second GPU. Other backends run experts on the CPU.",
+      "script": "component://framework/ml/nemochonk.js",
+      "settings": {
+        "places_itself": true,
+        "max_tokens": 65536,
+        "contexts": 1,
+        "prefill_chunk": 256,
+        "parked_mb": 2048,
+        "second_device": "none",
+        "reasoning_effort": "high",
+        "temperature": 1.0,
+        "top_k": 0,
+        "top_p": 1.0,
+        "min_p": 0.005
+      },
+      "repository": "lmstudio-community/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+      "revision": "57dea295ebb07c8b4c0c60aaf1503f641a84a5f1",
+      "files": [
+        {
+          "path": "NemoChonk-Nano-95B-A7B-Preview-MXFP4_MOE-00001-of-00002.gguf",
+          "url": "https://huggingface.co/lmstudio-community/NemoChonk-Nano-95B-A7B-Preview-GGUF/resolve/57dea295ebb07c8b4c0c60aaf1503f641a84a5f1/NemoChonk-Nano-95B-A7B-Preview-MXFP4_MOE-00001-of-00002.gguf",
+          "sha256": "564e768f1240b52ad3583981a81d21eb7f2cfb89baeb01457e471941b622436b",
+          "size": 39453921216
+        },
+        {
+          "path": "NemoChonk-Nano-95B-A7B-Preview-MXFP4_MOE-00002-of-00002.gguf",
+          "url": "https://huggingface.co/lmstudio-community/NemoChonk-Nano-95B-A7B-Preview-GGUF/resolve/57dea295ebb07c8b4c0c60aaf1503f641a84a5f1/NemoChonk-Nano-95B-A7B-Preview-MXFP4_MOE-00002-of-00002.gguf",
+          "sha256": "a2079b76a0ed75eff702ccd087ff4d628caae7e82d11099c2ca0e32a46e9fbdd",
+          "size": 15728618464
+        }
+      ],
+      "licence": {
+        "code": "CC0-1.0",
+        "weights": "Mistral 5 Ecosystem Open-Weight License"
+      },
+      "attribution": "Mistral 5 Nano Preview (NemoChonk) by Mistral AI, pretrained with NVIDIA. GGUF by LM Studio.",
+      "notice": "Review the Mistral 5 Ecosystem Open-Weight License before downloading or using the weights: https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/blob/main/LICENSE.md",
+      "languages": ["en", "fr", "de", "es", "pt", "it", "ja", "ko", "ru", "zh", "ar", "fa", "id", "ms", "ne", "pl", "ro", "sr", "sv", "tr", "uk", "vi", "hi", "bn", "bg", "hr", "cs", "da", "nl", "et", "fi", "el", "hu", "ga", "lv", "lt", "mt", "sk", "sl", "th", "he", "ta", "te", "kn", "ml", "mr", "gu", "ur", "or"],
+      "devices": [
+        "gpu",
+        "cpu"
+      ],
+      "keeps_up_on": ["vulkan"],
+      "working_memory_mb": 4096,
+      "settings_offered": [
+        {"name": "prefill_chunk", "title": "Prompt chunk (tokens)", "type": "integer", "min": 16, "max": 256, "description": "Maximum prompt tokens per step. Defaults to 256."},
+        {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["none", "vulkan:1"], "description": "With Vulkan 0 as primary, also place experts on Vulkan 1. Disabled by default."},
+        {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "Host and device memory for saved conversations. Zero disables reuse."},
+        {"name": "reasoning_effort", "title": "Reasoning effort", "type": "choice", "choices": ["low", "high", "max"], "description": "High by default. Low reduces time spent thinking."},
+        {"name": "temperature", "type": "number", "min": 0, "max": 2, "description": "Default 1. Set 0 for greedy sampling."},
+        {"name": "top_k", "title": "Sampling candidates", "type": "integer", "min": 0, "max": 1000, "description": "Limits sampling to the most likely tokens. Zero disables the limit."},
+        {"name": "top_p", "type": "number", "min": 0, "max": 1, "description": "Sample from the tokens covering this much probability."},
+        {"name": "min_p", "title": "Minimum relative probability", "type": "number", "min": 0, "max": 1, "description": "Discard tokens below this fraction of the most likely token’s probability."}
+      ],
+      "agent": {
+        "tier": "balanced",
+        "max_output": 16000,
+        "reasoning": {
+          "none": {
+            "reasoning_effort": "low"
+          },
+          "low": {
+            "reasoning_effort": "low"
+          },
+          "medium": {
+            "reasoning_effort": "high"
+          },
+          "high": {
+            "reasoning_effort": "high"
+          },
+          "max": {
+            "reasoning_effort": "max"
+          }
+        }
+      }
+    },
+    {
       "id": "qwen4-35b-a3b-ud-q4_k_xl",
       "comparison_group": "qwen4-35b-a3b",
       "mode": "chat",

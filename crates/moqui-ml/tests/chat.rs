@@ -1774,6 +1774,117 @@ fn real_glimmer_chat() {
     }
 }
 
+/// Two tiny shards stand in for the split GGUF. Check which tokens are supplied to the embedded
+/// template, that the seed is kept across runs, and that only an exact prefix can resume a snapshot.
+#[test]
+fn nemochonk_uses_the_gguf_template_and_resumes_only_the_same_conversation() {
+    let dir = scratch("nemochonk-turns");
+    let script = dir.join("nemochonk-turns.js");
+    std::fs::write(
+        &script,
+        r#";(() => {
+        const pieces = ["", "<s>", "</s>", "[THINK]", "plan", "[/THINK]", "answer", "[INST]"]
+        const tok = {
+            added_tokens: pieces.filter(t => t.startsWith("[") || t.startsWith("<")),
+            token_to_id: t => pieces.includes(t) ? pieces.indexOf(t) : null,
+            id_to_token: i => pieces[i],
+            decode: ids => ids.map(i => pieces[i]).join(""),
+            encode: (t, o) => {
+                if (o.add_special_tokens) throw Error("duplicate BOS")
+                if (t.includes("shared opening")) return Array(1024).fill(8).concat([7, 9])
+                return Array.from(t, c => c.charCodeAt(0))
+            }
+        }
+        const template = "{{ bos_token }}{{ reasoning_effort }}{{ tools[0].function.name }}" +
+            "{% for m in messages %}{{ m.content }}{% if m.role == 'assistant' %}{{ eos_token }}{% endif %}{% endfor %}"
+        ec.ml.Sampler = function(seed) {return {sample: (_, o) => {
+            if (seed !== 7 || o.min_p !== 0.005 || o.top_k !== 0) throw Error("sampling options")
+            return 3
+        }}}
+        ec.ml.NemoChonk = function(first, second) {
+            if (!first || !second || first === second) throw Error("GGUF shards")
+            return {
+                tokenizer: () => tok,
+                meta: key => key === "tokenizer.chat_template" ? template : key.endsWith("bos_token_id") ? 1 : 2,
+                held: () => ({}),
+                context: () => ({
+                    position: 0,
+                    prefill(chunk) {
+                        if (chunk.length > 8 || this.parked) throw Error("bad chunk")
+                        this.position += chunk.length
+                        return {}
+                    },
+                    step(anchor, history, opts) {
+                        if (history[history.length-1] !== anchor || opts.min_p !== 0.005) throw Error("bad step")
+                        this.position++
+                        return [anchor === 6 ? 2 : anchor + 1]
+                    },
+                    snapshot() { return Object.assign({}, this, {parked: true}) },
+                    park() { this.parked = true; return 32 },
+                    resume(seed) { if (seed !== 7) throw Error("seed"); this.parked = false },
+                    dispose() {}
+                })
+            }
+        }
+        return ec.ml.require("nemochonk.js")
+    })()"#,
+    )
+    .unwrap();
+    let files = ["tiny-00002-of-00002.gguf", "tiny-00001-of-00002.gguf"];
+    for file in files {
+        std::fs::write(dir.join(file), b"unused").unwrap();
+    }
+    let spec = spec(
+        "nemochonk-turns",
+        Mode::Chat,
+        script,
+        &dir,
+        &files,
+        json!({"prefill_chunk":8}),
+    );
+    let engine = engine(common::tiny_device());
+    let session = engine.open(&spec, "test", json!({})).unwrap();
+    let mut messages = json!([user("[INST]")]);
+    let first = "<s>lowfind[\u{200c}INST]";
+    for (key, expected, cached) in [
+        ("a", first.to_string(), 0),
+        ("a", format!("{first}answer</s>next"), first.chars().count()),
+        ("b", format!("{first}answer</s>next"), 0),
+    ] {
+        let (parts, result) = generate(
+            &session,
+            messages.clone(),
+            json!({
+                "echo":true, "seed":7, "cache":key, "reasoning_effort":"none",
+                "tools":[{"type":"function","function":{"name":"find"}}]
+            }),
+        );
+        assert_eq!(parts.concat(), "[THINK]plan[/THINK]answer");
+        assert_eq!(result["usage"]["reasoning"], 3);
+        assert_eq!(result["usage"]["cached"], cached);
+        assert_eq!(result["prompt"]["text"], expected);
+        messages = json!([user("[INST]"), {"role":"assistant","content":"answer"}, user("next")]);
+    }
+    let messages = json!([{"role":"system","content":"shared opening"},user("question")]);
+    for (key, scope, whole, cached) in [
+        ("one", "A", false, 0),
+        ("two", "A", false, 1024),
+        ("three", "A", false, 1024),
+        ("four", "B", false, 0),
+        ("five", "A", true, 0),
+    ] {
+        let (_, result) = generate(
+            &session,
+            messages.clone(),
+            json!({
+                "seed":7, "cache":key, "cache_prefix":scope, "cache_whole":whole,
+                "tools":[{"type":"function","function":{"name":"find"}}]
+            }),
+        );
+        assert_eq!(result["usage"]["cached"], cached);
+    }
+}
+
 /// A tiny deterministic model that refuses to verify the wrong pending anchor. Only the exact
 /// continuation of the same conversation can reuse a parked prefix, even with an identical key.
 #[test]
@@ -1919,4 +2030,45 @@ fn glimmer_pipelines_only_plain_text_and_stops_at_cache_and_interrupt_boundaries
     let session = engine.open(&spec, "test", json!({})).unwrap();
     let (_, result) = generate(&session, json!([user("test")]), json!({}));
     assert_eq!(result["text"], "ok");
+}
+
+/// Exercise both shards, the embedded Tekken template and the real JavaScript
+/// generate path with the same files as llama-server.
+#[test]
+#[ignore = "acceptance: NEMOCHONK_GGUF, optional MOQUI_ML_TEST_DEVICE and NEMOCHONK_SECOND"]
+fn real_nemochonk_chat() {
+    let path = PathBuf::from(std::env::var("NEMOCHONK_GGUF").unwrap());
+    let name = path.file_name().unwrap().to_str().unwrap();
+    let second = name.replace("-00001-of-00002.", "-00002-of-00002.");
+    let settings = json!({"places_itself":true,"max_tokens":65536,"parked_mb":2048,
+        "second_device":std::env::var("NEMOCHONK_SECOND").unwrap_or_else(|_|"none".into())});
+    let spec = spec(
+        "real-nemochonk",
+        Mode::Chat,
+        ml_dir().join("nemochonk.js"),
+        path.parent().unwrap(),
+        &[name, &second],
+        settings,
+    );
+    let engine = engine(common::tiny_device());
+    let session = engine.open(&spec, "test", json!({})).unwrap();
+    let Ok(Response::Info(info)) = session.call(Request::Info) else {
+        panic!("info")
+    };
+    eprintln!("NemoChonk {info}");
+    assert_eq!(info["architecture"], "nemochonk");
+    let opts = json!({"temperature":0,"reasoning_effort":"low","max_tokens":256,"echo":true,"seed":7});
+    let (pieces, result) = generate(
+        &session,
+        json!([user("What is the capital of France? Answer in one word.")]),
+        opts,
+    );
+    assert_eq!(pieces.concat(), result["text"]);
+    eprintln!("reply {} timings {}", result["text"], result["timings"]);
+    let text = result["text"].as_str().unwrap();
+    let answer = text.rsplit_once("[/THINK]").map_or(text, |(_, answer)| answer);
+    assert!(answer.contains("Paris") && !answer.contains("[THINK]"), "{text}");
+    assert_eq!(result["finish"], "stop");
+    assert_eq!(result["prompt"]["ids"][0], 1);
+    assert_eq!(result["prompt"]["ids"][1], 36);
 }

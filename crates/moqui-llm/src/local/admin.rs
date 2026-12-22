@@ -431,8 +431,8 @@ pub fn try_model(
                 affinity: None,
                 caller: None,
             };
-            let glimmer = engine.tool_format(model, &request, call).as_deref() == Some("atem");
-            if glimmer {
+            let format = engine.tool_format(model, &request, call);
+            if matches!(format.as_deref(), Some("atem" | "mistral")) {
                 request.options = serde_json::json!({"max_tokens":4096,"reasoning_effort":"low"});
             }
             let mut first: Option<Instant> = None;
@@ -452,10 +452,10 @@ pub fn try_model(
             // the decode's rate: the tokens after the first over the time after it
             let after_first = first_ms.map_or(elapsed, |ms| (elapsed - ms as f64 / 1000.0).max(1e-6));
             let rate = reply.output.saturating_sub(1).max(1) as f64 / after_first;
-            let text = if glimmer {
-                glimmer_answer(&reply.text)
-            } else {
-                reply.text.trim().to_string()
+            let text = match format.as_deref() {
+                Some("atem") => glimmer_answer(&reply.text),
+                Some("mistral") => nemochonk_answer(&reply.text),
+                _ => reply.text.trim().to_string(),
             };
             Ok(Tried {
                 summary: format!(
@@ -718,6 +718,15 @@ pub(crate) fn comparison_note(candidates: &[(&str, u64, bool)]) -> String {
 }
 
 /// Try shows only the final channel, including when the model hits its token budget while thinking.
+fn nemochonk_answer(raw: &str) -> String {
+    let visible = raw.rsplit_once("[/THINK]").map_or(raw, |(_, text)| text).trim();
+    if visible.is_empty() || visible.contains("[THINK]") {
+        "No final answer within the token budget".to_string()
+    } else {
+        visible.to_string()
+    }
+}
+
 fn glimmer_answer(raw: &str) -> String {
     raw.rsplit("<|eom|>")
         .find_map(|message| {

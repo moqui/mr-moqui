@@ -55,6 +55,9 @@ pub const LLAMA3_SPLIT: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?
 /// Muse Glimmer and its DFlash2 head use the GPT-4o split. Only the target bypasses merges for whole words.
 const GLIMMER_SPLIT: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
+/// NemoChonk's Tekken variant keeps contractions separate and groups numbers by threes from the right.
+const TEKKEN_NUM3_SPLIT: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))|\p{N}{1,2}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
 /// GPT-2's own split, which tokenizers' byte level applies with `use_regex`.
 pub const GPT2_SPLIT: &str = r"'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+";
 
@@ -317,21 +320,18 @@ impl Tokenizer {
         inner.with_decoder(Some(DecoderWrapper::ByteLevel(byte_level)));
         let mut sorted: Vec<&AddedTokenSpec> = added.iter().collect();
         sorted.sort_by_key(|t| t.id);
+        // add_tokens honors the special flag. Install all of them at once so a 1,000-control-token
+        // vocabulary such as Tekken builds its matching trie just once.
+        let tokens = sorted.iter().map(|spec| AddedToken {
+            content: spec.content.clone(),
+            single_word: spec.single_word,
+            lstrip: spec.lstrip,
+            rstrip: spec.rstrip,
+            normalized: spec.normalized,
+            special: spec.special,
+        });
+        inner.add_tokens(tokens).map_err(|e| tok_err("added token", e))?;
         for spec in sorted {
-            let token = AddedToken {
-                content: spec.content.clone(),
-                single_word: spec.single_word,
-                lstrip: spec.lstrip,
-                rstrip: spec.rstrip,
-                normalized: spec.normalized,
-                special: spec.special,
-            };
-            let added = if spec.special {
-                inner.add_special_tokens(vec![token])
-            } else {
-                inner.add_tokens(vec![token])
-            };
-            added.map_err(|e| tok_err("added token", e))?;
             if inner.token_to_id(&spec.content) != Some(spec.id) {
                 return Err(Error::Tokenizer(format!(
                     "added token '{}' should have id {} but has {:?}",
@@ -345,7 +345,7 @@ impl Tokenizer {
     }
 
     /// From a GGUF's own vocabulary (`tokenizer.ggml.*`): its `gpt2` model, byte-level BPE, with the split its
-    /// `tokenizer.ggml.pre` names (`qwen2`, `qwen35`, `qwen4`, `llama-bpe`, or GPT-2's own). SentencePiece's `llama`
+    /// `tokenizer.ggml.pre` names (including `qwen4`, `inkling2` and `tekken-num3`). SentencePiece's `llama`
     /// model is not read yet.
     pub fn from_gguf(meta: &BTreeMap<String, Value>) -> Result<Self> {
         let model = meta
@@ -403,6 +403,11 @@ impl Tokenizer {
             Some("qwen2") => BpePipeline::qwen2(),
             Some("qwen35") => BpePipeline::qwen35(false),
             Some("qwen4") => BpePipeline::qwen35(true),
+            Some("tekken-num3") => BpePipeline {
+                split: TEKKEN_NUM3_SPLIT,
+                ignore_merges: true,
+                ..BpePipeline::gpt2()
+            },
             Some("inkling2" | "llama4") => BpePipeline {
                 split: GLIMMER_SPLIT,
                 ignore_merges: pre == Some("inkling2"),

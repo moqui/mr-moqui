@@ -178,6 +178,26 @@
             <reasoning level="high">{"output_config":{"effort":"high"}}</reasoning>
             <reasoning level="max">{"output_config":{"effort":"xhigh"}}</reasoning>
         </model>
+        <!-- NemoChonk accepts low, high and max. Same model-card sampling for the helper and llama.cpp. -->
+        <model id="nemochonk" endpoint="local" name="nemochonk-nano-95b-a7b-preview-mxfp4_moe" tier="balanced" context-window="65536"
+                max-output="16000" temperature="1.0">
+            <api-config>{"top_p":1.0,"top_k":0,"min_p":0.005}</api-config>
+            <reasoning level="none">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="medium">{"reasoning_effort":"high"}</reasoning>
+            <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
+            <reasoning level="max">{"reasoning_effort":"max"}</reasoning>
+        </model>
+        <endpoint id="nemochonk-llama" protocol="chat-completions" url="http://127.0.0.1:8080" api-key="" local="true"/>
+        <model id="nemochonk-llama" endpoint="nemochonk-llama" name="nemochonk" tier="balanced" context-window="65536"
+                max-output="16000" temperature="1.0">
+            <api-config>{"top_p":1.0,"top_k":0,"min_p":0.005}</api-config>
+            <reasoning level="none">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
+            <reasoning level="medium">{"reasoning_effort":"high"}</reasoning>
+            <reasoning level="high">{"reasoning_effort":"high"}</reasoning>
+            <reasoning level="max">{"reasoning_effort":"max"}</reasoning>
+        </model>
         <!-- Native Glimmer, with the same sampling and effort as muse-glimmer on llama.cpp below. -->
         <model id="glimmer" endpoint="local" name="muse-glimmer-1.5-30b-int4" tier="balanced" context-window="131072"
                 max-output="16000" temperature="1.0">

@@ -668,7 +668,12 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
         assert!(entry.files.iter().any(|f| f.path.ends_with(weights)), "{}", entry.id);
         assert_eq!(
             (entry.licence.code.as_str(), entry.licence.weights.as_str()),
-            ("Apache-2.0", "Apache-2.0")
+            match entry.id.as_str() {
+                "nemochonk-nano-95b-a7b-preview-mxfp4_moe" => ("CC0-1.0", "Mistral 5 Ecosystem Open-Weight License"),
+                _ => ("Apache-2.0", "Apache-2.0"),
+            },
+            "{}",
+            entry.id
         );
     }
     let embed = catalog.get("qwen3-embedding-0.6b").expect("embedder");

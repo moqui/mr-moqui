@@ -154,7 +154,7 @@ impl ScriptText {
     /// `info`'s `tool_format`); with no tools offered no call is read, whatever the format.
     pub fn new(format: Option<&str>, options: &Json) -> Self {
         let tools = offered_tools(options);
-        let format = if tools.is_empty() && format != Some("atem") {
+        let format = if tools.is_empty() && !matches!(format, Some("atem" | "mistral")) {
             ToolFormat::Hermes
         } else {
             ToolFormat::of(format)

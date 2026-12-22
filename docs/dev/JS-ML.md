@@ -294,6 +294,17 @@ D35, D40); the catalog sets it for both.
 A model whose forward pass, sampling and drafting run whole in Rust, the script rendering, keeping and streaming
 (plans/Qwen4-Local.md §5; `ml/qwen4.js`).
 
+- `new ec.ml.NemoChonk(first, second, options)` opens the two MXFP4_MOE GGUF shards in order.
+  The text model keeps one active context. Options include `max_tokens` (65,536), `prefill_chunk`
+  (1–256), `reserve_mb`, `parked_mb` and `second_device` (another Vulkan GPU, disabled by default).
+  Experts that do not fit on Vulkan run on the CPU. Inspect `plan`, `held()`, `meta(name)` and
+  `tokenizer()`. On a `context(seed)`, `prefill(ids, poll)` returns the last logits. Returning
+  `false` from the poll interrupts prefill and returns `null`. Dispose of the interrupted context.
+  Sample the first token separately, then use `step(anchor, history, options)` for each subsequent
+  token. It returns a one-element array. `snapshot()` returns a parked copy that shares storage
+  until a write. `park()` reports the bytes retained on the original devices. Use `resume(seed?)`
+  before advancing a parked context and `dispose()` to release it. See `framework/ml/nemochonk.js`.
+
 - `new ec.ml.Glimmer(body, options)` opens the Muse Glimmer target GGUF. Options include `draft`,
   `vision`, `max_tokens`, `contexts`, `kv_cache`, `second_device`, `layer_split` and `prefill_chunk`.
   The catalog selects `primary` to keep as many layers as fit on the first device. Omitting

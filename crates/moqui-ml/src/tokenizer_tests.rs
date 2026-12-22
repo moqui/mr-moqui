@@ -228,6 +228,26 @@ fn gguf_pipelines_follow_their_pre_tokenizer_and_flags() {
 }
 
 #[test]
+fn nemochonk_groups_digits_from_the_right_and_separates_contractions() {
+    let (mut meta, bos) = tiny_gguf("tekken-num3");
+    let Some(Value::Array(tokens)) = meta.get_mut("tokenizer.ggml.tokens") else {
+        unreachable!()
+    };
+    let first = tokens.len() as u32;
+    for word in ["871", "928", "zzq's", "'s"] {
+        tokens.push(Value::String(word.into()));
+    }
+    meta.insert("tokenizer.ggml.add_bos_token".into(), Value::Bool(true));
+    meta.insert("tokenizer.ggml.bos_token_id".into(), Value::U32(bos));
+    let tok = Tokenizer::from_gguf(&meta).unwrap();
+    assert_eq!(tok.encode("zzq's", true).unwrap(), [bos, bos + 1, first + 3]);
+    assert_eq!(
+        tok.encode("9871928", false).unwrap(),
+        [tok.token_to_id("9").unwrap(), first, first + 1]
+    );
+}
+
+#[test]
 fn glimmer_recognizes_whole_words_and_only_inserts_bos_when_requested() {
     let (mut target, bos) = tiny_gguf("inkling2");
     target.insert("tokenizer.ggml.add_bos_token".into(), Value::Bool(true));

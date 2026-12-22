@@ -36,7 +36,11 @@ pub(super) fn try_chat(f: &EntityFacade, id: &str, name: &str, prompt: Option<St
     }
     let request = ModelRequest {
         history: vec![Message::user(prompt)],
-        max_output: Some(if name.starts_with("muse-glimmer-") { 4096 } else { 512 }),
+        max_output: Some(if moqui_ml_api::chat::replays_reasoning(name) {
+            4096
+        } else {
+            512
+        }),
         ..ModelRequest::default()
     };
     let mut options = crate::services::admin_options(&llm, f, crate::usage::CallSource::Test);

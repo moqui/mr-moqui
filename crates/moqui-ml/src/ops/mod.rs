@@ -32,6 +32,7 @@ pub mod interpolate;
 pub mod kv_cache;
 pub mod linear;
 pub mod lstm;
+pub mod nemochonk;
 pub mod norm;
 pub mod pad;
 pub mod qwen4;

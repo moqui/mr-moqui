@@ -186,6 +186,14 @@ fn the_quantized_bytes_are_the_tables_quantized_tensors() {
 }
 
 #[test]
+fn nemochonk_counts_mxfp4_experts() {
+    let dir = Scratch::new("gguf-nemochonk");
+    let tensors: [(&str, &[u64], u32); 1] = [("blk.3.ffn_up_exps.weight", &[64, 3, 4], 39)];
+    let path = dir.write("nemochonk.gguf", &with_tensors(3, &[], &tensors, 4096));
+    assert_eq!(quantized_bytes(&path), Some(2 * 3 * 4 * 17));
+}
+
+#[test]
 fn glimmer_mixed_quantization_counts_iq1_s_and_q2_0_but_skips_dense_embeddings() {
     let dir = Scratch::new("gguf-glimmer");
     let tensors: [(&str, &[u64], u32); 3] = [

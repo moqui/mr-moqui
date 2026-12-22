@@ -238,7 +238,7 @@ pub struct Target {
 }
 
 /// The built-in engine merges these session options into each Generate request. Match
-/// the random seed range of glimmer.js and qwen4.js so every seed survives the JSON/JS round trip.
+/// the native chat scripts' random seed range so every seed survives the JSON/JS round trip.
 #[derive(Clone, Debug)]
 pub struct SeedBase {
     options: Map<String, Json>,
@@ -254,6 +254,7 @@ impl SeedBase {
             && matches!(
                 model.name.as_str(),
                 "muse-glimmer-1.5-30b-int4"
+                    | "nemochonk-nano-95b-a7b-preview-mxfp4_moe"
                     | "muse-glimmer-1.5-30b-gsq-rco-iq3_xxs"
                     | "qwen4-35b-a3b-ud-q4_k_xl"
                     | "qwen4-35b-a3b-ud-iq4_nl"

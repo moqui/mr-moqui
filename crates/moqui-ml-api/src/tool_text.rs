@@ -42,6 +42,7 @@ const TOOL_OPEN: &str = "<tool_call>";
 const TOOL_CLOSE: &str = "</tool_call>";
 const THINK_OPEN: &str = "<think>";
 const THINK_CLOSE: &str = "</think>";
+const MISTRAL_CALL: &str = "[TOOL_CALLS]";
 /// A call written as Qwen's XML, inside the tool call tags.
 const FUNCTION_OPEN: &str = "<function=";
 const FUNCTION_CLOSE: &str = "</function>";
@@ -69,6 +70,8 @@ pub enum ToolFormat {
     Llama3,
     /// Muse Glimmer recipients and ATEM calls.
     Atem,
+    /// NemoChonk's `[THINK]` and `[TOOL_CALLS]name[ARGS]{...}`.
+    Mistral,
 }
 
 impl ToolFormat {
@@ -76,6 +79,7 @@ impl ToolFormat {
     pub fn of(name: Option<&str>) -> ToolFormat {
         match name {
             Some("atem") => ToolFormat::Atem,
+            Some("mistral") => ToolFormat::Mistral,
             Some("llama3") => ToolFormat::Llama3,
             _ => ToolFormat::Hermes,
         }
@@ -161,6 +165,12 @@ impl ToolText {
 
     /// More of the model's text.
     pub fn push(&mut self, text: &str, out: &mut Vec<Piece>) {
+        // NemoChonk's schema grammar masks the first token too. Bracketed words inside that JSON
+        // are data, even when they spell a thought or tool marker.
+        if self.schema && self.format == ToolFormat::Mistral {
+            self.text(text, out);
+            return;
+        }
         self.buffer.push_str(text);
         if self.format == ToolFormat::Atem {
             self.atem(false, out);
@@ -177,6 +187,12 @@ impl ToolText {
         }
         self.scan(true, out);
         match self.state {
+            State::Call if self.format == ToolFormat::Mistral => {
+                let body = std::mem::take(&mut self.buffer);
+                if !self.mistral_calls(&body, out) {
+                    self.text(&format!("{MISTRAL_CALL}{body}"), out);
+                }
+            }
             State::Call => {
                 let body = std::mem::take(&mut self.buffer);
                 if !self.call(&body, out) {
@@ -237,6 +253,12 @@ impl ToolText {
     }
 
     fn scan(&mut self, end: bool, out: &mut Vec<Piece>) {
+        let mistral = self.format == ToolFormat::Mistral;
+        let (think_open, think_close, tool_open) = if mistral {
+            ("[THINK]", "[/THINK]", MISTRAL_CALL)
+        } else {
+            (THINK_OPEN, THINK_CLOSE, TOOL_OPEN)
+        };
         loop {
             match self.state {
                 State::Start => {
@@ -263,9 +285,9 @@ impl ToolText {
                     self.state = State::Text;
                 }
                 State::Text => {
-                    let calls = self.format == ToolFormat::Hermes && !self.tools.is_empty();
-                    let tags: &[&str] = if calls { &[TOOL_OPEN, THINK_OPEN] } else { &[THINK_OPEN] };
-                    let found = [(TOOL_OPEN, State::Call), (THINK_OPEN, State::Think)]
+                    let calls = (self.format == ToolFormat::Hermes || mistral) && !self.tools.is_empty();
+                    let tags: &[&str] = if calls { &[tool_open, think_open] } else { &[think_open] };
+                    let found = [(tool_open, State::Call), (think_open, State::Think)]
                         .into_iter()
                         .filter(|(tag, _)| tags.contains(tag))
                         .filter_map(|(tag, next)| self.buffer.find(tag).map(|at| (at, tag, next)))
@@ -290,9 +312,9 @@ impl ToolText {
                     return;
                 }
                 State::Think => {
-                    if let Some(at) = self.buffer.find(THINK_CLOSE) {
+                    if let Some(at) = self.buffer.find(think_close) {
                         let thought: String = self.buffer[..at].to_string();
-                        self.buffer.drain(..at + THINK_CLOSE.len());
+                        self.buffer.drain(..at + think_close.len());
                         self.reasoning(&thought, out);
                         self.trim_next = true;
                         self.state = State::Text;
@@ -301,7 +323,7 @@ impl ToolText {
                     let keep = if end {
                         0
                     } else {
-                        partial_tag(&self.buffer, &[THINK_CLOSE])
+                        partial_tag(&self.buffer, &[think_close])
                     };
                     let emit = self.buffer.len() - keep;
                     if emit > 0 {
@@ -310,6 +332,8 @@ impl ToolText {
                     }
                     return;
                 }
+                // Mistral has no close tag. Read its complete sequence of calls at the end.
+                State::Call if mistral => return,
                 State::Call => {
                     let Some(at) = self.buffer.find(TOOL_CLOSE) else { return };
                     let body: String = self.buffer[..at].to_string();
@@ -388,6 +412,40 @@ impl ToolText {
             name,
             arguments: Json::Object(args).to_string(),
         })
+    }
+
+    /// Each JSON object ends a call. Parse it before looking for the next marker, which can itself
+    /// occur inside a string. A malformed or truncated sequence must not execute a partial set of calls.
+    fn mistral_calls(&mut self, mut body: &str, out: &mut Vec<Piece>) -> bool {
+        let mut pieces = Vec::new();
+        loop {
+            let Some((name, args)) = body.split_once("[ARGS]") else {
+                return false;
+            };
+            let name = name.trim().to_string();
+            if !self.tools.contains(&name) {
+                return false;
+            }
+            let mut values = serde_json::Deserializer::from_str(args).into_iter::<Json>();
+            let Some(Ok(Json::Object(arguments))) = values.next() else {
+                return false;
+            };
+            pieces.push(Piece::Call {
+                name,
+                arguments: Json::Object(arguments).to_string(),
+            });
+            let rest = args[values.byte_offset()..].trim();
+            if rest.is_empty() {
+                break;
+            }
+            let Some(next) = rest.strip_prefix(MISTRAL_CALL) else {
+                return false;
+            };
+            body = next;
+        }
+        self.calls += pieces.len();
+        out.extend(pieces);
+        true
     }
 
     /// A Llama 3 reply of one or more calls of offered tools (separated by `;` or whitespace); false when it is not

@@ -962,6 +962,12 @@ fn the_page_says_what_a_model_holds_and_moved() {
 }
 
 #[test]
+fn nemochonk_try_hides_reasoning_even_when_truncated() {
+    assert_eq!(nemochonk_answer("[THINK]private[/THINK]42"), "42");
+    assert!(!nemochonk_answer("[THINK]private").contains("private"));
+}
+
+#[test]
 fn glimmer_try_hides_reasoning_and_only_shows_the_final_channel() {
     let response = " to=self<|message|>private<|eom|><|start|>assistant to=user<|message|>42<|eot|>";
     assert_eq!(glimmer_answer(response), "42");

@@ -699,3 +699,16 @@ benchmark gives a cleaner measure of the effect on full prompt tiles.
    stages and vary the layer split. Compare with the single-card time at
    512 as well as sustained throughput at 2,560. Require the same logits
    and replay the captured requests for any candidate default.
+
+#### Where to resume after NemoChonk
+
+Use MR Moqui `d2be25302` and Candle `fff13e6d` as the checkpoint. The next
+Candle update adds MXFP4 for [NemoChonk](NemoChonk.md). Recheck the 1,351
+tokens/s single-card run before comparing new kernels. The first target is
+1,804 tokens/s at 512 on that card. Measure the gate, up and down projections
+with their actual mix of IQ3_XXS and IQ2_S, then try experiment 2 only if
+input preparation accounts for a meaningful part of the missing 95 ms.
+Keep the 1,636 tokens/s split run at 2,560 as a separate guard against
+trading away pipeline throughput. A DFlash decode gain alone does not
+close the prompt gap. Preserve the full-logit comparison and seeded
+Assist replay above, including the order of streamed chunks.

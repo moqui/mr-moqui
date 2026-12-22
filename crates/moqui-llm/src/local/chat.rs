@@ -24,7 +24,7 @@
 //!   the model's `api-config` say, by `enable_thinking` or a `reasoning_effort` other than `off`), `schema` (a response schema, held by the script's grammar) and `cache` (the user and the
 //!   conversation, so a conversation's next turn reuses its key/value cache and goes to the session that has it), and
 //!   `cache_prefix` with it (the user: whose conversations may share the system text and tools they start with, never
-//!   another user's). Glimmer also replays its ATEM reasoning before the commentary and tool calls,
+//!   another user's). Glimmer and NemoChonk also replay reasoning before the commentary and tool calls,
 //!   subject to the same endpoint, model and turn policy as Chat Completions.
 //! - **The stream** ([`open_stream`]): the engine's [`LocalEngine::chat`] runs on a thread of its own within the
 //!   process-wide permits ([`super::with_permit`]), its text read by [`ScriptText`] (moqui-ml-api's `script`, which
@@ -60,8 +60,8 @@ use moqui_ml_api::tool_text::Piece;
 
 /// The chat body the `local` protocol sends itself: the messages, the tools and the options a chat script takes.
 pub fn encode(request: &ModelRequest, target: &Target) -> Json {
-    let glimmer = target.model.name.starts_with("muse-glimmer-");
-    let replays = glimmer.then(|| request.replays(target));
+    let replay = moqui_ml_api::chat::replays_reasoning(&target.model.name);
+    let replays = replay.then(|| request.replays(target));
     let mut messages = Vec::new();
     let mut images: Vec<String> = Vec::new();
     let system = request.system_text();
@@ -78,7 +78,7 @@ pub fn encode(request: &ModelRequest, target: &Target) -> Json {
                 // match the following tool result. Leave JSON tool mode's raw replay alone.
                 let structured = !message.tool_calls.is_empty()
                     && (message.raw.is_none()
-                        || (glimmer && target.model.behavior.tool_mode == crate::conf::ToolMode::Native));
+                        || (replay && target.model.behavior.tool_mode == crate::conf::ToolMode::Native));
                 let content = if structured {
                     &text
                 } else {
@@ -146,7 +146,7 @@ pub fn encode(request: &ModelRequest, target: &Target) -> Json {
         .filter(|user| !user.is_empty())
         .unwrap_or_else(|| "system".to_string());
     let mut options = Map::new();
-    if glimmer && said("temperature").is_none() {
+    if replay && said("temperature").is_none() {
         if let Some(temperature) = target.model.behavior.temperature {
             options.insert("temperature".to_string(), json!(temperature));
         }
@@ -330,7 +330,7 @@ fn run(
             // cold calls load the model inside the engine's bounds: the family's tool format, known before the reply
             // streams (no tools: none needed), and its context, for the next call's limit and the gateway's `/models`
             let format = engine.tool_format(model, request, &call);
-            replay = format.as_deref() == Some("atem");
+            replay = matches!(format.as_deref(), Some("atem" | "mistral"));
             let parser = parser.insert(ScriptText::new(format.as_deref(), &request.options));
             engine.chat(
                 model,

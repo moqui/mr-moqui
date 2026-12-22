@@ -307,5 +307,5 @@ function reply(model, o, tools, ids, started, onToken) {
     return r
 }
 
-return {END_TOKENS, given, pick, ids_of, tool_format, chat_model, prompt_of, opening, common_prefix, reply}
+return {END_TOKENS, given, pick, ids_of, tool_format, chat_model, neutral, prompt_of, opening, common_prefix, reply}
 })()

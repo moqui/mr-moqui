@@ -52,6 +52,10 @@ fn glimmer_keeps_reasoning_before_parallel_calls_and_associates_each_result_by_i
     assert_eq!(messages[2]["name"], "total");
     assert_eq!(messages[3]["name"], "find");
     assert_eq!(local["options"]["neutral_assistant"], true);
+    assert_eq!(
+        body(&ask, "nemochonk-nano-95b-a7b-preview-mxfp4_moe", "user", "key")["messages"],
+        *messages
+    );
     assert!(body(&ask, "other", "user", "key")["messages"][1]["reasoning_content"].is_null());
 }
 
