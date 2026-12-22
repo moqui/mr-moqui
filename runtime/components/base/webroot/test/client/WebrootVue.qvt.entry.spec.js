@@ -8,7 +8,7 @@ spec({ server: false, timeout: 60 })
 // screen's query opens the dialog it names as it is made; a box with an id opens as the user left it on that screen.
 feature("the dialogs' and a status bar's keys open them, a capital by the character typed, _openDialog opens one, a box remembers, a .qvue list is a grid", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1200, height: 800 } })
+        const page = browser.newPage({viewport: {width: 1200, height: 800}, settleAfterAction: false})
         // the dynamic dialog's screen is not served here
         page.allowProblems(/404/)
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
@@ -154,7 +154,7 @@ feature("the dialogs' and a status bar's keys open them, a capital by the charac
 // focus-field does not; a keep-open dialog's form starts again with no Required shown on its emptied fields.
 feature("focus-field reaches a drop-down and comes back to the submitted form only, and a kept-open form starts clean", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1200, height: 800 } })
+        const page = browser.newPage({viewport: {width: 1200, height: 800}, settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
             <div v-if="shown" :key="round">
               <m-form id="NoteForm" action="/note" focus-field="note" :fields-initial="{note:''}" v-slot="form">
@@ -230,7 +230,7 @@ feature("focus-field reaches a drop-down and comes back to the submitted form on
 // lets the screen's keys act while it is empty and untouched, and types them once the user has typed or clicked in it.
 feature("an add row comes back to its field after its save, and the screen's keys act in an untouched empty focus field", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1200, height: 800 } })
+        const page = browser.newPage({viewport: {width: 1200, height: 800}, settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
             <div v-if="shown" :key="round">
               <q-btn id="hold" data-shortcut="h" label="Hold" @click="held++"></q-btn>

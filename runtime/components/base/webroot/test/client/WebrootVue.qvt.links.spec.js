@@ -9,7 +9,7 @@ spec({ server: false, timeout: 60 })
 // document; another screen at its /qapps address. A form to a screen with a target opens its URL in the target as well.
 feature("a screen link or form with a new-window target opens outside the shell, a print view at its /apps address", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head></head><body><div id="app">
                 <m-link id="print" href="/apps/mfg/Instructions?workEffortId=W1&renderMode=html-print&lastStandalone=true" target="_blank">Instructions</m-link>
                 <m-link id="screen" href="/apps/mfg/Detail?workEffortId=W1" target="_blank">Detail</m-link>
@@ -90,7 +90,7 @@ feature("a drop-down whose options transition is GET-only asks with GET and its 
 // keys move between the actions and Enter opens the one with the focus.
 feature("a button menu has one entry per action, which the arrow keys reach and Enter opens", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head></head><body><div id="app">
                 <q-btn-dropdown id="more" dense unelevated no-caps toggle-aria-label="More" content-class="m-button-menu" label="More"><q-list>
                     <q-item class="m-button-menu-item"><q-item-section><q-btn id="reopen" dense no-caps label="Reopen period" @click="opened.push('reopen')"></q-btn></q-item-section></q-item>
@@ -110,14 +110,15 @@ feature("a button menu has one entry per action, which the arrow keys reach and 
         // one button of each name: the row is no button of its own
         page.getByRole("button", { name: "Reopen period" }).count() == 1
         page.evaluate(() => document.querySelectorAll(".q-menu [role=button]:not(button)").length) == 0
-        // the first ArrowDown is a real key from the menu as Quasar focuses it; the rest are dispatched in one go, each
-        // from the element with the focus (a real press waits for the page to settle each time)
-        page.keyboard.press("ArrowDown")
-        page.evaluate(() => document.activeElement.id) == "reopen"
-        page.evaluate(() => ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "End", "Home"].map((key) => {
-            document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))
-            return document.activeElement.id
-        })) == ["close", "history", "reopen", "history", "history", "reopen"]
+        // Start on the menu Quasar focused, then send each key to the control the previous key reached.
+        page.waitFor(() => document.activeElement.matches(".q-menu.m-button-menu"))
+        const focusAfter = key => {
+            page.keyboard.press(key)
+            return page.evaluate(() => document.activeElement.id)
+        }
+        focusAfter("ArrowDown") == "reopen"
+        ;["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "End", "Home"].map(focusAfter) ==
+            ["close", "history", "reopen", "history", "history", "reopen"]
         page.keyboard.press("Enter")
         page.waitFor(() => vm.opened.length > 0)
         page.evaluate(() => vm.opened.slice()) == ["reopen"]

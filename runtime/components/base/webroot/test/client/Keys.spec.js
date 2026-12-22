@@ -4,7 +4,7 @@ spec({ server: false, timeout: 60 })
 const states = `<option value=""></option><option value="AL">Alabama</option><option value="AK">Alaska</option><option value="AZ">Arizona</option>`
 
 function openHtml(body) {
-    const page = browser.newPage({ viewport: { width: 1200, height: 900 } })
+    const page = browser.newPage({viewport: {width: 1200, height: 900}, settleAfterAction: false})
     page.setContent(`<!doctype html><html data-theme="light">
         <link rel="stylesheet" href="/css/moqui-html.css">
         <link rel="stylesheet" href="/libs/tom-select/tom-select.css">
