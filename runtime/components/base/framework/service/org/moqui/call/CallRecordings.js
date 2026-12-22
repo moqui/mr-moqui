@@ -713,9 +713,11 @@ function find_(p) {
   const size = Math.min(Math.max(Number(p.pageSize) || 20, 1), 100)
   const page = all.slice(Math.max(Number(p.pageIndex) || 0, 0) * size).slice(0, size)
   const ids = page.map((r) => r.callRecordingId)
-  const tracks = ids.length ? Array.from(find(TRACK).condition('callRecordingId', 'in', ids).list()) : []
+  // Each track is stored before its segments. Read segments first so a track arriving between
+  // the two queries cannot leave a new segment without its kind, source or participant.
   const segments = ids.length ? Array.from(find(SEGMENT).condition('callRecordingId', 'in', ids).condition('processingStatusId', 'CrgStored')
     .orderBy('segmentPeriod').orderBy('segmentSeq').list()) : []
+  const tracks = segments.length ? Array.from(find(TRACK).condition('callRecordingId', 'in', ids).list()) : []
   const sessionIds = Array.from(new Set(page.map((r) => r.callSessionId)))
   const participants = sessionIds.length ? Array.from(find(PARTICIPANT).condition('callSessionId', 'in', sessionIds).list()) : []
   const userNamesById = userNames(participants.map((x) => x.userId).concat(page.map((r) => r.ownerUserId)))

@@ -378,9 +378,12 @@ function runTranscript({ callRecordingId }) {
 function makeTranscript(recording) {
   const callRecordingId = recording.callRecordingId
   const people = peopleOf(recording.callSessionId)
-  const tracks = rows(TRACK, { callRecordingId }).filter((t) => t.trackKindEnumId === 'CrtAudio')
-  const mixed = !tracks.length ? rows(TRACK, { callRecordingId }).filter((t) => t.trackKindEnumId === 'CrtMix') : []
+  // The last segments can still be arriving from the edge after stop. Resolve their tracks afterwards.
   const segments = rows(SEGMENT, { callRecordingId }).filter((s) => s.processingStatusId === 'CrgStored' && s.contentLocation)
+  const trackIds = new Set(segments.map((s) => s.callRecordingTrackId))
+  const recorded = rows(TRACK, { callRecordingId }).filter((t) => trackIds.has(t.callRecordingTrackId))
+  const tracks = recorded.filter((t) => t.trackKindEnumId === 'CrtAudio')
+  const mixed = !tracks.length ? recorded.filter((t) => t.trackKindEnumId === 'CrtMix') : []
   // where each period starts, from the recording's start: its segments' start less their offset in it
   const periodStart = new Map()
   const recordingStart = ms(recording.startedDate) || 0

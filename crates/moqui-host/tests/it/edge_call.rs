@@ -479,6 +479,18 @@ fn an_outside_and_an_office_browser_call_through_the_edge_node_and_the_recording
                     .collect()
             })
             .unwrap_or_default();
+        // Check each snapshot while the queue is draining. A segment must already have
+        // its track metadata the first time it appears, including the mix without a leg.
+        for segment in &segments {
+            let leg = segment.get("callLegId").and_then(Value::as_str);
+            if let Some(leg) = leg {
+                assert!(leg == caller_leg || leg == callee_leg, "{segment:?}");
+                assert_eq!(text(segment, "trackKind"), "audio", "{segment:?}");
+                assert_eq!(text(segment, "source"), "microphone", "{segment:?}");
+            } else {
+                assert_eq!(text(segment, "trackKind"), "mix", "{segment:?}");
+            }
+        }
         if segments.len() >= 3 {
             break;
         }
