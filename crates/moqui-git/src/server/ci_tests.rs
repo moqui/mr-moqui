@@ -947,6 +947,57 @@ fn a_failed_step_fails_the_job_skips_what_needs_it_and_a_retry_runs_it_again() {
     );
 }
 
+#[test]
+fn a_job_gets_its_changes_against_the_default_branch_and_the_artifacts_of_the_jobs_it_needs() {
+    if !git_available() {
+        return;
+    }
+    let fixture = ci_fixture("ci-changes", "success", "");
+    let base = http_server(fixture.context.factory());
+    define(&fixture, "app", "db");
+    let file = r#"<ci>
+    <pipeline name="check" on="push merge-request">
+        <job name="build" image="moqui-build:1" pool="linux">
+            <step run="mkdir -p out; echo built-here > out/a.txt"/>
+            <artifact name="out" path="out/*.txt"/>
+        </job>
+        <job name="gate" image="moqui-build:1" pool="linux" needs="build">
+            <step run="echo base=[$MOQUI_CI_MERGE_BASE] component=[$MOQUI_CI_REPOSITORY_COMPONENT]; echo files=[$(cat &quot;$MOQUI_CI_CHANGED_FILES&quot; | tr '\n' ' ')]; cat &quot;$MOQUI_CI_NEEDS/build/out/out/a.txt&quot;"/>
+        </job>
+    </pipeline>
+</ci>"#;
+    let work = Work::new(&fixture, &base, WRITER, "app");
+    let main = work.push(
+        &fixture,
+        &[("ci.xml", file), ("component.xml", r#"<component name="mr-thing"/>"#)],
+        "main",
+    );
+    let main_run = text(&only_run(&fixture, "app", &main), "pipelineRunId");
+    ok(
+        &fixture,
+        WRITER,
+        &format!("{SERVICES}.cancel#PipelineRun"),
+        &[("pipelineRunId", s(&main_run))],
+    );
+    let feature = work.push(&fixture, &[("feature.txt", "new")], "feature");
+    let run_id = text(&only_run(&fixture, "app", &feature), "pipelineRunId");
+    let (_, code) = start_and_run(&fixture, &base, &run_id, "build");
+    assert_eq!(code, 0);
+    let (gate, code) = start_and_run(&fixture, &base, &run_id, "gate");
+    let log = log_of(&fixture, WRITER, &gate);
+    assert_eq!(code, 0, "{log}");
+    assert!(log.contains(&format!("base=[{main}] component=[mr-thing]")), "{log}");
+    assert!(
+        log.contains("files=[feature.txt ]"),
+        "only what changed since the merge base: {log}"
+    );
+    assert!(
+        log.contains("Artifact out of job build unpacked") && log.contains("built-here"),
+        "{log}"
+    );
+    assert_eq!(word(&job_named(&fixture, &run_id, "gate")), "success");
+}
+
 /// The request of a run as a fork's merge request makes it, for what the application's check is asked and answers
 /// (a real fork's merge request is in `an_untrusted_run_waits_for_approval...`).
 fn outside_request(repository: &str, commit: &str) -> RunRequest {

@@ -41,6 +41,10 @@ pub(crate) struct BranchRule {
     pub allowed_methods: Vec<String>,
     /// Only members of this group push directly, when set.
     pub push_group: Option<String>,
+    /// Path patterns ([`glob`]) whose change needs an approval of the current head by a member of `path_group`.
+    pub protected_paths: Vec<String>,
+    /// Who approves a change of `protected_paths`; none: such a change does not merge.
+    pub path_group: Option<String>,
 }
 
 /// How a ref changes.
@@ -99,6 +103,14 @@ impl BranchRule {
             required_contexts: list(field(row, "requiredStatusContexts")),
             allowed_methods: list(field(row, "allowedMergeMethods")),
             push_group: field(row, "pushUserGroupId"),
+            protected_paths: field(row, "protectedPaths")
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect(),
+            path_group: field(row, "pathApproverGroupId"),
         }
     }
 
@@ -186,14 +198,82 @@ pub(crate) fn check_direct(
     Ok(())
 }
 
+/// What a merge request changes and who approved which head, for the protected paths of its rules.
+pub(crate) struct PathReview<'a> {
+    /// The files the merge request changes from its merge base to its head.
+    pub changed_paths: &'a [String],
+    /// The head that would merge.
+    pub head: &'a str,
+    /// The counted approvals: each approver and the commit the approval was given on.
+    pub approvals: &'a [(String, String)],
+    /// Whether a user is in a group.
+    pub in_group: &'a dyn Fn(&str, &str) -> bool,
+}
+
+#[cfg(test)]
+impl PathReview<'_> {
+    /// No path changed and no approval: for a target whose rules protect no path.
+    pub(crate) const NONE: PathReview<'static> = PathReview {
+        changed_paths: &[],
+        head: "",
+        approvals: &[],
+        in_group: &no_group,
+    };
+}
+
+#[cfg(test)]
+fn no_group(_: &str, _: &str) -> bool {
+    false
+}
+
+/// The changed paths a rule protects, in the order given.
+pub(crate) fn protected_changes<'a>(rule: &BranchRule, changed: &'a [String]) -> Vec<&'a str> {
+    changed
+        .iter()
+        .filter(|path| rule.protected_paths.iter().any(|pattern| glob(pattern, path)))
+        .map(String::as_str)
+        .collect()
+}
+
+/// Whether each rule's protected paths that `paths` changes have an approval of the current head by a member of
+/// the rule's approver group: an older head's never counts, whatever `dismissStaleApprovals` says
+/// (docs/interfaces/Git-Hosting.md, "Branch rules"). Why not, naming the paths.
+pub(crate) fn check_paths(rules: &[BranchRule], paths: &PathReview) -> Result<(), String> {
+    for rule in rules {
+        let locked = protected_changes(rule, paths.changed_paths);
+        if locked.is_empty() {
+            continue;
+        }
+        let approved = rule.path_group.as_deref().is_some_and(|group| {
+            paths
+                .approvals
+                .iter()
+                .any(|(user, commit)| commit.eq_ignore_ascii_case(paths.head) && (paths.in_group)(user, group))
+        });
+        if !approved {
+            let who = rule
+                .path_group
+                .as_deref()
+                .unwrap_or("an approver group (the rule names none)");
+            return Err(format!(
+                "GitProtectedPath: {} needs an approval of the head from {who}",
+                locked.join(", ")
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// What a merge request must have before it merges into a ref with `rules`: the approvals, the commit statuses by
-/// context, and the methods allowed. Why it may not merge yet.
+/// context, the methods allowed, and the protected paths' approvals ([`check_paths`]). Why it may not merge yet.
 pub(crate) fn check_merge(
     rules: &[BranchRule],
     method: &str,
     approvals: u32,
     successful_contexts: &[String],
+    paths: &PathReview,
 ) -> Result<(), String> {
+    check_paths(rules, paths)?;
     for rule in rules {
         if !rule.allowed_methods.is_empty() && !rule.allowed_methods.iter().any(|allowed| allowed == method) {
             return Err(format!(
@@ -226,62 +306,5 @@ pub(crate) fn current_user_in(group: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn patterns_match_branches_or_full_refs() {
-        assert!(glob("main", "main"));
-        assert!(!glob("main", "mainline"));
-        assert!(glob("release/*", "release/1.0"));
-        assert!(glob("*-stable", "2-stable"));
-        assert!(glob("*", "any/thing"));
-        assert!(!glob("release/*", "feature/x"));
-        let rule = BranchRule {
-            pattern: "main".into(),
-            ..Default::default()
-        };
-        assert!(rule.matches("refs/heads/main"));
-        assert!(!rule.matches("refs/tags/main"));
-        let tags = BranchRule {
-            pattern: "refs/tags/v*".into(),
-            ..Default::default()
-        };
-        assert!(tags.matches("refs/tags/v1.0"));
-    }
-
-    #[test]
-    fn a_protected_branch_takes_changes_by_its_rule() {
-        let rule = BranchRule {
-            pattern: "main".into(),
-            require_merge_request: true,
-            ..Default::default()
-        };
-        let none = |_: &str| false;
-        let rules = vec![rule.clone()];
-        assert!(check_direct(&rules, "refs/heads/main", RefChangeKind::Update, &none)
-            .unwrap_err()
-            .contains("merge request"));
-        assert!(check_direct(&rules, "refs/heads/main", RefChangeKind::Force, &none).is_err());
-        assert!(check_direct(&rules, "refs/heads/main", RefChangeKind::Delete, &none).is_err());
-        let pushers = vec![BranchRule {
-            push_group: Some("RELEASERS".into()),
-            ..rule
-        }];
-        let releaser = |group: &str| group == "RELEASERS";
-        assert!(check_direct(&pushers, "refs/heads/main", RefChangeKind::Update, &releaser).is_ok());
-        assert!(check_direct(&pushers, "refs/heads/main", RefChangeKind::Update, &none).is_err());
-        assert!(check_direct(&[], "refs/heads/main", RefChangeKind::Force, &none).is_ok());
-
-        let merge_rules = vec![BranchRule {
-            required_approvals: 2,
-            required_contexts: vec!["ci/build".into()],
-            allowed_methods: vec!["GmmSquash".into()],
-            ..Default::default()
-        }];
-        assert!(check_merge(&merge_rules, "GmmMerge", 2, &["ci/build".into()]).is_err());
-        assert!(check_merge(&merge_rules, "GmmSquash", 1, &["ci/build".into()]).is_err());
-        assert!(check_merge(&merge_rules, "GmmSquash", 2, &[]).is_err());
-        assert!(check_merge(&merge_rules, "GmmSquash", 2, &["ci/build".into()]).is_ok());
-    }
-}
+#[path = "rules_tests.rs"]
+mod tests;

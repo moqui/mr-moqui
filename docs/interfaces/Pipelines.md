@@ -114,7 +114,14 @@ not.
 
 - **`env`** on the pipeline and on a job. Every job also has `CI`, `MOQUI_CI`, `MOQUI_CI_COMMIT`, `MOQUI_CI_REF`,
   `MOQUI_CI_EVENT`, `MOQUI_CI_PIPELINE`, `MOQUI_CI_JOB`, `MOQUI_CI_RUN_NUM`, `MOQUI_CI_REPOSITORY` and
-  `MOQUI_CI_MERGE_REQUEST`.
+  `MOQUI_CI_MERGE_REQUEST`, and these for change detection and a gate job:
+
+  | Variable | Value |
+  | --- | --- |
+  | `MOQUI_CI_MERGE_BASE` | The merge base of the commit with the branch the run is compared with: a merge request's target, or for a push to another branch the default branch. Empty for the default branch, a tag, a schedule or a manual run. |
+  | `MOQUI_CI_CHANGED_FILES` | A file with one path a line: the files changed from the merge base to the commit. Not set when `MOQUI_CI_MERGE_BASE` is empty or the base cannot be read; a job then runs everything. A job cannot fetch the target itself (its checkout is one commit and its token reads no other ref), so the server works it out. |
+  | `MOQUI_CI_REPOSITORY_COMPONENT` | The `name` of the root `component.xml` at the commit; empty with none. |
+  | `MOQUI_CI_NEEDS` | A directory beside the checkout. The artifacts of the jobs this one `needs` are unpacked in it as `<job>/<artifact name>/`, each with its paths as uploaded (`$MOQUI_CI_NEEDS/journeys/journey-results-phone/journey-results/...`); of a matrix job, every entry's. A gate job reads the other jobs' reports there. |
 - **`matrix`**: the job runs once for each combination of its axes' values, each a job of its own.
   `${matrix.NAME}` is expanded in the image, env values, step commands, cache keys, artifact names and service
   images, and the job has `MATRIX_NAME`. A job that needs a matrix job waits for all of them.
@@ -176,7 +183,10 @@ contexts a merge request's run writes are those its **head's** `ci.xml` defines,
 head: a merge request can drop or rename a job, and then its context is never written, so the merge waits, but it can
 also write a context the target branch's pipeline does not have. Name in `requiredStatusContexts` the contexts the
 target branch's pipeline defines (the engine does not read the target's file to decide which are required; the
-branch rule's list is what decides). The
+branch rule's list is what decides). A merge request could also edit `ci.xml` to remove a gate job, or edit the
+files a job compares with: list them in the rule's `protectedPaths` (`test/journeys/*,test/surface/*,ci.xml`), and a
+change of one then needs an approval of the head by the rule's `pathApproverGroupId`
+([Git-Hosting, Branch rules](Git-Hosting.md#branch-rules)). The
 status's target is the run's page: what `git-ci` `run-url-service` answers
 (`org.moqui.git.GitCiServices.get#PipelineRunUrl`), else (no service, no `url` from it for a repository whose page is
 not the application's, or a service that failed) the `run-url` template with `{repositoryId}`, `{repositoryPath}`,
@@ -474,11 +484,12 @@ runner cannot call meets the engine's check of a silent runner (`lost-seconds`) 
 
 | Request | Token | |
 | --- | --- | --- |
-| `GET jobs/{jobRunId}/job` | job | The job: `spec` (steps, env, caches, artifacts, reports, services), `commitId`, `refName`, `cloneUrl`, `ciEnv`, `timeoutMinutes`, `trusted`, and for a trusted run `secrets` |
+| `GET jobs/{jobRunId}/job` | job | The job: `spec` (steps, env, caches, artifacts, reports, services), `commitId`, `refName`, `cloneUrl`, `ciEnv`, `timeoutMinutes`, `trusted`, `changedFiles` (null when the run is compared with nothing), `needs` (`job`, `name`, `artifactId` of each artifact of the jobs it needs), and for a trusted run `secrets` |
 | `POST jobs/{jobRunId}/log` | job | `{stepSeq, text}`: whole lines, appended to the log |
 | `POST jobs/{jobRunId}/steps/{seq}` | job | `{status: running, success, failure or skipped, exitCode}` |
 | `PUT jobs/{jobRunId}/artifacts?kind=&name=&path=&key=&retentionDays=` | job | The body is the content: an `artifact`, a `report`, or a `cache` (with `key`), streamed to a content blob |
 | `GET jobs/{jobRunId}/caches?key=` | job | The cache archive, or 404 |
+| `GET jobs/{jobRunId}/needs/{artifactId}` | job | An artifact of a job this one needs, as the job's `needs` list names it, or 404 for any other |
 | `POST jobs/{jobRunId}/result` | job | `{status: success, failure or error, exitCode, message}`. The job ends and the token is dead. |
 | `POST register` | pool | `{name, platform}`: a new runner, `{runnerId, token}` |
 | `POST claim` | runner | A queued job of the runner's pool, `{jobRunId, token}`, or `{}`; with `rotateAfter` (epoch milliseconds) when the token expires. The body says `{"stepUser": true}` for a runner started with `--step-user`; a pool that takes untrusted runs gives a job to no other, and answers it a `notice` |

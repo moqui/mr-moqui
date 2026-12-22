@@ -83,6 +83,14 @@ pub(crate) struct Comparison {
     pub mergeability: Option<Mergeability>,
 }
 
+/// What a head changes since its merge base with another revision ([`GitProvider::changed_since`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Changed {
+    /// None when the two share no history: every file of the head is then changed.
+    pub merge_base: Option<ObjectId>,
+    pub paths: Vec<String>,
+}
+
 /// A ref to write: point `name` at `new` (`None` deletes it) when it points at `expected` now.
 #[derive(Clone, Debug)]
 pub(crate) struct RefWrite {
@@ -256,6 +264,56 @@ impl GitProvider {
             branch,
             entries,
             is_file: false,
+        }))
+    }
+
+    /// The name of the repository's default branch.
+    pub(crate) fn default_branch(&self, repository_id: &str) -> Result<String, Error> {
+        Ok(self.repo(repository_id)?.definition.branch.clone())
+    }
+
+    /// The merge base of `head` (a revision of `head_repository` when given, as in [`Self::compare`]) with `base`, and
+    /// the paths of the files that differ from it to `head`, without their diffs: what a merge would bring. `None`
+    /// when either names no commit; no merge base when they share no history (every file of `head` then).
+    pub(crate) fn changed_since(
+        &self,
+        repository_id: &str,
+        base: &str,
+        head: &str,
+        head_repository: Option<&str>,
+    ) -> Result<Option<Changed>, Error> {
+        let repo = self.repo(repository_id)?;
+        let other = match head_repository.filter(|other| *other != repository_id) {
+            Some(other) => Some(self.repo(other)?),
+            None => None,
+        };
+        let union;
+        let store: &dyn GitStore = match &other {
+            Some(other) => {
+                union = super::store::Union {
+                    first: repo.store.as_ref(),
+                    second: other.store.as_ref(),
+                };
+                &union
+            }
+            None => repo.store.as_ref(),
+        };
+        let (Some(base_id), Some(head_id)) = (
+            self.resolve_commit(repository_id, base)?,
+            self.resolve_commit(head_repository.unwrap_or(repository_id), head)?,
+        ) else {
+            return Ok(None);
+        };
+        let merge_base = merge::merge_base(store, &base_id, &head_id)?;
+        let from_tree = match &merge_base {
+            Some(id) => Some(ops::read_commit(store, id)?.tree),
+            None => None,
+        };
+        let to_tree = ops::read_commit(store, &head_id)?.tree;
+        let changes = diff::tree_changes(store, from_tree.as_ref(), Some(&to_tree))?;
+        Ok(Some(Changed {
+            merge_base,
+            paths: changes.into_iter().map(|change| change.path).collect(),
         }))
     }
 

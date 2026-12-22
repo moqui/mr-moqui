@@ -1035,6 +1035,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="dismissStaleApprovals" type="Boolean"/>
             <parameter name="requiredStatusContexts" type="List"/>
             <parameter name="allowedMergeMethods" type="List"><description>Empty: any</description></parameter>
+            <parameter name="protectedPaths" type="List"><description>The path patterns of every rule</description></parameter>
             <parameter name="mayPushDirectly" type="Boolean"/>
         </out-parameters>
     </service>
@@ -1052,6 +1053,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="requiredStatusContexts"/>
             <parameter name="allowedMergeMethods"/>
             <parameter name="pushUserGroupId"/>
+            <parameter name="protectedPaths"><description>Comma separated path patterns whose change needs an approval
+                of the head by a member of pathApproverGroupId</description></parameter>
+            <parameter name="pathApproverGroupId"/>
         </in-parameters>
         <out-parameters><parameter name="branchRuleId"/></out-parameters>
         <actions>
@@ -1067,7 +1071,9 @@ along with this software (see the LICENSE.md file). If not, see
                     allowDelete: yn(allowDelete), requireMergeRequest: yn(requireMergeRequest),
                     requiredApprovals: Math.max(0, requiredApprovals || 0), dismissStaleApprovals: yn(dismissStaleApprovals),
                     requiredStatusContexts: requiredStatusContexts || null, allowedMergeMethods: methods.join(',') || null,
-                    pushUserGroupId: pushUserGroupId || null}
+                    pushUserGroupId: pushUserGroupId || null,
+                    protectedPaths: String(protectedPaths || '').split(',').map((item) => item.trim()).filter((item) => item).join(',') || null,
+                    pathApproverGroupId: pathApproverGroupId || null}
                 let rule = branchRuleId ? ec.entity.find('moqui.resource.GitBranchRule').condition('branchRuleId', branchRuleId).disableAuthz().one() : null
                 if (rule && rule.repositoryId !== repositoryId) { ec.message.addError('Branch rule ' + branchRuleId + ' is not of repository ' + repositoryId); return }
                 if (rule) {

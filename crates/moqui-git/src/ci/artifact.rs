@@ -495,6 +495,59 @@ pub(crate) fn stored_by_kind(entity: &EntityFacade, key: &str, id: &str) -> Resu
     Ok((files, caches))
 }
 
+/// An artifact of a job that `job` needs, as the runner unpacks it under `$MOQUI_CI_NEEDS/<job>/<name>/`
+/// (docs/interfaces/Pipelines.md, "Jobs").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NeededArtifact {
+    pub job: String,
+    pub name: String,
+    pub artifact_id: String,
+}
+
+/// The artifacts (not reports or caches) of the jobs `job` needs in its run: of each job's current attempt, every
+/// matrix entry, by job and name.
+pub fn needed(entity: &EntityFacade, job: &EntityValue) -> Result<Vec<NeededArtifact>, Error> {
+    let _rows = crate::rows_guard();
+    let needs: Vec<String> = field(job, "needs")
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    if needs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let run_id = field(job, "pipelineRunId").unwrap_or_default();
+    let mut found = Vec::new();
+    for needed in entity
+        .find(JOB_RUN)?
+        .eq("pipelineRunId", Value::string(&run_id))
+        .list()?
+        .iter()
+        .filter(|row| !is_yes(row, "superseded"))
+    {
+        let Some(name) = field(needed, "jobName").filter(|name| needs.contains(name)) else {
+            continue;
+        };
+        for artifact in entity
+            .find(RUN_ARTIFACT)?
+            .eq("gitJobRunId", opt(field(needed, "gitJobRunId")))
+            .eq("artifactKind", Value::string("artifact"))
+            .list()?
+            .iter()
+        {
+            if let (Some(artifact_name), Some(id)) = (field(artifact, "name"), field(artifact, "gitRunArtifactId")) {
+                found.push(NeededArtifact {
+                    job: name.clone(),
+                    name: artifact_name,
+                    artifact_id: id,
+                });
+            }
+        }
+    }
+    found.sort_by(|a, b| (&a.job, &a.name, &a.artifact_id).cmp(&(&b.job, &b.name, &b.artifact_id)));
+    Ok(found)
+}
+
 /// The stored content of an artifact row, to read in ranges.
 pub fn content(entity: &EntityFacade, artifact: &EntityValue) -> Result<Option<(BlobStore, BlobInfo)>, Error> {
     let _rows = crate::rows_guard();

@@ -970,6 +970,94 @@ fn log_refused(
     Ok(())
 }
 
+/// Whether `name` is one path segment to make: not empty, no slash, not `.` or `..`.
+fn plain_segment(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
+}
+
+/// What [`job_inputs`] made: the directory, and the variables that name what is in it.
+#[derive(Default)]
+struct JobInputs {
+    dir: Option<PathBuf>,
+    env: Vec<(String, String)>,
+}
+
+/// Write a job's inputs into `ci` beside the workspace: the changed files the server gave (one path a line, named by
+/// `MOQUI_CI_CHANGED_FILES`; not set when the run is compared with nothing, so a job runs everything) and the
+/// artifacts of the jobs it needs, each unpacked at `$MOQUI_CI_NEEDS/<job>/<artifact>/`. The directory made, and the
+/// variables. An artifact that is not read is logged and left out: the job that reads it fails on its absence.
+fn job_inputs(
+    transport: &dyn Transport,
+    job: &serde_json::Value,
+    workspace: &Path,
+    max_unpack: u64,
+    log: &mut LogSender,
+) -> Result<JobInputs, Stop> {
+    let dir = workspace.parent().unwrap_or(workspace).join("ci");
+    let needs = dir.join("needs");
+    if let Err(err) = moqui_lib::private_fs::create_dir_all(&needs) {
+        log.line(
+            None,
+            &format!("The job's inputs were not made at {}: {err}", dir.display()),
+        )?;
+        return Ok(JobInputs::default());
+    }
+    let mut env = vec![("MOQUI_CI_NEEDS".to_string(), needs.to_string_lossy().into_owned())];
+    if let Some(files) = job["changedFiles"].as_array() {
+        let path = dir.join("changed-files.txt");
+        let text: String = files
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(|file| format!("{file}\n"))
+            .collect();
+        let written = create_new(&path).and_then(|mut out| {
+            std::io::Write::write_all(&mut out, text.as_bytes()).map_err(|err| format!("{}: {err}", path.display()))
+        });
+        match written {
+            Ok(()) => env.push((
+                "MOQUI_CI_CHANGED_FILES".to_string(),
+                path.to_string_lossy().into_owned(),
+            )),
+            Err(err) => log.line(None, &format!("The changed files were not written: {err}"))?,
+        }
+    }
+    for needed in job["needs"].as_array().map(Vec::as_slice).unwrap_or_default() {
+        let (Some(from), Some(name), Some(id)) = (
+            needed["job"].as_str(),
+            needed["name"].as_str(),
+            needed["artifactId"].as_str(),
+        ) else {
+            continue;
+        };
+        if !plain_segment(from) || !plain_segment(name) || !plain_segment(id) {
+            log.line(
+                None,
+                &format!("Artifact {name} of job {from} was left out: not a plain name"),
+            )?;
+            continue;
+        }
+        let to = needs.join(from).join(name);
+        if let Err(err) = moqui_lib::private_fs::create_dir_all(&to) {
+            log.line(None, &format!("Artifact {name} of job {from} was not made: {err}"))?;
+            continue;
+        }
+        let scratch = Scratch::new(workspace, "needed.tar.gz");
+        match transport.download(&format!("needs/{id}"), &scratch.0) {
+            Ok(200) => match archive::unpack_within(&scratch.0, &to, max_unpack, archive::MAX_UNPACK_ENTRIES) {
+                Ok(count) => log.line(
+                    None,
+                    &format!("Artifact {name} of job {from} unpacked ({count} entries)"),
+                )?,
+                Err(err) => log.line(None, &format!("Artifact {name} of job {from} was not unpacked: {err}"))?,
+            },
+            Ok(401 | 403 | 410) => return Err(Stop::Gone),
+            Ok(status) => log.line(None, &format!("Artifact {name} of job {from} was not read: {status}"))?,
+            Err(err) => log.line(None, &format!("Artifact {name} of job {from} was not read: {err}"))?,
+        }
+    }
+    Ok(JobInputs { dir: Some(dir), env })
+}
+
 fn run_job(transport: &dyn Transport, options: &Options) -> Result<bool, Stop> {
     // an absolute workspace: the paths of it a collect child is given hold in any directory (`--work` may be relative)
     let workspace = std::path::absolute(&options.workspace).map_err(|err| {
@@ -1057,14 +1145,20 @@ fn run_job(transport: &dyn Transport, options: &Options) -> Result<bool, Stop> {
             Err(err) => log.line(None, &format!("Cache {key} was not read: {err}"))?,
         }
     }
-    // the steps' user owns what they work in: the checkout with its caches, and the home the runner gave them
+    // change detection's file and the needed jobs' artifacts, beside the checkout (docs/interfaces/Pipelines.md, "Jobs")
+    let inputs = job_inputs(transport, &job, &options.workspace, max_unpack, &mut log)?;
+    // the steps' user owns what they work in: the checkout with its caches, the job's inputs, and the home the runner
+    // gave them
     if let Some(user) = &options.step_user {
         let home = options
             .env
             .iter()
             .find(|(name, _)| name == "HOME")
             .map(|(_, home)| PathBuf::from(home));
-        for path in std::iter::once(options.workspace.clone()).chain(home) {
+        for path in std::iter::once(options.workspace.clone())
+            .chain(inputs.dir.clone())
+            .chain(home)
+        {
             if let Err(err) = hand_over(&path, user) {
                 log.line(None, &format!("The workspace was not handed to {}: {err}", user.name))?;
                 log.flush()?;
@@ -1076,6 +1170,7 @@ fn run_job(transport: &dyn Transport, options: &Options) -> Result<bool, Stop> {
     let mut env = options.env.clone();
     env.extend(pairs(&spec["env"]));
     env.extend(pairs(&job["ciEnv"]));
+    env.extend(inputs.env);
     env.extend(pairs(&job["secrets"]));
     let mut succeeded = true;
     let steps = spec["steps"].as_array().map(Vec::as_slice).unwrap_or_default();
