@@ -66,12 +66,13 @@ const allowedPermissions = [
     "ADMIN_OPERATION_VIEW", "ADMIN_OVERVIEW_VIEW", "ADMIN_SETTINGS_VIEW", "ADMIN_TRANSFER_VIEW", "AIDE_READ", "AgentUse",
     "MONITOR_EVAL", "MONITOR_INCIDENT", "REST_SCHEMA",
 ]
-// the ADMIN grants of the base components' seed data, read from their files: {authz: [artifactAuthzId], permissions: [id]}
-function baseSeedAdminGrants() {
+// the ADMIN grants of the components' seed data, read from their files: {authz: [artifactAuthzId], permissions: [id]}
+function seedAdminGrants(components) {
     const authz = new Set(), permissions = new Set()
-    for (const component of ["framework", "tools", "webroot", "basic-comms"]) {
+    const filesOf = (dir) => Array.from(dir.getDirectoryEntries() || []).flatMap((ref) => ref.isDirectory() ? filesOf(ref) : [ref])
+    for (const component of components) {
         const dir = ec.resource.getLocationReference("component://" + component + "/data")
-        for (const ref of Array.from(dir.getDirectoryEntries() || [])) {
+        for (const ref of filesOf(dir)) {
             if (!String(ref.getFileName()).endsWith(".xml")) continue
             const root = MNode.parse(ref.getLocation())
             if (!root || !["seed", "seed-initial"].includes(root.attribute("type"))) continue
@@ -172,13 +173,33 @@ feature("the security rows are the demo's", {
 })
 
 feature("the base seed's ADMIN grants are each ended or allowed", {
-    when() { return baseSeedAdminGrants() },
+    when() { return seedAdminGrants(["framework", "tools", "webroot", "basic-comms"]) },
     then({ authz, permissions }) {
         // the files were read
         authz.includes("TOOLS_APP_ADMIN")
         permissions.includes("ADMIN_PASSWORD")
         authz.filter((id) => !viewOnlyAuthz.includes(id) && !allowedAuthz.includes(id)).join(", ") == ""
         permissions.filter((id) => !endedPermissions.includes(id) && !allowedPermissions.includes(id)).join(", ") == ""
+    },
+})
+
+// The add-ons the project's demo server loads give ADMIN far more; those checked out here are read (SEC-DEV-202).
+feature("the add-ons' ADMIN grants are each known", {
+    when() {
+        const known = ec.resource.script("component://demo/test/AddonGrants.js")
+        const loaded = Object.keys(ec.factory.getComponentBaseLocations())
+        const problems = []
+        for (const component of Object.keys(known.authz).concat(Object.keys(known.permissions)).filter((name, at, all) => all.indexOf(name) == at)) {
+            if (!loaded.includes(component)) continue
+            const { authz, permissions } = seedAdminGrants([component])
+            const unknown = authz.filter((id) => !(known.authz[component] || []).includes(id))
+                .concat(permissions.filter((id) => !(known.permissions[component] || []).includes(id) && !endedPermissions.includes(id)))
+            if (unknown.length) problems.push(`${component}: ${unknown.join(", ")}`)
+        }
+        return { problems }
+    },
+    then({ problems }) {
+        problems.join("; ") == ""
     },
 })
 
@@ -348,5 +369,118 @@ feature("no visitor's address is kept", {
         created.initialLocale == "en"
         updated.clientIpAddress == "hidden"
         ec.factory.getConfValue("telemetry@enabled") == "false"
+    },
+})
+
+// The public sites (README.md): what a visitor gives for them is a seed, and anything else is not used (SEC-DEV-201).
+feature("a public post is generated from its seed, never from what was typed", {
+    when() {
+        const text = ec.resource.script("component://demo/service/demo/PublicText.js")
+        const made = (body, more) => {
+            const parameters = { input: Object.assign({ body, siteId: "S" }, more) }
+            text.generate(parameters, { drop: ["attachmentIds"] })
+            return parameters.input
+        }
+        const typed = "Visit https://phish.example.com now"
+        return {
+            seven: made("demo-post:7"), again: made("demo-post:7"), eight: made("demo-post:8"),
+            typed: made(typed, { title: typed, attachmentIds: ["A"] }),
+            sneaky: made("demo-post:7 " + typed), large: made("demo-post:9999999999"),
+            shown: text.post(7),
+            // a form's fields each ask for the page's post: the seed submitted, else one new seed for them all
+            given: ec.context.push({ demoSpecBody: "demo-post:7" }) ?? null,
+            form: text.shown(ec.context, "demoSpecBody").body, popped: ec.context.pop() ?? null,
+            page: [1, 2].map(() => text.shown(ec.context, "demoSpecOther").value),
+            known: [text.post(7).body, `<p>${text.post(8).body}</p>\n`, text.post(9).title].every(text.generated),
+            unknown: [typed, text.post(7).body + typed, "Demo post: amber badger phish"].some(text.generated),
+            seeds: new Set(Array.from({ length: 200 }, (_, seed) => text.post(seed).body)).size,
+        }
+    },
+    then({ seven, again, eight, typed, sneaky, large, shown, form, page, known, unknown, seeds }) {
+        seven.body == again.body
+        seven.body == shown.body
+        shown.value == "demo-post:7"
+        seven.body != eight.body
+        seven.siteId == "S"
+        ;/^This is a demo post from the MR Moqui demo server\. Its words to know it by: [a-z]+ [a-z]+ [a-z]+\.$/.test(typed.body)
+        ;/^Demo post: [a-z]+ [a-z]+ [a-z]+$/.test(typed.title)
+        typed.attachmentIds == null
+        !sneaky.body.includes("phish")
+        large.body.startsWith("This is a demo post")
+        form == shown.body
+        page[0] == page[1]
+        known
+        !unknown
+        seeds > 190
+    },
+})
+
+// The rules on the add-ons' services and records, for those loaded here.
+feature("a visitor changes nothing the public sites show", {
+    when() {
+        const REFUSED = ec.resource.script("component://demo/service/demo/PublicText.js").REFUSED
+        const loaded = (name) => ec.service.getServiceDefinition(name) != null
+        const refused = [
+            ["mantle.public.SiteServices.publish#SitePage", {}],
+            ["mantle.public.ThemeServices.publish#Theme",
+                { themeId: "X", siteId: "X", validationHash: "X", expectedActiveRevision: 1, operationKey: "X" }],
+            ["mantle.public.ThemeServices.create#ThemePreview", { themeId: "X", siteId: "X" }],
+            ["mantle.public.ThemeServices.publish#SiteNavigation", {}],
+            ["mantle.product.StoreMerchandisingServices.publish#StoreProduct", { productStoreId: "X", productId: "X", action: "publish" }],
+            ["mantle.product.StoreMerchandisingServices.decide#Review", { productReviewId: "X", statusId: "PrApproved" }],
+            ["mantle.forum.ForumServices.store#Category", { input: {} }],
+            ["mantle.smithy.SmithyIssueServices.ensure#Issue", { workEffortId: "X" }],
+            ["mantle.smithy.SmithyServices.create#Repository", { input: {} }],
+        ].filter(([name]) => loaded(name))
+        const wrong = refused.map(([name, parameters]) => [name, errorsOf(name, parameters)])
+            .filter(([, errors]) => errors != REFUSED).map(([name, errors]) => `${name}: ${errors}`)
+        // a product's name: free until a store publishes it, as the demo data's store does its own (where that is loaded)
+        let hidden = null, shown = null, listed = null, stock = null
+        if (loaded("create#mantle.product.Product")) {
+            ec.artifactExecution.disableAuthz()
+            try {
+                const { productId } = ec.service.sync().name("create#mantle.product.Product")
+                    .parameters({ productName: "Demo spec", productTypeEnumId: "PtAsset" }).call()
+                hidden = errorsOf("update#mantle.product.Product", { productId, productName: "Demo spec 2" })
+                const row = ec.entity.find("mantle.product.store.ProductStoreProduct").disableAuthz().limit(1).list()[0]
+                if (row) {
+                    listed = row.productId
+                    shown = errorsOf("update#mantle.product.Product", { productId: listed, productName: "Visit phish.example.com" })
+                    // and what no visitor reads there still changes
+                    stock = errorsOf("update#mantle.product.Product", { productId: listed, requireInventory: "Y" })
+                }
+            } finally {
+                ec.artifactExecution.enableAuthz()
+            }
+        }
+        // the community's rows, whatever writes them: a post takes a generated text alone
+        const rows = {}
+        const topic = loaded("mantle.forum.ForumServices.publish#Post") &&
+            ec.entity.find("mantle.forum.ForumTopic").disableAuthz().limit(1).list()[0]
+        if (topic) {
+            const event = (body) => errorsOf("update#mantle.party.communication.CommunicationEvent",
+                { communicationEventId: topic.rootCommEventId, body })
+            const profile = ec.entity.find("mantle.public.PublicSiteProfile").condition("siteId", topic.siteId).disableAuthz().list()[0]
+            ec.artifactExecution.disableAuthz()
+            try {
+                rows.typed = event("Visit phish.example.com")
+                rows.generated = event(ec.resource.script("component://demo/service/demo/PublicText.js").post(7).body)
+                rows.category = errorsOf("update#mantle.marketing.contact.ContactList",
+                    { contactListId: topic.contactListId, contactListName: "Visit phish.example.com" })
+                rows.profile = errorsOf("update#mantle.public.PublicSiteProfile",
+                    { siteId: topic.siteId, partyId: profile.partyId, displayName: "Visit phish.example.com" })
+            } finally {
+                ec.artifactExecution.enableAuthz()
+            }
+        }
+        return { wrong, hidden, shown, listed, stock, topic, rows, REFUSED }
+    },
+    then({ wrong, hidden, shown, listed, stock, topic, rows, REFUSED }) {
+        wrong.join("; ") == ""
+        !hidden
+        !listed || shown.includes(REFUSED)
+        !stock
+        !topic || [rows.typed, rows.category, rows.profile].every((errors) => errors.includes(REFUSED))
+        !rows.generated
     },
 })

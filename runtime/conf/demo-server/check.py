@@ -11,6 +11,7 @@ import json
 import re
 import ssl
 import sys
+import urllib.parse
 
 APPS, SHOP, COMMUNITY = "demo.moqui.org", "demo-shop.moqui.org", "demo-community.moqui.org"
 # the screens moqui.org links to, under /apps, where the server renders them whole, so one that is gone is a 404
@@ -40,7 +41,7 @@ if args.local:
 cookies, failed = {}, 0
 
 
-def get(host, path, body=None, headers=None):
+def get(host, path, body=None, headers=None, method=None):
     """One request, no redirect followed: the status, the headers and the text."""
     connection = http.client.HTTPSConnection(args.local or host, timeout=40, context=tls)
     send = {"Host": host, "User-Agent": "Mozilla/5.0 (demo check)", **(headers or {})}
@@ -49,7 +50,7 @@ def get(host, path, body=None, headers=None):
     if cookies.get(host):
         send["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies[host].items())
     try:
-        connection.request("POST" if body else "GET", path, body, send)
+        connection.request(method or ("POST" if body else "GET"), path, body, send)
         answer = connection.getresponse()
     except OSError as problem:
         return 0, {}, f"{host}: {problem}"
@@ -74,9 +75,10 @@ status, headers, text = get(APPS, "/Login")
 token = re.search(r'moquiSessionToken"[^>]*value="([^"]+)"', text)
 token = token.group(1) if token else headers.get("X-CSRF-Token", "")
 check("the login page, with Test Login", status == 200 and "Test Login" in text, status)
-status, _, text = get(APPS, "/rest/login", json.dumps({"username": "john.doe", "password": "moqui"}),
+status, headers, text = get(APPS, "/rest/login", json.dumps({"username": "john.doe", "password": "moqui"}),
                       {"Content-Type": "application/json", "X-CSRF-Token": token, "Origin": f"https://{APPS}"})
 check("john.doe signs in", status == 200 and '"loggedIn" : true' in text, f"{status} {text[:80]}")
+api = {"Content-Type": "application/json", "X-CSRF-Token": headers.get("X-CSRF-Token") or token, "Origin": f"https://{APPS}"}
 for screen in SCREENS:
     status, headers, text = get(APPS, "/apps/" + screen)
     # a screen that only the shell has sends there (CalcGrid)
@@ -89,6 +91,16 @@ for page, shown in COMMUNITY_PAGES.items():
     status, _, text = get(COMMUNITY, page)
     check(f"Community {page}", status == 200 and shown in text, f"{status} {title(text)}")
     check(f"Community {page} has no sign-in", "/account/" not in text)
+# what a visitor types is refused, by the shortest way to a post's text (the demo component's README, The public sites)
+TOPIC, TYPED = "Capsule stuck between floors", "Typed by a visitor"
+status, _, text = get(APPS, "/rest/s1/mantle/communicationEvents?" + urllib.parse.urlencode({"subject": TOPIC}))
+posts = [row["communicationEventId"] for row in json.loads(text) if row.get("subject") == TOPIC] if status == 200 else []
+check("the topic is found over REST", posts, f"{status} {text[:80]}")
+for post in posts[:1]:
+    status, _, text = get(APPS, f"/rest/s1/mantle/communicationEvents/{post}", json.dumps({"subject": TYPED}), api, "PATCH")
+    check("a visitor's own text in a post is refused", status >= 400 and "public sites" in text, f"{status} {text[:200]}")
+status, _, text = get(COMMUNITY, "/forum")
+check("and does not show", TOPIC in text and TYPED not in text, status)
 status, _, text = get(COMMUNITY, REPOSITORY + ".git/info/refs?service=git-upload-pack")
 check("the repository can be cloned", status == 200 and "refs/heads/main" in text, status)
 status, _, text = get(COMMUNITY, REPOSITORY + ".git/info/refs?service=git-receive-pack")

@@ -65,3 +65,5 @@ takes about 80 seconds on the server's 4 cores, when the demo does not answer.
 - **The community** is to read. What is written there is public at once and everyone has John Doe's password, so its
   sign-in is not served: the conf has no Account mount for the host, and the data turns the site's off.
 - **The Shop** takes orders and accounts from anyone, pays through the test gateways and sends no mail.
+- **No visitor's text on either.** What the apps can post there is generated or refused by the
+  [demo component](../../components/dev/demo/README.md#the-public-sites).

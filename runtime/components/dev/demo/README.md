@@ -1,9 +1,9 @@
 # demo
 
-Locks a server down for a public demo. The apps stay fully usable, writes included, with the well-known `john.doe` /
-`moqui` login (the Login screen's Test Login button). What is taken away: running code or SQL, bulk import and export,
-the file manager, writes in Tools and System, the servers a visitor does not need, and changes that would lock other
-visitors out of the shared login. It is off by default.
+Locks a server down for a public demo. The apps stay usable, writes included, with the well-known `john.doe` / `moqui`
+login (the Login screen's Test Login button). What is taken away: running code or SQL, bulk import and export, the file
+manager, writes in Tools and System, the servers a visitor does not need, changes that would lock other visitors out of
+the shared login, and [text of a visitor's own on the public sites](#the-public-sites). It is off by default.
 
 This is not production policy. A production server loads no demo users and does not publish Tools
 ([Attack-Surface](../../../../docs/security/Attack-Surface.md#heavy-lock-down)).
@@ -35,6 +35,7 @@ so set it with `-D` or in the environment.
 | `data/DemoUserData.xml` (demo) | John Doe leaves ADMIN_ADV: no login as another user, SQL, SSH admin shell or load testing. ADMIN_ADV is a privileged group, so a member of ADMIN cannot add him back. |
 | `entity/Demo.eecas.xml`, `MoquiConf.xml` | No visitor sees another's address: a visit is stored with "hidden" for it, and telemetry is off, since a stored request trace has it. Monitor's charts and traces are empty for that. |
 | `service/Demo.secas.xml` | Before a password change or reset, a sign-in factor, or a change of username, disabled or require-password-change, `demo.DemoServices.refuse#SharedAccountChange` stops it for a user in `demo@shared-user-ids` (default `EX_JOHN_DOE`). |
+| `service/demo/PublicText.js`, with `service/Demo.secas.xml`, `service/Demo.gitecas.xml`, `entity/Demo.eecas.xml` and `screen-extend/` | What a visitor may put on the public sites (below). |
 
 The security data is `seed`, not `demo` as in Moqui Java's `moqui-demo`: each seed load runs the tools and framework
 seed and then this, so the lock-down holds. The John Doe row is `demo` because a seed load without the demo users would
@@ -44,6 +45,25 @@ Still open: every app, Tools views (Data's Grid and Browse show every entity), t
 Dashboards, CalcGrid and reports, Comms, Assist, and the browser terminal (`/termws`, the same screens checked as the user).
 `/notws` and PDF stay on. `test/Demo.spec.js` lists what ADMIN keeps, and fails when the base seed gives ADMIN a grant or
 permission the demo data neither ends nor names there.
+
+## The public sites
+
+A Shop and a community (mr-pass) show anyone what is written in the apps, and every visitor holds the apps' login. So
+no text a visitor types reaches them:
+
+- **Generated.** A forum reply, post, draft, conversation, issue, merge request, review or review comment, and a store's reply to
+  a product review, is a fixed sentence with three random words to know it by. The form (a case's "Reply publicly in
+  forum") shows it and submits `demo-post:<seed>`, of which the server makes the same text; anything else submitted
+  gives a text of a new seed. Attachments, tags and polls are dropped.
+- **Refused.** Site and theme publishing and previews; store publication, and the text, content and categories of a
+  product a store publishes; review decisions; forum categories, tags, imports and topic titles; community profiles;
+  and commits, merge requests, releases and settings of a repository the community shows.
+- **Whatever writes the row.** The entity rules hold for a REST call, a note or an import as for the forms: a forum
+  post's row takes a generated text alone.
+
+The demo data's own services write as they are. Still a visitor's own: a Shop customer's review, which nobody can
+approve, and what only its writer sees (a cart, an account). `test/AddonGrants.js` lists every permission the add-ons
+give ADMIN, so a new one fails the spec until someone decides on it.
 
 ## Running a demo server
 
@@ -61,4 +81,5 @@ permission the demo data neither ends nor names there.
 ```
 
 `test/Demo.spec.js` checks the security rows and what John Doe may still do, calls each guarded account service, and
-checks that WebDAV and SFTP are off. It is in the regression suite, which `./moq test-framework` runs.
+checks that WebDAV and SFTP are off, that a post is its seed's, and that the public sites' services and rows refuse a
+visitor (where the add-ons are here). It is in the regression suite, which `./moq test-framework` runs.
