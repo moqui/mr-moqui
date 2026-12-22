@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Document selections and citation details for the Assist pane (plans/Document-Reading.md).
+//! Document selections and citation details for the Assist pane (plans/archive/Document-Reading.md).
 //! Only the server resolves a reference and checks its current visibility and version.
 
 use std::collections::BTreeMap;

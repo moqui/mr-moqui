@@ -1,7 +1,12 @@
 # Reading documents with Assist
 
-**2026-12-21 · Design and implementation plan.** See the [service contract](../docs/dev/JS-Framework-Services.md#documentservices),
-[Assist controls](../docs/ai/Assist.md#reading-documents) and [DR7 decision](Document-Legacy-Review.md).
+> Archived 2026-12-21. DR0–DR7 are complete. See [Assist](../../docs/ai/Assist.md#reading-documents) and the
+> [service reference](../../docs/dev/JS-Framework-Services.md#documentservices) for current behavior,
+> [Future Plans](../Future-Plans.md#assist-document-reading) for deferred formats and
+> [Testing Needed](../Testing-Needed.md#agents-assist-a2a-mcp-and-the-gateway) for live checks.
+
+**2026-12-21 · Design and implementation plan.** See the [service contract](../../docs/dev/JS-Framework-Services.md#documentservices),
+[Assist controls](../../docs/ai/Assist.md#reading-documents) and [DR7 decision](Document-Legacy-Review.md).
 The sections below describe the design targets. The linked references describe the implemented subset.
 
 A buyer opens an email and asks, “Do the prices on this invoice agree with our price list in Files?” The buyer picks
@@ -16,12 +21,12 @@ Adding a DOCX reader should then make a contract readable from every eligible so
 
 | Path today | What to keep |
 | --- | --- |
-| [Drawer uploads](../crates/moqui-llm/src/assist/files.rs) and [defaults](../crates/moqui-llm/src/conf.rs) | Five files of 10 MiB each by default. Conversation-owned `F…` references. `data artifact=F12` reads lines or searches text. The upload MIME list and the ability to interpret bytes are separate checks. |
-| [PDF and image reads](../crates/moqui-llm/src/assist/pictures.rs) | Chromium and PDF.js supply text by page, up to 200 pages per read. Up to five scans or specifically requested pages go as pictures. The model needs vision for pictures. Preserve `F12:3-5`, image fitting, cancellation and the messages about missing pages. |
-| [AI tasks](../crates/moqui-llm/src/task_file.rs) | `run#Extract` and `ec.llm.extract` accept text, or an image or PDF from Files, an upload or supplied bytes. Keep their 20 MB file, five-page and 60,000-character PDF limits and schema-only answers. Mantle's `read#Bill` is a consumer. |
-| [Files](../runtime/components/base/framework/service/org/moqui/resource/FileServices.xml) and [resource helpers](../crates/moqui-core/src/script/host/files.rs) | A text preview is 4,000 characters, a workbook preview 100 rows by 26 columns, a PDF preview page one. Drive search uses cached text, up to 100,000 characters. The extractor reads four workbook formats. The index's file type list misses XLSM and XLSB and includes XLS, which the reader refuses. |
-| [MCP resources](../docs/ai/MCP.md#resources) | The caller's wiki text and drive previews, including CSV rows and PNG pages. Keep existing URIs, types, audience and size limits. These resources do not give the Assist drawer a general file reader. |
-| [Assist screen tools](../docs/ai/Assist.md#sheets-and-data-grids) and [Dev Assist](../docs/tools/Dev-AIDE.md#dev-assist) | Keep the live sheet and board tools, and Dev's scoped source reads. A saved file and an unsaved collaborative edit can have different values. Label which one was read. |
+| [Drawer uploads](../../crates/moqui-llm/src/assist/files.rs) and [defaults](../../crates/moqui-llm/src/conf.rs) | Five files of 10 MiB each by default. Conversation-owned `F…` references. `data artifact=F12` reads lines or searches text. The upload MIME list and the ability to interpret bytes are separate checks. |
+| [PDF and image reads](../../crates/moqui-llm/src/assist/pictures.rs) | Chromium and PDF.js supply text by page, up to 200 pages per read. Up to five scans or specifically requested pages go as pictures. The model needs vision for pictures. Preserve `F12:3-5`, image fitting, cancellation and the messages about missing pages. |
+| [AI tasks](../../crates/moqui-llm/src/task_file.rs) | `run#Extract` and `ec.llm.extract` accept text, or an image or PDF from Files, an upload or supplied bytes. Keep their 20 MB file, five-page and 60,000-character PDF limits and schema-only answers. Mantle's `read#Bill` is a consumer. |
+| [Files](../../runtime/components/base/framework/service/org/moqui/resource/FileServices.xml) and [resource helpers](../../crates/moqui-core/src/script/host/files.rs) | A text preview is 4,000 characters, a workbook preview 100 rows by 26 columns, a PDF preview page one. Drive search uses cached text, up to 100,000 characters. The extractor reads four workbook formats. The index's file type list misses XLSM and XLSB and includes XLS, which the reader refuses. |
+| [MCP resources](../../docs/ai/MCP.md#resources) | The caller's wiki text and drive previews, including CSV rows and PNG pages. Keep existing URIs, types, audience and size limits. These resources do not give the Assist drawer a general file reader. |
+| [Assist screen tools](../../docs/ai/Assist.md#sheets-and-data-grids) and [Dev Assist](../../docs/tools/Dev-AIDE.md#dev-assist) | Keep the live sheet and board tools, and Dev's scoped source reads. A saved file and an unsaved collaborative edit can have different values. Label which one was read. |
 
 ## How a document reaches the agent
 
@@ -29,7 +34,7 @@ Adding a DOCX reader should then make a contract readable from every eligible so
    drawer also offers **From Files** beside upload, paste, drop and share tab. A chip shows the source, name and
    version, and can be removed before sending. The terminal can select the same sources by numbered search results.
    The source screen supplies its current selection through its authorized transition. Respect screen and field
-   [AI opt-out](../docs/ai/Assist.md#ai-opt-out) before suggesting a document.
+   [AI opt-out](../../docs/ai/Assist.md#ai-opt-out) before suggesting a document.
 2. **Find it by name.** Let existing authorized search providers and source-specific lists return a reference with
    each eligible hit. For “the attachment on this message”, expose the current message's attachment list through
    the Inbox screen tool. Show the store, date and parent when names collide. Ask the user to choose if ambiguous.
@@ -52,7 +57,7 @@ members, guest surfaces and A2A at their current scope. An A2A URL or raw part a
 Define `org.moqui.resource.DocumentServices` in the framework's `service/org/moqui/resource/`. Keep service input and
 output maps usable from XML and JavaScript. Use a Rust implementation in `moqui-core` for dispatch and bounded reads.
 The service has no dependency on a model, conversation, browser client or add-on. Follow the
-[crate boundaries](../docs/dev/Practices-Rust.md#1-crates-and-where-code-goes).
+[crate boundaries](../../docs/dev/Practices-Rust.md#1-crates-and-where-code-goes).
 
 | Service | Assist tool | Inputs and result |
 | --- | --- | --- |
@@ -131,21 +136,21 @@ scheme, a content hash, a previous download or an `AgentDocumentGrant` for editi
 
 | Source and keys | Resolution and boundary |
 | --- | --- |
-| Drawer, terminal or API upload, pasted image, shared tab (`F…`) | Use [Assist files](../crates/moqui-llm/src/assist/files.rs). Check owner and conversation. Keep upload limits, executable refusal, storage and deletion. A shared tab is one selected picture. |
-| Email (`store, attachmentId`) | Use [InboxServices.get#MessageAttachment](../runtime/components/base/basic-comms/service/org/moqui/comms/InboxServices.xml) through the mounted provider. Verify that the attachment belongs to a message the thread shows. BasicComms returns a location internally. BOSS also handles internal communication attachments as bytes. No Save to Files step. |
+| Drawer, terminal or API upload, pasted image, shared tab (`F…`) | Use [Assist files](../../crates/moqui-llm/src/assist/files.rs). Check owner and conversation. Keep upload limits, executable refusal, storage and deletion. A shared tab is one selected picture. |
+| Email (`store, attachmentId`) | Use [InboxServices.get#MessageAttachment](../../runtime/components/base/basic-comms/service/org/moqui/comms/InboxServices.xml) through the mounted provider. Verify that the attachment belongs to a message the thread shows. BasicComms returns a location internally. BOSS also handles internal communication attachments as bytes. No Save to Files step. |
 | Files (`driveId, path, versionName?`) | Use `FileServices.get#DriveAccess` and `get#ResourceInfo`, including shares and path containment. Check history access separately. A WebDAV or SFTP view of the same file uses the drive identity. No separate network fetch. |
-| Wiki, Knowledge and Notes (`spaceId, pageId/path, version?, attachment?`) | Follow [MCP wiki](../crates/moqui-llm/src/mcp/resources/wiki.rs) for page restrictions, publication and text-only rendering. Check the attachment belongs to that visible page and version. Never execute a page script. Use the committed version for co-edited text. |
-| Hosted Git and Git content repositories (`repositoryId, revision, path`) | Use [get#GitBlob](../crates/moqui-git/src/service/mod.rs) and the repository's visibility rules. Resolve the ref once to a visible commit, check reachability again on reuse and count actual LFS bytes. Respect the blob limit. Refuse hidden refs, traversal, symlink following and submodule fetches. |
+| Wiki, Knowledge and Notes (`spaceId, pageId/path, version?, attachment?`) | Follow [MCP wiki](../../crates/moqui-llm/src/mcp/resources/wiki.rs) for page restrictions, publication and text-only rendering. Check the attachment belongs to that visible page and version. Never execute a page script. Use the committed version for co-edited text. |
+| Hosted Git and Git content repositories (`repositoryId, revision, path`) | Use [get#GitBlob](../../crates/moqui-git/src/service/mod.rs) and the repository's visibility rules. Resolve the ref once to a visible commit, check reachability again on reuse and count actual LFS bytes. Respect the blob limit. Refuse hidden refs, traversal, symlink following and submodule fetches. |
 | Dev Assist workspace (`rootId, relativePath`) | Use Dev AIDE's eligible roots, worktree and file exclusions, only for an agent already entitled to `source`. Keep source navigation there. Add the reader for a selected file inside that boundary. |
 | Record and protected content (`providerId, recordId, recordContentId`) | The registered application provider checks the parent, organization, purpose, audience and version before using Mantle's `RecordContent.js` byte path. Start with an authorized invoice attachment. Give other record types their own explicit registrations. |
-| Chat (`roomId, eventSeq, attachmentId`) | Extend [chat pictures](../crates/moqui-llm/src/chat_pictures.rs) to eligible files on the addressed or permitted referenced message only. Check sender, membership, outside participants, retention and removal. Exclude encrypted, view-once and disappearing messages. Tie derived data to the original's deletion. Never make a user's private drawer documents available to a room. |
+| Chat (`roomId, eventSeq, attachmentId`) | Extend [chat pictures](../../crates/moqui-llm/src/chat_pictures.rs) to eligible files on the addressed or permitted referenced message only. Check sender, membership, outside participants, retention and removal. Exclude encrypted, view-once and disappearing messages. Tie derived data to the original's deletion. Never make a user's private drawer documents available to a room. |
 | CalcGrid and boards (`documentId` or `wikiPageId`) | Delegate to the existing `sheet_read` and `board_read` access and snapshot logic. For a live room include its sequence and invalidate continuations on edits. Respect data-sheet restrictions and board readers. Preserve the specialized editing tools. |
 | AI tasks, previews, indexing and MCP | These are consumers. Use the owning adapter above or verified input from the calling service. Preserve each surface's permissions, model policy and representation. Do not let an indexing job's privileges follow a search hit into Assist. |
 
-Both [dbresource and Git](../docs/data/Revision-Management.md) can back a drive or wiki. A managed file must keep
+Both [dbresource and Git](../../docs/data/Revision-Management.md) can back a drive or wiki. A managed file must keep
 the owning application's restrictions even when another route reaches the same storage. Restrict direct repository
 reads to repositories explicitly available for that purpose. Require a provider for any other content store.
-The [Java JCR repository list](../docs/dev/Moqui-Java-Migration.md#files-and-the-content-entities) is absent here.
+The [Java JCR repository list](../../docs/dev/Moqui-Java-Migration.md#files-and-the-content-entities) is absent here.
 
 ### Identity, retention and disclosure
 
@@ -157,14 +162,14 @@ The [Java JCR repository list](../docs/dev/Moqui-Java-Migration.md#files-and-the
   Prefer a source revision, otherwise verify a bounded content digest. If a stable snapshot cannot be obtained,
   decline the multi-read operation. Have the user select a replacement explicitly.
 - Check on every info, read, search, resume and citation open, including cache hits. Apply the user's effective
-  grants, [withheld privileges](../docs/ai/Assist.md#turning-things-off-for-agents), agent role and tool policy,
+  grants, [withheld privileges](../../docs/ai/Assist.md#turning-things-off-for-agents), agent role and tool policy,
   source audience and AI eligibility. Recheck before delivery after a long parse. A revoked share returns the same
   answer as a missing file. Deny vaults, trash, client-encrypted data and protected material without explicit
   eligibility. Honor local-only routing for every model call, including transcription. Reuse the proposed drive
-  and wiki exclusions in [Files and Knowledge](Future-Plans.md#assist-images-in-files-and-knowledge) when present.
+  and wiki exclusions in [Files and Knowledge](../Future-Plans.md#assist-images-in-files-and-knowledge) when present.
 - A conversation can outlive a grant. Keep source-derived parts tagged with their reference through history, image
   reuse, summaries, retries, worker hand-offs and exports. Reauthorize before resending or showing protected parts.
-  Omit unavailable parts and invalidate derived summaries. Avoid generic [result spills](../crates/moqui-llm/src/tools/spill.rs)
+  Omit unavailable parts and invalidate derived summaries. Avoid generic [result spills](../../crates/moqui-llm/src/tools/spill.rs)
   for linked documents. Page to fit the result cap. A cached image must enforce its parent reference too. Show users
   that existing answers can quote a document. Revocation cannot recall information already delivered to a person
   or model. Purge derived artifacts with their source's retention rule or the conversation, whichever expires first.
@@ -183,18 +188,18 @@ build and model to the picker. Give a specific reason for a disabled format. Nev
 | --- | --- | --- |
 | First | TXT, logs, Markdown, HTML, source code, JSON, XML, YAML, CSV, TSV | Keep line reads. Normalize common text MIME aliases, detect BOMs and report decoding loss. Offer plain visible HTML text without scripts or remote loads. Parse quoted delimited rows, preserve header and row locations. |
 | First | PDF, including mixed text and scans | Reuse text by page and image fallback. Allow explicit page images for charts or layout. Report failed drawings and missing vision. Vision can describe an image. It supplies no deterministic searchable OCR layer. |
-| First | PNG, JPEG, GIF, WebP, TIFF, BMP, HEIC and HEIF | Reuse [model image decoding](../crates/moqui-core/src/service/model_image.rs) and add approved MIME types. HEIC/HEIF require `heic`. Label first-frame or first-image results for animation, sequences and multipage TIFF. |
-| First | XLSX, XLSM, XLSB, ODS | Reuse [guarded workbook reads](../crates/moqui-core/src/service/spreadsheet.rs) with `xlsx`. List sheets, read rectangular ranges and search saved values across sheets. Preserve coordinates even for sparse data. No recalculation, macro execution or external links. Flag absent cached values where detectable. |
+| First | PNG, JPEG, GIF, WebP, TIFF, BMP, HEIC and HEIF | Reuse [model image decoding](../../crates/moqui-core/src/service/model_image.rs) and add approved MIME types. HEIC/HEIF require `heic`. Label first-frame or first-image results for animation, sequences and multipage TIFF. |
+| First | XLSX, XLSM, XLSB, ODS | Reuse [guarded workbook reads](../../crates/moqui-core/src/service/spreadsheet.rs) with `xlsx`. List sheets, read rectangular ranges and search saved values across sheets. Preserve coordinates even for sparse data. No recalculation, macro execution or external links. Flag absent cached values where detectable. |
 | Next | DOCX and ODT | Read ordered headings, paragraphs, lists and table cells from the main body. Preserve tabs and breaks. Use heading path, paragraph and table coordinates. Include headers, footers and footnotes as labeled parts when supported. Report omissions, including drawings and tracked content. |
 | Next | PPTX and ODP | Use presentation order, resolve internal relationships, group titles, shapes and tables by slide. Speaker notes require explicit selection. Exclude hidden slides by default and label any requested. Text order is approximate for complex layouts. |
-| Next | EML, MIME and MBOX | Reuse [mail parsing](../crates/moqui-mail/src/import.rs) without importing. Stream by message, decode headers and charsets, prefer plain text, sanitize HTML, list attachments by bounded ordinal. Open a selected child through the parent. |
-| Next | ICS and VCF | Use the [ICalendar and VCard tools](../crates/moqui-dav/src/pim/mod.rs) for events, zones, recurrence rules and contacts. Bound expansion and omit embedded photos. No invitations, replies or address book writes. |
+| Next | EML, MIME and MBOX | Reuse [mail parsing](../../crates/moqui-mail/src/import.rs) without importing. Stream by message, decode headers and charsets, prefer plain text, sanitize HTML, list attachments by bounded ordinal. Open a selected child through the parent. |
+| Next | ICS and VCF | Use the [ICalendar and VCard tools](../../crates/moqui-dav/src/pim/mod.rs) for events, zones, recurrence rules and contacts. Bound expansion and omit embedded photos. No invitations, replies or address book writes. |
 | Later | EPUB and RTF | Follow the EPUB spine through local XHTML and cite chapter and paragraph. Add a bounded RTF text reader for groups, escapes and Unicode, skipping embedded objects. Raw RTF markup is a poor substitute. |
 | Later | ZIP, TAR, GZIP including TGZ | List members first and open one chosen member. Use the same format registry, including for mail attachments. No extraction to user paths. Defer other archive codecs until there is a reviewed decoder. |
-| Later | WAV, Ogg Opus, WebM Opus and supported audio/video through the media helper | Use saved transcripts when entitled. For a new transcript require an explicit request and the normal model policy and quota. Reuse [audio decoding](../crates/moqui-audio/src/lib.rs), Opus remuxing and the separate FFmpeg helper where available. Cite times only when known. A poster is a preview. |
-| Later | X12, EDIFACT, iTrade, OFX 1/2, BAI2, NACHA returns | Use [EdiHandler](../docs/dev/JS-Globals.md#edihandler) and pure parsing from Mantle's bank reconciliation and return readers. Keep financial permissions and masking. Cite segment, transaction or row. Separate parsing from imports that post or update records. |
-| Later | SQLite | Use [readSqlite](../docs/dev/JS-Core-API.md) behind a restricted schema and table preview. Read a bounded, isolated snapshot. Allow known table and column selections only. No model-supplied SQL, extensions, attached databases or external files. |
-| Evaluate last | DOC, PPT, XLS, MSG | Require a separate review of isolated conversion or a bounded parser with fidelity tests. Keep the [XLS refusal](../crates/moqui-core/src/service/spreadsheet_guard.rs) in place. Suggest DOCX, PPTX, XLSX/ODS or EML export until a safe reader ships. |
+| Later | WAV, Ogg Opus, WebM Opus and supported audio/video through the media helper | Use saved transcripts when entitled. For a new transcript require an explicit request and the normal model policy and quota. Reuse [audio decoding](../../crates/moqui-audio/src/lib.rs), Opus remuxing and the separate FFmpeg helper where available. Cite times only when known. A poster is a preview. |
+| Later | X12, EDIFACT, iTrade, OFX 1/2, BAI2, NACHA returns | Use [EdiHandler](../../docs/dev/JS-Globals.md#edihandler) and pure parsing from Mantle's bank reconciliation and return readers. Keep financial permissions and masking. Cite segment, transaction or row. Separate parsing from imports that post or update records. |
+| Later | SQLite | Use [readSqlite](../../docs/dev/JS-Core-API.md) behind a restricted schema and table preview. Read a bounded, isolated snapshot. Allow known table and column selections only. No model-supplied SQL, extensions, attached databases or external files. |
+| Evaluate last | DOC, PPT, XLS, MSG | Require a separate review of isolated conversion or a bounded parser with fidelity tests. Keep the [XLS refusal](../../crates/moqui-core/src/service/spreadsheet_guard.rs) in place. Suggest DOCX, PPTX, XLSX/ODS or EML export until a safe reader ships. |
 
 For Office and OpenDocument, start with streaming ZIP and XML processing already in the dependency graph. Share
 package validation with EPUB. Validate paths, relationships, part counts and sizes before decoding. Disable DTDs
@@ -203,14 +208,14 @@ parts. This phase delivers extractable text and tables. Pixel-accurate rendering
 
 ### Transcripts
 
-Use [CallTranscriptServices](../runtime/components/base/framework/service/org/moqui/call/CallTranscriptServices.xml)
+Use [CallTranscriptServices](../../runtime/components/base/framework/service/org/moqui/call/CallTranscriptServices.xml)
 `get#TranscriptDocument` with summary off for retained live transcripts (hosts) and recordings (playback right).
 Saved Markdown follows its Files or Knowledge permissions. For a completed, unsaved Files job, add a requester-only
 document read with a verified source version and current drive access. Today `get#FileTranscript` returns status
 only. Decline existing jobs with no verifiable source version. Preserve expiry and discard.
 
 When no transcript exists, return `needsTranscript` with an action opening the existing
-[Transcribe flow](../docs/interfaces/Call-Recording.md#transcripts). Starting a job writes data and may send audio to
+[Transcribe flow](../../docs/interfaces/Call-Recording.md#transcripts). Starting a job writes data and may send audio to
 a model. Keep that action separate from all three READ tools. Use the same job policy for eligible uploads and
 attachments when their source adapters support it. Never start a job from info, indexing or search.
 
@@ -262,8 +267,8 @@ Keep framework work here and component changes in the owning repositories.
 | DR6 · Specialist readers | Add EPUB/RTF and archive browsing, transcript access, then the EDI, banking and SQLite readers independently. Keep app-specific formats in the owning components. | Each reader has a domain fixture, denial and bounded-output case. No import, model call or database update occurs in a read. |
 | DR7 · Legacy decision | Evaluate DOC, PPT, XLS and MSG separately on representative samples. Record fidelity, isolation, licensing, packaging, memory and elapsed time for each candidate. | Document a ship or defer decision per format. A deferred reader keeps a useful conversion suggestion. |
 
-When a step ships, update [Assist](../docs/ai/Assist.md), [MCP](../docs/ai/MCP.md), the
-[service reference](../docs/dev/JS-Framework-Services.md), relevant app help and linked designs. Record the
+When a step ships, update [Assist](../../docs/ai/Assist.md), [MCP](../../docs/ai/MCP.md), the
+[service reference](../../docs/dev/JS-Framework-Services.md), relevant app help and linked designs. Record the
 supported subset of each format. If a new host member is necessary, update the JS reference, declarations and
 typegen golden together.
 
@@ -292,7 +297,7 @@ typegen golden together.
 | tools `test/acceptance/` | `AssistDocumentFormats` | Compare page, sheet, slide, message and transcript evidence across model capabilities. Exercise real Chromium and an unavailable optional reader. |
 
 For each step run focused regressions, the affected component regression suite within budget and `moqui lint --screens`.
-Follow [Build and Test](../docs/Build-Test.md#before-a-commit) for the changed repositories. Run an acceptance spec
+Follow [Build and Test](../../docs/Build-Test.md#before-a-commit) for the changed repositories. Run an acceptance spec
 only when added or changed, or when requested. Whole acceptance suites need permission for each run. Record timing,
 peak memory, bytes expanded and model input size for representative small and near-limit documents separately
 from the regression suite.

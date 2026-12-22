@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A document selection of the drawer or a chat turn (plans/Document-Reading.md, DR1–DR3). A D reference
+//! A document selection of the drawer or a chat turn (plans/archive/Document-Reading.md, DR1–DR3). A D reference
 //! stores only a version and source keys. A read checks the user, conversation and kind before going back
 //! to the source under the current grants. The input of a queued turn carries the selection until it is sent.
 

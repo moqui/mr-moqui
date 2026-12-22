@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Bounded RTF text extraction (plans/Document-Reading.md). Skip destinations, fields, pictures and objects.
+//! Bounded RTF text extraction (plans/archive/Document-Reading.md). Skip destinations, fields, pictures and objects.
 use super::{json, Document, Result};
 #[derive(Clone, Copy, Default)]
 struct State {
