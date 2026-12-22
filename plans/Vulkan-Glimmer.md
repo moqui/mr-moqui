@@ -3,7 +3,8 @@
 Investigation on 2026-12-21, starting from MR Moqui `820e80654` and moqui/candle `ba749e04`. See
 [Candle-Vulkan](Candle-Vulkan.md) for the other models, the backend design and the decision to accumulate in FP32.
 
-See the [DASLab IQ3_XXS measurements](#daslab-iq3_xxs-on-vulkan) for the mixed-format target.
+See the [DASLab IQ3_XXS measurements](#daslab-iq3_xxs-on-vulkan) for the mixed-format target
+and the [prompt scheduling follow-up](#iq3_xxs-prompt-scheduling) for the latest comparison.
 
 The first pass used Candle `ee6c64c6`. The [second pass](#second-pass) uses `fa202c51` and
 compact sliding windows in MR Moqui. The [long-context follow-up](#retrieval) is Candle
@@ -586,9 +587,115 @@ some CPU builds. These sums exclude host work such as executing tools. The repla
 checks the exact responses behind the original score. It does not re-run the judge
 or change its qualification.
 
-The next comparison should isolate the IQ grid lookup and shared-memory traffic
-on the 5070 Ti. Compare direct cooperative matrix loads from packed registers
-against the current shared-memory path with the same FP32 accumulation order.
-Then measure splitting the inner dimension only on underfilled grids, including
-the extra reduction cost and checking for changes to logits. Use the captured
-Assist request sequence as the acceptance check for any change in arithmetic.
+### IQ3_XXS prompt scheduling
+
+This pass starts at Candle `7e102045` and uses the same GGUF, devices and
+[benchmark procedure](#measurements). At 512 tokens the 5070 Ti spent 84 ms
+on IQ3_S, 82 ms on IQ3_XXS and 67 ms on IQ2_S out of a profiled 395 ms.
+Q3_K, Q2_K, IQ2_XS and IQ2_XXS together accounted for another 94 ms.
+
+#### Experiments
+
+For the matrix tests, take one up and one down projection per format for
+IQ3_S, IQ3_XXS and IQ2_S, with 512 input rows and widths 6,656 and 19,968.
+The time below is the sum of the six median GPU times, without weighting
+by how often the model uses each shape. The short whole-model trials used
+a warmup and three or four measured prefill runs.
+
+* Replacing the grid lookup with a constant changed 11.86 ms to 11.71 ms.
+  Omitting the signs instead gave 11.66 ms. Omitting the weight fetch gave
+  10.13 ms. These artificial experiments isolate costs and produce invalid
+  products. Changing the shared-memory padding also failed to help.
+* Feeding cooperative matrices from registers required shuffling values
+  across lanes. Even with the correct lane mapping and matching logits,
+  the model fell to 1,106 tokens/s. Double buffering also cost more than
+  the barriers it saved.
+* Splitting the inner dimension into two or four partial products and
+  reducing them in a second dispatch reached 1,340 tokens/s on one card
+  and 1,313 on two. The different FP32 reduction order changed logits.
+  On four-way splits of underfilled grids, **8 of the first 25 recorded
+  Assist generations changed text** and 11 changed usage. The sample counts individual calls
+  within tasks. We excluded split K.
+* Packing FP16 inputs before the product looked good in isolation.
+  Including conversion, the best three-format run reached 1,334 tokens/s
+  against 1,333 with the original inputs. Transposing each weight field
+  across 16 rows without adding bytes reduced the six-product total from
+  11.21 to 11.04 ms with the same tile order. That would also require new
+  decode and verification paths to share one copy of the weights.
+* Removing the input row check for complete tiles of all seven packed
+  formats reached 1,308 tokens/s. Visiting adjacent token tiles for the
+  same weight panel reached 1,339. Extending the specialization to IQ1_S,
+  IQ1_M, Q2_0, IQ4_XS and Q6_K gave no consistent gain.
+
+#### Selected kernels
+
+Candle `fff13e6d` uses the new tile order and unchecked activation loads only
+on full dense prompt tiles. It keeps FP32 accumulation in the original
+order and uses the existing GGUF bytes. Partial tiles, expert routing,
+16-token verification and single-token decode keep their previous paths.
+
+The tile dimensions below are weight rows by tokens. For a 128-token
+pipeline stage, use 64×64 tiles if a 128×128 grid would give fewer than two
+workgroups per streaming multiprocessor. For longer aligned prompts with
+at least 4,096 outputs and over twice as many input channels, use 64×128.
+IQ2_S stays at 128×128 on these deep projections because narrowing its
+panel increased the 512-token down projection from 2.03 to 2.16 ms.
+The remaining full prompts use 128×128. The dispatch still requires the
+NVIDIA 32-lane cooperative path and checks alignment and device limits.
+
+#### Results
+
+Five warm samples per case, in tokens/s. I reran the old pin with the same
+prompt IDs and a one-token decode probe. Decode rates come from the new
+build with 64 generated tokens, including any extra tokens in the last
+DFlash block. For llama.cpp I reran the fixed-prompt benchmark above with
+stream K enabled.
+
+| Vulkan placement | Prompt 512 | Prompt 2,560 | Decode after 512 | Decode after 2,560 |
+| --- | ---: | ---: | ---: | ---: |
+| 5070 Ti, old pin | 1,282 | 1,208 | — | — |
+| 5070 Ti, new pin | 1,351 | 1,261 | 41.11 | 42.25 |
+| Split 18/34, old pin | 1,197 | 1,529 | — | — |
+| Split 18/34, new pin | 1,254 | 1,636 | 33.45 | 34.26 |
+| Split 18/34 with DFlash, new pin | 1,186 | 1,565 | 41.44 | 131.89 |
+| llama.cpp 5070 Ti | 1,804 | 1,737 | — | — |
+| llama.cpp 5070 Ti first, 11/6 | 1,387 | 1,357 | — | — |
+
+At 512 tokens this gains **5.4% solo and 4.8% split**. The fastest native
+run remains **25.1% below llama.cpp**. Closing the gap at this length would
+require cutting about 95 ms from 379 ms. At 2,560 tokens the pipeline
+gained 7.0% and came within 5.8% of the fastest llama.cpp result.
+
+The SHA-256 digests of all 202,048 last-row FP32 logits matched the old pin
+for both prompt lengths in all three native configurations. All runs reported
+zero Vulkan fallbacks.
+
+#### Seeded Assist replay
+
+I replayed the captured [67/75 Assist baseline](Glimmer-Validation.md#daslab-baseline-on-linux)
+with seeds 7, 8 and 9 and the same DFlash draft. All **423 generation
+results** matched after removing timings. All **45,691 streamed chunks**
+matched in order. The draft accepted 38,296 of 111,015 proposals across
+7,401 steps, unchanged. This checks the generations behind the baseline
+score without rerunning the judge.
+
+Summed prefill time fell from 518.2 to 505.4 seconds (2.5%). Decode went
+from 805.9 to 808.7 seconds. The corpus includes partial prompts and
+cached prefixes, and both runs overlapped CPU builds. The 512-token
+benchmark gives a cleaner measure of the effect on full prompt tiles.
+
+#### Next experiments
+
+1. Time the individual IQ3 and IQ2 projections on both backends with the
+   same dimensions, precision and inputs. Compare the cost of producing
+   FP16 inputs separately from the matrix products. The 95 ms gap is
+   larger than the entire attention and normalization time at 512 tokens.
+2. In [Glimmer's forward pass](../crates/moqui-ml/src/ops/glimmer/mod.rs),
+   try writing the tiled FP16 inputs as part of RMS normalization and
+   sharing them across the gate and up projections. Retain FP32 results
+   for paths that consume them. Check scaling and rounding against the
+   original shader before measuring whole-model throughput.
+3. On two cards, measure time spent filling and draining the 128-token
+   stages and vary the layer split. Compare with the single-card time at
+   512 as well as sustained throughput at 2,560. Require the same logits
+   and replay the captured requests for any candidate default.
