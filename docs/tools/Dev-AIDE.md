@@ -87,11 +87,21 @@ Overview's; a worktree's set counts as its component) and links its chapter in t
 come with the phases that build them (Dev-HEMP §11). The phases and their artifacts are one table,
 `service/org/moqui/devaide/Hemp.js`, which the pages and the Overview read.
 
-Dev AIDE's own requirements and designs are a HEMP set, `runtime/components/dev/dev-aide/hemp/`: the book's chapter 2 as
-its summary story with a detailed story for each phase, the roles, the business case, an outline of each HEMP screen
-and the menu, and process outlines of the services more than one screen uses; its screens, services and Rust modules
-carry the tags. Pick `dev-aide` in the Overview to see it, and check it with
-`moqui check --hemp runtime/components/dev/dev-aide`.
+Dev AIDE and the framework's components have HEMP sets of their own, each in the component's `hemp/`: what is built
+there, why, and for whom, linked both ways to the screens, services and entities by their tags. Pick a component in the
+Overview to see its set, start from its summary story, and check it with `moqui check --hemp <component directory>`.
+
+| Component | Summary story | What the set describes |
+| --- | --- | --- |
+| `dev-aide` | `DevelopSite`, with the HEMP process (`HempProcess`, the book's chapter 2) as one of its activities | Dev AIDE's screens and services |
+| `framework` | `RunApplications` | What the server does through services, jobs and protocols, the interfaces to other systems, and the data statements of the entities; its only screens are those of its emails, so its activities are designed in the other sets too |
+| `tools` | `AdministerAndObserve` | System, Tools, Dashboards and Maps |
+| `basic-comms` | `Communicate` | Comms |
+| `webroot` | `UseApplications` | Sign-in, the page around the applications, the Assist drawer, the terminal |
+| `agent-code`, `demo` | `CodeWithAgents`, `TryDemo` | What is built of Agent Code; what a public demo takes away |
+
+A story of an application may link to the framework's; the framework's never link up to an application's. The packages
+for a server leave the sets out ([Run-Deploy](../Run-Deploy.md)).
 
 ### The Overview
 
