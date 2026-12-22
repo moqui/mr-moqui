@@ -258,7 +258,9 @@ fn store_mirror(parameters: &Parameters, facade: &EntityFacade) -> Out {
     }
     let now_enabled = enabled.map_or(was_enabled, |value| value == "Y");
     if now_enabled && (creating || !was_enabled) {
-        row.set("nextAttemptDate", moqui_core::user::now_value());
+        for (name, value) in mirror::push_request(moqui_core::user::now_millis())? {
+            row.set(name, value);
+        }
     }
     if creating {
         row.create(facade)?;

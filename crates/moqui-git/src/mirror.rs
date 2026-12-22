@@ -33,7 +33,7 @@ use moqui_lib::object::Value;
 
 use crate::server::push::{self, RefMap, SshUrl};
 use crate::server::smart_http;
-use crate::{lease, long, millis, outbound_allowed, rows_guard, setting, text, GitProvider, Outbound};
+use crate::{lease, long, outbound_allowed, rows_guard, setting, text, GitProvider, Outbound};
 
 pub(crate) const GIT_REPOSITORY_MIRROR: &str = "moqui.resource.GitRepositoryMirror";
 
@@ -138,6 +138,18 @@ fn stamp(millis: i64) -> Value {
     moqui_core::user::stamp_value(millis)
 }
 
+/// The date schedules the push. Only the id distinguishes a new request during a push from
+/// the one already being served, even across members with different clocks.
+pub(crate) fn push_request(now: i64) -> Result<[(String, Value); 2], Error> {
+    Ok([
+        ("nextAttemptDate".to_string(), stamp(now)),
+        (
+            "pushRequestId".to_string(),
+            Value::string(moqui_core::user::random_string(22)?),
+        ),
+    ])
+}
+
 /// `text` cut to [`MAX_ERROR_CHARS`].
 fn kept_text(text: &str) -> String {
     match text.char_indices().nth(MAX_ERROR_CHARS) {
@@ -195,7 +207,8 @@ impl GitProvider {
             let marked = entity
                 .find(GIT_REPOSITORY_MIRROR)?
                 .eq("mirrorId", Value::string(mirror_id))
-                .update_all([("nextAttemptDate".to_string(), stamp(now_millis()))])?;
+                .for_update(true)
+                .update_all(push_request(now_millis())?)?;
             if marked == 0 {
                 return Err(Error::new(format!("no push mirror {mirror_id}")));
             }
@@ -305,6 +318,7 @@ impl GitProvider {
             if text(row.get("disabled")).as_deref() == Some("Y") {
                 return Ok(format!("push mirror {mirror_id} is not enabled"));
             }
+            let request_id = row.get("pushRequestId").and_then(Value::as_str);
             let repository_id = text(row.get("repositoryId")).unwrap_or_default();
             if let Some(why) = creator_without_right(&row, &repository_id) {
                 // the credential is not used for a user who no longer administers the repository
@@ -323,13 +337,13 @@ impl GitProvider {
             match outcome {
                 Ok(text) => {
                     done = text;
-                    if !self.record_mirror(mirror_id, Ok(&done), started) {
+                    if !self.record_mirror(mirror_id, request_id, Ok(&done), started) {
                         break;
                     }
                 }
                 Err(err) => {
                     let message = kept_text(&smart_http::redact(err.message(), credential.as_deref()));
-                    let first = self.record_mirror(mirror_id, Err(&message), started);
+                    let first = self.record_mirror(mirror_id, request_id, Err(&message), started);
                     if first {
                         notify_failure(&row, &message);
                     }
@@ -485,19 +499,27 @@ impl GitProvider {
     }
 
     /// Record a push's outcome on the mirror's row, in a transaction of its own. A success clears the error and the
-    /// count; it keeps `nextAttemptDate` when a push was asked for after `started` (true: push again), else clears it.
+    /// count and clears the schedule unless a new request arrived during the push (true: push again).
     /// A failure counts and puts the next try off ([`backoff_millis`]); true when it is the first of a run.
-    fn record_mirror(&self, mirror_id: &str, outcome: Result<&str, &str>, started: i64) -> bool {
+    fn record_mirror(
+        &self,
+        mirror_id: &str,
+        request_id: Option<&str>,
+        outcome: Result<&str, &str>,
+        started: i64,
+    ) -> bool {
         let recorded = (|| -> Result<bool, Error> {
             let entity = self.entity()?;
             let transactions = entity.transactions_for(GIT_REPOSITORY_MIRROR)?;
             Ok(
                 transactions.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
                     let _rows = rows_guard();
+                    // Serialize the comparison and schedule update with concurrent requests.
                     let Some(row) = entity
                         .find(GIT_REPOSITORY_MIRROR)?
                         .eq("mirrorId", Value::string(mirror_id))
                         .use_cache(false)
+                        .for_update(true)
                         .one()?
                     else {
                         return Ok(false);
@@ -506,7 +528,7 @@ impl GitProvider {
                     let now = now_millis();
                     let (mut fields, answer) = match outcome {
                         Ok(done) => {
-                            let again = millis(row.get("nextAttemptDate")).is_some_and(|next| next >= started);
+                            let again = row.get("pushRequestId").and_then(Value::as_str) != request_id;
                             let mut fields = vec![
                                 ("lastPushDate".to_string(), stamp(now)),
                                 ("lastResult".to_string(), Value::string(kept_text(done))),
