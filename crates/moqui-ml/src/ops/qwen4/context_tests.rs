@@ -173,3 +173,46 @@ fn text_has_the_same_bits_where_the_model_takes_images() {
     let refused = c.queue_images(&[sees.image_token.unwrap(); 2], &images).unwrap_err();
     assert!(refused.to_string().contains("reads text only"), "{refused}");
 }
+
+/// Exercise both sides of the n-gram injection without requiring two GPUs. Running
+/// one chunk per call keeps the same FP16 boundary but prevents any overlap.
+#[test]
+fn pipelined_chunks_keep_their_states_across_a_text_prefix_and_a_partial_tail() {
+    let (_files, mut model) = model("pipeline", true);
+    model.prefill_chunk = 8;
+    let prompt: Vec<u32> = (32..69).collect();
+    assert!(model.pipeline_split(prompt.len()).is_none());
+    for split in 1..=2 {
+        let run = |width| {
+            let mut state = model.state(64).unwrap();
+            model.forward(&[81, 72], &mut state).unwrap();
+            let mut logits = None;
+            for piece in prompt.chunks(width) {
+                logits = Some(model.pipeline(piece, &mut state, split).unwrap());
+            }
+            assert_eq!(state.len, 2 + prompt.len());
+            let head = logits.unwrap().flatten_all().unwrap().to_vec1::<f32>().unwrap();
+            (head, model.forward(&[75], &mut state).unwrap())
+        };
+        assert_eq!(run(prompt.len()), run(model.prefill_chunk));
+    }
+}
+
+#[test]
+fn a_failed_prefill_cannot_rewind_or_continue_either_stage() {
+    let (_files, mut model) = model("failed-pipeline", true);
+    model.prefill_chunk = 4;
+    for invalid in [false, true] {
+        // Either fill the suffix's attention cache first, or fail the
+        // producer's next embedding lookup after the first handoff.
+        let mut state = model.state(if invalid { 32 } else { 5 }).unwrap();
+        let _ = model.forward_checked(&[60, 61], &mut state).unwrap();
+        let mut prompt = vec![42; 16];
+        if invalid {
+            prompt[4] = u32::MAX;
+        }
+        assert!(model.pipeline(&prompt, &mut state, 1).is_err());
+        assert!(model.rollback(&mut state, 1).is_err());
+        assert!(model.forward(&[62], &mut state).is_err());
+    }
+}

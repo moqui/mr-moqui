@@ -38,37 +38,88 @@ const BODY_SUFFIX: &str = "-00001-of-00002.gguf";
 /// How the vision tower's file is named, beside the body.
 const VISION_PREFIX: &str = "mmproj";
 
-/// A GPU besides `device` for the first layers: the first other CUDA GPU that opens, for `second_device` `auto`.
+/// A GPU besides `device` for the first layers. CUDA takes the first other GPU that opens.
+/// Vulkan uses the same discrete peers as Glimmer and prefers the one with the most free memory.
 pub fn second_gpu(device: &str) -> Option<String> {
+    automatic_peer(&PlacementConfig {
+        device: device.into(),
+        ..PlacementConfig::default()
+    })
+}
+
+fn automatic_peer(config: &PlacementConfig) -> Option<String> {
     use moqui_ml_meta::device::DeviceKind;
-    if !device.starts_with("cuda") {
-        return None;
+    match DeviceKind::parse(&config.device).ok()? {
+        DeviceKind::Cuda(primary) => (0..8)
+            .filter(|&n| n != primary)
+            .map(DeviceKind::Cuda)
+            .find(|&kind| crate::device::device(kind).is_ok())
+            .map(DeviceKind::name),
+        kind @ (DeviceKind::Vulkan(_) | DeviceKind::Auto) => {
+            let primary = crate::device::device(kind).ok()?;
+            if !primary.is_vulkan() {
+                return None;
+            }
+            let peers = crate::device::other_gpus(&primary);
+            config.vulkan_peer(peers.iter().filter_map(|gpu| {
+                let free = crate::device::gpu_memory(gpu)?.available_bytes?;
+                Some((crate::device::device_name(gpu), free))
+            }))
+        }
+        DeviceKind::Cpu | DeviceKind::Metal(_) => None,
     }
-    (0..8)
-        .map(|n| format!("cuda:{n}"))
-        .filter(|name| name != device)
-        .find(|name| {
-            DeviceKind::parse(name)
-                .ok()
-                .is_some_and(|kind| crate::device::device(kind).is_ok())
-        })
 }
 
 impl PlacementConfig {
+    /// Compare the same free bytes that the plan will use, preferring the first card on a tie.
+    fn vulkan_peer(&self, peers: impl DoubleEndedIterator<Item = (String, u64)>) -> Option<String> {
+        peers
+            .rev()
+            .max_by_key(|(name, free)| self.left_of(name, *free))
+            .map(|(name, _)| name)
+    }
+
+    /// Preview and load resolve the same option after reading the CPU expert override.
+    pub(crate) fn set_second_device(&mut self, setting: Option<&str>) {
+        self.choose_second(setting, automatic_peer);
+    }
+
+    fn choose_second(&mut self, setting: Option<&str>, find: impl FnOnce(&Self) -> Option<String>) {
+        self.auto_vulkan_second = false;
+        self.second_device = match setting {
+            None | Some("auto") => {
+                let peer = find(self);
+                if peer.as_deref().is_some_and(|s| s.starts_with("vulkan:")) {
+                    self.auto_vulkan_second = self.cpu_expert_layers.is_none();
+                    peer.filter(|_| self.auto_vulkan_second)
+                } else {
+                    peer
+                }
+            }
+            Some("none" | "") => None,
+            Some(name) => Some(name.to_string()),
+        };
+    }
+
     /// The placement a Qwen4 model's settings (its catalog entry's, with its row's over them) give on `device`, as
     /// `ml/qwen4.js`'s `load` passes them: `max_tokens` the context (8192), `contexts` (none: the plan chooses),
     /// `kv_cache`, `mtp_drafts` above 0 the MTP block (2), `prefill_chunk`, `cpu_expert_layers`, `engram_cache_mb`,
     /// `reserve_mb`, `reserve_others_mb` (what chosen contexts leave each GPU for the other models), `decode_threads` and
-    /// `second_device` (`auto`: another CUDA GPU that opens; `none`).
+    /// `second_device` (`auto`: another CUDA or discrete Vulkan GPU, `none`, or a device name).
     ///
     /// # Errors
     ///
     /// A `kv_cache` that is not one ([`KvCache::parse`]).
     pub fn of_settings(settings: &Value, device: &str) -> Result<PlacementConfig> {
+        Self::beside_others(settings, device, &[])
+    }
+
+    fn beside_others(settings: &Value, device: &str, others: &[(String, i64)]) -> Result<PlacementConfig> {
         let number = |key: &str| settings.get(key).and_then(Value::as_f64).filter(|n| n.is_finite());
         let whole = |key: &str| number(key).map(|n| n.max(0.0) as u64);
         let mut config = PlacementConfig {
             device: device.to_string(),
+            others: others.to_vec(),
             context: whole("max_tokens").map_or(8192, |n| n.max(1) as usize),
             contexts: whole("contexts").map(|n| n.max(1) as usize),
             mtp: number("mtp_drafts").is_none_or(|n| n > 0.0),
@@ -91,11 +142,7 @@ impl PlacementConfig {
             config.reserve_others = n * MIB;
         }
         config.cpu_decode_threads = whole("decode_threads").map(|n| n as usize);
-        config.second_device = match settings.get("second_device").and_then(Value::as_str) {
-            None | Some("auto") => second_gpu(device),
-            Some("none") | Some("") => None,
-            Some(name) => Some(name.to_string()),
-        };
+        config.set_second_device(settings.get("second_device").and_then(Value::as_str));
         Ok(config)
     }
 }
@@ -163,8 +210,7 @@ pub fn plan_of(
 ) -> Option<Result<(Plan, PlacementConfig)>> {
     let body = body_of(dir, files, settings)?;
     Some((|| {
-        let mut config = PlacementConfig::of_settings(settings, device)?;
-        config.others = others.to_vec();
+        let mut config = PlacementConfig::beside_others(settings, device, others)?;
         // a tower that does not read is left out, as the load leaves it
         config.vision = vision_of(dir, files, settings).and_then(|file| VisionSizes::read(&file).ok());
         // the header read once per file; the plan made again each time, against the devices' free memory now

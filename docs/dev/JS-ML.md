@@ -315,8 +315,10 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
 
 - `new ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
   cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads, vision})`: Qwen4 (`qwen4exp`) from its body's and its
-  engram's GGUF, placed by its own plan on `device` (the session's by default), `second_device` (`auto`, the default:
-  another CUDA GPU, used only when the first lacks room; `none`; `cuda:N`) and the RAM, its attention cache sized for
+  engram's GGUF, placed by its own plan on `device` (the session's by default), `second_device`
+  (`auto` for another CUDA or discrete Vulkan GPU by default, `none`, `cuda:N` or `vulkan:N`) and RAM.
+  An automatic Vulkan split respects `cpu_expert_layers` and keeps experts in RAM if the peer lacks room.
+  The attention cache is sized for
   `context` tokens (8192) at `kv_cache` (`auto`, `f32`, `f16`, `fp8`) for each of `contexts` contexts on the device
   (with none given, as many as its plan finds room for beside the weights, 1 to 8, each GPU it uses keeping
   `reserve_others_mb` (8192) free for the other models), with the multi-token prediction
@@ -336,7 +338,9 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   times. A context with a prompt queued runs a piece of it in the same call and gives no tokens: the step's prompt
   rows are `prefill_chunk` (512) less the others' rows, the shortest prompt first, so the others keep getting tokens
   while a long prompt runs (beside a 100k-token prompt, a decoding context's longest wait about a quarter of a
-  second), and a context alone runs its prompt in the chunks `prefill` would.
+  second). A model with one slot and no drafting block can overlap up to four consecutive text
+  chunks per step on two Vulkan GPUs. The script checks for cancellation between these groups.
+  A queued segment containing an image runs one chunk at a time.
 - A `Qwen4Context`: `prefill(ids)` runs tokens after the context's (what is queued first); `queue(ids)` queues them
   instead, a prompt its steps run a piece at a time (the model's `step`, or its own), `queued` what is left of it and
   `drop_queued()` dropping that (a call stopped in its prompt); `step({temperature, top_k, top_p, min_p,

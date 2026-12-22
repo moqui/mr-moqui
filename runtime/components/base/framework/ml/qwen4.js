@@ -21,8 +21,8 @@
 //   engram's (`-00002-of-00002.gguf`, or `engram`). The tokenizer and the chat template are the body's (`chat_template`
 //   replaces it). The context is `max_tokens` (an admin's `contextLength`), 8192 when not set; the attention cache is
 //   allocated for all of it at load, so the plan refuses a context that does not fit. The placement settings:
-//   `kv_cache` (`auto`, `f32`, `f16`, `fp8`), `second_device` (`auto`: another CUDA GPU when the first lacks room;
-//   `none`; `cuda:N`), `prefill_chunk`, `cpu_expert_layers`, `engram_cache_mb`, `reserve_mb`, `reserve_others_mb`
+//   `kv_cache` (`auto`, `f32`, `f16`, `fp8`), `second_device` (`auto` for another CUDA or discrete Vulkan GPU,
+//   `none`, `cuda:N` or `vulkan:N`), `prefill_chunk`, `cpu_expert_layers`, `engram_cache_mb`, `reserve_mb`, `reserve_others_mb`
 //   (what contexts the plan chooses leave on each GPU for the other models, 8192), `decode_threads`,
 //   `mtp_drafts` (tokens the block drafts a step, 2; 0 loads no block), and `contexts` (conversations held on the
 //   device at once, each with its caches for the whole context; when not set, as many as the plan finds room for

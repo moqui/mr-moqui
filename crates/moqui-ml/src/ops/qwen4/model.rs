@@ -736,6 +736,12 @@ impl Qwen4 {
         } else {
             self.prefill_chunk
         };
+        if images.is_empty() {
+            if let Some(split) = self.pipeline_split(tokens.len()) {
+                let logits = self.pipeline(tokens, state, split)?;
+                return (|| logits.squeeze(0)?.to_vec1::<f32>())().op(OP, &[("logits", &logits)]);
+            }
+        }
         let mut logits = Vec::new();
         for piece in tokens.chunks(chunk) {
             logits = self.on_pool(piece.len(), || {
@@ -823,7 +829,20 @@ impl Qwen4 {
         let second = match &config.second_device {
             Some(name) if !device.is_cpu() => {
                 let kind = DeviceKind::parse(name).map_err(|e| Error::Device(e.to_string()))?;
-                Some(crate::device::device(kind)?)
+                match crate::device::device(kind) {
+                    Ok(other)
+                        if (device.is_vulkan() || other.is_vulkan())
+                            && (!device.is_vulkan() || !other.is_vulkan() || device.same_device(&other)) =>
+                    {
+                        return Err(Error::Device("a Vulkan split needs two different Vulkan GPUs".into()));
+                    }
+                    Ok(other) => Some(other),
+                    Err(e) if config.auto_vulkan_second => {
+                        tracing::warn!("Qwen4 could not open {name} for automatic placement: {e}");
+                        None
+                    }
+                    Err(e) => return Err(e),
+                }
             }
             _ => None,
         };
@@ -1199,21 +1218,13 @@ impl Qwen4 {
                 x.narrow(0, starts[i], lens[i]).op(OP, &[("x", x)])
             }
         };
-        let join = |parts: Vec<Tensor>| -> Result<Tensor> {
-            if parts.len() == 1 {
-                Ok(parts.into_iter().next().expect("one"))
-            } else {
-                Tensor::cat(&parts, 0).op(OP, &[])
-            }
-        };
-        let mut ple_rows: Vec<Vec<Option<Tensor>>> = vec![vec![None; self.layers.len()]; n];
-        let mut trails: Vec<Vec<MixerTrail>> = (0..n)
-            .map(|i| Vec::with_capacity(if seqs[i].record { self.layers.len() } else { 0 }))
-            .collect();
-        let history_before: Vec<Option<NgramHistory>> = seqs
+
+        if seqs
             .iter()
-            .map(|s| if s.record { Some(s.state.history.clone()) } else { None })
-            .collect();
+            .any(|s| s.state.mixers.len() != self.layers.len() || s.state.ple.len() != self.layers.len())
+        {
+            return Err(Error::invalid(OP, "incomplete decoder state"));
+        }
         let ids: Vec<u64> = seqs.iter().flat_map(|s| s.tokens.iter().map(|&t| t as u64)).collect();
         let first = self.layers.first().map_or(&self.device, |l| &l.device);
         let emb = self.embed.gather(&ids, first)?;
@@ -1221,118 +1232,53 @@ impl Qwen4 {
             s.state.images.enter(s.images, s.state.len, lens[i])?;
             write_embeds(&emb, starts[i], s.state.len, lens[i], s.images)?;
         }
-        let turns: Vec<Turns> = seqs.iter().map(|s| Turns::new(&self.rope, &s.state.images)).collect();
-        let mut res =
-            (|| emb.unsqueeze(1)?.broadcast_as((t, self.hc, self.d))?.contiguous())().op(OP, &[("embed", &emb)])?;
+        let res = self.initial(&emb, t)?;
+        let mut batch = Vec::with_capacity(n);
         let mut rows = Vec::new();
-        for s in seqs.iter_mut() {
+        for (i, s) in seqs.iter_mut().enumerate() {
+            let check = s.record.then(|| Checkpoint {
+                len: s.state.len,
+                tokens: s.tokens.to_vec(),
+                history: s.state.history.clone(),
+                ple: vec![None; self.layers.len()],
+                mixers: Vec::with_capacity(self.layers.len()),
+            });
             rows.extend(s.state.history.rows(&self.hash, s.tokens));
+            batch.push(Segment {
+                start: starts[i],
+                len: lens[i],
+                turns: Turns::new(&self.rope, &s.state.images),
+                mixers: &mut s.state.mixers,
+                ple: &mut s.state.ple,
+                check,
+            });
         }
         trace("hc_init", &res);
         // The engram's rows are read on its reader threads while the layers before the PLE layer run (a row the page
         // cache does not hold is a disk read), and collected when that layer needs them.
         let (sent, received) = std::sync::mpsc::channel();
-        let mut ngram: Option<Tensor> = None;
-        self.engram.readers()?.in_place_scope(|scope| -> Result<()> {
-            scope.spawn(|_| {
+        let res = self.engram.readers()?.in_place_scope(|scope| {
+            scope.spawn(move |_| {
                 let _ = sent.send(self.engram.gather(&rows, &Device::Cpu));
             });
-            for (il, layer) in self.layers.iter().enumerate() {
-                if !res.device().same_device(&layer.device) {
-                    // The split's boundary: the residual crosses to this layer's GPU, in f16. The copy goes through the
-                    // host (two GeForce cards have no peer access), 16 MB for a 512-token chunk in f32, mostly over the
-                    // second card's x4 link; its values stay small (|x| at most 19 at Qwen4's boundary, where f16 has
-                    // 65,504 and a relative step of 2^-11).
-                    res = (|| res.to_dtype(DType::F16)?.to_device(&layer.device)?.to_dtype(DType::F32))()
-                        .op(OP, &[("res", &res)])?;
-                }
-                if let Some(ple) = &layer.ple {
-                    let embedded = match &ngram {
-                        Some(n) if n.device().same_device(&layer.device) => n.clone(),
-                        Some(n) => {
-                            let n = n.to_device(&layer.device).op(OP, &[("engram", n)])?;
-                            ngram = Some(n.clone());
-                            n
-                        }
-                        None => {
-                            let host = received
-                                .recv()
-                                .map_err(|_| Error::op(OP, &[], "the engram's reader stopped"))??;
-                            let n =
-                                (|| host.to_device(&layer.device)?.reshape((t, ())))().op(OP, &[("engram", &host)])?;
-                            trace("ple_embd", &n);
-                            ngram = Some(n.clone());
-                            n
-                        }
-                    };
-                    let mut outs = Vec::with_capacity(n);
-                    for (i, s) in seqs.iter_mut().enumerate() {
-                        let ple_state = s.state.ple[il]
-                            .as_mut()
-                            .ok_or_else(|| Error::op(OP, &[], format!("layer {il}'s PLE has no state")))?;
-                        let (x, e) = (part(&res, i)?, part(&embedded, i)?);
-                        outs.push(if s.record {
-                            let (out, rows) = ple.forward_recorded(&x, &e, ple_state)?;
-                            ple_rows[i][il] = Some(rows);
-                            out
-                        } else {
-                            ple.forward(&x, &e, ple_state)?
-                        });
-                    }
-                    res = join(outs)?;
-                    trace(&format!("ple_out-{il}"), &res);
-                }
-                let mix = layer.mixer_hc.mix(&res)?;
-                trace(&format!("hc_mixed-{il}"), &mix.mixed);
-                let mut outs = Vec::with_capacity(n);
-                let mut name = "";
-                for (i, s) in seqs.iter_mut().enumerate() {
-                    let x = part(&mix.mixed, i)?;
-                    let out = match (&layer.mixer, &mut s.state.mixers[il]) {
-                        (Mixer::Linear(net), MixerState::Linear(st)) if s.record => {
-                            let (out, trail) = net.forward_recorded(&x, st)?;
-                            trails[i].push(MixerTrail::Linear(trail));
-                            out
-                        }
-                        (Mixer::Linear(net), MixerState::Linear(st)) => net.forward(&x, st)?,
-                        (Mixer::Full(attn), MixerState::Full(st)) => {
-                            let len = st.len;
-                            let (out, rows) = attn.forward_recorded(&x, st, &turns[i])?;
-                            if s.record {
-                                trails[i].push(MixerTrail::Full(len, rows));
-                            }
-                            out
-                        }
-                        _ => return Err(Error::op(OP, &[], format!("layer {il}'s state is not its mixer's"))),
-                    };
-                    name = match layer.mixer {
-                        Mixer::Linear(_) => "linear_attn_out",
-                        Mixer::Full(_) => "attn_output",
-                    };
-                    outs.push(out);
-                }
-                let out = join(outs)?;
-                trace(&format!("{name}-{il}"), &out);
-                res = combine(&res, &out, inject(&mix.inject, il)?)?;
-                let mix = layer.ffn_hc.mix(&res)?;
-                let out = layer.moe.forward(&mix.mixed)?;
-                trace(&format!("ffn_out-{il}"), &out);
-                res = combine(&res, &out, inject(&mix.inject, il)?)?;
-                trace(&format!("l_last-{il}"), &res);
-            }
-            Ok(())
+            self.run_layers(
+                &mut batch,
+                0,
+                res,
+                || {
+                    received
+                        .recv()
+                        .map_err(|_| Error::invalid(OP, "the engram's reader stopped"))?
+                },
+                trace,
+            )
         })?;
-        for (i, (s, history)) in seqs.iter_mut().zip(history_before).enumerate() {
-            if let Some(history) = history {
-                s.state.checkpoint = Some(Checkpoint {
-                    len: s.state.len,
-                    tokens: s.tokens.to_vec(),
-                    history,
-                    ple: std::mem::take(&mut ple_rows[i]),
-                    mixers: std::mem::take(&mut trails[i]),
-                });
+        let checkpoints: Vec<_> = batch.into_iter().map(|s| s.check).collect();
+        for ((s, check), len) in seqs.iter_mut().zip(checkpoints).zip(&lens) {
+            if check.is_some() {
+                s.state.checkpoint = check;
             }
-            s.state.len += lens[i];
+            s.state.len += len;
         }
         let res = res.to_device(&self.device).op(OP, &[("res", &res)])?;
         // The rows whose logits each sequence wants, the head over all of them at once.
@@ -1365,7 +1311,131 @@ impl Qwen4 {
         }
         Ok(passes)
     }
+
+    fn initial(&self, emb: &Tensor, t: usize) -> Result<Tensor> {
+        (|| emb.unsqueeze(1)?.broadcast_as((t, self.hc, self.d))?.contiguous())().op(OP, &[("embed", emb)])
+    }
+
+    // Both devices run this same layer loop. A stage receives just its own state slices.
+    fn run_layers(
+        &self,
+        batch: &mut [Segment<'_>],
+        offset: usize,
+        mut res: Tensor,
+        mut gather: impl FnMut() -> Result<Tensor>,
+        trace: &mut dyn FnMut(&str, &Tensor),
+    ) -> Result<Tensor> {
+        let n = batch.len();
+        let t = res.dim(0).op(OP, &[("res", &res)])?;
+        let mut ngram: Option<Tensor> = None;
+
+        for (local, layer) in self.layers[offset..offset + batch[0].mixers.len()].iter().enumerate() {
+            let il = offset + local;
+            if !res.device().same_device(&layer.device) {
+                // The split's boundary: the residual crosses to this layer's GPU, in f16. The copy goes through the
+                // host (two GeForce cards have no peer access), 16 MB for a 512-token chunk in f32, mostly over the
+                // second card's x4 link; its values stay small (|x| at most 19 at Qwen4's boundary, where f16 has
+                // 65,504 and a relative step of 2^-11).
+                res = (|| res.to_dtype(DType::F16)?.to_device(&layer.device)?.to_dtype(DType::F32))()
+                    .op(OP, &[("res", &res)])?;
+            }
+            if let Some(ple) = &layer.ple {
+                let embedded = match &ngram {
+                    Some(n) if n.device().same_device(&layer.device) => n.clone(),
+                    Some(n) => {
+                        let n = n.to_device(&layer.device).op(OP, &[("engram", n)])?;
+                        ngram = Some(n.clone());
+                        n
+                    }
+                    None => {
+                        let host = gather()?;
+                        let n = (|| host.to_device(&layer.device)?.reshape((t, ())))().op(OP, &[("engram", &host)])?;
+                        trace("ple_embd", &n);
+                        ngram = Some(n.clone());
+                        n
+                    }
+                };
+                let mut outs = Vec::with_capacity(n);
+                for s in batch.iter_mut() {
+                    let (x, e) = (s.part(&res)?, s.part(&embedded)?);
+                    let ple_state = s.ple[local]
+                        .as_mut()
+                        .ok_or_else(|| Error::op(OP, &[], format!("layer {il}'s PLE has no state")))?;
+                    outs.push(if let Some(check) = &mut s.check {
+                        let (out, rows) = ple.forward_recorded(&x, &e, ple_state)?;
+                        check.ple[il] = Some(rows);
+                        out
+                    } else {
+                        ple.forward(&x, &e, ple_state)?
+                    });
+                }
+                res = join(outs)?;
+                trace(&format!("ple_out-{il}"), &res);
+            }
+            let mix = layer.mixer_hc.mix(&res)?;
+            trace(&format!("hc_mixed-{il}"), &mix.mixed);
+            let mut outs = Vec::with_capacity(n);
+            let mut name = "";
+            for s in batch.iter_mut() {
+                let x = s.part(&mix.mixed)?;
+                let out = match (&layer.mixer, &mut s.mixers[local], &mut s.check) {
+                    (Mixer::Linear(net), MixerState::Linear(st), Some(check)) => {
+                        let (out, trail) = net.forward_recorded(&x, st)?;
+                        check.mixers.push(MixerTrail::Linear(trail));
+                        out
+                    }
+                    (Mixer::Linear(net), MixerState::Linear(st), None) => net.forward(&x, st)?,
+                    (Mixer::Full(attn), MixerState::Full(st), checkpoint) => {
+                        let len = st.len;
+                        let (out, rows) = attn.forward_recorded(&x, st, &s.turns)?;
+                        if let Some(check) = checkpoint {
+                            check.mixers.push(MixerTrail::Full(len, rows));
+                        }
+                        out
+                    }
+                    _ => return Err(Error::op(OP, &[], format!("layer {il}'s state is not its mixer's"))),
+                };
+                name = match layer.mixer {
+                    Mixer::Linear(_) => "linear_attn_out",
+                    Mixer::Full(_) => "attn_output",
+                };
+                outs.push(out);
+            }
+            let out = join(outs)?;
+            trace(&format!("{name}-{il}"), &out);
+            res = combine(&res, &out, inject(&mix.inject, il)?)?;
+            let mix = layer.ffn_hc.mix(&res)?;
+            let out = layer.moe.forward(&mix.mixed)?;
+            trace(&format!("ffn_out-{il}"), &out);
+            res = combine(&res, &out, inject(&mix.inject, il)?)?;
+            trace(&format!("l_last-{il}"), &res);
+        }
+
+        Ok(res)
+    }
 }
+
+struct Segment<'a> {
+    start: usize,
+    len: usize,
+    turns: Turns<'a>,
+    mixers: &'a mut [MixerState],
+    ple: &'a mut [Option<PleState>],
+    check: Option<Checkpoint>,
+}
+
+impl Segment<'_> {
+    fn part(&self, x: &Tensor) -> Result<Tensor> {
+        if self.start == 0 && x.dims().first() == Some(&self.len) {
+            Ok(x.clone())
+        } else {
+            x.narrow(0, self.start, self.len).op(OP, &[("x", x)])
+        }
+    }
+}
+
+#[path = "pipeline.rs"]
+mod pipeline;
 
 /// One sequence of a batched call ([`Qwen4::forward_many`]).
 pub struct Seq<'a> {
@@ -1383,6 +1453,14 @@ pub struct Seq<'a> {
 struct Pass {
     res: Tensor,
     logits: Tensor,
+}
+
+fn join(parts: Vec<Tensor>) -> Result<Tensor> {
+    if parts.len() == 1 {
+        Ok(parts.into_iter().next().expect("one"))
+    } else {
+        Tensor::cat(&parts, 0).op(OP, &[])
+    }
 }
 
 fn inject(inject: &Option<Tensor>, il: usize) -> Result<&Tensor> {

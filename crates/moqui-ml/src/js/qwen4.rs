@@ -219,11 +219,7 @@ fn placement(s: &mut Scope<'_>, ml: &Ml, o: Option<&ObjectRef>) -> Res<Placement
     if let Some(n) = get_num(s, o, "decode_threads")? {
         config.cpu_decode_threads = Some(n.max(0.0) as usize);
     }
-    config.second_device = match get_string(s, o, "second_device")?.as_deref() {
-        None | Some("auto") => crate::ops::qwen4::preview::second_gpu(&config.device),
-        Some("none") | Some("") => None,
-        Some(name) => Some(name.to_string()),
-    };
+    config.set_second_device(get_string(s, o, "second_device")?.as_deref());
     Ok(config)
 }
 
@@ -494,7 +490,15 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             .zip(&opts)
             .map(|(c, (o, d))| (&mut **c, o, *d))
             .collect();
-        let out = Context::step_many(&m.model.borrow(), &mut steps)?;
+        // A model with more slots may admit another caller on its next step.
+        // Keep its ordinary single-chunk scheduling even when it is briefly alone.
+        let model = m.model.borrow();
+        let out = if m.contexts == 1 && steps.len() == 1 && steps[0].0.prompt_group(&model)? {
+            vec![Vec::new()]
+        } else {
+            Context::step_many(&model, &mut steps)?
+        };
+        drop(model);
         drop(steps);
         drop(contexts);
         let mut values = Vec::with_capacity(out.len());
