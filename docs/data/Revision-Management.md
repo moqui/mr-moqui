@@ -370,7 +370,14 @@ path, name, folder, content and file type, size, modified date and user, tags) o
 tag change, restore and trash (which removes them), and `index#MirrorDrives` brings a mirror's documents to its head
 after a fetch (the `Files.secas.xml` rules). `find#Resources` filters by the drives the user may open, and by `tagId`
 through the `tagIds` list: on Postgres a field `eq` or `in` on a root keyword field also matches an element of a list
-held there, as an Elastic term query does. Extracted text is later.
+held there, as an Elastic term query does.
+
+Files can preview and index text from DOCX, ODT, PPTX, ODP, RTF and EPUB. The workbook list includes XLSM and
+XLSB. Legacy XLS is listed as a spreadsheet but skipped during extraction. For older files, submit
+`FileServices.index#DriveFiles` for each affected drive with `pathList` batches of at most 200 files. Its
+asynchronous `extract#DriveFileText` worker fills missing text and reindexes those paths. The reader version
+in the key keeps earlier empty or incompatible text entries out of the new index. A preview has a distinct
+4,000-character cache entry. A search result still requires access to the file to read the current version.
 
 ## Wiki pages
 

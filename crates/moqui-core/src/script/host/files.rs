@@ -1024,6 +1024,16 @@ fn files_extract_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
             }
             Ok(Err(SheetTextError::Unreadable(err))) | Err(err) => Err(err),
         }
+    } else if crate::document::office_text(&extension) {
+        let bytes = read_at_most(&location, 16 * 1024 * 1024)?;
+        match crate::document::extracted_text(name, "", &bytes, max_chars) {
+            Err(reason @ ("busy" | "timeout" | "canceled" | "limit")) => {
+                return Err(HostError::message(format!(
+                    "extractText: {location} not read now: {reason}"
+                )))
+            }
+            result => result.map_err(str::to_owned),
+        }
     } else if moqui_lib::resource::content_type_for_name(name).is_some_and(moqui_lib::resource::is_text_content_type) {
         read_location(&location)?
             .map_err(|err| err.message().to_string())

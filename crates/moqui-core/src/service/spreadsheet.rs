@@ -510,7 +510,7 @@ fn excel_civil(stamp: &calamine::ExcelDateTime) -> Option<jiff::civil::DateTime>
 
 /// Visit the non-empty cells of sheet `name` in row order until `visit` returns false. An xlsx or xlsb sheet is read
 /// cell by cell, so a visit that stops early reads no more of it; an ods sheet was read whole when the book opened.
-fn visit_cells(
+pub(crate) fn visit_cells(
     book: &mut Sheets<Cursor<Vec<u8>>>,
     name: &str,
     mut visit: impl FnMut(u32, u32, Data) -> bool,
@@ -646,7 +646,7 @@ fn expanded_limit() -> u64 {
 }
 
 /// An open book and the slot it is read in.
-type OpenBook = (Sheets<Cursor<Vec<u8>>>, BookSlot);
+pub(crate) type OpenBook = (Sheets<Cursor<Vec<u8>>>, BookSlot);
 
 /// The book of `bytes` after [`check_book`] held it to `cells`, read in one of the server's [`BOOK_SLOTS`] (the slot
 /// with it); none when calamine does not read it as a spreadsheet.
@@ -654,7 +654,7 @@ fn open_checked(bytes: &[u8], cells: u64) -> Result<Option<OpenBook>, LibError> 
     Ok(open_guarded(bytes, cells, SlotUse::Request)?.ok())
 }
 
-fn open_book(bytes: &[u8], cells: u64) -> Result<OpenBook, LibError> {
+pub(crate) fn open_book(bytes: &[u8], cells: u64) -> Result<OpenBook, LibError> {
     open_book_for(bytes, cells, SlotUse::Request)
 }
 
@@ -771,7 +771,13 @@ pub(crate) fn sheet_text(bytes: &[u8], max_chars: usize) -> Result<String, LibEr
     let zone = crate::l10n::time_zone();
     let mut text = String::new();
     let mut chars = 0;
-    for name in book.sheet_names() {
+    let visible: Vec<_> = book
+        .sheets_metadata()
+        .iter()
+        .filter(|sheet| sheet.visible == calamine::SheetVisible::Visible)
+        .map(|sheet| sheet.name.clone())
+        .collect();
+    for name in visible {
         if chars >= max_chars {
             break;
         }
@@ -962,7 +968,7 @@ fn cell_name(row: u32, column: u32) -> String {
 }
 
 /// A cell as the text [`sheet_text_rows`] gives it.
-fn cell_text(cell: &Data) -> String {
+pub(crate) fn cell_text(cell: &Data) -> String {
     match cell {
         Data::Empty => String::new(),
         Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => text.clone(),

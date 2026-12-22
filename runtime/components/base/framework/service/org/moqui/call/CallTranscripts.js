@@ -458,7 +458,7 @@ function storeRecording({ callRecordingId, callSessionId, turnList }) {
 function fileJobView(row) {
   if (!row) return { state: null }
   return {
-    fileTranscriptId: row.fileTranscriptId, state: JOB_CODES[row.statusId] || 'failed', progress: Number(row.progress || 0),
+    canAskAssist: !!row.sourceTag, fileTranscriptId: row.fileTranscriptId, state: JOB_CODES[row.statusId] || 'failed', progress: Number(row.progress || 0),
     driveId: row.driveId, path: row.path, fileName: row.fileName, title: row.title || null, baseName: row.baseName || null,
     turnCount: row.turnCount == null ? null : Number(row.turnCount), failedCount: Number(row.failedCount || 0),
     durationMs: row.durationMs == null ? null : Number(row.durationMs), reasonCode: row.reasonCode || null,
@@ -606,6 +606,7 @@ function runFile({ fileTranscriptId }) {
 }
 
 function makeFileTranscript(fileTranscriptId, got) {
+  const sourceTag = ec.resource.getContentAddress(got.location)?.tag || null
   // only the first bytes are read to tell its type; one over calls/transcript@max-file-mb is cut to fit by the helper
   const prepared = ec.service.sync().name('org.moqui.call.SpeechServices.prepare#SpeechAudio')
     .parameters({ location: got.location, fileName: got.name, maxSeconds: FILE_MAX_SECONDS }).disableAuthz().call() || {}
@@ -643,6 +644,7 @@ function makeFileTranscript(fileTranscriptId, got) {
   const turns = made.turns.map((turn) => ({ offsetMs: Number(turn.startMs || 0), speaker, text: String(turn.text || '') }))
   // done, though nothing was said: the document then says so, and saves
   fileJobUpdate(fileTranscriptId, { statusId: 'CrxDone', endedDate: ec.user.nowTimestamp, expireDate: fileExpiry(), progress: 1,
+    sourceTag: sourceTag && ec.resource.getContentAddress(got.location)?.tag === sourceTag ? sourceTag : null,
     document: documentOf(source, turns, null), title: source.title, baseName: cleanName(got.name.replace(/\.[^.]+$/, '')),
     turnCount: turns.length, failedCount: made.failedCount, durationMs: made.durationMs })
   return {}

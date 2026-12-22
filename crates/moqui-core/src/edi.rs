@@ -36,6 +36,22 @@ use indexmap::IndexMap;
 use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 
+/// Segment boundaries for document citations, using the same escapes and separator rules as the importer.
+pub(crate) fn document_segments(text: &str, kind: &str) -> Result<Vec<String>, Error> {
+    let mut parser = EdiHandler::new();
+    if text.starts_with("UNB") || (kind == "edifact" && !text.starts_with("UNA")) {
+        parser.set_edifact_default_chars();
+    } else if kind == "itrade" {
+        parser.set_itrade_default_chars();
+    }
+    parser.determine_separators(text)?;
+    Ok(java_split(
+        text,
+        parser.segment_terminator.unwrap_or('~'),
+        parser.escape_character,
+    ))
+}
+
 /// One segment map: `elements` and child segment lists.
 pub type EdiMap = moqui_lib::object::ValueMap;
 

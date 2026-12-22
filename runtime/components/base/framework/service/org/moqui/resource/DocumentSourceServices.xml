@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="open" noun="DocumentSource" authz-action="view" allow-remote="false" read-only="true" transaction="ignore">
+        <description>Open one selected document as the current user. Only registered source kinds and their identifiers
+            are accepted. No caller-supplied location, service, entity name, user, query or raw content is followed.
+            A missing or forbidden source gives the same answer. The reader verifies the actual content digest on reuse.</description>
+        <in-parameters><parameter name="source" type="Map" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="fileName"/>
+            <parameter name="contentType"/>
+            <parameter name="contentBytes" type="Object"/>
+            <parameter name="text" allow-html="any"/>
+            <parameter name="version"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js").open(source))</script></actions>
+    </service>
+    <service verb="find" noun="DocumentFiles" authz-action="view" allow-remote="false" read-only="true" transaction="ignore">
+        <description>Picker for Files. Return only paths that the current user can select as linked documents.</description>
+        <in-parameters><parameter name="text"/></in-parameters>
+        <out-parameters><parameter name="files" type="List"/></out-parameters>
+        <actions><script>files = ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js").findFiles(text)</script></actions>
+    </service>
+</services>

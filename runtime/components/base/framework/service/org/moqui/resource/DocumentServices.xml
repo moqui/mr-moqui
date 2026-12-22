@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="get" noun="DocumentInfo" type="rust" location="moqui_core::document::service::info" authz-action="view" allow-remote="false" read-only="true" transaction="ignore">
+        <description>One authorized document by source identifiers. The result has version, coverage and locators.
+            Supply version and cursor to continue. Missing and denied both return unavailable.</description>
+        <in-parameters>
+            <parameter name="source" type="Map" required="true"/>
+            <parameter name="version"/>
+            <parameter name="range" type="Map"/>
+            <parameter name="childRange" type="Map"/>
+            <parameter name="limit" type="Integer"/>
+            <parameter name="maxChars" type="Integer"/>
+            <parameter name="cursor"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="result" type="Map"/>
+            <parameter name="images" type="List"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
+    <service verb="read" noun="Document" type="rust" location="moqui_core::document::service::read_document" authz-action="view" allow-remote="false" read-only="true" transaction="ignore">
+        <description>One authorized document by source identifiers. The result has version, coverage and locators.
+            Supply version and cursor to continue. Missing and denied both return unavailable.</description>
+        <in-parameters>
+            <parameter name="source" type="Map" required="true"/>
+            <parameter name="version"/>
+            <parameter name="range" type="Map"/>
+            <parameter name="childRange" type="Map"/>
+            <parameter name="limit" type="Integer"/>
+            <parameter name="maxChars" type="Integer"/>
+            <parameter name="cursor"/>
+            <parameter name="view"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="result" type="Map"/>
+            <parameter name="images" type="List"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
+    <service verb="search" noun="Document" type="rust" location="moqui_core::document::service::search" authz-action="view" allow-remote="false" read-only="true" transaction="ignore">
+        <description>One authorized document by source identifiers. The result has version, coverage and locators.
+            Supply version and cursor to continue. Missing and denied both return unavailable.</description>
+        <in-parameters>
+            <parameter name="source" type="Map" required="true"/>
+            <parameter name="version"/>
+            <parameter name="range" type="Map"/>
+            <parameter name="childRange" type="Map"/>
+            <parameter name="limit" type="Integer"/>
+            <parameter name="maxChars" type="Integer"/>
+            <parameter name="cursor"/>
+            <parameter name="query" required="true" allow-html="any"/>
+            <parameter name="caseSensitive" type="Boolean"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="result" type="Map"/>
+            <parameter name="images" type="List"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+    </service>
+
+</services>
