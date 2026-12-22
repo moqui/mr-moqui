@@ -18,6 +18,7 @@
 //! page shows the hardware, the catalog and the store when the engine is off; the fit mark is then the same check
 //! against the free memory with nothing loaded.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
@@ -45,6 +46,8 @@ pub(crate) struct Here {
     pub catalog: Catalog,
     pub store: Store,
     pub engine: Result<Arc<BuiltIn>, String>,
+    /// One reading for this service call's estimates. On macOS each reading runs vm_stat.
+    memory: OnceCell<hardware::Memory>,
 }
 
 impl Here {
@@ -59,6 +62,7 @@ impl Here {
                     sources: engine.sources().clone(),
                     settings,
                     engine: Ok(engine),
+                    memory: OnceCell::new(),
                 },
                 Err(why) => {
                     let sources = Sources::of_factory(factory);
@@ -92,17 +96,22 @@ impl Here {
                         sources,
                         settings,
                         engine: Err(why),
+                        memory: OnceCell::new(),
                     }
                 }
             }
         })
     }
 
+    pub(super) fn memory(&self) -> hardware::Memory {
+        *self.memory.get_or_init(hardware::memory)
+    }
+
     /// The fit of `name` and where (its budget, plans/archive/ML-Helper.md H-6), or none (its files cannot be
     /// measured).
     pub(crate) fn fit_of(&self, name: &str, row: Option<&LocalModelRow>) -> Option<FitReport> {
         if let Ok(engine) = &self.engine {
-            return engine.fit_report(name);
+            return engine.fit_report_with(name, || self.memory());
         }
         // as the engine would: the row's device, dtype and working memory (on the CPU: no helper has said what GPUs
         // it has)
@@ -110,7 +119,7 @@ impl Here {
         let need = engine::need_for(&self.store, &self.catalog, name, row, &|kind| {
             remote::held_on(kind.unwrap_or(device), None)
         })?;
-        let memory = hardware::memory();
+        let memory = self.memory();
         Some(FitReport {
             fit: remote::fit_unloaded(&self.settings.engine_config(), &need, memory),
             device: None,
@@ -564,6 +573,8 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
     }
     let row_of = |id: &str| all_rows.iter().find(|row| row.id == id);
 
+    let hardware = here.hardware();
+    let _ = here.memory.set(hardware.memory);
     let mut installed = Vec::new();
     let mut catalog_list = Vec::new();
     for entry in &here.catalog.models {
@@ -816,7 +827,7 @@ pub(super) fn get(_parameters: &Parameters, facade: &EntityFacade) -> Out {
         ),
         ("endpointId", opt(endpoint)),
         ("mayManage", Value::Bool(permitted(ML_MODEL_ADMIN))),
-        ("hardware", hardware_map(&here.hardware())),
+        ("hardware", hardware_map(&hardware)),
         ("installedList", Value::List(installed)),
         ("catalogList", Value::List(catalog_list)),
         (
