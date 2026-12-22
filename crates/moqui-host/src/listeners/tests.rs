@@ -1737,7 +1737,7 @@ fn a_request_queued_from_inside_a_pass_runs_after_it() {
 }
 
 /// The services' port check (plans/archive/Runtime-Config.md §3.6): busy where the listener would bind, the host given or else
-/// its conf's (SSH's 127.0.0.1 when empty), with the start check's explanation; free once let go.
+/// its conf's (SSH's 127.0.0.1 when empty), with the start check's explanation. A free port passes.
 #[test]
 fn the_control_checks_a_port_where_the_listener_would_bind() {
     let registry = registry(&[]);
@@ -1756,8 +1756,7 @@ fn the_control_checks_a_port_where_the_listener_would_bind() {
         .check_port("FTP", None, port)
         .unwrap_err()
         .contains("no listener is named FTP"));
-    drop(held);
-    assert_eq!(control.check_port("SSH", Some("127.0.0.1"), port), Ok(()));
+    crate::port_check::tests::assert_free_tcp_port(|free| control.check_port("SSH", Some("127.0.0.1"), free));
     registry.close();
 }
 
