@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Document tools (plans/Document-Reading.md). The model receives only the selected view. Linked content
+//! Document tools (plans/archive/Document-Reading.md). The model receives only the selected view. Linked content
 //! never enters tool history, result spills, stored images, digests or summaries. A run keeps recent
 //! answers in memory and rechecks each grant before it puts the answer in a model request.
 

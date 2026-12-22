@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Permission-checked reads and bounded document views. See plans/Document-Reading.md.
+//! Permission-checked reads and bounded document views. See plans/archive/Document-Reading.md.
 //! Only the source service resolves identifiers. Decoders have no access to the source location.
 
 use std::sync::Arc;

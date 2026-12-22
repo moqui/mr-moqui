@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Package, mail and personal document readers (plans/Document-Reading.md DR4 and DR6).
+//! Package, mail and personal document readers (plans/archive/Document-Reading.md DR4 and DR6).
 //! A member is addressed by ordinal, never by a path or URL supplied by the caller.
 
 use super::Document;

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Reader fidelity, nested members and refusal cases for plans/Document-Reading.md.
+//! Reader fidelity, nested members and refusal cases for plans/archive/Document-Reading.md.
 use super::*;
 use std::io::{Cursor, Write};
 

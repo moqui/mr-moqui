@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Restricted SQLite previews, EDI separators and media coverage (plans/Document-Reading.md).
+//! Restricted SQLite previews, EDI separators and media coverage (plans/archive/Document-Reading.md).
 
 use super::*;
 use crate::screen::{PdfPage, PdfPreview};

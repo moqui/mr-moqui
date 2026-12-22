@@ -665,6 +665,12 @@ depreciation of the machine or its rent, and the energy. Nothing takes that apar
 - **In the books**: an allocation from depreciation, rent and energy to the departments or projects that used it, as a
   journal that can be reviewed, not a cost made up for each call.
 
+## Assist document reading
+
+[Document Reading](archive/Document-Reading.md) deferred direct DOC, PPT, XLS and MSG support.
+Revisit each format only with a bounded reader or isolated converter and representative fidelity tests.
+The [legacy review](archive/Document-Legacy-Review.md) records the measurements and missing evidence.
+
 ## Assist: images in Files and Knowledge
 
 Left out of [Assist-Upgrades](archive/Assist-Upgrades.md) (H, item 5) by the user, 2026-12-16, since it adds to the file entities

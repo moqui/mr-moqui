@@ -53,7 +53,9 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   [artifact authoring](ui-review-dev-aide-authoring.md), including the guided terminal editors.
 
 **Phase 13: LLM, A2A and Assist**
-- [Document-Reading.md](Document-Reading.md) covers a shared reader for Assist, Files, AI tasks and MCP, starting with uploads, mail attachments and drives.
+- [Document Reading](archive/Document-Reading.md) and the [legacy format review](archive/Document-Legacy-Review.md)
+  are archived. See [Assist](../docs/ai/Assist.md#reading-documents) for selecting files and checking citations,
+  and the [service reference](../docs/dev/JS-Framework-Services.md#documentservices) for sources and formats.
 - [Self-Audit.md](Self-Audit.md): the owner of an instance has it reviewed by a model of their choice, from what people ask
   Assist and take back: an internal report, and as an option one to file upstream, with security problems apart. For 0.1.0;
   plan of 2026-12-16, nothing built.

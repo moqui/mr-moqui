@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Read-only mail, contact and calendar parts (plans/Document-Reading.md). No imports or remote loads.
+//! Read-only mail, contact and calendar parts (plans/archive/Document-Reading.md). No imports or remote loads.
 use std::io::BufReader;
 
 use super::{charge, json, member_entry, Document, Result};

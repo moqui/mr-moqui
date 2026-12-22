@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Ordered XML package readers for office files and EPUB (plans/Document-Reading.md).
+//! Ordered XML package readers for office files and EPUB (plans/archive/Document-Reading.md).
 //! Only internal package relationships are ever resolved. Text is issued a paragraph at a time.
 
 use super::{

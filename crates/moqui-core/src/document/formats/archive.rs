@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Bounded package directory and selected-member reads (plans/Document-Reading.md).
+//! Bounded package directory and selected-member reads (plans/archive/Document-Reading.md).
 
 use super::{charge, member_entry, Document, Result, EXPANDED, MEMBER_BYTES};
 use std::collections::HashSet;
