@@ -162,8 +162,12 @@ pinned revision with only the files its script reads:
 - **Qwen4** (plans/Qwen4-Local.md) runs whole in Rust (`ec.ml.Qwen4`, docs/dev/JS-ML.md, "Whole models in Rust"):
   `ml/qwen4.js` renders, streams and keeps the conversation, with `ml/chat.js`'s contract and its text side
   (`lib/chat_text.js`: the template, untrusted text, tool calls held to a grammar, stops). Its own plan places it
-  over the session's GPU, a second CUDA GPU when the first lacks room (`second_device`), and the RAM for the experts
-  that fit nowhere else; the attention cache is allocated at load for the whole context, so a context the GPUs cannot
+  over the session's GPU, a second GPU when the first lacks room (`second_device`), and RAM for the remaining experts.
+  On CUDA, `auto` takes the first other GPU that opens. On a discrete Vulkan GPU, `auto` prefers the other discrete
+  card with the most free memory among those with at least half the primary card's capacity. If the split would not
+  fit, or `cpu_expert_layers` is set, it uses the single-card plan. Set `none` to disable the second GPU or name it
+  explicitly (`cuda:N` or `vulkan:N`) to require a fitting split.
+  The attention cache is allocated at load for the whole context, so a context the GPUs cannot
   hold refuses the load with the plan's numbers. Its multi-token prediction block drafts `mtp_drafts` tokens a step,
   kept by speculative sampling, so a sampled reply follows the model's own distribution. Sampling defaults are the
   model card's: thinking `temperature` 1.0, `top_p` 0.95, `presence_penalty` 0; without thinking 0.7, 0.8 and 1.5;
@@ -1184,7 +1188,7 @@ AgentAdmin's) is the page for what running it takes, before its files are here a
   or what an unset one does, what it takes and what it does. Change sets one alone on the row's `settingsJson`, read
   as its type and refused outside its range or choices (`contexts 99 is not 1 to 16`); empty clears it. A choice or a
   boolean is a drop-down. The page says they apply at the model's next load. Qwen4 offers its contexts, cache type,
-  second GPU and what is kept for other models (neither for the Metal variant, whose contexts are 1), drafted tokens,
+  second GPU (UD-Q4_K_XL and GSQ-RCO IQ3_S), what is kept for other models (UD-Q4_K_XL), drafted tokens,
   parked memory, experts in RAM, prompt piece, reserve, what it does when another model needs its GPU memory (`make_room`, which every catalog model offers), engram cache (charged against the RAM at admission, as parked memory is), decode threads (at
   most this machine's logical CPUs as a form sets it; a value kept from a larger machine is held to them at the load), thinking and sampling; the Qwen3 chat models their sampling and kept conversations.
 - **Where it would load** (a model that places itself): the plan's answer at its settings, before a load: what goes on

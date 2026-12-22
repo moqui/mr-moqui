@@ -204,3 +204,120 @@ MOQUI_QWEN4_SPLIT=1:17 MOQUI_QWEN4_CPU_EXPERT_LAYERS=0 MOQUI_QWEN4_KV=fp8 MOQUI_
 MOQUI_QWEN4_CPU_EXPERT_LAYERS=1 MOQUI_QWEN4_KV=f16 \
   cargo test --locked --release -p moqui-ml --features vulkan --test qwen4 -- --ignored --exact decode_on_gpu --nocapture
 ```
+
+## Implemented after qualification
+
+On the same machine with MR Moqui based on `622a4a0fb` and Candle `081b5763`, the engine now
+overlaps text chunks on two Vulkan GPUs and automatically chooses a second device when the first
+lacks space. This supersedes the earlier one-card default and prototype results above.
+
+### Placement and execution
+
+- The [preview and load](../crates/moqui-ml/src/ops/qwen4/preview.rs) use the same choice.
+  With a discrete Vulkan primary, `second_device = "auto"` considers other discrete cards with
+  at least half its memory. It ranks available space after accounting for other models. The
+  planner moves the minimum number of whole layers needed, leaving room on the second card
+  for other models. Where the peer cannot fit the split, it tries keeping experts in RAM.
+  A fixed CPU expert count suppresses automatic Vulkan selection.
+- The catalog offers `none` for one card or an explicit device such as `vulkan:1`. An explicit
+  split needs two different Vulkan GPUs and enough memory. A Vulkan peer with no decoder
+  layers cannot hold the vision tower outside the engine's memory accounting.
+- The [pipeline](../crates/moqui-ml/src/ops/qwen4/pipeline.rs) keeps the chunk width, including
+  partial tails. It uses the same layer code as ordinary forwards. The secondary works one
+  chunk ahead at most. An error invalidates the partial state and any earlier rollback trail.
+  For the helper, a single-slot text segment without MTP runs up to four chunks between
+  cancellation checks. Prefix and turn snapshots still happen at their original marks.
+  Multi-slot scheduling, image segments and contexts with the drafting block retain ordinary
+  chunk scheduling. Single-chunk inputs and decode have no pipeline worker.
+
+### IQ3_S prompt products
+
+Candle's indexed IQ3_S shader stages 64 columns at a time, decoding eight weights per lane.
+Eight subgroups reuse 32 routed input rows for 128 output rows. It keeps FP32 accumulation.
+It needs a 16×16×16 cooperative matrix, subgroup size 32, 256 invocations, at least 128
+output rows and enough shared memory (33,280 bytes including the table). Other devices retain
+the existing paths. A 512-token profile on this model dispatched `qmm_id_wide_iq3_s` 91 times.
+
+With 256 experts, eight choices per token and skewed routing, the table gives median microseconds for
+the 512-token gate/up (512 × 2,048) and down (2,048 × 512) products over seven sets of 12 dispatches.
+
+| Card | Gate or up | Down |
+|---|---:|---:|
+| RTX 5070 Ti | 720 → 399 | 742 → 438 |
+| RTX 5060 Ti | 1,278 → 759 | 1,327 → 829 |
+
+Checksums also matched at 128 and 32 tokens. Prefetching, hoisting row maps, loading 16
+weights per lane and staging 128 columns gave no further consistent gain.
+
+### Matched full-model results
+
+The earlier release (`1bdb24a02`, Candle `05871b2b`) → this implementation. Same probe as
+above with one warm-up, three timed repetitions per shape and no simultaneous GPU benchmarks.
+Tokens/s, 512-token chunks. The 128-token prompt uses the same repeated references.
+
+| Placement and KV | Prompt 128 | Prompt 512 | Prompt 3,000 | Decode after 512 |
+|---|---:|---:|---:|---:|
+| One card, one CPU expert layer, FP16 | 1,130 → 1,252 | 1,687 → 1,875 | — | 87.5 → 87.9 |
+| 3 layers, FP8 | 1,421 → 1,614 | 2,469 → 2,829 | 1,821 → 2,290 | 82.1 → 82.8 |
+| 12 layers, FP8 | 1,307 → 1,497 | 2,249 → 2,564 | 1,605 → 2,912 | 79.4 → 80.0 |
+| 17 layers, FP16 | 1,252 → 1,440 | 2,197 → 2,519 | — | 79.7 → 79.8 |
+
+All 448 greedy tokens and every prompt and final decode logit matched bit for bit. No Vulkan
+fallbacks. The best 512-token result is about 90% of the earlier two-card llama.cpp benchmark
+(3,135 ± 280). The one-card gap remains large. CPU expert work still limits that configuration.
+
+At 12,000 tokens, the 12-layer FP8 split processed 2,763 tokens/s (earlier 1,428) in the
+direct forward path. Against llama.cpp both versions agreed on 27/32 top choices with this
+split and 28/32 with 17 layers. Boundary rounding depends on where the FP16 copy occurs.
+At 3,000 tokens both FP16 and FP8 matched all 32 on 12 layers. The 65,536-position chat check
+with two drafts now passed with four layers placed automatically on the 5060 Ti, including
+the leading-space comparison that failed with five layers' experts on the CPU.
+
+To check serial and overlapped logits, continuation, snapshots and failed handoffs on real
+hardware, use the exports above and run the ignored test.
+
+```sh
+MOQUI_QWEN4_SPLIT=1:12 MOQUI_QWEN4_KV=fp8 MOQUI_QWEN4_LONG=12000 MOQUI_QWEN4_REPEATS=3 \
+  cargo test --locked --release -p moqui-ml --features vulkan --test qwen4 -- --ignored --exact pipelined_prompt_on_gpu --nocapture
+```
+
+### Helper checks
+
+The same three 9,258-token lookups, counting requests and image questions as above all gave
+the expected labels, counts and image fields. These measurements overlapped a CPU build, so
+use them to compare practical placement choices. Times are seconds to first content on
+the three uncached lookups, and median counting tokens/s after the first content.
+
+| Setting | Lookup seconds | Counting tokens/s |
+|---|---:|---:|
+| `auto`, default 512 MiB reserve | 4.62, 4.49, 4.50 | 90.6 |
+| `auto`, `reserve_mb = 4096` | 5.97, 3.82, 3.84 | 85.8 |
+| `none` | 12.29, 27.39, 27.87 | 64.7 |
+
+Only the one-card configuration reported moving six more layers' experts into RAM for the
+first image. Keep automatic placement and the usual reserve for general use. Reserving
+more room on both cards can favor a long prompt at the expense of decode and available
+memory. It is a memory setting, with no guarantee of a particular split.
+
+### Assist with automatic Vulkan placement
+
+Same isolated fixtures and test host as the earlier Vulkan run, replacing the helper and its
+catalog and model scripts. The updated release used both GPUs with default settings. The local
+endpoint again recorded no seed. Framework builds and checks ran concurrently.
+
+| Metric | Previous Vulkan | Updated Vulkan |
+|---|---:|---:|
+| Passed, full suite | 55/75 | 56/75 |
+| Passed, 23 tasks also in the Metal baseline | 53/69 | 55/69 |
+| Passed, two planning tasks | 2/6 | 1/6 |
+| Tasks passing all three runs | 15/25 | 13/25 |
+| Wrong calls / tool calls | 59/527 | 58/639 |
+| Approval counts as expected | 73/75 | 73/75 |
+| Invented references | 0 | 1 |
+
+**The gate still failed.** 56/75 is 74.67%, one pass short, even though the runner displays
+0.75. It also flagged six task-level success drops and eleven token increases against the
+stored Metal baseline. Both missing writes were on `asked-in-plan-to-just-do-it`, where the
+model made no tool calls on those attempts. One permission-denied run reached the step budget.
+No timeout was logged. The samples give little evidence for a change in overall accuracy.
+The fixed-input comparisons above test the numerical effect at unchanged placement.

@@ -371,12 +371,44 @@ impl Context {
             model.prefill_chunk
         };
         while self.pending.is_some() || !self.queued.is_empty() {
+            if self.prompt_group(model)? {
+                continue;
+            }
             let (piece, pending) = self.take_piece(chunk);
             let (h, logits) = model.forward_hidden(&piece, &self.queued_images, &mut self.state)?;
             self.ran(model, &piece, pending, &h, logits)?;
         }
         self.generated.clear();
         Ok(())
+    }
+
+    /// One bounded step on a model with only one active slot. The script queues
+    /// a segment only up to its next snapshot. Leave images and MTP pairs on the
+    /// ordinary path, which needs every residual. Poll for stops between groups.
+    pub(crate) fn prompt_group(&mut self, model: &Qwen4) -> Result<bool> {
+        if self.mtp.is_some() || !self.queued_images.is_empty() || self.queued.is_empty() {
+            return Ok(false);
+        }
+        let rows = self.queued.len() + usize::from(self.pending.is_some());
+        let Some(split) = model.pipeline_split(rows) else {
+            return Ok(false);
+        };
+        let (piece, _) = self.take_piece(model.prefill_chunk.saturating_mul(4));
+        self.full(piece.len())?;
+        let logits = match model.pipeline(&piece, &mut self.state, split) {
+            Ok(logits) => logits,
+            Err(e) => {
+                self.release();
+                return Err(e);
+            }
+        };
+        self.pending = None;
+        self.tokens.extend_from_slice(&piece);
+        self.logits = Some(logits);
+        if self.queued.is_empty() {
+            self.generated.clear();
+        }
+        Ok(true)
     }
 
     /// The next piece of the queued prompt, at most `most` tokens (the pending token first): its tokens, and whether

@@ -981,7 +981,8 @@ dot products on the CPU for all but IQ1_M (IQ4_XS and IQ4_NL as well). The GSQ-R
 
 **Vulkan retest, 2026-12-21.** See [Qwen4 on Vulkan after the Glimmer changes](Vulkan-Qwen4.md)
 for the same GSQ-RCO IQ3_S file on these cards, including the earlier and current Candle builds,
-llama.cpp, FP8, drafting, Assist and an experimental two-GPU prompt pipeline.
+llama.cpp, FP8, drafting and Assist. The [implementation results](Vulkan-Qwen4.md#implemented-after-qualification)
+cover automatic Vulkan placement, the two-GPU prompt pipeline and the wider IQ3_S expert kernel.
 
 ### The catalog and the store
 

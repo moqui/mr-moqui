@@ -414,6 +414,17 @@ fn the_framework_catalog_offers_qwen4_its_settings() {
         .find(|s| s.name == "kv_cache")
         .expect("kv_cache offered");
     assert_eq!(kv.choices, ["auto", "f32", "f16", "fp8"]);
+    for entry in [qwen4, catalog.get("qwen4-35b-a3b-gsq-rco-iq3_s").expect("Qwen4 IQ3_S")] {
+        let second = entry
+            .settings_offered
+            .iter()
+            .find(|s| s.name == "second_device")
+            .expect("second GPU");
+        assert_eq!(entry.settings["second_device"], "auto");
+        for choice in ["auto", "none", "cuda:1", "vulkan:1"] {
+            assert!(second.choices.iter().any(|name| name == choice), "{choice} offered");
+        }
+    }
     assert_eq!(qwen4.keeps_up_on, ["cuda"]);
     let agent = qwen4.agent.as_ref().expect("its agent defaults");
     assert_eq!(agent.reasoning.len(), 5);

@@ -134,6 +134,8 @@ pub struct PlacementConfig {
     /// A second GPU (`cuda:N`, or `vulkan:N` beside a Vulkan one) that holds the first layers whole (their weights, experts and state), as many as the
     /// device has no room for; `None` to hold those layers' experts on the CPU.
     pub second_device: Option<String>,
+    /// An automatically chosen Vulkan peer may be busy. Keep the single-card plan available in that case.
+    pub auto_vulkan_second: bool,
     /// Whether to load the multi-token prediction block, to draft tokens: on the device, with its cache for the
     /// context ([`ModelSizes::mtp`]).
     pub mtp: bool,
@@ -159,6 +161,7 @@ impl Default for PlacementConfig {
             engram_cache: 0,
             cpu_decode_threads: None,
             second_device: None,
+            auto_vulkan_second: false,
             mtp: false,
             kv_cache: KvCache::Auto,
             vision: None,
@@ -676,11 +679,15 @@ impl Plan {
     pub fn with_vision(mut self, config: &PlacementConfig, sizes: &ModelSizes, shares_ram: bool) -> Plan {
         let Some(vision) = config.vision else { return self };
         let room = vision.room(config.device.starts_with("vulkan"));
+        // Vulkan peers with no decoder layers have no entry in the loaded
+        // model's GPU accounting, even if the caller named one explicitly.
         let second_free = self.second_budget.saturating_sub(self.second_used);
         let on_device = config.device != "cpu";
         let place = match &config.second_device {
             _ if !on_device => VisionPlace::Cpu,
-            Some(second) if second_free >= room => VisionPlace::Kept(second.clone()),
+            Some(second) if second_free >= room && (self.second_layers > 0 || !second.starts_with("vulkan")) => {
+                VisionPlace::Kept(second.clone())
+            }
             _ if self.device_free() >= room => VisionPlace::Kept(config.device.clone()),
             _ if shares_ram => VisionPlace::Cpu,
             _ => {
@@ -868,7 +875,8 @@ impl Plan {
     /// Places `sizes` on two GPUs: on the device all the layers it has room for, from the last down, with the output
     /// head and the weights outside the layers; the first layers whole on the second GPU (`second_free` its free
     /// memory, less the reserve). The device takes as many as it can since it is meant to be the faster card; the
-    /// residual then crosses between them once a forward pass. An error when the two do not hold the model together.
+    /// residual then crosses between them once a forward pass. If an automatic Vulkan split does not fit, try the
+    /// single-card plan with experts in RAM. An explicit split must fit.
     /// With no `contexts` in the config, as many as the two hold beside the whole model ([`Plan::new`]).
     pub fn split(
         config: &PlacementConfig,
@@ -876,7 +884,15 @@ impl Plan {
         free: Option<u64>,
         second_free: Option<u64>,
     ) -> Result<Self> {
-        Self::with_contexts(config, |config| Self::split_at(config, sizes, free, second_free))
+        let split = Self::with_contexts(config, |config| Self::split_at(config, sizes, free, second_free));
+        match split {
+            Err(error) if config.auto_vulkan_second => {
+                let plan = Self::new(config, sizes, free).map_err(|_| error)?;
+                tracing::info!("Qwen4: no room for an automatic Vulkan split, keeping experts in RAM");
+                Ok(plan)
+            }
+            other => other,
+        }
     }
 
     /// [`Plan::split`] at the config's contexts.
