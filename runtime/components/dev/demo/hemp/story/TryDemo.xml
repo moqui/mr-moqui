@@ -30,6 +30,14 @@ along with this software (see the LICENSE.md file). If not, see
         <condition>If they try what a demo does not allow</condition>
         <action>is told that it is turned off there</action>
     </activity>
+    <activity id="avxfm" actors="Visitor">
+        <condition>If what they record shows on a public site</condition>
+        <action>reviews it there with a generated text in place of theirs</action>
+    </activity>
+    <activity id="awc2s" actors="Visitor">
+        <condition>If they change what a public site shows, such as a product or a repository</condition>
+        <action>is told that it may not be changed there</action>
+    </activity>
     <activity id="ag52c" actors="framework:Operator">
         <action>loads the data again, and the restrictions with it</action>
     </activity>

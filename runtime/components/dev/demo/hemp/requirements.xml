@@ -47,6 +47,20 @@ along with this software (see the LICENSE.md file). If not, see
         <text>The restrictions are loaded with every load of seed data, after the applications' own.</text>
         <link type="requires" ref="story/TryDemo#ag52c"/>
     </requirement>
+    <requirement id="rp52l">
+        <text>No text a visitor writes appears on a public site: a post, issue or review there has a generated
+            text.</text>
+        <link type="requires" ref="story/TryDemo#avxfm"/>
+    </requirement>
+    <requirement id="ridzg">
+        <text>What the public sites show of products, stores, themes, forum places and repositories is not changed
+            by a visitor, whichever way the change is made.</text>
+        <link type="requires" ref="story/TryDemo#awc2s"/>
+    </requirement>
+    <requirement id="r4kos">
+        <text>Each permission the add-ons give administrators is decided on for the demo.</text>
+        <link type="requires" ref="story/TryDemo#ag52c"/>
+    </requirement>
     <idea id="iu20y" status="incorporated">
         <text>The component is off unless it is asked for.</text>
         <link type="incorporates" ref="story/TryDemo#a6ft9"/>
