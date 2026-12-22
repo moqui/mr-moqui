@@ -455,3 +455,122 @@ Completion counts include reasoning and tool calls. The shorter answers
 and fewer tokens per call (67 versus 182) support the Concise label here.
 One seed cannot establish a general accuracy advantage, and comparing
 these files changes both tuning and quantization.
+
+### Vulkan and CPU expert optimizations
+
+Candle `96dd0096` addresses three different costs.
+
+- The residual read multiplies `(tokens × 3072, 3)` by `(3, 1)`. The old
+  vector dispatch used eight rows per workgroup and hit the 65,535-group
+  limit at 171 tokens. The new Vulkan kernel assigns one invocation per
+  row for both reads and the `(3, 3)` mix. It preserves the small vector
+  reduction order and the multiply-add order of the larger products.
+  At 512 tokens a single isolated read fell from 12.46 ms to 12.76 µs on
+  GPU 0 and 19.18 ms to 20.47 µs on GPU 1, including the old CPU fallback.
+  These timings include dispatch and synchronization amortized over
+  repeated products. They cannot be multiplied by the layer count to
+  predict model throughput.
+- The NVIDIA Q3_K prompt kernel expands eight weights per invocation for
+  the existing 128 × 32 cooperative tile. On decode, reading adjacent
+  code bytes together saved about 10% on the 4,096-wide down projection
+  and 1–3% on the up projection. Removing the shared scale cache made
+  decode slower on both cards, so the cache stays.
+- On x86-64 with AVX-512 VNNI the CPU shares Q3_K unpacking across up to
+  six routed input rows. Integer sums fold to the original eight lanes
+  before float conversion. Short requests keep the pairwise dot path.
+
+The table gives median milliseconds per product for 512 synthetic tokens,
+512 experts and ten routes per token. Up maps 768 to 4,096, down maps
+4,096 to 768. Each comparison used the same generated inputs and blocks.
+
+| Device | Up before | Up after | Down before | Down after |
+| --- | ---: | ---: | ---: | ---: |
+| RTX 5070 Ti | 4.80 | 3.34 | 4.87 | 3.25 |
+| RTX 5060 Ti | 9.35 | 6.58 | 9.37 | 7.09 |
+| Ryzen 9 9900X, 12 threads | 63.12 | 34.10 | 83.98 | 46.39 |
+
+The sampled output buffers matched byte for byte for both projections
+at 128 and 512 tokens, the Vulkan indexed products at 1–4 tokens and
+the stream kernels at 1, 4, 128, 256 and 512 tokens. The two Vulkan
+test binaries passed on both cards with synchronization validation.
+
+### Matched throughput after the change
+
+Warm median tokens/s over three timed runs per prompt, each followed by
+64 decode steps. Both builds used 12 threads, 512-token chunks, 2,048 MiB
+parked, MTP off and the same device split per model. Q3_K used 4/10/14
+routed layers on the first GPU, second GPU and CPU. MXFP4 used 3/8/17.
+The 64 recorded decode inputs at each length and the eight-token France
+probe matched across builds for each model. A low-priority build overlapped
+part of the Q3_K control. Use the small decode differences as estimates.
+
+| Model and Candle | Prompt 512 | Prompt 2,560 | Decode after 512 | Decode after 2,560 |
+| --- | ---: | ---: | ---: | ---: |
+| Q3_K `f5ba0bef` | 169.20 | 171.74 | 36.62 | 37.06 |
+| Q3_K `96dd0096` | 368.19 | 363.10 | 39.10 | 38.91 |
+| MXFP4 `f5ba0bef` | 231.23 | 222.69 | 34.04 | 33.78 |
+| MXFP4 `96dd0096` | 353.34 | 323.87 | 35.08 | 34.30 |
+
+Prompt throughput rose 118% and 111% for Q3_K and 53% and 45% for
+MXFP4. Only the stream products changed for MXFP4. Compared with the
+earlier matched llama.cpp MXFP4 run, the new native build reaches 97%
+and 87% of prompt speed and 100% and 99% of decode speed, respectively.
+
+For Q3_K I rebuilt the scratch `llama-bench` at `471dec1` with the same
+prompt formula and Q3_K's two recorded 64-token decode inputs. The
+tensor override below puts fourteen routed layers on the CPU. The two
+GPUs share the remainder with `-ts 1/1`. Use the [matched input
+procedure](#matched-inputs) above with this override and five samples.
+
+```sh
+cpu='blk\.(1[2-9]|2[0-8])\.ffn_(up|down)_exps\.weight=CPU'
+```
+
+| Q3_K, MTP off | Prompt 512 | Prompt 2,560 | Decode after 512 | Decode after 2,560 |
+| --- | ---: | ---: | ---: | ---: |
+| llama.cpp Vulkan | 486.15 | 497.87 | 42.30 | 41.34 |
+| Native share of reference | 76% | 73% | 92% | 94% |
+
+Both systems keep fourteen expert layers on the CPU. They schedule the
+GPUs differently. Native also reads logits and selects the greedy token.
+The strongest next lead is the CPU down projection. At 512 tokens the
+synthetic CPU product still takes about 46 ms versus 3–7 ms on GPU.
+Profile real route reuse, activation and CPU waits before changing
+placement. Then measure whether splitting experts within a layer saves
+more time than gathering and transferring the selected rows costs.
+
+### Prediction and replay checks on the final pin
+
+The same Python coding benchmark as above used 1,024 MiB parked and 128
+greedy predictions. Rates are the median of three warm samples in tokens/s.
+Zero means the prediction block is loaded and synchronized without drafting.
+
+| Model | Layers unloaded → loaded (GPU 0/GPU 1/CPU) | Unloaded | Zero | One | Two | Three |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Q3_K | 5/10/13 → 3/10/15 | 39.85 | 37.95 | 46.33 | 46.87 | 45.73 |
+| MXFP4 | 4/8/16 → 3/8/17 | 35.28 | 34.03 | 38.80 | 36.50 | 34.73 |
+
+Q3_K accepted 57/71, 75/105 and 82/135 proposals at depths 1–3.
+MXFP4 accepted 53/75, 68/118 and 74/162. All depths matched the full
+greedy coding sequence, including the unloaded run. Each also matched
+all 32 seeded predictions across the 2,048-key boundary against its
+loaded zero-proposal control. Both real chat tests answered Paris.
+
+Loading MTP can affect output even without drafting. With fewer GPU
+expert layers, the Q3_K France probe first differed at token four before
+any proposals. At fixed placement the same probe matched across builds.
+Keep MTP optional. One proposal is a good first try for decode on both
+models. Q3_K's second proposal added only about 1% on this input.
+
+The fixed 87-token weather request and 5,689-token Assist navigation
+request used seed 7 and the Assist sampling settings above, without prompt
+reuse or tool execution. With the prediction block loaded, input IDs,
+complete response text and finish reason matched before and after the
+optimization on both models, at zero and one proposal. Q3_K generated
+35 and 104 tokens, with valid weather and search calls. Its single-proposal
+navigation prefill went from 33.35 to 19.11 seconds. MXFP4 generated 47
+and 154 tokens, with navigation prefill down to 17.99 seconds. Treat
+these as individual requests. The helper could not persist its Vulkan
+pipeline cache beside the downloads and some compilation overlapped
+replay. The 23/25 score is from the full pre-optimization run. Only
+the fixed requests were replayed after the optimization.
