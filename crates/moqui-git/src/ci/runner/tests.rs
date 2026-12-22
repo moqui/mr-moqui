@@ -823,3 +823,44 @@ fn a_link_an_unpack_made_that_leads_out_is_removed() {
     assert!(out.symlink_metadata().is_err());
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// SEC-GIT-201: output with no newline is read in pieces of a bounded size, no character cut and nothing lost.
+#[test]
+fn output_with_no_newline_is_read_in_pieces() {
+    let max = super::MAX_LINE;
+    // a two-byte character lies across the first piece's end
+    let long = format!("{}é{}", "x".repeat(max - 1), "y".repeat(max));
+    let text = format!("one\n{long}\nlast");
+    let mut reader = std::io::BufReader::new(text.as_bytes());
+    let mut rest = Vec::new();
+    let mut pieces = Vec::new();
+    while let Some(piece) = super::read_piece(&mut reader, &mut rest).unwrap() {
+        assert!(piece.len() <= max, "{}", piece.len());
+        pieces.push(piece);
+    }
+    assert_eq!(pieces.first().map(String::as_str), Some("one\n"));
+    assert_eq!(pieces.last().map(String::as_str), Some("last"));
+    assert_eq!(pieces.concat(), text);
+}
+
+/// SEC-OUT-201: ending a step's group ends what is in it and nothing else of the user. procps-ng 4.0.4's `kill` program
+/// read a negative id as an option and killed every process of the user.
+#[cfg(unix)]
+#[test]
+fn ending_a_group_leaves_the_users_other_processes() {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    let sleeper = || {
+        std::process::Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .unwrap()
+    };
+    let (mut ended, mut other) = (sleeper(), sleeper());
+    super::end_group(ended.id());
+    assert_eq!(ended.wait().unwrap().signal(), Some(9));
+    let left = other.try_wait().unwrap();
+    let _ = other.kill();
+    let _ = other.wait();
+    assert!(left.is_none(), "another group's process ended: {left:?}");
+}

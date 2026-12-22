@@ -17,7 +17,9 @@
 //! With `trusted-proxies` set, the header is read only from a peer in those ranges, and the address taken is the
 //! rightmost hop of it that is not a trusted proxy itself: proxies append, so the hops left of that one are whatever
 //! the client wrote. With no `trusted-proxies`, the header is read from any peer and its first hop taken, as before
-//! there was a list; that is meant for a proxy that overwrites the header (`X-Real-IP`, `CF-Connecting-IP`).
+//! there was a list; that is meant for a proxy that overwrites the header (`X-Real-IP`, `CF-Connecting-IP`). A loopback
+//! address in it is then taken only from a peer on loopback: the rules for this machine (the limits' exemption, the
+//! status pages) are not a remote client's to claim (SEC-WEB-202).
 
 use std::net::IpAddr;
 
@@ -238,7 +240,12 @@ impl ClientAddressing {
             return peer;
         };
         if self.trusted.is_empty() {
-            return value.split(',').next().and_then(parse_hop).unwrap_or(peer);
+            return value
+                .split(',')
+                .next()
+                .and_then(parse_hop)
+                .filter(|named| peer.is_loopback() || !named.is_loopback())
+                .unwrap_or(peer);
         }
         let mut nearest = peer;
         for hop in value.rsplit(',') {
@@ -354,6 +361,12 @@ mod tests {
             addressing.resolve(ip("198.51.100.20"), Some("garbage")),
             ip("198.51.100.20")
         );
+        // SEC-WEB-202: but not that it is this machine, which only a peer on this machine may say
+        for claimed in ["127.0.0.1", "::1", "::ffff:127.0.0.1", "127.8.9.10:80"] {
+            let remote = ip("198.51.100.20");
+            assert_eq!(addressing.resolve(remote, Some(claimed)), remote, "{claimed}");
+        }
+        assert_eq!(addressing.resolve(ip("127.0.0.1"), Some("::1")), ip("::1"));
         let none = ClientAddressing::new("", parse_cidrs("10.0.0.0/8", "test"));
         assert!(!none.believes(ip("10.0.0.2")));
         assert_eq!(none.resolve(ip("10.0.0.2"), Some("203.0.113.5")), ip("10.0.0.2"));

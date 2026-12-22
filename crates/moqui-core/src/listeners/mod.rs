@@ -47,8 +47,8 @@ mod manage;
 mod members;
 pub use carried::{sub_service, SubService, SUB_SERVICES};
 pub use manage::{
-    audit_refused, change, origin, recent, rows, subject_of, Actor, Answer, Applied, Change, OwnSetting, RecentChange,
-    Refusal, RefusalKind, SettingSet, OWN_SETTINGS, WAYS_IN,
+    audit_refused, change, origin, public_without_limits, recent, rows, subject_of, Actor, Answer, Applied, Change,
+    OwnSetting, RecentChange, Refusal, RefusalKind, SettingSet, OWN_SETTINGS, WAYS_IN,
 };
 pub(crate) use manage::{plain_http_public, PLAIN_HTTP_SELECTORS};
 pub use members::{

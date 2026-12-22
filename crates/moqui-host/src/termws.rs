@@ -155,7 +155,7 @@ pub(crate) async fn upgrade(
     };
     // the socket closes with the listener it came over, or with the process when it came over none
     let factory = Arc::clone(&state.factory);
-    ws.on_upgrade(move |socket| {
+    ws.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| {
         run_socket(
             socket,
             Opened {
@@ -181,6 +181,10 @@ pub(crate) async fn upgrade(
         )
     })
 }
+
+/// The largest message a terminal's window may send (SEC-FIL-201): keys, a resize, or a piece of a paste, which the
+/// page sends in pieces of 256 KiB (WebrootTerminal.js `send`). A larger one closes the socket.
+const MAX_MESSAGE: usize = 1024 * 1024;
 
 /// The `session` of the query: a kept session's id, URL-safe characters only.
 fn session_of(query: &str) -> Option<String> {

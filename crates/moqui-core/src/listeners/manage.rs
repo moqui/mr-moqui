@@ -1151,6 +1151,36 @@ pub(crate) fn plain_http_public(on: bool, bind: &str, proxies: &str) -> bool {
     on && public_bind(bind) && proxies.trim().is_empty()
 }
 
+/// The switch of the per-client limits (`web-protection`).
+const PROTECTION: &str = "webapp-list/webapp[webroot]/web-protection@enabled";
+
+/// Whether nobody decided on the per-client limits of a production server (SEC-WEB-201): `web-protection` `enabled` is
+/// not set, and with no proxy believed in front (`proxies` empty) it is then off. Written `false` is a decision, as
+/// behind a load balancer that limits.
+fn limits_undecided(purpose: &str, enabled: &str, proxies: &str) -> bool {
+    purpose == "production" && enabled.trim().is_empty() && proxies.trim().is_empty()
+}
+
+/// [`limits_undecided`] of the running conf.
+fn no_limits(factory: &ExecutionContextFactory) -> bool {
+    limits_undecided(
+        &conf(factory, conf_env::PURPOSE),
+        &conf(factory, PROTECTION),
+        &conf(factory, TRUSTED_PROXIES),
+    )
+}
+
+/// Whether the conf has a production server take HTTPS or HTTP from the network with the per-client limits off because
+/// nobody decided on them, which its start warns of (the listener rows' `limitsOff` says it of a running one).
+#[must_use]
+pub fn public_without_limits(factory: &ExecutionContextFactory) -> bool {
+    let now = Now { factory, rows: None };
+    no_limits(factory)
+        && [HTTPS_SWITCH.name, HTTP_SWITCH.name]
+            .iter()
+            .any(|name| now.on(name) && public_bind(&now.host(name)))
+}
+
 /// The selectors [`plain_http_public`] reads at a start: HTTP's switch, its bind and the believed proxies.
 pub(crate) const PLAIN_HTTP_SELECTORS: (&str, &str, &str) = (HTTP_SWITCH.enabled, HTTP_BIND, TRUSTED_PROXIES);
 
@@ -1779,9 +1809,10 @@ fn annotate(factory: &ExecutionContextFactory, name: &str, text: &str, user_id: 
 /// `under` and `underOn` (the switch it is under, null with none) and `built` (whether this server's host built it; null
 /// while no listeners run in this process)). A way in also answers
 /// `reachable` (on, and where clients reach it, as the lockout guard counts it: [`reachable`]), HTTP `plainPublic`
-/// (on at a public address with no proxy believed in front, as the public HTTP guard sees it) and SSH `openPublic` (on
-/// where clients reach it with `access` `open`, so anyone reaches its sign-in dialog: [`open_public`]). While listeners
-/// run, a listener the registry has no entry of is its startup report row (TURN's was, until RC8 gave it an entry of its
+/// (on at a public address with no proxy believed in front, as the public HTTP guard sees it), HTTPS and HTTP
+/// `limitsOff` (on at a public address of a production server whose per-client limits nobody decided on:
+/// [`limits_undecided`]) and SSH `openPublic` (on where clients reach it with `access` `open`, so anyone reaches its
+/// sign-in dialog: [`open_public`]). While listeners run, a listener the registry has no entry of is its startup report row (TURN's was, until RC8 gave it an entry of its
 /// own).
 #[must_use]
 pub fn rows(factory: &ExecutionContextFactory, origin: Option<&str>) -> Vec<Json> {
@@ -1803,6 +1834,7 @@ pub fn rows(factory: &ExecutionContextFactory, origin: Option<&str>) -> Vec<Json
     };
     let proxies = conf(factory, TRUSTED_PROXIES);
     let local_proxy = proxy_on_loopback(&proxies);
+    let undecided = no_limits(factory);
     let mut rows = Vec::new();
     for entry in &SWITCHES {
         let info = infos
@@ -1867,6 +1899,10 @@ pub fn rows(factory: &ExecutionContextFactory, origin: Option<&str>) -> Vec<Json
             if entry.name == HTTP_SWITCH.name {
                 let plain = plain_http_public(now.on(entry.name), &now.host(entry.name), &proxies);
                 fields.insert("plainPublic".to_string(), json!(plain));
+            }
+            if entry.name == HTTPS_SWITCH.name || entry.name == HTTP_SWITCH.name {
+                let off = undecided && now.on(entry.name) && public_bind(&now.host(entry.name));
+                fields.insert("limitsOff".to_string(), json!(off));
             }
             if entry.name == SSH_SWITCH.name {
                 let open = open_public(now.on(entry.name), &now.host(entry.name), &conf(factory, SSH_ACCESS));

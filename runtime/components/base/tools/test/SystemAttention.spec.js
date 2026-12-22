@@ -256,11 +256,16 @@ feature("a resource at warning is listed with its number, resources first, then 
             listener("SSH", "0.0.0.0:2222", null, Object.assign({reachable: true}, more))]})
         const openSsh = sshKeys(run(served, withSsh({openPublic: true})))
         const keySsh = sshKeys(run(served, withSsh({openPublic: false})))
+        // HTTPS from the network with no limits on its clients, which nobody decided on (SEC-WEB-201)
+        const limitKeys = (more) => byKey(Array.from(run(served, {running: true, listenerList: [listener("HTTP", null),
+            listener("HTTPS", "0.0.0.0:8443", null, Object.assign({reachable: true}, more)), listener("SSH", null)]}).items || []), "limitsOff")
+        const unlimited = limitKeys({limitsOff: true})
+        const limited = limitKeys({limitsOff: false})
         return {items, keys: items.map((item) => item.key).join(","), logged: firstLogged, checkedDate: state.checkedDate,
             acmeUntil: ec.l10n.format(acmeExpiry, "yyyy-MM-dd"), sshOnly, proxied, desktop, hosted, notRunning, selfSigned, gaveWay,
-            openSsh, keySsh}
+            openSsh, keySsh, unlimited, limited}
     },
-    then({items, keys, logged, checkedDate, acmeUntil, sshOnly, proxied, desktop, hosted, notRunning, selfSigned, gaveWay, openSsh, keySsh}) {
+    then({items, keys, logged, checkedDate, acmeUntil, sshOnly, proxied, desktop, hosted, notRunning, selfSigned, gaveWay, openSsh, keySsh, unlimited, limited}) {
         // the resources first, the critical one before the warning; then the others, the critical one first
         keys == "disk,memory,certificates,acmeRenewal,startup,listenerFailed,spec.failed,publicHttp,spec.owner,spec.warning"
         items[0].severity == "critical"
@@ -330,6 +335,11 @@ feature("a resource at warning is listed with its number, resources first, then 
         openSsh[0].text.startsWith("SSH at 0.0.0.0:2222 lets anyone who reaches it to its sign-in dialog")
         openSsh[0].text.includes("login or key")
         keySsh.length == 0
+        unlimited.length == 1
+        unlimited[0].severity == "warning"
+        unlimited[0].link == "/apps/system/Security/WebProtection"
+        unlimited[0].text.startsWith("HTTPS at 0.0.0.0:8443 limits no client")
+        limited.length == 0
         // the item that failed is named in the log and the rest came back
         logged == "System attention item systemMessages failed: Error: the spec's failure"
         checkedDate != null

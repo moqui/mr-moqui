@@ -70,7 +70,7 @@ On the server:
    unzip mr-moqui-20261029.zip
    sudo install -d -o moqui -g moqui /opt/moqui
    sudo cp -a mr-moqui-20261029/. /opt/moqui/ && sudo chown -R moqui:moqui /opt/moqui
-   sudo chown -R root:root /opt/moqui/moqui /opt/moqui/MoquiConf.xml /opt/moqui/conf   # read-only to the server
+   sudo chown -R root:root /opt/moqui/moqui* /opt/moqui/MoquiConf.xml /opt/moqui/conf   # read-only to the server
    ```
 
    The embedded Postgres loads `libgssapi_krb5.so.2` and libxml2, which a minimal system may lack: on Debian and Ubuntu,
@@ -1622,6 +1622,10 @@ The server terminates HTTPS itself, so a proxy is optional. A proxy or load bala
   untouched lets the client choose the scheme or host its request counts as (SEC-WEB-91).
 - Setting `webapp-list/webapp[webroot]@trusted-proxies` also turns on the per-client web protection: rate limits, connection limits and
   bans by client address. Without a proxy, `moqui_conf__webapp_list__webapp__WEBROOT__web_protection__enabled=true` turns it on.
+  A production server that takes HTTPS or HTTP from the network with neither set says so at its start and under Needs
+  attention; `false` written there is a decision (a load balancer that limits, say) and is not nagged about. Before
+  turning it on, check on System › Security › Web Protection that the server sees each client's own address: a rootless
+  container's port forwarding, or a proxy not named here, shows it one address for everyone, who then share one limit.
 - A `rate-limit` or a client, path or user-agent rule with `host="shop.example.com"` (or `*.example.com`) applies only
   to that site, on top of the rules without `host`, so one site can be stricter than the others.
 - A ban is shared with the other cluster members and up the edge link: a ban a local node starts (a sign-in that
@@ -2045,7 +2049,7 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    ```sh
    sudo rm -rf /opt/moqui/moqui /opt/moqui/components
    sudo cp -a mr-moqui-20261105/. /opt/moqui/ && sudo chown -R moqui:moqui /opt/moqui
-   sudo chown -R root:root /opt/moqui/moqui /opt/moqui/MoquiConf.xml /opt/moqui/conf
+   sudo chown -R root:root /opt/moqui/moqui* /opt/moqui/MoquiConf.xml /opt/moqui/conf
    ```
 
    `db/`, `.env`, `cert/` and `log/` are not in the archive, so they stay. `MoquiConf.xml` is replaced, which is why
