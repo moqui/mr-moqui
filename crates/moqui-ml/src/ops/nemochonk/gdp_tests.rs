@@ -86,6 +86,21 @@ fn prompt_matches_incremental_convolution_and_recurrence() -> Result<()> {
     let mut batch = State::default();
     let expected = layer.forward(&x, &mut batch)?.to_vec2::<f32>()?;
     assert!(expected.iter().flatten().any(|v| v.abs() > 1e-4));
+    // A verification may commit any prefix. The next real input must
+    // see the same history as a regular unbatched decode.
+    let mut prefix = State::default();
+    let _ = layer.forward(&x.narrow(0, 0, 1)?, &mut prefix)?;
+    for keep in 1..=3 {
+        let (_, steps) = layer.verify(&x.narrow(0, 1, 4)?, &prefix)?;
+        let mut resumed = steps.commit(keep)?;
+        let out = layer
+            .forward(&x.narrow(0, keep + 1, 1)?, &mut resumed)?
+            .flatten_all()?
+            .to_vec1::<f32>()?;
+        for (&a, &b) in expected[keep + 1].iter().zip(&out) {
+            assert!((a - b).abs() < 1e-4 * (1. + a.abs()), "resume {keep}: {a} vs {b}");
+        }
+    }
     let mut decode = State::default();
     for (i, expected) in expected.iter().enumerate() {
         let row = layer

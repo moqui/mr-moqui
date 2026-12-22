@@ -105,8 +105,8 @@ exclude = ["patches"]
 [patch.crates-io]
 wry = { path = "patches/wry" }
 # candle 0.11.1 at moqui's fork, which moqui-ml's Qwen4 does not build without (docs/Build-Test.md Forks)
-candle-core = { git = "https://github.com/moqui/candle", rev = "1145fa20aac1577ecb63ab774d4aa81d2744bd94" }
-candle-nn = { git = "https://github.com/moqui/candle", rev = "1145fa20aac1577ecb63ab774d4aa81d2744bd94" }
+candle-core = { git = "https://github.com/moqui/candle", rev = "f5ba0bef1cb2143099f91455d61b35cd913a427a" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "f5ba0bef1cb2143099f91455d61b35cd913a427a" }
 # stun-proto and stun-types at moqui's fork, as the repository's workspace has them (docs/Build-Test.md Forks), so the
 # source release (./moq source-archive) vendors one copy of each.
 stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "051ca03ff92d04998cfec70a735d23369117b9c9" }

@@ -2027,7 +2027,8 @@ impl Inner {
                         working = working.max(plan.cache + parked_bytes(spec) + 1024 * MIB);
                     }
                     if !crate::weights::gguf::maps(self.config.map_weights) {
-                        working = working.saturating_add(crate::ops::nemochonk::placement::host_weights(&plan));
+                        working = working
+                            .saturating_add(crate::ops::nemochonk::placement::host_weights(&plan, &spec.settings));
                     }
                 }
             }
@@ -2121,7 +2122,7 @@ impl Inner {
             self_plan(spec, device, &[])
                 .filter(|p| p.refused.is_none())
                 .as_ref()
-                .map(crate::ops::nemochonk::placement::mapped)
+                .map(|plan| crate::ops::nemochonk::placement::mapped(plan, &spec.settings))
         } else if spec.script.ends_with("glimmer.js") {
             crate::ops::glimmer::placement::Sizes::preview(&spec.dir, &spec.files, &spec.settings, device)
                 .map(|sizes| sizes.mapped_bytes(true))

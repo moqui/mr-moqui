@@ -25,7 +25,11 @@ use candle_core::{
 use std::path::Path;
 
 pub(super) struct Weights<'a> {
-    pub shards: [(Content, Source); 2],
+    // CPU experts requantize their input. Even a few ulps of projection
+    // drift can put a value across a rounding boundary during verification.
+    pub single_rows: bool,
+    pub shards: Vec<(Content, Source)>,
+    experts: GgmlDType,
     pub device: &'a Device,
 }
 
@@ -39,31 +43,41 @@ fn integer(value: Option<&Value>) -> Option<usize> {
 }
 
 impl<'a> Weights<'a> {
-    pub fn open(paths: [&Path; 2], device: &'a Device, map: bool) -> Result<Self> {
+    pub fn open(paths: &[&Path], device: &'a Device, experts: GgmlDType, map: bool) -> Result<Self> {
         let load = |p: &Path| Source::open(p, &Device::Cpu, map).map_err(|e| candle_core::Error::Msg(e.to_string()));
-        let shards = [load(paths[0])?, load(paths[1])?];
+        if !(1..=2).contains(&paths.len()) {
+            candle_core::bail!("expected one or two NemoChonk GGUF files")
+        }
+        let shards = paths.iter().map(|p| load(p)).collect::<Result<Vec<_>>>()?;
         // A failed mapping must not silently copy tens of GiB beyond
         // the private-memory reservation made by the engine.
         if crate::weights::gguf::maps(map) && shards.iter().any(|(_, src)| matches!(src, Source::Read(_))) {
-            candle_core::bail!("could not map both NemoChonk shards for the CPU experts")
+            candle_core::bail!("could not map NemoChonk weights for the CPU experts")
         }
         let total = shards.iter().map(|(c, _)| c.tensor_infos.len()).sum::<usize>();
         for (i, (c, _)) in shards.iter().enumerate() {
             let get = |k: &str| integer(c.metadata.get(k));
-            if get("split.no") != Some(i) || get("split.count") != Some(2) || get("split.tensors.count") != Some(total)
+            if shards.len() == 1 && !c.metadata.keys().any(|k| k.starts_with("split.")) {
+                continue;
+            }
+            if get("split.no") != Some(i)
+                || get("split.count") != Some(shards.len())
+                || get("split.tensors.count") != Some(total)
             {
                 candle_core::bail!(
-                    "expected NemoChonk GGUF shard {} of 2, with {total} tensors in total",
-                    i + 1
+                    "expected NemoChonk GGUF shard {} of {}, with {total} tensors in total",
+                    i + 1,
+                    shards.len()
                 )
             }
         }
-        if let Some(key) = shards[0]
-            .0
-            .tensor_infos
-            .keys()
-            .find(|k| shards[1].0.tensor_infos.contains_key(*k))
-        {
+        if let Some(key) = shards.get(1).and_then(|(other, _)| {
+            shards[0]
+                .0
+                .tensor_infos
+                .keys()
+                .find(|k| other.tensor_infos.contains_key(*k))
+        }) {
             candle_core::bail!("duplicate tensor {key} across NemoChonk shards")
         }
         let meta = &shards[0].0.metadata;
@@ -125,7 +139,12 @@ impl<'a> Weights<'a> {
                 candle_core::bail!("unsupported nemochonk.{key} layout")
             }
         }
-        Ok(Self { shards, device })
+        Ok(Self {
+            single_rows: false,
+            shards,
+            device,
+            experts,
+        })
     }
 
     pub fn get(&mut self, name: &str, device: &Device) -> Result<QTensor> {
@@ -138,7 +157,12 @@ impl<'a> Weights<'a> {
             dims = rest;
         }
         let expected = if name.ends_with("_exps.weight") {
-            GgmlDType::MXFP4
+            // Both distributions retain the original precision in the prediction block.
+            if name.starts_with("blk.40.") {
+                GgmlDType::MXFP4
+            } else {
+                self.experts
+            }
         } else if name.ends_with("_mix.weight") {
             GgmlDType::F16
         } else if dims.len() == 1 || name.ends_with("ssm_conv1d.weight") || name.ends_with("ffn_gate_inp.weight") {
@@ -164,6 +188,11 @@ impl<'a> Weights<'a> {
         if q.shape().dims() != shape {
             candle_core::bail!("{name} has shape {:?}, expected {shape:?}", q.shape())
         }
+        let q = if self.single_rows && q.dtype() == GgmlDType::Q8_0 {
+            q.with_vulkan_q8_single_rows()
+        } else {
+            q
+        };
         QMatMul::from_qtensor(q)
     }
 }

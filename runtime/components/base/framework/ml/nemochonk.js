@@ -24,9 +24,11 @@ function load(weights, conf) {
     const c = conf || {}
     const files = weights.files || {}
     const shard = n => files[Object.keys(files).find(name => name.endsWith("-0000" + n + "-of-00002.gguf"))]
-    const first = shard(1)
-    const second = shard(2)
-    if (!first || !second) throw new Error("NemoChonk needs both GGUF shards")
+    const names = Object.keys(files).filter(name => name.endsWith(".gguf"))
+    const single = names.length === 1 && !/-\d{5}-of-00002\.gguf$/.test(names[0])
+    const first = single ? files[names[0]] : shard(1)
+    const second = single ? null : shard(2)
+    if (!first || (!single && (names.length !== 2 || !second))) throw new Error("NemoChonk needs one GGUF or both shards")
     const q = new ec.ml.NemoChonk(first, second, c)
     const tok = q.tokenizer()
     const template = c.chat_template || q.meta("tokenizer.chat_template")
@@ -41,6 +43,7 @@ function load(weights, conf) {
         think_open: tok.token_to_id("[THINK]"),
         think_close: tok.token_to_id("[/THINK]"),
         context: pick("max_tokens", {}, c, 65536),
+        drafts: pick("mtp_drafts", {}, c, 0),
         chunk: pick("prefill_chunk", {}, c, 512),
         kept: new Map(),
         parked: 0,
@@ -60,6 +63,7 @@ function info(m) {
         architecture: "nemochonk",
         vocab: m.tok.vocab_size,
         plan: m.q.plan,
+        drafts: m.drafts,
         caches: {parked: m.kept.size, bytes: m.parked, budget: m.budget}
     }
 }
@@ -109,13 +113,21 @@ function generate(m, messages, opts, onToken) {
     const cached = ctx.position
     let prefill_ms
     let cancelled = false
+    let reusable = true
+    let proposed = 0
+    let accepted = 0
+    const drafts = Math.min(m.drafts, pick("mtp_drafts", o, c, 0))
     try {
         if (opening >= 1024 && cached === opening) snapshot(m, {ctx, ids}, shared)
         let anchor
-        while (r.generated.length < room) {
-            const id = ec.ml.scope(() => {
+        generate: while (r.generated.length < room) {
+            const batch = ec.ml.scope(() => {
                 if (ctx.position >= ids.length && !o.schema) {
-                    return ctx.step(anchor, r.generated, sampling)[0]
+                    const count = Math.min(drafts, room - r.generated.length - 1)
+                    const out = ctx.step(anchor, r.generated, Object.assign({drafts: count}, sampling))
+                    proposed += count
+                    accepted += out.length - 1
+                    return out
                 }
                 // A schema constrains every token, so keep using the same sampler and masked logits.
                 const at = ctx.position
@@ -132,13 +144,19 @@ function generate(m, messages, opts, onToken) {
                     snapshot(m, {ctx, ids}, base)
                     prefill_ms = Date.now() - started
                 }
-                return sampler.sample(r.grammar ? r.grammar.mask(logits) : logits,
-                    Object.assign({history: r.generated}, sampling))
+                return [sampler.sample(r.grammar ? r.grammar.mask(logits) : logits,
+                    Object.assign({history: r.generated}, sampling))]
             })
             if (cancelled) break
-            if (id === null) continue
-            anchor = id
-            if (!r.take(id)) break
+            if (batch === null) continue
+            for (let i = 0; i < batch.length; i++) {
+                anchor = batch[i]
+                if (!r.take(anchor)) {
+                    // A stop inside a verified batch must not park unseen future tokens.
+                    reusable = i + 1 === batch.length
+                    break generate
+                }
+            }
         }
         const done = r.end()
         const elapsed = Date.now() - started
@@ -149,8 +167,9 @@ function generate(m, messages, opts, onToken) {
             usage: {input: ids.length, cached, output: done.output, reasoning: done.reasoning},
             timings: {prefill_ms, decode_ms: elapsed - prefill_ms, first_token_ms: done.first_token_ms}
         }
+        if (proposed) result.timings.mtp = {proposed, accepted}
         if (o.echo) result.prompt = {text: prompt.text, ids}
-        if (!cancelled && reply && keep(m, reply, ctx, ids.concat(r.generated))) ctx = null
+        if (!cancelled && reusable && reply && keep(m, reply, ctx, ids.concat(r.generated))) ctx = null
         return result
     } finally {
         if (ctx) ctx.dispose()

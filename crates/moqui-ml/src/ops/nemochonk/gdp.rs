@@ -65,6 +65,25 @@ pub(super) struct State {
     columns: Option<Tensor>,
 }
 
+/// Verification history is short (anchor plus at most three guesses).
+/// Only the accepted prefix is retained in the live context.
+#[derive(Default)]
+pub(super) struct Steps(Vec<State>);
+
+impl Steps {
+    pub(super) fn commit(self, length: usize) -> Result<State> {
+        let mut state = self.0.into_iter().nth(length - 1).expect("verified prefix");
+        // A narrow view would keep the whole checkpoint buffer alive
+        // in every parked conversation.
+        state.conv = state.conv.map(|c| c.force_contiguous()).transpose()?;
+        #[cfg(feature = "vulkan")]
+        if let Some(c) = state.columns.take() {
+            state.columns = Some(c.force_contiguous()?);
+        }
+        Ok(state)
+    }
+}
+
 impl Gdp {
     pub(super) fn load(w: &mut Weights<'_>, i: usize) -> Result<Self> {
         let norm = w.tensor(&format!("blk.{i}.ssm_norm.weight"))?.reshape(INNER)?;
@@ -88,6 +107,16 @@ impl Gdp {
     }
 
     pub(super) fn forward(&self, x: &Tensor, state: &mut State) -> Result<Tensor> {
+        self.apply(x, state, None)
+    }
+
+    pub(super) fn verify(&self, x: &Tensor, state: &State) -> Result<(Tensor, Steps)> {
+        let mut steps = Steps::default();
+        let out = self.apply(x, &mut state.clone(), Some(&mut steps))?;
+        Ok((out, steps))
+    }
+
+    fn apply(&self, x: &Tensor, state: &mut State, steps: Option<&mut Steps>) -> Result<Tensor> {
         let (tokens, _) = x.dims2()?;
         if tokens == 0 {
             candle_core::bail!("GDP needs at least one token")
@@ -105,7 +134,16 @@ impl Gdp {
         let alpha = self.alpha.forward(x)?;
         let beta = self.beta.forward(x)?;
         let gate = self.gate.forward(x)?;
-        let read = self.rule.update(&mixed, &alpha, &beta, state)?;
+        let read = if let Some(steps) = steps {
+            let history = Tensor::cat(&[history, &qkv], 0)?;
+            let read = self.rule.verify(&mixed, &alpha, &beta, state, steps)?;
+            for (i, s) in steps.0.iter_mut().enumerate() {
+                s.conv = Some(history.narrow(0, i + 1, TAPS - 1)?);
+            }
+            read
+        } else {
+            self.rule.update(&mixed, &alpha, &beta, state)?
+        };
         // GDP applies SiLU before RMS normalization, independently per head.
         let gated = candle_nn::fused::silu_mul(&gate, &read)?.reshape((tokens * HEADS, VALUE))?;
         let normalized = candle_nn::ops::rms_norm(&gated, &self.unit, 1e-5)?;
@@ -134,6 +172,38 @@ impl Rule {
             a: a.to_vec1()?,
             dt: dt.to_vec1()?,
         })
+    }
+
+    fn verify(
+        &self,
+        mixed: &Tensor,
+        alpha: &Tensor,
+        beta: &Tensor,
+        state: &mut State,
+        steps: &mut Steps,
+    ) -> Result<Tensor> {
+        let n = mixed.dim(0)?;
+        #[cfg(feature = "vulkan")]
+        if let (Some(params), Some(columns)) = (&self.params, &state.columns) {
+            if let Some((read, states)) =
+                candle_core::vulkan::gated_delta_product_steps(mixed, alpha, beta, params, columns)?
+            {
+                for i in 0..n {
+                    steps.0.push(State {
+                        columns: Some(states.get(i)?),
+                        ..Default::default()
+                    });
+                }
+                return Ok(read);
+            }
+        }
+        let mut rows = Vec::with_capacity(n);
+        for i in 0..n {
+            let row = |x: &Tensor| x.narrow(0, i, 1);
+            rows.push(self.update(&row(mixed)?, &row(alpha)?, &row(beta)?, state)?);
+            steps.0.push(state.clone());
+        }
+        Tensor::cat(&rows, 0)
     }
 
     fn update(&self, mixed: &Tensor, alpha: &Tensor, beta: &Tensor, state: &mut State) -> Result<Tensor> {

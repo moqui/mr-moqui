@@ -2514,7 +2514,7 @@ interface MoquiMlGrammar {
     reset(): void;
 }
 
-/** Mistral 5 Nano Preview on two MXFP4_MOE shards. */
+/** Mistral 5 Nano on a single GGUF or two ordered shards. */
 interface MoquiMlNemoChonk {
     readonly plan: string;
     tokenizer(): MoquiMlTokenizer;
@@ -2526,7 +2526,7 @@ interface MoquiMlNemoChonk {
 interface MoquiMlNemoChonkContext {
     readonly position: number;
     prefill(ids: ArrayLike<number>, poll: () => boolean | void): MoquiTensor | null;
-    step(anchor: number, history: ArrayLike<number>, options: MoquiMlSampleOptions): number[];
+    step(anchor: number, history: ArrayLike<number>, options: MoquiMlSampleOptions & { drafts?: number }): number[];
     snapshot(): MoquiMlNemoChonkContext;
     park(): number;
     resume(seed?: number): void;
@@ -2924,8 +2924,10 @@ interface MoquiMl {
     NemoChonk: {
         new (
             first: string,
-            second: string,
+            second: string | null,
             options?: {
+                expert_quant?: "MXFP4" | "IQ1_M";
+                mtp_drafts?: number;
                 max_tokens?: number;
                 contexts?: 1;
                 prefill_chunk?: number;

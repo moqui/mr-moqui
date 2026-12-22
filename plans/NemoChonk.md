@@ -4,6 +4,9 @@ First measurements on Linux, 2026-12-22. The [catalog](../runtime/components/bas
 pins both LM Studio NemoChonk Nano 95B A7B Preview MXFP4_MOE shards
 (51.4 GiB together). Run the [native script](../runtime/components/base/framework/ml/nemochonk.js)
 with the `nemochonk` dev profile or use `nemochonk-llama` against llama-server.
+The single-file `nemochonk-concise` profile is also available for testing.
+[Concise v2 and MTP](#concise-v2-and-mtp) covers the two-GPU fit, the tool
+formatting failures and the prediction block on both models.
 The profiles use a 65,536-token window, temperature 1, top-p 1, top-k 0 and
 min-p 0.005. Low effort still includes thinking.
 
@@ -55,8 +58,9 @@ machine. It defaults to disabled. The second GPU takes only whole expert
 pairs. A single active conversation can retain multiple copy-on-write
 prefixes within the parked budget (2,048 MiB by default). See the
 [model script API](../docs/dev/JS-ML.md#whole-models-in-rust).
-This pass covers text, reasoning and tools. It skips the extra prediction
-block and the separate vision projector.
+The initial measurements cover text, reasoning and tools with the prediction
+block disabled. See [Concise v2 and MTP](#concise-v2-and-mtp) for the later
+experiments. The separate vision projector remains unsupported.
 
 To exercise the supplied files directly, without installing another copy,
 stop llama-server first. Omit the second device and select `cpu` for
@@ -257,3 +261,144 @@ or a task speedup.
 3. Replay the same Assist requests before comparing more live seeds.
    Check whether the count assertions should allow a filtered total and
    whether the bulk planner can avoid repeating the same `rows` error.
+
+## Concise v2 and MTP
+
+On the same Linux machine the single [Concise v2 IQ1_M file](https://huggingface.co/detectivevoke/Mistral-5-Nano-Concise-GGUF/tree/818bfdbd400589072e14399a4ad783f265e6fe3f/IQ1_M)
+fits all 28 routed layers on the two cards. Use the `nemochonk-concise` dev
+profile, point the catalog entry at the directory containing the file and
+select the second GPU as above. The file is 25.1 GiB including the prediction
+block. A pair of expert matrices costs 672 MiB per layer here and 1,632 MiB
+on the original. The embedding stays mapped on the host and the CPU still
+selects experts. Both variants use MXFP4 in the prediction block.
+
+### Assist and tool formatting
+
+**Keep the original MXFP4 model for Assist.** With MTP disabled, the native
+Concise run passed **1/25**, compared with **20/25** on the original. This
+was one pass with the same low effort, seed 7, temperature 1, min-p 0.005
+and 65,536-token context as above. Only `what-can-you-do` passed. The run
+missed the 0.75 threshold. It took 996.2 seconds of task time, with 161,510
+prompt tokens (23,122 reused), 12,101 completion tokens and one task timeout.
+Approvals matched on 20 tasks, but the model issued only two executable tool
+calls. Twenty transcripts contained literal `[TOOL_CALLS]` in answer text.
+
+I checked two fixed greedy inputs on this same file with the native helper
+and llama.cpp `471dec1`. Token IDs matched across engines in both cases.
+The 87-token mock weather request produced `[TOOL_CALLS]weather()` natively
+and `[TOOL_CALLS]weather[{"city":"Paris"}]` in llama.cpp. Both missed the
+required `[ARGS]` separator. On a recorded 5,689-token Assist navigation
+prompt the helper produced a valid `search[ARGS]` call and llama.cpp used
+`search{text=...}`. These probes reproduced malformed output independently
+of the helper. The chat templates are identical, but Concise v2 differs in
+fine-tuning as well as quantization. A higher precision Concise v2 control
+would help separate those effects.
+
+### Two-card Vulkan throughput
+
+Warm median tokens/s from three runs on the fixed synthetic inputs above.
+The IQ1_M runs used a 2,048 MiB parked budget, 8/20/0 routed layers on
+primary/secondary/CPU and no prediction block. The Assist baseline preceded
+the kernel change. The original MXFP4 figures are from the previous round.
+
+| Model and kernel | Prompt 512 | Prompt 2,560 | Decode after 512 | Decode after 2,560 |
+| --- | ---: | ---: | ---: | ---: |
+| MXFP4, CPU and Vulkan GDP round | 236.89 | 235.66 | 34.04 | 34.06 |
+| IQ1_M initial | 515.94 | 489.27 | 34.85 | 34.20 |
+| IQ1_M Candle `ed7baac8` | 498.44 | 476.59 | 46.53 | 46.15 |
+
+The new NVIDIA path shares the IQ1_M codebook across four subgroups and
+uses packed loads for the indexed products. The 768 to 4,096 product was
+3.52–3.63 times as fast in isolation. The reverse product changed little.
+Outputs were byte-identical for 1–4 tokens with 10 routes and 512 experts.
+Decode improved by 34–35%. The prompt kernel was unchanged and the measured
+prompt medians were 3% lower. The first eight greedy tokens on the France
+probe matched llama.cpp and the native chat test answered Paris.
+
+### Prediction block
+
+Set `mtp_drafts` to 1, 2 or 3 at load time. The default of 0 leaves block
+40 unloaded. At 65,536 tokens allow about 1.9 GiB extra on the primary GPU.
+For these two 16 GiB cards I set `parked_mb` to 1,024 for **all** the
+following runs, including the unloaded controls. Check the reported
+placement on each load. Keeping more parked conversations can push experts
+onto the CPU. Schema-constrained output uses the ordinary masked sampler.
+
+The prediction block proposes greedy tokens. The main model verifies the
+anchor and proposals together. Only the main model samples. A mismatch
+ends the batch with a correction. A full match earns a bonus token. The
+final token in either case becomes the next pending anchor. Vulkan saves
+the intermediate GDP states in one dispatch. The helper keeps the accepted
+convolution and recurrent prefix, truncates indexed attention and replaces
+speculative prediction keys with verified ones. Prompt catch-up builds the prediction cache without running
+the prediction experts.
+
+The first MXFP4 verifier reached 41.47 tokens/s with one proposal and
+matched the full greedy sequence. In a separate seeded test it diverged
+on prediction six. The test cycles the 20-token France probe to length
+2,046 and samples with seed 7, temperature 0.7, top-k 20, presence penalty
+0.1 and repetition penalty 1.05. Tracing showed identical inputs to the
+first Q8_0 projection, then differences of about 0.000002. In layer 18
+a change below 0.000003 in the input to the CPU experts became a
+difference above 0.001 in the product even with the same expert IDs.
+CPU experts quantize their inputs again.
+
+Candle `f5ba0bef` can dispatch several independent Q8_0 vectors with the
+same arithmetic as a single token. That change alone still diverged.
+For Vulkan MTP with CPU experts the helper also computes indexed attention
+one row at a time during verification. The all-GPU path keeps batched
+attention and projections. The default MTP-off path is unchanged.
+
+The benchmark asks for Python code to merge sorted lists, an explanation,
+tests and time complexity. Each cell is the warm median of three runs of
+128 greedy predictions after the first token. The loaded control keeps
+the prediction cache up to date but proposes nothing. Every depth matched
+all 128 predictions, including the separate unloaded control. All three
+depths also matched all 32 seeded predictions across the indexer boundary
+on each model. The unloaded control used the preceding build with the same
+single-token kernels. The loaded medians use the final pin. CPU builds
+overlapped some samples, so small timing differences can be noise.
+
+| Model | Layers unloaded → loaded (GPU 0/GPU 1/CPU) | Unloaded | Loaded, zero | One | Two | Three |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| MXFP4 | 4/8/16 → 3/8/17 | 33.87 | 32.33 | 36.75 | 35.66 | 33.78 |
+| IQ1_M | 10/18/0 → 7/21/0 | 47.81 | 46.37 | 59.72 | 60.34 | 57.95 |
+
+With one proposal the original accepted 53/75 and Concise accepted 57/70.
+With two those figures were 68/118 and 73/109, with three 74/162 and 81/138.
+One proposal is the first setting to try on both files. These are decode
+measurements for a specific greedy prompt. They do not measure end-to-end
+Assist performance at temperature 1.
+
+For the opt-in tests above, set `NEMOCHONK_GGUF` to the single file or the
+first shard and add `NEMOCHONK_DRAFTS=0` for the unloaded run. Use
+`NEMOCHONK_DRAFTS=3 NEMOCHONK_MTP_SAMPLE=1` for all loaded depths and the
+additional seeded test spanning the 2,048-key indexer threshold.
+
+### Seeded helper replay
+
+The release helper ran the two fixed inputs again at temperature 1, min-p
+0.005, low effort and seed 7. I kept block 40 loaded and compared zero and
+one proposal per step with no cached prompt tokens. For each of the four
+pairs the input IDs, complete output text and finish reason matched. No
+tools ran. The original generated the expected weather call and a formatted
+search call. Concise wrote a malformed weather call and spent the entire
+384-token navigation allowance reasoning.
+
+| Model | Input | Generated | Accepted / proposed | Decode ms, zero → one |
+| --- | --- | ---: | ---: | ---: |
+| MXFP4 | Weather | 47 | 22 / 26 | 2,502 → 1,250 |
+| MXFP4 | Navigation | 154 | 59 / 96 | 5,269 → 4,619 |
+| IQ1_M | Weather | 21 | 7 / 14 | 832 → 899 |
+| IQ1_M | Navigation | 384 | 134 / 248 | 10,181 → 8,081 |
+
+These are single replays in fixed order. The runtime could not write a
+persistent kernel cache beside the downloads, so the first request also
+paid warm-up costs. The full 25-task Concise score above used MTP off.
+
+For the next round, trace the Vulkan matmul that fell back to CPU on both
+5,689-token replays. Record the shape, strides and time before changing
+the kernel. Then try batching verification attention while preserving
+single-token reductions, keeping the seeded threshold test and fixed
+requests as checks. For tool quality, compare a less compressed build of
+the same fine-tune before spending more time on IQ1_M kernels.

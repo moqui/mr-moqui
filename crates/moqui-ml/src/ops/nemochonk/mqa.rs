@@ -30,6 +30,7 @@ const PICKS: usize = 2048;
 const CHUNK: usize = 256;
 
 pub(super) struct Mqa {
+    pub(super) single_rows: bool,
     q: QMatMul,
     k: QMatMul,
     v: QMatMul,
@@ -64,6 +65,20 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn truncate(&mut self, end: usize) -> Result<()> {
+        if end > self.len {
+            candle_core::bail!("cannot extend MQA history by truncating it")
+        }
+        self.len = end;
+        Ok(())
+    }
+
+    pub(super) fn bytes(&self) -> u64 {
+        self.cache
+            .as_ref()
+            .map_or(0, |c| (c.kv.elem_count() + c.index.elem_count()) as u64 * 4)
+    }
+
     /// In-place writes are safe only on a private cache. A branch gets its own
     /// buffers on first use, otherwise the pair grows geometrically together.
     fn reserve(&mut self, end: usize, dev: &Device) -> Result<&Cache> {
@@ -99,8 +114,10 @@ impl Mqa {
         };
         let q_norm = norm("q", HIDDEN)?;
         let k_norm = norm("k", INDEX_WIDTH)?;
+        let single_rows = w.single_rows;
         let mut linear = |name: &str, rows, cols| w.matrix(&format!("blk.{i}.{name}.weight"), &[rows, cols], w.device);
         Ok(Self {
+            single_rows,
             q: linear("attn_q", HEADS * WIDTH, HIDDEN)?,
             k: linear("attn_k", WIDTH, HIDDEN)?,
             v: linear("attn_v", WIDTH, HIDDEN)?,
@@ -113,7 +130,9 @@ impl Mqa {
         })
     }
 
-    pub(super) fn forward(&self, x: &Tensor, state: &mut State) -> Result<Tensor> {
+    // Prompt catch-up for the prediction block needs only the keys, values
+    // and index entries. No queries, attention, experts or logits.
+    pub(super) fn append(&self, x: &Tensor, state: &mut State) -> Result<()> {
         let (tokens, _) = x.dims2()?;
         if tokens == 0 {
             candle_core::bail!("MQA needs at least one token")
@@ -121,7 +140,6 @@ impl Mqa {
         let start = state.len;
         let end = start + tokens;
         let cache = state.reserve(end, x.device())?;
-        let q = self.q.forward(x)?.reshape((tokens, HEADS, WIDTH))?;
         let k = self.k.forward(x)?.reshape((tokens, 1, WIDTH))?;
         let v = self.v.forward(x)?.reshape((tokens, 1, WIDTH))?;
         kv_write(&cache.kv, &k, &v, start)?;
@@ -129,6 +147,16 @@ impl Mqa {
             .index
             .slice_set(&self.k_norm.apply(&self.index_k.forward(x)?)?, 0, start)?;
 
+        state.len = end;
+        Ok(())
+    }
+
+    pub(super) fn forward(&self, x: &Tensor, state: &mut State) -> Result<Tensor> {
+        let start = state.len;
+        self.append(x, state)?;
+        let end = state.len;
+        let cache = state.cache.as_deref().expect("appended MQA rows");
+        let q = self.q.forward(x)?.reshape((end - start, HEADS, WIDTH))?;
         let selection = if end > PICKS {
             let queries = self.index_q.forward(&self.q_norm.apply(x)?)?;
             let weights = self
@@ -140,9 +168,7 @@ impl Mqa {
             None
         };
         let context = attend(&q, &cache.kv, start, selection.as_ref())?;
-        let out = self.output.forward(&context)?;
-        state.len = end;
-        Ok(out)
+        self.output.forward(&context)
     }
 }
 

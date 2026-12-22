@@ -13,11 +13,12 @@
  */
 
 //! Mistral 5 Nano Preview text trunk. Three residual streams, interleaved
-//! GDP and indexed multi-query attention, and latent MXFP4 experts. Layer
+//! GDP and indexed multi-query attention, and quantized latent experts. Layer
 //! 40 is a next-token draft, separate from the forty target layers.
 mod gdp;
 mod moe;
 mod mqa;
+mod mtp;
 pub(crate) mod placement;
 #[cfg(test)]
 mod tests;
@@ -99,7 +100,7 @@ enum Attention {
 struct Ffn {
     residual: Residual,
     dense: moe::Dense,
-    routed: Option<moe::Routed>,
+    routed: Option<(Read, moe::Routed)>,
 }
 struct Layer {
     residual: Residual,
@@ -113,10 +114,31 @@ enum Memory {
 }
 
 impl Layer {
-    fn forward(&self, streams: &Tensor, cache: &mut Memory) -> CandleResult<Tensor> {
+    fn forward(
+        &self,
+        streams: &Tensor,
+        cache: &mut Memory,
+        checkpoints: Option<&mut Vec<gdp::Steps>>,
+    ) -> CandleResult<Tensor> {
         let x = self.residual.read.apply(streams)?;
         let update = match (&self.attn, cache) {
-            (Attention::Gdp(g), Memory::Gdp(s)) => g.forward(&x, s)?,
+            (Attention::Gdp(g), Memory::Gdp(s)) => match checkpoints {
+                Some(saved) => {
+                    let (out, steps) = g.verify(&x, s)?;
+                    saved.push(steps);
+                    out
+                }
+                None => g.forward(&x, s)?,
+            },
+            (Attention::Mqa(a), Memory::Mqa(s)) if checkpoints.is_some() && a.single_rows => {
+                // Match the single-token attention reduction and the exact set
+                // of visible keys even across the sparse indexer threshold.
+                let mut rows = Vec::with_capacity(x.dim(0)?);
+                for i in 0..x.dim(0)? {
+                    rows.push(a.forward(&x.narrow(0, i, 1)?.force_contiguous()?, s)?);
+                }
+                Tensor::cat(&rows, 0)?
+            }
             (Attention::Mqa(a), Memory::Mqa(s)) => a.forward(&x, s)?,
             _ => candle_core::bail!("inconsistent NemoChonk attention state"),
         };
@@ -124,8 +146,8 @@ impl Layer {
         let Some(ffn) = &self.ffn else { return Ok(after) };
         let x = ffn.residual.read.apply(&after)?;
         let mut y = ffn.dense.forward(&x)?;
-        if let Some(r) = &ffn.routed {
-            y = (y + r.forward(&r.read.apply(streams)?)?)?;
+        if let Some((read, r)) = &ffn.routed {
+            y = (y + r.forward(&read.apply(streams)?)?)?;
         }
         ffn.residual.update(&after, &y)
     }
@@ -133,6 +155,7 @@ impl Layer {
 
 pub(crate) struct NemoChonk {
     pub metadata: BTreeMap<String, Value>,
+    mtp: Option<mtp::Draft>,
     embedding: QMatMul,
     layers: Vec<Layer>,
     head: Read,
@@ -146,20 +169,32 @@ pub(crate) struct NemoChonk {
 pub(crate) struct Context {
     pub position: usize,
     states: Vec<Memory>,
+    draft: mtp::State,
 }
 
 impl Context {
     pub fn bytes(&self) -> u64 {
-        placement::cache_bytes(self.position)
+        // Rejected proposals can leave capacity above position's next power of two.
+        placement::RECURRENT
+            + self.draft.bytes()
+            + self
+                .states
+                .iter()
+                .map(|s| match s {
+                    Memory::Mqa(m) => m.bytes(),
+                    Memory::Gdp(_) => 0,
+                })
+                .sum::<u64>()
     }
 }
 
 impl NemoChonk {
-    pub fn load(paths: [&Path; 2], config: placement::Config, map: bool) -> Result<Self> {
+    pub fn load(paths: &[&Path], config: placement::Config, map: bool) -> Result<Self> {
         Self::build(paths, config, map).map_err(|e| Error::invalid(OP, e))
     }
-    fn build(paths: [&Path; 2], config: placement::Config, map: bool) -> CandleResult<Self> {
-        let mut w = Weights::open(paths, &config.device, map)?;
+    fn build(paths: &[&Path], config: placement::Config, map: bool) -> CandleResult<Self> {
+        let mut w = Weights::open(paths, &config.device, config.experts, map)?;
+        w.single_rows = config.drafts > 0 && config.device.is_vulkan() && config.has_cpu_experts();
         let embedding = w.matrix("token_embd.weight", &[262144, 3072], &Device::Cpu)?;
         let output = w.matrix("output.weight", &[262144, 3072], &config.device)?;
         let head = Read {
@@ -179,7 +214,10 @@ impl NemoChonk {
                 let path = if routed(i) > 0 {
                     let device = config.expert_device(expert);
                     expert += 1;
-                    Some(moe::Routed::load(&mut w, i, device)?)
+                    Some((
+                        Read::load(&mut w, i, "moe", "ffn_pre_exp")?,
+                        moe::Routed::load(&mut w, i, device)?,
+                    ))
                 } else {
                     None
                 };
@@ -193,9 +231,13 @@ impl NemoChonk {
             };
             layers.push(Layer { residual, attn, ffn });
         }
-        let [(first, _), _] = w.shards;
+        let mtp = (config.drafts > 0)
+            .then(|| mtp::Draft::load(&mut w, config.drafts))
+            .transpose()?;
+        let (first, _) = w.shards.remove(0);
         Ok(Self {
             metadata: first.metadata.into_iter().collect(),
+            mtp,
             embedding,
             layers,
             head,
@@ -208,6 +250,7 @@ impl NemoChonk {
     pub fn context(&self) -> Context {
         Context {
             position: 0,
+            draft: Default::default(),
             states: self
                 .layers
                 .iter()
@@ -229,9 +272,14 @@ impl NemoChonk {
             if poll() {
                 return Ok(None);
             }
-            streams = l.forward(&streams, state)?;
+            streams = l.forward(&streams, state, None)?;
         }
         ctx.position += ids.len();
+        if let Some(draft) = &self.mtp {
+            let hidden = self.head.apply(&streams)?;
+            draft.catch_up(&mut ctx.draft, &emb, &hidden)?;
+            return self.output.forward(&hidden.narrow(0, ids.len() - 1, 1)?).map(Some);
+        }
         let last = streams.narrow(0, (ids.len() - 1) * 3072, 3072)?.contiguous()?;
         self.output.forward(&self.head.apply(&last)?).map(Some)
     }

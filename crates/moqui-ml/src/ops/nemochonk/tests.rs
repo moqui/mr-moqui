@@ -11,7 +11,7 @@
  * along with this software (see the LICENSE.md file). If not, see
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
-//! Geometry and opt-in comparisons with the two public GGUF shards.
+//! Geometry and opt-in comparisons with single and split GGUFs.
 use super::*;
 use crate::device::{device, DeviceKind};
 use crate::tensor::Device as EngineDevice;
@@ -28,7 +28,14 @@ fn placement_covers_the_target_without_the_draft() {
     assert_eq!(config.chunk, 512);
     assert_eq!(p.host_experts, 28 * 512 * 2 * 768 * 4096 / 32 * 17u64);
     assert!((0..28).all(|i| config.expert_device(i).is_cpu()));
+    let (_, small) = placement::plan(&json!({"expert_quant":"IQ1_M"}), &cpu, &[]).unwrap();
+    assert_eq!(small.host_experts, 28 * 672 * 1024 * 1024);
+    let (_, draft) = placement::plan(&json!({"expert_quant":"IQ1_M","mtp_drafts":2}), &cpu, &[]).unwrap();
+    assert_eq!(draft.host_experts - small.host_experts, 1632 * 1024 * 1024);
+    assert_eq!(draft.cache - small.cache, 65536 * 2560 + 3072 * 4);
     for bad in [
+        json!({"mtp_drafts":4}),
+        json!({"expert_quant":"Q8_0"}),
         json!({"contexts":2}),
         json!({"prefill_chunk":513}),
         json!({"max_tokens":0}),
@@ -71,10 +78,23 @@ fn real_nemochonk() -> std::result::Result<(), Box<dyn std::error::Error>> {
     )?)?;
     let options =
         json!({"second_device":env::var("NEMOCHONK_SECOND").unwrap_or_else(|_|"none".into()),"max_tokens":65536});
+    let single = path == second;
+    let mut files = vec![Path::new(&path)];
+    let mut options = options;
+    let drafts = env::var("NEMOCHONK_DRAFTS").unwrap_or_default();
+    if !drafts.is_empty() {
+        options["mtp_drafts"] = json!(drafts.parse::<usize>()?);
+        options["parked_mb"] = json!(1024);
+    }
+    if single {
+        options["expert_quant"] = json!("IQ1_M");
+    } else {
+        files.push(Path::new(&second));
+    }
     let (cfg, plan) = placement::plan(&options, &dev, &[])?;
     assert!(plan.refused.is_none(), "{:?}", plan.refused);
     eprintln!("{}", plan.text);
-    let m = NemoChonk::load([Path::new(&path), Path::new(&second)], cfg, true)?;
+    let m = NemoChonk::load(&files, cfg, true)?;
     let tokenizer = crate::tokenizer::Tokenizer::from_gguf(&m.metadata)?;
     // llama.cpp 471dec1 /tokenize with add_special=false, parse_special=true.
     let ids = tokenizer.encode(
@@ -101,7 +121,92 @@ fn real_nemochonk() -> std::result::Result<(), Box<dyn std::error::Error>> {
         output.push(next(&mut ctx, &output[output.len() - 1..])?);
     }
     eprintln!("greedy {output:?}");
-    assert_eq!(&output[..3], [34, 1073, 2731]);
+    assert_eq!(&output[..3], [34, 1073, if single { 9420 } else { 2731 }]);
+    if !drafts.is_empty() {
+        use crate::ops::{SampleOptions, Sampler};
+        let prompt = tokenizer.encode(
+            r#"<s>[MODEL_SETTINGS]{"reasoning_effort": "low"}[/MODEL_SETTINGS][INST]Write a short Python function to merge two sorted lists. Explain the algorithm, include tests, and describe its time complexity.[/INST]"#,
+            false,
+        )?;
+        let opts = SampleOptions {
+            temperature: 0.,
+            ..Default::default()
+        };
+        let mut prefix = m.context();
+        let anchor = next(&mut prefix, &prompt)?;
+        let mut baseline = Vec::new();
+        for round in 0..=3 {
+            for count in 0..=drafts.parse::<usize>()? {
+                let mut ctx = prefix.clone();
+                let mut rng = Sampler::new(7);
+                let mut history = vec![anchor];
+                let (mut calls, mut proposed) = (0, 0);
+                let started = Instant::now();
+                while history.len() < 129 {
+                    let n = count.min(128 - history.len());
+                    let out = m.step(&mut ctx, &history, *history.last().unwrap(), &opts, &mut rng, n)?;
+                    assert!((1..=n + 1).contains(&out.len()));
+                    proposed += n;
+                    calls += 1;
+                    history.extend(out);
+                    assert_eq!(ctx.position, prompt.len() + history.len() - 1);
+                }
+                let rate = 128. / started.elapsed().as_secs_f64();
+                if baseline.is_empty() {
+                    baseline.clone_from(&history);
+                    eprintln!("greedy input and 128 predictions {baseline:?}");
+                }
+                let common = baseline.iter().zip(&history).take_while(|(a, b)| a == b).count() - 1;
+                eprintln!("round {round} drafts {count} accepted {}/{proposed} calls {calls} decode {rate:.2} tok/s common {common}/128", 128-calls);
+                assert_eq!(history, baseline, "greedy verification with {count} proposals");
+            }
+        }
+    }
+    if env::var_os("NEMOCHONK_MTP_SAMPLE").is_some() {
+        use crate::ops::{SampleOptions, Sampler};
+        let opts = SampleOptions {
+            temperature: 0.7,
+            repetition_penalty: 1.05,
+            presence_penalty: 0.1,
+            top_k: Some(20),
+            ..Default::default()
+        };
+        let mut prefix = m.context();
+        let text = ids.iter().copied().cycle().take(2046).collect::<Vec<_>>();
+        let anchor = next(&mut prefix, &text)?;
+        let generate = |proposals: usize| -> std::result::Result<_, Box<dyn std::error::Error>> {
+            let mut ctx = prefix.clone();
+            let mut history = vec![anchor];
+            let mut rng = Sampler::new(7);
+            while history.len() < 33 {
+                let out = m.step(
+                    &mut ctx,
+                    &history,
+                    *history.last().unwrap(),
+                    &opts,
+                    &mut rng,
+                    proposals.min(32 - history.len()),
+                )?;
+                history.extend(out);
+                assert_eq!(ctx.position, 2046 + history.len() - 1);
+            }
+            Ok(history)
+        };
+        let baseline = generate(0)?;
+        let loaded = m
+            .mtp
+            .as_ref()
+            .expect("set NEMOCHONK_DRAFTS to 1–3 for sampled verification");
+        for depth in 1..=loaded.count {
+            assert_eq!(
+                baseline,
+                generate(depth)?,
+                "sampled across indexer boundary at depth {depth}"
+            );
+            eprintln!("seed 7 at temperature 0.7, drafts {depth}: 32/32 matched across indexer boundary");
+        }
+        assert_eq!(prefix.position, 2046);
+    }
     if let Ok(rates) = env::var("NEMOCHONK_RATES") {
         let sizes = match rates.as_str() {
             "512" => &[512][..],

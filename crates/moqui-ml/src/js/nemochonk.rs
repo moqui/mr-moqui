@@ -122,16 +122,31 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     class(context, ml, target, "NemoChonk", 3, &p, move |s, ml| {
         let file =
             |s: &mut Scope<'_>, i| weights::inside(ml, &weights::resolve(ml, &arg_string(s, i, "NemoChonk shard")?));
-        let paths = [file(s, 0)?, file(s, 1)?];
+        let first = file(s, 0)?;
+        let mut paths = vec![first.as_path()];
+        let second;
+        if !super::convert::is_nullish(&s.arg(1)) {
+            second = file(s, 1)?;
+            paths.push(second.as_path());
+        }
         let o = opts_at(s, 2)?;
         let mut settings = json!({});
-        for key in ["max_tokens", "contexts", "prefill_chunk", "reserve_mb", "parked_mb"] {
+        for key in [
+            "max_tokens",
+            "contexts",
+            "prefill_chunk",
+            "reserve_mb",
+            "parked_mb",
+            "mtp_drafts",
+        ] {
             if let Some(v) = get_num(s, o.as_ref(), key)? {
                 settings[key] = json!(v)
             }
         }
-        if let Some(v) = get_string(s, o.as_ref(), "second_device")? {
-            settings["second_device"] = json!(v)
+        for key in ["second_device", "expert_quant"] {
+            if let Some(v) = get_string(s, o.as_ref(), key)? {
+                settings[key] = json!(v);
+            }
         }
         let (cfg, plan) = placement::plan(&settings, &ml.env.device, &ml.env.others)?;
         if let Some(why) = plan.refused {
@@ -147,11 +162,11 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             gpus.push(json!({"device":name,"bytes":plan.second_used,"movable":0,"steps":0,"back":0}));
         }
         let mapped = if crate::weights::gguf::maps(ml.env.map_weights) {
-            placement::mapped(&plan)
+            placement::mapped(&plan, &settings)
         } else {
             0
         };
-        let body = NemoChonk::load([&paths[0], &paths[1]], cfg, ml.env.map_weights)?;
+        let body = NemoChonk::load(&paths, cfg, ml.env.map_weights)?;
         let model = Model {
             body,
             plan: plan.text,
@@ -243,12 +258,12 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         let history = ids_at(s, 1, "NemoChonkContext.step history")?;
         let o = opts_at(s, 2)?;
         let opts = super::generate::sample_options(s, o.as_ref())?;
+        let drafts = get_num(s, o.as_ref(), "drafts")?.unwrap_or(0.);
+        if !(0.0..=3.0).contains(&drafts) || drafts.fract() != 0. {
+            return Err(Fail::Range("NemoChonk drafts must be an integer in 0..=3".into()));
+        }
         let ids = sequence(s)?.with(false, |model, state| {
-            let logits = model
-                .prefill(&mut state.ctx, &[anchor], || false)?
-                .ok_or_else(|| Fail::Error("interrupted NemoChonk step".into()))?;
-            let logits = crate::tensor::Tensor::from_candle(logits).map_err(|e| Fail::Error(e.to_string()))?;
-            Ok(state.rng.sample(&logits, &opts, &[&history])?)
+            Ok(model.step(&mut state.ctx, &history, anchor, &opts, &mut state.rng, drafts as usize)?)
         })?;
         value_array(s, ids.into_iter().map(|id| Value::from(id as f64)).collect())
     })?;

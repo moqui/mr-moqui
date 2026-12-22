@@ -97,5 +97,11 @@ fn cache_growth_and_branch_writes_preserve_history() -> Result<()> {
     );
     let rows = grown.index.narrow(0, 0, 2)?.to_vec2::<f32>()?;
     assert_eq!([rows[0][0], rows[1][0]], [4., 0.]);
+    // Verification crossed a growth boundary and the last guess was
+    // rejected. Only the length rewinds. Parking still charges the buffer.
+    state.len = CHUNK + 1;
+    state.truncate(CHUNK)?;
+    assert_eq!(state.bytes(), 2 * branch.bytes());
+    assert!(state.truncate(CHUNK + 1).is_err());
     Ok(())
 }

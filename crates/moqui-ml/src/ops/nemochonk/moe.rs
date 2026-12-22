@@ -14,7 +14,7 @@
 
 //! The routed path reads the residual before attention, the shared path after.
 //! Score bias chooses experts but does not enter the normalized mixture.
-use super::{Read, Weights};
+use super::Weights;
 use candle_core::{quantized::QMatMul, Device, Module, Result, Tensor};
 use candle_nn::ops::rms_norm;
 
@@ -70,7 +70,6 @@ impl Dense {
 }
 
 pub(super) struct Routed {
-    pub read: Read,
     router: Tensor,
     bias: Vec<f32>,
     latent_down: QMatMul,
@@ -107,7 +106,6 @@ impl Routed {
     pub fn load(w: &mut Weights<'_>, i: usize, device: &Device) -> Result<Self> {
         let p = |key: &str| format!("blk.{i}.{key}.weight");
         Ok(Self {
-            read: Read::load(w, i, "moe", "ffn_pre_exp")?,
             router: w.tensor(&p("ffn_gate_inp"))?.reshape((512, 3072))?.t()?.contiguous()?,
             bias: w
                 .tensor(&format!("blk.{i}.exp_probs_b.bias"))?

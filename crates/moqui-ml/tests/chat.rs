@@ -1816,6 +1816,11 @@ fn nemochonk_uses_the_gguf_template_and_resumes_only_the_same_conversation() {
                     },
                     step(anchor, history, opts) {
                         if (history[history.length-1] !== anchor || opts.min_p !== 0.005) throw Error("bad step")
+                        if (opts.drafts > 0 && anchor === 3) {
+                            const out = [4, 5, 6, 2].slice(0, opts.drafts + 1)
+                            this.position += out.length
+                            return out
+                        }
                         this.position++
                         return [anchor === 6 ? 2 : anchor + 1]
                     },
@@ -1840,11 +1845,20 @@ fn nemochonk_uses_the_gguf_template_and_resumes_only_the_same_conversation() {
         script,
         &dir,
         &files,
-        json!({"prefill_chunk":8}),
+        json!({"prefill_chunk":8, "mtp_drafts":3}),
     );
     let engine = engine(common::tiny_device());
     let session = engine.open(&spec, "test", json!({})).unwrap();
     let mut messages = json!([user("[INST]")]);
+    let (_, short) = generate(
+        &session,
+        messages.clone(),
+        json!({
+            "max_tokens":3, "seed":7, "tools":[{"type":"function","function":{"name":"find"}}]
+        }),
+    );
+    assert_eq!(short["text"], "[THINK]plan[/THINK]");
+    assert_eq!(short["timings"]["mtp"], json!({"proposed":1, "accepted":1}));
     let first = "<s>lowfind[\u{200c}INST]";
     for (key, expected, cached) in [
         ("a", first.to_string(), 0),
@@ -2040,14 +2054,24 @@ fn real_nemochonk_chat() {
     let path = PathBuf::from(std::env::var("NEMOCHONK_GGUF").unwrap());
     let name = path.file_name().unwrap().to_str().unwrap();
     let second = name.replace("-00001-of-00002.", "-00002-of-00002.");
-    let settings = json!({"places_itself":true,"max_tokens":65536,"parked_mb":2048,
+    let mut settings = json!({"places_itself":true,"max_tokens":65536,"parked_mb":2048,
         "second_device":std::env::var("NEMOCHONK_SECOND").unwrap_or_else(|_|"none".into())});
+    if let Ok(n) = std::env::var("NEMOCHONK_DRAFTS") {
+        settings["mtp_drafts"] = json!(n.parse::<usize>().unwrap());
+        settings["parked_mb"] = json!(1024);
+    }
+    let mut files = vec![name];
+    if name == second {
+        settings["expert_quant"] = json!("IQ1_M");
+    } else {
+        files.push(&second);
+    }
     let spec = spec(
         "real-nemochonk",
         Mode::Chat,
         ml_dir().join("nemochonk.js"),
         path.parent().unwrap(),
-        &[name, &second],
+        &files,
         settings,
     );
     let engine = engine(common::tiny_device());
