@@ -62,3 +62,6 @@ permission the demo data neither ends nor names there.
 
 `test/Demo.spec.js` checks the security rows and what John Doe may still do, calls each guarded account service, and
 checks that WebDAV and SFTP are off. It is in the regression suite, which `./moq test-framework` runs.
+
+`hemp/` has these restrictions as requirement statements, with the story of a demo's visitor
+([Dev-AIDE](../../../../docs/tools/Dev-AIDE.md)).

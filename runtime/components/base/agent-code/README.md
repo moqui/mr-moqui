@@ -12,6 +12,7 @@ What is here:
   are sealed), the `AGENT_CODE_APP` artifact group and the effect and cleanup jobs.
 - `service/org/moqui/code/`: the service definitions. The code is the Rust crate
   [crates/moqui-code](../../../../crates/moqui-code); `settings-schema.json` is the settings schema it reads.
+- `hemp/`: what is built so far as a HEMP set ([Dev-AIDE](../../../../docs/tools/Dev-AIDE.md)).
 - The socket `/agentws` and `GET /.well-known/moqui/agent-code` are the host's (`crates/moqui-host/src/agentws.rs`).
   They are on where the `/agentws` endpoint of the webroot webapp is (`enabled`: `true`, `false`, or `dev`, the
   default, for a dev instance only).

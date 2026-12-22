@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     (TerminalWeb.js): options, sessions, open, rename and close; posts need the session's token. They are view actions
     of this screen, which every user may see: each service works on the caller's own sessions and checks what a kind
     needs itself. -->
+<!-- hemp: webroot:outline/TerminalPage -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="true" default-menu-title="Terminal UI" default-menu-include="false" render-modes="qvue,tui,html,qvt" server-static="qvue">
     <transition name="options" read-only="true" begin-transaction="false">

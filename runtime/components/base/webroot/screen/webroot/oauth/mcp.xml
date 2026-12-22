@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     authorizeConfirm, the user's answer, a POST with the session's token: Allow (with the password and code when the
     sign-in is not recent), Deny, a code sent for the confirmation, or a sign-out and sign-in again.
     The services send the pages and redirects; no page here is ever framed. -->
+<!-- hemp: webroot:outline/ConfirmAgain -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" track-artifact-hit="false" default-menu-include="false">
 

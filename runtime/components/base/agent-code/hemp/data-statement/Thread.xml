@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Thread" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>A conversation of the agents (framework:data-statement/AgentConversation) with what Agent Code
+        adds.</description>
+    <statement id="d4oym">
+        <text>For each user of a thread, whether it is pinned, set aside, settled and read is on record.</text>
+        <link type="designs" ref="story/CodeWithAgents#a2x4e"/>
+        <link type="designs" ref="story/CodeWithAgents#a8fub"/>
+        <link type="implements" artifact="entity:moqui.agent.code.AgentConversationUser"/>
+    </statement>
+    <statement id="dte1i">
+        <text>A thread may have any number of tags.</text>
+        <link type="designs" ref="story/CodeWithAgents#a2x4e"/>
+        <link type="implements" artifact="entity:moqui.agent.code.AgentConversationTag"/>
+    </statement>
+    <statement id="drcb8">
+        <text>Each command that was carried out has a receipt, kept for seven days.</text>
+        <link type="designs" ref="story/CodeWithAgents#agivm"/>
+        <link type="implements" artifact="entity:moqui.agent.code.AgentCodeCommand"/>
+    </statement>
+    <statement id="du35v">
+        <text>Each change of a thread has a number, higher than the one before.</text>
+        <link type="designs" ref="story/CodeWithAgents#a8fub"/>
+        <link type="implements" artifact="entity:moqui.agent.code.AgentCodeChange"/>
+    </statement>
+    <statement id="d7p59">
+        <text>A command may leave work to be done after it, with how often it was tried.</text>
+        <link type="designs" ref="story/CodeWithAgents#acmzc"/>
+        <link type="implements" artifact="entity:moqui.agent.code.AgentCodeEffect"/>
+    </statement>
+</data-concept>

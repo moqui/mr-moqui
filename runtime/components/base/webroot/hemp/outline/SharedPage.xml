@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Shared page" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What a link opens for someone with no account: a file, a call, a dashboard. The screen in it is the
+        application's.</description>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/PublicShell.xml"/>
+    <section id="s9286" title="Shared">
+        <element id="ecbqo" kind="label" label="What was shared">
+            <shows>that alone, with no menu and no sign-in</shows>
+            <link type="designs" ref="story/UseApplications#ajwik"/>
+            <link type="designs" ref="framework:story/FilesAndPages#al3cz"/>
+        </element>
+    </section>
+</screen-outline>

@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The demo lock-down of ADMIN (README.md). Seed, not demo: a seed load runs the tools and framework seed again and
     then this, after them, so the lock-down holds on every seed load and on a production first-run load. Each row has
     the primary key of the row it overwrites. -->
+<!-- hemp: demo:data-statement/SharedLogin#d0bg2 -->
 <entity-facade-xml type="seed">
     <!-- VIEW-only for ADMIN on the Tools and System apps, so the lock-down below cannot be undone from them, and on the
         Moqui REST API (component://tools/data/ToolsSecurityData.xml) -->

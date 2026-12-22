@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     crates/moqui-core/src/user/device.rs): nobody is signed in. The code is good once and for minutes; redeeming it puts the
     device cookie on the response and sends the browser to its route group's own path. It is the one screen outside its
     route group a registered device may open, where it says what the browser is registered as. -->
+<!-- hemp: webroot:outline/ConfirmAgain -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false" require-authentication="false" history="false">
 
@@ -58,6 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </widgets><fail-widgets>
                     <container id="login-box">
                         <label text="Enter the registration code an administrator was shown for this device. It works once, for a few minutes." type="p"/>
+                        <!-- hemp: webroot:outline/ConfirmAgain#eohf1 -->
                         <form-single name="RedeemDevice" transition="redeem">
                             <field name="code"><default-field title="Registration code"><text-line size="30"/></default-field></field>
                             <field name="submitButton"><default-field title="Register"><submit/></default-field></field>

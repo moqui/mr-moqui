@@ -32,6 +32,7 @@ component) whose actions-extend appends an entry to appSuites:
   of WebrootVue.qvt.css, the data-app-tile attributes of moqui-html.css); a tui template renders a JSON array of nodes.
 - A render mode with no template, or a template that fails (logged), shows the suite as a titled group of tiles.
 -->
+<!-- hemp: webroot:outline/ApplicationList -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="true" default-menu-include="false" default-menu-title="App List">

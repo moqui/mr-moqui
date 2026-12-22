@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Assist" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The drawer at the right of the page, or a window of its own.</description>
+    <link type="implements" artifact="screen:component://webroot/screen/webroot/assist.xml"/>
+    <link type="code" file="screen/webroot/js/WebrootAssist.js"/>
+    <link type="code" file="screen/webroot/js/WebrootAssistModes.js"/>
+    <section id="shkfd" title="Header">
+        <element id="e000a" kind="button" label="History">
+            <shows>the user's conversations, found by words, by record or by what still runs or waits</shows>
+            <interaction>conversation renamed, attached to the record, exported or archived</interaction>
+            <link type="designs" ref="story/WorkWithAssist#avokr"/>
+            <link type="designs" ref="story/WorkWithAssist#ai8d9"/>
+        </element>
+        <element id="eu5pz" kind="button" label="Tasks">
+            <shows>what waits for the user, in any conversation</shows>
+            <link type="designs" ref="story/WorkWithAssist#afmph"/>
+        </element>
+        <element id="eb77i" kind="button" label="Follow on this page">
+            <response>the page opens the screens the Agent works in and shows what it fills in</response>
+            <link type="designs" ref="story/WorkWithAssist#a93ok"/>
+        </element>
+        <element id="ed5qr" kind="form" label="Settings">
+            <shows>what the Agent remembers, and the choices for it</shows>
+            <link type="designs" ref="story/WorkWithAssist#awion"/>
+            <link type="designs" ref="framework:story/AgentWork#afcwe"/>
+        </element>
+    </section>
+    <section id="sjk6t" title="Conversation">
+        <element id="ekumm" kind="label" label="Answer">
+            <shows>the text, and a line for each thing the Agent looked at or did</shows>
+            <link type="designs" ref="story/WorkWithAssist#afuj1"/>
+            <link type="designs" ref="story/WorkWithAssist#ai6pk"/>
+            <link type="designs" ref="framework:story/AgentWork#awdi6"/>
+        </element>
+        <element id="ein10" kind="form" label="Question">
+            <link type="designs" ref="story/WorkWithAssist#a20pi"/>
+        </element>
+        <element id="eujc1" kind="form" label="Approval">
+            <shows>what would be changed, with a preview</shows>
+            <interaction>approved, changed first, or refused with a reason</interaction>
+            <response>the Agent goes on with the answer; what can be taken back has a button for it</response>
+            <link type="designs" ref="story/WorkWithAssist#acrlf"/>
+            <link type="designs" ref="story/WorkWithAssist#a06yw"/>
+            <link type="designs" ref="story/WorkWithAssist#avmii"/>
+            <link type="designs" ref="framework:story/AgentWork#a642u"/>
+        </element>
+        <element id="eikwc" kind="button" label="Edit in screen">
+            <response>the filled form opens on the user's page for them to save</response>
+            <link type="designs" ref="story/WorkWithAssist#a4i52"/>
+        </element>
+    </section>
+    <section id="ssbzm" title="Message">
+        <element id="enmw9" kind="form" label="Ask">
+            <shows>/ for commands and @ for records; files, pictures and voice</shows>
+            <link type="designs" ref="story/WorkWithAssist#aakbt"/>
+            <link type="designs" ref="framework:story/AgentWork#a2x1u"/>
+        </element>
+        <element id="e0ox0" kind="button" label="Mode">
+            <link type="designs" ref="story/WorkWithAssist#ab82z"/>
+        </element>
+        <element id="e453d" kind="button" label="Stop">
+            <link type="designs" ref="story/WorkWithAssist#anbuz"/>
+            <link type="designs" ref="framework:story/AgentWork#a289l"/>
+        </element>
+    </section>
+</screen-outline>

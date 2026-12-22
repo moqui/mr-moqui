@@ -29,6 +29,7 @@
  * qvt.registerLate. The shell root calls moqui.assist.start(root) once mounted. Its tests are
  * test/client/WebrootAssist.spec.js: nothing here touches the page until start.
  */
+// hemp: webroot:outline/AssistDrawer
 (function (root) {
     "use strict";
 

@@ -34,6 +34,7 @@
  * Loaded after MoquiLib.js and before WebrootVue.qvt.js (qapps.xml) for a signed-in user when the server serves the
  * socket; its components go in moqui.qvtComponents.
  */
+// hemp: webroot:outline/TerminalPage
 (function (root) {
     "use strict";
     const moqui = (root.moqui = root.moqui || {});
