@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <render-mode><text type="html"><![CDATA[
             <main class="error-page">
-                <h1><i class="fa fa-clock-o text-danger"></i> Too Many Requests (${errorCode})</h1>
+                <h1><i class="fa fa-clock-o text-danger"></i> Too Many Requests (${html(errorCode)})</h1>
                 <p class="text-danger">${html(errorMessage)}</p>
                 <p class="actions">
                 <a data-btn="primary" data-size="lg" href="${sri.buildUrl("/").url}">Go Home</a>
