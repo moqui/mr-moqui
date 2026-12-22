@@ -979,6 +979,10 @@ dot products on the CPU for all but IQ1_M (IQ4_XS and IQ4_NL as well). The GSQ-R
   i-quants have no expert-major prompt kernel (`moe_x86` has the K-quants), and decode is held by the grid types' dot
   products (llama.cpp's own x86 forms are these). Open: an expert-major kernel for the i-quants, and NEON forms.
 
+**Vulkan retest, 2026-12-21.** See [Qwen4 on Vulkan after the Glimmer changes](Vulkan-Qwen4.md)
+for the same GSQ-RCO IQ3_S file on these cards, including the earlier and current Candle builds,
+llama.cpp, FP8, drafting, Assist and an experimental two-GPU prompt pipeline.
+
 ### The catalog and the store
 
 - **The engram is downloaded once.** Today each variant is its own catalog entry with its own files, so the engram (the
