@@ -226,13 +226,8 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         let projector = get_string(s, o.as_ref(), "vision")?
             .map(|name| weights::inside(ml, &weights::resolve(ml, &name)))
             .transpose()?;
-        let (mut cfg, mut plan) = placement::plan(
-            &settings,
-            &ml.env.device,
-            &ml.env.others,
-            draft.is_some(),
-            projector.is_some(),
-        )?;
+        let mut sizes = placement::Sizes::read(&body, draft.as_deref(), projector.as_deref(), &ml.env.device);
+        let (mut cfg, mut plan) = placement::plan(&settings, &ml.env.device, &ml.env.others, &sizes)?;
         if let Some(why) = plan.refused {
             return Err(Fail::Error(why));
         }
@@ -248,7 +243,8 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
                 Ok(v) => Some(v),
                 Err(e) => {
                     warning(&e.to_string());
-                    (cfg, plan) = placement::plan(&settings, &ml.env.device, &ml.env.others, draft.is_some(), false)?;
+                    sizes.omit_vision();
+                    (cfg, plan) = placement::plan(&settings, &ml.env.device, &ml.env.others, &sizes)?;
                     if let Some(why) = plan.refused {
                         return Err(Fail::Error(why));
                     }
@@ -257,12 +253,8 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             },
         };
         cfg.map_weights = ml.env.map_weights;
-        let mapped_bytes: u64 = if cfg.map_weights && cfg.device.is_cpu() {
-            std::iter::once(&body)
-                .chain(draft.iter())
-                .chain(projector.iter().filter(|_| vision.is_some()))
-                .filter_map(|p| moqui_ml_meta::store::gguf::quantized_bytes(p))
-                .sum()
+        let mapped_bytes = if crate::weights::gguf::maps(cfg.map_weights) {
+            sizes.mapped_bytes(vision.is_some())
         } else {
             0
         };

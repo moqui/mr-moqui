@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Muse Glimmer 1.5 (plans/Remaining-Work.md GL1). Keep the GGUF's Q4_K weights compressed, with whole decoder
+//! Muse Glimmer 1.5 (plans/Remaining-Work.md GL1). Keep the GGUF's quantized weights compressed, with whole decoder
 //! layers on the second GPU where needed. Local layers use interleaved rotary positions, global layers use none.
 //! The GGUF has already folded the offsets and the query/key scaling into the norm weights.
 
@@ -260,7 +260,7 @@ impl Layer {
 impl Glimmer {
     pub fn load(path: &Path, config: Config) -> Result<Self> {
         let mut file = File::open(path, &config.device, config.map_weights)?;
-        file.target(config).map_err(|e| Error::format(path, e))
+        file.target(config, path).map_err(|e| Error::format(path, e))
     }
 
     pub fn context(&self) -> Result<Context> {
@@ -526,10 +526,18 @@ impl Glimmer {
         self.logits(h, all)
     }
 
+    fn token_rows(&self, ids: &[u32], device: &Device) -> CandleResult<Tensor> {
+        let source = match &self.embed {
+            QMatMul::QTensor(t) => t.device(),
+            QMatMul::Tensor(t) | QMatMul::TensorF16(t) => t.device().clone(),
+        };
+        let tokens = Tensor::from_slice(ids, ids.len(), &source)?;
+        self.embed.embedding(&tokens)?.to_device(device)
+    }
+
     fn embeddings(&self, ids: &[u32]) -> CandleResult<Tensor> {
         let first = &self.layers[0].device;
-        let tokens = Tensor::from_slice(ids, ids.len(), first)?;
-        let x = self.embed.embedding(&tokens)?;
+        let x = self.token_rows(ids, first)?;
         rms_norm(&x, &Tensor::ones(self.shape.d, DType::F32, first)?, self.shape.eps)
     }
 

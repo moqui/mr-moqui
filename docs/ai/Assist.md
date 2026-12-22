@@ -3415,8 +3415,9 @@ A shipped agent (`isSystem`) can be changed; loading the seed again puts its val
 
 ### Native Glimmer and the llama.cpp reference
 
-Use the development profile `glimmer` for `muse-glimmer-1.5-30b-int4` on the built-in helper.
-The separate `muse-glimmer` profile still targets llama.cpp on loopback port 8080. Both use low
+On the built-in helper, use the development profile `glimmer` for `muse-glimmer-1.5-30b-int4`
+or `glimmer-iq3` for `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs`. The separate `muse-glimmer`
+profile targets llama.cpp on loopback port 8080. All three use low
 effort for `none`. Keep a separately validated Auto-approve judge. Good tool-use results alone do
 not clear the two prior failures on the leakage gate.
 
@@ -3428,7 +3429,7 @@ moqui test tools --agents --spec assist --llm-profile glimmer --reasoning low --
 moqui test tools --agents --spec images --llm-profile glimmer --reasoning low --seed 7
 ```
 
-Both profiles record seeds 7, 8 and 9 for the three Assist runs. Native Glimmer accepts unsigned
+Each profile records seeds 7, 8 and 9 for the three Assist runs. Native Glimmer accepts unsigned
 32-bit seeds. Check each transcript header to confirm the effective seed. The samplers and
 verification kernels differ across engines, so matching seeds can still produce different text.
 The images run needs the matching projector. Inspect each call's first-token time, decode rate

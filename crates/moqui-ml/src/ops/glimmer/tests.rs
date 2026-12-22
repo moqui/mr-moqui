@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Regression checks for Glimmer's rolling cache, plus opt-in checks with Meta's quantized GGUF (GL1).
+//! Regression checks for Glimmer's rolling cache, plus opt-in checks with Meta and DASLab GGUFs (GL1).
 use super::*;
 
 #[test]
@@ -63,7 +63,7 @@ fn rejection_at_window_rollover_restores_every_previous_key() {
 }
 
 #[test]
-#[ignore = "acceptance: the 15.7 GB Glimmer target, GLIMMER_GGUF and optional GLIMMER_DEVICE"]
+#[ignore = "acceptance: the Meta or DASLab Glimmer target, GLIMMER_GGUF and optional GLIMMER_DEVICE"]
 fn real_glimmer() {
     let path = std::env::var("GLIMMER_GGUF").unwrap();
     let mut cfg = Config {
@@ -124,17 +124,41 @@ fn real_glimmer() {
     if input == "The capital of France is" {
         assert_eq!(ids, [200000, 954, 7963, 323, 11698, 373]);
     }
-    // llama.cpp 08c00f2 on Meta's Q4_K weights, full prompt with eight single-token greedy steps.
+    // llama.cpp 08c00f2, full prompt and eight single-token greedy steps. CPU except where noted.
+    // The DASLab file gives a different completion on the short prompt.
+    let daslab = path.ends_with("Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf");
+    let paris = [13796, 26, 589, 7963, 323, 11698, 373, 13796];
     let reference = if input == "The capital of France is" {
-        Some([17.8, 18.2741, 15.9765, 18.3388, 19.481, 17.0811, 19.4926, 18.6187])
+        if daslab {
+            Some((
+                [13796, 26, 589, 7963, 323, 26049, 373, 30827],
+                [17.6172, 18.0341, 15.9265, 18.2084, 19.3195, 16.8574, 19.1834, 16.9632],
+            ))
+        } else {
+            Some((
+                paris,
+                [17.8, 18.2741, 15.9765, 18.3388, 19.481, 17.0811, 19.4926, 18.6187],
+            ))
+        }
     } else if input == format!("{} The capital of France is", " A".repeat(2048)) {
         assert_eq!(ids.len(), 2054);
-        Some([17.4817, 18.2746, 16.8207, 17.566, 19.1542, 17.5955, 19.1485, 17.0896])
+        Some((
+            paris,
+            if daslab && model.config.device.is_vulkan() {
+                // llama.cpp Vulkan, 5070 Ti, all layers offloaded, ubatch 512. On this repeated
+                // prompt the sixth winning logit is sensitive to precision across the window.
+                [17.3189, 18.2451, 17.8232, 18.0336, 18.9759, 16.7729, 18.874, 17.5592]
+            } else if daslab {
+                [17.3463, 18.1959, 17.7206, 18.09, 18.9669, 16.9791, 18.8855, 17.5211]
+            } else {
+                [17.4817, 18.2746, 16.8207, 17.566, 19.1542, 17.5955, 19.1485, 17.0896]
+            },
+        ))
     } else {
         None
     };
-    if let Some(reference) = reference {
-        assert_eq!(output, [13796, 26, 589, 7963, 323, 11698, 373, 13796]);
+    if let Some((tokens, reference)) = reference {
+        assert_eq!(output, tokens);
         for (score, expected) in scores.iter().zip(reference) {
             assert!((score - expected).abs() < 0.25, "{score} vs {expected}");
         }
@@ -240,9 +264,11 @@ fn int4_pages_commit_only_the_verified_rows_and_preserve_a_native_tail() {
 #[test]
 fn only_global_cache_scales_with_context() {
     use serde_json::json;
+    let missing = Path::new("");
+    let sizes = placement::Sizes::read(missing, Some(missing), Some(missing), &crate::tensor::Device::Cpu);
     let plan = |tokens: u64, kv: &str| {
         let conf = json!({"max_tokens":tokens,"contexts":2,"kv_cache":kv});
-        let (_, report) = placement::plan(&conf, &crate::tensor::Device::Cpu, &[], true, true).unwrap();
+        let (_, report) = placement::plan(&conf, &crate::tensor::Device::Cpu, &[], &sizes).unwrap();
         assert_eq!(report.device_layers, 52);
         assert_eq!(report.contexts, 2);
         report.glimmer.unwrap().remove(0)
@@ -261,7 +287,7 @@ fn only_global_cache_scales_with_context() {
         json!({"kv_cache":"unknown"}),
         json!({"kv_cache":"fp8"}),
     ] {
-        assert!(placement::plan(&bad, &crate::tensor::Device::Cpu, &[], false, false).is_err());
+        assert!(placement::plan(&bad, &crate::tensor::Device::Cpu, &[], &sizes).is_err());
     }
 }
 
@@ -413,14 +439,17 @@ fn million_token_global_cache() -> CandleResult<()> {
     let fp8 = std::env::var_os("GLIMMER_FP8").is_some();
     let kv = if fp8 { "fp8" } else { "int4" };
     let options = serde_json::json!({"max_tokens":N,"kv_cache":kv,"layer_split":"primary"});
-    let (cfg, plan) = placement::plan(&options, &dev, &[], true, false).unwrap();
+    let body = std::env::var("GLIMMER_GGUF").unwrap();
+    let draft = std::env::var("GLIMMER_DRAFT").unwrap();
+    let sizes = placement::Sizes::read(Path::new(&body), Some(Path::new(&draft)), None, &dev);
+    let (cfg, plan) = placement::plan(&options, &dev, &[], &sizes).unwrap();
     assert!(plan.refused.is_none(), "{:?}", plan.refused);
     eprintln!("{}", plan.text);
     let chunk = cfg.chunk;
     assert_eq!(N % chunk, 0);
-    let model = Glimmer::load(Path::new(&std::env::var("GLIMMER_GGUF").unwrap()), cfg)
+    let model = Glimmer::load(Path::new(&body), cfg)
         .unwrap()
-        .with_draft(Path::new(&std::env::var("GLIMMER_DRAFT").unwrap()))
+        .with_draft(Path::new(&draft))
         .unwrap();
     let mut ctx = model.context().unwrap();
     let globals = ctx

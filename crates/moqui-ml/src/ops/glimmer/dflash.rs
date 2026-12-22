@@ -261,8 +261,7 @@ impl Draft {
         let mut tokens = vec![self.mask; n];
         tokens[0] = anchor;
         let dev = &model.config.device;
-        let ids = Tensor::from_vec(tokens, n, &model.layers[0].device)?;
-        let mut h = model.embed.embedding(&ids)?.to_device(dev)?;
+        let mut h = model.token_rows(&tokens, dev)?;
         let turns = Turns::new(ctx.position, n, model.shape, dev)?;
         for (block, cache) in self.layers.iter().zip(&mut ctx.draft) {
             h = block.forward(&h, &turns, cache, ctx.position)?;

@@ -254,6 +254,7 @@ impl SeedBase {
             && matches!(
                 model.name.as_str(),
                 "muse-glimmer-1.5-30b-int4"
+                    | "muse-glimmer-1.5-30b-gsq-rco-iq3_xxs"
                     | "qwen4-35b-a3b-ud-q4_k_xl"
                     | "qwen4-35b-a3b-ud-iq4_nl"
                     | "qwen4-35b-a3b-ud-q3_k_xl"

@@ -185,6 +185,19 @@ fn the_quantized_bytes_are_the_tables_quantized_tensors() {
     assert_eq!(quantized_bytes_except(&path, &["k", "x"]), Some(1024 / 32 * 34));
 }
 
+#[test]
+fn glimmer_mixed_quantization_counts_iq1_s_and_q2_0_but_skips_dense_embeddings() {
+    let dir = Scratch::new("gguf-glimmer");
+    let tensors: [(&str, &[u64], u32); 3] = [
+        ("token_embd.weight", &[256, 2], 30),
+        ("blk.0.attn_q.weight", &[256, 3], 19),
+        ("blk.1.ffn_up.weight", &[64, 2], 42),
+    ];
+    let path = dir.write("glimmer.gguf", &with_tensors(3, &[], &tensors, 4096));
+    assert_eq!(quantized_bytes(&path), Some(3 * 50 + 2 * 18));
+    assert_eq!(quantized_bytes_except(&path, &["blk.1.ffn_up.weight"]), Some(3 * 50));
+}
+
 /// A crafted or foreign table is refused, never read past the file nor counted past it.
 #[test]
 fn a_bad_table_is_refused_and_the_count_held_to_the_files_size() {

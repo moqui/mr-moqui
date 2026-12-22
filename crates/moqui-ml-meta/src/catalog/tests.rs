@@ -435,16 +435,38 @@ fn glimmer_pins_a_target_drafter_and_optional_vision_with_a_usage_notice() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../runtime/components/base/framework/ml/catalog.json");
     let catalog = Catalog::parse(&std::fs::read_to_string(path).unwrap(), "framework").unwrap();
-    let m = catalog.get("muse-glimmer-1.5-30b-int4").expect("Glimmer");
-    assert_eq!(m.download_bytes(), 15_686_273_440 + 1_883_980_192);
-    assert_eq!(m.files.len(), 2);
-    assert!(m.files[1].path.starts_with("dflash-"));
-    assert!(m.vision.as_ref().unwrap().path.starts_with("mmproj-"));
-    assert!(m.notice.as_deref().unwrap().contains("USAGE_POLICY.md"));
-    let levels = &m.agent.as_ref().unwrap().reasoning;
-    assert_eq!(levels["none"]["reasoning_effort"], "low");
-    assert_eq!(levels["medium"]["reasoning_effort"], "medium");
-    assert_eq!(levels["max"]["reasoning_effort"], "xhigh");
-    assert_eq!(m.settings["drafts"], 15);
-    assert_eq!(m.settings["kv_cache"], "auto");
+    for (id, target, draft, vision, bytes) in [
+        (
+            "muse-glimmer-1.5-30b-int4",
+            "INT4-Q4_K",
+            "INT4-Q4_K",
+            "INT4",
+            15_686_273_440 + 1_883_980_192,
+        ),
+        (
+            "muse-glimmer-1.5-30b-gsq-rco-iq3_xxs",
+            "GSQ-RCO-IQ3_XXS",
+            "Q4_K",
+            "BF16",
+            12_627_774_976 + 1_645_665_280,
+        ),
+    ] {
+        let m = catalog.get(id).expect("Glimmer");
+        assert_eq!(m.comparison_group.as_deref(), Some("muse-glimmer-1.5-30b"));
+        assert_eq!(m.download_bytes(), bytes);
+        assert_eq!(m.files.len(), 2);
+        assert_eq!(m.files[0].path, format!("Muse-Glimmer-1.5-30B-{target}.gguf"));
+        assert_eq!(m.files[1].path, format!("dflash-Muse-Glimmer-1.5-30B-{draft}.gguf"));
+        assert_eq!(
+            m.vision.as_ref().unwrap().path,
+            format!("mmproj-Muse-Glimmer-1.5-30B-{vision}.gguf")
+        );
+        assert!(m.notice.as_deref().unwrap().contains("USAGE_POLICY.md"));
+        let levels = &m.agent.as_ref().unwrap().reasoning;
+        assert_eq!(levels["none"]["reasoning_effort"], "low");
+        assert_eq!(levels["medium"]["reasoning_effort"], "medium");
+        assert_eq!(levels["max"]["reasoning_effort"], "xhigh");
+        assert_eq!(m.settings["drafts"], 15);
+        assert_eq!(m.settings["kv_cache"], "auto");
+    }
 }

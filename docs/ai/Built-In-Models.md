@@ -85,8 +85,8 @@ is logged and skipped, and the others are kept. A file that is not JSON, or has 
 
 ## The framework's models
 
-`runtime/components/base/framework/ml/catalog.json` lists the Qwen3 defaults (plans §2.3, D30 to D32), each at its
-pinned revision with only the files its script reads:
+`runtime/components/base/framework/ml/catalog.json` lists the Qwen and Glimmer models. Each entry pins
+a revision and names the files its script reads.
 
 | Id | Mode | Script | Settings |
 | --- | --- | --- | --- |
@@ -98,6 +98,8 @@ pinned revision with only the files its script reads:
 | `qwen3-tts-1.7b-customvoice` | `tts` | `qwen3_tts.js` | the 0.6B's: Qwen3-TTS-12Hz-1.7B-CustomVoice, more natural, 4.5 GB on a GPU at bf16 with its codec at f32; the family `qwen3-tts`'s GPU variant (`devices` `["gpu"]`) on candle's CUDA and Vulkan (`keeps_up_on` `["cpu", "cuda", "vulkan"]`: on candle's Vulkan RTF 0.32 on an RTX 5070 Ti, on an M1 Pro's Metal 1.08 alone) |
 | `qwen3-1.7b-q8_0` | `chat` | `chat.js` | `max_tokens` (8192: the context, held to the file's 40960), `temperature` (0.7), `top_p` (0.8), `top_k` (20): Qwen's own GGUF (`Qwen/Qwen3-1.7B-GGUF`), 1.8 GB |
 | `qwen3-4b-q4_k_m` | `chat` | `chat.js` | the same; `Qwen/Qwen3-4B-GGUF`'s Q4_K_M, 2.5 GB |
+| `muse-glimmer-1.5-30b-int4` | `chat` | `glimmer.js` | [Meta INT4](#muse-glimmer-15-30b) with `max_tokens` 131072, `contexts` 1, `kv_cache` auto and `drafts` 15 |
+| `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` | `chat` | `glimmer.js` | [ISTA-DASLab IQ3_XXS](#muse-glimmer-15-30b) with the same settings, a Q4_K drafter and optional BF16 projector |
 | `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (2), `top_k` (20), `parked_mb` (none: the conf's `ml@parked-mb`, 8192), `prefixes` (8), `batches` (the sessions share the model), and the other sampling settings by thinking or not, with no `contexts` (its plan chooses them: the callers served at once, each on a context of its own); its placement, cache and sampling settings offered on its Set up page: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`, `keeps_up_on` `["cuda"]`) |
 | `qwen4-35b-a3b-ud-iq4_nl` | `chat` | `qwen4.js` | the same, with `max_tokens` 65536, `kv_cache` fp8, `mtp_drafts` 0 and `parked_mb` 2048, and `contexts` 1 (its GPU's memory is the system's RAM, so the plan chooses no more): Unsloth's UD-IQ4_NL (a body of 21.6 GB and the same engram), for a Mac with 32 GB of memory, on its GPU by Metal (`keeps_up_on` `["metal"]`) |
 | `qwen4-35b-a3b-ud-q3_k_xl` | `chat` | `qwen4.js` | the UD-IQ4_NL entry's: Unsloth's UD-Q3_K_XL (a body of 19.4 GB and the same engram), in 2 GB less memory at the same speed |
@@ -292,10 +294,22 @@ the dev profile builds gemm with debug assertions, which make its matmul about e
 ### Muse Glimmer 1.5 30B
 
 Read the [Muse Glimmer usage policy](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B/blob/main/USAGE_POLICY.md)
-before downloading. The catalog ID is `muse-glimmer-1.5-30b-int4`. The target and DFlash2 GGUFs
-belong together. To use existing files select their directory with **Use in place**. The optional
-`mmproj-Muse-Glimmer-1.5-30B-INT4.gguf` adds still-image input. Keep a text-only installation
-when no matching projector is available. The helper accepts neither video nor audio for this model.
+before downloading. Keep the target and its matching DFlash2 GGUF together. Select their directory
+with **Use in place** to use existing files. Each row lists the suffixes after
+`Muse-Glimmer-1.5-30B-`, `dflash-Muse-Glimmer-1.5-30B-` and `mmproj-Muse-Glimmer-1.5-30B-`.
+
+| Catalog ID | Target | DFlash2 | Optional image projector |
+| --- | --- | --- | --- |
+| `muse-glimmer-1.5-30b-int4` | `INT4-Q4_K.gguf` | `INT4-Q4_K.gguf` | `INT4.gguf` |
+| `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` | `GSQ-RCO-IQ3_XXS.gguf` | `Q4_K.gguf` | `BF16.gguf` |
+
+The ISTA-DASLab target and drafter total 13.3 GiB on disk. The helper reads the 2.5 GiB BF16
+embedding table by row on the CPU. CUDA and Metal use 188 MiB extra for a lossless conversion of
+the IQ1_S and Q2_0 blocks. The placement plan measures each layer from the GGUF tensor table.
+
+The BF16 image projector adds 3.6 GiB on disk and uses about 7.2 GiB when expanded to FP32.
+Keep a text-only installation if no matching projector is available. The helper accepts still
+images, with no video or audio input for this model.
 
 The 52 layers share a pattern. Thirteen attend to the full context and 39 keep the most recent
 2,048 tokens. The `kv_cache` choice concerns only the global layers. The default `auto` uses FP16
