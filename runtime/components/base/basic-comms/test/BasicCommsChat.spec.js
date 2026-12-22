@@ -94,7 +94,7 @@ feature("a user with no party makes a room with john.doe and they talk in it", {
         roomId = made.json && made.json.chatRoomId
         const sent = post("send", {chatRoomId: roomId, body: "<p>Hello from the framework</p>", clientRef: "bc-1"})
         firstSeq = sent.json && sent.json.eventSeq
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const rail = get("chatData")
         const view = request(root, "Chat/roomView", {chatRoomId: roomId}, null)
         const forwardRooms = post("forwardRooms", {term: "Basic chat"})
@@ -140,7 +140,7 @@ feature("a send to a room the user is not in is refused with a 400, and nothing 
     when() {
         ec.user.internalLoginUser("basic.comms.chat.client")
         const refused = post("send", {chatRoomId: roomId, body: "<p>Not a member</p>", clientRef: "bc-refused-1"})
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const posted = sys(() => ec.entity.find("moqui.chat.ChatEvent").condition("chatRoomId", roomId).condition("clientRef", "bc-refused-1").count())
         return {refused, posted}
     },
@@ -154,7 +154,7 @@ feature("a send to a room the user is not in is refused with a 400, and nothing 
 
 feature("john.doe gets the app's message actions and record providers through either mount", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         if (!bossInstalled) return {skip: true}
         const own = request(webroot, "extItems/apps/BasicComms/Chat", {}, null).json
         const app = request(webroot, "extItems/apps/Comms/Chat", {}, null).json
@@ -176,14 +176,14 @@ feature("a user no app answers the record hooks for gets no record actions, and 
     when() {
         if (!bossInstalled) return {skip: true}
         // a member of the room, whom IronStone denies its Comms (a project client)
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         post("addMembers", {chatRoomId: roomId, userIds: CLIENT})
         ec.user.internalLoginUser("basic.comms.chat.client")
         const own = request(webroot, "extItems/apps/BasicComms/Chat", {}, null).json
         const prefs = get("chatData").json.prefs
         const made = post("createFrom", {chatRoomId: roomId, eventSeq: firstSeq, kind: "task"})
         const filed = post("fileOnRecord", {chatRoomId: roomId, eventSeq: firstSeq, recordEntityName: "x", recordId: "y"})
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         return {own, prefs, made, filed}
     },
     then({skip, own, prefs, made, filed}) {

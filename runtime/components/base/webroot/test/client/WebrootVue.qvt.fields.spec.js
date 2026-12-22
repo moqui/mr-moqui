@@ -6,7 +6,7 @@ spec({ server: false, timeout: 60 })
 // browser refused a completed form. Required now checks the selected value.
 feature("a required drop-down refuses an empty choice and submits a chosen one", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
             <m-form action="/staff" :fields-initial="{projectId:''}" v-slot="form">
                 <m-drop-down id="staff-project" name="projectId" label="Project" required required-manual-select v-model="form.fields.projectId"
@@ -107,7 +107,7 @@ feature("compact density draws a field that only shows a value as label and valu
 // +n control in its header shows them, and they come back as it widens.
 feature("compact fields keep their value inside the box; a list's text wraps and its columns fit its width", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1700, height: 900 } })
+        const page = browser.newPage({viewport: {width: 1700, height: 900}, settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css">
             <link rel="stylesheet" href="/libs/material-icons/material-icons.css"></head>
             <body><div id="app" style="width:2450px">

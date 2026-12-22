@@ -702,7 +702,7 @@
         close() { this._host("page.close"); }
     }
     define("browser", Object.freeze({
-        // { user, password, viewport: { width, height }, colorScheme, reducedMotion, javaScript, timeout,
+        // { user, password, viewport: { width, height }, colorScheme, reducedMotion, javaScript, timeout, settleAfterAction,
         // problems: { warnings } }; with user, the page signs in through the form at /Login (before javaScript: false
         // turns the page's scripts off).
         newPage(opts) {
@@ -712,6 +712,7 @@
                 colorScheme: o.colorScheme == null ? null : String(o.colorScheme),
                 reducedMotion: o.reducedMotion == null ? null : String(o.reducedMotion),
                 javaScript: o.javaScript == null ? null : !!o.javaScript, timeout: timeoutOf(o),
+                settleAfterAction: o.settleAfterAction !== false,
                 captureThisTab: !!o.captureThisTab, problems: o.problems || null, feature: __moquiTest.caseName || null });
             if (opened.skipped) skip(`no browser: ${opened.skipped}`);
             return new Page(opened.id);

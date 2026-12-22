@@ -38,6 +38,9 @@ const noUserAccountSecrets = (obj) => {
     return true
 }
 
+// A protected Tools screen with no data to load until a flow is selected.
+const TOOLS_PAGE = "/apps/tools/StatusFlows"
+
 // test_a01_more.py: test_view_only_cannot_open_sql_runner
 // Does not prove: that every service checks its own permission (8.2.1, a Gap); only the SQL Runner under a VIEW grant.
 feature("v5.0.0-8.3.1: a user who may view Tools is refused the SQL Runner on direct request", {
@@ -45,7 +48,7 @@ feature("v5.0.0-8.3.1: a user who may view Tools is refused the SQL Runner on di
     when() {
         const s = formSession(VIEW_USER, VIEW_PASSWORD)
         return {
-            tools: s.get("/apps/tools/Home"),
+            tools: s.get(TOOLS_PAGE),
             res: s.get("/apps/tools/SqlTui", { params: { db: "group:transactional", sql: "SELECT 1" } }),
         }
     },
@@ -66,7 +69,7 @@ feature("v5.0.0-8.3.1: a user who may view Tools is refused a service run posted
     given() { requireFixture(VIEW_USER, VIEW_PASSWORD) },
     when() {
         const s = formSession(VIEW_USER, VIEW_PASSWORD)
-        const tools = s.get("/apps/tools/Home")
+        const tools = s.get(TOOLS_PAGE)
         if (!s.token()) skip("no session token after the VIEW-only sign-in")
         const res = s.post("/apps/tools/Service/ServiceRun/run", {
             form: {
@@ -92,7 +95,7 @@ feature("v5.0.0-8.3.1: a user who may view Tools is refused a data snapshot down
     when() {
         const s = formSession(VIEW_USER, VIEW_PASSWORD)
         return {
-            tools: s.get("/apps/tools/Home"),
+            tools: s.get(TOOLS_PAGE),
             res: s.get("/apps/tools/Data/Snapshots/downloadSnapshot", { params: { filename: "anything.zip" } }),
         }
     },

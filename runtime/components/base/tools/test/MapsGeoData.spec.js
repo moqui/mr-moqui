@@ -42,7 +42,7 @@ function render(username, path, parameters) {
             .makeTest()
             .rootScreen("component://webroot/screen/webroot.xml")
             .renderMode("html")
-            .render(path, parameters || {}, null)
+            .render(path, {lastStandalone: true, ...parameters}, null)
         return {status: res.status, errors: res.errorMessages.join(" | "), output: String(res.output || "")}
     } finally {
         ec.message.clearErrors()
@@ -102,8 +102,7 @@ feature("Geo data renders its data sets, licenses and Import for an administrato
             user: render("maps.geo.scr.user", "/apps/maps/Configuration/GeoData"),
             // the Import dialog, loaded when opened: GeoNames' countries only, and every country with its estimate
             dialog: render("john.doe", "/apps/maps/Configuration/GeoData/ImportDialog", {
-                dataSetId: "GEONAMES_POSTAL",
-                lastStandalone: "true"
+                dataSetId: "GEONAMES_POSTAL"
             })
         }
     },

@@ -21,7 +21,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use super::{io_error, part_path, sha256_file, Store, StoreError};
+use super::{io_error, part_path, sha256_file, Store, StoreError, StoreLock};
 use crate::catalog::{check_id, check_relative_path, ModelFile};
 
 pub(super) fn check_dir(dir: &Path) -> Result<(), StoreError> {
@@ -47,10 +47,10 @@ fn lock_file(store: &Store, name: &str) -> Result<File, StoreError> {
 }
 
 /// A second lock outside the model directory. Removing that directory also removes the fetch lock inside it.
-pub(super) fn model_lock(store: &Store, id: &str) -> Result<File, StoreError> {
+pub(super) fn model_lock(store: &Store, id: &str) -> Result<StoreLock, StoreError> {
     let lock = lock_file(store, &format!("model-{id}"))?;
     match lock.try_lock() {
-        Ok(()) => Ok(lock),
+        Ok(()) => Ok(StoreLock(lock)),
         Err(fs::TryLockError::WouldBlock) => Err(StoreError::Busy { id: id.to_string() }),
         Err(fs::TryLockError::Error(e)) => Err(io_error(store.location())(e)),
     }
@@ -61,11 +61,11 @@ pub(super) fn hash_lock(
     file: &ModelFile,
     id: &str,
     mut waiting: impl FnMut() -> bool,
-) -> Result<File, StoreError> {
+) -> Result<StoreLock, StoreError> {
     let lock = lock_file(store, &file.sha256)?;
     loop {
         match lock.try_lock() {
-            Ok(()) => return Ok(lock),
+            Ok(()) => return Ok(StoreLock(lock)),
             Err(fs::TryLockError::WouldBlock) if waiting() => std::thread::sleep(std::time::Duration::from_millis(100)),
             Err(fs::TryLockError::WouldBlock) => return Err(StoreError::Cancelled { id: id.to_string() }),
             Err(fs::TryLockError::Error(error)) => return Err(io_error(store.location())(error)),

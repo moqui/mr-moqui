@@ -119,6 +119,28 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 #[test]
+fn catalog_memory_is_only_used_without_a_placement_from_the_helper() {
+    let scratch = Scratch::new("catalog-fit");
+    let engine = RemoteEngine::with_spawn(
+        scratch.config(),
+        scratch.conf("auto", None),
+        in_process(EngineHooks::default()),
+    );
+    let spec = scratch.spec();
+    for available in [123, 456] {
+        let report = engine.fit_report_with(&spec, || Memory {
+            total_bytes: Some(1024),
+            available_bytes: Some(available),
+        });
+        assert_eq!((report.total, report.free), (Some(1024), Some(available)));
+    }
+    assert_eq!(engine.spawns(), 0);
+    embed(&engine, &spec);
+    engine.fit_report_with(&spec, || panic!("the running helper supplies the placement"));
+    engine.shutdown();
+}
+
+#[test]
 fn an_idle_helper_is_stopped_and_started_again_at_the_next_need() {
     let scratch = Scratch::new("idle");
     // the model stays loaded once its session is let go (at 0 minutes it is unloaded then)

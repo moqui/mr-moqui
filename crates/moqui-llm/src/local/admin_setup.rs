@@ -383,7 +383,7 @@ fn variants(
         let mut settings = rows::read(facade, &candidate.id)?.unwrap_or_default();
         settings.context_length = u32::try_from(context).ok();
         let report = match &here.engine {
-            Ok(engine) => engine.preview_fit(candidate, &settings),
+            Ok(engine) => engine.preview_fit(candidate, &settings, || here.memory()),
             Err(_) => here.fit_of(&candidate.id, Some(&settings)),
         };
         let bytes = candidate.download_bytes();

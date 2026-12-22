@@ -15,12 +15,23 @@ function fullAdmin() {
     return ec.user.isInGroup("ADMIN") && !ec.user.isPermissionWithheld("INSTANCE_ADMIN") &&
         !Array.from(ec.user.withheldArtifactGroupIds() || []).length
 }
-function mayGive(groupId) {
-    const rows = protectedRows([groupId])
+function mayGiveWithRows(groupId, rows) {
     if (!rows.length || fullAdmin()) return true
     if (!ec.user.hasPermission("ADMIN_ACCESS_MANAGE") || ec.user.isPermissionWithheld("INSTANCE_ADMIN")) return false
     const withheld = new Set(ec.user.withheldArtifactGroupIds() || [])
     return ec.user.isInGroup(groupId) && !rows.some(row => withheld.has(row.artifactGroupId))
+}
+function mayGive(groupId) {
+    return mayGiveWithRows(groupId, protectedRows([groupId]))
+}
+// For a single listing, read the scopes together. Writes still call mayGive on the individual group.
+function grantableGroups(groupIds) {
+    const byGroup = new Map()
+    for (const row of protectedRows(groupIds)) {
+        if (!byGroup.has(row.userGroupId)) byGroup.set(row.userGroupId, [])
+        byGroup.get(row.userGroupId).push(row)
+    }
+    return new Set(groupIds.filter(id => mayGiveWithRows(id, byGroup.get(id) || [])))
 }
 function check(entity, value, original, operation) {
     if (fullAdmin()) return
@@ -33,4 +44,4 @@ function check(entity, value, original, operation) {
     }
     throw Object.assign(new Error("Protected authorization change refused for " + entity), ec.message.errorMark("unauthorized"))
 }
-;({check, protectedRows, mayGive, fullAdmin})
+;({check, protectedRows, mayGive, grantableGroups, fullAdmin})

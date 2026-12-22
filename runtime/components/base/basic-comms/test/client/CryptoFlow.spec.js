@@ -1,14 +1,16 @@
-// Crypto devices in two browsers (plans/archive/Comms-Framework.md §4.5, C7 core; docs/interfaces/Chat-Keys.md): john.doe and
+// Crypto devices in two browsers (plans/archive/Comms-Framework.md §4.5, C7 core; docs/interfaces/Chat-Keys.md): calls.client.c and
 // calls.client.b, who share a room (CryptoClientFixtures), each load matrix-sdk-crypto's OlmMachine (moqui.crypto,
-// js/WebrootCrypto.js), make a device and upload its keys; john.doe's page claims a one-time key of the other's device,
+// js/WebrootCrypto.js), make a device and upload its keys; calls.client.c's page claims a one-time key of the other's device,
 // Olm-encrypts a to-device event for it and sends it; the other page is woken by the push, syncs and decrypts it, and
-// knows who sent it from which device. What john.doe's page sent to the server never holds the plaintext. Then the other
-// user revokes their device in Settings, My devices (its transition), and a new send from john.doe reaches no device.
+// knows who sent it from which device. What calls.client.c's page sent to the server never holds the plaintext. Then the other
+// user revokes their device in Settings, My devices (its transition), and a new send from calls.client.c reaches no device.
 // Before that, two devices of calls.client.b verify each other by emoji: the device that did not start the comparison
 // accepts it, so both show the same seven emoji, and once both confirm each is verified (COM-UI-012). The first device has a
 // key backup, so the second needs setting up (Comms-Messaging §6.5); once verified it asks the first for the secrets it lacks
 // and restores the backup with the backup key the first sends it, with no recovery key.
 // Run: ./moq test-client basic-comms --serve --spec CryptoFlow
+// An administrator loads every permitted app menu at sign-in. Both peers only need Comms.
+const SENDER = "calls.client.c"
 const OTHER = "calls.client.b"
 const PASSWORD = "CallsClient1!!"
 const SECRET = "the-call-key-0123456789"
@@ -18,7 +20,7 @@ let second = null
 
 spec({
     setupSpec() {
-        sender = browser.newPage({user: "john.doe", timeout: 30})
+        sender = browser.newPage({user: SENDER, password: PASSWORD, timeout: 30})
         receiver = browser.newPage({user: OTHER, password: PASSWORD, timeout: 30})
         // another browser of the same user: a device of its own
         second = browser.newPage({user: OTHER, password: PASSWORD, timeout: 30})

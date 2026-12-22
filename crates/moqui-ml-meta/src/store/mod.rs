@@ -1204,8 +1204,20 @@ fn fetching() -> &'static Mutex<HashSet<PathBuf>> {
 /// The file whose OS lock a fetch of a model holds, in its directory (hidden, so [`Store::list`] leaves it out).
 pub const FETCH_LOCK: &str = ".fetch.lock";
 
-/// Takes the OS lock of model `id`'s [`FETCH_LOCK`] in `dir`, released when the file is dropped (or the process ends).
-fn lock_fetch(dir: &Path, id: &str) -> Result<File, StoreError> {
+/// Only constructed after taking the lock. Closing our file alone can leave a Unix lock held by a
+/// duplicate descriptor, for example in a child between fork and exec on another thread.
+struct StoreLock(File);
+
+impl Drop for StoreLock {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.unlock() {
+            tracing::warn!("Could not release a model store lock before closing the file: {error}");
+        }
+    }
+}
+
+/// Takes the OS lock of model `id`'s [`FETCH_LOCK`] in `dir` until the operation ends.
+fn lock_fetch(dir: &Path, id: &str) -> Result<StoreLock, StoreError> {
     let path = dir.join(FETCH_LOCK);
     let file = OpenOptions::new()
         .create(true)
@@ -1214,7 +1226,7 @@ fn lock_fetch(dir: &Path, id: &str) -> Result<File, StoreError> {
         .open(&path)
         .map_err(io_error(&path))?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(StoreLock(file)),
         Err(fs::TryLockError::WouldBlock) => Err(StoreError::Busy { id: id.to_string() }),
         Err(fs::TryLockError::Error(source)) => Err(StoreError::Io { path, source }),
     }

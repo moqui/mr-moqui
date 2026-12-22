@@ -141,6 +141,39 @@ fn run(fixture: &Fixture, mirror_id: &str) -> (BTreeMap<String, Value>, String) 
     )
 }
 
+#[test]
+fn only_a_new_mirror_request_in_the_start_millisecond_runs_again() {
+    let fixture = fixture("mirror-start", r#"<git-server webhook-private-network="true"/>"#);
+    define(&fixture, "src", "db");
+    let stored = ok(
+        &fixture,
+        WRITER,
+        &git("store#GitRepositoryMirror"),
+        &[("repositoryId", s("src")), ("url", s("http://127.0.0.1/git/dst.git"))],
+    );
+    let id = get(&stored, "mirrorId").to_string();
+    let original = mirror(&fixture, &id);
+    let started = crate::millis(original.get("nextAttemptDate")).unwrap();
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    let first = original.get("pushRequestId").and_then(Value::as_str).unwrap();
+    // Commit another request while the original push runs, with the very same due date.
+    fixture
+        .entity
+        .find(GIT_REPOSITORY_MIRROR)
+        .unwrap()
+        .eq("mirrorId", s(&id))
+        .update_all(super::push_request(started).unwrap())
+        .unwrap();
+    assert!(provider.record_mirror(&id, Some(first), Ok("pushed 2 refs"), started));
+    let queued = mirror(&fixture, &id);
+    assert_eq!(crate::millis(queued.get("nextAttemptDate")), Some(started));
+    let second = queued.get("pushRequestId").and_then(Value::as_str).unwrap();
+    assert!(!provider.record_mirror(&id, Some(second), Ok("pushed 1 ref"), started));
+    assert!(field(&mirror(&fixture, &id), "nextAttemptDate").is_empty());
+}
+
 /// A mirror is forced to match: a branch moved back here is moved back there, a branch and a stray ref gone here are
 /// deleted there with deleteRefs, and the row says it is current. The credential is never read back.
 #[test]

@@ -202,6 +202,8 @@ struct Inline {
 pub(crate) struct Shared {
     pub(crate) state: Mutex<State>,
     pub(crate) wake: Condvar,
+    // A service completion must not wake the scheduler or idle workers.
+    empty: Condvar,
     pub(crate) tick_hook: Mutex<Vec<TickHook>>,
     pub(crate) workers: usize,
     pub(crate) queue_cap: usize,
@@ -501,6 +503,31 @@ impl ServicePools {
             queued: state.queue.len(),
             queue_cap: shared.queue_cap,
         }
+    }
+
+    /// Wait for queued and active service work together, including work submitted by a running service.
+    pub(crate) fn wait_empty(&self, retry_limit: u32) -> bool {
+        const INTERVAL: Duration = Duration::from_millis(100);
+        if let Some(shared) = &self.shared {
+            let (state, _) = shared
+                .empty
+                .wait_timeout_while(lock(&shared.state), INTERVAL * retry_limit, |state| {
+                    state.active != 0 || !state.queue.is_empty()
+                })
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            return state.active == 0 && state.queue.is_empty();
+        }
+        // Inline work has no worker to signal completion. Keep the retry interval for a deferred drain.
+        for attempt in 0..=retry_limit {
+            self.run_pending();
+            if self.pending() == 0 {
+                return true;
+            }
+            if attempt < retry_limit {
+                std::thread::sleep(INTERVAL);
+            }
+        }
+        false
     }
 
     /// The scheduler pass counters, or `None` when the pool is idle or runs no job passes.
@@ -978,6 +1005,7 @@ fn start(settings: Settings) -> Result<ServicePools, Error> {
     let shared = Arc::new(Shared {
         state: Mutex::new(State::default()),
         wake: Condvar::new(),
+        empty: Condvar::new(),
         tick_hook: Mutex::new(Vec::new()),
         workers: settings.workers,
         queue_cap: settings.queue,
@@ -1153,7 +1181,11 @@ fn run_work(shared: &Shared, work: Work) {
             }
         }
     }
-    lock(&shared.state).active -= 1;
+    let mut state = lock(&shared.state);
+    state.active -= 1;
+    if state.active == 0 && state.queue.is_empty() {
+        shared.empty.notify_all();
+    }
 }
 
 fn call_job(work: Work) -> Option<CallJob> {
@@ -1351,6 +1383,7 @@ fn fail_pending(shared: &Shared) {
     };
     shared.wake.notify_all();
     shared.job_wake.notify_all();
+    shared.empty.notify_all();
     for work in pending {
         fail_one(work);
     }
@@ -1743,12 +1776,11 @@ mod tests {
         let status = pools.status();
         assert_eq!((status.queued, status.active), (0, 2));
         super::run_work(&shared, work);
+        assert!(!pools.wait_empty(0), "the first task is still active");
+        assert!(!pools.wait_empty(1), "the blocked task outlasts the wait");
         release_tx.send(()).unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while pools.status().active > 0 && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(pools.status().active, 0);
+        assert!(pools.wait_empty(50));
+        assert!(pools.wait_empty(0));
     }
 
     /// Three workers that ran a script and then wait more than [`IDLE_RUNTIME`]: one lets its runtime go, and two

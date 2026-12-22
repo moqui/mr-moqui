@@ -2,10 +2,16 @@
 // The server sizes the shapes an agent draws on a whiteboard from a table of its fonts' widths (WikiBoardDraw.js, and
 // excalidraw/widths.json of ./moq build-js). The browser that shows them must measure the same. The table has no kerning,
 // so words of pairs such as Ta and AV are up to 5% narrower there: their shape is a little wide, never too small.
-spec({server: false})
+let page
+spec({
+    server: false,
+    setupSpec() {
+        page = browser.newPage()
+    }
+})
+
 feature("the server's measure of a board's text is the browser's, within 2%", {
     expect() {
-        const page = browser.newPage()
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/excalidraw/editor.css"></head><body><div id="app" style="height:300px"></div>
             <script>window.EXCALIDRAW_ASSET_PATH = "/libs/excalidraw/"</script><script src="/libs/excalidraw/editor.js"></script></body></html>`)
         page.waitFor(() => !!window.MoquiBoardEditor)

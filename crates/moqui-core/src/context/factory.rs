@@ -553,17 +553,7 @@ impl ExecutionContextFactory {
     /// Java's `waitWorkerPoolEmpty(retryLimit)`: wait up to `retry_limit` times 100 ms for the async service work to
     /// finish. Queued inline work runs here. Returns whether the pool is empty.
     pub fn wait_worker_pool_empty(&self, retry_limit: u32) -> bool {
-        for attempt in 0..=retry_limit {
-            self.pools.run_pending();
-            let status = self.pools.status();
-            if status.active == 0 && status.queued == 0 && self.pools.pending() == 0 {
-                return true;
-            }
-            if attempt < retry_limit {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-        }
-        false
+        self.pools.wait_empty(retry_limit)
     }
 
     /// Write dirty `moqui.server.HttpSession` rows. The host calls this on shutdown so an

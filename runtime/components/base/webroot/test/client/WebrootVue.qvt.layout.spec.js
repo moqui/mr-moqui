@@ -53,7 +53,7 @@ feature("the tray fits its layout when a scrollbar reduces the available width",
 
 feature("the compact wizard retains named previous steps and prevents forward header navigation", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1920, height: 1080 } })
+        const page = browser.newPage({viewport: {width: 1920, height: 1080}, settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
             <link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body><div id="app"><m-subscreens-wizard ref="wizard"></m-subscreens-wizard></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
@@ -92,6 +92,7 @@ feature("the compact wizard retains named previous steps and prevents forward he
         page.waitFor(() => !document.querySelector('.q-stepper__tab[role="button"]').hasAttribute('aria-disabled'))
         assert.equal(page.locator('.q-stepper__tab[role="button"]').evaluate(el => el.getAttribute('tabindex')), '0')
         page.locator('.q-stepper__tab[role="button"]').press('Enter')
+        page.waitFor(() => visits.length > 0)
         assert.deepEqual(page.evaluate(() => visits), ['/wizard/Customer'])
         page.locator('.q-stepper__tab:last-child').click()
         assert.deepEqual(page.evaluate(() => visits), ['/wizard/Customer'])

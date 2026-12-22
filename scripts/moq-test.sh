@@ -1381,6 +1381,19 @@ printf 'suite(["Walk"], { server: { components: ["app-x"] } })\n' >"$R/runtime/c
 : >"$R/runtime/components/addon/app-y/test/client/Page.spec.js"
 printf '// No server: offline\nsuite(["Page"])\n' >"$R/runtime/components/addon/app-y/test/client/suite.js"
 : >"$R/runtime/components/base/fw-x/test/Fw.spec.js"
+# The database workers share the machine with the workspace tests only in a parallel run.
+mkdir -p "$FIX/cpus"
+printf '#!/bin/sh\necho "$CPU_COUNT"\n' >"$FIX/cpus/nproc"
+chmod +x "$FIX/cpus/nproc"
+framework_workers() {
+    : >"$CALLS"
+    env PATH="$FIX/cpus:$PATH" CPU_COUNT="$1" MOQUI_TEST_SPEED=1 MOQ_TEST_PARALLEL=1 MOQ_TEST_WORKERS="${2:-}" \
+        "$M" test-framework --release --nobuild || return 1
+    cat "$CALLS"
+}
+check "parallel framework leaves room on eight CPUs" 0 'stub: test .*fw-x .*--workers 2' -- framework_workers 8
+check "parallel framework keeps four workers on a larger machine" 0 'stub: test .*fw-x .*--workers 4' -- framework_workers 12
+check "parallel framework honors the worker override" 0 'stub: test .*fw-x .*--workers 3' -- framework_workers 8 3
 check "test-apps without a shared build can use an installed release" 0 'moq test --release --nobuild -- app-x' -- dry "$M" test-apps
 check "build a shared test server for the app checks" 0 'passed  workspace build' -- \
     env MOQ_TEST_DB_LOG="$FIX/db-framework" MOQUI_TEST_SPEED=1 MOQ_TEST_PARALLEL=0 "$M" test-framework
@@ -1407,6 +1420,10 @@ printf 'suite(["V3Web"], { server: { components: ["fw-x"] } })\n' >"$R/runtime/c
 : >"$R/runtime/components/addon/app-y/test/proofs/V8Access.spec.js"
 printf 'suite(["V8Access"], { server: { components: ["app-y"] } })\n' >"$R/runtime/components/addon/app-y/test/proofs/suite.js"
 check "test-framework serves the framework proofs" 0 'moq test-client --debug --nobuild -- --serve --proofs fw-x$' -- dry "$M" test-framework
+: >"$R/runtime/components/base/fw-x/test/client/Walk.spec.js"
+printf 'suite(["Walk"], { server: { components: ["fw-x"] } })\n' >"$R/runtime/components/base/fw-x/test/client/suite.js"
+check "test-framework schedules served browsers before offline browsers" 0 '--serve --proofs fw-x .*--serve fw-x .*webroot --offline' -- \
+    sh -c "MOQ_DRY_RUN=1 '$M' test-framework 2>&1 | grep 'moq test-client ' | tr '\\n' ' '"
 check "test-apps serves the app proofs" 0 'moq test-client --debug --nobuild -- --serve --proofs app-y$' -- dry "$M" test-apps
 lacks "test-apps runs no server spec of a component with only proofs" 'moq test --debug --nobuild -- .*app-y' -- dry "$M" test-apps
 lacks "accept runs no proof" '--proofs' -- dry "$M" accept

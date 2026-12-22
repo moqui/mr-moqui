@@ -21,29 +21,58 @@ fn required(listener: &'static str, property: &'static str, port: u16) -> Target
     }
 }
 
+/// No reservation survives closing a socket. Ask for a fresh candidate right before the check, and only
+/// try another if the OS reported a collision. The checks return the OS error as part of their explanation.
+pub(crate) fn assert_free_tcp_port(mut check: impl FnMut(u16) -> Result<(), String>) {
+    const ATTEMPTS: usize = 5;
+    for attempt in 1..=ATTEMPTS {
+        let candidate = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = candidate.local_addr().unwrap();
+        // Get the platform's own text for AddrInUse, including its error number.
+        let busy = TcpListener::bind(address).unwrap_err();
+        assert_eq!(busy.kind(), std::io::ErrorKind::AddrInUse);
+        drop(candidate);
+        match check(address.port()) {
+            Ok(()) => return,
+            Err(err) if attempt < ATTEMPTS && err.contains(&busy.to_string()) => continue,
+            Err(err) => panic!("checking {address}: {err}"),
+        }
+    }
+}
+
+#[test]
+fn a_collision_on_the_first_candidate_still_checks_a_free_port() {
+    let held = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut attempts = 0;
+    assert_free_tcp_port(|port| {
+        attempts += 1;
+        let port = if attempts == 1 {
+            held.local_addr().unwrap().port()
+        } else {
+            port
+        };
+        check_one(&required("SSH", "ssh-server@port", port))
+    });
+    assert!(attempts >= 2);
+}
+
 #[test]
 fn a_held_required_port_is_named_and_a_free_one_passes() {
     let held = TcpListener::bind("127.0.0.1:0").unwrap();
     let held_port = held.local_addr().unwrap().port();
-    let free_port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let targets = [
-        required("HTTP", "http-port", held_port),
-        required("SSH", "ssh-server@port", free_port),
-    ];
-    let err = check(&targets).unwrap_err().to_string();
-    assert!(err.contains(&format!("{held_port} (http-port) on 127.0.0.1")), "{err}");
-    assert!(!err.contains("ssh-server@port"), "{err}");
-    #[cfg(target_os = "linux")]
-    assert!(err.contains(&format!("held by pid {}", std::process::id())), "{err}");
-    drop(held);
-    // The freed ephemeral port can be taken at once by another listener on a busy machine, so only this process
-    // must be gone from it.
-    if let Err(err) = check(&targets) {
-        assert!(
-            !err.to_string().contains(&format!("pid {} ", std::process::id())),
-            "{err}"
-        );
-    }
+    assert_free_tcp_port(|port| {
+        let free = required("SSH", "ssh-server@port", port);
+        check(std::slice::from_ref(&free)).map_err(|err| err.to_string())?;
+        let targets = [free, required("HTTP", "http-port", held_port)];
+        let err = check(&targets).unwrap_err().to_string();
+        assert!(err.contains(&format!("{held_port} (http-port) on 127.0.0.1")), "{err}");
+        #[cfg(target_os = "linux")]
+        assert!(err.contains(&format!("held by pid {}", std::process::id())), "{err}");
+        if err.contains("ssh-server@port") {
+            return Err(err);
+        }
+        Ok(())
+    });
 }
 
 #[test]
@@ -109,13 +138,8 @@ fn check_one_explains_a_held_port_as_the_start_check_does() {
     assert!(err.contains(&format!("held by pid {}", std::process::id())), "{err}");
     let whole = check(std::slice::from_ref(&target)).unwrap_err().to_string();
     assert_eq!(whole, format!("Ports not available, not starting: {err}"));
-    drop(held);
     assert!(check_one(&required("Cluster", "cluster-member@https-port", 0)).is_ok());
-    let free_port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    // a freed ephemeral port can be taken at once on a busy machine, so a failure must only not name this process
-    if let Err(err) = check_one(&required("SSH", "ssh-server@port", free_port)) {
-        assert!(!err.contains(&format!("pid {} ", std::process::id())), "{err}");
-    }
+    assert_free_tcp_port(|port| check_one(&required("SSH", "ssh-server@port", port)));
 }
 
 #[test]

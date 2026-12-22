@@ -4,7 +4,7 @@ spec({ server: false, timeout: 60 })
 const states = "[{value:'AL',label:'Alabama'},{value:'AK',label:'Alaska'},{value:'AZ',label:'Arizona'}]"
 
 function mount(template, data, setup = "") {
-    const page = browser.newPage({ viewport: { width: 1200, height: 900 } })
+    const page = browser.newPage({viewport: {width: 1200, height: 900}, settleAfterAction: false})
     page.setContent(`<!doctype html><html><head>
         <link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
         </head><body><div id="app"></div>
@@ -37,21 +37,19 @@ feature("an m-drop-down takes the typed match on a quick ENTER or TAB, and TAB m
         focusAt(page, 0)
         page.keyboard.type("Ariz")
         page.keyboard.press("Enter")
-        // wait for the outcome, not a fixed time: a wrong value times out here and fails below
-        const settled = (read) => { try { page.waitFor(read, { timeout: 3000 }) } catch (_) { /* asserted below */ } }
-        settled(() => window.vm.one === "AZ")
+        page.waitFor(() => window.vm.one === "AZ")
         const afterEnter = page.evaluate(() => window.vm.one)
         focusAt(page, 1)
         page.keyboard.type("Alas")
         page.keyboard.press("Tab")
-        settled(() => window.vm.two === "AK" && document.activeElement.id === "next")
+        page.waitFor(() => window.vm.two === "AK" && document.activeElement.id === "next")
         const afterTab = page.evaluate(() => ({ value: window.vm.two, focus: document.activeElement.id }))
         focusAt(page, 0)
         page.keyboard.type("Alab")
         // a pause after typing: the slow ENTER takes the match the search found
         page.getByRole("option", {name:"Alabama", exact:true}).waitFor()
         page.keyboard.press("Enter")
-        settled(() => window.vm.one === "AL")
+        page.waitFor(() => window.vm.one === "AL")
         const slowEnter = page.evaluate(() => window.vm.one)
         assert.equal(afterEnter, "AZ")
         assert.equal(afterTab.value, "AK")

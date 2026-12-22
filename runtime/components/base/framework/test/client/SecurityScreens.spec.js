@@ -45,8 +45,9 @@ feature("a /qapps document render mode goes to the same path and query under /ap
         const csv = anon.get("/qapps/tools/Home?pageNoLimit=true&renderMode=csv")
         const doubled = anon.get("/qapps//evil.example/x?renderMode=xsl-fo")
         const s = formSession(USER, PASSWORD)
-        const shell = s.get("/qapps/system/Operations/SupportSummary?renderMode=html")
-        const followed = s.get("/qapps/system/Operations/SupportSummary?renderMode=html-print", { follow: true })
+        // Compare the two render modes on a small page without gathering the instance diagnostics for a printout.
+        const shell = s.get("/qapps/tools/StatusFlows?renderMode=html")
+        const followed = s.get("/qapps/tools/StatusFlows?renderMode=html-print", {follow: true})
         return { print, csv, doubled, shell, followed }
     },
     then({ print, csv, doubled, shell, followed }) {
@@ -59,7 +60,7 @@ feature("a /qapps document render mode goes to the same path and query under /ap
         shell.status == 200
         shell.text.includes("moqui-config")
         followed.status == 200
-        followed.url.includes("/apps/system/Operations/SupportSummary?renderMode=html-print")
+        followed.url.includes("/apps/tools/StatusFlows?renderMode=html-print")
         followed.text.includes("@page")
         !followed.text.includes("moqui-config")
     },

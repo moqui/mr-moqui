@@ -492,12 +492,18 @@ impl RemoteEngine {
     /// fit alone; with no helper running, the same check with nothing loaded against the GPU its last hello named (its
     /// free memory then), else this machine's memory. Never starts one.
     pub fn fit_report(&self, spec: &ModelSpec) -> FitReport {
+        self.fit_report_with(spec, hardware::memory)
+    }
+
+    /// A catalog can share one memory reading for its local estimates. A running helper
+    /// still decides placement for every model before the fallback is needed.
+    pub(super) fn fit_report_with(&self, spec: &ModelSpec, memory: impl FnOnce() -> hardware::Memory) -> FitReport {
         if let Some(Body::Placed(report)) = self.ask(Body::AskPlace {
             spec: Box::new(spec.clone()),
         }) {
             return report;
         }
-        let memory = hardware::memory();
+        let memory = memory();
         if let Some(Body::Fit(fit)) = self.ask(Body::AskFit {
             model: spec.id.clone(),
             need: spec.need,

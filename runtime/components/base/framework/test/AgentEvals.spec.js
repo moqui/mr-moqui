@@ -4,20 +4,24 @@ const S='org.moqui.agent.AgentEvalServices.'
 const one=(n,p)=>ec.entity.find(n).condition(p).disableAuthz().one(),list=(n,p)=>Array.from(ec.entity.find(n).condition(p).disableAuthz().list())
 const num=v=>v==null?null:v.toNumber?v.toNumber():Number(v)
 function invoke(n,p){try{const result=call(n,p)||{},error=ec.message.getErrorsString();ec.message.clearErrors();return Object.assign({},result,{error})}catch(e){ec.message.clearErrors();return{error:String(e.message||e)}}}
-spec({setupSpec(){login('john.doe');ec.artifactExecution.disableAuthz()
+function asAdmin() {
+    assert.ok(ec.user.internalLoginUser("john.doe"))
+    ec.artifactExecution.disableAuthz()
+}
+spec({setupSpec(){asAdmin()
   call('create#moqui.agent.AgentDefinition',{agentId:'EVAL_T_AGENT',agentName:'Eval test agent',surfaces:'job'})
   call('create#moqui.agent.AgentDataset',{agentDatasetId:'EVAL_T_DS',datasetName:'Eval test',versionNum:0,createdDate:ec.user.nowTimestamp})
   call('create#moqui.security.UserAccount',{userId:'EVAL_T_VIEWER',username:'eval.viewer',userFullName:'Eval viewer',currentPassword:'16ac58bbfa332c1c55bd98b53e60720bfa90d394',passwordHashType:'SHA'})},
  cleanup(){ec.message.clearErrors();ec.artifactExecution.enableAuthz()}})
 let firstItem
 feature('items change by version, and an experiment runs the version current when it starts',{
- when(){login('john.doe');ec.artifactExecution.disableAuthz();const a=call(S+'add#DatasetItem',{datasetId:'EVAL_T_DS',inputText:'first',groundTruth:'No expected'}),b=call(S+'add#DatasetItem',{datasetId:'EVAL_T_DS',inputText:'second',groundTruth:'No expected output\nnot there'})
+ when(){asAdmin();const a=call(S+'add#DatasetItem',{datasetId:'EVAL_T_DS',inputText:'first',groundTruth:'No expected'}),b=call(S+'add#DatasetItem',{datasetId:'EVAL_T_DS',inputText:'second',groundTruth:'No expected output\nnot there'})
   const c=call(S+'add#DatasetItem',{datasetId:'EVAL_T_DS',inputText:'third'}),removed=call(S+'remove#DatasetItem',{itemId:c.itemId}),edited=call(S+'update#DatasetItem',{itemId:a.itemId,groundTruth:'No expected output'})
   firstItem=edited.itemId;return{a,edited,removed,old:one('moqui.agent.AgentDatasetItem',{itemId:a.itemId}),ds:one('moqui.agent.AgentDataset',{agentDatasetId:'EVAL_T_DS'})}},
  then({a,edited,removed,old,ds}){removed.versionNum==4;edited.versionNum==5;num(old.thruVersion)==5;edited.itemId!=a.itemId;num(ds.versionNum)==5},
 })
 feature('a service-target experiment scores each output with the dataset scorers and ends with its mean and pass rate',{
- when(){login('john.doe');ec.artifactExecution.disableAuthz();for(const scorerId of ['CONTAINS','EXACT_MATCH'])call('create#moqui.agent.AgentScorerAttach',{scorerId,agentDatasetId:'EVAL_T_DS',fromDate:'2000-01-01T00:00:00Z'})
+ when(){asAdmin();for(const scorerId of ['CONTAINS','EXACT_MATCH'])call('create#moqui.agent.AgentScorerAttach',{scorerId,agentDatasetId:'EVAL_T_DS',fromDate:'2000-01-01T00:00:00Z'})
   // score#ExactMatch with no groundTruth answers {score:0, reason:'No expected output'}: a fixed output to score
   const started=call(S+'start#Experiment',{datasetId:'EVAL_T_DS',serviceName:S+'score#ExactMatch',trials:1}),e=one('moqui.agent.AgentExperiment',{experimentId:started.experimentId})
   return{e,results:list('moqui.agent.AgentExperimentResult',{experimentId:e.experimentId}),scores:list('moqui.agent.AgentScore',{experimentId:e.experimentId})}},
@@ -26,7 +30,7 @@ feature('a service-target experiment scores each output with the dataset scorers
 })
 let runId
 feature('a run is scored on its reply and tool calls, and live scoring samples the attached agent once',{
- when(){login('john.doe');ec.artifactExecution.disableAuthz();runId=call('create#moqui.agent.AgentRun',{agentId:'EVAL_T_AGENT',userId:ec.user.userId,statusId:'AgrCompleted',submittedDate:'2026-01-01T00:00:00Z',endedDate:new Date(Date.now()-1000).toISOString(),resultJson:JSON.stringify({text:'The order ships Tuesday.'})}).agentRunId
+ when(){asAdmin();runId=call('create#moqui.agent.AgentRun',{agentId:'EVAL_T_AGENT',userId:ec.user.userId,statusId:'AgrCompleted',submittedDate:'2026-01-01T00:00:00Z',endedDate:new Date(Date.now()-1000).toISOString(),resultJson:JSON.stringify({text:'The order ships Tuesday.'})}).agentRunId
   const m=call('create#moqui.agent.AgentMessage',{conversationId:'EVAL_T_CONV',messageSeq:1,agentRunId:runId,role:'user',createdDate:ec.user.nowTimestamp})
   call('create#moqui.agent.AgentMessagePart',{agentMessageId:m.agentMessageId,partSeq:1,partKindEnumId:'AgpkText',textValue:'When does it ship?'})
   call('create#moqui.agent.AgentToolCall',{agentRunId:runId,stepSeq:1,toolName:'find_order'})
@@ -40,16 +44,16 @@ feature('a run is scored on its reply and tool calls, and live scoring samples t
   item.inputText=='When does it ship?';item.groundTruth=='The order ships Tuesday.';item.sourceRunId==runId},
 })
 feature('a person reviews a result, and starting an experiment needs MONITOR_EVAL_RUN',{
- when(){login('john.doe');ec.artifactExecution.disableAuthz();const e=list('moqui.agent.AgentExperiment',{agentDatasetId:'EVAL_T_DS'})[0],r=list('moqui.agent.AgentExperimentResult',{experimentId:e.experimentId})[0]
+ when(){asAdmin();const e=list('moqui.agent.AgentExperiment',{agentDatasetId:'EVAL_T_DS'})[0],r=list('moqui.agent.AgentExperimentResult',{experimentId:e.experimentId})[0]
   const bad=invoke(S+'record#ReviewScore',{scorerId:'HUMAN_REVIEW',resultId:r.resultId,score:2}),ok=call(S+'record#ReviewScore',{scorerId:'HUMAN_REVIEW',resultId:r.resultId,score:1,reason:'Fine'})
-  login('eval.viewer');ec.artifactExecution.disableAuthz();let denied;try{denied=invoke(S+'start#Experiment',{datasetId:'EVAL_T_DS',serviceName:S+'score#ExactMatch'})}finally{login('john.doe');ec.artifactExecution.disableAuthz()}
+  login('eval.viewer');ec.artifactExecution.disableAuthz();let denied;try{denied=invoke(S+'start#Experiment',{datasetId:'EVAL_T_DS',serviceName:S+'score#ExactMatch'})}finally{asAdmin()}
   return{bad,score:one('moqui.agent.AgentScore',{scoreId:ok.scoreId}),denied,after:one('moqui.agent.AgentExperiment',{experimentId:e.experimentId})}},
  then({bad,score,denied,after}){bad.error.includes('0 to 1');score.sourceEnumId=='AgssReview';score.passed=='Y';denied.error.includes('MONITOR_EVAL_RUN');num(after.meanScore)==0.5},
 })
 // SEC-AI-83: another user's run is read (listed with its message and reply, saved as an item, scored) only with
 // AgentAudit, and each such read is written to AgentAuditLog; MONITOR_EVAL alone reads the evaluator's own runs
 feature("another user's run is read only with AgentAudit, and the read is logged",{
- when(){login('john.doe');ec.artifactExecution.disableAuthz()
+ when(){asAdmin()
   const theirs=call('create#moqui.agent.AgentRun',{agentId:'EVAL_T_AGENT',userId:'EVAL_T_VIEWER',statusId:'AgrCompleted',submittedDate:'2026-01-02T00:00:00Z',resultJson:JSON.stringify({text:'Their private reply'})}).agentRunId
   call('create#moqui.agent.AgentMessage',{conversationId:'EVAL_T_CONV2',messageSeq:1,agentRunId:theirs,role:'user',createdDate:ec.user.nowTimestamp})
   call('create#moqui.security.UserAccount',{userId:'EVAL_T_AUDITOR',username:'eval.auditor',userFullName:'Eval auditor',currentPassword:'16ac58bbfa332c1c55bd98b53e60720bfa90d394',passwordHashType:'SHA'})
@@ -59,18 +63,18 @@ feature("another user's run is read only with AgentAudit, and the read is logged
   const reads=(id)=>call(S+'check#RunReadable',{runId:id,reason:'spec'}).readable
   const own=reads(runId),other=reads(theirs),saved=invoke(S+'save#RunAsDatasetItem',{runId:theirs,datasetId:'EVAL_T_DS',useOutput:'Y'}),scored=invoke(S+'score#Run',{runId:theirs,scorerId:'CONTAINS'})
   const before=list('moqui.agent.AgentAuditLog',{agentRunId:theirs}).length
-  login('eval.auditor');ec.artifactExecution.disableAuthz();let audited;try{audited=reads(theirs)}finally{login('john.doe');ec.artifactExecution.disableAuthz()}
+  login('eval.auditor');ec.artifactExecution.disableAuthz();let audited;try{audited=reads(theirs)}finally{asAdmin()}
   return{own,other,saved,scored,before,logs:list('moqui.agent.AgentAuditLog',{agentRunId:theirs}),ownLogs:list('moqui.agent.AgentAuditLog',{agentRunId:runId}).length,audited}},
  then({own,other,saved,scored,before,logs,ownLogs,audited}){own===true;other===false;saved.error.includes('AgentAudit');scored.error.includes('AgentAudit');before==0;ownLogs==0
   audited===true;logs.length==1;logs[0].auditorUserId=='EVAL_T_AUDITOR';logs[0].targetUserId=='EVAL_T_VIEWER';logs[0].reason=='spec'},
 })
 // SEC-AI-83: Evals › Runs (its html render) lists another user's run without its content, the viewer's own with it
 feature("Runs lists the content and scores of the viewer's own runs only",{
- when(){login('john.doe');ec.artifactExecution.disableAuthz()
+ when(){asAdmin()
   // a score of another user's run whose reason would tell what the run said
   const theirs=list('moqui.agent.AgentRun',{userId:'EVAL_T_VIEWER'})[0]
   call('create#moqui.agent.AgentScore',{scorerId:'CONTAINS',sourceEnumId:'AgssLive',agentRunId:theirs.agentRunId,score:1,passed:'Y',reason:'Found the secret term',scoredDate:ec.user.nowTimestamp})
-  const render=screenTest('apps').render('system/Llm/Evals/Runs',{agentId:'EVAL_T_AGENT'},'get')
+  const render=screenTest('apps').render('system/Llm/Evals/Runs',{agentId:'EVAL_T_AGENT',lastStandalone:true},'get')
   return{output:render.output||'',errors:Array.from(render.errorMessages||[])}},
  then({output,errors}){errors.length==0;output.includes('The order ships Tuesday.');!output.includes('Their private reply');output.includes('needs the AgentAudit permission')
   !output.includes('Found the secret term')},
@@ -78,14 +82,14 @@ feature("Runs lists the content and scores of the viewer's own runs only",{
 // SEC-AI-83: live scoring reads every user's runs of an agent, so attaching a scorer to an agent needs AgentAudit and
 // is logged; a service scorer runs a service of the evals' own unless an AgentAudit holder makes another
 feature("attaching a live scorer and a scorer of another service need AgentAudit",{
- when(){login('john.doe');ec.artifactExecution.disableAuthz()
+ when(){asAdmin()
   const change=(p)=>call(S+'check#ScorerChange',p).refusal||''
   const attach=change({op:'attach',scorerId:'CONTAINS',agentId:'EVAL_T_AGENT'})
   const other=change({op:'store',scorerTypeEnumId:'AgstService',serviceName:'org.moqui.impl.UserServices.create#UserAccount'})
   const own=change({op:'store',scorerTypeEnumId:'AgstService',serviceName:S+'score#Contains'})
   const judge=change({op:'store',scorerTypeEnumId:'AgstJudge'})
   login('eval.auditor');ec.artifactExecution.disableAuthz();let audited,auditedOther;try{audited=change({op:'attach',scorerId:'CONTAINS',agentId:'EVAL_T_AGENT'})
-   auditedOther=change({op:'store',scorerTypeEnumId:'AgstService',serviceName:'org.example.Any.score#Thing'})}finally{login('john.doe');ec.artifactExecution.disableAuthz()}
+   auditedOther=change({op:'store',scorerTypeEnumId:'AgstService',serviceName:'org.example.Any.score#Thing'})}finally{asAdmin()}
   return{attach,other,own,judge,audited,auditedOther,logs:list('moqui.agent.AgentAuditLog',{auditorUserId:'EVAL_T_AUDITOR'}).filter(l=>String(l.reason).includes('live scoring'))}},
  then({attach,other,own,judge,audited,auditedOther,logs}){attach.includes('AgentAudit');other.includes('AgentAudit');own=='';judge==''
   audited=='';auditedOther=='';logs.length==1},
@@ -93,21 +97,21 @@ feature("attaching a live scorer and a scorer of another service need AgentAudit
 // SEC-AI-95: a service an experiment names runs with authorization on as its starter, never with it off for whoever named
 // it; and Check now (advance#Experiments) needs MONITOR_EVAL_RUN as a start does
 feature("an experiment's target service runs with the starter's authorization, and Check now needs MONITOR_EVAL_RUN",{
- when(){login('john.doe');ec.artifactExecution.disableAuthz()
+ when(){asAdmin()
   call('create#moqui.security.UserAccount',{userId:'EVAL_T_RUNNER',username:'eval.runner',userFullName:'Eval runner',currentPassword:'16ac58bbfa332c1c55bd98b53e60720bfa90d394',passwordHashType:'SHA'})
   call('create#moqui.security.UserGroup',{userGroupId:'EVAL_T_RUN',description:'Eval runners'})
   call('create#moqui.security.UserGroupPermission',{userGroupId:'EVAL_T_RUN',userPermissionId:'MONITOR_EVAL_RUN',fromDate:'2000-01-01T00:00:00Z'})
   call('create#moqui.security.UserGroupMember',{userGroupId:'EVAL_T_RUN',userId:'EVAL_T_RUNNER',fromDate:'2000-01-01T00:00:00Z'})
   // the runner may start experiments but may not open System, so a service the evals would call past authorization is refused
-  login('eval.runner');ec.artifactExecution.disableAuthz();let started;try{started=call(S+'start#Experiment',{datasetId:'EVAL_T_DS',serviceName:S+'score#ExactMatch',trials:1})}finally{login('john.doe');ec.artifactExecution.disableAuthz()}
-  login('eval.viewer');ec.artifactExecution.disableAuthz();let checked;try{checked=invoke(S+'advance#Experiments',{experimentId:started.experimentId})}finally{login('john.doe');ec.artifactExecution.disableAuthz()}
+  login('eval.runner');ec.artifactExecution.disableAuthz();let started;try{started=call(S+'start#Experiment',{datasetId:'EVAL_T_DS',serviceName:S+'score#ExactMatch',trials:1})}finally{asAdmin()}
+  login('eval.viewer');ec.artifactExecution.disableAuthz();let checked;try{checked=invoke(S+'advance#Experiments',{experimentId:started.experimentId})}finally{asAdmin()}
   return{results:list('moqui.agent.AgentExperimentResult',{experimentId:started.experimentId}),checked}},
  then({results,checked}){results.length==3;results.every(r=>r.statusId==='AerFailed'&&r.outputText==null&&r.errorText.includes('not authorized'));checked.error.includes('MONITOR_EVAL_RUN')},
 })
 // SEC-AI-96: an item's text may be another user's (a saved run, whose owner the item names), so an agent experiment's
 // runs are asked without approval.policy, and the agent's policy approves none of their writes, unless policyWrites=Y
 feature("an agent experiment's runs have no policy approval unless the starter asks for it",{
- when(){login('john.doe');ec.artifactExecution.disableAuthz()
+ when(){asAdmin()
   const caps=(policyWrites)=>{const started=call(S+'start#Experiment',{datasetId:'EVAL_T_DS',agentId:'EVAL_T_AGENT',trials:1,policyWrites})
    const runs=list('moqui.agent.AgentExperimentResult',{experimentId:started.experimentId}).map(r=>r.agentRunId).filter(Boolean)
    call(S+'cancel#Experiment',{experimentId:started.experimentId})
@@ -125,7 +129,7 @@ feature("an agent experiment's runs have no policy approval unless the starter a
 // SEC-AI-96: a run that does not start fails its result and the experiment ends; the start's error is not left on the
 // message to refuse the write that records it, which kept the experiment running for ever
 feature("an agent experiment whose runs do not start ends failed",{
- when(){login('john.doe');ec.artifactExecution.disableAuthz()
+ when(){asAdmin()
   call('create#moqui.agent.AgentDefinition',{agentId:'EVAL_T_DRAWER',agentName:'Drawer only',surfaces:'drawer'})
   const started=call(S+'start#Experiment',{datasetId:'EVAL_T_DS',agentId:'EVAL_T_DRAWER',trials:1})
   return{e:one('moqui.agent.AgentExperiment',{experimentId:started.experimentId}),results:list('moqui.agent.AgentExperimentResult',{experimentId:started.experimentId})}},
@@ -134,7 +138,7 @@ feature("an agent experiment whose runs do not start ends failed",{
 // SEC-AI-95: live scoring in the job (no user) runs a scorer of another service as whoever attached it; one whose attach
 // names no one is not run, and its runs wait; and attaching such a scorer to a dataset needs AgentAudit too
 feature("live scoring runs another service's scorer as its attacher, and such an attach needs AgentAudit",{
- when(){login('john.doe');ec.artifactExecution.disableAuthz()
+ when(){asAdmin()
   call('create#moqui.agent.AgentScorer',{scorerId:'EVAL_T_OTHER',scorerName:'Another service',scorerTypeEnumId:'AgstService',serviceName:'org.moqui.impl.BasicServices.noop'})
   call('create#moqui.agent.AgentDefinition',{agentId:'EVAL_T_LIVE',agentName:'Live',surfaces:'job'})
   const runId=call('create#moqui.agent.AgentRun',{agentId:'EVAL_T_LIVE',userId:ec.user.userId,statusId:'AgrCompleted',submittedDate:'2026-01-01T00:00:00Z',endedDate:new Date(Date.now()-1000).toISOString(),resultJson:JSON.stringify({text:'Done.'})}).agentRunId
@@ -143,9 +147,9 @@ feature("live scoring runs another service's scorer as its attacher, and such an
   const state=attachId=>one('moqui.agent.AgentScorerAttachState',{attachId})
   const byJohn=attach('EX_JOHN_DOE'),byNobody=attach(null),before=String(state(byNobody).lastScoredDate)
   const stamp=String(one('moqui.agent.AgentScorerAttach',{attachId:byJohn}).lastUpdatedStamp)
-  ec.user.logoutLocal();let live;try{live=call(S+'score#LiveRuns',{})}finally{login('john.doe');ec.artifactExecution.disableAuthz()}
+  ec.user.logoutLocal();let live;try{live=call(S+'score#LiveRuns',{})}finally{asAdmin()}
   const refused=invoke(S+'attach#Scorer',{scorerId:'EVAL_T_OTHER',datasetId:'EVAL_T_DS'})
-  const shown=screenTest('apps').render('system/Llm/Evals/Scorers',{},'get').output||''
+  const shown=screenTest('apps').render('system/Llm/Evals/Scorers',{lastStandalone:true},'get').output||''
   return{live,before,stamp,shown,scores:list('moqui.agent.AgentScore',{agentRunId:runId}),john:state(byJohn),nobody:state(byNobody),johnAttach:one('moqui.agent.AgentScorerAttach',{attachId:byJohn}),refused}},
  then({live,before,stamp,shown,scores,john,nobody,johnAttach,refused}){shown.includes('No attacher: not run. Attach it again.');scores.length==1;scores[0].errorText.includes('no score');!scores[0].errorText.includes('not authorized')
   String(john.lastScoredDate)!=before;String(nobody.lastScoredDate)==before;refused.error.includes('AgentAudit')

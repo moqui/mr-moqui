@@ -1326,7 +1326,16 @@ module.exports = {
         mergeRead(list, mineFailed, theirsFailed) {
             const before = this.effective ? this.effective.locationShares || [] : [];
             const own = (share) => share && share.role === 'owner';
-            return (mineFailed ? before.filter(own) : list.filter(own)).concat(theirsFailed ? before.filter((share) => !own(share)) : list.filter((share) => !own(share)));
+            // The first report may have answered while this read was in flight, before the map could
+            // subscribe. Only fill an empty owner row. A position in the read takes precedence.
+            const mine = mineFailed ? before.filter(own) : list.filter(own).map((share) => {
+                const state = this.sendState && this.sendState[share.shareId];
+                if (!state || !state.pendingLatest) return share;
+                const latest = state.pendingLatest;
+                delete state.pendingLatest;
+                return share.latest ? share : Object.assign({}, share, { latest });
+            });
+            return mine.concat((theirsFailed ? before : list).filter((share) => !own(share)));
         },
         // each latest position given this page's clock at the read (seenAt: when the server's ageSeconds says it was taken),
         // once: a configuration drawn or normalized again later keeps it, so a share that stopped reporting goes stale
@@ -1339,11 +1348,14 @@ module.exports = {
                 if (share && typeof share.xmppSeenAt !== 'number' && share.xmppAgeSeconds !== null && share.xmppAgeSeconds !== undefined
                         && Number.isFinite(xmppAge))
                     share = Object.assign({}, share, { xmppSeenAt: receivedAt - Math.max(0, xmppAge) * 1000 });
-                const latest = share && share.latest;
-                if (!latest || typeof latest.seenAt === 'number') return share;
-                const age = Number(latest.ageSeconds);
-                return Object.assign({}, share, { latest: Object.assign({}, latest, { seenAt: receivedAt - (Number.isFinite(age) ? Math.max(0, age) : 0) * 1000 }) });
+                if (!share || !share.latest) return share;
+                return Object.assign({}, share, { latest: this.stampLatest(share.latest, receivedAt) });
             });
+        },
+        stampLatest(latest, receivedAt) {
+            if (typeof latest.seenAt === 'number') return latest;
+            const age = Number(latest.ageSeconds);
+            return Object.assign({}, latest, { seenAt: receivedAt - (Number.isFinite(age) ? Math.max(0, age) : 0) * 1000 });
         },
         // after a read that did not fail: a share this page sends that the read does not list as the user's own (ended,
         // stopped elsewhere) is no longer sent; one started after the read was asked waits for the next read
@@ -1798,7 +1810,7 @@ module.exports = {
                     state.sentAt = fix.timestamp;
                     state.nextAt = now + interval;
                     if (this.sendNotes[shareId] && !state.serverTime) this.note(shareId, '');
-                    if (json.latest) this.showOwnLatest(shareId, json.latest);
+                    if (json.latest && this.sendState[shareId] === state) this.showOwnLatest(shareId, json.latest);
                 } else if (status === 429) state.nextAt = now + Math.max(1, Number(json.retryAfterSeconds) || 1) * 1000;
                 else if (status === 410 || status === 404) {
                     this.stopSending(shareId);
@@ -1827,8 +1839,15 @@ module.exports = {
         },
         // the user's own latest, as the audience reads it, put on this map without drawing it again
         showOwnLatest(shareId, latest) {
-            if (!this.effective) return;
-            const shares = (this.effective.locationShares || []).map((share) => (share.shareId === shareId ? this.stampShares([Object.assign({}, share, { latest })], Date.now())[0] : share));
+            const state = this.sendState && this.sendState[shareId];
+            if (!state || this.closed) return;
+            // Keep the server's answer (rounded for approximate sharing), never the browser's raw fix.
+            // A stop drops the send state and any position waiting for its row.
+            const position = this.stampLatest(latest, Date.now());
+            const shares = ((this.effective && this.effective.locationShares) || []).slice();
+            const index = shares.findIndex((share) => share.role === 'owner' && share.shareId === shareId);
+            if (index < 0) { state.pendingLatest = position; return; }
+            shares[index] = Object.assign({}, shares[index], { latest: position });
             this.effective = Object.assign({}, this.effective, { locationShares: shares });
         },
         toggleFullscreen() {

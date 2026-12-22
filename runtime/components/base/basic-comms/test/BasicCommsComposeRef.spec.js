@@ -51,8 +51,7 @@ function settled(emailMessageId) {
     const deadline = Date.now() + 10000
     let row = rows({emailMessageId})[0]
     while (row && row.statusId == "ES_READY" && !row.sendError && Date.now() < deadline) {
-        const pause = Date.now() + 50
-        while (Date.now() < pause) { /* look again shortly */ }
+        sleep(50)
         row = rows({emailMessageId})[0]
     }
     return row
@@ -108,14 +107,14 @@ const draftOf = (fromValue, clientRef, subject) => ({
 spec({
     stepwise: true,
     setupSpec() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         makeUser(OWNER)
         makeUser(OTHER)
         ec.user.internalLoginUser(OWNER)
         ownerIdentity = makeAccount("ref.owner@example.com")
         ec.user.internalLoginUser(OTHER)
         otherIdentity = makeAccount("ref.other@example.com")
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         johnIdentity = makeAccount("ref.john@example.com")
         capture.enable()
     },
@@ -351,7 +350,7 @@ feature(
     "through run#Operation (IronStone's ComposeServices when installed) a draft saved twice by ref is one, and a send twice sends once",
     {
         when() {
-            login("john.doe")
+            assert.ok(ec.user.internalLoginUser("john.doe"))
             capture.clear()
             const operation = (name, parameters) =>
                 attempt("org.moqui.comms.InboxServices.run#Operation", {operation: name, parameters})

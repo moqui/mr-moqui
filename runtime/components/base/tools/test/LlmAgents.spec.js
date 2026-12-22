@@ -29,7 +29,12 @@ function call(params) {
 const row = () => ec.entity.find("moqui.agent.AgentDefinition").condition("agentId", AGENT).disableAuthz().one()
 const asUser = (username, body) => {
     ec.user.internalLoginUser(username)
-    try { return body() } finally { logout(); login("john.doe") }
+    try {
+        return body()
+    } finally {
+        logout()
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+    }
 }
 function removeAll() {
     ec.artifactExecution.disableAuthz()
@@ -58,7 +63,7 @@ spec({
     },
     cleanupSpec() {
         ec.message.clearErrors()
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         removeAll()
     },
 })

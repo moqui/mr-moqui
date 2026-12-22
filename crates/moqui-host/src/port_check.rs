@@ -508,4 +508,4 @@ fn lsof_holders(text: &str) -> Vec<Holder> {
 
 #[cfg(test)]
 #[path = "port_check_tests.rs"]
-mod tests;
+pub(crate) mod tests;

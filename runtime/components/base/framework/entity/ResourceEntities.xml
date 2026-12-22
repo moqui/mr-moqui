@@ -392,6 +392,8 @@ along with this software (see the LICENSE.md file). If not, see
             empty after one that worked</description></field>
         <field name="nextAttemptDate" type="date-time"><description>When it is to be pushed: now when a push is asked
             for, later after a failure; empty when it is current</description></field>
+        <field name="pushRequestId" type="id"><description>Identifies the latest request even when two pushes
+            are requested in the same millisecond. Retries keep the same id.</description></field>
         <field name="attemptCount" type="number-integer"><description>Failures in a row since the last push that worked</description></field>
         <field name="lastAttemptDate" type="date-time"><description>When the last push started, whether it worked or not</description></field>
         <relationship type="one" related="moqui.resource.GitRepository"/>

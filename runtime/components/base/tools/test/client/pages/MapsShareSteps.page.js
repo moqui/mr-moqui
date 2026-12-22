@@ -1,7 +1,45 @@
 // Render the real sharing controls without mounting GPS, network listeners or an account.
+async function browseComponent() {
+    const raw = await (await fetch("/files/component/tools/screen/Maps/Browse.qvue")).text()
+    const component = Function("module", raw.split("<script>")[1].split("</script>")[0] + ";return module.exports")({})
+    return {raw, component}
+}
+
+test("a first report that beats the share list reaches only the owner's row", async () => {
+    const {component} = await browseComponent()
+    const vm = {
+        ...component.methods,
+        effective: {locationShares: []},
+        sending: ["new", "known"],
+        sendState: {new: {}, known: {}},
+        sendInfo: {new: {startedAt: Date.now()}, known: {startedAt: Date.now()}},
+        readNativeSending() {}
+    }
+    const owner = {role: "owner", shareId: "new", latest: null}
+    const known = {...owner, shareId: "known", latest: {latitude: 46, longitude: -122.6}}
+    const viewer = {...owner, role: "viewer", shareId: "other"}
+    vm.request = async () => ({locationShares: [owner, known, viewer]})
+    const reading = vm.refreshShares()
+    // The list captured no position. The report answers before the list handler runs.
+    vm.showOwnLatest("new", {latitude: 45.5, longitude: -122.6, ageSeconds: 3})
+    vm.showOwnLatest("known", {latitude: 45, longitude: -122.6})
+    await reading
+    const [mine, current, other] = vm.effective.locationShares
+    assert.equal(mine.latest?.latitude, 45.5)
+    assert.ok(mine.latest.seenAt <= Date.now() - 3000)
+    assert.equal(current.latest.latitude, 46)
+    assert.equal(other.latest, null)
+    // Once listed, a new report updates the row directly. Stopping drops any late reply.
+    vm.showOwnLatest("new", {latitude: 45.6, longitude: -122.6})
+    assert.equal(vm.effective.locationShares[0].latest.latitude, 45.6)
+    vm.sending = []
+    delete vm.sendState.new
+    vm.showOwnLatest("new", {latitude: 47, longitude: -122.6})
+    assert.equal(vm.effective.locationShares[0].latest.latitude, 45.6)
+})
+
 for (const dark of [false,true]) test("Review before sharing in "+(dark?"dark":"light")+" mode",async()=>{
-    const raw=await (await fetch("/files/component/tools/screen/Maps/Browse.qvue")).text()
-    const component=Function("module",raw.split("<script>")[1].split("</script>")[0]+";return module.exports")({})
+    const {raw, component} = await browseComponent()
     const dialog=raw.slice(raw.indexOf('<div id="MapsShareDialog">'),raw.lastIndexOf('</m-dialog>'))
     const bar=raw.slice(raw.indexOf('<div class="row items-center q-mx-sm q-mb-xs" id="MapsLocationStatus">'),raw.indexOf('<div v-if="geoError'))
     const root=document.createElement("div")

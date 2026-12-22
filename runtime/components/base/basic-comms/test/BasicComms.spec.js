@@ -151,7 +151,7 @@ feature("a user with no party sees the mail settings, the wizard and no Internal
         // removed now; each account and its mail are deleted after the call commits, on a service worker
         ec.factory.waitWorkerPoolEmpty(50)
         const accountLeft =sys(() => ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", hostedAccountId).count())
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const internalShown = Array.from(accounts.accountList || []).some(account => account.isInternal)
         const internalSource = Array.from(providers.providerList || []).length > 0
         return {index, list, wizard, accounts, internalShown, internalSource, accountDetail, hostedAccountId, accountErrors, capabilities, setupBannerProblems, inboxLinkProblems, deleteErrors, accountLeft}
@@ -213,7 +213,7 @@ feature("a user with no party sees the mail settings, the wizard and no Internal
 
 feature("the user search finds active people by name and leaves out disabled and system accounts", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const byName = sys(() => call("org.moqui.comms.CommsServices.search#Users", {term: "basic comms"})).userList
         const agent = sys(() => call("org.moqui.comms.CommsServices.search#Users", {term: "_agent"})).userList
         return {byName, agent}
@@ -229,7 +229,7 @@ feature("the user search finds active people by name and leaves out disabled and
 // org.moqui.chat.ChatPushServices.filter#RingUsers), kept beside the hours in Settings, Chat (its qvt render)
 feature("the do not disturb allowed list keeps users, not oneself, and Settings Chat lists them by name", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         // the screen's transitions call these as the user (the screen's grant); here directly
         const store = (action, userId) => {
             try {
@@ -295,7 +295,7 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
 // its counts, a device with pushes of the last day not acknowledged first and marked (its qvt render)
 feature("Push Health lists each device with its counts and marks one that acknowledges whose pushes went unacknowledged", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const now = Number(ec.user.nowTimestamp)
         sys(() => {
             if (!ec.entity.find("moqui.security.UserPermission").condition("userPermissionId", "PushHealthAdmin").count())
@@ -352,7 +352,7 @@ feature("a hook no app the caller may open declares is unavailable and a hook na
         }
         refused += ec.message.hasError() ? ec.message.errorsString : ""
         ec.message.clearErrors()
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         return {none, refused}
     },
     then({none, refused}) {
@@ -364,8 +364,9 @@ feature("a hook no app the caller may open declares is unavailable and a hook na
 
 feature("an app that mounts BasicComms shows its screens with its extensions under both mounts, and one Comms in the launcher", {
     when() {
-        login("john.doe")
         if (!bossInstalled) return {skip: true}
+        // Exercise both mounts with the ordinary app grants, without loading every admin app in shellData.
+        assert.ok(ec.user.internalLoginUser("basic.comms.spec"))
         const own = render(root, "Settings/Index", "qvt", {})
         const app = render("component://mr-boss/screen/Comms.xml", "Settings/Index", "qvt", {})
         const shell = JSON.parse(String(ec.screen.makeTest().rootScreen(webroot).render("shellData", {}, null).output || "{}"))
@@ -390,7 +391,7 @@ feature("an app that mounts BasicComms shows its screens with its extensions und
 
 feature("the System Voice screens render in qvt and tui through the System app, and History has Call a number", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const systemRoot = "component://tools/screen/System.xml"
         // a row in each list, so the row dialogs render too
         const voice = (name, parameters) => sys(() => ec.service.sync().name("org.moqui.call.VoiceServices." + name).parameters(parameters).call()) || {}
@@ -466,7 +467,7 @@ feature("the System Voice screens render in qvt and tui through the System app, 
         ec.user.internalLoginUser("basic.comms.spec")
         const queuesQvt = render(root, "Calls/Queues", "qvt", {})
         const queuesTui = render(root, "Calls/Queues", "tui", {})
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         sys(() => {
             ec.entity.find("moqui.call.CallQueueAgent").condition("callQueueId", queue.callQueueId).deleteAll()
             ec.entity.find("moqui.call.CallQueue").condition("callQueueId", queue.callQueueId).deleteAll()
@@ -530,7 +531,7 @@ feature("Chat apps gives the XMPP settings, lists the app passwords and offers a
         const off = withConf("xmpp-server@enabled", "false", () => withConf("xmpp-server@domain", "moqui.local", () =>
             render(root, "Settings/ChatApps", "tui", {})))
         sys(() => ec.entity.find("moqui.security.UserAppPassword").condition("userId", USER).deleteAll())
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         return {served, off}
     },
     then({served, off}) {
@@ -682,7 +683,7 @@ feature("the framework's shell counts give the user's unread mail, chat and miss
             otherErrors = String(err.message || err)
         }
         ec.message.clearErrors()
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         return {mine, otherErrors}
     },
     then({mine, otherErrors}) {
@@ -697,7 +698,7 @@ feature("the framework's shell counts give the user's unread mail, chat and miss
 // which it says); and System, Voice, Trunks started from JMP's preset (UDP, plain RTP, registering, port 5008)
 feature("the JMP account screen says when federation cannot ask JMP, and the Trunks add dialog starts from a profile's preset", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const john = ec.user.userId
         const bridge = "BC_SPEC_JMP"
         sys(() => {

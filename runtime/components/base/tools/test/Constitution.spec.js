@@ -42,7 +42,7 @@ spec({
         ec.entity.find("moqui.security.UserAccount").condition("userId", OUTSIDER_ID).deleteAll()
         ec.artifactExecution.enableAuthz()
     },
-    cleanup() { login("john.doe") },
+    cleanup() { assert.ok(ec.user.internalLoginUser("john.doe")) },
 })
 
 feature("a store refuses a stale hash and a user without the sealed permission; the shipped document stays", {
@@ -54,7 +54,8 @@ feature("a store refuses a stale hash and a user without the sealed permission; 
         ec.user.internalLoginUser(OUTSIDER)
         const outsider = call(`${ADMIN}.store#Constitution`, {documentText: retitled, expectedHash: before.globalHash})
         const outsiderReset = call(`${ADMIN}.create#ConstitutionCustomization`, {})
-        logout(); login("john.doe")
+        logout()
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         return {before, stale, outsider, outsiderReset, after: global()}
     },
     then({before, stale, outsider, outsiderReset, after}) {

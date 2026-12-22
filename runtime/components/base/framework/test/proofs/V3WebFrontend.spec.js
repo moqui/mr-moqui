@@ -309,12 +309,13 @@ feature("v5.0.0-3.5.5: postMessage from another origin or window, or malformed, 
         page.goto("/Login")
         page.addScript("/js/MoquiLib.js")
         const oauth = page.evaluate(async () => {
-            const tick = () => new Promise((resolve) => setTimeout(resolve, 30))
+            // oauthPopup installs the sign-in id in a promise chain. Let it drain before dispatching messages.
+            const nextTask = () => new Promise(resolve => setTimeout(resolve, 0))
             let answer = null
             const signIn = window.moqui.oauthPopup(() => ({ signInId: "S1", authUrl: location.origin + "/favicon.ico" }),
                 () => ({ status: "pending" }), { statusPollMs: 600000, pollMs: 600000 })
             signIn.then((result) => { answer = result })
-            await tick()
+            await nextTask()
             const popup = window.open("", "moquiOAuth")
             const send = (origin, source, data) => window.dispatchEvent(new MessageEvent("message", { origin, source, data }))
             const good = { type: "moqui-email-oauth", signInId: "S1", status: "success", emailAddress: "proof@example.com" }
@@ -323,12 +324,12 @@ feature("v5.0.0-3.5.5: postMessage from another origin or window, or malformed, 
             send(location.origin, popup, Object.assign({}, good, { type: "moqui-other" }))
             send(location.origin, popup, Object.assign({}, good, { signInId: "S2" }))
             send(location.origin, popup, JSON.stringify(good))
-            await tick()
+            await nextTask()
             const dropped = answer
             send(location.origin, popup, good)
-            await tick()
+            // dispatchEvent runs the listener synchronously. Cancel a missed answer so the control fails promptly.
             signIn.cancel()
-            return { popup: !!popup, dropped, taken: answer }
+            return {popup: !!popup, dropped, taken: await signIn}
         })
         const frame = page.evaluate(async (nonce) => {
             const sandbox = document.createElement("iframe")
@@ -381,7 +382,10 @@ feature("v5.0.0-3.5.5: postMessage from another origin or window, or malformed, 
 const PLUGIN_TAG = /<(object|embed|applet)\b/i
 const PLUGIN_FILE = /\b(src|data|href|code|archive)="[^"]*\.(swf|jar|xap|class|dcr)\b/i
 // The major version a library's banner names in its first lines: "vue v3.5.44", "Quasar Framework v2.35.1".
-const bannerMajor = (text, name) => Number((text.slice(0, 400).match(new RegExp(`${name} v(\\d+)\\.\\d+\\.\\d+`, "i")) ?? [])[1] ?? NaN)
+const bannerMajor = (s, src, name) => {
+    const banner = s.get(src, {headers: {Range: "bytes=0-399"}}).text.slice(0, 400)
+    return Number((banner.match(new RegExp(`${name} v(\\d+)\\.\\d+\\.\\d+`, "i")) ?? [])[1] ?? NaN)
+}
 
 // The pages run on Vue 3 and Quasar 2, both supported lines (Vue 2 ended on 2023-12-31, Quasar 1 with it), and embed no
 // plugin. The versions are read from the banners of the files the signed-in shell loads.
@@ -398,8 +402,8 @@ feature("v5.0.0-3.7.1: pages embed no plugin; the shell runs on supported Vue 3 
         const quasar = sources.find((src) => /\/quasar[^/]*\.umd[^/]*\.js/i.test(src))
         return {
             login, shell, vue, quasar,
-            vueMajor: vue ? bannerMajor(s.get(vue).text, "vue") : NaN,
-            quasarMajor: quasar ? bannerMajor(s.get(quasar).text, "Quasar Framework") : NaN,
+            vueMajor: vue ? bannerMajor(s, vue, "vue") : NaN,
+            quasarMajor: quasar ? bannerMajor(s, quasar, "Quasar Framework") : NaN,
         }
     },
     then({ login, shell, vue, quasar, vueMajor, quasarMajor }) {

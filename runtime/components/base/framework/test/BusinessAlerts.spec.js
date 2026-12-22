@@ -34,7 +34,7 @@ function as(username, name, parameters) {
         ec.message.clearErrors()
         return {error: String(error.message)}
     } finally {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
     }
 }
 const one = (entityName, fields) => sys(() => ec.entity.find(entityName).condition(fields).useCache(false).one())
@@ -430,7 +430,7 @@ feature("a copy waits for its owner, and a leaving owner's rule is paused and ha
                 ec.message.clearErrors()
                 return {error: String(error.message)}
             } finally {
-                login("john.doe")
+                assert.ok(ec.user.internalLoginUser("john.doe"))
             }
         }
         // the drill spec's reader reads the dataset but may not save a rule

@@ -81,6 +81,7 @@ use moqui_helper::process::Spawn;
 use moqui_ml_meta::catalog::FileLoad;
 use moqui_ml_meta::catalog::{Catalog, CatalogEntry, Mode};
 use moqui_ml_meta::device::DeviceKind;
+use moqui_ml_meta::hardware;
 use moqui_ml_meta::store::checked::{CheckedFile, Checks};
 use moqui_ml_meta::store::need::{device_class, need_of_files_with, HeldOn, Need};
 use moqui_ml_meta::store::{mib, Fetch, Progress, Status, Store, StoreError};
@@ -1044,8 +1045,16 @@ impl BuiltIn {
     /// The fit of model `name` now and where (plans/archive/ML-Helper.md H-6): on the device it would load on, its need
     /// there and that memory's free and total bytes. A family's is its variant's ([`BuiltIn::variant_of`]).
     pub fn fit_report(&self, name: &str) -> Option<ml::FitReport> {
+        self.fit_report_with(name, hardware::memory)
+    }
+
+    pub(super) fn fit_report_with(
+        &self,
+        name: &str,
+        memory: impl FnOnce() -> hardware::Memory,
+    ) -> Option<ml::FitReport> {
         let spec = self.spec_named(name)?;
-        Some(self.engine.fit_report(&spec))
+        Some(self.engine.fit_report_with(&spec, memory))
     }
 
     pub(super) fn opened_settings(&self, name: &str) -> Option<(Option<DeviceKind>, Json)> {
@@ -1053,9 +1062,14 @@ impl BuiltIn {
     }
 
     /// Ask for a preview at a common context, without saving a row or loading the model.
-    pub(super) fn preview_fit(&self, entry: &CatalogEntry, row: &LocalModelRow) -> Option<ml::FitReport> {
+    pub(super) fn preview_fit(
+        &self,
+        entry: &CatalogEntry,
+        row: &LocalModelRow,
+        memory: impl FnOnce() -> hardware::Memory,
+    ) -> Option<ml::FitReport> {
         let spec = self.catalog_spec(entry, Some(row)).ok()?;
-        Some(self.engine.fit_report(&spec))
+        Some(self.engine.fit_report_with(&spec, memory))
     }
 
     /// What a session of model `name` would run (a family's on the device it last resolved to), whether or not its

@@ -405,7 +405,7 @@ feature("the operations go to the app's inbox-source when the user may open it, 
         ec.user.internalLoginUser("basic.comms.inbox.client")
         const client = attempt("org.moqui.comms.InboxServices.run#Operation", {operation: "get#InboxData", parameters: {}})
         const app = bossInstalled ? null : client
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const john = attempt("org.moqui.comms.InboxServices.run#Operation", {operation: "get#InboxData", parameters: {}})
         const unknown = attempt("org.moqui.comms.InboxServices.run#Operation", {operation: "drop#Everything", parameters: {}})
         return {client, john, unknown, app}
@@ -427,7 +427,7 @@ const exampleInstalled = ec.resource.getLocationReference("component://example/s
 feature("Home adds the apps' home-source boxes and leaves out one that fails; the contact card is a provider's, else the address alone", {
     when() {
         if (!exampleInstalled) return {skip: true}
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         // the example's failing source fails only for a user who asks it to (dev/example ExampleServices.xml)
         const sources = (() => {
             ec.user.setPreference("example.gallery.homeFailing", "Y")
@@ -506,7 +506,7 @@ feature("Mail renders the message-actions slot in a message's menus, and createR
         // a user who may open no app with a create-from provider: the framework's screens alone
         ec.user.internalLoginUser("basic.comms.inbox")
         const none = sys(() => render("Inbox/Mail/createRecord", {kind: "lead", emailMessageId: MESSAGE}, "post"))
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const items = bossInstalled
             ? JSON.parse(String(ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").render("extItems/apps/BasicComms/Inbox/Mail", {}, null).output || "{}"))
             : null
