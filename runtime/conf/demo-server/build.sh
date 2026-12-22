@@ -4,8 +4,7 @@
 # The release's Linux archive is downloaded from its GitHub page and checked against SHA256SUMS there (--archive takes
 # one that is here). The demo component, which a release archive leaves out, and each --overlay (a file or directory
 # under runtime/, of this repository or a component's, newer than the release) come from this checkout, as committed.
-# The overlays the demo has of a release are in overlays-<version>.txt here, which is read first; the image's label
-# "overlays" has all of them.
+# The image's label "overlays" has the list: an image built later without one of them takes it off the demo.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(git -C "$here" rev-parse --show-toplevel)
@@ -20,9 +19,6 @@ while [ $# -gt 0 ]; do
     shift
 done
 [ -n "$version" ] || { sed -n '2,6s/^# //p' "$0" >&2; exit 1; }
-listed=()
-[ ! -f "$here/overlays-$version.txt" ] || mapfile -t listed < <(grep -v '^#' "$here/overlays-$version.txt")
-overlays=(${listed[@]+"${listed[@]}"} ${overlays[@]+"${overlays[@]}"})
 work=$root/target/demo-server
 name=mr-moqui-$version-linux-x86_64
 mkdir -p "$work"
