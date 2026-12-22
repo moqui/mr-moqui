@@ -33,6 +33,9 @@ fn placement_covers_the_target_without_the_draft() {
     let (_, draft) = placement::plan(&json!({"expert_quant":"IQ1_M","mtp_drafts":2}), &cpu, &[]).unwrap();
     assert_eq!(draft.host_experts - small.host_experts, 1632 * 1024 * 1024);
     assert_eq!(draft.cache - small.cache, 65536 * 2560 + 3072 * 4);
+    let (_, q3) = placement::plan(&json!({"expert_quant":"Q3_K","mtp_drafts":1}), &cpu, &[]).unwrap();
+    assert_eq!(q3.host_experts, 29 * 1320 * 1024 * 1024);
+    assert_eq!(q3.cache, draft.cache);
     for bad in [
         json!({"mtp_drafts":4}),
         json!({"expert_quant":"Q8_0"}),
@@ -79,6 +82,7 @@ fn real_nemochonk() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let options =
         json!({"second_device":env::var("NEMOCHONK_SECOND").unwrap_or_else(|_|"none".into()),"max_tokens":65536});
     let single = path == second;
+    let q3 = path.ends_with("-Q3_K-00001-of-00002.gguf");
     let mut files = vec![Path::new(&path)];
     let mut options = options;
     let drafts = env::var("NEMOCHONK_DRAFTS").unwrap_or_default();
@@ -89,6 +93,9 @@ fn real_nemochonk() -> std::result::Result<(), Box<dyn std::error::Error>> {
     if single {
         options["expert_quant"] = json!("IQ1_M");
     } else {
+        if q3 {
+            options["expert_quant"] = json!("Q3_K");
+        }
         files.push(Path::new(&second));
     }
     let (cfg, plan) = placement::plan(&options, &dev, &[])?;

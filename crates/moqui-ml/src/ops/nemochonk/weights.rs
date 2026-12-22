@@ -157,9 +157,8 @@ impl<'a> Weights<'a> {
             dims = rest;
         }
         let expected = if name.ends_with("_exps.weight") {
-            // Both distributions retain the original precision in the prediction block.
             if name.starts_with("blk.40.") {
-                GgmlDType::MXFP4
+                super::placement::prediction_quant(self.experts)
             } else {
                 self.experts
             }

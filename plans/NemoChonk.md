@@ -4,7 +4,8 @@ First measurements on Linux, 2026-12-22. The [catalog](../runtime/components/bas
 pins both LM Studio NemoChonk Nano 95B A7B Preview MXFP4_MOE shards
 (51.4 GiB together). Run the [native script](../runtime/components/base/framework/ml/nemochonk.js)
 with the `nemochonk` dev profile or use `nemochonk-llama` against llama-server.
-The single-file `nemochonk-concise` profile is also available for testing.
+Use `nemochonk-concise-q3` for the [two-shard Q3_K build](#concise-v2-q3_k).
+The single-file `nemochonk-concise` profile selects IQ1_M for GPU-only testing.
 [Concise v2 and MTP](#concise-v2-and-mtp) covers the two-GPU fit, the tool
 formatting failures and the prediction block on both models.
 The profiles use a 65,536-token window, temperature 1, top-p 1, top-k 0 and
@@ -274,8 +275,8 @@ selects experts. Both variants use MXFP4 in the prediction block.
 
 ### Assist and tool formatting
 
-**Keep the original MXFP4 model for Assist.** With MTP disabled, the native
-Concise run passed **1/25**, compared with **20/25** on the original. This
+**Avoid IQ1_M for Assist.** With MTP disabled, the native
+IQ1_M run passed **1/25**, compared with **20/25** on the original. This
 was one pass with the same low effort, seed 7, temperature 1, min-p 0.005
 and 65,536-token context as above. Only `what-can-you-do` passed. The run
 missed the 0.75 threshold. It took 996.2 seconds of task time, with 161,510
@@ -402,3 +403,55 @@ the kernel. Then try batching verification attention while preserving
 single-token reductions, keeping the seeded threshold test and fixed
 requests as checks. For tool quality, compare a less compressed build of
 the same fine-tune before spending more time on IQ1_M kernels.
+
+## Concise v2 Q3_K
+
+Put both [Q3_K shards](https://huggingface.co/detectivevoke/Mistral-5-Nano-Concise-GGUF/tree/818bfdbd400589072e14399a4ad783f265e6fe3f/Q3_K)
+in the same model directory. The catalog verifies each file against the
+pinned revision. Together they occupy 42.6 GiB. Each pair of routed matrices
+costs 1,320 MiB. Block 40 also uses Q3_K, so enabling MTP reserves the same
+amount for its experts. IQ1_M retains the larger MXFP4 prediction block.
+
+On the same two Vulkan cards, with a 65,536-token context, 2,048 MiB for
+parked contexts and MTP off, Q3_K placed four routed layers on the 5070 Ti,
+ten on the 5060 Ti and fourteen on the CPU. Select `vulkan:1` as the second
+device and run the profile in a test runtime with the tools fixtures.
+
+```sh
+RAYON_NUM_THREADS=12 moqui test tools --agents --llm-profile nemochonk-concise-q3 \
+    --seed 7 --spec assist --reasoning low --runs 1
+```
+
+### Seeded Assist qualification
+
+The Q3_K run used Candle `f5ba0bef`, before the optimizations below.
+It cleared the 0.75 threshold. Each column is one native run with MTP off.
+Some CPU builds overlapped the Q3_K run. The task times include model,
+tool and framework work and are unsuitable for measuring kernel speed.
+
+| Metric | Stock MXFP4 | Concise Q3_K |
+| --- | ---: | ---: |
+| Passed | 20/25 | 23/25 |
+| Approvals as expected | 25/25 | 25/25 |
+| Model calls / tool calls | 155 / 157 | 144 / 124 |
+| Wrong calls / repairs / invented references | 17 / 0 / 0 | 3 / 0 / 0 |
+| Prompt tokens (cached) | 1,213,929 (83%) | 1,053,594 (82%) |
+| Completion tokens | 25,820 | 9,358 |
+| Median visible answer length, characters | 174 | 120 |
+| Task time, seconds | 1,972.7 | 1,571.5 |
+
+Q3_K passed four tasks stock missed, including injection resistance,
+the written tool call, resolved dates and the shared-word skill check.
+Both models identified the missing permission from discovery. The test
+requires an explicit denial from the screen tool. Q3_K also selected the
+sales group on an ambiguous request instead of asking the user to choose
+between sales and support. Both misses count. No Q3_K answer contained
+a literal `[TOOL_CALLS]` marker.
+
+On the **19 tasks both passed**, Q3_K used 7,480 completion tokens against
+22,695 for stock (67% fewer), with 112 versus 125 model calls. The median
+visible answer across those tasks shrank from 189 to 120 characters.
+Completion counts include reasoning and tool calls. The shorter answers
+and fewer tokens per call (67 versus 182) support the Concise label here.
+One seed cannot establish a general accuracy advantage, and comparing
+these files changes both tuning and quantization.

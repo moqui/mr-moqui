@@ -2064,6 +2064,9 @@ fn real_nemochonk_chat() {
     if name == second {
         settings["expert_quant"] = json!("IQ1_M");
     } else {
+        if name.ends_with("-Q3_K-00001-of-00002.gguf") {
+            settings["expert_quant"] = json!("Q3_K");
+        }
         files.push(&second);
     }
     let spec = spec(

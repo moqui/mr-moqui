@@ -56,8 +56,20 @@ impl Config {
 
 pub(super) const RECURRENT: u64 = 32 * (24 * 128 * 64 + 3 * 16896) * 4;
 pub(super) const HIDDEN: u64 = 3072 * 4;
-const MTP_EXPERTS: u64 = PAIR_ELEMENTS / 32 * 17;
 const MTP_PROJECTIONS: u64 = 128 * MIB;
+
+pub(super) fn prediction_quant(experts: GgmlDType) -> GgmlDType {
+    // Concise IQ1_M retains the original MXFP4 prediction block.
+    if experts == GgmlDType::IQ1M {
+        GgmlDType::MXFP4
+    } else {
+        experts
+    }
+}
+
+fn expert_pair(quant: GgmlDType) -> u64 {
+    PAIR_ELEMENTS / quant.block_size() as u64 * quant.type_size() as u64
+}
 
 fn cache_bytes(tokens: usize, mtp: bool) -> u64 {
     let attention = (8 + u64::from(mtp)) * (2 * 256 + 128) * 4 * tokens.max(256).next_power_of_two() as u64;
@@ -120,9 +132,11 @@ pub(crate) fn plan(settings: &Value, dev: &Device, others: &[(String, i64)]) -> 
         None => ("MXFP4", GgmlDType::MXFP4),
         Some(Value::String(s)) if s == "MXFP4" => ("MXFP4", GgmlDType::MXFP4),
         Some(Value::String(s)) if s == "IQ1_M" => ("IQ1_M", GgmlDType::IQ1M),
-        _ => return Err(Error::invalid(super::OP, "expert_quant must be MXFP4 or IQ1_M")),
+        Some(Value::String(s)) if s == "Q3_K" => ("Q3_K", GgmlDType::Q3K),
+        _ => return Err(Error::invalid(super::OP, "expert_quant must be MXFP4, IQ1_M or Q3_K")),
     };
-    let pair = PAIR_ELEMENTS / experts.block_size() as u64 * experts.type_size() as u64;
+    let pair = expert_pair(experts);
+    let draft_pair = expert_pair(prediction_quant(experts));
     let context = number("max_tokens", 65536, 1, 1048576)? as usize;
     let chunk = number("prefill_chunk", 512, 1, 512)? as usize;
     number("contexts", 1, 1, 1)?;
@@ -135,7 +149,7 @@ pub(crate) fn plan(settings: &Value, dev: &Device, others: &[(String, i64)]) -> 
     // Place block 40 on the primary GPU with the shared head. On CPU
     // its expert matrices are mapped just like the other routed layers.
     let mtp = if drafts > 0 {
-        MTP_PROJECTIONS + if dev.is_vulkan() { MTP_EXPERTS } else { 0 }
+        MTP_PROJECTIONS + if dev.is_vulkan() { draft_pair } else { 0 }
     } else {
         0
     };
@@ -192,7 +206,7 @@ pub(crate) fn plan(settings: &Value, dev: &Device, others: &[(String, i64)]) -> 
     report.cpu_layers = LAYERS - primary_count - report.second_layers;
     report.host_experts = report.cpu_layers as u64 * pair;
     if drafts > 0 && !dev.is_vulkan() {
-        report.host_experts += MTP_EXPERTS;
+        report.host_experts += draft_pair;
     }
     report.text=format!("NemoChonk trunk on {name}, {context} tokens, {quant} expert layers on primary GPU {primary_count}, second GPU {}, CPU {}",report.second_layers,report.cpu_layers);
     if drafts > 0 {

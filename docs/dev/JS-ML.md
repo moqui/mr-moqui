@@ -295,9 +295,10 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
 (plans/Qwen4-Local.md §5; `ml/qwen4.js`).
 
 - `new ec.ml.NemoChonk(first, second, options)` opens the two MXFP4_MOE GGUF shards in order.
+  For Concise v2 Q3_K pass the ordered pair and set `expert_quant: "Q3_K"`.
   For the single Concise v2 file pass `null` as the second path and set `expert_quant: "IQ1_M"`.
-  The loader checks the requested type against the routed weights. Both variants use MXFP4 for
-  the optional prediction block. Set `mtp_drafts` to 1–3 to load it. The default is 0.
+  The loader checks the requested type against the routed weights. The optional prediction block uses
+  Q3_K for that variant and MXFP4 for the other two. Set `mtp_drafts` to 1–3 to load it. The default is 0.
   The text model keeps one active context. Options include `max_tokens` (65,536), `prefill_chunk`
   (1–512), `reserve_mb`, `parked_mb` and `second_device` (another Vulkan GPU, disabled by default).
   Experts that do not fit on Vulkan run on the CPU. Inspect `plan`, `held()`, `meta(name)` and

@@ -656,6 +656,7 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
         // file name flat so an existing single-file download works unchanged.
         let subdir = match entry.id.as_str() {
             "nemochonk-nano-95b-a7b-concise-v2-iq1_m" => "IQ1_M/",
+            "nemochonk-nano-95b-a7b-concise-v2-q3_k" => "Q3_K/",
             _ => "",
         };
         for file in &entry.files {
@@ -678,7 +679,9 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
         assert_eq!(
             (entry.licence.code.as_str(), entry.licence.weights.as_str()),
             match entry.id.as_str() {
-                "nemochonk-nano-95b-a7b-preview-mxfp4_moe" | "nemochonk-nano-95b-a7b-concise-v2-iq1_m" => {
+                "nemochonk-nano-95b-a7b-preview-mxfp4_moe"
+                | "nemochonk-nano-95b-a7b-concise-v2-iq1_m"
+                | "nemochonk-nano-95b-a7b-concise-v2-q3_k" => {
                     ("CC0-1.0", "Mistral 5 Ecosystem Open-Weight License")
                 }
                 _ => ("Apache-2.0", "Apache-2.0"),

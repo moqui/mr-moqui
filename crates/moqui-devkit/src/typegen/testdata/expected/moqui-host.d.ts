@@ -2926,7 +2926,7 @@ interface MoquiMl {
             first: string,
             second: string | null,
             options?: {
-                expert_quant?: "MXFP4" | "IQ1_M";
+                expert_quant?: "MXFP4" | "IQ1_M" | "Q3_K";
                 mtp_drafts?: number;
                 max_tokens?: number;
                 contexts?: 1;
