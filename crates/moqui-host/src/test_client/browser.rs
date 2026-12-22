@@ -66,6 +66,8 @@ struct Page {
     /// The feature it was opened in, closed after it; `None` for one of `setupSpec`, closed after the spec.
     feature: Option<String>,
     timeout: Duration,
+    /// Offline fixtures may wait for the effect of each input themselves.
+    settle_after_action: bool,
     warnings: bool,
     allow: Vec<regex::Regex>,
     /// The problems so far, as the report shows them.
@@ -482,7 +484,18 @@ impl At<'_> {
         Ok(())
     }
 
-    /// Wait for the first element of `chain` to be ready for `action`, then act and settle.
+    /// The usual grace period for work scheduled by an input, then the client's idle check.
+    /// Explicit waits in an offline fixture replace both delays, but still check for page errors.
+    fn after_action(&mut self) -> Result<(), String> {
+        if !self.page.settle_after_action {
+            return self.check_page();
+        }
+        self.driver.pump(Duration::from_millis(50))?;
+        self.settle(self.page.timeout)?;
+        Ok(())
+    }
+
+    /// Wait for the first element of `chain` to be ready for `action`, then act.
     fn act(&mut self, args: &Value) -> Result<Value, String> {
         let chain = js(field(args, "chain"));
         let what = text_field(args, "desc");
@@ -557,8 +570,7 @@ impl At<'_> {
             }
             other => return Err(format!("{other} is not a locator action")),
         }
-        self.driver.pump(Duration::from_millis(50))?;
-        self.settle(self.page.timeout)?;
+        self.after_action()?;
         Ok(Value::Null)
     }
 
@@ -935,6 +947,10 @@ impl SpecBrowser {
         args: &Value,
         default_timeout: Duration,
     ) -> Result<(), String> {
+        let settle_after_action = field(args, "settleAfterAction") != false;
+        if !settle_after_action && !self.driver.is_offline() {
+            return Err("settleAfterAction: false needs an offline spec".to_string());
+        }
         let context = self.driver.new_context()?;
         let session = match self.driver.new_page(Some(&context), true, &[LOCATE]) {
             Ok(session) => session,
@@ -959,6 +975,7 @@ impl SpecBrowser {
             context: Some(context),
             feature: field(args, "feature").as_str().map(str::to_string),
             timeout: seconds(args, "timeout").unwrap_or(default_timeout),
+            settle_after_action,
             warnings: field(problems, "warnings") == true,
             allow: Vec::new(),
             problems: Vec::new(),
@@ -1189,8 +1206,7 @@ impl SpecBrowser {
             "page.press" => {
                 at.driver.use_tab(&at.page.session);
                 at.driver.press_chord(&text_field(args, "key"))?;
-                at.driver.pump(Duration::from_millis(50))?;
-                at.settle(at.page.timeout)?;
+                at.after_action()?;
                 Ok(Value::Null)
             }
             "page.type" => {
@@ -1264,6 +1280,10 @@ impl SpecBrowser {
         let mut taken: Vec<(u64, Vec<String>)> = Vec::new();
         for id in &ids {
             if let Ok(mut at) = self.at(&json!({ "page": id })) {
+                // A notification or render error can arrive after the last input's own check.
+                if !at.page.settle_after_action {
+                    let _ = at.check_page();
+                }
                 at.gather();
                 taken.push((*id, std::mem::take(&mut at.page.problems)));
             }
