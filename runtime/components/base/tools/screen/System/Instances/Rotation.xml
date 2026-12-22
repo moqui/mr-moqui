@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     item whose kind has a rotate service; another shows what to do by hand. Rotate due and Rotate all (after an incident,
     Sealed-Secrets §3.12) post request#InstanceRotation: under the environment's machine access it runs now, else it asks
     for one lease of the items and this page goes to the lease dialog. -->
+<!-- hemp: tools:outline/Vaults -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Rotation" default-menu-index="7">
 
@@ -43,6 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <label text="Managed instances need the INSTANCE_ADMIN permission." type="p" condition="!ec.user.hasPermission('INSTANCE_ADMIN')"/>
+        <!-- hemp: tools:outline/Vaults#edakz -->
         <form-single name="ChooseEnvironment" transition=".">
             <field name="environmentId"><default-field title="Environment">
                 <drop-down allow-empty="true"><entity-options key="${environmentId}" text="${environmentName || environmentId}">
@@ -61,6 +63,7 @@ along with this software (see the LICENSE.md file). If not, see
                         confirmation="Rotate every item of ${environmentId} that the manager can change, as after an incident? Each is set at its source and on the instances that use it."/>
             </box-toolbar><box-body>
                 <label text="An item the manager rotates is changed at its source, then on the instances that use it, then written as its next revision, which a member takes in when they next open the vault. An item it cannot change says what to do by hand: write the new value to the item in your vault client, marked rotated." type="p"/>
+                <!-- hemp: tools:outline/Vaults#edakz -->
                 <form-list name="RotationList" list="itemList" skip-form="true" paginate="false">
                     <field name="bindingKey"><default-field title="Item">
                         <display text="${itemName ? itemName + ' (' + bindingKey + ')' : bindingKey}"/></default-field></field>

@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The MCP server's OAuth clients and the grants users gave them (docs/ai/MCP.md "OAuth"), with Revoke for a grant and
     Delete for a client (and its grants). No code or token is shown: they are kept only as hashes. A user ends their own
     grants from their devices. -->
+<!-- hemp: tools:outline/RemoteAgents -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="MCP OAuth" default-menu-index="15">
 
@@ -25,6 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <widgets>
         <label text="Grants" type="h5"/>
+        <!-- hemp: tools:outline/RemoteAgents#ezsuy -->
         <form-list name="GrantList" list="grantList" skip-form="true" header-dialog="true">
             <entity-find entity-name="moqui.agent.AgentMcpOAuthGrant" list="grantList">
                 <search-form-inputs default-order-by="-approvedDate"/>
@@ -48,6 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
         </form-list>
 
         <label text="Clients" type="h5"/>
+        <!-- hemp: tools:outline/RemoteAgents#e8miw -->
         <form-list name="ClientList" list="clientList" skip-form="true" header-dialog="true">
             <entity-find entity-name="moqui.agent.AgentMcpOAuthClient" list="clientList">
                 <search-form-inputs default-order-by="-createdDate"/>

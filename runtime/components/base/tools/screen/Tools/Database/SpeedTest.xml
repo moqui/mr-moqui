@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/DatabaseServer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Speed Test" default-menu-index="8" begin-transaction="true">
@@ -140,11 +141,13 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script>
     </actions>
     <widgets>
+        <!-- hemp: tools:outline/DatabaseServer#eptpa -->
         <form-single name="SelectBaseCalls" transition="speedTest">
             <field name="baseCalls"><default-field><text-line size="10"/></default-field></field>
             <field name="submitButton"><default-field title="Run"><submit/></default-field></field>
             <field-layout><field-row-big><field-ref name="baseCalls"/><field-ref name="submitButton"/></field-row-big></field-layout>
         </form-single>
+        <!-- hemp: tools:outline/DatabaseServer#eptpa -->
         <form-list name="PerformanceResults" list="performanceList" skip-form="false">
             <field name="operation"><default-field><display/></default-field></field>
             <field name="entity"><default-field><display/></default-field></field>

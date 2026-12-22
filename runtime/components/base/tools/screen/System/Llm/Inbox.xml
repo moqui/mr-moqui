@@ -16,9 +16,11 @@ along with this software (see the LICENSE.md file). If not, see
     failed, the approvals they wait for, the AI tasks that ended and the trigger breakers that opened. Only the viewer's
     own messages (D12: an admin has no implicit access to another user's agent content); another user's runs are read
     in Runs, with AgentAudit and an AgentAuditLog row. -->
+<!-- hemp: tools:outline/AgentOverview -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="My Inbox" default-menu-index="13">
     <widgets>
+        <!-- hemp: tools:outline/AgentOverview#e2094 -->
         <form-list name="InboxList" list="inboxList" skip-form="true" header-dialog="true">
             <entity-find entity-name="moqui.security.user.NotificationMessageByUser" list="inboxList">
                 <search-form-inputs default-order-by="-sentDate">

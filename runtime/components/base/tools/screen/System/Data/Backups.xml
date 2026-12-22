@@ -26,6 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     ADMIN_BACKUP_VIEW and ADMIN_BACKUP_RUN themselves, and a refusal is shown as its reason. Restoring is not done here.
     The screen has no part for the instance administrator: an app that a grant of its own names this screen for shows it
     in a wrapper that takes in runBackup (README, "Mounting the administration screens"). -->
+<!-- hemp: tools:outline/DataTransfer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Backups" default-menu-index="4" menu-image="sym_o_backup" menu-image-type="icon">
     <parameter name="pageIndex"/>
@@ -107,6 +108,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <container-dialog id="BackupNowDialog" button-text="Back up now" title="Back up now" type="primary" icon="sym_o_backup" condition="canRun">
                             <label type="p" text="This backs up the whole instance's database: every organization's data, in one archive, kept on this server with the others. It runs with the instance's own backup settings; nothing is chosen here. It does not include the .env file, the field-encryption key or resource files."/>
                             <label type="p" style="m-muted" text="At most ${found.maxPerDay} a day, and ${found.minMinutes} minutes apart: each backup moves the kept daily archives along."/>
+                            <!-- hemp: tools:outline/DataTransfer#epvbv -->
                             <form-single name="BackupNow" transition="runBackup" map="backupNowValues">
                                 <field name="operationKey"><default-field title=""><hidden/></default-field></field>
                                 <field name="reason"><default-field title="Reason" tooltip="Kept in the audit log"><text-line size="60" maxlength="255"/></default-field></field>
@@ -120,6 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </box-toolbar>
                     <box-body>
                         <label type="p" style="m-muted" condition="mayRun &amp;&amp; !canRun &amp;&amp; !!holdReason" text="A backup cannot be asked for now: ${holdReason}."/>
+                        <!-- hemp: tools:outline/DataTransfer#efs0g -->
                         <form-single name="BackupCoverage" map="coverageValues">
                             <field name="databaseText"><default-field title="Database"><display/></default-field></field>
                             <field name="stateText">
@@ -152,6 +155,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </field-layout>
                         </form-single>
                         <label text="Not included in an archive" type="h6"/>
+                        <!-- hemp: tools:outline/DataTransfer#efs0g -->
                         <form-list name="BackupNotIncluded" list="notIncluded" skip-form="true" paginate="false">
                             <field name="title"><default-field title="Not included"><display/></default-field></field>
                             <field name="text"><default-field title="What that means"><display/></default-field></field>
@@ -164,6 +168,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" style="text-caption m-muted" text="The archives on this server, newest first. An archive is the whole instance's data: it is not downloaded here, and restoring one is done on the server, with the instance stopped."/>
                         <label type="p" style="text-warning" condition="!!archiveProblem" text="${archiveProblem}."/>
                         <label type="p" style="m-muted" condition="!archives.length &amp;&amp; !archiveProblem" text="${listed?.external ? 'This server keeps no archives: its database is backed up by its provider.' : 'No archive yet.'}"/>
+                        <!-- hemp: tools:outline/DataTransfer#efs0g -->
                         <form-list name="BackupArchives" list="archives" skip-form="true" paginate="true">
                             <field name="archiveKey"><default-field title="Archive"><display/></default-field></field>
                             <field name="databaseText"><default-field title="Database"><display/></default-field></field>

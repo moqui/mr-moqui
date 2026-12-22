@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The whole global Constitution as JSON: download it, check a document, or save one in its place (an import). A save
     names the hash the document was read at, so a change made in between is refused; an invalid document, or a new
     reference URL of an untrusted origin, is refused with each problem named and nothing saved. -->
+<!-- hemp: tools:outline/Constitution -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="JSON" default-menu-index="4">
 
@@ -59,6 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-toolbar><box-body>
             <section-include name="ConstitutionSource" location="component://tools/template/ConstitutionParts.xml"/>
             <label text="One object: schemaVersion 1, defaultLocale, title, provenance and instructions as maps of locale to text, and rules, each with id, title, description, instructions and references (id, title, url). Keys it does not know are kept." type="p"/>
+            <!-- hemp: tools:outline/Constitution#ew440 -->
             <form-single name="JsonForm" transition="save">
                 <field name="expectedHash" from="cons.globalHash"><default-field><hidden/></default-field></field>
                 <field name="documentText" from="cons.documentText"><default-field title="Document"><text-area rows="30" cols="120"/></default-field></field>

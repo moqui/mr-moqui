@@ -9,6 +9,7 @@
     when the viewer reads it, else on the first one; a viewer who reads none, and asks for none, is told so and nothing is
     queried. The range, when the request names none, is the mount's (reportPolicy.range), else the last seven days. Saving is
     offered only where the mount has a definition editor (the viewer authors there). -->
+<!-- hemp: tools:outline/ExploreAndAnalyse -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Explore" default-menu-index="2"
         menu-image="sym_o_search" menu-image-type="icon">
     <parameter name="filtersJson"/><parameter name="pillAction"/><parameter name="pillIndex"/><parameter name="pillField"/><parameter name="pillOperation"/><parameter name="pillValue"/><parameter name="pillLabel"/><parameter name="historyQuery"/>
@@ -261,6 +262,7 @@
         <label condition="!datasetList.length" text="No dataset is available to you yet." type="p"/>
         <container-row>
             <row-col md="6">
+                <!-- hemp: tools:outline/ExploreAndAnalyse#ed8du -->
                 <form-single name="DatasetOptions" transition=".">
                     <field name="datasetId"><default-field title="Dataset"><drop-down><list-options list="datasetList" key="${id}" text="${title || id}"/></drop-down></default-field></field>
                     <field name="choose"><default-field><submit text="Choose dataset"/></default-field></field>
@@ -268,6 +270,7 @@
                 </form-single>
             </row-col>
             <row-col md="6">
+                <!-- hemp: tools:outline/ExploreAndAnalyse#ed8du -->
                 <form-single name="OpenSavedSearch" transition=".">
                     <field name="savedSearchId"><default-field title="Saved search"><drop-down allow-empty="true"><list-options list="savedSearches" key="${id}" text="${title}"/></drop-down></default-field></field>
                     <field name="open"><default-field><submit text="Open saved search"/></default-field></field>
@@ -275,6 +278,7 @@
                 </form-single>
             </row-col>
         </container-row>
+        <!-- hemp: tools:outline/ExploreAndAnalyse#ed8du -->
         <form-single name="SearchOptions" transition=".">
             <field name="datasetId"><default-field><hidden/></default-field></field>
             <field name="queryString">
@@ -322,12 +326,14 @@
         <section name="AccessibleExploreFilters" condition="sri.getRenderMode() !== 'qvt'"><widgets>
             <link url="remember" text="Remember query and pinned filters" link-type="hidden-form-link" parameter-map="{datasetId:datasetId,from:from,thru:thru,queryString:queryString,filtersJson:filtersJson}"/>
             <label text="Filter buttons update this search. Remember saves the query and pinned filters to your preferences." type="p"/>
+            <!-- hemp: tools:outline/ExploreAndAnalyse#ed8du -->
             <form-single name="RecentExploreQueries" transition=".">
                 <field name="datasetId"><default-field><hidden/></default-field></field><field name="filtersJson"><default-field><hidden/></default-field></field>
                 <field name="from"><default-field><hidden/></default-field></field><field name="thru"><default-field><hidden/></default-field></field>
                 <field name="historyQuery"><default-field title="Recent queries"><drop-down allow-empty="true"><list-options list="queryHistoryOptions" key="${value}" text="${text}"/></drop-down></default-field></field>
                 <field name="open"><default-field><submit text="Use query"/></default-field></field>
             </form-single>
+            <!-- hemp: tools:outline/ExploreAndAnalyse#eoofx -->
             <form-list name="ExploreFilterPills" list="filterPillRows" skip-form="true" paginate="false">
                 <field name="label"><default-field title="Filter"><display/></default-field></field>
                 <field name="pin"><default-field><link url="." text="Pin / unpin" parameter-map="{datasetId:datasetId,from:from,thru:thru,queryString:queryString,filtersJson:filtersJson,pillIndex:index,pillAction:'pin'}"/></default-field></field>
@@ -335,6 +341,7 @@
                 <field name="disable"><default-field><link url="." text="Disable / enable" parameter-map="{datasetId:datasetId,from:from,thru:thru,queryString:queryString,filtersJson:filtersJson,pillIndex:index,pillAction:'disable'}"/></default-field></field>
                 <field name="remove"><default-field><link url="." text="Remove" parameter-map="{datasetId:datasetId,from:from,thru:thru,queryString:queryString,filtersJson:filtersJson,pillIndex:index,pillAction:'remove'}"/></default-field></field>
             </form-list>
+            <!-- hemp: tools:outline/ExploreAndAnalyse#eoofx -->
             <form-single name="AddExploreFilter" transition=".">
                 <field name="datasetId"><default-field><hidden/></default-field></field><field name="filtersJson"><default-field><hidden/></default-field></field>
                 <field name="from"><default-field><hidden/></default-field></field><field name="thru"><default-field><hidden/></default-field></field><field name="queryString"><default-field><hidden/></default-field></field>
@@ -349,6 +356,7 @@
         <container style="row items-center q-gutter-sm q-mb-md">
             <section name="ExploreSaveAvailable" condition="!queryError &amp;&amp; exploreOffers.save"><widgets>
                 <container-dialog id="SaveExplore" button-text="Save search / add to dashboard">
+                    <!-- hemp: tools:outline/ExploreAndAnalyse#e7uwd -->
                     <form-single name="SaveSearch" transition="saveSearch">
                         <field name="filtersJson"><default-field><hidden/></default-field></field>
                         <field name="datasetId"><default-field><hidden/></default-field></field>
@@ -360,6 +368,7 @@
                         <field name="searchTitle"><default-field title="Title"><text-line/></default-field></field>
                         <field name="save"><default-field><submit text="Save search"/></default-field></field>
                     </form-single>
+                    <!-- hemp: tools:outline/ExploreAndAnalyse#e7uwd -->
                     <form-single name="AddExplorePanel" transition="addPanel">
                         <field name="filtersJson"><default-field><hidden/></default-field></field>
                         <field name="datasetId"><default-field><hidden/></default-field></field>
@@ -386,6 +395,7 @@
             <label condition="showPatterns === 'Y'" text="Patterns of the newest ${Math.min(patternLines || 0,1000)} of ${patternLines || 0} matching lines. Numbers, ids and quoted text are shown as &lt;*&gt;; a pattern narrows the search to its lines." type="p"/>
             <section name="PatternsSection" condition="showPatterns === 'Y'">
                 <widgets>
+                    <!-- hemp: tools:outline/ExploreAndAnalyse#ejxt3 -->
                     <form-list name="Patterns" list="patternList" skip-form="true" paginate="false">
                         <field name="pattern">
                             <conditional-field condition="query"><link url="." text="${pattern}" link-type="anchor" parameter-map="{datasetId:datasetId,from:from,thru:thru,filtersJson:filtersJson,showPatterns:'Y',queryString:(queryString ? '('+queryString+') AND ' : '')+query}"/></conditional-field>
@@ -400,6 +410,7 @@
                 </widgets>
             </section>
         </widgets></section>
+        <!-- hemp: tools:outline/ExploreAndAnalyse#ejxt3 -->
         <form-single name="InspectField" transition=".">
             <field name="filtersJson"><default-field><hidden/></default-field></field>
             <field name="datasetId"><default-field><hidden/></default-field></field>
@@ -409,6 +420,7 @@
             <field name="fieldName"><default-field title="Field"><drop-down><list-options list="datasetFields" key="${name}" text="${name} (${type})"/></drop-down></default-field></field>
             <field name="inspect"><default-field><submit text="Top field values"/></default-field></field>
         </form-single>
+        <!-- hemp: tools:outline/ExploreAndAnalyse#ejxt3 -->
         <form-list name="FieldValues" list="topValues" skip-form="true" paginate="false">
             <field name="value"><default-field title="Value"><link url="." text="${value}" link-type="anchor" parameter-map="{datasetId:datasetId,from:from,thru:thru,filtersJson:filtersJson,fieldName:fieldName,queryString:(queryString ? '('+queryString+') AND ' : '')+fieldName+':'+JSON.stringify(String(value))}"/></default-field></field>
             <field name="count"><default-field><display/></default-field></field>
@@ -422,6 +434,7 @@
         </render-mode>
         <section-iterate name="QueryNotices" list="queryNotices" entry="notice"><widgets><label text="${notice}" type="p"/></widgets></section-iterate>
         <label condition="documentList.length" text="Times shown in ${ec.user.timeZone}." type="p" style="m-muted"/>
+        <!-- hemp: tools:outline/ExploreAndAnalyse#eiet4 -->
         <form-list name="ExploreDocuments" list="documentList" skip-form="true" show-page-size="true" select-columns="true" show-csv-button="true" show-xlsx-button="true"
                 row-open-field="context">
 

@@ -26,6 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     restarts the server right after. Load Data loads a loaded component's data files again (load#ComponentData). A
     working clone with changes asks again before Remove sets it aside. Deploying needs the sealed COMPONENT_DEPLOY
     permission, and on a production instance moqui_conf__component_deploy__enabled=true. -->
+<!-- hemp: tools:outline/Components -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Components" default-menu-index="20" default-menu-group="Server" menu-image="sym_o_extension" menu-image-type="icon">
 
@@ -166,6 +167,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-box><box-header title="Found in a Component Directory"/><box-body>
             <section name="FoundSection" condition="foundList.length > 0"><widgets>
+                <!-- hemp: tools:outline/Components#ej3l3 -->
                 <form-list name="FoundList" list="foundList" skip-form="true">
                     <field name="name"><default-field title="Component"><display/></default-field></field>
                     <field name="version"><default-field><display/></default-field></field>
@@ -184,6 +186,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="${preview.location}" type="p"/>
                 <section name="RefusalSection" condition="refusalList.length > 0"><widgets>
                     <label text="It cannot be loaded now:" type="strong"/>
+                    <!-- hemp: tools:outline/Components#eavu9 -->
                     <form-list name="RefusalList" list="refusalList" skip-form="true">
                         <field name="text"><default-field title="Reason"><display/></default-field></field>
                     </form-list>
@@ -193,6 +196,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="Some of its conf changes need a restart; Load applies the rest now, or load it at the next start."
                         type="p" condition="preview.restartNeeded"/>
                 <section name="ConfSection" condition="confChangeList.length > 0"><widgets>
+                    <!-- hemp: tools:outline/Components#eavu9 -->
                     <form-list name="ConfChangeList" list="confChangeList" skip-form="true">
                         <field name="unit"><default-field title="Conf"><display/></default-field></field>
                         <field name="attribute"><default-field><display/></default-field></field>
@@ -203,6 +207,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </form-list>
                 </widgets></section>
                 <section name="LoadSection" condition="refusalList.length == 0"><widgets>
+                    <!-- hemp: tools:outline/Components#eavu9 -->
                     <form-single name="LoadForm" transition="loadComponent">
                         <field name="componentName"><default-field><hidden default-value="${preview.component}"/></default-field></field>
                         <field name="dataTypes"><default-field title="Data to load"
@@ -218,6 +223,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <container-box><box-header title="Deploy from Git"/><box-body>
+            <!-- hemp: tools:outline/Components#exb6u -->
             <form-single name="DeployForm" transition="previewDeploy">
                 <field name="url"><default-field title="URL" tooltip="https:// or ssh:// (or user@host:path)"><text-line size="60"/></default-field></field>
                 <field name="branch"><default-field><text-line size="20" default-value="main"/></default-field></field>
@@ -231,6 +237,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
             <section name="StagedSection" condition="stagedList.length > 0"><widgets>
                 <label text="Staged" type="h6"/>
+                <!-- hemp: tools:outline/Components#esaya -->
                 <form-list name="StagedList" list="stagedList" skip-form="true">
                     <field name="componentName"><default-field title="Component"><display/></default-field></field>
                     <field name="commit"><default-field><display/></default-field></field>
@@ -259,6 +266,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="DirtySection" condition="dirtyName"><widgets>
             <container-box><box-header title="${dirtyName} Has Changes"/><box-body>
                 <label type="p" text="This working clone has changes that are not committed or not pushed. Remove moves the directory to .removed/ beside it, with the changes."/>
+                <!-- hemp: tools:outline/Components#erizk -->
                 <form-list name="DirtyList" list="dirtyList" skip-form="true">
                     <field name="text"><default-field title="Change"><display/></default-field></field>
                 </form-list>
@@ -270,6 +278,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <section name="DataSection" condition="dataComponent"><widgets>
             <container-box><box-header title="Load Data of ${dataComponent}"/><box-body>
+                <!-- hemp: tools:outline/Components#emlhu -->
                 <form-single name="LoadDataForm" transition="loadData">
                     <field name="componentName"><default-field><hidden default-value="${dataComponent}"/></default-field></field>
                     <field name="dataTypes"><default-field title="Data types" tooltip="Comma separated; data files that declare no type load with any">
@@ -281,6 +290,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="Deployed"/><box-body>
             <section name="DeployedSection" condition="deployedRows.length > 0"><widgets>
+                <!-- hemp: tools:outline/Components#erizk -->
                 <form-list name="DeployedList" list="deployedRows" skip-form="true">
                     <field name="componentName"><default-field title="Component"><display/></default-field></field>
                     <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" key-field-name="statusId"
@@ -312,6 +322,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <section name="PendingSection" condition="pendingList.length > 0"><widgets>
             <container-box><box-header title="Conf Waiting for a Restart"/><box-body-nopad>
+                <!-- hemp: tools:outline/Components#erhiu -->
                 <form-list name="PendingList" list="pendingList" skip-form="true">
                     <field name="unit"><default-field title="Conf"><display/></default-field></field>
                     <field name="attribute"><default-field><display/></default-field></field>
@@ -321,6 +332,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <container-box><box-header title="Loaded"/><box-body-nopad>
+            <!-- hemp: tools:outline/Components#emlhu -->
             <form-list name="LoadedList" list="loadedList" skip-form="true">
                 <field name="name"><default-field title="Component"><display/></default-field></field>
                 <field name="version"><default-field><display/></default-field></field>

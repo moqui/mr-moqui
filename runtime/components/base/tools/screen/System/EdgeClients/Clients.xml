@@ -34,6 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
     local node's Connect step shows. Below, each pairing's replicated sets as this node has applied them. The parent
     screen shows this only on a node that takes links. Pairing codes, Revoke, Ping and Drain go through the link, so
     they are left out while it is not running. -->
+<!-- hemp: tools:outline/EdgeClients -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Clients" default-menu-index="1">
 
@@ -260,6 +261,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container style="row items-center q-mb-sm">
             <label type="p" style="m-muted q-mb-none col" text="Local nodes paired with this node. A local node pairs in its own System, Edge Node, with a pairing code made here."/>
             <container-dialog id="QueueCapDialog" button-text="Queue cap" icon="sym_o_inventory_2" width="480" title="A pairing's queue cap" type="default" condition="nodeOptions.length">
+                <!-- hemp: tools:outline/EdgeClients#eh7ye -->
                 <form-single name="QueueCap" transition="setQueueCap">
                     <field name="pairedNodeId"><default-field title="Local node"><drop-down>
                         <list-options list="nodeOptions" key="${nodeId}" text="${nodeId}"/>
@@ -271,6 +273,7 @@ along with this software (see the LICENSE.md file). If not, see
             </container-dialog>
             <container-dialog id="NewNodesDialog" button-text="New nodes" icon="sym_o_how_to_reg" width="520" title="A new node taking a pairing over" type="default" condition="nodeOptions.length">
                 <label type="p" style="m-muted" text="With none of a pairing's members linked, a node with its key and a new instance id, such as a standby, takes the pairing over. It is admitted and the administrators are told, or it waits for your approval on this page."/>
+                <!-- hemp: tools:outline/EdgeClients#eh7ye -->
                 <form-single name="NewNodes" transition="holdNewMembers">
                     <field name="pairedNodeId"><default-field title="Local node"><drop-down>
                         <list-options list="nodeOptions" key="${nodeId}" text="${nodeId}"/>
@@ -284,6 +287,7 @@ along with this software (see the LICENSE.md file). If not, see
             </container-dialog>
             <container-dialog id="DeliverAgainDialog" button-text="Deliver again" icon="sym_o_replay" width="520" title="Deliver again since a time" type="default" condition="nodeOptions.length">
                 <label type="p" style="m-muted" text="After a standby is restored from a backup, its database lacks what was delivered since. Items delivered are kept for the queue's retention period (queue-retention-days of the edge conf, 14 days in the example confs); this sends a pairing's items delivered since the time again. An item the local node has applied does nothing the second time."/>
+                <!-- hemp: tools:outline/EdgeClients#eh7ye -->
                 <form-single name="DeliverAgain" transition="deliverAgain">
                     <field name="pairedNodeId"><default-field title="Local node"><drop-down>
                         <list-options list="nodeOptions" key="${nodeId}" text="${nodeId}"/>
@@ -293,6 +297,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </container-dialog>
             <container-dialog id="PairingCodeDialog" button-text="Make a pairing code" icon="sym_o_key" width="480" title="Make a pairing code" type="primary" condition="!notStarted">
+                <!-- hemp: tools:outline/EdgeClients#e4nlp -->
                 <form-single name="PairingCode" transition="makePairingCode">
                     <field name="validMinutes"><default-field title="Good for"><drop-down no-current-selected-key="60">
                         <option key="15" text="15 minutes"/>
@@ -312,6 +317,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
         <section name="LinkKey" condition="linkKey.linkFingerprint"><widgets>
             <container-box><box-body>
+                <!-- hemp: tools:outline/EdgeClients#e4nlp -->
                 <form-single name="LinkKey" map="linkKey">
                     <field name="linkFingerprint"><default-field title="This node's link key fingerprint" tooltip="The SHA-256 of this node's link key. A local node shows it in its Pair step before it pairs: check that the two match"><display/></default-field></field>
                 </form-single>
@@ -325,6 +331,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <container-box><box-body-nopad>
+            <!-- hemp: tools:outline/EdgeClients#e7125 -->
             <form-list name="ClientList" list="clientList" skip-form="true" paginate="false">
                 <field name="pairedNodeId"><default-field title="Node"><display style="text-weight-medium"/></default-field></field>
                 <field name="state"><default-field title="State">
@@ -368,6 +375,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="Takeovers" condition="takeoverList.length"><widgets>
             <container-box type="warning"><box-header title="Takeovers"/><box-body-nopad>
                 <label type="p" style="q-pa-sm q-mb-none" text="A node with a new instance id took these pairings over while none of their members was linked, such as a standby started when the first machine died. The node it displaced is refused, so the two never trade the link back and forth with two copies of the data. Let it link again only once it runs on the same data, as a member of the same cluster."/>
+                <!-- hemp: tools:outline/EdgeClients#elh0c -->
                 <form-list name="TakeoverList" list="takeoverList" skip-form="true" paginate="false">
                     <field name="pairedNodeId"><default-field title="Local node"><display style="text-weight-medium"/></default-field></field>
                     <field name="dateText"><default-field title="When"><display/></default-field></field>
@@ -393,6 +401,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="MembersError" condition="memoryError"><widgets>
                 <label type="p" text="${memoryError}" style="text-negative q-pa-sm q-mb-none"/>
             </widgets></section>
+            <!-- hemp: tools:outline/EdgeClients#elh0c -->
             <form-list name="MemberList" list="memberList" skip-form="true" paginate="false">
                 <field name="instanceId"><default-field title="Member"><display style="text-weight-medium"/></default-field></field>
                 <field name="pairedNodeId"><default-field title="Local node"><display/></default-field></field>
@@ -437,6 +446,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box><box-header title="Replicated sets"/><box-body-nopad>
             <label type="p" style="m-muted q-pa-sm q-mb-none"
                     text="Records each local node copies here, read-only, to answer from while it is away."/>
+            <!-- hemp: tools:outline/EdgeClients#e7125 -->
             <form-list name="CursorList" list="cursorList" skip-form="true" paginate="false">
                 <field name="setName"><default-field title="Set">
                     <display style="text-weight-medium"/></default-field></field>

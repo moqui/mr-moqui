@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="System home and health" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The first screen of System, with the readiness checks of Operations and the summary for
+        support.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Home.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Operations/Health.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Operations/ExtendedChecks.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Operations/SupportSummary.xml"/>
+    <section id="st1ac" title="State">
+        <element id="edbqe" kind="label" label="Load, memory, disk, workers, connections, users today">
+            <shows>whether the instance is up and what it is, a figure with its course for each, and the activity of
+                the period chosen</shows>
+            <interaction>a period chosen</interaction>
+            <link type="designs" ref="story/KeepOperating#aavvn"/>
+        </element>
+        <element id="ej9a5" kind="table" label="Needs attention">
+            <shows>what is not set up or not in order, by how serious it is</shows>
+            <interaction>an item chosen</interaction>
+            <response>the screen where it is put right opens</response>
+            <link type="designs" ref="story/KeepOperating#a4cik"/>
+            <link type="designs" ref="framework:story/Operate#ajfop"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Home.xml#AttentionList"/>
+        </element>
+        <element id="ejawy" kind="table" label="Resources, Database, Cluster members">
+            <shows>each reading and its share of what there is, the databases with their size and last backup, and
+                each member's last heartbeat</shows>
+            <link type="designs" ref="story/KeepOperating#aavvn"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Home.xml#ResourceList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Home.xml#DatabaseList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Home.xml#ClusterMemberList"/>
+        </element>
+        <element id="eh8p0" kind="table" label="Listeners and integrations">
+            <shows>what the server listens on and what it is connected with, and the state of each</shows>
+            <interaction>Services and ports chosen</interaction>
+            <response>the listeners show in a dialog, to be changed there</response>
+            <link type="designs" ref="story/KeepOperating#aavvn"/>
+            <link type="designs" ref="story/ConfigureInstance#at5iy"/>
+            <link type="target" ref="outline/Configuration"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Home.xml#ListenerList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Home.xml#IntegrationList"/>
+        </element>
+    </section>
+    <section id="sum49" title="Health">
+        <element id="evnu4" kind="table" label="Checks">
+            <shows>each check the user may read with its result, the explanation and how fresh it is</shows>
+            <interaction>narrowed by area, state and owner; Fix, Check again or Request refresh chosen</interaction>
+            <response>the place to put it right opens, the check runs again, or its owner is asked for fresh data
+                with a reason</response>
+            <link type="designs" ref="story/KeepOperating#a4cik"/>
+            <link type="designs" ref="framework:story/Operate#ajfop"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/Health.xml#ReadinessFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/Health.xml#Readiness"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/Health.xml#RequestRefreshForm"/>
+        </element>
+        <element id="el0hv" kind="button" label="Run extended checks">
+            <response>the checks that take longer run, and show in a dialog</response>
+            <link type="designs" ref="story/KeepOperating#a4cik"/>
+        </element>
+    </section>
+    <section id="srspe" title="Support summary">
+        <element id="eoe1u" kind="table" label="Support summary">
+            <shows>the checks, the protocols and the settings in effect on one page</shows>
+            <interaction>Print or Download JSON chosen</interaction>
+            <response>the page is ready for paper, or the summary comes as a file</response>
+            <link type="designs" ref="story/KeepOperating#auj8z"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/SupportSummary.xml#SummaryChecks"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/SupportSummary.xml#SummaryProtocols"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Operations/SupportSummary.xml#SummarySettings"/>
+        </element>
+    </section>
+</screen-outline>

@@ -6,6 +6,7 @@
     editor; Tools' Dashboards app sets none and keeps its own screens. A mount whose links have no editor (the viewer does not
     author there) shows no New or edit links, and one may leave out the definitions of components it names
     (reportHiddenComponents). -->
+<!-- hemp: tools:outline/DashboardsAndPanels -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Dashboards" default-menu-index="1"
         menu-image="sym_o_dashboard" menu-image-type="icon">
     <parameter name="definitionType"/><parameter name="folder"/><parameter name="tag"/><parameter name="starredOnly"/>
@@ -59,6 +60,7 @@
             <link url="new" text="${ec.l10n.localize('New')} ${definitionType || 'dashboard'}" btn-type="primary" parameter-map="{definitionType:definitionType || 'dashboard'}" condition="homeOffers.edit"/>
             <link url="explore" text="Explore data" condition="homeOffers.explore"/>
         </container>
+        <!-- hemp: tools:outline/DashboardsAndPanels#e3toc -->
         <form-single name="DashboardFolders" transition=".">
             <field name="definitionType"><default-field><hidden/></default-field></field>
             <field name="folder"><default-field title="Folder"><text-line/></default-field></field>
@@ -73,17 +75,20 @@
         </form-single>
         <section name="StarredLibrary" condition="starredDefinitions.length"><widgets>
             <label text="Starred" type="h6"/>
+            <!-- hemp: tools:outline/DashboardsAndPanels#e3toc -->
             <form-list name="StarredDefinitions" list="starredDefinitions" skip-form="true" paginate="false">
                 <field name="title"><conditional-field condition="type === 'dashboard'"><link url="dashboard" text="${title}" link-type="hidden-form-link"><parameter name="definitionId" from="id"/></link></conditional-field><conditional-field condition="homeOffers.edit"><link url="edit" text="${title}" link-type="anchor" parameter-map="{definitionId:id,definitionType:type}"/></conditional-field><default-field><display text="${title}"/></default-field></field>
             </form-list>
         </widgets></section>
         <section name="RecentLibrary" condition="recentDefinitions.length"><widgets>
             <label text="Recent" type="h6"/>
+            <!-- hemp: tools:outline/DashboardsAndPanels#e3toc -->
             <form-list name="RecentDefinitions" list="recentDefinitions" skip-form="true" paginate="false">
                 <field name="title"><conditional-field condition="type === 'dashboard'"><link url="dashboard" text="${title}" link-type="hidden-form-link"><parameter name="definitionId" from="id"/></link></conditional-field><conditional-field condition="homeOffers.edit"><link url="edit" text="${title}" link-type="anchor" parameter-map="{definitionId:id,definitionType:type}"/></conditional-field><default-field><display text="${title}"/></default-field></field>
             </form-list>
         </widgets></section>
         <label text="All definitions" type="h6"/>
+        <!-- hemp: tools:outline/DashboardsAndPanels#e3toc -->
         <form-list name="Definitions" list="definitions" skip-form="true">
             <field name="title"><conditional-field condition="type === 'dashboard'"><link url="dashboard" text="${title}" link-type="hidden-form-link"><parameter name="definitionId" from="id"/></link></conditional-field><conditional-field condition="homeOffers.edit"><link url="edit" text="${title}" link-type="anchor" parameter-map="{definitionId:id,definitionType:type}"/></conditional-field><default-field><display text="${title}"/></default-field></field>
             <field name="folderName"><default-field title="Folder"><display/></default-field></field>

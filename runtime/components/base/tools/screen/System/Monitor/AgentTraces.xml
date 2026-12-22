@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="AI" default-menu-index="11" default-menu-group="Clients and AI" menu-image="sym_o_psychology" menu-image-type="icon">
     <parameter name="from"/><parameter name="thru"/><parameter name="provider"/><parameter name="model"/><parameter name="agent"/><parameter name="errorsOnly"/>
     <transition name="traceDetail"><default-response url="//apps/system/Monitor/TraceDetail"/></transition>
@@ -73,6 +74,7 @@
             <link url="dashboard" text="AI dashboard" link-type="anchor"><parameter name="definitionId" value="monitor-ai"/><parameter name="from"/><parameter name="thru"/></link>
             <link url="usage" text="Usage and cost" link-type="anchor"/>
         </container>
+        <!-- hemp: tools:outline/AgentRuns#e8lqe -->
         <form-single name="AiFilters" transition=".">
             <field name="provider"><default-field title="Provider"><drop-down allow-empty="true"><list-options list="providerOptions" key="${value}" text="${text}"/></drop-down></default-field></field>
             <field name="model"><default-field title="Model"><drop-down allow-empty="true"><list-options list="modelOptions" key="${value}" text="${text}"/></drop-down></default-field></field>
@@ -83,6 +85,7 @@
         </form-single>
         <label text="${totals.traces} traces, ${totals.calls} LLM calls, ${totals.inputTokens} input and ${totals.outputTokens} output tokens, ${totals.errors} failed calls" type="p"/>
         <section-iterate name="QueryNotices" list="queryNotices" entry="notice"><widgets><label text="${notice}" type="p"/></widgets></section-iterate>
+        <!-- hemp: tools:outline/AgentRuns#e8lqe -->
         <form-list name="AgentTraceList" list="traceList" skip-form="true" paginate="false">
             <field name="started"><default-field title="Started"><display format="yyyy-MM-dd HH:mm:ss"/></default-field></field>
             <field name="agent"><default-field title="Agent or frame"><display/></default-field></field>

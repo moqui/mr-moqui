@@ -24,6 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     read is left out, and nothing unavailable shows as ready. The presentation is template/AdminReadiness.js. An app that
     adds a scope of its own (an organization) shows a screen of its own around ReadinessFind, ReadinessHeader and
     ReadinessChecks. No part is the instance administrator's alone. -->
+<!-- hemp: tools:outline/SystemHome -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Health" default-menu-index="4" menu-image="sym_o_health_and_safety" menu-image-type="icon">
     <parameter name="healthGroupEnumId"/>
@@ -86,6 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </container>
             </widgets>
         </section>
+        <!-- hemp: tools:outline/SystemHome#evnu4 -->
         <form-single name="ReadinessFind" transition="." map="findValues">
             <field name="providerKey"><default-field><hidden/></default-field></field>
             <field name="healthGroupEnumId">
@@ -122,6 +124,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" style="text-warning" condition="failedText" text="Could not be checked: ${failedText}"/>
                 <container-box>
                     <box-body-nopad>
+                        <!-- hemp: tools:outline/SystemHome#evnu4 -->
                         <form-list name="Readiness" list="checks" skip-form="true" paginate="false">
                             <field name="title"><default-field title="Check"><display text="${checkText}"/></default-field></field>
                             <field name="subject"><default-field title="For"><display/></default-field></field>
@@ -143,6 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <container-dialog id="${dialogKey}" button-text="Request refresh" icon="sym_o_sync" width="520"
                                             title="Request ${refreshTitle}" condition="refreshKey">
                                         <label type="p" text="Runs ${refreshTitle} for ${subject}. The check shows the new state once it is done."/>
+                                        <!-- hemp: tools:outline/SystemHome#evnu4 -->
                                         <form-single name="RequestRefreshForm" transition="requestRefresh"
                                                 map="{refreshKey:refreshKey, scopeJson:scopeJson, operationKey:'refresh-' + ec.user.randomString(24)}">
                                             <field name="refreshKey"><default-field><hidden/></default-field></field>

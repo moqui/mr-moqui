@@ -24,6 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     ADMIN_SETTINGS_VIEW or ADMIN_ACCESS_VIEW, the groups' rules to ADMIN_ACCESS_VIEW, and a change needs
     ADMIN_ACCESS_MANAGE; each service checks its own. No part of it is the instance administrator's alone, so an app shows
     it by location. -->
+<!-- hemp: tools:outline/SignInRules -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Sign-in policy" default-menu-index="2" menu-image="sym_o_password" menu-image-type="icon">
     <parameter name="text"/>
@@ -112,6 +113,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-body>
                         <section name="RuleChange" condition="canManage &amp;&amp; (!review || review.reasonCode == null || review.reasonCode === 'ADMINISTRATION_PATH' || review.reasonCode === 'IP_INVALID')">
                             <widgets>
+                                <!-- hemp: tools:outline/SignInRules#eckx3 -->
                                 <form-single name="ChangeRule" transition="reviewRule" map="changeValues">
                                     <field name="userGroupId"><default-field><hidden/></default-field></field>
                                     <field name="requireAuthcFactor">
@@ -143,6 +145,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 text="Administrators who can still sign in after the change: ${review?.pathsAfter} (now ${review?.pathsBefore})."/>
                         <section name="RuleConfirm" condition="canManage &amp;&amp; review?.allowed &amp;&amp; review.changed">
                             <widgets>
+                                <!-- hemp: tools:outline/SignInRules#eckx3 -->
                                 <form-single name="ConfirmRule" transition="storeRule" map="reviewValues">
                                     <field name="userGroupId"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -166,6 +169,7 @@ along with this software (see the LICENSE.md file). If not, see
             <box-header title="Rules this instance runs with"/>
             <box-body-nopad>
                 <label type="p" style="q-pa-md m-muted" condition="!policyAvailable" text="The sign-in policy is not available to you."/>
+                <!-- hemp: tools:outline/SignInRules#ee65y -->
                 <form-list name="EffectiveSignInPolicy" list="policyRows" skip-form="true" paginate="false">
                     <field name="title"><default-field title="Rule"><display/></default-field></field>
                     <field name="shownValue"><default-field title="Value"><display/></default-field></field>
@@ -189,6 +193,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" style="q-pa-md m-muted" condition="!rulesAvailable" text="The groups' sign-in rules are for an access administrator."/>
                 <section name="GroupRules" condition="rulesAvailable">
                     <widgets>
+                        <!-- hemp: tools:outline/SignInRules#eaa77 -->
                         <form-single name="GroupRuleFind" transition="." map="findValues">
                             <field name="text"><default-field title="Group"><text-line size="30"/></default-field></field>
                             <field name="rulesOnly">
@@ -201,6 +206,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field-row-big><field-ref name="text"/><field-ref name="rulesOnly"/><field-ref name="submitButton"/></field-row-big>
                             </field-layout>
                         </form-single>
+                        <!-- hemp: tools:outline/SignInRules#eaa77 -->
                         <form-list name="GroupSignInRules" list="ruleRows" skip-form="true" paginate="false">
                             <field name="description">
                                 <default-field title="Group">

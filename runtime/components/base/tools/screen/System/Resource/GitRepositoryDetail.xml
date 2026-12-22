@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     org.moqui.git.GitServices (docs/data/Revision-Management.md), the storage of a db one with its collection and check,
     Git LFS, its clone URLs, branches and tags, recent commits, and the log of its updates (pushes, fetches, imports)
     with the outcome of their gitECA rules (docs/interfaces/Git-Hosting.md). -->
+<!-- hemp: tools:outline/GitRepositories -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Git Repository" default-menu-include="false">
 
@@ -83,6 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-row>
             <row-col lg="6">
+                <!-- hemp: tools:outline/GitRepositories#e5j26 -->
                 <form-single name="GitRepositoryForm" map="gitRepository" transition="updateGitRepository">
                     <field name="repositoryId"><default-field title="ID"><display/></default-field></field>
                     <field name="rootLocation" from="rootLocation"><default-field title="Location"><display/></default-field></field>
@@ -120,6 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 type="p"/>
                     </widgets></section>
                     <section name="DbActions" condition="isDb"><widgets>
+                        <!-- hemp: tools:outline/GitRepositories#ethyn -->
                         <form-single name="ExportGitRepository" transition="exportGitRepository">
                             <field name="repositoryId"><default-field><hidden/></default-field></field>
                             <field name="targetPath"><default-field title="Export To"
@@ -127,6 +130,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <text-line size="40"/></default-field></field>
                             <field name="submitButton"><default-field title="Export"><submit/></default-field></field>
                         </form-single>
+                        <!-- hemp: tools:outline/GitRepositories#ethyn -->
                         <form-single name="ImportGitRepository" transition="importGitRepository">
                             <field name="repositoryId"><default-field><hidden/></default-field></field>
                             <field name="source"><default-field title="Import From"
@@ -136,6 +140,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                         <label text="Storage: ${repositoryState?.objectCount ?? '?'} objects, ${repositoryState?.storedBytes != null ? Math.round(repositoryState?.storedBytes / 1024) + ' KiB' : '? bytes'} after the last collection${repositoryState?.lastGcDate ? ' (' + ec.l10n.format(repositoryState?.lastGcDate, 'yyyy-MM-dd HH:mm') + ': ' + (repositoryState?.lastGcResult ?? '') + ')' : ''}"
                                 type="p"/>
+                        <!-- hemp: tools:outline/GitRepositories#ethyn -->
                         <form-single name="GcGitRepository" transition="gcGitRepository">
                             <field name="repositoryId"><default-field><hidden/></default-field></field>
                             <field name="dryRun" from="'true'"><default-field title="Dry Run"
@@ -146,6 +151,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <link url="fsckGitRepository" text="Check Objects" parameter-map="{repositoryId:repositoryId}"/>
                     </widgets></section>
                     <section name="LfsActions" condition="!isRemote"><widgets>
+                        <!-- hemp: tools:outline/GitRepositories#ethyn -->
                         <form-single name="SetupGitLfs" transition="setupGitLfs">
                             <field name="repositoryId"><default-field><hidden/></default-field></field>
                             <field name="patterns"><default-field title="Keep in Git LFS"
@@ -168,6 +174,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-row>
             <row-col lg="5">
                 <label text="Branches and Tags" type="h5"/>
+                <!-- hemp: tools:outline/GitRepositories#eqo46 -->
                 <form-list name="GitRefList" list="refList" skip-form="true">
                     <field name="shortName"><default-field title="Name"><display/></default-field></field>
                     <field name="refType"><default-field title="Type"><display/></default-field></field>
@@ -178,6 +185,7 @@ along with this software (see the LICENSE.md file). If not, see
             </row-col>
             <row-col lg="7">
                 <label text="Recent Commits" type="h5"/>
+                <!-- hemp: tools:outline/GitRepositories#eqo46 -->
                 <form-list name="GitCommitList" list="commitList" skip-form="true">
                     <field name="shortId"><default-field title="Commit"><display/></default-field></field>
                     <field name="summary"><default-field><display/></default-field></field>
@@ -188,6 +196,7 @@ along with this software (see the LICENSE.md file). If not, see
         </container-row>
 
         <label text="Updates" type="h5"/>
+        <!-- hemp: tools:outline/GitRepositories#eqo46 -->
         <form-list name="GitUpdateList" list="updateRows" transition="rerunGitUpdate">
             <field name="updateId"><default-field title="ID"><display/></default-field></field>
             <field name="updateDate"><default-field title="Date"><display format="yyyy-MM-dd HH:mm:ss"/></default-field></field>

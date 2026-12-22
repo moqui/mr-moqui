@@ -17,6 +17,7 @@
     are Mine, Received and Templates, only business rules are listed, a copy has the mount's fixed parts and the series
     states and shared items are not shown. The links to a rule and to a shared item are the mount's (alertRule,
     alertShared). -->
+<!-- hemp: tools:outline/AlertRules -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Alerts" default-menu-index="6"
         menu-image="sym_o_notifications_active" menu-image-type="icon">
     <parameter name="view"/>
@@ -77,6 +78,7 @@
                 text="An alert is evaluated as its owner. Other people are told only when they may read exactly what the owner reads, each in a notification of their own. To watch a panel, open its menu on a dashboard and choose New alert rule; or copy a template."/>
         <label type="p" style="text-negative" text="${found.failure}" condition="found.failure"/>
 
+        <!-- hemp: tools:outline/AlertRules#en7b1 -->
         <form-single name="AlertFind" transition="." map="findValues">
             <field name="view"><default-field title="Show">
                 <drop-down><list-options list="found.viewOptions" key="${value}" text="${label}"/></drop-down>
@@ -93,10 +95,12 @@
                     text="${found.operational ? 'No alert rule yet. Create one to evaluate a query and track its state, or copy a template.' : 'You have no alert yet. Copy a template, or start one from a panel\'s menu on a dashboard.'}"/>
             <section name="AlertRulesSection" condition="alertList.length">
                 <widgets>
+                    <!-- hemp: tools:outline/AlertRules#en7b1 -->
                     <form-list name="AlertRules" list="alertList" paginate="false" skip-form="false">
                         <row-selection id-field="definitionId" parameter="definitionIds" list-mode="true">
                             <action>
                                 <dialog button-text="Pause" title="Pause the selected alerts"/>
+                                <!-- hemp: tools:outline/AlertRules#en7b1 -->
                                 <form-single name="PauseSelected" transition="pauseAlerts">
                                     <field name="paused"><default-field><hidden default-value="true"/></default-field></field>
                                     <field name="note"><default-field title=""><label text="The selected alerts are not evaluated and tell nobody until activated again. Each one's result is shown."/></default-field></field>
@@ -143,6 +147,7 @@
             <label type="p" style="m-muted" condition="!received.length" text="No alert has told you anything yet."/>
             <section name="ReceivedListSection" condition="received.length">
                 <widgets>
+                    <!-- hemp: tools:outline/AlertRules#elhhf -->
                     <form-list name="ReceivedList" list="received" skip-form="true" paginate="false">
                         <field name="title"><default-field title="Alert">
                             <link id="OpenRule" url="${found.ruleUrl}" text="${title}" link-type="anchor" condition="readable &amp;&amp; !!found.ruleUrl"
@@ -171,6 +176,7 @@
             <label type="p" style="m-muted" condition="!templates.length" text="No shipped alert is yours to read."/>
             <section name="TemplateListSection" condition="templates.length">
                 <widgets>
+                    <!-- hemp: tools:outline/AlertRules#e9m58 -->
                     <form-list name="TemplateList" list="templates" skip-form="true" paginate="false">
                         <field name="title"><default-field title="Template">
                             <link id="OpenRule" url="${found.ruleUrl}" text="${title}" link-type="anchor" condition="!!found.ruleUrl"
@@ -202,6 +208,7 @@
                     <label type="p" style="m-muted" text="The latest state of each series of the rules above, as you may read it."/>
                 </box-body>
                 <box-body-nopad>
+                    <!-- hemp: tools:outline/AlertRules#en7b1 -->
                     <form-list name="AlertInstances" list="instanceList" skip-form="true" paginate="false">
                         <field name="title"><default-field title="Rule">
                             <link id="OpenRule" url="${found.ruleUrl}" text="${title}" link-type="anchor" condition="!!found.ruleUrl"
@@ -232,6 +239,7 @@
                 <box-toolbar><link id="NewContactPoint" url="${found.sharedUrl}" text="New contact point" parameter-map="{definitionId:'',sharedType:'contactPoint'}" condition="found.settable"/></box-toolbar>
                 <box-body>
                     <section name="AvailableSharedContactPoints" condition="sharedContacts.length"><widgets>
+                        <!-- hemp: tools:outline/AlertRules#eowis -->
                         <form-list name="SharedContactPoints" list="sharedContacts" skip-form="true" paginate="false">
                             <field name="title"><default-field><link id="OpenShared" url="${found.sharedUrl}" text="${title}" link-type="anchor" parameter-map="{definitionId:id, sharedType:''}"/></default-field></field>
                             <field name="id"><default-field title="ID"><display/></default-field></field>
@@ -253,6 +261,7 @@
                 <box-toolbar><link id="NewSilence" url="${found.sharedUrl}" text="New silence" parameter-map="{definitionId:'',sharedType:'silence'}" condition="found.settable"/></box-toolbar>
                 <box-body>
                     <section name="AvailableSharedSilences" condition="sharedSilences.length"><widgets>
+                        <!-- hemp: tools:outline/AlertRules#eowis -->
                         <form-list name="SharedSilences" list="sharedSilences" skip-form="true" paginate="false">
                             <field name="title"><default-field><link id="OpenShared" url="${found.sharedUrl}" text="${title}" link-type="anchor" parameter-map="{definitionId:id, sharedType:''}"/></default-field></field>
                             <field name="id"><default-field title="ID"><display/></default-field></field>
@@ -274,6 +283,7 @@
                 <box-toolbar><link id="NewMuteTiming" url="${found.sharedUrl}" text="New mute timing" parameter-map="{definitionId:'',sharedType:'muteTiming'}" condition="found.settable"/></box-toolbar>
                 <box-body>
                     <section name="AvailableSharedMuteTimings" condition="sharedMutes.length"><widgets>
+                        <!-- hemp: tools:outline/AlertRules#eowis -->
                         <form-list name="SharedMuteTimings" list="sharedMutes" skip-form="true" paginate="false">
                             <field name="title"><default-field><link id="OpenShared" url="${found.sharedUrl}" text="${title}" link-type="anchor" parameter-map="{definitionId:id, sharedType:''}"/></default-field></field>
                             <field name="id"><default-field title="ID"><display/></default-field></field>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Load rows by a mapping" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/TransferBetweenSources#aox19"/>
+    <link type="designs" ref="story/TransferBetweenSources#ajix7"/>
+    <link type="designs" ref="story/TransferBetweenSources#ah7it"/>
+    <link type="designs" ref="story/TransferBetweenSources#anm47"/>
+    <link type="designs" ref="story/TransferBetweenSources#ajok9"/>
+    <link type="implements" artifact="service:org.moqui.dev.EtlServices.run#EtlMapping"/>
+    <trigger>Someone runs or checks a mapping, or its time comes.</trigger>
+    <step id="t0nst"><text>Read the source's rows and convert each through the mapping's fields.</text></step>
+    <step id="teecr"><text>For a check, change nothing and name the errors of each row and the related records that
+        are missing.</text></step>
+    <step id="tth1g"><text>Load them into the target in one transaction, so that an error undoes all; or in batches,
+        so that an error undoes its batch.</text></step>
+    <step id="tjpgw"><text>After a failed batch, go on or end as the mapping says.</text></step>
+    <step id="tqwsv"><text>Record the run with its counts, its errors and the row to go on from.</text></step>
+</process-outline>

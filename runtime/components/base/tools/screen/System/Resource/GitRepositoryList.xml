@@ -13,6 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- The repositories behind git:// resource locations (moqui.resource.GitRepository; docs/data/Revision-Management.md). -->
+<!-- hemp: tools:outline/GitRepositories -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Git Repositories" default-menu-index="2">
 
@@ -36,6 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-dialog id="CreateGitRepositoryDialog" button-text="Create Git Repository">
+            <!-- hemp: tools:outline/GitRepositories#eodb5 -->
             <form-single name="CreateGitRepository" transition="createGitRepository">
                 <field name="repositoryId"><default-field title="ID"
                         tooltip="The first segment of a location: git://ID/path/to/file.md"><text-line size="20"/></default-field></field>
@@ -56,6 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
             </form-single>
         </container-dialog>
+        <!-- hemp: tools:outline/GitRepositories#evttd -->
         <form-list name="GitRepositoryList" list="gitRepositoryList" skip-form="true" header-dialog="false">
             <field name="repositoryId">
                 <header-field title="ID" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>

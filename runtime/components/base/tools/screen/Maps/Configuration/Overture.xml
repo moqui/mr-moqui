@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     layer is shown in, the themes); and the run history. Over org.moqui.maps.OvertureServices, MAPS_ADMIN's like the screen. An
     import is a run of the OvertureImport ServiceJob, never in the request; on a server built without the overture feature
     nothing can be imported and the screen says so. -->
+<!-- hemp: tools:outline/PlaceData -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Overture" default-menu-index="3" menu-image="sym_o_location_city" menu-image-type="icon">
 
@@ -156,6 +157,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box id="OvertureThemesBox">
                     <box-header title="Themes and licenses"/>
                     <box-body>
+                        <!-- hemp: tools:outline/PlaceData#etrcs -->
                         <form-list name="ThemeList" list="themeRows" skip-form="true" paginate="false">
                             <field name="themeName"><default-field title="Theme"><display/></default-field></field>
                             <field name="licenseName"><default-field title="License"><display/></default-field></field>
@@ -175,6 +177,7 @@ along with this software (see the LICENSE.md file). If not, see
                                         <label type="p" text="Source licenses covered: ${licenses}"/>
                                         <label type="p" style="text-warning" text="${obligations}"/>
                                         <label type="p" style="text-caption m-muted" text="Acknowledging records your name and the time. A run that finds a source under another license waits for you to review it."/>
+                                        <!-- hemp: tools:outline/PlaceData#etrcs -->
                                         <form-single name="AcknowledgeOverture" transition="acknowledgeLicense" map="{themeId: themeId}">
                                             <field name="themeId"><default-field><hidden/></default-field></field>
                                             <field name="submitButton"><default-field title="Acknowledge license"><submit/></default-field></field>
@@ -195,6 +198,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-toolbar>
                         <container-dialog id="AddOvertureRegion" button-text="Add region" icon="sym_o_add" width="600" title="Add a region">
                             <label type="p" style="text-caption m-muted" text="A box in degrees (WGS84), west less than east, of at most ${maxArea} km²."/>
+                            <!-- hemp: tools:outline/PlaceData#ezm5o -->
                             <form-single name="AddOvertureRegion" transition="storeRegion">
                                 <field name="regionName"><default-field title="Name"><text-line size="40"/></default-field></field>
                                 <field name="west"><default-field title="West (longitude)"><text-line size="12"/></default-field></field>
@@ -219,6 +223,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </box-toolbar>
                     <box-body>
                         <label type="p" style="m-muted" condition="!regionThemeRows.length" text="No region yet. Acknowledge a theme's license, add a region, then Import."/>
+                        <!-- hemp: tools:outline/PlaceData#ezm5o -->
                         <form-list name="RegionThemeList" list="regionThemeRows" skip-form="true" paginate="false">
                             <field name="regionName"><default-field title="Region"><display/></default-field></field>
                             <field name="box"><default-field title="Box (W, S, E, N)"><display/></default-field></field>
@@ -263,6 +268,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-header title="Runs"/>
                     <box-body>
                         <label type="p" style="m-muted" condition="!runRows.length" text="No import has run."/>
+                        <!-- hemp: tools:outline/PlaceData#e72fx -->
                         <form-list name="OvertureRunList" list="runRows" skip-form="true" paginate="false">
                             <field name="importId"><default-field title="Run"><display/></default-field></field>
                             <field name="regionName"><default-field title="Region"><display/></default-field></field>

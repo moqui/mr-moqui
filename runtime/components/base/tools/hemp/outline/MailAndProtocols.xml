@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Mail and protocols" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/Protocols.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Protocols/Home.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Protocols/MailRelays.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Protocols/MailRelayDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Protocols/MailQueue.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Protocols/ServerConfiguration.xml"/>
+    <section id="sqh7v" title="Protocols">
+        <element id="e6ch7" kind="table" label="Protocols">
+            <shows>for mail, calendars, files, SSH, Git, chat and calls whether each is ready, failing, off or not
+                in this build, and why</shows>
+            <link type="designs" ref="story/ConnectSystems#adg05"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Protocols/Home.xml#ProtocolReadiness"/>
+        </element>
+        <element id="eu2xu" kind="table" label="Effective settings">
+            <shows>the settings a protocol runs with, where each comes from and how it is changed</shows>
+            <link type="designs" ref="story/ConnectSystems#adg05"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Protocols/ServerConfiguration.xml#ProtocolFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Protocols/ServerConfiguration.xml#EffectiveProtocolSettings"/>
+        </element>
+        <element id="ep3dl" kind="table" label="Checks">
+            <shows>what each check expects, what it last found and when</shows>
+            <interaction>Run chosen</interaction>
+            <response>the server looks the name up or connects to it, and shows what it found</response>
+            <link type="designs" ref="story/ConnectSystems#auml6"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Protocols/ServerConfiguration.xml#ProtocolChecks"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Protocols/ServerConfiguration.xml#RunPublicCheck"/>
+        </element>
+    </section>
+    <section id="slwrk" title="Mail relays">
+        <element id="e75vr" kind="table" label="Mail relays, New relay">
+            <shows>the servers the instance sends its own mail through, with their last test</shows>
+            <interaction>a relay started with its host and port, or one chosen</interaction>
+            <link type="designs" ref="story/ConnectSystems#ac2ac"/>
+            <link type="target" ref="outline/Connections"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Protocols/MailRelays.xml#RelayList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Protocols/MailRelays.xml#RelayFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Protocols/MailRelays.xml#NewRelay"/>
+        </element>
+        <element id="em3m3" kind="form" label="Mail relay">
+            <interaction>its host, transport security and sign-in changed; then tested and enabled, as any
+                connection</interaction>
+            <link type="designs" ref="story/ConnectSystems#ac2ac"/>
+            <link type="designs" ref="story/ConnectSystems#a0c8g"/>
+        </element>
+    </section>
+    <section id="s2n76" title="Mail queue">
+        <element id="e9peg" kind="table" label="Mail queue">
+            <shows>the mail that was not sent, was refused or may not have gone, with what the server said</shows>
+            <interaction>Send again chosen, or Settle or Close with what was found and a reason</interaction>
+            <response>one known not to have gone is sent again; one in doubt keeps what a person found out</response>
+            <link type="designs" ref="story/KeepOperating#a1b7k"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Protocols/MailQueue.xml#MailQueueFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Protocols/MailQueue.xml#MailQueueList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Protocols/MailQueue.xml#SettleOutcome"/>
+        </element>
+    </section>
+</screen-outline>

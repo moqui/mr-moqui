@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Remote agents and tool servers" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Agents and tools served elsewhere, the outside assistants users let in, and the tasks that came
+        from other agents.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Remote.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Remote/AgentList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Remote/AgentDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Remote/McpServerList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/Remote/McpServerDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/McpOAuth.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/A2aTasks.xml"/>
+    <section id="sewp9" title="Remote agents">
+        <element id="e2cel" kind="table" label="Remote Agents">
+            <shows>each agent elsewhere with its address and whether it is disabled</shows>
+            <interaction>one added by the address of its card, or one chosen</interaction>
+            <link type="designs" ref="story/SetUpAgents#aoufg"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/AgentList.xml#AgentList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/AgentList.xml#CreateAgent"/>
+        </element>
+        <element id="eiazd" kind="form" label="Remote Agent">
+            <shows>which agents here may give it tasks, and what its card says of it</shows>
+            <interaction>values changed; its credential set; Read Card</interaction>
+            <response>the credential is kept encrypted and never shown</response>
+            <link type="designs" ref="story/SetUpAgents#aoufg"/>
+            <link type="designs" ref="framework:story/AgentWork#a6muq"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/AgentDetail.xml#EditAgent"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/AgentDetail.xml#SetCredential"/>
+        </element>
+    </section>
+    <section id="slwff" title="Tool servers">
+        <element id="exuiw" kind="table" label="MCP Servers">
+            <shows>each tool server with its address and whether it is disabled</shows>
+            <interaction>one added or chosen</interaction>
+            <link type="designs" ref="story/SetUpAgents#a4pf2"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/McpServerList.xml#ServerList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/McpServerList.xml#CreateServer"/>
+        </element>
+        <element id="eg67i" kind="form" label="MCP Server">
+            <shows>which agents may use it, and whether each user has their own token for it</shows>
+            <interaction>values changed; its credential set</interaction>
+            <link type="designs" ref="story/SetUpAgents#a4pf2"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/McpServerDetail.xml#EditServer"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/McpServerDetail.xml#SetCredential"/>
+        </element>
+        <element id="e91pn" kind="table" label="Allowed Tools, Tools the Server Lists">
+            <shows>the tools allowed with their class, and after List Tools Now those the server offers</shows>
+            <interaction>a tool allowed with a class, changed or disabled</interaction>
+            <response>agents get only the allowed tools; one without a class asks for approval at each call</response>
+            <link type="designs" ref="story/SetUpAgents#a4pf2"/>
+            <link type="designs" ref="framework:story/AgentWork#azhyl"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/McpServerDetail.xml#ToolList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/McpServerDetail.xml#RemoteToolList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/Remote/McpServerDetail.xml#AllowTool"/>
+        </element>
+    </section>
+    <section id="snnty" title="Outside assistants">
+        <element id="ezsuy" kind="table" label="Grants">
+            <shows>which user let which program work for them, with what access and when it was last used</shows>
+            <interaction>Revoke</interaction>
+            <response>the program's access stops at once</response>
+            <link type="designs" ref="story/SetUpAgents#ass2k"/>
+            <link type="designs" ref="framework:story/AgentWork#a1qvr"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/McpOAuth.xml#GrantList"/>
+        </element>
+        <element id="e8miw" kind="table" label="Clients">
+            <shows>the programs that made themselves known</shows>
+            <interaction>Delete</interaction>
+            <response>the program and every grant to it are gone</response>
+            <link type="designs" ref="story/SetUpAgents#ass2k"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/McpOAuth.xml#ClientList"/>
+        </element>
+    </section>
+    <section id="s1bje" title="Tasks from other agents">
+        <element id="e2q7k" kind="table" label="A2A Tasks">
+            <shows>each task with who sent it, its agent, its status and what it waits for</shows>
+            <link type="designs" ref="story/FollowAgents#atsu2"/>
+            <link type="designs" ref="framework:story/AgentWork#a6muq"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/A2aTasks.xml#TaskList"/>
+        </element>
+        <element id="efmb5" kind="table" label="Push">
+            <shows>where senders asked to be told, and each attempt with the last answer</shows>
+            <link type="designs" ref="story/FollowAgents#atsu2"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/A2aTasks.xml#PushConfigList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/A2aTasks.xml#DeliveryList"/>
+        </element>
+    </section>
+</screen-outline>

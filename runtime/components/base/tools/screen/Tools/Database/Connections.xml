@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     never on a production instance: every refusal there reads "Not available". A connection's owner, or a DATABASE_ADMIN
     holder, may change, test or delete it. Saving replaces it whole; a change of its type, host, port, user, TLS mode or
     root certificate without a new password clears the stored one. -->
+<!-- hemp: tools:outline/DatabaseServer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Connections" default-menu-index="7" default-menu-include="false">
 
@@ -85,6 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-box><box-header title="External databases"/>
                 <box-toolbar>
                     <container-dialog id="NewConnectionDialog" button-text="New connection" type="primary">
+                        <!-- hemp: tools:outline/DatabaseServer#eisgu -->
                         <form-single name="NewConnection" transition="storeConnection" body-parameters="password">
                             <field name="connectionId"><default-field title="Connection ID" tooltip="1 to 40 letters, digits, _ or -"><text-line size="30"/></default-field></field>
                             <field name="description"><default-field><text-line size="40"/></default-field></field>
@@ -104,6 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <box-body>
                     <label text="Connections to databases the entity groups do not use, for SQL and the data grid. Each is offered as a database once saved." type="p" style="m-muted"/>
                     <label text="${connectionsError}" type="p" style="text-negative" condition="connectionsError"/>
+                    <!-- hemp: tools:outline/DatabaseServer#eisgu -->
                     <form-list name="ConnectionList" list="connectionList" skip-form="true" paginate="false">
                         <field name="connectionId"><header-field title="Connection"/><default-field><display/></default-field></field>
                         <field name="description"><default-field><display/></default-field></field>
@@ -117,6 +120,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <section name="ConnectionActions" condition="mayChange"><widgets>
                                 <link url="testConnection" text="Test" link-type="hidden-form" parameter-map="{connectionId: connectionId}"/>
                                 <container-dialog id="EditConnection_${connectionId}" button-text="Edit">
+                                    <!-- hemp: tools:outline/DatabaseServer#eisgu -->
                                     <form-single name="EditConnection_${connectionId}" transition="storeConnection" body-parameters="password" map="{connectionId, description, dbType, host, port, databaseName, userName, sslMode, sslRootCert, readOnly: String(readOnly !== false &amp;&amp; readOnly !== 'N')}">
                                         <field name="connectionId"><default-field title="Connection ID"><display also-hidden="true"/></default-field></field>
                                         <field name="description"><default-field><text-line size="40"/></default-field></field>

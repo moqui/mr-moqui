@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/ServicesAndApis -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Service Run" default-menu-index="2">
@@ -72,6 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script>
     </actions>
     <widgets>
+        <!-- hemp: tools:outline/ServicesAndApis#ek1io -->
         <form-single name="SelectServiceInput" transition=".">
             <field name="serviceName"><default-field title="Service Name (path.verb#noun)">
                 <text-line size="80"/></default-field></field>
@@ -87,6 +89,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="ServiceResultsSection" condition="serviceExists &amp;&amp; serviceResults != null">
             <widgets>
                 <label text="Results for Service: ${serviceName}" type="h3"/>
+                <!-- hemp: tools:outline/ServicesAndApis#ek1io -->
                 <form-single name="ServiceResults" dynamic="true" map="serviceResults">
                     <auto-fields-service service-name="${serviceName}" field-type="display" include="out"/>
                     <field name="serviceName"><default-field><hidden/></default-field></field>
@@ -95,6 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
         </section>
         <section name="ServiceParametersSection" condition="serviceExists"><widgets>
             <label text="Run Service: ${serviceName}" type="h3"/>
+            <!-- hemp: tools:outline/ServicesAndApis#ek1io -->
             <form-single name="ServiceParameters" transition="run" dynamic="true">
                 <field name="serviceName"><default-field><hidden/></default-field></field>
                 <auto-fields-service service-name="${serviceName}" include="in" field-type="edit"/>

@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     A type is deployed with the integration that speaks it. Reading needs ADMIN_CONNECTION_VIEW, checked by the service.
     For the instance administrator (README, "Mounting the administration screens"): RawTypes, a message type created
     directly, as the Message Types screen this one replaced did; its transition carries raw() as its condition. -->
+<!-- hemp: tools:outline/SystemMessages -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Message types" default-menu-index="2" menu-image="sym_o_schema" menu-image-type="icon">
     <parameter name="term"/>
@@ -69,6 +70,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 title="Create a message type directly">
                             <label type="p" style="m-muted"
                                     text="For the instance administrator: a type is deployed with the integration that speaks it. One made here names its services directly, with no owner and no registered handler."/>
+                            <!-- hemp: tools:outline/SystemMessages#e89lq -->
                             <form-single name="CreateMessageTypeForm" transition="createMessageType">
                                 <field name="systemMessageTypeId"><default-field title="Id" tooltip="Empty takes the next id"><text-line size="30"/></default-field></field>
                                 <field name="description"><default-field title="Name"><text-line size="40"/></default-field></field>
@@ -85,6 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" style="text-negative" condition="!available" text="Message types are not available to you."/>
         <section name="TypesSection" condition="available">
             <widgets>
+                <!-- hemp: tools:outline/SystemMessages#e89lq -->
                 <form-single name="MessageTypeFind" transition="." map="findValues">
                     <field name="term"><default-field title="Message type"><text-line size="30"/></default-field></field>
                     <field name="direction">
@@ -96,6 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field-layout><field-row-big><field-ref name="term"/><field-ref name="direction"/><field-ref name="submitButton"/></field-row-big></field-layout>
                 </form-single>
                 <label type="p" style="m-muted" condition="!types.length" text="No message type matches."/>
+                <!-- hemp: tools:outline/SystemMessages#e89lq -->
                 <form-list name="MessageTypeList" list="types" skip-form="true" paginate="true">
                     <field name="description">
                         <default-field title="Message type">

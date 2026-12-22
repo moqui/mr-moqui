@@ -11,6 +11,7 @@
     template/ReportPlaylists.js, over ReportServices as the viewer.
     Another app shows it in a screen of its own around these sections (BOSS Insights › Wall display, with its devices),
     taking in the transitions it offers. -->
+<!-- hemp: tools:outline/Playlists -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Playlists" default-menu-index="9"
         menu-image="sym_o_slideshow" menu-image-type="icon">
     <transition name="createPlaylist" method="post" authz-action="create">
@@ -43,6 +44,7 @@
                     <section name="NewPlaylist" condition="playlistView.canCreate"><widgets>
                         <container-dialog id="NewPlaylist" button-text="New playlist" type="primary">
                             <label text="The dashboards play in the order chosen; order them later in the editor. Each is checked with the access of whoever plays it." type="p" style="m-muted"/>
+                            <!-- hemp: tools:outline/Playlists#e7u05 -->
                             <form-single name="NewPlaylistForm" transition="createPlaylist">
                                 <field name="playlistId"><default-field title="ID"><text-line/></default-field></field>
                                 <field name="playlistTitle"><default-field title="Title"><text-line/></default-field></field>
@@ -61,6 +63,7 @@
         <section name="SharePlaylist" condition="playlistView.mayShare &amp;&amp; playlistView.ownOptions.length"><widgets>
             <container-dialog id="SharePlaylist" button-text="Share a playlist">
                 <label type="p" style="m-muted" text="A playlist is shared with one group at a time: choosing another group takes it from the one it is shared with now. A group sees the playlist and the dashboards shared with it; each viewer still sees only the data they may read."/>
+                <!-- hemp: tools:outline/Playlists#e7u05 -->
                 <form-single name="SharePlaylistForm" transition="sharePlaylist">
                     <field name="shareDefinitionId"><default-field title="Playlist">
                         <drop-down><list-options list="playlistView.ownOptions" key="${value}" text="${label}"/></drop-down>
@@ -73,6 +76,7 @@
             </container-dialog>
         </widgets></section>
         <section name="PlaylistList" condition="playlistView.playlists.length"><widgets>
+            <!-- hemp: tools:outline/Playlists#e7u05 -->
             <form-list name="Playlists" list="playlistView.playlists" skip-form="true" paginate="false">
                 <field name="title"><default-field title="Playlist"><link url="play" text="${title}" link-type="anchor" parameter-map="{definitionId:id}"/></default-field></field>
                 <field name="count"><default-field title="Dashboards"><display/></default-field></field>

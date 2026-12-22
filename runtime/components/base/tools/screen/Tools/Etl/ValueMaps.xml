@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- ETL value maps (moqui.etl.EtlValueMap): a mapping field's valueMapId turns a source value into the target's, such as
     "Yes" into Y. Entries are edited as lines of from = to; the value map's owner or a DATABASE_ADMIN holder may change
     or delete it. -->
+<!-- hemp: tools:outline/EtlMappings -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Value Maps" default-menu-index="3">
 
@@ -61,6 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box><box-header title="Value maps"/>
             <box-toolbar>
                 <container-dialog id="NewValueMapDialog" button-text="New value map" type="primary">
+                    <!-- hemp: tools:outline/EtlMappings#e9p1x -->
                     <form-single name="NewValueMap" transition="storeValueMap" body-parameters="entriesText">
                         <field name="valueMapId"><default-field title="ID" tooltip="Empty for a new one"><text-line size="30"/></default-field></field>
                         <field name="description"><default-field><text-line size="40"/></default-field></field>
@@ -72,6 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
             </box-toolbar>
             <box-body>
                 <label text="A value map turns a source value into the target's, such as Yes into Y; a mapping field names one." type="p" style="m-muted"/>
+                <!-- hemp: tools:outline/EtlMappings#e9p1x -->
                 <form-list name="ValueMapList" list="valueMapList" skip-form="true" paginate="false">
                     <field name="valueMapId"><default-field title="ID"><display/></default-field></field>
                     <field name="description"><default-field><display/></default-field></field>
@@ -80,6 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="actions"><default-field title="">
                         <section name="ValueMapActions" condition="mayChange"><widgets>
                             <container-dialog id="EditValueMap_${valueMapId}" button-text="Edit">
+                                <!-- hemp: tools:outline/EtlMappings#e9p1x -->
                                 <form-single name="EditValueMap_${valueMapId}" transition="storeValueMap" body-parameters="entriesText"
                                         map="{valueMapId: valueMapId, description: description, entriesText: entriesText}">
                                     <field name="valueMapId"><default-field title="ID"><display also-hidden="true"/></default-field></field>

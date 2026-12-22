@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     its latest position and its latitude and longitude, and Stop on the user's own. Read through MapConfig.js liveShares, as
     Browse's locationShares: LocationServices' reads, which check the user against each share's current audience. A share is
     started in the browser or the app, not here. -->
+<!-- hemp: tools:outline/LocationShares -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Live location" default-menu-include="false">
 
@@ -61,6 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="Nobody shares their location with you, and you share yours with nobody. Share yours from Maps › Browse in the browser or the app." style="m-muted"/></widgets></section>
         <section name="MyShares" condition="myShareList.length"><widgets>
             <label type="p" text="Who sees my location"/>
+            <!-- hemp: tools:outline/LocationShares#e4bkg -->
             <form-list name="MyShareList" list="myShareList" skip-form="true">
                 <field name="whoText"><default-field title="Shared"><display/></default-field></field>
                 <field name="untilText"><default-field title="Until"><display/></default-field></field>
@@ -74,6 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
         <section name="SharedShares" condition="sharedShareList.length"><widgets>
             <label type="p" text="Shared with me"/>
+            <!-- hemp: tools:outline/LocationShares#eay98 -->
             <form-list name="SharedShareList" list="sharedShareList" skip-form="true">
                 <field name="whoText"><default-field title="Who"><display/></default-field></field>
                 <field name="untilText"><default-field title="Until"><display/></default-field></field>

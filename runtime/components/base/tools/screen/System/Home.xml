@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     the transition is conditioned on that permission too and set#Listener checks it again with a recent sign-in. For a
     view-only administrator nothing new is rendered or callable, so the page works for one. A reading the platform does
     not report is "—" with a tooltip, never zero. -->
+<!-- hemp: tools:outline/SystemHome -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-index="1" menu-image="sym_o_home" menu-image-type="icon" default-menu-title="Home">
 
@@ -473,6 +474,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </box-toolbar>
                         <box-body-nopad>
                         <section name="AttentionItems" condition="attentionItems?.length"><widgets>
+                            <!-- hemp: tools:outline/SystemHome#ej9a5 -->
                             <form-list name="AttentionList" list="attentionItems" skip-form="true" skip-header="true" paginate="false">
                                 <field name="severityText"><default-field title="Level"><status-chip text="${severityText}" color="${severityColor}"/></default-field></field>
                                 <field name="itemText"><default-field title="What">
@@ -488,6 +490,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </widgets></section>
 
                 <container-box id="SystemResources"><box-header title="Resources"/><box-body-nopad>
+                    <!-- hemp: tools:outline/SystemHome#ejawy -->
                     <form-list name="ResourceList" list="resourceRows" skip-form="true" skip-header="true" paginate="false">
                         <field name="name"><default-field title="Reading">
                             <link url="../Monitor/Metrics" text="${name}" link-type="anchor" parameter-map="{metricName: metricName}" condition="metricName"/>
@@ -512,6 +515,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <container-box id="SystemDatabase"><box-header title="Database"/><box-toolbar>
                         <link url="//apps/tools/Database/Overview" text="Database tools"/>
                     </box-toolbar><box-body-nopad>
+                        <!-- hemp: tools:outline/SystemHome#ejawy -->
                         <form-list name="DatabaseList" list="databaseRows" skip-form="true" paginate="false">
                             <field name="groupsText"><default-field title="Entity groups">
                                 <link url="//apps/tools/Database/Overview" text="${groupsText}" link-type="anchor" parameter-map="{db: db}"/>
@@ -527,6 +531,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-list>
                         <section name="ClusterMembers" condition="clusterRows?.length"><widgets>
                             <label text="Cluster members" type="div" style="text-subtitle2 q-pa-sm"/>
+                            <!-- hemp: tools:outline/SystemHome#ejawy -->
                             <form-list name="ClusterMemberList" list="clusterRows" skip-form="true" paginate="false">
                                 <field name="instanceId"><default-field title="Instance"><display/></default-field></field>
                                 <field name="clusterBaseUrl"><default-field title="Address"><display/></default-field></field>
@@ -554,6 +559,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </box-toolbar><box-body-nopad>
                     <label text="Listeners" type="div" style="text-subtitle2 q-pa-sm"/>
                     <section name="SystemListenerRows" condition="listenerRows?.length"><widgets>
+                        <!-- hemp: tools:outline/SystemHome#eh8p0 -->
                         <form-list name="ListenerList" list="listenerRows" skip-form="true" skip-header="true" paginate="false">
                             <field name="name"><default-field title="Listener">
                                 <link url="${screenLink}" text="${name}" link-type="anchor"/>
@@ -570,6 +576,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </fail-widgets></section>
                     <section name="SystemIntegrationRows" condition="integrationRows?.length"><widgets>
                         <label text="Integrations" type="div" style="text-subtitle2 q-pa-sm"/>
+                        <!-- hemp: tools:outline/SystemHome#eh8p0 -->
                         <form-list name="IntegrationList" list="integrationRows" skip-form="true" skip-header="true" paginate="false">
                             <field name="name"><default-field title="Integration">
                                 <link url="${screenLink}" text="${name}" link-type="anchor"/>

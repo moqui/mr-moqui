@@ -40,6 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
     elsewhere. Every response opens Home's dialog again (_openDialog=ServicesPorts), a no-op here. The
     answer's message and notes (where each setting is kept, when it applies, what waits for a restart) are messages. A
     user without the permission sees the lists read only: the controls are conditioned on it, and so is the transition. -->
+<!-- hemp: tools:outline/Configuration -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Services and ports" default-menu-index="5">
 
@@ -265,6 +266,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-box id="ServicesConfirmBox"><box-header title="Confirm the change"/><box-body>
                 <label text="${servicesConfirm.summary}" type="strong"/>
                 <label text="${servicesConfirm.message}" type="p" style="text-warning"/>
+                <!-- hemp: tools:outline/Configuration#egzbj -->
                 <form-single name="ConfirmListenerChange" transition="setListener" map="servicesConfirm">
                     <field name="name"><default-field><hidden/></default-field></field>
                     <field name="service">
@@ -326,6 +328,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <section name="ServicesListeners" condition="servicesAvailable"><widgets>
             <container-box id="ServicesListenerBox"><box-header title="Listeners"/><box-body-nopad>
+                <!-- hemp: tools:outline/Configuration#egzbj -->
                 <form-list name="ServicesListenerList" list="servicesRows" skip-form="true" paginate="false">
                     <field name="name"><default-field title="Listener">
                         <label text="${name}" type="strong"/>
@@ -348,6 +351,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <!-- in a cluster: the check for every member, an optional reason, kept after a restart -->
                         <container-dialog id="TurnOn_${key}" button-text="${turnOnDialogButton}" icon="sym_o_power_settings_new" width="600"
                                 title="${turnOnTitle}" condition="canTurnOn &amp;&amp; turnOnDialog">
+                            <!-- hemp: tools:outline/Configuration#egzbj -->
                             <form-single name="TurnOnListener" transition="setListener" map="{name: name, enabled: 'true', persist: 'Y'}">
                                 <field name="name"><default-field><hidden/></default-field></field>
                                 <field name="enabled"><default-field><hidden/></default-field></field>
@@ -362,6 +366,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <label type="p" text="Its port closes, and its connections end after 5 seconds, or at once with End connections now. It stays off until someone turns it on."/>
                             <label type="p" style="text-warning" condition="ownText" text="You are connected through ${name}: the change applies a second after its answer, and this page does not load again over it."/>
                             <label type="p" style="text-warning" condition="dependentsText" text="It ends what depends on it: ${dependentsText}"/>
+                            <!-- hemp: tools:outline/Configuration#egzbj -->
                             <form-single name="TurnOffListener" transition="setListener" map="{name: name, enabled: 'false', persist: 'Y'}">
                                 <field name="name"><default-field><hidden/></default-field></field>
                                 <field name="enabled"><default-field><hidden/></default-field></field>
@@ -381,6 +386,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <label type="p" condition="enabled" text="It binds the new port or address before it closes the old one; a new access mode applies to new connections."/>
                             <label type="p" condition="!enabled" text="It has no port: give it one to turn it on."/>
                             <!-- each value shown is carried as its *Was too: one left as it was is not sent, so it is not kept again -->
+                            <!-- hemp: tools:outline/Configuration#egzbj -->
                             <form-single name="ChangeListener" transition="setListener" map="{name: name, enabled: 'true', port: port, host: host,
                                     access: accessValue, portWas: port, hostWas: host, accessWas: accessValue, persist: 'Y'}">
                                 <field name="name"><default-field><hidden/></default-field></field>
@@ -422,6 +428,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="ServicesSubServices" condition="servicesSubRows.length &gt; 0"><widgets>
                 <container-box id="ServicesSubBox"><box-header title="Services carried on a listener"/><box-body-nopad>
                     <label text="Each is turned off for everyone by its own switch, here or in the conf, while the server runs: a web route then answers as an unknown path and its open sockets end at once, and an SSH service takes no new channel. Permissions still decide per user." type="p" style="m-muted q-pa-sm"/>
+                    <!-- hemp: tools:outline/Configuration#eqspm -->
                     <form-list name="ServicesSubList" list="servicesSubRows" skip-form="true" paginate="false">
                         <field name="listenerText"><default-field title="Listener"><display/></default-field></field>
                         <field name="title"><default-field title="Service">
@@ -439,6 +446,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 in a cluster any service, with the check for every member -->
                             <container-dialog id="TurnOnService_${key}" button-text="Turn on…" icon="sym_o_power_settings_new" width="600"
                                     title="${turnOnTitle}" condition="turnOnDialog">
+                                <!-- hemp: tools:outline/Configuration#eqspm -->
                                 <form-single name="TurnOnService" transition="setListener" map="{name: listener, service: service, enabled: 'true',
                                         serviceValue: onDefault, persist: 'Y'}">
                                     <field name="name"><default-field><hidden/></default-field></field>
@@ -461,6 +469,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <container-dialog id="TurnOffService_${key}" button-text="Turn off…" icon="sym_o_power_off" width="600"
                                     title="${turnOffTitle}" condition="canTurnOff">
                                 <label type="p" text="It is turned off for everyone at once: a web route answers as a path the server does not know and its open sockets and streams end, and an SSH service takes no new channel. It stays off until someone turns it on."/>
+                                <!-- hemp: tools:outline/Configuration#eqspm -->
                                 <form-single name="TurnOffService" transition="setListener" map="{name: listener, service: service, enabled: 'false', persist: 'Y'}">
                                     <field name="name"><default-field><hidden/></default-field></field>
                                     <field name="service"><default-field><hidden/></default-field></field>
@@ -485,6 +494,7 @@ along with this software (see the LICENSE.md file). If not, see
             </widgets></section>
 
             <container-box id="ServicesSettingBox"><box-header title="Settings and where each comes from"/><box-body-nopad>
+                <!-- hemp: tools:outline/Configuration#eq7u6 -->
                 <form-list name="ServicesSettingList" list="servicesSettingRows" skip-form="true" paginate="false">
                     <field name="listener"><default-field title="Listener"><display/></default-field></field>
                     <field name="selector"><default-field title="Setting"><display/></default-field></field>
@@ -500,6 +510,7 @@ along with this software (see the LICENSE.md file). If not, see
 
             <container-box id="ServicesChangeBox"><box-header title="Recent changes"/><box-body-nopad>
                 <section name="ServicesChanges" condition="servicesChangeRows.length &gt; 0"><widgets>
+                    <!-- hemp: tools:outline/Configuration#eq7u6 -->
                     <form-list name="ServicesChangeList" list="servicesChangeRows" skip-form="true" paginate="false">
                         <field name="timeText"><default-field title="When"><display/></default-field></field>
                         <field name="name"><default-field title="Listener"><display/></default-field></field>

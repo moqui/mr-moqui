@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     shipped agent (isSystem) can be changed; loading the seed again puts its shipped values back. Remote member: where an
     outside agent whose chat member this agent's is gets woken (store#AgentRemoteEndpoint, docs/ai/Assist.md "Remote
     members"); its token is written here and never shown. -->
+<!-- hemp: tools:outline/Agents -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Agent" default-menu-index="2" default-menu-include="false">
 
@@ -111,6 +112,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="Shipped with the framework or a component: you can change it here, and loading the seed data again puts its shipped values back." type="p" style="text-grey-8" condition="agent.isSystem == 'Y'"/>
                 <label text="Disabled: it starts no runs." type="p" style="text-warning" condition="agent.disabled == 'Y'"/>
                 <section name="ModelNowSection" condition="modelNowList.length"><widgets>
+                    <!-- hemp: tools:outline/Agents#ed0ys -->
                     <form-list name="ModelNowList" list="modelNowList" skip-form="true">
                         <field name="managerId"><default-field title="Runs"><display text="${managerId ? 'as a worker of ' + managerId : 'on its own'}"/></default-field></field>
                         <field name="modelId"><default-field title="Model now"><link url="models" text="${modelId ?? 'none'}" link-type="anchor"/></default-field></field>
@@ -120,6 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="note"><default-field title="Note"><display/></default-field></field>
                     </form-list>
                 </widgets></section>
+                <!-- hemp: tools:outline/Agents#er9ri -->
                 <form-single name="EditAgent" map="agent" transition="storeAgent">
                     <field name="agentId"><default-field><hidden/></default-field></field>
                     <field name="lastUpdatedStamp"><default-field><hidden/></default-field></field>
@@ -188,6 +191,7 @@ along with this software (see the LICENSE.md file). If not, see
                         confirmation="Stop waking the outside agent of ${agentId}? Its endpoint is disabled and its token forgotten; its chat member stays in its rooms, reads none of them, and is woken no more. Revoke the member's login key or MCP connection too."/>
             </box-toolbar><box-body>
                 <label text="An outside agent (a Claude Code routine, or an agent woken by a webhook) that is this agent's chat member: a message for it wakes it here, and it reads the room and replies over MCP as the chat member. It needs the Chat member above, in AGENT_MCP_USERS." type="p" style="text-grey-8"/>
+                <!-- hemp: tools:outline/Agents#evif8 -->
                 <form-single name="EditRemoteEndpoint" map="endpointForm" transition="storeRemoteEndpoint">
                     <field name="agentId" from="agentId"><default-field><hidden/></default-field></field>
                     <field name="kindEnumId"><default-field title="Kind" tooltip="Webhook: an A2A push shaped JSON body, the token as X-A2A-Notification-Token. Claude Code routine: the routine's fire URL, the token as its Bearer credential.">

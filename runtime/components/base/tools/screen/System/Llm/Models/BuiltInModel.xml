@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     checked by its type, applied at its next load; and for a chat model an LlmModel on the local endpoint for agents.
     The services are org.moqui.agent.LocalModelServices (crates/moqui-llm/src/local/admin_setup.rs), each needing
     AgentAdmin. -->
+<!-- hemp: tools:outline/LocalModels -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Set up" default-menu-index="3" default-menu-include="false">
 
@@ -89,6 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="CompareVariants" condition="variants.length > 1"><widgets>
                 <container-box id="VariantBox"><box-header title="Compare variants"/><box-body>
                     <label type="p" text="${comparisonText}"/>
+                    <!-- hemp: tools:outline/LocalModels#e8o5t -->
                     <form-list name="VariantList" list="variants" skip-form="true" paginate="false">
                         <field name="variantName"><default-field title="Variant"><display/></default-field></field>
                         <field name="sizeText"><default-field title="Download"><display/></default-field></field>
@@ -114,6 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" style="m-muted" text="${activeText}"/>
             <container-box id="SetupSettingsBox"><box-header title="Its settings"/><box-body-nopad>
                 <label type="p" style="q-pa-md m-muted q-mb-none" text="${appliedText}"/>
+                <!-- hemp: tools:outline/LocalModels#e2wnw -->
                 <form-list name="SettingList" list="settingRows" skip-form="true" paginate="false">
                     <field name="title"><default-field title="Setting"><display/></default-field></field>
                     <field name="valueText"><default-field title="Value"><display/></default-field></field>
@@ -124,6 +127,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <container-dialog id="ChangeSetting_${settingName}" button-text="Change" icon="sym_o_edit" width="560" title="Change ${title}">
                             <label type="p" text="${description ?? ''}"/>
                             <label type="p" style="m-muted" text="It takes ${allowedText}. Empty clears it, and the catalog's value or the model's own applies. It applies at the model's next load."/>
+                            <!-- hemp: tools:outline/LocalModels#e2wnw -->
                             <form-single name="ChangeSetting_${settingName}" transition="storeSetting"
                                     map="{localModelId: localModelId, settingName: settingName, value: storedValue}">
                                 <field name="localModelId"><default-field><hidden/></default-field></field>

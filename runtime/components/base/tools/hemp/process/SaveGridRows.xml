@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Save changed records together" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The data grid of Tools; the entity's own rules, checks and audit log apply to each
+        record.</description>
+    <link type="designs" ref="story/WorkWithRecords#ahjun"/>
+    <link type="designs" ref="story/WorkWithRecords#aia6k"/>
+    <link type="designs" ref="story/WorkWithRecords#a71cm"/>
+    <link type="implements" artifact="service:org.moqui.dev.DatabaseServices.save#DataGridChanges"/>
+    <trigger>Someone saves the records they changed, added and deleted.</trigger>
+    <step id="t218w"><text>Check every record before one is written: its values, the right to change it, and that no
+        one changed it since it was read.</text></step>
+    <step id="tnhys"><text>When one is refused, write none, and name each with its reason.</text></step>
+    <step id="tuddi"><text>Write all in one transaction, each through its entity's own services.</text></step>
+</process-outline>

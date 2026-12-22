@@ -38,6 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
     (record.resolvedLinks): the host app's rows (routeApp, which an app's mount sets, as a dynamic-dialog parameter or a field
     of its wrapper before the include), then those of no app, never another app's; the rest are left out; and none with routeLinks false, which a wrapper of an app that
     resolves its links itself sets. Open in Maps shows only to a user who may open the Maps app. -->
+<!-- hemp: tools:outline/RecordMap -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Map" default-menu-include="false" history="false">
     <parameter name="profileId"/>
@@ -321,6 +322,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <label text="Choose location" type="h6" style="q-mt-md q-mb-none"/>
                     <label type="p" style="text-caption m-muted"
                             text="Click the map, press Enter on it to take its center, or enter a latitude and a longitude. Nothing is saved until Save location."/>
+                    <!-- hemp: tools:outline/RecordMap#ehldl -->
                     <form-single name="ChooseLocation" transition="storeLocation" map="storeValues" background-submit="true"
                             background-hide-id="${hideId}" background-reload-id="_screen">
                         <field name="adapterKey"><default-field><hidden/></default-field></field>

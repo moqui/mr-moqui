@@ -10,6 +10,7 @@
     rebuilt. The operators and functions offered are the engine's (get#BusinessDatasetOptions). Another app shows the
     screen under its own root in a screen of its own, taking in storeFields and storeConditions (BOSS Insights › Report
     builder › DatasetFields). -->
+<!-- hemp: tools:outline/Datasets -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Fields" default-menu-include="false">
     <parameter name="datasetId" required="true"/>
@@ -60,6 +61,7 @@
                     <box-header title="Fields"/>
                     <box-toolbar>
                         <container-dialog id="AddField" button-text="Add field" type="primary" icon="sym_o_add" width="520" title="Add a field to ${dataset.title}">
+                            <!-- hemp: tools:outline/Datasets#eqns4 -->
                             <form-single name="AddFieldForm" transition="storeFields" map="newValues">
                                 <field name="datasetId"><default-field><hidden/></default-field></field>
                                 <field name="expectedVersion"><default-field><hidden/></default-field></field>
@@ -70,6 +72,7 @@
                         </container-dialog>
                     </box-toolbar>
                     <box-body-nopad>
+                        <!-- hemp: tools:outline/Datasets#eqns4 -->
                         <form-list name="FieldList" list="fieldList" transition="storeFields" paginate="false">
                             <field name="datasetId"><default-field><hidden/></default-field></field>
                             <field name="expectedVersion"><default-field><hidden/></default-field></field>
@@ -101,6 +104,7 @@
                     <box-header title="Conditions"/>
                     <box-toolbar>
                         <container-dialog id="AddCondition" button-text="Add condition" icon="sym_o_filter_alt" width="520" title="Narrow ${dataset.title}">
+                            <!-- hemp: tools:outline/Datasets#eqns4 -->
                             <form-single name="AddConditionForm" transition="storeConditions" map="newValues">
                                 <field name="datasetId"><default-field><hidden/></default-field></field>
                                 <field name="expectedVersion"><default-field><hidden/></default-field></field>
@@ -116,6 +120,7 @@
                         </container-dialog>
                     </box-toolbar>
                     <box-body-nopad>
+                        <!-- hemp: tools:outline/Datasets#eqns4 -->
                         <form-list name="ConditionList" list="conditionList" transition="storeConditions" paginate="false">
                             <field name="datasetId"><default-field><hidden/></default-field></field>
                             <field name="expectedVersion"><default-field><hidden/></default-field></field>

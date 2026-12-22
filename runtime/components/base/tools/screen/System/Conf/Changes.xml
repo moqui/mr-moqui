@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     conf and is listed under Waiting for a Restart until the server restarts. Restart Now restarts the server
     (restart#Server) where it can for this user: a dev instance, DEV_AIDE or the ADMIN group, a server that can restart
     itself. -->
+<!-- hemp: tools:outline/Configuration -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Changes" default-menu-index="3">
 
@@ -60,6 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
         </row-col></container-row>
 
         <section name="ChangesSection" condition="changeList.length > 0"><widgets>
+            <!-- hemp: tools:outline/Configuration#egqpn -->
             <form-list name="ChangeList" list="changeList" skip-form="true">
                 <field name="unit"><default-field title="Unit"><display/></default-field></field>
                 <field name="attribute"><default-field><display/></default-field></field>
@@ -79,6 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <link text="Restart Now" url="restartServer" link-type="hidden-form" btn-type="danger" condition="restartAllowed"
                         confirmation="Restart the server now? Sessions and the sim overlay are lost; it comes back with the conf files as they are."/>
             </row-col></container-row>
+            <!-- hemp: tools:outline/Configuration#e8s9d -->
             <form-list name="PendingList" list="pendingList" skip-form="true">
                 <field name="unit"><default-field title="Unit"><display/></default-field></field>
                 <field name="attribute"><default-field><display/></default-field></field>

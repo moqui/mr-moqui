@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Find and edit screens of an entity" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Screens made from an entity's definition, one form for each step; the terminal's way to change
+        records.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Browse.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Browse/MainEntityList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Browse/AutoFind.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Browse/AutoEdit.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Browse/AutoEdit/AutoEditMaster.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Tools/Data/Browse/AutoEdit/AutoEditDetail.xml"/>
+    <section id="s1d3w" title="Entities">
+        <element id="e4l78" kind="table" label="Entities">
+            <interaction>a part of a name typed and an entity followed</interaction>
+            <response>its find screen opens</response>
+            <link type="designs" ref="story/LookUpDefinitions#a8czj"/>
+            <link type="designs" ref="story/WorkWithRecords#a66d6"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Browse/MainEntityList.xml#SelectEntity"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Browse/MainEntityList.xml#EntityList"/>
+        </element>
+    </section>
+    <section id="se8wx" title="Find">
+        <element id="exvjk" kind="form" label="Find Options">
+            <interaction>values given for any field; an entity with more than a million records asks for at least
+                one</interaction>
+            <link type="designs" ref="story/WorkWithRecords#a66d6"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Browse/AutoFind.xml#FindEntityValue"/>
+        </element>
+        <element id="e7ceh" kind="table" label="Records">
+            <shows>the records found</shows>
+            <interaction>one opened to edit, or deleted after a confirmation</interaction>
+            <link type="designs" ref="story/WorkWithRecords#a66d6"/>
+            <link type="designs" ref="story/WorkWithRecords#ahjun"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Browse/AutoFind.xml#ListEntityValue"/>
+        </element>
+        <element id="er2om" kind="form" label="New Value">
+            <interaction>the fields of a new record filled in</interaction>
+            <link type="designs" ref="story/WorkWithRecords#ahjun"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Browse/AutoFind.xml#CreateEntityValue"/>
+        </element>
+    </section>
+    <section id="slz6f" title="Edit">
+        <element id="ell4d" kind="form" label="Record">
+            <interaction>values changed, and Update</interaction>
+            <link type="designs" ref="story/WorkWithRecords#ahjun"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Browse/AutoEdit/AutoEditMaster.xml#UpdateMasterEntityValue"/>
+        </element>
+        <element id="e5un7" kind="form" label="Export">
+            <interaction>how many levels of dependents or which master definition, XML or JSON, a file on the server
+                or the browser</interaction>
+            <response>the record is written with those that depend on it</response>
+            <link type="designs" ref="story/WorkWithRecords#ary74"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Browse/AutoEdit/AutoEditMaster.xml#ExportMasterEntity"/>
+        </element>
+        <element id="ev74d" kind="table" label="Related records">
+            <shows>a tab for each related entity, with the records that belong to this one</shows>
+            <interaction>one added, changed or deleted there</interaction>
+            <link type="designs" ref="story/WorkWithRecords#ahmzh"/>
+            <link type="designs" ref="story/WorkWithRecords#ahjun"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Browse/AutoEdit/AutoEditDetail.xml#ListEntityValue"/>
+            <link type="implements" artifact="form:component://tools/screen/Tools/Data/Browse/AutoEdit/AutoEditDetail.xml#CreateEntityValue"/>
+        </element>
+    </section>
+</screen-outline>

@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Git repositories and trash" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/Resource.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Resource/GitRepositoryList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Resource/GitRepositoryDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Resource/Trash.xml"/>
+    <section id="snrye" title="Git repositories">
+        <element id="evttd" kind="table" label="Git Repositories">
+            <shows>each repository with its kind, branch, last commit and last fetch</shows>
+            <interaction>one chosen, or fetched</interaction>
+            <link type="designs" ref="story/MoveData#am3ut"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/GitRepositoryList.xml#GitRepositoryList"/>
+        </element>
+        <element id="eodb5" kind="form" label="Create Git Repository">
+            <interaction>a name and a kind chosen: in the database, on disk, or a read only copy of one
+                elsewhere</interaction>
+            <link type="designs" ref="story/MoveData#am3ut"/>
+            <link type="designs" ref="framework:story/GitHosting#axwo1"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/GitRepositoryList.xml#CreateGitRepository"/>
+        </element>
+    </section>
+    <section id="sazvq" title="Git repository">
+        <element id="e5j26" kind="form" label="Settings, Fetch Now">
+            <interaction>the branch, the address of the original and how often it is fetched changed</interaction>
+            <response>a copy is brought to the state of its original, now or by the clock</response>
+            <link type="designs" ref="story/MoveData#am3ut"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/GitRepositoryDetail.xml#GitRepositoryForm"/>
+        </element>
+        <element id="ethyn" kind="form" label="Actions">
+            <shows>how much a repository in the database holds</shows>
+            <interaction>exported, imported, collected and repacked, or its objects checked; the patterns of large
+                files set</interaction>
+            <link type="designs" ref="story/MoveData#alqmh"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/GitRepositoryDetail.xml#ExportGitRepository"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/GitRepositoryDetail.xml#ImportGitRepository"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/GitRepositoryDetail.xml#GcGitRepository"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/GitRepositoryDetail.xml#SetupGitLfs"/>
+        </element>
+        <element id="eqo46" kind="table" label="Branches and Tags, Recent Commits, Updates">
+            <shows>what is in the repository and who changed it, with the errors of the rules that ran on an
+                update</shows>
+            <interaction>Run Rules Again chosen on an update</interaction>
+            <link type="designs" ref="story/MoveData#aojae"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/GitRepositoryDetail.xml#GitRefList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/GitRepositoryDetail.xml#GitCommitList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/GitRepositoryDetail.xml#GitUpdateList"/>
+        </element>
+    </section>
+    <section id="sphob" title="Trash">
+        <element id="exak1" kind="table" label="Trash">
+            <shows>the files deleted outside a drive, where each was, who deleted it and when it goes for good</shows>
+            <interaction>Restore, Delete forever or Empty trash chosen</interaction>
+            <response>a file is back where it was with its versions, or gone for good</response>
+            <link type="designs" ref="story/MoveData#amjgs"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Resource/Trash.xml#TrashList"/>
+        </element>
+    </section>
+</screen-outline>

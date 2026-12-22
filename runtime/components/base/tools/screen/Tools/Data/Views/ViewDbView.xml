@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/DataViews -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Data View Results" default-menu-index="1">
@@ -45,12 +46,14 @@ along with this software (see the LICENSE.md file). If not, see
         </container>
         <label text="Data View for: ${dbViewEntityName}" type="h2"/>
         <container-dialog id="FilterViewDialog" button-text="Filter ${ec.entity.getEntityDefinition(dbViewEntityName).getPrettyName(null, null)}">
+            <!-- hemp: tools:outline/DataViews#ei7nm -->
             <form-single name="FilterDbView" transition="filter" dynamic="true">
                 <auto-fields-entity exclude-deprecated="true" entity-name="${dbViewEntityName}" field-type="find"/>
                 <field name="dbViewEntityName"><default-field><hidden/></default-field></field>
                 <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
             </form-single>
         </container-dialog>
+        <!-- hemp: tools:outline/DataViews#ei7nm -->
         <form-list name="ViewList" list="dbViewList" dynamic="true" skip-form="false">
             <auto-fields-entity exclude-deprecated="true" entity-name="${dbViewEntityName}" field-type="display"/>
         </form-list>

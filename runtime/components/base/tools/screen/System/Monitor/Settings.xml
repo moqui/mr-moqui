@@ -4,6 +4,7 @@
     levels and target rules, sampling, artifact types, metric attributes, operations, browser RUM and the receiver, each
     with its on-disk value beside its value now. A change is in memory on every running instance, expires on its own and
     is gone on restart. Seeing it needs Monitor access; changing it MONITOR_SETTINGS, which the services check. -->
+<!-- hemp: tools:outline/TelemetrySources -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Settings" default-menu-index="18" default-menu-group="Setup" menu-image="sym_o_tune" menu-image-type="icon">
     <parameter name="changeKey"/>
     <transition name="setSetting">
@@ -80,6 +81,7 @@
             <container-dialog id="ChangeSetting" button-text="Change ${selected.settingName}" type="primary"
                     title="Change ${selected.settingName} for a while">
                 <label text="This replaces the override now in force and sets a new expiry." type="p" condition="selected.overridden"/>
+                <!-- hemp: tools:outline/TelemetrySources#exabh -->
                 <form-single name="ChangeSettingForm" transition="setSetting"
                         map="{key:selected.key, value:selected.effective, minutes:'60'}">
                     <field name="key"><default-field><hidden/></default-field></field>
@@ -103,6 +105,7 @@
 
         <section name="Overrides" condition="overrideList.length &gt; 0"><widgets>
             <container-box><box-header title="Active overrides"/><box-body-nopad>
+                <!-- hemp: tools:outline/TelemetrySources#etp84 -->
                 <form-list name="OverrideList" list="overrideList" skip-form="true">
                     <field name="settingName"><default-field title="Setting"><display/></default-field></field>
                     <field name="onDiskText"><default-field title="On disk"><display/></default-field></field>
@@ -128,6 +131,7 @@
                 <box-toolbar>
                     <container-dialog id="AddTargetRule" button-text="Add a target rule" icon="sym_o_add"
                             condition="settingsAllowed &amp;&amp; group.groupId == 'logging'" title="Add a log target rule for a while">
+                        <!-- hemp: tools:outline/TelemetrySources#exabh -->
                         <form-single name="AddTargetRuleForm" transition="setSetting" map="{value:'debug', minutes:'60'}">
                             <field name="target"><default-field title="Target" tooltip="A module path (moqui_core::service) or a dotted target (moqui.monitor.audit); it covers the targets below it">
                                 <text-line size="40"/></default-field></field>
@@ -144,6 +148,7 @@
                 </box-toolbar>
                 <box-body-nopad>
                     <label text="${group.note}" type="p"/>
+                    <!-- hemp: tools:outline/TelemetrySources#exabh -->
                     <form-list name="SettingList" list="group.rows" skip-form="true">
                         <field name="settingName"><default-field title="Setting"><display/></default-field></field>
                         <field name="onDiskText"><default-field title="On disk"><display/></default-field></field>

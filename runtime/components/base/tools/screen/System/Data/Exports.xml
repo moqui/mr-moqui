@@ -24,6 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     route is no link. Reading needs ADMIN_TRANSFER_VIEW or ADMIN_TRANSFER_RUN, checked by the service; a refusal is shown
     as its reason. Nothing is changed here: the screen has no transition and no part for the instance administrator, so
     an app shows it by location (README, "Mounting the administration screens"). -->
+<!-- hemp: tools:outline/DataTransfer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Exports" default-menu-index="2" menu-image="sym_o_file_download" menu-image-type="icon">
     <parameter name="kind"/>
@@ -91,6 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" style="text-negative" condition="!available" text="Exports are not available to you: ${failure || 'they could not be read'}."/>
         <section name="ExportsSection" condition="available">
             <widgets>
+                <!-- hemp: tools:outline/DataTransfer#ee3r1 -->
                 <form-single name="ExportFind" transition="." map="findValues">
                     <field name="kind">
                         <default-field title="Kind"><drop-down allow-empty="true"><list-options list="kindOptions" key="${value}" text="${label}"/></drop-down></default-field>
@@ -112,6 +114,7 @@ along with this software (see the LICENSE.md file). If not, see
                         text="Only the last ${found.rangeDays} days of this period are shown, from ${ec.l10n.format(found.fromDate, 'yyyy-MM-dd')}."/>
                 <label type="p" style="text-warning" condition="!!unansweredText" text="Not answered just now, so not listed: ${unansweredText}."/>
                 <label type="p" style="m-muted" condition="!runs.length" text="No export or delivery matches."/>
+                <!-- hemp: tools:outline/DataTransfer#ee3r1 -->
                 <form-list name="ExportList" list="runs" skip-form="true" paginate="true">
                     <field name="startedText"><default-field title="When"><display/></default-field></field>
                     <field name="whatText"><default-field title="Target"><display/></default-field></field>
@@ -134,6 +137,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-header title="Export targets"/>
                     <box-body>
                         <label type="p" style="text-caption m-muted" text="What can be exported in a format of its owner's, each by its owner's own rules and only the fields you may read. One exported in its owner's own place is opened there."/>
+                        <!-- hemp: tools:outline/DataTransfer#ed3kk -->
                         <form-list name="ExportTargets" list="targets" skip-form="true" paginate="false">
                             <field name="title">
                                 <conditional-field condition="startHere" title="Target">

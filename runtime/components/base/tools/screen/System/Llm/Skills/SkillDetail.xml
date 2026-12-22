@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- One skill: its Markdown (a site or personal skill is edited here; a file's text is the file's, so only its lock
     changes), its status, its sections with what each holds, the risk that counts, whether another skill is in effect
     for its name, and its recent uses. -->
+<!-- hemp: tools:outline/SkillsAndLessons -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Skill" default-menu-index="2" default-menu-include="false">
 
@@ -58,6 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
                         condition="detail.contentHidden == 'Y'"/>
                 <section name="SkillFormSection" condition="!skill.sourceLocation &amp;&amp; detail.contentHidden != 'Y'">
                     <widgets>
+                        <!-- hemp: tools:outline/SkillsAndLessons#e78ns -->
                         <form-single name="SkillForm" transition="storeSkill">
                             <field name="skillId"><default-field><hidden/></default-field></field>
                             <field name="skillText"><default-field title="Skill" tooltip="Markdown with front matter; a front matter error is shown and nothing is saved">
@@ -75,6 +77,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-body></container-box>
         <section name="Detail1Section" condition="skill"><widgets><container-box><box-header title="Sections"/><box-body>
             <label text="skill(name) sends the whole body under 6,000 characters, else the text before the first section and these contents; skill(name#section) sends one." type="p"/>
+            <!-- hemp: tools:outline/SkillsAndLessons#e78ns -->
             <form-list name="SectionList" list="sectionList" skip-form="true">
                 <field name="slug"><default-field title="Load As"><display/></default-field></field>
                 <field name="title"><default-field><display/></default-field></field>
@@ -83,6 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-list>
         </box-body></container-box></widgets></section>
         <section name="Detail2Section" condition="skill"><widgets><container-box><box-header title="Recent Uses"/><box-body>
+            <!-- hemp: tools:outline/SkillsAndLessons#e78ns -->
             <form-list name="UseList" list="useList" skip-form="true">
                 <field name="usedDate"><default-field title="Used"><display/></default-field></field>
                 <field name="sectionName"><default-field title="Section" tooltip="Empty: the head and contents; *: the whole body"><display/></default-field></field>

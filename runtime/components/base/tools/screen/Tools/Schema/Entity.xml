@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/SchemaAndTables -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Entity" default-menu-include="false">
@@ -157,6 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <box-body>
                     <label text="${tableDiffError}" type="p" style="text-negative" condition="tableDiffError"/>
                     <label text="The table matches the model." type="p" condition="!tableDiffError &amp;&amp; !tableDiffRows.length"/>
+                    <!-- hemp: tools:outline/SchemaAndTables#e91yi -->
                     <form-list name="TableDiffList" list="tableDiffRows" skip-form="true" paginate="false">
                         <field name="what"><default-field title=""><display/></default-field></field>
                         <field name="difference"><default-field><display/></default-field></field>
@@ -166,6 +168,7 @@ along with this software (see the LICENSE.md file). If not, see
             </container-box>
         </widgets></section>
 
+        <!-- hemp: tools:outline/SchemaAndTables#euv9g -->
         <form-list name="FieldList" list="fieldInfos" list-entry="fieldInfo" skip-form="false">
             <field name="fieldName" from="fieldInfo.deprecated ? fieldInfo.name + ' (deprecated)' : fieldInfo.name"><default-field><display/></default-field></field>
             <field name="type" from="fieldInfo.type"><default-field><display/></default-field></field>
@@ -177,6 +180,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="default" from="fieldInfo.defaultStr"><default-field><display/></default-field></field>
             <field name="description" from="fieldInfo.fieldNode.first('description')?.text || ''"><default-field><display/></default-field></field>
         </form-list>
+        <!-- hemp: tools:outline/SchemaAndTables#euv9g -->
         <form-list name="RelatedEntities" list="relationshipInfoList" list-entry="relInfo" skip-form="false">
             <field name="prettyName"><default-field><display/></default-field></field>
             <field name="shortAlias"><default-field><display/></default-field></field>

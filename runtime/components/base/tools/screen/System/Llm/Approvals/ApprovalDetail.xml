@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- One approval: the decision, kind and target for any admin; the arguments, the current → proposed changes, the edited
     arguments, a conflict, the preview and the outcome only for its own user or with AgentAudit, each such read logged
     (get#AgentAuditView). -->
+<!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Approval" default-menu-index="2" default-menu-include="false">
 
@@ -36,6 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-toolbar><box-body>
             <label text="${audit?.reason ?? ''}" type="p" condition="!audit?.shown"/>
             <label text="This read of another user's approval is logged." type="p" condition="audit?.audited"/>
+            <!-- hemp: tools:outline/AgentRuns#eqdel -->
             <form-single name="ApprovalDetail" map="approvalRow">
                 <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" text="${description}"/></default-field></field>
                 <field name="classificationEnumId"><default-field title="Class"><display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
@@ -59,6 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-body></container-box>
         <section name="ContentSection" condition="audit?.shown"><widgets>
             <container-box><box-header title="What It Does"/><box-body>
+                <!-- hemp: tools:outline/AgentRuns#eqdel -->
                 <form-single name="ApprovalContent" map="content">
                     <field name="summary"><default-field><display/></default-field></field>
                     <field name="changesText"><default-field title="Changes"><display/></default-field></field>

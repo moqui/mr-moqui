@@ -16,6 +16,7 @@
     permission, a schedule saved here is delivered with the mount's EmailTemplate and saved with its recipient cap, and
     the definitions of the components the mount hides are not scheduled. With no mount they are the engine's own, and
     the screen links Reports, where a report is previewed and scheduled in owner mode. -->
+<!-- hemp: tools:outline/ReportDelivery -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Scheduled reports" default-menu-index="8"
         menu-image="sym_o_schedule" menu-image-type="icon">
     <parameter name="view"/>
@@ -72,6 +73,7 @@
                 <link url="../Reports" text="Previews and owner-mode schedules" link-type="anchor" condition="!found.mounted"/>
                 <container-dialog id="NewSchedule" button-text="New schedule" type="primary" icon="sym_o_add" condition="found.canSchedule">
                     <label type="p" style="m-muted" text="The report is rendered as you and sent by email. Other people receive it only when they may read exactly what you read; each gets a message of their own."/>
+                    <!-- hemp: tools:outline/ReportDelivery#erbpf -->
                     <form-single name="NewScheduleForm" transition="createSchedule" map="newValues">
                         <field name="newDefinitionId"><default-field title="Report" tooltip="A dashboard or report you may read">
                             <drop-down><list-options list="found.definitionOptions" key="${value}" text="${label}"/></drop-down>
@@ -110,6 +112,7 @@
         </container>
         <label type="p" style="text-negative" text="${found.failure}" condition="found.failure"/>
 
+        <!-- hemp: tools:outline/ReportDelivery#epc8j -->
         <form-single name="ScheduleFind" transition="." map="findValues">
             <field name="view"><default-field title="Show">
                 <drop-down><list-options list="viewOptions" key="${value}" text="${label}"/></drop-down>
@@ -129,10 +132,12 @@
                     text="${view == 'shared' ? 'You own no schedule that delivers to other people.' : 'You have no schedule yet. Start one with New schedule.'}"/>
             <section name="ScreenScheduledListSection" condition="scheduleList.length">
                 <widgets>
+                    <!-- hemp: tools:outline/ReportDelivery#epc8j -->
                     <form-list name="ScreenScheduledList" list="scheduleList" paginate="false" skip-form="false">
                         <row-selection id-field="screenScheduledId" parameter="screenScheduledIds" list-mode="true">
                             <action>
                                 <dialog button-text="Pause" title="Pause the selected schedules"/>
+                                <!-- hemp: tools:outline/ReportDelivery#epc8j -->
                                 <form-single name="PauseSelected" transition="pauseSchedules">
                                     <field name="paused"><default-field><hidden default-value="true"/></default-field></field>
                                     <field name="note"><default-field title=""><label text="The selected schedules send nothing until resumed. Each one's result is shown."/></default-field></field>
@@ -178,6 +183,7 @@
                     text="${found.canRead ? 'No report has been delivered to you yet.' : 'Scheduled reports are not available to you.'}"/>
             <section name="ReceivedListSection" condition="received.length">
                 <widgets>
+                    <!-- hemp: tools:outline/ReportDelivery#eq1q5 -->
                     <form-list name="ReceivedList" list="received" skip-form="true" paginate="true">
                         <field name="title"><default-field title="Report">
                             <link url="../ReportDelivery" text="${title}" link-type="anchor" parameter-map="{occurrenceId:occurrenceId}"/>

@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The load scripts of the loaded components (find#LoadScripts, plans/archive/LoadRunner.md §8): each with its plan's title,
     description and scenarios; a row opens New run. A script whose file does not evaluate is listed with its error. -->
+<!-- hemp: tools:outline/LoadTests -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Load scripts" default-menu-index="1">
 
@@ -41,6 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="NoScripts" condition="!scriptsError &amp;&amp; !scriptList.length"><widgets>
                     <label text="No load scripts. Add one as test/load/Name.load.js in a component, as the tools component's test/load/ServiceCall.load.js is. The guide is docs/tools/Load-Runner.md." type="p"/>
                 </widgets></section>
+                <!-- hemp: tools:outline/LoadTests#e4px8 -->
                 <form-list name="ScriptList" list="scriptList" skip-form="true" paginate="false">
                     <field name="title"><default-field title="Script">
                         <link url="newRun" text="${title}" link-type="anchor" parameter-map="{scriptLocation: scriptLocation}" condition="!error"/>

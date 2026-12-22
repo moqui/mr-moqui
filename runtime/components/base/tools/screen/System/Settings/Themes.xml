@@ -25,6 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     These are the instance administrator's: every transition carries raw() as its condition (tools/template/AdminMount.js), so
     under an app's mount of Settings the tab only says where themes are edited. The rows are kept by the entities' store and delete services; the colorSchemeCss sheet
     leaves out and logs a token name or value that could end its declaration. -->
+<!-- hemp: tools:outline/InstanceSettings -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Themes" default-menu-index="3" menu-image="sym_o_palette" menu-image-type="icon">
 
@@ -121,6 +122,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="Themes are edited in System, by its administrator."/>
         </widgets></section>
         <section name="ThemeEditor" condition="rawAdmin"><widgets>
+            <!-- hemp: tools:outline/InstanceSettings#egzhr -->
             <form-single name="SelectTheme" transition=".">
                 <field name="screenThemeId"><default-field title="Theme"><drop-down submit-on-select="true">
                     <list-options list="themeList" key="${screenThemeId}" text="${description ?? screenThemeId}"/></drop-down></default-field></field>
@@ -129,6 +131,7 @@ along with this software (see the LICENSE.md file). If not, see
 
             <container-box><box-header title="Resources of ${screenThemeId}"/><box-toolbar>
                 <container-dialog id="AddResourceDialog" button-text="Add Resource">
+                    <!-- hemp: tools:outline/InstanceSettings#egzhr -->
                     <form-single name="AddResource" transition="storeResource">
                         <field name="screenThemeId" from="screenThemeId"><default-field><hidden/></default-field></field>
                         <field name="colorSchemeId" from="colorSchemeId"><default-field><hidden/></default-field></field>
@@ -143,6 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </form-single>
                 </container-dialog>
             </box-toolbar><box-body>
+                <!-- hemp: tools:outline/InstanceSettings#egzhr -->
                 <form-list name="ResourceList" list="resourceList" transition="storeResource">
                     <field name="screenThemeId"><default-field><hidden/></default-field></field>
                     <field name="colorSchemeId" from="colorSchemeId"><default-field><hidden/></default-field></field>
@@ -156,6 +160,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="Inherited" condition="inheritedList.length">
                     <widgets>
                         <label type="p" style="text-caption q-mt-md" text="From its parents: a type the theme has no row of. Override copies the rows of that type here, where they replace the parent's."/>
+                        <!-- hemp: tools:outline/InstanceSettings#egzhr -->
                         <form-list name="InheritedList" list="inheritedList" skip-form="false">
                             <field name="fromThemeId"><default-field title="From"><display/></default-field></field>
                             <field name="sequenceNum"><default-field title="Sequence"><display/></default-field></field>
@@ -170,6 +175,7 @@ along with this software (see the LICENSE.md file). If not, see
 
             <container-box><box-header title="Color Schemes of ${screenThemeId}"/><box-toolbar>
                 <container-dialog id="AddSchemeDialog" button-text="Add Scheme">
+                    <!-- hemp: tools:outline/InstanceSettings#e1tel -->
                     <form-single name="AddScheme" transition="storeScheme">
                         <field name="screenThemeId" from="screenThemeId"><default-field><hidden/></default-field></field>
                         <field name="colorSchemeId"><default-field title="ID"><text-line size="20"/></default-field></field>
@@ -179,6 +185,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </form-single>
                 </container-dialog>
             </box-toolbar><box-body>
+                <!-- hemp: tools:outline/InstanceSettings#e1tel -->
                 <form-list name="SchemeList" list="schemeList" transition="storeScheme">
                     <field name="screenThemeId"><default-field><hidden/></default-field></field>
                     <field name="colorSchemeId"><default-field title="ID"><link url="." text="${colorSchemeId}" link-type="anchor"
@@ -203,6 +210,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <widgets>
                     <container-box><box-header title="Colors of ${colorSchemeId}"/><box-toolbar>
                         <container-dialog id="AddColorDialog" button-text="Add Color">
+                            <!-- hemp: tools:outline/InstanceSettings#e1tel -->
                             <form-single name="AddColor" transition="storeColor">
                                 <field name="screenThemeId" from="screenThemeId"><default-field><hidden/></default-field></field>
                                 <field name="colorSchemeId" from="colorSchemeId"><default-field><hidden/></default-field></field>
@@ -218,6 +226,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </container-dialog>
                     </box-toolbar><box-body>
                         <label type="p" style="text-caption q-mb-sm" text="${contrastText}"/>
+                        <!-- hemp: tools:outline/InstanceSettings#e1tel -->
                         <form-list name="ContrastList" list="contrastList" skip-form="true">
                             <field name="mode"><default-field title="Mode"><display/></default-field></field>
                             <field name="foreground"><default-field title="Text"><display text="${foreground} ${foregroundValue}"/></default-field></field>
@@ -225,6 +234,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="ratio"><default-field title="Ratio"><display/></default-field></field>
                             <field name="result"><default-field title=""><display style="${passes ? 'text-positive' : 'text-negative'}"/></default-field></field>
                         </form-list>
+                        <!-- hemp: tools:outline/InstanceSettings#e1tel -->
                         <form-list name="ColorList" list="colorList" transition="storeColor">
                             <field name="screenThemeId" from="screenThemeId"><default-field><hidden/></default-field></field>
                             <field name="colorSchemeId"><default-field><hidden/></default-field></field>

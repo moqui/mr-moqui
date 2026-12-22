@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     clients banned now with what banned them. Lift ends every ban of an address on this server and tells the other
     members of its cluster and the edge node it is paired with (lift#WebBan, ADMIN_OPERATION_MANAGE). Each
     server keeps its own counts; a ban is shared. -->
+<!-- hemp: tools:outline/KeysAndProtection -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Web protection" default-menu-index="5" menu-image="sym_o_shield" menu-image-type="icon">
 
@@ -85,12 +86,14 @@ along with this software (see the LICENSE.md file). If not, see
                 </box-body></container-box>
             </widgets></section>
             <container-box><box-header title="Since this server started"/><box-body-nopad>
+                <!-- hemp: tools:outline/KeysAndProtection#e489i -->
                 <form-list name="CountList" list="countList" skip-form="true" paginate="false">
                     <field name="name"><default-field title=""><display/></default-field></field>
                     <field name="value" align="right"><default-field title="Count"><display style="text-weight-medium"/></default-field></field>
                 </form-list>
             </box-body-nopad></container-box>
             <container-box><box-header title="Banned now"/><box-body-nopad>
+                <!-- hemp: tools:outline/KeysAndProtection#eg1l6 -->
                 <form-list name="BanList" list="banList" skip-form="true" paginate="true">
                     <field name="address"><default-field title="Client"><display style="text-weight-medium"/></default-field></field>
                     <field name="leftText"><default-field title="Left"><display/></default-field></field>
@@ -109,6 +112,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" style="q-pa-md m-muted q-mb-none" condition="!banList.length" text="No client is banned on this server."/>
             </box-body-nopad></container-box>
             <container-box><box-header title="Rules"/><box-body-nopad>
+                <!-- hemp: tools:outline/KeysAndProtection#e489i -->
                 <form-list name="RuleList" list="ruleList" skip-form="true" paginate="false">
                     <field name="kind"><default-field title="Kind"><display/></default-field></field>
                     <field name="name"><default-field title="Rule"><display style="text-weight-medium"/></default-field></field>

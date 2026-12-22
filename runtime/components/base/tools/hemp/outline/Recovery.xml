@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Recovery" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What may be done against trouble, by which means, and the stop for all of it. For those with the
+        right to change recovery.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Monitor/Recovery.xml"/>
+    <section id="syl2w" title="Emergency stop">
+        <element id="enp3i" kind="button" label="Emergency stop">
+            <shows>whether recovery is stopped</shows>
+            <interaction>Stop all recovery actions, with a reason; or Turn the emergency stop off</interaction>
+            <link type="designs" ref="story/AnswerIncidents#ajzuf"/>
+            <link type="designs" ref="framework:story/Telemetry#aww2v"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Recovery.xml#StopRecovery"/>
+        </element>
+    </section>
+    <section id="s7skw" title="Policies and adapters">
+        <element id="ed49r" kind="table" label="Policies">
+            <shows>the policies in their order; the first that fits an incident holds</shows>
+            <interaction>one added or changed</interaction>
+            <link type="designs" ref="story/AnswerIncidents#ahal3"/>
+            <link type="designs" ref="framework:story/Telemetry#a7zn7"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Recovery.xml#PolicyList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Recovery.xml#StorePolicy"/>
+            <field id="f85yc" label="Mode">
+                <description>it only advises, waits for an approval, or acts by itself where the configuration
+                    allows that</description>
+                <link type="maps" artifact="field:moqui.monitor.RecoveryPolicy.mode"/>
+            </field>
+            <field id="f8nuv" label="Steps JSON">
+                <description>what is tried, the least disruptive first</description>
+                <link type="maps" artifact="field:moqui.monitor.RecoveryPolicy.ladderJson"/>
+            </field>
+            <field id="figcu" label="Minimum confidence">
+                <description>how sure the regression must be</description>
+                <link type="maps" artifact="field:moqui.monitor.RecoveryPolicy.minConfidence"/>
+            </field>
+            <field id="flar6" label="Verify after minutes">
+                <description>when it is checked whether the action helped</description>
+                <link type="maps" artifact="field:moqui.monitor.RecoveryPolicy.verifyMinutes"/>
+            </field>
+        </element>
+        <element id="evgtg" kind="table" label="Adapters">
+            <shows>the means that carry out the steps: a person, the instance itself, or a deployment controller</shows>
+            <interaction>one added or changed</interaction>
+            <link type="designs" ref="story/AnswerIncidents#atv7y"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Recovery.xml#AdapterList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Recovery.xml#StoreAdapter"/>
+        </element>
+        <element id="elunq" kind="table" label="Newest actions">
+            <shows>what was done lately, for which incident, and how it ended</shows>
+            <link type="designs" ref="story/AnswerIncidents#ahal3"/>
+            <link type="designs" ref="story/AnswerIncidents#ajzuf"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Monitor/Recovery.xml#ActionList"/>
+        </element>
+    </section>
+</screen-outline>

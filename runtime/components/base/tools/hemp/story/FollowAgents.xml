@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Administrator follows what agents do and improves them"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Conversations, runs, approvals, calls, lessons and evals (docs/ai/Assist.md; evals in
+        docs/tools/Monitoring.md).</description>
+    <activity id="a7cgo" actors="framework:Administrator">
+        <action>reviews what agents did and cost lately and what failed</action>
+    </activity>
+    <activity id="afe2u" actors="framework:Administrator">
+        <action>reads what background agents finished, failed or wait for</action>
+    </activity>
+    <activity id="a1y5y" actors="framework:Administrator">
+        <action>reviews each step of a run, what it called and what it cost</action>
+    </activity>
+    <activity id="adgt7" actors="framework:Administrator">
+        <condition>If they may read what others said to agents</condition>
+        <action>reads a conversation, with the read on record</action>
+    </activity>
+    <activity id="aiw6q" actors="framework:Administrator">
+        <action>reviews what was approved or refused, by whom, and what came of it</action>
+    </activity>
+    <activity id="aunhe" actors="framework:Administrator">
+        <action>reviews calls to models with their time, tokens and errors</action>
+    </activity>
+    <activity id="abk2f" actors="framework:Administrator">
+        <condition>If a run goes wrong</condition>
+        <action>stops it</action>
+    </activity>
+    <activity id="atsu2" actors="framework:Administrator">
+        <condition>If agents elsewhere give tasks</condition>
+        <action>reviews the tasks and whether their senders were told of the results</action>
+    </activity>
+    <activity id="a7wv7" actors="framework:Administrator">
+        <condition>If agents present in calls</condition>
+        <action>reviews who presents now and ends it</action>
+    </activity>
+    <break/>
+    <activity id="ab6cw" actors="framework:Administrator">
+        <action>approves a lesson an agent learned for everyone, or rejects it</action>
+    </activity>
+    <activity id="a0d9c" actors="framework:Administrator">
+        <condition>If a trigger stopped after failures</condition>
+        <action>reviews its events and runs and lets it start again</action>
+    </activity>
+    <activity id="a5341" actors="framework:Administrator">
+        <action>records cases for an agent and what a good answer has</action>
+    </activity>
+    <activity id="ai5sr" actors="framework:Administrator">
+        <action>runs the cases through an agent and compares the results with an earlier experiment</action>
+    </activity>
+    <activity id="a1uyy" actors="framework:Administrator">
+        <action>scores runs, and has a share of the new ones scored</action>
+    </activity>
+</process-story>

@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- One remote MCP server: its URL, agents, limits and credential (set, never shown); the tools rows allow, each with
     its classification; and a test that lists the server's tools now, with Allow for each. -->
+<!-- hemp: tools:outline/RemoteAgents -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="MCP Server" default-menu-index="4" default-menu-include="false">
 
@@ -46,6 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-box><box-header title="MCP Server ${mcpServerId}"/><box-toolbar>
             <link url="listTools" text="List Tools Now"/></box-toolbar><box-body>
+            <!-- hemp: tools:outline/RemoteAgents#eg67i -->
             <form-single name="EditServer" map="server" transition="storeServer">
                 <field name="mcpServerId"><default-field><display/></default-field></field>
                 <field name="serverName"><default-field title="Name"><text-line size="40"/></default-field></field>
@@ -64,6 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </box-body></container-box>
         <container-box><box-header title="Credential"/><box-body>
+            <!-- hemp: tools:outline/RemoteAgents#eg67i -->
             <form-single name="SetCredential" transition="setCredential">
                 <field name="mcpServerId"><default-field><hidden/></default-field></field>
                 <field name="authKind"><default-field title="Kind"><drop-down><option key="bearer"/><option key="basic"/>
@@ -75,6 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </box-body></container-box>
         <container-box><box-header title="Allowed Tools"/><box-body>
+            <!-- hemp: tools:outline/RemoteAgents#e91pn -->
             <form-list name="ToolList" list="toolList" transition="storeTool">
                 <field name="mcpServerId"><default-field><hidden/></default-field></field>
                 <field name="toolName"><header-field title="Tool"/><default-field><display/></default-field></field>
@@ -87,6 +91,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="disabled"><default-field><drop-down allow-empty="true"><option key="Y"/><option key="N"/></drop-down></default-field></field>
                 <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
             </form-list>
+            <!-- hemp: tools:outline/RemoteAgents#e91pn -->
             <form-single name="AllowTool" transition="storeTool">
                 <field name="mcpServerId"><default-field><hidden/></default-field></field>
                 <field name="toolName"><default-field title="Allow Tool" tooltip="The server's own name of the tool"><text-line size="40"/></default-field></field>
@@ -95,6 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-body></container-box>
         <section name="ListedSection" condition="remoteToolList"><widgets>
             <container-box><box-header title="Tools the Server Lists"/><box-body>
+                <!-- hemp: tools:outline/RemoteAgents#e91pn -->
                 <form-list name="RemoteToolList" list="remoteToolList" skip-form="true">
                     <field name="toolName"><header-field title="Tool"/><default-field><display/></default-field></field>
                     <field name="title"><default-field><display/></default-field></field>

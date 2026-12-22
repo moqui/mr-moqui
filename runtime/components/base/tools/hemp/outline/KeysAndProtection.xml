@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Keys, web protection and certificates" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/Security/Keys.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Security/WebProtection.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Certificates.xml"/>
+    <section id="ssjqw" title="Keys">
+        <element id="eawrp" kind="table" label="Keyring">
+            <shows>each key by what it protects, its age and versions; never the key</shows>
+            <interaction>Rotate or Emergency chosen, after signing in again if the sign-in is not recent</interaction>
+            <response>a new version is in use at once; the one before still reads or proves what is there, but after
+                an emergency proves nothing, and one of the session key ends every session</response>
+            <link type="designs" ref="story/AdministerSignIn#azg0w"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/Keys.xml#PurposeList"/>
+        </element>
+        <element id="efwje" kind="table" label="Other generated keys, Credentials issued elsewhere">
+            <shows>the secrets that are replaced by hand, here or at their provider</shows>
+            <link type="designs" ref="story/AdministerSignIn#azg0w"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/Keys.xml#GeneratedList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/Keys.xml#ExternalList"/>
+        </element>
+    </section>
+    <section id="s62nm" title="Web protection">
+        <element id="eg1l6" kind="table" label="Banned now">
+            <shows>each client kept out, for how long still and by which rule or member</shows>
+            <interaction>Lift chosen</interaction>
+            <response>the client is let in again, on the other members too</response>
+            <link type="designs" ref="story/AdministerSignIn#a5ayw"/>
+            <link type="designs" ref="framework:story/AccessControl#a68lj"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/WebProtection.xml#BanList"/>
+        </element>
+        <element id="e489i" kind="table" label="Rules, Since this server started">
+            <shows>the limits and bans of the configuration and how much each refused</shows>
+            <link type="designs" ref="story/AdministerSignIn#a5ayw"/>
+            <link type="designs" ref="framework:story/AccessControl#a68lj"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/WebProtection.xml#RuleList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/WebProtection.xml#CountList"/>
+        </element>
+    </section>
+    <section id="ssmcl" title="Certificates">
+        <element id="e25y8" kind="form" label="Set up with ACME">
+            <interaction>a name, the authority and a contact address chosen, and its terms agreed to</interaction>
+            <response>the server checks that the name leads to it and orders the certificate</response>
+            <link type="designs" ref="story/ConfigureInstance#auwdb"/>
+            <link type="designs" ref="framework:story/Operate#a47rm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Certificates.xml#SetUp"/>
+        </element>
+        <element id="exio0" kind="table" label="Certificates">
+            <shows>each name the server answers, its certificate, until when it holds and how its renewal goes</shows>
+            <interaction>Renew now, Stop renewing, Renew again or Remove chosen</interaction>
+            <link type="designs" ref="story/ConfigureInstance#auwdb"/>
+            <link type="designs" ref="framework:story/Operate#a47rm"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Certificates.xml#CertificateList"/>
+        </element>
+    </section>
+</screen-outline>

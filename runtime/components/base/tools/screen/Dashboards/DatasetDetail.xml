@@ -11,6 +11,7 @@
     root in a screen of its own, taking in storeDataset, admitDataset, retireDataset and rebuildIndex (BOSS Insights ›
     Report builder › DatasetDetail). The scope field's words, and the name of its parameter under a policy that registers
     none, are the mount's policy (template/ReportMount.js). -->
+<!-- hemp: tools:outline/Datasets -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Dataset" default-menu-include="false">
     <parameter name="datasetId" required="true"/>
@@ -107,6 +108,7 @@
                         <container-box>
                             <box-header title="Admission checks"/>
                             <box-body-nopad>
+                                <!-- hemp: tools:outline/Datasets#edm6k -->
                                 <form-list name="DatasetValidation" list="checks" skip-form="true" paginate="false">
                                     <field name="name"><default-field title="Check"><display/></default-field></field>
                                     <field name="passedText">
@@ -137,6 +139,7 @@
                         <container-box>
                             <box-header title="Identity and scope"/>
                             <box-body>
+                                <!-- hemp: tools:outline/Datasets#ev5z0 -->
                                 <form-single name="EditDataDocument" transition="storeDataset" map="editValues">
                                     <field name="datasetId"><default-field><hidden/></default-field></field>
                                     <field name="expectedVersion"><default-field><hidden/></default-field></field>
@@ -168,6 +171,7 @@
                         <container-box>
                             <box-header title="Used in"/>
                             <box-body-nopad>
+                                <!-- hemp: tools:outline/Datasets#ee2un -->
                                 <form-list name="DatasetUses" list="uses" skip-form="true" paginate="false">
                                     <field name="title"><default-field title="Definition"><display/></default-field></field>
                                     <field name="type"><default-field title="Kind"><display/></default-field></field>

@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Managed instances" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/Instances.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Instances/Fleet.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Instances/InstanceList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Instances/InstanceDetail.xml"/>
+    <section id="srv7e" title="Fleet">
+        <element id="enkao" kind="table" label="Fleet">
+            <shows>each environment's instances with version, health, seal, link, last deploy, open incidents and
+                secrets that are due</shows>
+            <link type="designs" ref="story/ManageInstances#aitpk"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/Fleet.xml#FleetList"/>
+        </element>
+        <element id="eul20" kind="table" label="Instances">
+            <shows>for each instance the state asked for and the one its host last reported</shows>
+            <link type="designs" ref="story/ManageInstances#aitpk"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceList.xml#InstanceList"/>
+        </element>
+        <element id="e416a" kind="form" label="New instance">
+            <interaction>a name, an image, an environment, a host and what it depends on chosen</interaction>
+            <response>the instance is on record; nothing is made on a host yet</response>
+            <link type="designs" ref="story/ManageInstances#ayr5y"/>
+            <link type="designs" ref="framework:story/Operate#aei8g"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceList.xml#CreateInstance"/>
+        </element>
+    </section>
+    <section id="sdo6t" title="Instance">
+        <element id="e9rk1" kind="form" label="Provision preview">
+            <shows>the containers, volumes, networks and databases it would make, and the secrets it opens</shows>
+            <interaction>Provision chosen</interaction>
+            <response>it is made, after an approval where it opens a secret</response>
+            <link type="designs" ref="story/ManageInstances#avy77"/>
+            <link type="designs" ref="framework:story/Operate#aei8g"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#Provision"/>
+        </element>
+        <element id="eu9z6" kind="button" label="Start, Stop, Restart, Remove">
+            <shows>the state, health and version of the instance</shows>
+            <response>the host does it; a removal keeps the data unless its volumes are chosen too</response>
+            <link type="designs" ref="story/ManageInstances#a2q79"/>
+            <link type="designs" ref="story/ManageInstances#ap1u6"/>
+            <link type="designs" ref="framework:story/Operate#aei8g"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#Start"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#Stop"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#Restart"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#Remove"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#InstanceState"/>
+        </element>
+        <element id="e9b8a" kind="form" label="Deploy">
+            <interaction>a new image, or a component's commit, chosen</interaction>
+            <response>only a commit that passed the pipeline the environment requires is deployed; a change of its
+                database is backed up first</response>
+            <link type="designs" ref="story/ManageInstances#azubm"/>
+            <link type="designs" ref="framework:story/Operate#a2c8h"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#Deploy"/>
+        </element>
+        <element id="ep0n1" kind="form" label="Manager link">
+            <shows>whether the instance is linked with this one, from where and by which key</shows>
+            <interaction>Make a pairing code, Allow a new address or Revoke chosen</interaction>
+            <response>the code shows once, to be used on the other instance</response>
+            <link type="designs" ref="story/ManageInstances#a1yet"/>
+            <link type="designs" ref="framework:story/Operate#akobn"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#PairingCode"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#ConfirmLinkAddress"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#RevokeLink"/>
+        </element>
+        <element id="ebgql" kind="table" label="Dependencies, Secret bindings, Settings and volumes">
+            <shows>what the instance depends on, and which secrets of the vault it has; never a value</shows>
+            <interaction>Rotate chosen on a secret</interaction>
+            <link type="designs" ref="story/ManageInstances#ayr5y"/>
+            <link type="designs" ref="story/ManageInstances#afx3v"/>
+            <link type="designs" ref="framework:story/Secrets#aitd1"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#DependencyList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#SecretList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#EnvList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#VolumeList"/>
+        </element>
+        <element id="ei31g" kind="table" label="Actions">
+            <shows>what was done to the instance, by whom, with the version before and after</shows>
+            <interaction>Approve chosen on a deploy that waits, or Roll back on one that is done</interaction>
+            <link type="designs" ref="story/ManageInstances#apsto"/>
+            <link type="designs" ref="story/ManageInstances#azubm"/>
+            <link type="designs" ref="framework:story/Operate#a2c8h"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/InstanceDetail.xml#ActionList"/>
+        </element>
+    </section>
+</screen-outline>

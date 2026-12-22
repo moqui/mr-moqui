@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Administrator sets up agents and what they may do"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Agents, their tools, skills and principles (docs/ai/Assist.md, Constitution.md, MCP.md, A2A.md).
+        What agents do for users is in fw:story/AgentWork.</description>
+    <activity id="a8bcf" actors="framework:Administrator">
+        <action>creates an agent and records what it is for, where it serves and its instructions</action>
+    </activity>
+    <activity id="a4roe" actors="framework:Administrator">
+        <action>records the group that bounds its rights, the account it works as and the limits of a run</action>
+    </activity>
+    <activity id="ali8y" actors="framework:Administrator">
+        <condition>If an agent is not to work any more</condition>
+        <action>disables it</action>
+    </activity>
+    <activity id="am1bj" actors="framework:Administrator">
+        <action>decides for each tool whether the agent may use it, must ask or may not</action>
+    </activity>
+    <activity id="a52jo" actors="framework:Administrator">
+        <condition>If agents need a service of an application</condition>
+        <action>offers it to them as a tool</action>
+    </activity>
+    <activity id="ayf4o" actors="framework:Administrator">
+        <action>writes a skill, or takes in the skills of the components again, and tries which ones an agent
+            finds</action>
+    </activity>
+    <activity id="a33kt" actors="framework:Administrator">
+        <action>reviews what an agent is told when a conversation starts</action>
+    </activity>
+    <break/>
+    <activity id="a6gcg" actors="framework:Administrator">
+        <condition>If work comes by the clock or with a change of records</condition>
+        <action>records what starts the agent, as whom and how often</action>
+    </activity>
+    <activity id="aoufg" actors="framework:Administrator">
+        <condition>If an agent elsewhere is to take tasks</condition>
+        <action>records it and which agents may give it tasks</action>
+    </activity>
+    <activity id="a4pf2" actors="framework:Administrator">
+        <condition>If tools are served elsewhere</condition>
+        <action>records the tool server and allows each of its tools</action>
+    </activity>
+    <activity id="ajy0y" actors="framework:Administrator">
+        <condition>If an outside agent is to take part in chat rooms</condition>
+        <action>records where it is woken and whether it may ask for changes</action>
+    </activity>
+    <activity id="ass2k" actors="framework:Administrator">
+        <condition>If users let outside assistants work for them</condition>
+        <action>reviews what they allowed and ends it</action>
+    </activity>
+    <break/>
+    <activity id="aw3ou" actors="framework:Administrator">
+        <action>records the principles that hold for every agent, in each language</action>
+    </activity>
+    <activity id="adoq4" actors="framework:Administrator">
+        <action>records the sites whose references may be read in the application</action>
+    </activity>
+</process-story>

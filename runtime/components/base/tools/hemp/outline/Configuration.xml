@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Configuration" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The server's configuration merged from its files, with the changes that wait and the
+        listeners.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Conf.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Conf/View.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Conf/Edit.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Conf/EditTui.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Conf/Changes.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Conf/Logging.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Conf/ServicesPorts.xml"/>
+    <section id="si94t" title="Settings">
+        <element id="eqzac" kind="table" label="Settings">
+            <shows>every setting in effect, with the file and line it came from and whether a change of it needs a
+                restart</shows>
+            <interaction>a setting searched for; its environment name copied</interaction>
+            <link type="designs" ref="story/ConfigureInstance#aypsx"/>
+            <link type="designs" ref="framework:story/Operate#an2e2"/>
+        </element>
+    </section>
+    <section id="squ9g" title="Edit">
+        <element id="evj2q" kind="form" label="Conf file">
+            <shows>the file's text with completion and its problems by line</shows>
+            <interaction>a file chosen and its text changed</interaction>
+            <response>Review and save shows what would change, then writes the file and puts in force what can be;
+                in the terminal it is saved and loaded at once</response>
+            <link type="designs" ref="story/ConfigureInstance#a9v82"/>
+            <link type="designs" ref="framework:story/Operate#an2e2"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/EditTui.xml#ConfFiles"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/EditTui.xml#ConfSource"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/EditTui.xml#ConfSourceReadOnly"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/EditTui.xml#ConfProblems"/>
+        </element>
+    </section>
+    <section id="siksz" title="Changes">
+        <element id="egqpn" kind="table" label="Changes">
+            <shows>how the files differ from what runs, and whether each change can be live or needs a restart</shows>
+            <interaction>Apply Changes chosen</interaction>
+            <link type="designs" ref="story/ConfigureInstance#ax8ga"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/Changes.xml#ChangeList"/>
+        </element>
+        <element id="e8s9d" kind="table" label="Waiting for a Restart">
+            <shows>the changes that a restart brings</shows>
+            <interaction>Restart Now confirmed</interaction>
+            <link type="designs" ref="story/ConfigureInstance#atbgv"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/Changes.xml#PendingList"/>
+        </element>
+    </section>
+    <section id="s81jk" title="Logging and telemetry">
+        <element id="et2aq" kind="table" label="Logging and telemetry">
+            <shows>the levels of logging and what is measured, on disk and now</shows>
+            <interaction>one changed for a time, with a reason, or reverted</interaction>
+            <response>the change holds on every running server until it expires or the server restarts</response>
+            <link type="designs" ref="story/ConfigureInstance#a6cdc"/>
+        </element>
+    </section>
+    <section id="sqmq6" title="Services and ports">
+        <element id="egzbj" kind="table" label="Listeners">
+            <shows>each listener, its address, since when and why it is in its state, and its connections</shows>
+            <interaction>turned on or off or its address changed, for all members of a cluster if chosen</interaction>
+            <response>a change that would lock everyone out or open plain HTTP to all asks to be confirmed</response>
+            <link type="designs" ref="story/ConfigureInstance#at5iy"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#ServicesListenerList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#TurnOnListener"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#TurnOffListener"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#ChangeListener"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#ConfirmListenerChange"/>
+        </element>
+        <element id="eqspm" kind="table" label="Services carried on a listener">
+            <interaction>a service turned on, or off with a reason</interaction>
+            <response>the others on the same listener go on</response>
+            <link type="designs" ref="story/ConfigureInstance#at5iy"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#ServicesSubList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#TurnOnService"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#TurnOffService"/>
+        </element>
+        <element id="eq7u6" kind="table" label="Settings and where each comes from, Recent changes">
+            <shows>the settings behind the listeners, and who changed one since the server started</shows>
+            <link type="designs" ref="story/ConfigureInstance#aypsx"/>
+            <link type="designs" ref="story/ConfigureInstance#at5iy"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#ServicesSettingList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Conf/ServicesPorts.xml#ServicesChangeList"/>
+        </element>
+    </section>
+</screen-outline>

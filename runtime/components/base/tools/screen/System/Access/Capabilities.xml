@@ -26,6 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     still be narrowed by record policy, a deny, factor or IP rules or a row rule (RowRules). Reading needs
     ADMIN_ACCESS_VIEW and applying ADMIN_ACCESS_MANAGE, checked by the services. No part of it is the instance
     administrator's alone, so an app shows it by location. -->
+<!-- hemp: tools:outline/Capabilities -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Capabilities" default-menu-index="2" menu-image="sym_o_rule" menu-image-type="icon">
     <parameter name="appName"/>
@@ -89,6 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="../RowRules" text="Row rules" icon="sym_o_filter_alt" link-type="anchor"/>
             </container>
         </container>
+        <!-- hemp: tools:outline/Capabilities#et8ny -->
         <form-single name="CapabilitySelection" transition="." map="findValues">
             <field name="changes"><default-field><hidden/></default-field></field>
             <field name="appName">
@@ -141,6 +143,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </box-toolbar>
                     <box-body-nopad>
                         <label type="p" style="q-px-md q-pt-md q-mb-none" text="${proposalText}"/>
+                        <!-- hemp: tools:outline/Capabilities#edqh9 -->
                         <form-list name="ProposedChangeList" list="proposalRows" skip-form="true" paginate="false">
                             <field name="userGroupId"><default-field title="Group"><display style="text-mono"/></default-field></field>
                             <field name="actionText"><default-field title="Change"><display text="${actionText} ${kindText.toLowerCase()}"/></default-field></field>
@@ -154,6 +157,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <section name="ApplyAllowed" condition="proposal.canApply">
                             <widgets>
                                 <container style="q-pa-md">
+                                    <!-- hemp: tools:outline/Capabilities#edqh9 -->
                                     <form-single name="ApplyChanges" transition="applyChanges" map="applyValues">
                                         <field name="appName"><default-field><hidden/></default-field></field>
                                         <field name="groups"><default-field><hidden/></default-field></field>
@@ -191,6 +195,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <container style="gt-sm">
                             <container-box>
                                 <box-body-nopad>
+                                    <!-- hemp: tools:outline/Capabilities#e5acr -->
                                     <form-list name="CapabilityMatrix" list="matrixRows" skip-form="true" paginate="false">
                                         <field name="capabilityText">
                                             <default-field title="Capability">
@@ -283,6 +288,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container style="${listOnly ? '' : 'lt-md'}">
                     <container-box>
                         <box-body-nopad>
+                            <!-- hemp: tools:outline/Capabilities#e5acr -->
                             <form-list name="CapabilityList" list="listRows" skip-form="true" paginate="false">
                                 <field name="capabilityText">
                                     <default-field title="Capability">
@@ -330,6 +336,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-body-nopad>
                                 <label type="p" style="q-px-md q-pt-md q-mb-none text-caption m-muted"
                                         text="What these groups hold that no registered bundle describes: another authorization type, or an app gate or permission outside the registry. An instance administrator changes them in System › Access, on the group's page and in Artifact groups."/>
+                                <!-- hemp: tools:outline/Capabilities#ee0ef -->
                                 <form-list name="UnsupportedRuleList" list="unsupportedRows" skip-form="true" paginate="true">
                                     <field name="groupDescription"><default-field title="Group"><display/></default-field></field>
                                     <field name="ruleText"><default-field title="Rule"><display/></default-field></field>

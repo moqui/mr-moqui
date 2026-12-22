@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- One ETL run (get#EtlRun): its status and counts as it goes, the first errors, the error file of every failed row as
     a download, and a rerun (rerun#EtlRun: the saved mapping from the run's nextStartRow, reading the location that run
     read), offered only when get#EtlRun says canRerun. Only the run's user or a DATABASE_ADMIN holder sees it. -->
+<!-- hemp: tools:outline/EtlMappings -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Run" default-menu-include="false">
 
@@ -80,6 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <label text="Still running: the counts are written every 1,000 rows. Refresh to see more." type="p" style="m-muted" condition="isRunning"/>
                     <container-row>
                         <row-col md="6">
+                            <!-- hemp: tools:outline/EtlMappings#e5yha -->
                             <form-single name="RunInfo" map="run">
                                 <field name="mappingId"><default-field title="Mapping"><display/></default-field></field>
                                 <field name="sourceDescription"><default-field title="Source"><display/></default-field></field>
@@ -91,6 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </form-single>
                         </row-col>
                         <row-col md="6">
+                            <!-- hemp: tools:outline/EtlMappings#e5yha -->
                             <form-list name="Counts" list="countRows" skip-form="true" paginate="false">
                                 <field name="label"><default-field title="Rows"><display/></default-field></field>
                                 <field name="value"><default-field title="Count"><display/></default-field></field>
@@ -102,6 +105,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-box><box-header title="Errors"/><box-body>
                 <label text="No errors." type="p" style="m-muted" condition="!errorList.length"/>
                 <label text="The first 1,000 errors; the error file has every failed row." type="p" style="m-muted" condition="errorList.length &gt;= 1000"/>
+                <!-- hemp: tools:outline/EtlMappings#e5yha -->
                 <form-list name="ErrorList" list="errorList" skip-form="true" paginate="false">
                     <field name="rowNumber"><default-field title="Row"><display/></default-field></field>
                     <field name="fieldName"><default-field title="Field"><display/></default-field></field>

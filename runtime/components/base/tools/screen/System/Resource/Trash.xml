@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The root trash, dbresource://.trash: the database files and folders users deleted outside every drive
     (org.moqui.resource.TrashServices; docs/data/Revision-Management.md, Trash). A drive's trash is in Files. -->
+<!-- hemp: tools:outline/GitRepositories -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Trash" default-menu-index="10">
 
@@ -72,6 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="emptyTrash" text="Empty trash" icon="sym_o_delete_forever" btn-type="danger"
                         confirmation="Everything in the trash is deleted for good. This cannot be undone."/>
             </container>
+            <!-- hemp: tools:outline/GitRepositories#exak1 -->
             <form-list name="TrashList" list="trashList" skip-form="true">
                 <field name="name"><default-field><display/></default-field></field>
                 <field name="location"><default-field title="Was at"><display/></default-field></field>

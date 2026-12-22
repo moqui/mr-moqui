@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Maps configuration" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Where maps come from and which a user sees.</description>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/Configuration.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/Configuration/Settings.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/Configuration/ConnectionDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/Configuration/Projections.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/Maps/Configuration/Archives.xml"/>
+    <section id="spq2f" title="Readiness">
+        <element id="eewtm" kind="table" label="Readiness, Outside requests">
+            <shows>each check with its result, and whether maps may make requests outside, which is set in the
+                configuration</shows>
+            <link type="designs" ref="story/SetUpMaps#a3ymr"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Settings.xml#ReadinessList"/>
+        </element>
+    </section>
+    <section id="s8yze" title="Sources">
+        <element id="elu1r" kind="table" label="Map providers">
+            <shows>each provider with its address, last test and state; its key is never shown</shows>
+            <interaction>New provider; on its page the address and key given, then a test</interaction>
+            <response>a test that passes enables it</response>
+            <link type="designs" ref="story/SetUpMaps#aoqlj"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#a4gkv"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Settings.xml#ProviderList"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Settings.xml#NewMapProvider"/>
+        </element>
+        <element id="eidvn" kind="table" label="Layers">
+            <shows>each layer with its format and provider, and why one is not drawn</shows>
+            <interaction>Add OGC layer, from what the provider's last test found</interaction>
+            <link type="designs" ref="story/SetUpMaps#angxx"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#a4gkv"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Settings.xml#LayerList"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Settings.xml#AddOgcLayer"/>
+        </element>
+        <element id="e7j28" kind="table" label="Archives">
+            <interaction>the location of a map file in a drive, a repository or on the server's disk given for a
+                layer</interaction>
+            <response>its header is checked and its revision recorded; after the file is replaced it is registered
+                again</response>
+            <link type="designs" ref="story/SetUpMaps#a8ja3"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#a4gkv"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Archives.xml#ArchiveList"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Archives.xml#RegisterArchive"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Archives.xml#ArchiveProfileList"/>
+        </element>
+    </section>
+    <section id="sch3e" title="Use">
+        <element id="epn9p" kind="table" label="Map profiles">
+            <shows>each profile with its basemap and whether it can be drawn now</shows>
+            <interaction>Enable, Disable, Make default, or another projection</interaction>
+            <link type="designs" ref="story/SetUpMaps#au70s"/>
+            <link type="designs" ref="framework:story/MapsAndLocation#a4gkv"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Settings.xml#ProfileList"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Settings.xml#ProfileProjection"/>
+        </element>
+        <element id="e8xvy" kind="table" label="Projections">
+            <shows>each projection, and whether the server can convert overlays from it too</shows>
+            <interaction>one added or changed, enabled or disabled</interaction>
+            <link type="designs" ref="story/SetUpMaps#a5mrf"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Projections.xml#ProjectionList"/>
+            <link type="implements" artifact="form:component://tools/screen/Maps/Configuration/Projections.xml#StoreProjection"/>
+        </element>
+    </section>
+</screen-outline>

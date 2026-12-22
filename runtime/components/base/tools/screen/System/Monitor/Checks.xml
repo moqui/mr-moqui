@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- hemp: tools:outline/Checks -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Checks" default-menu-index="13" default-menu-group="Health" menu-image="sym_o_fact_check" menu-image-type="icon">
     <transition name="createTarget" method="post" authz-action="create">
         <service-call name="org.moqui.monitor.TelemetryServices.store#ScrapeTarget" in-map="{targetId:targetId,url:url,serviceName:serviceName,intervalSeconds:intervalSeconds || 60,timeoutSeconds:timeoutSeconds || 10,bearerToken:bearerToken,disabled:'N',allowPrivateNetwork:allowPrivateNetwork}"/>
@@ -55,6 +56,7 @@
         <link url="dashboard" text="Checks dashboard" link-type="anchor"><parameter name="definitionId" value="monitor-checks"/></link>
 
         <label text="Synthetic checks" type="h5"/>
+        <!-- hemp: tools:outline/Checks#e94zu -->
         <form-list name="SyntheticChecks" list="checkList" transition="updateCheck">
             <field name="checkId" from="syntheticCheckId"><default-field title="Check"><hidden/><display/></default-field></field>
             <field name="name"><default-field><text-line size="20"/></default-field></field>
@@ -76,6 +78,7 @@
             <field name="run" priority="1"><default-field title=""><link url="checkNow" text="Run now" link-type="hidden-form"><parameter name="checkId" from="syntheticCheckId"/></link></default-field></field>
             <field name="delete"><default-field title=""><link url="deleteCheck" text="Delete" link-type="hidden-form" confirmation="Delete this check?"><parameter name="checkId" from="syntheticCheckId"/></link></default-field></field>
         </form-list>
+        <!-- hemp: tools:outline/Checks#e8bjy -->
         <form-single name="CreateCheck" transition="createCheck">
             <field name="checkId"><default-field title="Check ID"><text-line size="20"/></default-field></field>
             <field name="name"><default-field><text-line size="30"/></default-field></field>
@@ -90,6 +93,7 @@
         </form-single>
 
         <label text="Scrape targets" type="h5"/>
+        <!-- hemp: tools:outline/Checks#eno92 -->
         <form-list name="ScrapeTargets" list="targetList" transition="updateTarget">
             <field name="targetId" from="scrapeTargetId"><default-field title="Target"><hidden/><display/></default-field></field>
             <field name="url"><default-field title="URL"><text-line size="40"/></default-field></field>
@@ -107,6 +111,7 @@
             <field name="delete"><default-field title=""><link url="deleteTarget" text="Delete" link-type="hidden-form" confirmation="Delete this scrape target?"><parameter name="targetId" from="scrapeTargetId"/></link></default-field></field>
         </form-list>
         <label text="The bearer token is stored encrypted and never shown; scraped series are tagged source.id scrape:TARGET. The first scrape of a counter or histogram is its baseline, so its data starts with the second scrape." type="p"/>
+        <!-- hemp: tools:outline/Checks#eno92 -->
         <form-single name="CreateTarget" transition="createTarget">
             <field name="targetId"><default-field title="Target ID"><text-line size="20"/></default-field></field>
             <field name="url"><default-field title="URL"><text-line size="60"/></default-field></field>

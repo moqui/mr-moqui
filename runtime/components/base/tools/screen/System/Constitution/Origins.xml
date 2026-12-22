@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     runtime/conf/ConstitutionOrigins.json, separate from the document (a reset leaves it) and from CORS. Exact https://
     origins on the default port; an organization's document cannot add one. A reference of another origin is listed
     but does not open in the dialog. -->
+<!-- hemp: tools:outline/Constitution -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Origins" default-menu-index="5">
 
@@ -45,6 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-dialog id="AddOriginDialog" button-text="Add origin" icon="sym_o_add" width="560" title="Trust a reference origin"
                     condition="policy.canEdit == 'Y'">
                 <label text="References on this origin open in the app's reference dialog, for every reader. Its pages must allow being framed." type="p"/>
+                <!-- hemp: tools:outline/Constitution#ecr8q -->
                 <form-single name="AddOriginForm" transition="addOrigin">
                     <field name="expectedRevision" from="policy.revision"><default-field><hidden/></default-field></field>
                     <field name="origin" from="''"><default-field title="Origin" tooltip="https://host, no path, no port, no wildcard"><text-line size="50"/></default-field></field>
@@ -54,6 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-toolbar><box-body>
             <label text="${policy.customized == 'Y' ? 'Set for this instance (runtime/conf/ConstitutionOrigins.json).' : 'The default: https://grok-the-rock.org.'}" type="p"/>
             <label text="The policy file cannot be used, so no origin is trusted: ${policy.problem}" type="p" style="text-warning" condition="policy.problem"/>
+            <!-- hemp: tools:outline/Constitution#ecr8q -->
             <form-list name="OriginList" list="originRows" skip-form="true">
                 <field name="origin"><default-field title="Origin"><display/></default-field></field>
                 <field name="actions" align="right"><default-field title="">

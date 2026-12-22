@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <!-- Definition folders kept in git repositories: a save pushes its file, and a push or fetch to the repository pulls. -->
+<!-- hemp: tools:outline/DefinitionEditor -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Git sync" default-menu-index="11"
         menu-image="sym_o_sync" menu-image-type="icon">
     <transition name="store" method="post" authz-action="update">
@@ -45,6 +46,7 @@
         <section name="Syncs" condition="allowed"><widgets>
             <label text="Each definition of a folder is a JSON file in the repository directory. Saving a definition writes its file; a push or fetch to the repository saves the files that changed. Both run as the sync's user." type="p"/>
             <container-dialog id="NewSync" button-text="Add git sync">
+                <!-- hemp: tools:outline/DefinitionEditor#efpxp -->
                 <form-single name="NewSync" transition="store">
                     <field name="folder"><default-field title="Definition folder"><text-line/></default-field></field>
                     <field name="repositoryId"><default-field title="Repository"><drop-down><list-options list="repositories" key="${repositoryId}" text="${repositoryId}"/></drop-down></default-field></field>
@@ -54,6 +56,7 @@
                 </form-single>
             </container-dialog>
             <label condition="syncs.length" text="Times shown in ${ec.user.timeZone}." type="p" style="m-muted"/>
+            <!-- hemp: tools:outline/DefinitionEditor#efpxp -->
             <form-list name="GitSyncs" list="syncs" skip-form="true" paginate="false">
                 <field name="folder"><default-field><display/></default-field></field>
                 <field name="repositoryId"><default-field title="Repository"><display/></default-field></field>

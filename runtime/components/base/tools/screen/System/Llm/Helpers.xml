@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/LocalModels -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Helpers" default-menu-index="4">
     <parameter name="helperId"/>
@@ -48,6 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="../../Instances/InstanceList" text="Provision on a host" icon="sym_o_dns" link-type="anchor" condition="mayManageHelpers"/>
                 <container-dialog id="RegisterHelper" button-text="Add helper" icon="sym_o_add" condition="mayManageHelpers">
                     <label type="p" text="Pairing replaces the helper's keys. Only this server will manage it. Mark the helper local separately if it may receive Local Only requests."/>
+                    <!-- hemp: tools:outline/LocalModels#ex9p8 -->
                     <form-single name="RegisterHelperForm" transition="manage" map="{}">
                         <field name="operation"><default-field><hidden default-value="pair"/></default-field></field>
                         <field name="helperId"><default-field title="Name" tooltip="Lower-case letters, digits and hyphens"><text-line size="32"/></default-field></field>
@@ -62,6 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
             </box-toolbar>
             <box-body-nopad>
                 <label type="p" style="q-pa-md m-muted" condition="!helperRows.length" text="No remote helpers registered. Add a running helper or provision one on a managed host."/>
+                <!-- hemp: tools:outline/LocalModels#ex9p8 -->
                 <form-list name="HelperList" list="helperRows" skip-form="true" paginate="false">
                     <field name="helperId"><default-field title="Helper"><link url="selectHelper" text="${description || helperId}" parameter-map="{helperId:helperId}" link-type="anchor"/></default-field></field>
                     <field name="baseUrl"><default-field title="Address"><display/></default-field></field>
@@ -90,6 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="manage" text="Log" condition="mayManageHelpers" link-type="hidden-form-link" parameter-map="{helperId:helperId,operation:'log'}"/>
                 <link url="../Models/ModelList" text="Bindings" link-type="anchor"/>
             </box-toolbar><box-body-nopad>
+                <!-- hemp: tools:outline/LocalModels#ezftg -->
                 <form-list name="HelperModelList" list="modelRows" skip-form="true">
                     <field name="name"><default-field title="Model"><display/></default-field></field>
                     <field name="mode"><default-field><display/></default-field></field>
@@ -100,6 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <container-dialog id="Configure_${model}" title="Set up ${name} on ${helperId}" button-text="Set up">
                             <label type="p" text="Use in place reads an existing directory on the helper. Copy takes a directory or approved mirror URL. Download uses the public catalog. Save settings before downloading. Compare uses each helper’s saved device settings at the context length below."/>
                             <label type="p" text="${notice || ''}"/>
+                            <!-- hemp: tools:outline/LocalModels#ezftg -->
                             <form-single name="ConfigureRemoteModel" transition="manage" map="{helperId:helperId,model:model,contextLength:contextLength,device:device,dtype:dtype,settingsJson:settingsJson,filesLocation:filesLocation}">
                                 <field name="helperId"><default-field><hidden/></default-field></field>
                                 <field name="model"><default-field><hidden/></default-field></field>
@@ -124,6 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </form-single>
                         </container-dialog>
                         <container-dialog condition="mode == 'chat' &amp;&amp; offered" id="Try_${model}" title="Try ${name} on ${helperId}" button-text="Try">
+                            <!-- hemp: tools:outline/LocalModels#ezftg -->
                             <form-single name="TryRemoteModel" transition="manage" map="{helperId:helperId,model:model}">
                                 <field name="helperId"><default-field><hidden/></default-field></field>
                                 <field name="model"><default-field><hidden/></default-field></field>
@@ -142,6 +148,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="PoolSection" condition="mayManageHelpers &amp;&amp; members.length"><widgets>
                 <container-box><box-header title="Pool membership"/><box-body>
                     <label type="p" text="Lower priorities run first. Higher weights receive more conversations. A disabled member receives no new calls."/>
+                    <!-- hemp: tools:outline/LocalModels#ezftg -->
                     <form-list name="HelperMembers" list="members" transition="manage" paginate="false">
                         <field name="helperId"><default-field><hidden/></default-field></field>
                         <field name="operation"><default-field><hidden default-value="member"/></default-field></field>

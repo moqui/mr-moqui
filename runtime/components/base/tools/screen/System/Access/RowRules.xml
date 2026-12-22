@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     (ADMIN_ACCESS_MANAGE; registered filter sets only, added, never removed). A filter's expression, removing a row rule
     and entity rules written directly stay Tools' (its data screens). A report dataset's row filters are separate
     (Dashboards). No part of it is the instance administrator's alone, so an app shows it by location. -->
+<!-- hemp: tools:outline/Capabilities -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Row rules" default-menu-index="3" menu-image="sym_o_filter_alt" menu-image-type="icon">
     <parameter name="userGroupId"/>
@@ -73,6 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="../Capabilities" text="Capabilities" icon="sym_o_rule" link-type="anchor"/>
             </container>
         </container>
+        <!-- hemp: tools:outline/Capabilities#ekz2l -->
         <form-single name="ScopeRuleFind" transition="." map="findValues">
             <field name="userGroupId">
                 <default-field title="Group">
@@ -111,6 +113,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box>
             <box-header title="Rules in effect"/>
             <box-body-nopad>
+                <!-- hemp: tools:outline/Capabilities#ekz2l -->
                 <form-list name="ScopeRules" list="rules" skip-form="true" paginate="false">
                     <field name="groupDescription">
                         <default-field title="Group">
@@ -137,6 +140,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <container-dialog id="BindScope_${bindKey}" button-text="Bind" icon="sym_o_filter_alt" width="560"
                                     title="Bind ${filterDescription} for ${groupDescription}" condition="state === 'missing' &amp;&amp; canBind">
                                 <label type="p" text="Members of ${groupDescription} will read through ${artifactDescription} only what ${filterDescription} allows, as the members of ${sourceBundleGroupId} do. It takes effect at once and is removed only in Tools."/>
+                                <!-- hemp: tools:outline/Capabilities#ekz2l -->
                                 <form-single name="SupportedScopeBinding" transition="bindScope"
                                         map="{bindGroupId:userGroupId, bindArtifactGroupId:artifactGroupId, bindFilterSetId:entityFilterSetId, expectedRevision:grantRevision}">
                                     <field name="bindGroupId"><default-field><hidden/></default-field></field>
@@ -172,6 +176,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box>
             <box-header title="Row rule sets"/>
             <box-body-nopad>
+                <!-- hemp: tools:outline/Capabilities#em79d -->
                 <form-list name="FilterSets" list="filterSets" skip-form="true" paginate="false">
                     <field name="description">
                         <default-field title="Row rule">

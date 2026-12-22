@@ -15,6 +15,7 @@
     (reportPolicy.shareGroups), or makes it private again (share; template/ReportShare.js), where the mount's policy lets
     the viewer share (features.share; with no mount Tools does, beside the definition editor's group field). The transition
     holds the feature and the engine's save checks the owner, the version read and the group. -->
+<!-- hemp: tools:outline/DashboardsAndPanels -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Dashboard">
     <parameter name="filtersJson"/><parameter name="definitionId" required="true"/><parameter name="panelId"/><parameter name="from"/><parameter name="thru"/>
     <transition name="exportPanel" method="get" read-only="true">
@@ -216,6 +217,7 @@
                 <container-dialog id="ShareDashboard" button-text="Share">
                     <label type="p" style="m-muted" text="A dashboard is shared with one group at a time. It is shared with ${dashboardShare.sharedWith} now: choosing another group takes it from ${dashboardShare.sharedWith}." condition="dashboardShare.sharedWith"/>
                     <label type="p" style="m-muted" text="A dashboard is shared with one group at a time, the one you choose." condition="!dashboardShare.sharedWith"/>
+                    <!-- hemp: tools:outline/DashboardsAndPanels#er4v5 -->
                     <form-single name="ShareDashboardForm" transition="share" map="dashboardShare.values">
                         <field name="definitionId"><default-field><hidden/></default-field></field>
                         <field name="expectedVersion"><default-field><hidden/></default-field></field>
@@ -228,6 +230,7 @@
             </widgets></section>
             <!-- In qvt the dashboard's time picker sets the range; the other modes use this form. -->
             <section name="DashboardTimeForm" condition="sri.getRenderMode() !== 'qvt'"><widgets>
+                <!-- hemp: tools:outline/DashboardsAndPanels#eg5u2 -->
                 <form-single name="DashboardTime" transition=".">
                     <field name="filtersJson"><default-field><hidden/></default-field></field>
                     <field name="definitionId"><default-field><hidden/></default-field></field>
@@ -239,6 +242,7 @@
             </widgets></section>
             <section name="DashboardAccessibleVariables" condition="sri.getRenderMode() !== 'qvt'"><widgets>
                 <section-iterate name="DashboardVariables" list="dashboardVariables" entry="variable"><widgets>
+                    <!-- hemp: tools:outline/DashboardsAndPanels#eg5u2 -->
                     <form-single name="SetDashboardVariable" transition="setVariable">
                         <field name="filtersJson"><default-field><hidden/></default-field></field>
                         <field name="definitionId"><default-field><hidden/></default-field></field>

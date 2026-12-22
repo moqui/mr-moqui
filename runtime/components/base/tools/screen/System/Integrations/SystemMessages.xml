@@ -33,6 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
     list this one replaced did past any owner's registration: send every produced message and consume every received one
     now, as the scheduled jobs do, and receive a message typed here. Each of its transitions carries raw() as its condition
     and an app that shows this screen takes in only recoverMessages. -->
+<!-- hemp: tools:outline/SystemMessages -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="System messages" default-menu-index="3" menu-image="sym_o_swap_horiz" menu-image-type="icon">
     <parameter name="state"/>
@@ -192,6 +193,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <container-dialog id="SendDialog" button-text="Send all produced" icon="sym_o_send" title="Send every produced message now">
                                 <label type="p" style="m-muted"
                                         text="As the scheduled job does: each outgoing message waiting to be sent is sent now, whatever its owner registered. One that has failed the limit of attempts is put in error."/>
+                                <!-- hemp: tools:outline/SystemMessages#ety0f -->
                                 <form-single name="SendForm" transition="sendAllMessages">
                                     <field name="retryMinutes">
                                         <default-field title="Minutes since the last attempt" tooltip="A message tried more recently is left for later">
@@ -205,6 +207,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <container-dialog id="ConsumeDialog" button-text="Consume all received" icon="sym_o_move_to_inbox" title="Consume every received message now">
                                 <label type="p" style="m-muted"
                                         text="As the scheduled job does: each incoming message received and not consumed is consumed now. One that has failed the limit of attempts is put in error."/>
+                                <!-- hemp: tools:outline/SystemMessages#ety0f -->
                                 <form-single name="ConsumeForm" transition="consumeAllMessages">
                                     <field name="retryMinutes">
                                         <default-field title="Minutes since the last attempt" tooltip="A message tried more recently is left for later">
@@ -218,6 +221,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <container-dialog id="NewIncomingMessageDialog" button-text="New incoming message" icon="sym_o_add" width="800"
                                     title="Receive a message typed here">
                                 <label type="p" style="m-muted" text="The text is received as a message of the type from the remote, then consumed by the type's service, as if the remote had sent it."/>
+                                <!-- hemp: tools:outline/SystemMessages#ety0f -->
                                 <form-single name="NewIncomingMessageForm" transition="newIncomingMessage">
                                     <field name="systemMessageTypeId">
                                         <default-field title="Message type">
@@ -268,6 +272,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <label type="p" style="text-negative" condition="reviewFailure" text="${reviewFailure}"/>
                                 <label type="p" style="m-muted" condition="!reviewFailure"
                                         text="Each message is taken on its own: one that is refused or fails is named in the result and the others go on. A message whose outcome is unknown is never retried here."/>
+                                <!-- hemp: tools:outline/SystemMessages#e4qp0 -->
                                 <form-list name="BulkRecoveryReview" list="reviewRows" skip-form="true" paginate="false">
                                     <field name="targetId">
                                         <default-field title="Message"><link url="../SystemMessageDetail" text="${targetId}" link-type="anchor" parameter-map="{systemMessageId:targetId}"/></default-field>
@@ -281,6 +286,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </form-list>
                                 <section name="BulkConfirmSection" condition="reviewAllowedCount &gt; 0">
                                     <widgets>
+                                        <!-- hemp: tools:outline/SystemMessages#e4qp0 -->
                                         <form-single name="BulkRecoveryConfirm" transition="recoverMessages" map="confirmValues">
                                             <field name="action"><default-field><hidden/></default-field></field>
                                             <field name="targetsJson"><default-field><hidden/></default-field></field>
@@ -302,6 +308,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </container-box>
                     </widgets>
                 </section>
+                <!-- hemp: tools:outline/SystemMessages#ey5wt -->
                 <form-single name="MessageFind" transition="." map="findValues">
                     <field name="state">
                         <default-field title="State"><drop-down><list-options list="stateOptions" key="${value}" text="${label}"/></drop-down></default-field>
@@ -338,6 +345,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </widgets>
                 </section>
                 <label type="p" style="m-muted" condition="!messages.length" text="No message matches."/>
+                <!-- hemp: tools:outline/SystemMessages#ey5wt -->
                 <form-list name="MessageList" list="messages" skip-form="true" paginate="true">
                     <field name="systemMessageId">
                         <default-field title="Message">
@@ -381,6 +389,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-body>
                                 <label type="p" style="m-muted"
                                         text="Choose messages of this page and one action. You review what happens to each before anything is done. Up to ${found.maxTargets} at a time."/>
+                                <!-- hemp: tools:outline/SystemMessages#e4qp0 -->
                                 <form-single name="BulkRecovery" transition="." map="bulkValues">
                                     <field name="state"><default-field><hidden/></default-field></field>
                                     <field name="systemMessageTypeId"><default-field><hidden/></default-field></field>

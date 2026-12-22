@@ -25,6 +25,7 @@
     template and link from the policy and drops any contact point, and only business rules open here; the people an
     audience may name are the holders of the mount's permission (find#ReportRecipients) and its size is the mount's
     recipient cap. -->
+<!-- hemp: tools:outline/AlertRules -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Alert rule" default-menu-include="false">
     <parameter name="definitionId"/>
     <parameter name="dashboardId"/>
@@ -207,6 +208,7 @@
                         <box-body>
                             <label type="p" style="m-muted" condition="creating &amp;&amp; simple" text="The alert watches this panel's saved query, read as you. It is saved inactive: activate it once its condition and audience are right."/>
                             <label type="p" style="m-muted" condition="creating &amp;&amp; !simple" text="Save the rule before saying whom it tells. No data and Error never count as healthy."/>
+                            <!-- hemp: tools:outline/AlertRules#e4ndd -->
                             <form-single name="AlertBasis" transition="storeAlert" map="alert">
                                 <field name="definitionId"><default-field><hidden/></default-field></field>
                                 <field name="dashboardId"><default-field><hidden/></default-field></field>
@@ -346,6 +348,7 @@
                             <box-toolbar>
                                 <container-dialog id="EditAudience" button-text="Change audience" condition="canEdit">
                                     <label type="p" style="m-muted" text="Each person, and every member of each group, is checked when the alert is active and again before every notification: it tells only those who may read exactly what you read, each separately. Share the alert with a group they are in so they can open it."/>
+                                    <!-- hemp: tools:outline/AlertRules#egq7l -->
                                     <form-single name="AlertAudience" transition="storeAudience" map="alert">
                                         <field name="definitionId"><default-field><hidden/></default-field></field>
                                         <field name="expectedVersion"><default-field><hidden/></default-field></field>
@@ -391,6 +394,7 @@
                             <box-body-nopad>
                                 <section name="AudienceResultsSection" condition="audience.length">
                                     <widgets>
+                                        <!-- hemp: tools:outline/AlertRules#egq7l -->
                                         <form-list name="AudienceResults" list="audience" skip-form="true" paginate="false">
                                             <field name="recipientName"><default-field title="Person"><display/></default-field></field>
                                             <field name="viaText"><default-field title="How"><display/></default-field></field>
@@ -413,6 +417,7 @@
                             <box-toolbar>
                                 <container-dialog id="AddContactPoint" button-text="Add contact point" condition="canEdit">
                                     <label type="p" style="m-muted" text="A delivery destination for state changes. Use the fields of its type; grouping and repeat apply to every type."/>
+                                    <!-- hemp: tools:outline/AlertRules#egq7l -->
                                     <form-single name="AddContact" transition="addContact">
                                         <field name="definitionId"><default-field><hidden/></default-field></field>
                                         <field name="contactId"><default-field title="Contact ID"><text-line/></default-field></field>
@@ -449,6 +454,7 @@
                             <box-body-nopad>
                                 <section name="ContactsSection" condition="contactList.length">
                                     <widgets>
+                                        <!-- hemp: tools:outline/AlertRules#egq7l -->
                                         <form-list name="Contacts" list="contactList" skip-form="true" paginate="false">
                                             <field name="id"><default-field title="ID"><display/></default-field></field>
                                             <field name="type"><default-field title="Type"><display/></default-field></field>
@@ -478,6 +484,7 @@
                         <label type="p" style="m-muted" text="${found.business ? 'Link reusable silences or mute timings to this rule.' : 'Link reusable contact points, silences or mute timings to this rule.'}"/>
                         <section name="AddSharedRefSection" condition="canEdit">
                             <widgets>
+                                <!-- hemp: tools:outline/AlertRules#egq7l -->
                                 <form-single name="AddSharedRef" transition="addRef">
                                     <field name="definitionId"><default-field><hidden/></default-field></field>
                                     <field name="sharedRef"><default-field title="Shared item"><drop-down><list-options list="sharedChoices" key="${id}" text="${label}"/></drop-down></default-field></field>
@@ -494,6 +501,7 @@
                     <box-body-nopad>
                         <section name="SharedRefsSection" condition="refList.length">
                             <widgets>
+                                <!-- hemp: tools:outline/AlertRules#egq7l -->
                                 <form-list name="SharedRefs" list="refList" skip-form="true" paginate="false">
                                     <field name="kind"><default-field title="Type"><display/></default-field></field>
                                     <field name="title"><default-field title="Shared item">
@@ -514,6 +522,7 @@
                             <box-toolbar>
                                 <container-dialog id="AddSilenceDialog" button-text="Add silence" condition="canEdit">
                                     <label type="p" style="m-muted" text="Quiets matching alerts for a time. Include Z or an explicit UTC offset in both times."/>
+                                    <!-- hemp: tools:outline/AlertRules#ez02o -->
                                     <form-single name="AddSilence" transition="addSilence">
                                         <field name="definitionId"><default-field><hidden/></default-field></field>
                                         <field name="silenceFrom"><default-field title="From (ISO time with offset)"><text-line/></default-field></field>
@@ -537,6 +546,7 @@
                             <box-body-nopad>
                                 <section name="SilencesSection" condition="silenceList.length">
                                     <widgets>
+                                        <!-- hemp: tools:outline/AlertRules#ez02o -->
                                         <form-list name="Silences" list="silenceList" skip-form="true" paginate="false">
                                             <field name="from"><default-field title="From"><display/></default-field></field>
                                             <field name="thru"><default-field title="Through"><display/></default-field></field>
@@ -554,6 +564,7 @@
                             <box-toolbar>
                                 <container-dialog id="AddMuteDialog" button-text="Add mute timing" condition="canEdit">
                                     <label type="p" style="m-muted" text="Quiets alerts on the chosen weekdays and times, in the rule owner's time zone."/>
+                                    <!-- hemp: tools:outline/AlertRules#ez02o -->
                                     <form-single name="AddMute" transition="addMute">
                                         <field name="definitionId"><default-field><hidden/></default-field></field>
                                         <field name="muteName"><default-field title="Name"><text-line/></default-field></field>
@@ -576,6 +587,7 @@
                             <box-body-nopad>
                                 <section name="MuteTimingsSection" condition="muteList.length">
                                     <widgets>
+                                        <!-- hemp: tools:outline/AlertRules#ez02o -->
                                         <form-list name="MuteTimings" list="muteList" skip-form="true" paginate="false">
                                             <field name="name"><default-field title="Name"><display/></default-field></field>
                                             <field name="weekdays"><default-field title="Weekdays"><display text="${weekdayNames}"/></default-field></field>
@@ -601,6 +613,7 @@
                     <box-body-nopad>
                         <section name="OwnAlertStateSection" condition="seriesStates.length">
                             <widgets>
+                                <!-- hemp: tools:outline/AlertRules#eq657 -->
                                 <form-list name="OwnAlertState" list="seriesStates" skip-form="true" paginate="false">
                                     <field name="seriesText"><default-field title="Series"><display/></default-field></field>
                                     <field name="stateText"><default-field title="State">
@@ -628,6 +641,7 @@
                         <box-body-nopad>
                             <section name="AlertDeliveryStatusSection" condition="deliveries.length">
                                 <widgets>
+                                    <!-- hemp: tools:outline/AlertRules#eq657 -->
                                     <form-list name="AlertDeliveryStatus" list="deliveries" skip-form="true" paginate="false">
                                         <field name="recipientName"><default-field title="Recipient"><display/></default-field></field>
                                         <field name="toldText"><default-field title="Told"><display text="${toldText} · ${channelText}"/></default-field></field>

@@ -3,6 +3,7 @@
 <!-- Recovery (plans/archive/Monitoring.md, Later: Recovery): the emergency stop, the policies (which incidents, which actions least
     disruptive first, advisory, approval or automatic), the adapters that carry actions out, and the newest actions.
     Seeing it needs MONITOR_INCIDENT; changing policies, adapters and the stop MONITOR_RECOVER_ADMIN, which the services check. -->
+<!-- hemp: tools:outline/Recovery -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Recovery" default-menu-index="16" default-menu-group="Health" menu-image="sym_o_healing" menu-image-type="icon">
     <parameter name="editPolicyId"/>
     <parameter name="editAdapterId"/>
@@ -110,6 +111,7 @@
                 <link url="setStop" text="Turn the emergency stop off" condition="adminAllowed" parameter-map="{stopped:'N'}"/>
             </widgets><fail-widgets>
                 <container-dialog id="StopDialog" button-text="Emergency stop" condition="adminAllowed">
+                    <!-- hemp: tools:outline/Recovery#enp3i -->
                     <form-single name="StopRecovery" transition="setStop">
                         <field name="stopped"><default-field><hidden default-value="Y"/></default-field></field>
                         <field name="reason"><default-field title="Reason"><text-line size="60"/></default-field></field>
@@ -124,6 +126,7 @@
                     <container-dialog id="PolicyDialog" button-text="${selectedPolicy ? 'Edit selected policy' : 'New policy'}"
                             title="${policyTitle}" width="1120" icon="sym_o_edit" condition="adminAllowed &amp;&amp; !policyMissing">
                         <label text="${selectedPolicy ? 'Update this policy. Its ID stays the same.' : 'Use a new ID, or leave it empty to generate one. Choose Edit on an existing policy to change it.'}" type="p" style="m-muted"/>
+                        <!-- hemp: tools:outline/Recovery#ed49r -->
                         <form-single name="StorePolicy" transition="storePolicy" map="policyForm">
                             <field name="editPolicyId" from="editPolicyId || ''"><default-field><hidden/></default-field></field>
                             <field name="recoveryPolicyMode" from="selectedPolicy ? 'edit' : 'create'"><default-field><hidden/></default-field></field>
@@ -180,6 +183,7 @@
                 <box-body-nopad>
                     <label text="Policy not found. Choose Edit on a listed policy, or create a new one." type="p" style="q-pa-md" condition="policyMissing"/>
                     <section name="PoliciesAvailable" condition="policyList.length &gt; 0"><widgets>
+                        <!-- hemp: tools:outline/Recovery#ed49r -->
                         <form-list name="PolicyList" list="policyList" skip-form="true">
                             <field name="policyId"><default-field title="Policy"><display/></default-field></field>
                             <field name="description"><default-field title="Description"><display/></default-field></field>
@@ -205,6 +209,7 @@
                             title="${adapterTitle}" width="960" icon="sym_o_edit" type="default" condition="adminAllowed &amp;&amp; !adapterMissing">
                         <label text="${selectedAdapter ? 'Update this adapter. Its ID stays the same.' : 'Use a new ID. Choose Edit on an existing adapter to change it.'}" type="p" style="m-muted"/>
                         <label text="Expand the settings for the selected type. Values for other types are retained. Signing keys and header values stay in server properties; enter property names only." type="p" style="m-muted"/>
+                        <!-- hemp: tools:outline/Recovery#evgtg -->
                         <form-single name="StoreAdapter" transition="storeAdapter" map="adapterForm">
                             <field name="editAdapterId" from="editAdapterId || ''"><default-field><hidden/></default-field></field>
                             <field name="recoveryAdapterMode" from="selectedAdapter ? 'edit' : 'create'"><default-field><hidden/></default-field></field>
@@ -248,6 +253,7 @@
                 <box-body-nopad>
                     <label text="Adapter not found. Choose Edit on a listed adapter, or create a new one." type="p" style="q-pa-md" condition="adapterMissing"/>
                     <section name="AdaptersAvailable" condition="adapterList.length &gt; 0"><widgets>
+                        <!-- hemp: tools:outline/Recovery#evgtg -->
                         <form-list name="AdapterList" list="adapterList" skip-form="true">
                             <field name="adapterId"><default-field title="Adapter"><display/></default-field></field>
                             <field name="adapterType"><default-field title="Type"><display/></default-field></field>
@@ -267,6 +273,7 @@
                 <box-header title="Newest actions"/>
                 <box-body-nopad>
                     <section name="ActionsAvailable" condition="actionList.length &gt; 0"><widgets>
+                    <!-- hemp: tools:outline/Recovery#elunq -->
                     <form-list name="ActionList" list="actionList" skip-form="true">
                         <field name="createdDate"><default-field title="Created"><display text="${createdText}"/></default-field></field>
                         <field name="action"><default-field title="Action"><display/></default-field></field>

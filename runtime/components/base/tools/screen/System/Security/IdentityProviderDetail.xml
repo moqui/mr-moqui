@@ -24,6 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     and shows what a test identity's roles would give. The configuration needs ADMIN_CONNECTION_MANAGE; the role mappings,
     the link rule, the default group and enabling ADMIN_ACCESS_MANAGE; the service checks each, and every refusal comes
     back as a reason shown here. No part of it is the instance administrator's alone, so an app shows it by location. -->
+<!-- hemp: tools:outline/SignInRules -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Identity provider" default-menu-include="false">
     <parameter name="authFlowId" required="true"/>
@@ -191,6 +192,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <widgets>
                                     <container-dialog id="TestProvider" button-text="Test" icon="sym_o_network_check" title="Test ${provider.description}" type="primary">
                                         <label type="p" style="m-muted" text="Checks the configuration, the role mappings and that a sign-in can start at the provider. No account is made and nobody is signed in."/>
+                                        <!-- hemp: tools:outline/SignInRules#ei44n -->
                                         <form-single name="TestProvider" transition="testProvider" map="keyValues">
                                             <field name="authFlowId"><default-field><hidden/></default-field></field>
                                             <field name="testRoles">
@@ -207,6 +209,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <widgets>
                                     <container-dialog id="TestProviderAgain" button-text="Test" icon="sym_o_network_check" title="Test ${provider.description}">
                                         <label type="p" style="m-muted" text="Checks the configuration, the role mappings and that a sign-in can start at the provider. No account is made and nobody is signed in."/>
+                                        <!-- hemp: tools:outline/SignInRules#ei44n -->
                                         <form-single name="TestProviderAgain" transition="testProvider" map="keyValues">
                                             <field name="authFlowId"><default-field><hidden/></default-field></field>
                                             <field name="testRoles">
@@ -262,6 +265,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </section>
                         <section name="OidcConfigurationSection" condition="canConfigure &amp;&amp; kind === 'AftOidc'">
                             <widgets>
+                                <!-- hemp: tools:outline/SignInRules#e1e49 -->
                                 <form-single name="OidcConfiguration" transition="storeConfiguration" map="configurationValues">
                                     <field name="authFlowId"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -305,6 +309,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </section>
                         <section name="OauthConfigurationSection" condition="canConfigure &amp;&amp; kind === 'AftOauth'">
                             <widgets>
+                                <!-- hemp: tools:outline/SignInRules#e1e49 -->
                                 <form-single name="OauthConfiguration" transition="storeConfiguration" map="configurationValues">
                                     <field name="authFlowId"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -344,6 +349,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </section>
                         <section name="SamlConfigurationSection" condition="canConfigure &amp;&amp; kind === 'AftSaml'">
                             <widgets>
+                                <!-- hemp: tools:outline/SignInRules#e1e49 -->
                                 <form-single name="SamlConfiguration" transition="storeConfiguration" map="configurationValues">
                                     <field name="authFlowId"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -374,6 +380,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <section name="AddFieldMapSection" condition="canConfigure &amp;&amp; !provider.fieldMapsAdvanced">
                             <widgets>
                                 <container-dialog id="AddFieldMap" button-text="Add mapping" icon="sym_o_add" title="Map a claim onto an account field">
+                                    <!-- hemp: tools:outline/SignInRules#emsyl -->
                                     <form-single name="AddFieldMap" transition="changeFieldMap" map="keyValues">
                                         <field name="authFlowId"><default-field><hidden/></default-field></field>
                                         <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -393,6 +400,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" text="Existing accounts are linked: ${provider.accountLinkName}." condition="!canGrant"/>
                         <section name="LinkRuleSection" condition="canGrant">
                             <widgets>
+                                <!-- hemp: tools:outline/SignInRules#emsyl -->
                                 <form-single name="LinkRule" transition="storeAccess" map="accessValues">
                                     <field name="authFlowId"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -408,6 +416,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </widgets>
                         </section>
                         <label type="p" style="m-muted" condition="!fieldMaps.length" text="No claim is mapped: a new account takes its sign-in name from the provider and nothing else."/>
+                        <!-- hemp: tools:outline/SignInRules#emsyl -->
                         <form-list name="IdentityMappings" list="fieldMaps" skip-form="true" paginate="false">
                             <field name="srcFieldName"><default-field title="Remote claim"><display text="${advanced ? (srcFieldName || 'An expression') : srcFieldName}"/></default-field></field>
                             <field name="targetText"><default-field title="Account field"><display/></default-field></field>
@@ -434,6 +443,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <widgets>
                                 <container-dialog id="AddRoleMap" button-text="Add role mapping" icon="sym_o_add" title="Give a group to a remote role">
                                     <label type="p" style="m-muted" text="Only bundles you may assign are offered. A sign-in never gives a privileged group or one that grants a sealed permission."/>
+                                    <!-- hemp: tools:outline/SignInRules#emsyl -->
                                     <form-single name="AddRoleMap" transition="changeRoleMap" map="keyValues">
                                         <field name="authFlowId"><default-field><hidden/></default-field></field>
                                         <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -454,6 +464,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" text="Default group for a sign-in with no mapped role: ${defaultGroupText}." condition="!canGrant"/>
                         <section name="DefaultGroupSection" condition="canGrant">
                             <widgets>
+                                <!-- hemp: tools:outline/SignInRules#emsyl -->
                                 <form-single name="DefaultGroup" transition="storeAccess" map="accessValues">
                                     <field name="authFlowId"><default-field><hidden/></default-field></field>
                                     <field name="expectedRevision"><default-field><hidden/></default-field></field>
@@ -469,6 +480,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </widgets>
                         </section>
                         <label type="p" style="m-muted" condition="!roleMaps.length" text="No remote role is mapped: a sign-in gives no group but the default."/>
+                        <!-- hemp: tools:outline/SignInRules#emsyl -->
                         <form-list name="RoleMappings" list="roleMaps" skip-form="true" paginate="false">
                             <field name="roleName"><default-field title="Remote role"><display/></default-field></field>
                             <field name="groupText"><default-field title="Group"><display/></default-field></field>

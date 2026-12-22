@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Administrator configures the instance"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>System's Settings, Configuration, Components and Certificates. The server's side is in the
+        framework's story (framework:story/Operate).</description>
+    <activity id="aypsx" actors="framework:Administrator">
+        <action>finds a setting, what it is now, where its value comes from and what a change takes</action>
+    </activity>
+    <activity id="aybed" actors="framework:Administrator">
+        <action>changes a preference of the instance and records why</action>
+    </activity>
+    <activity id="aai5g" actors="framework:Administrator">
+        <action>records translations of messages and labels, and finds those that are missing</action>
+    </activity>
+    <activity id="adkp9" actors="framework:Administrator">
+        <action>changes the colors, fonts and logos of a theme, and checks that its text can be read</action>
+    </activity>
+    <break/>
+    <activity id="a9v82" actors="framework:Administrator">
+        <action>changes a configuration file after reviewing what the change does</action>
+    </activity>
+    <activity id="ax8ga" actors="framework:Administrator">
+        <condition>When files were changed on the server</condition>
+        <action>reviews how they differ from what runs, and puts in force what can be</action>
+    </activity>
+    <activity id="atbgv" actors="framework:Administrator">
+        <condition>If a change waits for a restart</condition>
+        <action>restarts the server</action>
+    </activity>
+    <activity id="at5iy" actors="framework:Administrator">
+        <action>turns a way into the server, or a service on it, on or off, or changes its address</action>
+    </activity>
+    <activity id="a6cdc" actors="framework:Administrator">
+        <condition>While looking into trouble</condition>
+        <action>changes what is logged and measured for a while</action>
+    </activity>
+    <break/>
+    <activity id="arqpo" actors="framework:Administrator">
+        <action>adds a component after reviewing what it brings and what stands against it</action>
+    </activity>
+    <activity id="a2gzm" actors="framework:Administrator">
+        <condition>When a component has a newer version</condition>
+        <action>reviews what changed and updates it, or removes the component</action>
+    </activity>
+    <activity id="ayuf1" actors="framework:Administrator">
+        <action>loads a component's data</action>
+    </activity>
+    <break/>
+    <activity id="auwdb" actors="framework:Administrator">
+        <action>has a name of the server certified, and reviews when each certificate ends</action>
+    </activity>
+</process-story>

@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The entity facade's statement statistics of this instance (plans/archive/Tools-Database.md §7.1): each statement's
     hits, errors and times, and the screens, services and REST paths that ran it. Counted when the conf's entity-facade
     query-stats is true. Reset (org.moqui.dev.DatabaseServices.reset#QueryStats) needs DATABASE_ADMIN. -->
+<!-- hemp: tools:outline/DatabaseServer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Queries" default-menu-index="3">
@@ -91,6 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
             </box-toolbar>
             <box-body>
                 <label text="Statements run on this instance since it started or since the last reset. Times are in microseconds; each statement lists the screens, services and REST paths that ran it." type="p" style="m-muted"/>
+                <!-- hemp: tools:outline/DatabaseServer#e4s91 -->
                 <form-single name="FilterForm" transition=".">
                     <field name="entityFilter"><default-field title="Entity"><text-line size="30"/></default-field></field>
                     <field name="sqlFilter"><default-field title="SQL"><text-line size="30"/></default-field></field>
@@ -107,6 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="NoStatements" condition="!statementCount &amp;&amp; !filtered"><widgets>
                     <label text="No statements counted. Statements are counted when the conf's entity-facade query-stats is true (the dev conf sets it)." type="p"/>
                 </widgets></section>
+                <!-- hemp: tools:outline/DatabaseServer#e4s91 -->
                 <form-list name="QueryStatsList" list="queryStatsList" skip-form="true">
                     <row-actions>
                         <set field="artifactInfoList" from="Object.entries(artifactCounts || {}).map(([artifact, count]) =&gt; ({artifact, count})).sort((a, b) =&gt; b.count - a.count)"/>
@@ -160,6 +163,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="DatabaseStatementsNot" condition="databaseStatementsReason"><widgets>
                     <label text="Not available: ${databaseStatementsReason}" type="p"/>
                 </widgets></section>
+                <!-- hemp: tools:outline/DatabaseServer#e4s91 -->
                 <form-list name="DatabaseStatementList" list="databaseStatements" skip-form="true" paginate="false">
                     <field name="query">
                         <conditional-field condition="query.length &gt; 500">

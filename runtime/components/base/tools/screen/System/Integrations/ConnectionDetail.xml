@@ -26,6 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     credentials and keys among them, and the values its enumerations are mapped to. No kind's rule, test or review applies
     there, so each of its transitions carries raw() as its condition and an app that shows a connection takes in only
     storeConnection, testConnection and setEnabled. -->
+<!-- hemp: tools:outline/Connections -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Connection" default-menu-include="false">
     <parameter name="adapterKey" required="true"/>
@@ -128,6 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
                                         parameter-map="{systemMessageRemoteId:connectionKey, state:'all'}"/>
                             </box-toolbar>
                             <box-body>
+                                <!-- hemp: tools:outline/Connections#ehpfh -->
                                 <form-single name="SystemMessageRemoteForm" map="systemMessageRemote" transition="updateMessageRemote">
                                     <field name="adapterKey"><default-field><hidden/></default-field></field>
                                     <field name="connectionKey"><default-field><hidden/></default-field></field>
@@ -180,6 +182,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-header title="Enumeration values at this remote"/>
                             <box-toolbar>
                                 <container-dialog id="AddRemoteEnumMapDialog" button-text="Add mapped value">
+                                    <!-- hemp: tools:outline/Connections#ehpfh -->
                                     <form-single name="CreateMessageRemoteEnumMap" transition="createMessageRemoteEnumMap" map="remoteKeys">
                                         <field name="adapterKey"><default-field><hidden/></default-field></field>
                                         <field name="connectionKey"><default-field><hidden/></default-field></field>
@@ -199,6 +202,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </box-toolbar>
                             <box-body>
                                 <label type="p" style="m-muted" condition="!remoteEnumMapList.length" text="No enumeration has a value of its own at this remote."/>
+                                <!-- hemp: tools:outline/Connections#ehpfh -->
                                 <form-list name="SystemMessageEnumMapList" list="remoteEnumMapList" transition="updateMessageRemoteEnumMap" paginate="false">
                                     <row-actions>
                                         <entity-find-one entity-name="moqui.basic.Enumeration" value-field="keyEnum" cache="true">

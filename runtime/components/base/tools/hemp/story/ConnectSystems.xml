@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Administrator connects the instance to other systems"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>System's Integrations, Mail and protocols, Entity Sync, Edge Node and Edge Clients. What then goes
+        over a connection is in the framework's stories (framework:story/SystemMessages, framework:story/EntitySync,
+        framework:story/ClientsAndEdge).</description>
+    <activity id="ac2ac" actors="framework:Administrator">
+        <action>records another system, a gateway or a mail relay, with its address and credentials</action>
+    </activity>
+    <activity id="a0c8g" actors="framework:Administrator">
+        <action>tests the connection and puts it in use, or takes it out</action>
+    </activity>
+    <activity id="aubc2" actors="framework:Administrator">
+        <action>reviews the kinds of message exchanged and what handles each, and changes what their owner leaves
+            open</action>
+    </activity>
+    <activity id="adg05" actors="framework:Administrator">
+        <action>reviews what each protocol of the server does and with which settings</action>
+    </activity>
+    <activity id="auml6" actors="framework:Administrator">
+        <condition>If a protocol is in doubt</condition>
+        <action>has it checked from outside</action>
+    </activity>
+    <activity id="a8vux" actors="framework:Administrator">
+        <condition>If another instance is to have the same records</condition>
+        <action>records which records, with which instance and in which direction</action>
+    </activity>
+    <activity id="aitg6" actors="framework:Administrator">
+        <action>reviews each run and what went wrong in it, and frees one that stopped halfway</action>
+    </activity>
+    <break/>
+    <activity id="aima7" actors="framework:Administrator">
+        <condition>If the instance is not to be reached directly</condition>
+        <action>pairs it with an edge node</action>
+    </activity>
+    <activity id="aox75" actors="framework:Administrator">
+        <action>chooses what the edge node does for it, puts that in force and tests it</action>
+    </activity>
+    <activity id="af8gw" actors="framework:Administrator">
+        <action>reviews the link and what waits for it, pauses it, or ends the pairing</action>
+    </activity>
+    <break/>
+    <activity id="aq367" actors="framework:Administrator">
+        <condition>On an edge node</condition>
+        <action>makes a pairing code for a local node</action>
+    </activity>
+    <activity id="azdg4" actors="framework:Administrator">
+        <condition>On an edge node</condition>
+        <action>records which host names and ports lead to which local node</action>
+    </activity>
+    <activity id="ayw7h" actors="framework:Administrator">
+        <condition>On an edge node</condition>
+        <action>reviews the local nodes and their members, sets their limits and revokes a pairing</action>
+    </activity>
+    <activity id="a00mx" actors="framework:Operator">
+        <condition>Before a member is stopped</condition>
+        <action>has it finish its work while others take the new</action>
+    </activity>
+</process-story>

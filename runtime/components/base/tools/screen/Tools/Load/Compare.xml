@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Two to four finished runs side by side (compare#LoadRuns, plans/archive/LoadRunner.md §8, Report): the runs as columns,
     the summary rows, then each name's count, p50, p95, p99 and errors, each with its change in percent
     against the first run. runIds is the runs' ids, comma separated, so a comparison is a link to keep. -->
+<!-- hemp: tools:outline/LoadTests -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Compare" default-menu-include="false">
 
@@ -76,6 +77,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </row-col>
                         </widgets></section-iterate>
                     </container-row>
+                    <!-- hemp: tools:outline/LoadTests#e9c1f -->
                     <form-list name="CompareRows" list="compareRows" skip-form="true" paginate="false" show-csv-button="true">
                         <field name="group"><default-field title="Name"><display/></default-field></field>
                         <field name="metric"><default-field title=""><display/></default-field></field>

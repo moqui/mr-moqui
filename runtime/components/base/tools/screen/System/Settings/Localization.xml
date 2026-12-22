@@ -26,6 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     revision, no registered label target), shown in place of the translations with rows=Y, messages or labels by kind
     (one list at a time: two lists on a page would share pageIndex). Its six transitions carry raw() as their condition
     and an app that shows this screen takes in only storeMessage and storeLabel. -->
+<!-- hemp: tools:outline/InstanceSettings -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Localization" default-menu-index="2" menu-image="sym_o_translate" menu-image-type="icon">
     <parameter name="kind"/>
@@ -161,6 +162,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container style="col-auto">
                 <container-dialog id="NewMessageTranslationDialog" button-text="New translation" icon="sym_o_translate" type="primary" width="640"
                         title="Translate a message" condition="canManage &amp;&amp; kind == 'messages' &amp;&amp; !showStored">
+                    <!-- hemp: tools:outline/InstanceSettings#enwnw -->
                     <form-single name="NewMessageTranslation" transition="storeMessage" map="{translationLocale:locale}" focus-field="original">
                         <field name="original"><default-field title="Original" tooltip="The message exactly as it is shown in the default language"><text-area rows="2" cols="70" maxlength="255"/></default-field></field>
                         <field name="translationLocale"><default-field title="Locale" tooltip="A language (es) or a language and country (pt_BR)"><text-line size="8"/></default-field></field>
@@ -181,6 +183,7 @@ along with this software (see the LICENSE.md file). If not, see
         </container>
         <section name="TranslationsSection" condition="!showStored">
             <widgets>
+                <!-- hemp: tools:outline/InstanceSettings#enwnw -->
                 <form-single name="LocalizationFind" transition="." map="findValues">
                     <field name="kind">
                         <default-field title="Translate">
@@ -221,6 +224,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <widgets>
                         <container-box>
                             <box-body-nopad>
+                                <!-- hemp: tools:outline/InstanceSettings#enwnw -->
                                 <form-list name="MessageTranslations" list="messages" skip-form="true" paginate="false">
                                     <field name="original"><default-field title="Original"><display/></default-field></field>
                                     <field name="locale"><default-field title="Locale"><display/></default-field></field>
@@ -230,6 +234,7 @@ along with this software (see the LICENSE.md file). If not, see
                                             <container-dialog id="TranslateMessage_${rowKey}" button-text="${missing ? 'Translate' : 'Change'}" icon="sym_o_edit" width="640"
                                                     title="${original}" condition="canManage">
                                                 <label type="p" style="m-muted" condition="keepText" text="Keep exactly: ${keepText}"/>
+                                                <!-- hemp: tools:outline/InstanceSettings#enwnw -->
                                                 <form-single name="TranslateMessage" transition="storeMessage"
                                                         map="{original:original, translationLocale:translationLocale, localized:localized, expectedRevision:revision,
                                                             locale:locale, text:text, missing:(wantMissing ? 'true' : ''), pageIndex:pageIndex}">
@@ -258,6 +263,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <widgets>
                         <container-box>
                             <box-body-nopad>
+                                <!-- hemp: tools:outline/InstanceSettings#enwnw -->
                                 <form-list name="EntityTranslations" list="labels" skip-form="true" paginate="false">
                                     <field name="targetTitle"><default-field title="Kind of label"><display/></default-field></field>
                                     <field name="pkValue"><default-field title="Key"><display/></default-field></field>
@@ -269,6 +275,7 @@ along with this software (see the LICENSE.md file). If not, see
                                             <container-dialog id="TranslateLabel_${rowKey}" button-text="${missing ? 'Translate' : 'Change'}" icon="sym_o_edit" width="640"
                                                     title="${targetTitle}: ${original || pkValue}" condition="canManage">
                                                 <label type="p" style="m-muted" condition="keepText" text="Keep exactly: ${keepText}"/>
+                                                <!-- hemp: tools:outline/InstanceSettings#enwnw -->
                                                 <form-single name="TranslateLabel" transition="storeLabel"
                                                         map="{entityName:entityName, fieldName:fieldName, pkValue:pkValue, translationLocale:translationLocale,
                                                             localized:localized, expectedRevision:revision, locale:locale, text:text,
@@ -325,6 +332,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="RawMessages" condition="mount.raw &amp;&amp; kind == 'messages'">
                     <widgets>
                         <container-dialog id="CreateMessageDialog" button-text="New message row" icon="sym_o_add" width="720" title="Create a message row directly">
+                            <!-- hemp: tools:outline/InstanceSettings#ezc5r -->
                             <form-single name="CreateLocalizedMessage" transition="createLocalizedMessage" focus-field="original">
                                 <field name="original"><default-field title="Original"><text-line size="80" maxlength="255"/></default-field></field>
                                 <field name="locale"><default-field title="Locale"><text-line size="5"/></default-field></field>
@@ -332,6 +340,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
                             </form-single>
                         </container-dialog>
+                        <!-- hemp: tools:outline/InstanceSettings#ezc5r -->
                         <form-list name="UpdateLocalizedMessages" list="localizedMessageList" transition="updateLocalizedMessage" multi="true" header-dialog="false">
                             <field name="rows"><header-field><hidden/></header-field></field>
                             <field name="kind"><header-field><hidden/></header-field></field>
@@ -365,6 +374,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="RawLabels" condition="mount.raw &amp;&amp; kind == 'labels'">
                     <widgets>
                         <container-dialog id="CreateEntityFieldDialog" button-text="New label row" icon="sym_o_add" width="720" title="Create a label row directly">
+                            <!-- hemp: tools:outline/InstanceSettings#ezc5r -->
                             <form-single name="CreateLocalizedEntityField" transition="createLocalizedEntityField" focus-field="entityName">
                                 <field name="entityName"><default-field title="Entity"><text-line size="80"/></default-field></field>
                                 <field name="fieldName"><default-field title="Field"><text-line size="30"/></default-field></field>
@@ -374,6 +384,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
                             </form-single>
                         </container-dialog>
+                        <!-- hemp: tools:outline/InstanceSettings#ezc5r -->
                         <form-list name="UpdateLocalizedEntityFields" list="localizedEntityFieldList" transition="updateLocalizedEntityField" multi="true" header-dialog="false">
                             <field name="rows"><header-field><hidden/></header-field></field>
                             <field name="kind"><header-field><hidden/></header-field></field>

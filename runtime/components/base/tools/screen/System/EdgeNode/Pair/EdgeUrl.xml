@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     (org.moqui.edge.EdgeServices.check#EdgeNode), keeps the code in the session for Connect, and carries the address on.
     The answer goes in the session too, so Connect shows it without a second round trip. A node already paired, an edge
     node, a build without the edge link and a process where it is not running see why they cannot pair instead. -->
+<!-- hemp: tools:outline/EdgeNode -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Edge node" default-menu-index="1" menu-image="sym_o_cloud" menu-image-type="icon">
 
@@ -80,6 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="EdgeAddress" condition="canPair"><widgets>
             <container-box><box-header title="The edge node"/><box-body>
                 <label type="p" text="The edge node's address, and a pairing code made on it in System, Edge Clients. A code pairs one node, once, before it expires." style="m-muted"/>
+                <!-- hemp: tools:outline/EdgeNode#ejuxb -->
                 <form-single name="EdgeAddress" transition="checkEdgeNode" map="edgeAddress" focus-field="url">
                     <field name="url"><default-field title="Address" tooltip="Like https://edge.example.com"><text-line size="50"/></default-field></field>
                     <field name="code" ai-opt-out="true"><default-field title="Pairing code"><text-line size="30"/></default-field></field>

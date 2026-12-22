@@ -11,6 +11,7 @@
     delivery alone. Export status: the same statuses and safe reasons as CSV, recorded. Every read and write is through
     template/ReportDelivery.js, which reads no entity. Another app shows the screen under its own root, by location
     (BOSS Insights › Scheduled reports). -->
+<!-- hemp: tools:outline/ReportDelivery -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Report delivery" default-menu-include="false">
     <parameter name="occurrenceId" required="true"/>
@@ -113,10 +114,12 @@
                     <box-body-nopad>
                         <section name="RecipientOutcomesSection" condition="deliveries.length">
                             <widgets>
+                                <!-- hemp: tools:outline/ReportDelivery#ei9m5 -->
                                 <form-list name="RecipientOutcomes" list="deliveries" paginate="false" skip-form="false">
                                     <row-selection id-field="deliveryId" parameter="deliveryIds" list-mode="true" condition="canRetry &amp;&amp; failedCount &gt; 0">
                                         <action>
                                             <dialog button-text="Retry" title="Retry the selected failed deliveries"/>
+                                            <!-- hemp: tools:outline/ReportDelivery#ei9m5 -->
                                             <form-single name="RetryRecipients" transition="retryRecipients">
                                                 <field name="occurrenceId"><default-field><hidden default-value="${occurrenceId}"/></default-field></field>
                                                 <field name="expectedRevision"><default-field><hidden default-value="${occurrence.revision}"/></default-field></field>
@@ -135,6 +138,7 @@
                                     <field name="actions"><default-field title="">
                                         <container-dialog id="Reconcile_${deliveryId}" button-text="Reconcile" condition="canRetry &amp;&amp; uncertain">
                                             <label type="p" text="Whether ${recipientName} received this message is not known. Check with them or the mail system, then record what happened; only then can it be sent again."/>
+                                            <!-- hemp: tools:outline/ReportDelivery#etpnv -->
                                             <form-single name="ReconcileRecipient_${deliveryId}" transition="reconcileRecipient">
                                                 <field name="occurrenceId"><default-field><hidden default-value="${occurrenceId}"/></default-field></field>
                                                 <field name="deliveryId"><default-field><hidden default-value="${deliveryId}"/></default-field></field>

@@ -13,6 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- The entities and their tables: definitions, columns, and the table check. -->
+<!-- hemp: tools:outline/SchemaAndTables -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Schema" default-menu-index="4" menu-image="sym_o_schema" menu-image-type="icon">
     <always-actions>

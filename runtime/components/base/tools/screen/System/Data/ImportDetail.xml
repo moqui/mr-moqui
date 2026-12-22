@@ -27,6 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     organization's name, its wizard's context) has a screen of its own: it sets detail (get#ImportDetail's answer, or
     the same names of its own) in its actions, takes in retry and results, and includes ImportDetailView (README,
     "Mounting the administration screens"). -->
+<!-- hemp: tools:outline/DataTransfer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Import" default-menu-include="false">
     <parameter name="targetId" required="true"/>
@@ -130,6 +131,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <link url="${wizardUrl}" text="Continue in the wizard" link-type="anchor-button" icon="sym_o_upload_file" condition="!!wizardUrl" parameter-map="wizardParameters"/>
                             </box-toolbar>
                             <box-body>
+                                <!-- hemp: tools:outline/DataTransfer#e31mn -->
                                 <form-single name="ImportSummary" map="summary">
                                     <field name="targetText"><default-field title="Target"><display/></default-field></field>
                                     <field name="fileText"><default-field title="File"><display/></default-field></field>
@@ -162,6 +164,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-body>
                                 <section name="RetrySection" condition="canRetry">
                                     <widgets>
+                                        <!-- hemp: tools:outline/DataTransfer#e49hl -->
                                         <form-single name="RetryImportItems" transition="retry">
                                             <field name="targetId"><default-field title=""><hidden/></default-field></field>
                                             <field name="operationKey"><default-field title=""><hidden/></default-field></field>
@@ -178,6 +181,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     </widgets>
                                 </section>
                                 <label type="p" style="m-muted" condition="!resultList.length" text="${onlyErrors ? 'No row needs attention.' : 'No rows.'}"/>
+                                <!-- hemp: tools:outline/DataTransfer#e31mn -->
                                 <form-list name="ImportResults" list="resultList" skip-form="true" paginate="false">
                                     <field name="itemSeqId"><default-field title="Row ID"><display/></default-field></field>
                                     <field name="rowNumber"><default-field title="File row"><display/></default-field></field>

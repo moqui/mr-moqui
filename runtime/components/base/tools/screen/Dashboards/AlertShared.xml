@@ -6,6 +6,7 @@
     and its save, copy and delete are refused under a mount whose policy does not let the viewer set an alert
     (template/ReportAlerts.js requireSet); no app shows it yet (BOSS Insights' rules tell an audience, and its
     alertShared link is null). -->
+<!-- hemp: tools:outline/AlertRules -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Shared alert item" default-menu-include="false">
     <parameter name="definitionId"/><parameter name="sharedType"/>
     <transition name="alerts"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('alerts')}"/></transition>
@@ -94,6 +95,7 @@
             <section name="ReadOnlyItem" condition="readOnly"><widgets>
                 <container-box><box-header title="Create an editable copy"/><box-body>
                     <label text="This item is shipped by ${component}. Save a copy to edit it." type="p"/>
+                    <!-- hemp: tools:outline/AlertRules#eowis -->
                     <form-single name="CopySharedItem" transition="copy">
                         <field name="definitionId"><default-field><hidden/></default-field></field>
                         <field name="copyId"><default-field title="New ID"><text-line/></default-field></field>
@@ -110,6 +112,7 @@
                 <section name="ContactPointForm" condition="sharedType === 'contactPoint'"><widgets>
                     <label text="Choose the delivery type, then fill its section. Grouping, timing and label matchers apply to all delivery types." type="p"/>
                     <label text="Share with user group controls who can read and reuse this contact point. Notification user and Notification group choose who receives its notifications." type="p" style="m-muted"/>
+                    <!-- hemp: tools:outline/AlertRules#eowis -->
                     <form-single name="SharedContactPoint" transition="save">
                         <field name="definitionId"><default-field><hidden/></default-field></field>
                         <field name="sharedType"><default-field><hidden/></default-field></field>
@@ -174,6 +177,7 @@
                 <section name="SilenceForm" condition="sharedType === 'silence'"><widgets>
                     <label text="With empty label matchers {}, this silence affects only rules that reference it. With matchers, it can also affect matching rules whose owners can read it, even without a reference." type="p"/>
                     <label text="Use ISO dates and times including Z or an explicit UTC offset. Silences suppress notifications while evaluation and state history continue." type="p" style="m-muted"/>
+                    <!-- hemp: tools:outline/AlertRules#eowis -->
                     <form-single name="SharedSilence" transition="save">
                         <field name="definitionId"><default-field><hidden/></default-field></field>
                         <field name="sharedType"><default-field><hidden/></default-field></field>
@@ -209,6 +213,7 @@
                 <section name="MuteTimingForm" condition="sharedType === 'muteTiming'"><widgets>
                     <label text="Choose recurring quiet periods in each alert rule owner's time zone. The start is inclusive and the end exclusive; 24:00 means the end of the day." type="p"/>
                     <label text="Mute timings suppress notifications for rules that reference them. Evaluation and state history continue." type="p" style="m-muted"/>
+                    <!-- hemp: tools:outline/AlertRules#eowis -->
                     <form-single name="SharedMuteTiming" transition="save">
                         <field name="definitionId"><default-field><hidden/></default-field></field>
                         <field name="sharedType"><default-field><hidden/></default-field></field>
@@ -243,6 +248,7 @@
             <section name="UsedIn" condition="definitionId"><widgets>
                 <container-box><box-header title="Used in"/><box-body>
                     <section name="SharedItemReferences" condition="usedIn.length"><widgets>
+                        <!-- hemp: tools:outline/AlertRules#eowis -->
                         <form-list name="SharedItemUses" list="usedIn" skip-form="true" paginate="false">
                             <field name="title"><default-field title="Alert rule"><link url="rule" text="${title || id}" link-type="anchor"><parameter name="definitionId" from="id"/></link></default-field></field>
                             <field name="type"><default-field title="Type"><display/></default-field></field>
@@ -256,6 +262,7 @@
             <section name="DeleteSharedItem" condition="!readOnly &amp;&amp; definitionId &amp;&amp; ownerId === ec.user.userId"><widgets>
                 <container-box><box-header title="Delete shared item"/><box-body>
                     <label text="Remove this item from the rules listed in Used in before deleting it." type="p"/>
+                    <!-- hemp: tools:outline/AlertRules#eowis -->
                     <form-single name="DeleteShared" transition="delete">
                         <field name="definitionId"><default-field><hidden/></default-field></field>
                         <field name="delete"><default-field title=""><submit text="Delete" confirmation="Delete this shared item? Rules that still reference it must drop it first."/></default-field></field>

@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     the counts are in the screen package of a server-static template; the page writes nothing (the database picker
     keeps the choice, as on the other Tools screens). The navigation is the catalog of template/HomeParts.xml. The
     server-static report of the screen lint (its qvt-static form) names nothing here. -->
+<!-- hemp: tools:outline/ToolsHome -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-index="1" menu-image="sym_o_home" menu-image-type="icon" default-menu-title="Home">
 
@@ -279,6 +280,7 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- jump: an entity's records (or its definition) and a service's detail, each one search away -->
         <container-row id="ToolsJump">
             <row-col md="6">
+                <!-- hemp: tools:outline/ToolsHome#ejgsc -->
                 <form-single name="JumpEntity" transition="openEntity">
                     <field name="entityName"><default-field title="Open an entity" tooltip="Type a part of the name; choosing one opens it">
                         <drop-down allow-empty="true" submit-on-select="true">
@@ -293,6 +295,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </row-col>
             <row-col md="6">
+                <!-- hemp: tools:outline/ToolsHome#ejgsc -->
                 <form-single name="JumpService" transition="openService">
                     <field name="serviceName"><default-field title="Open a service" tooltip="Type a part of the name; choosing one opens its detail, which has Run">
                         <drop-down allow-empty="true" submit-on-select="true">
@@ -324,6 +327,7 @@ along with this software (see the LICENSE.md file). If not, see
             <row-col md="6">
                 <section name="ToolsLeftOff" condition="hasRecent"><widgets>
                     <container-box id="ToolsLeftOff"><box-header title="Pick up where you left off"/><box-body-nopad>
+                        <!-- hemp: tools:outline/ToolsHome#e2fxy -->
                         <form-list name="LeftOffList" list="recentRows" skip-form="true" skip-header="true" paginate="false">
                             <field name="text"><default-field title="What">
                                 <link url="${rowLink}" text="${text}" link-type="anchor" parameter-map="rowParameters"/>
@@ -340,6 +344,7 @@ along with this software (see the LICENSE.md file). If not, see
             <row-col md="6">
                 <section name="ToolsRunning" condition="hasRunning"><widgets>
                     <container-box id="ToolsRunning"><box-header title="Running and recent"/><box-body-nopad>
+                        <!-- hemp: tools:outline/ToolsHome#e2fxy -->
                         <form-list name="RunningList" list="runningRows" skip-form="true" skip-header="true" paginate="false">
                             <field name="kindText"><default-field title="Kind"><display/></default-field></field>
                             <field name="text"><default-field title="What">

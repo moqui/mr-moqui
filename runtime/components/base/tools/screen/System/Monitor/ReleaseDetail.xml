@@ -2,6 +2,7 @@
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <!-- One released version: its regressions against the version before it, with their confidence, data quality and
     locality, and the error groups first seen since it started. MONITOR_INCIDENT is checked by the services. -->
+<!-- hemp: tools:outline/Releases -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Release" default-menu-include="false">
     <parameter name="serviceName" required="true"/><parameter name="version" required="true"/>
     <transition name="incident"><default-response url="../IncidentDetail"/></transition>
@@ -63,6 +64,7 @@
             </box-body></container-box>
             <container-box><box-header title="Regressions against the previous version"/><box-body>
                 <section name="RegressionsFound" condition="regressionList.length"><widgets>
+                    <!-- hemp: tools:outline/Releases#exikd -->
                     <form-list name="RegressionList" list="regressionList" skip-form="true">
                         <field name="metric"><default-field title="Metric"><display/></default-field></field>
                         <field name="change"><default-field title="Baseline → candidate"><display/></default-field></field>
@@ -87,6 +89,7 @@
             </box-body></container-box>
             <container-box><box-header title="Error groups first seen since this release"/><box-body>
                 <section name="NewErrorsFound" condition="errorList.length"><widgets>
+                    <!-- hemp: tools:outline/Releases#eprp2 -->
                     <form-list name="NewErrorList" list="errorList" skip-form="true">
                         <field name="type"><default-field title="Error"><link url="error" text="${errorText}" style="m-wrap-anywhere" parameter-map="{fingerprint:fingerprint}" link-type="anchor"/></default-field></field>
                         <field name="message"><default-field title="Message"><display style="m-wrap-anywhere"/></default-field></field>

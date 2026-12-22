@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     Download, Remove, Add from disk, Confirm and a catalog model's files location (where its files are read from, in
     place of the store). A catalog model's Set up opens BuiltInModel: the settings its entry offers, where it would load
     at them, the GPU helper it wants, and a model for agents. -->
+<!-- hemp: tools:outline/LocalModels -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Built-in" default-menu-index="2">
 
@@ -145,6 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
                     type="primary" condition="builtIn" disable-condition="!mayManage"
                     disable-message="Adding a model from disk needs the ML_MODEL_ADMIN permission">
                 <label type="p" text="A directory or a safetensors or GGUF file under ${modelsLocation}${modelRootsText ? ' or ' + modelRootsText : ''}, and the script that runs it: a component's model script, or a .js file in the model's own directory, which runs only once you confirm its SHA-256."/>
+                <!-- hemp: tools:outline/LocalModels#em2gw -->
                 <form-single name="AddFromDisk" transition="addModel">
                     <field name="localModelId"><default-field title="ID" tooltip="Lower case letters, digits, '.', '_' and '-'; the model on the local endpoint gets the same id"><text-line size="30"/></default-field></field>
                     <field name="location"><default-field title="Directory or file" tooltip="Its full path on the server"><text-line size="60"/></default-field></field>
@@ -165,11 +167,13 @@ along with this software (see the LICENSE.md file). If not, see
 
         <section name="HardwareSection" condition="hardware"><widgets>
         <container-box id="HardwareBox"><box-header title="Hardware"/><box-body>
+            <!-- hemp: tools:outline/LocalModels#esv1l -->
             <form-list name="HardwareList" list="hardwareRows" skip-form="true" paginate="false">
                 <field name="item"><default-field title=""><display style="text-weight-medium"/></default-field></field>
                 <field name="value"><default-field title=""><display/></default-field></field>
             </form-list>
             <section name="GpuSection" condition="gpuRows.length"><widgets>
+                <!-- hemp: tools:outline/LocalModels#esv1l -->
                 <form-list name="GpuList" list="gpuRows" skip-form="true" paginate="false">
                     <field name="name"><default-field title="GPU"><display/></default-field></field>
                     <field name="totalText"><default-field title="Memory"><display/></default-field></field>
@@ -199,6 +203,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </render-mode>
             </widgets></section>
             <section name="InstalledSection" condition="installedRows.length"><widgets>
+            <!-- hemp: tools:outline/LocalModels#ephpp -->
             <form-list name="InstalledList" list="installedRows" skip-form="true" paginate="false">
                 <field name="localModelId"><default-field title="Model"><display text="${localModelId}"/></default-field></field>
                 <field name="name"><default-field title="Name"><display text="${name}${familyText ? ' (' + familyText + ')' : ''}"/></default-field></field>
@@ -225,6 +230,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <container-dialog id="TryModel_${localModelId}" type="default" button-text="Try it" icon="sym_o_science" width="600"
                             title="Try ${localModelId}" condition="running &amp;&amp; canTry">
                         <section name="TryForm"><widgets>
+                        <!-- hemp: tools:outline/LocalModels#ephpp -->
                         <form-single name="TryModel_${localModelId}" transition="tryModel">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
                             <field name="text"><conditional-field condition="mode !== 'stt'" title="${mode === 'embed' ? 'Texts, one a line' : mode === 'tts' ? 'A sentence' : mode === 'chat' ? 'A message' : 'Text'}">
@@ -239,6 +245,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </container-dialog>
                     <container-dialog id="BindModel_${localModelId}" type="default" button-text="Bind" icon="sym_o_link" width="480" title="Bind a feature to ${localModelId}">
                         <label type="p" text="The feature uses this model from now on, as a binding on the Models page does."/>
+                        <!-- hemp: tools:outline/LocalModels#ephpp -->
                         <form-single name="BindModel_${localModelId}" transition="bind">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
                             <field name="featureId"><default-field title="Feature"><drop-down>
@@ -249,6 +256,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </container-dialog>
                     <container-dialog id="ModelSettings_${localModelId}" type="default" button-text="Settings" icon="sym_o_tune" width="600" title="Settings of ${localModelId}">
                         <label type="p" style="m-muted" text="They apply at the model's next load: unload it to have its next use load it with them.${isHand ? '' : ' Set up lists the settings its catalog entry offers, one at a time.'}"/>
+                        <!-- hemp: tools:outline/LocalModels#e2wnw -->
                         <form-single name="ModelSettings_${localModelId}" transition="storeSettings">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
                             <field name="contextLength" from="contextLength"><default-field title="Context length" tooltip="The most tokens of a text (the script's max_tokens); empty is the model's own"><text-line size="10"/></default-field></field>
@@ -271,6 +279,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" text="SHA-256 ${scriptHash}"/>
                         <label type="p" style="text-warning" condition="scriptTruncated" text="Only its first 64 KiB are shown here; the whole file is what is confirmed. Read the rest on the server before confirming."/>
                         <label type="pre" style="text-mono text-caption" text="${scriptSource ?? ''}"/>
+                        <!-- hemp: tools:outline/LocalModels#ekww9 -->
                         <form-single name="ConfirmScript_${localModelId}" transition="confirmScript">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
                             <field name="scriptHash" from="scriptHash"><default-field title=""><hidden/></default-field></field>
@@ -291,6 +300,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box id="CatalogBox"><box-header title="Catalog"/><box-body>
             <label type="p" style="m-muted" text="The models the components' catalogs list, each its publisher's files at a pinned revision. Its licence and attribution show before it is downloaded (ml@download ${downloadPolicy})."/>
+            <!-- hemp: tools:outline/LocalModels#elmqd -->
             <form-list name="CatalogList" list="catalogRows" skip-form="true" paginate="false">
                 <field name="localModelId"><default-field title="Model"><display/></default-field></field>
                 <field name="name"><default-field title="Name"><display text="${name}${familyText ? ' (' + familyText + ')' : ''}"/></default-field></field>
@@ -333,6 +343,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" text="Attribution: ${attribution}"/>
                         <label type="p" style="text-warning" condition="notice" text="${notice}"/>
                         <label type="p" style="m-muted" text="${sizeText} from ${repository ?? 'its publisher'}, into ${modelsLocation}. It downloads in the background; refresh to see its progress."/>
+                        <!-- hemp: tools:outline/LocalModels#elmqd -->
                         <form-single name="Download_${localModelId}" transition="download">
                             <field name="localModelId" from="localModelId"><default-field title=""><hidden/></default-field></field>
                             <field name="submitButton"><default-field title="Download ${sizeText}"><submit/></default-field></field>

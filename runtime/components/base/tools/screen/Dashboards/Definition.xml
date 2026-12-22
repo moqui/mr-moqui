@@ -7,6 +7,7 @@
     read (list#Datasets, each dataset's own artifact), a new panel starts on the first of them, the types offered, saved and
     copied are the mount's reportDefinitionTypes, import is offered only where the map names a screen for it, and sharing is the
     mount's own (its share link): the editor's save keeps the definition's group as it is, whatever group is posted. -->
+<!-- hemp: tools:outline/DefinitionEditor -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Definition" default-menu-include="false">
     <parameter name="definitionId"/><parameter name="definitionType"/><parameter name="leftVersion"/><parameter name="rightVersion"/>
     <transition name="reference"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url(definitionType === 'panel' ? 'panel' : 'definition')}"/></transition>
@@ -116,6 +117,7 @@
             <section name="ReadOnly" condition="definition.readOnly"><widgets><label text="This definition is shipped by ${definition.component}. Save a copy to edit it." type="p"/></widgets></section>
             <section name="CopyExistingDefinition" condition="definitionId"><widgets>
                 <container-box><box-header title="Make a copy"/><box-body>
+                    <!-- hemp: tools:outline/DefinitionEditor#e19ox -->
                     <form-single name="CopyDefinition" transition="copy">
                         <field name="definitionId"><default-field><hidden/></default-field></field>
                         <field name="copyId"><default-field title="New ID"><text-line/></default-field></field>
@@ -129,6 +131,7 @@
                     </form-single>
                 </box-body></container-box>
             </widgets></section>
+            <!-- hemp: tools:outline/DefinitionEditor#e19ox -->
             <form-single name="EditDefinition" transition="save">
                 <field name="definitionId"><default-field title="ID"><text-line/></default-field></field>
                 <field name="definitionVersion"><default-field><hidden/></default-field></field>
@@ -167,6 +170,7 @@
             <section name="ExistingDefinition" condition="definitionId"><widgets>
                 <link url="export" text="Export with references" parameter-map="{definitionId:definitionId}"/>
                 <section name="DeleteDefinitionSection" condition="!definition.readOnly &amp;&amp; definition.ownerId === ec.user.userId"><widgets>
+                    <!-- hemp: tools:outline/DefinitionEditor#e19ox -->
                     <form-single name="DeleteDefinition" transition="delete">
                         <field name="definitionId"><default-field><hidden/></default-field></field>
                         <field name="delete"><default-field title=""><submit text="Delete definition" confirmation="Delete this definition and all its versions? Definitions that still use it must drop it first; git syncs remove its file."/></default-field></field>
@@ -174,16 +178,19 @@
                 </widgets></section>
                 <!-- changedDate comes as epoch milliseconds: a date format shows it in the user's zone (plans/ui-review-dashboards.md DASH-UI-005) -->
                 <label condition="versionList.length" text="Times shown in ${ec.user.timeZone}." type="p" style="m-muted"/>
+                <!-- hemp: tools:outline/DefinitionEditor#e4qop -->
                 <form-list name="DefinitionVersions" list="versionList" skip-form="true">
                     <field name="version"><default-field><display/></default-field></field>
                     <field name="note"><default-field><display/></default-field></field>
                     <field name="changedDate"><default-field><display format="yyyy-MM-dd HH:mm:ss"/></default-field></field>
                 </form-list>
                 <label text="Used in" type="h5"/>
+                <!-- hemp: tools:outline/DefinitionEditor#ek1jl -->
                 <form-list name="DefinitionUsedIn" list="usedIn" skip-form="true" paginate="false">
                     <field name="title"><default-field><link url="reference" text="${title}" link-type="anchor" parameter-map="{definitionId:id,definitionType:type}"/></default-field></field>
                     <field name="type"><default-field><display/></default-field></field>
                 </form-list>
+                <!-- hemp: tools:outline/DefinitionEditor#e4qop -->
                 <form-single name="CompareDefinitionVersions" transition=".">
                     <field name="definitionId"><default-field><hidden/></default-field></field>
                     <field name="leftVersion"><default-field title="Compare version"><drop-down><list-options list="versionList" key="${version}" text="${version}"/></drop-down></default-field></field>
@@ -191,6 +198,7 @@
                     <field name="compare"><default-field><submit text="Compare versions"/></default-field></field>
                 </form-single>
                 <code-view text="${versionDiff}" language="json"/>
+                <!-- hemp: tools:outline/DefinitionEditor#e4qop -->
                 <form-single name="RestoreVersion" transition="restore">
                     <field name="definitionId"><default-field><hidden/></default-field></field>
                     <field name="version"><default-field><text-line/></default-field></field>
@@ -198,6 +206,7 @@
                 </form-single>
             </widgets></section>
             <section name="ImportDefinitionsSection" condition="definitionOffers.import"><widgets>
+                <!-- hemp: tools:outline/DefinitionEditor#eh2yv -->
                 <form-single name="ImportDefinitions" transition="import">
                     <field name="importJson"><default-field title="Export bundle"><text-area rows="6" cols="100"/></default-field></field>
                     <field name="idPrefix"><default-field title="Imported ID prefix"><text-line/></default-field></field>

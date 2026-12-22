@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/ServerWork -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
 
@@ -57,6 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label text="${cacheName}" type="p" style="m-wrap-anywhere"/>
         <label text="Reported entries: ${cacheReportedSizeText} · Details available: ${ec.l10n.format(cacheEntryCount, '#,##0')}" type="p" style="m-muted"/>
         <section name="CacheEntryDetails" condition="cacheEntryCount &gt; 0"><widgets>
+            <!-- hemp: tools:outline/ServerWork#emq8n -->
             <form-list name="CacheElements" list="cacheElementList" skip-form="true">
                 <field name="key">
                     <header-field show-order-by="true"/>

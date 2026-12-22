@@ -22,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     shown only to a user Dashboards' own grant opens. A job run carries no organization, so there is no organization filter.
     Reading needs ADMIN_OPERATION_VIEW, checked by the service; another reader is told it is not available to them.
     For the instance administrator (README, "Mounting the administration screens"): the scheduler's own state, read only. -->
+<!-- hemp: tools:outline/JobsAndTopics -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Jobs" default-menu-index="1" menu-image="sym_o_schedule" menu-image-type="icon">
     <parameter name="state"/>
@@ -95,6 +96,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <link url="//apps/dashboards/Alerts" text="Alerts" link-type="anchor" condition="alertsOpen"/>
                     <label style="m-muted" condition="!alertsOpen" text="Alerts are in Dashboards, which opens by its own grant."/>
                 </container>
+                <!-- hemp: tools:outline/JobsAndTopics#ep3tt -->
                 <form-single name="JobFind" transition="." map="findValues">
                     <field name="state">
                         <default-field title="State"><drop-down><list-options list="stateOptions" key="${value}" text="${label}"/></drop-down></default-field>
@@ -109,6 +111,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </field-layout>
                 </form-single>
                 <label type="p" style="m-muted" condition="!jobs.length" text="No job matches."/>
+                <!-- hemp: tools:outline/JobsAndTopics#ep3tt -->
                 <form-list name="JobList" list="jobs" skip-form="true" paginate="true">
                     <field name="jobName">
                         <default-field title="Job">

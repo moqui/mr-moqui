@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <!-- One dataset: its current items, the scorers that score its experiments, and its experiments. -->
+<!-- hemp: tools:outline/Evals -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Dataset" default-menu-include="false">
     <parameter name="datasetId" required="true"/>
     <transition name="addItem" method="post">
@@ -51,11 +52,13 @@
 
         <label text="Scorers" type="h6"/>
         <label text="Each experiment of this dataset scores every output with these." type="p"/>
+        <!-- hemp: tools:outline/Evals#ee621 -->
         <form-list name="Attached" list="attachList" skip-form="true">
             <field name="scorerName"><default-field title="Scorer"><display/></default-field></field>
             <field name="scorerType"><default-field title="Type"><display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
             <field name="detach"><default-field title=""><link condition="canEdit" url="detachScorer" text="Remove" link-type="hidden-form"><parameter name="attachId"/><parameter name="datasetId"/></link></default-field></field>
         </form-list>
+        <!-- hemp: tools:outline/Evals#ee621 -->
         <form-single name="AttachScorer" transition="attachScorer">
             <field name="datasetId"><default-field><hidden/></default-field></field>
             <field name="scorerId"><default-field title="Add scorer"><drop-down><list-options list="scorerOptions" key="${value}" text="${label}"/></drop-down></default-field></field>
@@ -64,6 +67,7 @@
 
         <label text="Items" type="h6"/>
         <label text="Saving an item makes a new version; experiments that ran an older version keep it. For Contains and Called tool, put one phrase or tool name per line in Expected." type="p"/>
+        <!-- hemp: tools:outline/Evals#ee621 -->
         <form-list name="Items" list="itemList" transition="updateItem">
             <field name="itemId"><default-field title="Item"><hidden/><display/></default-field></field>
             <field name="datasetId"><default-field><hidden/></default-field></field>
@@ -75,6 +79,7 @@
             <field name="remove"><default-field title=""><link url="removeItem" text="Remove" link-type="hidden-form" confirmation="Remove this item from the next version?"><parameter name="itemId"/><parameter name="datasetId"/></link></default-field></field>
         </form-list>
         <section name="AddSection" condition="canEdit"><widgets>
+            <!-- hemp: tools:outline/Evals#ee621 -->
             <form-single name="AddItem" transition="addItem">
                 <field name="datasetId"><default-field><hidden/></default-field></field>
                 <field name="inputText"><default-field title="Input"><text-area rows="3" cols="70"/></default-field></field>
@@ -85,6 +90,7 @@
         </widgets></section>
 
         <label text="Experiments" type="h6"/>
+        <!-- hemp: tools:outline/Evals#ee621 -->
         <form-list name="DatasetExperiments" list="experimentList" skip-form="true">
             <field name="experimentId"><default-field title="Experiment"><link url="experimentDetail" text="${experimentName || experimentId}" link-type="anchor"><parameter name="experimentId"/></link></default-field></field>
             <field name="datasetVersion"><default-field title="Version"><display/></default-field></field>

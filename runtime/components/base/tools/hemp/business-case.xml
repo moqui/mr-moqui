@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<business-case title="System, Tools, Dashboards and Maps" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Why the framework has administration screens and tools of its own; a draft for its maintainers to
+        correct.</description>
+    <narrative title="Mission">What an instance does and holds can be seen and changed by the people who look after
+        it, on screens rather than in files and databases, with each act checked, explained and on record. The same
+        screens serve one server on a laptop and many in a cluster.</narrative>
+    <objective id="o511o" priority="high">
+        <text>An administrator can set an instance up and keep it so without a developer.</text>
+        <objective id="ou7ny" priority="high">
+            <text>What is missing or wrong is named with the place to put it right.</text>
+            <link type="objective" ref="story/KeepOperating#a4cik"/>
+            <link type="objective" ref="story/ConnectSystems#a0c8g"/>
+        </objective>
+        <objective id="oi5vk" priority="medium">
+            <text>A setting says where its value comes from and what a change takes.</text>
+            <link type="objective" ref="story/ConfigureInstance#aypsx"/>
+            <link type="objective" ref="story/ConfigureInstance#aybed"/>
+        </objective>
+    </objective>
+    <objective id="ov2j6" priority="high">
+        <text>Access is given on purpose and can be explained afterwards.</text>
+        <link type="objective" ref="story/AdministerAccess#az70g"/>
+        <link type="objective" ref="story/AdministerAccess#alzyw"/>
+    </objective>
+    <objective id="oc0il" priority="high">
+        <text>What agents may do, do and cost is in the administrator's hands.</text>
+        <link type="objective" ref="story/SetUpAgents#am1bj"/>
+        <link type="objective" ref="story/FollowAgents#a1y5y"/>
+        <link type="objective" ref="story/ServeModels#ayl3q"/>
+    </objective>
+    <objective id="o0q33" priority="high">
+        <text>The cause of trouble is found from its first sign.</text>
+        <link type="objective" ref="story/WatchServers#anvo0"/>
+        <link type="objective" ref="story/WatchServers#avn68"/>
+        <link type="objective" ref="story/AnswerIncidents#a4t2l"/>
+    </objective>
+    <objective id="o7q2f" priority="medium">
+        <text>Data can be found, corrected and moved without programs of its own.</text>
+        <link type="objective" ref="story/WorkWithRecords#a66d6"/>
+        <link type="objective" ref="story/WorkWithRecords#ahjun"/>
+        <link type="objective" ref="story/TransferBetweenSources#a5qtx"/>
+    </objective>
+    <objective id="o2btk" priority="high">
+        <text>People decide from the same figures.</text>
+        <objective id="omne3" priority="medium">
+            <text>An analyst goes from a question to a chart without a developer.</text>
+            <link type="objective" ref="story/AnalyseFigures#aqvjl"/>
+        </objective>
+        <objective id="okstf" priority="high">
+            <text>A dataset has a steward, checks and a definition people can read.</text>
+            <link type="objective" ref="story/GovernDatasets#afb4q"/>
+        </objective>
+    </objective>
+</business-case>

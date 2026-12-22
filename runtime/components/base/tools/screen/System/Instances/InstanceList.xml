@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The fleet: each instance with its kind, environment, host, desired state and what its host last said (the reconcile
     job writes it); a new instance from an image's kind (create#AppInstance makes rows only, nothing on a host). -->
+<!-- hemp: tools:outline/ManagedInstances -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Instances" default-menu-index="1">
 
@@ -33,6 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-dialog id="CreateInstanceDialog" button-text="New instance">
+            <!-- hemp: tools:outline/ManagedInstances#e416a -->
             <form-single name="CreateInstance" transition="createAppInstance">
                 <field name="instanceName"><default-field tooltip="Its container's name; its volumes' names start with it">
                     <text-line size="40"/></default-field></field>
@@ -94,6 +96,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </container-dialog>
 
+        <!-- hemp: tools:outline/ManagedInstances#eul20 -->
         <form-list name="InstanceList" list="instanceList" skip-form="true">
             <field name="appInstanceId"><default-field title="Instance"><link url="instanceDetail" text="${appInstanceId}" link-type="anchor"/></default-field></field>
             <field name="instanceKindId"><default-field title="Kind"><display/></default-field></field>

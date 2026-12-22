@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     strong tag, checking the owner on every request (get#PackageAccess); a revision that is no longer the package's is 409.
     The terminal page is Offline.tui.json: the packages and their states, with Update, Cancel and Delete (no build from
     the terminal). Under the Maps app (MAPS_APP, data/MapsSecurityData.xml). -->
+<!-- hemp: tools:outline/MapBrowse -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Offline maps" default-menu-index="4" menu-image="sym_o_download_for_offline" menu-image-type="icon">
     <parameter name="name"/>
@@ -190,6 +191,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" style="m-muted" condition="available &amp;&amp; !packageRows.length" text="No offline map yet: choose a region below."/>
                 <section name="PackageSection" condition="packageRows.length">
                     <widgets>
+                        <!-- hemp: tools:outline/MapBrowse#ekrn6 -->
                         <form-list name="PackageList" list="packageRows" skip-form="true" paginate="false">
                             <field name="name"><default-field title="Offline map"><display/></default-field></field>
                             <field name="stateText"><default-field title="State"><display/></default-field></field>
@@ -218,6 +220,7 @@ along with this software (see the LICENSE.md file). If not, see
 
                 <label text="New offline map" type="h6" style="q-mt-lg"/>
                 <map-view id="OfflineRegion" extent="${regionExtent}" features="regionFeatures" config-transition="getConfig" height="320px"/>
+                <!-- hemp: tools:outline/MapBrowse#eoa5g -->
                 <form-single name="NewPackage" transition="createPackage" map="regionValues">
                     <field name="name"><default-field title="Name"><text-line size="40" maxlength="100"/></default-field></field>
                     <field name="west"><default-field title="West" tooltip="Degrees of longitude; a west east of the east crosses the antimeridian"><text-line size="12"/></default-field></field>

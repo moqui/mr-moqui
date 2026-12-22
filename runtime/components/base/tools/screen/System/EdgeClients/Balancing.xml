@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     node started: each member's requests in flight and in all, its failures in a row, the times it was set aside and
     until when it is now, and whether it takes new work (linked, live and not set aside). Read only: a host's cookie is
     set on Domains, and a member is drained on Clients. -->
+<!-- hemp: tools:outline/EdgeClients -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Balancing" default-menu-index="4">
 
@@ -62,6 +63,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="Defaults"/><box-body>
             <label type="p" style="m-muted" text="Each pairing's work goes to its live members: web requests to a terminate name by request, sticky by a cookie, so a browser session stays on one member and moves, still signed in, when that member stops; a passthrough name, a WebSocket and a tunnel by connection, sticky by the client's address; a delegated call by its conversation. A member that fails or times out several times in a row is set aside for a time, then tried again. These are the edge element of this node's conf; a host name's own cookie is set on Domains."/>
+            <!-- hemp: tools:outline/EdgeClients#enzq8 -->
             <form-single name="Defaults" map="defaults">
                 <field name="stickyCookie"><default-field title="Sticky cookie" tooltip="sticky-cookie: the cookie a terminate host's requests are sticky by, where the host names none. A request without it goes round robin"><display/></default-field></field>
                 <field name="setAsideText"><default-field title="A member is set aside" tooltip="set-aside-failures and set-aside-seconds"><display/></default-field></field>
@@ -71,6 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-header title="Members"/><box-body-nopad>
             <label type="p" style="m-muted q-pa-sm q-mb-none" text="Since this node started, from memory: what each member was sent and how it answered."/>
+            <!-- hemp: tools:outline/EdgeClients#enzq8 -->
             <form-list name="BalanceList" list="balanceList" skip-form="true" paginate="false">
                 <field name="instanceId"><default-field title="Member"><display style="text-weight-medium"/></default-field></field>
                 <field name="pairedNodeId"><default-field title="Local node"><display/></default-field></field>

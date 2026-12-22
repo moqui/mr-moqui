@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Every user's agent conversations: who, which agent and surface, the status, the active run and the dates. No content:
     a conversation's messages are shown in ConversationDetail, to its own user or with AgentAudit (logged). -->
+<!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Conversations" default-menu-index="1">
 
@@ -22,6 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="userAccountDetail"><default-response url="../../../Security/UserAccount/UserAccountDetail"/></transition>
 
     <widgets>
+        <!-- hemp: tools:outline/AgentRuns#e3e45 -->
         <form-list name="ConversationList" list="conversationList" skip-form="true" header-dialog="true">
             <entity-find entity-name="moqui.agent.AgentConversation" list="conversationList" use-clone="true">
                 <search-form-inputs default-order-by="-lastMessageDate" skip-fields="title,summary,searchText,systemText,compactionSummary,screenStateJson,skillCatalog"/>

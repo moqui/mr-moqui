@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     opens (MAPS_DIALOG, every signed-in user, default-menu-include false). The root is MAPS_APP's (MAPS_USERS and ADMIN, data/MapsSecurityData.xml).
     No always-actions: a render of LocalMap runs the always-actions of the screens above it without their own check
     (docs/security/Attack-Surface-Web.md "Parent frames"), so this screen reads nothing. -->
+<!-- hemp: tools:outline/MapBrowse -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Maps" menu-image="sym_o_map" menu-image-type="icon">
     <subscreens default-item="Browse">

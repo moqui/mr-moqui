@@ -22,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     so a profile drawn from it is not drawn until then, whatever its own state. Add OGC layer makes a layer of a tested WMS,
     WMTS or WFS provider from what its test recorded (store#OgcLayer; its choices from get#OgcLayerOptions, no request
     sent), and may show it in a profile (an overlay among its layers, a basemap as its basemap). -->
+<!-- hemp: tools:outline/MapSetup -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Settings" default-menu-index="1" menu-image="sym_o_tune" menu-image-type="icon">
 
@@ -157,6 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-header title="Readiness"/>
                             <box-body>
                                 <label type="p" style="m-muted" condition="!readinessRows.length" text="No readiness check is available to you."/>
+                                <!-- hemp: tools:outline/MapSetup#eewtm -->
                                 <form-list name="ReadinessList" list="readinessRows" skip-form="true" paginate="false">
                                     <field name="title"><default-field title="Check"><display/></default-field></field>
                                     <field name="stateText">
@@ -193,6 +195,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <widgets>
                                 <container-dialog id="NewMapProvider" button-text="New provider" type="primary" icon="sym_o_add" title="Start a map provider">
                                     <label type="p" style="m-muted" text="A provider is saved disabled: enter its style or tile address, then test it. A passing test enables it."/>
+                                    <!-- hemp: tools:outline/MapSetup#elu1r -->
                                     <form-single name="NewMapProvider" transition="createProvider">
                                         <field name="newDescription"><default-field title="Name"><text-line size="40"/></default-field></field>
                                         <field name="newConnectionId">
@@ -207,6 +210,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-body>
                         <label type="p" style="text-negative" condition="!providersAvailable" text="Map providers are not available to you."/>
                         <label type="p" style="m-muted" condition="providersAvailable &amp;&amp; !providerRows.length" text="No map provider yet."/>
+                        <!-- hemp: tools:outline/MapSetup#elu1r -->
                         <form-list name="ProviderList" list="providerRows" skip-form="true" paginate="false">
                             <field name="name">
                                 <default-field title="Provider">
@@ -233,6 +237,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-body>
                         <label type="p" style="text-caption m-muted"
                                 text="A profile is a basemap with its layers and starting view. The default is what a user who chose none sees; a profile drawn from a provider is not drawn until that provider passes its test."/>
+                        <!-- hemp: tools:outline/MapSetup#epn9p -->
                         <form-list name="ProfileList" list="profileRows" skip-form="true" paginate="false">
                             <field name="profileName"><default-field title="Profile"><display/></default-field></field>
                             <field name="basemapName"><default-field title="Basemap"><display/></default-field></field>
@@ -265,6 +270,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </columns>
                         </form-list>
                         <!-- the projection a profile's map is drawn in (P4c): one a map draws, in which its basemap can be drawn -->
+                        <!-- hemp: tools:outline/MapSetup#epn9p -->
                         <form-single name="ProfileProjection" transition="storeProfile">
                             <field name="profileId">
                                 <default-field title="Profile"><drop-down><list-options list="profileOptions" key="${value}" text="${label}"/></drop-down></default-field>
@@ -286,6 +292,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <container-dialog id="AddOgcLayer" button-text="Add OGC layer" icon="sym_o_add" title="Add a layer of a WMS, WMTS or WFS provider">
                                     <label type="p" style="m-muted"
                                             text="The choices are what the provider's last test read from its capabilities: test the provider again to see a layer it added since. A WFS layer is an overlay, read as GeoJSON, at most maps@max-features features at a time."/>
+                                    <!-- hemp: tools:outline/MapSetup#eidvn -->
                                     <form-single name="AddOgcLayer" transition="storeOgcLayer">
                                         <field name="providerId">
                                             <default-field title="Provider"><drop-down><list-options list="ogcProviders" key="${value}" text="${label}"/></drop-down></default-field>
@@ -353,6 +360,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </box-toolbar>
                     <box-body>
                         <label type="p" style="m-muted" condition="!layerRows.length" text="No layer is registered."/>
+                        <!-- hemp: tools:outline/MapSetup#eidvn -->
                         <form-list name="LayerList" list="layerRows" skip-form="true" paginate="false">
                             <field name="layerName"><default-field title="Layer"><display/></default-field></field>
                             <field name="roleText"><default-field title="Kind"><display/></default-field></field>

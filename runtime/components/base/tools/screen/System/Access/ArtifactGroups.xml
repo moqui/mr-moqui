@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- ArtifactGroups (plans/archive/Admin-Screens-Down.md): the artifact groups, what an authorization names, with one created
     directly. System's own, the instance administrator's: no app shows it under its root, and its transition that writes
     carries raw() as its condition (README, "Mounting the administration screens"). -->
+<!-- hemp: tools:outline/AccessGroups -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Artifact groups" default-menu-index="4" menu-image="sym_o_key" menu-image-type="icon">
@@ -34,12 +35,14 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-dialog id="CreateArtifactGroupDialog" button-text="Create Artifact Group">
+            <!-- hemp: tools:outline/AccessGroups#enlwc -->
             <form-single name="CreateArtifactGroup" transition="createArtifactGroup">
                 <field name="artifactGroupId"><default-field><text-line size="20"/></default-field></field>
                 <field name="description"><default-field><text-line size="60"/></default-field></field>
                 <field name="submitButton"><default-field title="Create"><submit/></default-field></field>
             </form-single>
         </container-dialog>
+        <!-- hemp: tools:outline/AccessGroups#enlwc -->
         <form-list name="ArtifactGroupList" list="artifactGroupList" skip-form="true" header-dialog="false">
             <field name="artifactGroupId">
                 <header-field title="Group ID" show-order-by="true"><text-find size="10" hide-options="true"/></header-field>

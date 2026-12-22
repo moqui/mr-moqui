@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/DataFiles -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Export" default-menu-index="6">
 
@@ -247,6 +248,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <widgets>
         <container-box><box-header title="Entity data"/><box-body>
+            <!-- hemp: tools:outline/DataFiles#e2wxf -->
             <form-single name="ExportData" transition="EntityExport">
                 <field name="entityNames">
                     <default-field><drop-down allow-multiple="true" size="80">
@@ -284,6 +286,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </box-body></container-box>
         <container-box><box-header title="Data documents"/><box-body>
+            <!-- hemp: tools:outline/DataFiles#e2wxf -->
             <form-single name="ExportDocuments" transition="exportDocuments">
                 <field name="dataDocumentIds">
                     <default-field><drop-down allow-multiple="true" size="10">

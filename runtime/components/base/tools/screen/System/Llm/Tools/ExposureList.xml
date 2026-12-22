@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The services offered to the agents as tools of the lazy catalog (find_tools, describe_tools, run_tool). Only an
     exposed service is a tool; its class is the admin's when set, else the service's own (view is a read, delete is
     destructive, anything else a write; read-only="true" is a read). -->
+<!-- hemp: tools:outline/AgentTools -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Exposed Services" default-menu-index="1">
 
@@ -26,6 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-box><box-header title="Exposed Services"/><box-toolbar>
             <container-dialog id="CreateExposureDialog" button-text="Expose a Service">
+                <!-- hemp: tools:outline/AgentTools#ej6st -->
                 <form-single name="CreateExposure" transition="createExposure">
                     <field name="toolName"><default-field title="Tool Name" tooltip="The name the model calls it by, such as update_user_group; not mcp__ or a2a__">
                         <text-line size="30"/></default-field></field>
@@ -42,6 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </container-dialog>
         </box-toolbar><box-body>
+            <!-- hemp: tools:outline/AgentTools#e4u31 -->
             <form-list name="ExposureList" list="exposureList" skip-form="true" header-dialog="true">
                 <entity-find entity-name="moqui.agent.AgentToolExposure" list="exposureList">
                     <search-form-inputs default-order-by="toolName"/></entity-find>

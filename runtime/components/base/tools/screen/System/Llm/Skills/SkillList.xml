@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Every skill in the index: from a file of the framework or a component (sourceLocation; its text is the file's), a
     site skill an admin wrote, or a user's personal skill (owner), which shadows the site skill of its name unless that
     one is locked. Sync reads the files again; a file that does not read is listed by name. -->
+<!-- hemp: tools:outline/SkillsAndLessons -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Skills" default-menu-index="1">
 
@@ -34,6 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         <container-box><box-header title="Skills"/><box-toolbar>
             <link url="syncSkills" text="Sync Files" tooltip="Read the skill files of the framework and the components again"/>
             <container-dialog id="CreateSkillDialog" button-text="New Skill">
+                <!-- hemp: tools:outline/SkillsAndLessons#ebczc -->
                 <form-single name="CreateSkill" transition="createSkill">
                     <field name="skillText"><default-field title="Skill" tooltip="Markdown with front matter: name (kebab-case) and description (Use when …) are required">
                         <text-area rows="16" cols="90" default-value="---&#10;name: my-skill&#10;title: My skill&#10;description: Use when …&#10;kind: procedure&#10;aliases: []&#10;---&#10;What to do, in steps.&#10;"/></default-field></field>
@@ -48,6 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
             </container-dialog>
             <link url="../RetrievalTest" text="Retrieval Test"/>
         </box-toolbar><box-body>
+            <!-- hemp: tools:outline/SkillsAndLessons#ekm0a -->
             <form-list name="SkillList" list="skillList" skip-form="true" header-dialog="true">
                 <entity-find entity-name="moqui.agent.AgentSkill" list="skillList" use-clone="true">
                     <!-- a personal skill's text is its owner's (SEC-AI-98): the list finds by name, title and the like only -->

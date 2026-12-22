@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/ServicesAndApis -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Service Reference" default-menu-index="1">
@@ -36,6 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-row><row-col md="6">
+            <!-- hemp: tools:outline/ServicesAndApis#e822d -->
             <form-single name="SelectService" transition="serviceRun">
                 <field name="serviceName"><default-field title="Service Name">
                     <drop-down allow-empty="true" current="selected">
@@ -46,6 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field-layout><field-row-big><field-ref name="serviceName"/><field-ref name="submitButton"/></field-row-big></field-layout>
             </form-single>
         </row-col><row-col md="6">
+            <!-- hemp: tools:outline/ServicesAndApis#e822d -->
             <form-single name="SelectServiceInput" transition="serviceRun">
                 <field name="serviceName"><default-field title="Service Name (path.verb#noun)">
                     <text-line size="80"/>
@@ -55,6 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </row-col></container-row>
 
+        <!-- hemp: tools:outline/ServicesAndApis#e822d -->
         <form-list name="ServiceList" list="filteredServiceNames" list-entry="serviceName" skip-form="true" header-dialog="false">
             <field name="serviceName">
                 <header-field><text-line size="30"/></header-field>

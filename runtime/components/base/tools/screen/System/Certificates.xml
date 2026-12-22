@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     certificate is and is not. The self-signed certificate an instance that is not a dev one makes while HTTPS is on
     (plans/archive/Runtime-Config.md §3.3) is marked as such: served to every name with none while no other certificate loads,
     and once one does only to a client that sends no name (a probe by IP address). -->
+<!-- hemp: tools:outline/KeysAndProtection -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Certificates" default-menu-index="25" default-menu-group="Server" menu-image="sym_o_verified_user" menu-image-type="icon">
 
@@ -138,6 +139,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container style="col"/>
             <container-dialog id="SetUpDialog" button-text="Set up with ACME" icon="sym_o_add_moderator" width="640" title="Set up a name with ACME" type="primary">
                 <label type="p" text="This node orders the name's certificate from the authority, which checks that the name's DNS points here by a TLS connection to it on port ${challengePort}. It first makes the same check itself. The certificate is renewed before it runs out, and only for the names set up here."/>
+                <!-- hemp: tools:outline/KeysAndProtection#e25y8 -->
                 <form-single name="SetUp" transition="setUp">
                     <field name="hostName"><default-field title="Name" tooltip="One of the names this node answers"><drop-down allow-empty="true">
                         <list-options list="hostOptions" key="${hostName}" text="${hostName}"/>
@@ -165,6 +167,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <container-box><box-body-nopad>
             <label type="p" style="m-muted q-pa-sm q-mb-none" text="The names this node answers, and the certificate the HTTPS listener serves each. A name with no certificate gets no HTTPS: its handshake is refused, and nothing asks an authority for one unless the name is set up here."/>
+            <!-- hemp: tools:outline/KeysAndProtection#exio0 -->
             <form-list name="CertificateList" list="certificateList" skip-form="true" paginate="false">
                 <field name="hostName"><default-field title="Name"><display style="text-weight-medium"/></default-field></field>
                 <field name="reasonsText"><default-field title="Answered as"><display/></default-field></field>

@@ -14,6 +14,9 @@ root, for `MAPS_USERS` and `ADMIN`), `MAPS_DIALOG` (the local-map dialog and the
 allow of `Maps.xml` does not reach it). An app shows LocalMap under its own route by the
 thin-wrapper rule ([The local-map dialog](../../../../docs/tools/Maps.md#the-local-map-dialog)).
 
+`hemp/` has the requirements and designs of these four applications as a HEMP set
+([Dev-AIDE](../../../../docs/tools/Dev-AIDE.md)); check it with `moqui check --hemp runtime/components/base/tools`.
+
 Another app may show the Dashboards screens under its own root, as BOSS Insights does
 ([Mounting the report screens](../../../../docs/tools/Monitoring.md#mounting-the-report-screens)): its root sets
 `reportLinks` (where each report link goes) and `reportPolicy` (the app's policy for the screens, as data), which

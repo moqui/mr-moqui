@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- hemp: tools:outline/Evals -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Datasets" default-menu-index="2">
     <transition name="createDataset" method="post">
         <actions><script><![CDATA[
@@ -23,6 +24,7 @@
     </actions>
     <widgets>
         <label text="A dataset is the test cases for an agent: an input, and what a good answer has (expected output). Each change makes a new version, and an experiment keeps the version it ran. Add cases here, or save a real run as a case from Runs." type="p"/>
+        <!-- hemp: tools:outline/Evals#ealyv -->
         <form-list name="Datasets" list="datasetRows" skip-form="true">
             <field name="agentDatasetId"><default-field title="Dataset"><link url="datasetDetail" text="${datasetName || agentDatasetId}" link-type="anchor"><parameter name="datasetId" from="agentDatasetId"/></link></default-field></field>
             <field name="description"><default-field><display/></default-field></field>
@@ -33,6 +35,7 @@
         </form-list>
         <section name="CreateSection" condition="canEdit"><widgets>
             <label text="New dataset" type="h6"/>
+            <!-- hemp: tools:outline/Evals#ealyv -->
             <form-single name="CreateDataset" transition="createDataset">
                 <field name="datasetId"><default-field title="Dataset ID"><text-line size="20"/></default-field></field>
                 <field name="datasetName"><default-field title="Name"><text-line size="40"/></default-field></field>

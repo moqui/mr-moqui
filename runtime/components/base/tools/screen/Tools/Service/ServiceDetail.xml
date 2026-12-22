@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/ServicesAndApis -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false">
@@ -67,6 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
 
         <container-box><box-header><label type="h5" text="In Parameters"/></box-header><box-body-nopad>
+            <!-- hemp: tools:outline/ServicesAndApis#e67lt -->
             <form-list name="InParameters" list="inParameterNodes" list-entry="parameterNode" skip-form="true">
                 <row-actions><script>ec.context.putAll(parameterNode.attributes)</script></row-actions>
                 <field name="name" from="context.name"><default-field><display/></default-field></field>
@@ -80,6 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-body-nopad></container-box>
 
         <container-box><box-header><label type="h5" text="Out Parameters"/></box-header><box-body-nopad>
+            <!-- hemp: tools:outline/ServicesAndApis#e67lt -->
             <form-list name="OutParameters" list="outParameterNodes" list-entry="parameterNode" skip-form="true">
                 <row-actions><script>ec.context.putAll(parameterNode.attributes)</script></row-actions>
                 <field name="name" from="context.name"><default-field><display/></default-field></field>

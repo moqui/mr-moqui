@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Instance settings, translations and themes" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/Settings.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Settings/InstanceSettings.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Settings/SettingsHome.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Settings/Localization.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Settings/Themes.xml"/>
+    <section id="sb5sv" title="Instance settings">
+        <element id="esr9g" kind="table" label="Instance preferences">
+            <shows>what the instance is called and its defaults, each with its value, where that comes from and its
+                last change</shows>
+            <interaction>Change chosen, with the value and a reason</interaction>
+            <link type="designs" ref="story/ConfigureInstance#aybed"/>
+            <link type="designs" ref="framework:story/Operate#an2e2"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/InstanceSettings.xml#InstancePresentation"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/InstanceSettings.xml#ChangePreference"/>
+        </element>
+        <element id="ec99h" kind="table" label="Where each value comes from">
+            <shows>each setting of the server with its value in effect, its source and when a change takes effect;
+                never a secret</shows>
+            <interaction>Open in the conf chosen</interaction>
+            <link type="designs" ref="story/ConfigureInstance#aypsx"/>
+            <link type="designs" ref="framework:story/Operate#an2e2"/>
+            <link type="target" ref="outline/Configuration"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/InstanceSettings.xml#ConfigurationSources"/>
+        </element>
+        <element id="efdvr" kind="table" label="Settings">
+            <shows>the settings of each application, what they cover, who configures them and whether they are
+                ready</shows>
+            <interaction>one chosen</interaction>
+            <response>the application's own settings open</response>
+            <link type="designs" ref="story/ConfigureInstance#aypsx"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/SettingsHome.xml#SettingsFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/SettingsHome.xml#SettingsIndex"/>
+        </element>
+    </section>
+    <section id="s64x8" title="Localization">
+        <element id="enwnw" kind="table" label="Translations">
+            <shows>the messages, or the names of statuses, options, units and places, with their translation</shows>
+            <interaction>a language and what is missing in it chosen; Translate or Change chosen, with a
+                reason</interaction>
+            <response>the translation is kept if the values in the original are still in it</response>
+            <link type="designs" ref="story/ConfigureInstance#aai5g"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#LocalizationFind"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#MessageTranslations"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#EntityTranslations"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#NewMessageTranslation"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#TranslateMessage"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#TranslateLabel"/>
+        </element>
+        <element id="ezc5r" kind="table" label="Stored rows">
+            <shows>for the instance administrator the translations as they are stored</shows>
+            <interaction>one added, changed or deleted directly</interaction>
+            <link type="designs" ref="story/ConfigureInstance#aai5g"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#UpdateLocalizedMessages"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#UpdateLocalizedEntityFields"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#CreateLocalizedMessage"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Localization.xml#CreateLocalizedEntityField"/>
+        </element>
+    </section>
+    <section id="s0x7j" title="Themes">
+        <element id="egzhr" kind="form" label="Theme">
+            <shows>the theme's own resources, such as style sheets and logo, and those it has from its parent</shows>
+            <interaction>a theme chosen; a resource added, changed or removed, or a parent's overridden</interaction>
+            <link type="designs" ref="story/ConfigureInstance#adkp9"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#SelectTheme"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#ResourceList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#InheritedList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#AddResource"/>
+        </element>
+        <element id="e1tel" kind="table" label="Color Schemes, Colors">
+            <shows>each scheme's fonts and its colors, light and dark, and whether text on them can be read</shows>
+            <interaction>a scheme or a color added, changed or removed</interaction>
+            <link type="designs" ref="story/ConfigureInstance#adkp9"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#SchemeList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#ColorList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#AddScheme"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#AddColor"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Settings/Themes.xml#ContrastList"/>
+        </element>
+    </section>
+</screen-outline>

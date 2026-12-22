@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <!-- Agent runs with their scores: score a run, or save it as a dataset item. -->
+<!-- hemp: tools:outline/Evals -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Runs" default-menu-index="4">
     <parameter name="agentId"/><parameter name="runId"/><parameter name="scoredOnly"/>
     <transition name="scoreRun" method="post">
@@ -53,12 +54,14 @@
     ]]></script></actions>
     <widgets>
         <label text="Recent agent runs with their scores. Score a run with any scorer, or save it as a dataset item so it is tested in every experiment from now on. LLM call traces are in AI." type="p"/>
+        <!-- hemp: tools:outline/Evals#erhzt -->
         <form-single name="RunFilter" transition=".">
             <field name="agentId"><default-field title="Agent"><drop-down allow-empty="true"><list-options list="agentOptions" key="${value}" text="${label}"/></drop-down></default-field></field>
             <field name="runId"><default-field title="Run ID"><text-line size="20"/></default-field></field>
             <field name="scoredOnly"><default-field title="Scored only"><check><option key="Y" text=" "/></check></default-field></field>
             <field name="submitButton"><default-field title=""><submit text="Find"/></default-field></field>
         </form-single>
+        <!-- hemp: tools:outline/Evals#erhzt -->
         <form-list name="Runs" list="runRows" skip-form="true">
             <field name="runId"><default-field title="Run"><display/></default-field></field>
             <field name="agentId"><default-field title="Agent"><display/></default-field></field>
@@ -71,6 +74,7 @@
         <section name="ActSection" condition="canEdit &amp;&amp; readableRows.length"><widgets>
             <container style="row q-col-gutter-md"><container style="col-12 col-md-6">
                 <label text="Score a run" type="h6"/>
+                <!-- hemp: tools:outline/Evals#erhzt -->
                 <form-single name="ScoreRun" transition="scoreRun">
                     <field name="runId"><default-field title="Run"><drop-down><list-options list="readableRows" key="${runId}" text="${runId} ${agentId || ''}"/></drop-down></default-field></field>
                     <field name="scorerId"><default-field title="Scorer"><drop-down allow-empty="true"><list-options list="scorerOptions" key="${value}" text="${label}"/></drop-down></default-field></field>
@@ -79,6 +83,7 @@
                 <label text="With no scorer, the scorers attached to the run's agent score it." type="p"/>
             </container><container style="col-12 col-md-6">
                 <label text="Save as a dataset item" type="h6"/>
+                <!-- hemp: tools:outline/Evals#erhzt -->
                 <form-single name="SaveRun" transition="saveRun">
                     <field name="runId"><default-field title="Run"><drop-down><list-options list="readableRows" key="${runId}" text="${runId} ${agentId || ''}"/></drop-down></default-field></field>
                     <field name="datasetId"><default-field title="Dataset"><drop-down><list-options list="datasetOptions" key="${value}" text="${label}"/></drop-down></default-field></field>

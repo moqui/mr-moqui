@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Entity sync" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://tools/screen/System/EntitySync.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EntitySync/EntitySyncList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EntitySync/EntitySyncDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/EntitySync/EntitySyncHistory.xml"/>
+    <section id="sshp5" title="Entity syncs">
+        <element id="e1pfy" kind="table" label="Entity Sync">
+            <shows>each sync with its direction, the other instance, its state and last success</shows>
+            <interaction>one chosen</interaction>
+            <link type="designs" ref="story/ConnectSystems#aitg6"/>
+            <link type="designs" ref="framework:story/EntitySync#amd6l"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EntitySync/EntitySyncList.xml#EntitySyncList"/>
+        </element>
+        <element id="esvon" kind="form" label="Create Entity Sync">
+            <interaction>a description recorded and the direction chosen</interaction>
+            <link type="designs" ref="story/ConnectSystems#a8vux"/>
+            <link type="designs" ref="framework:story/EntitySync#aviv7"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EntitySync/EntitySyncList.xml#CreateEntitySync"/>
+        </element>
+    </section>
+    <section id="sy9rf" title="Entity sync">
+        <element id="e3ked" kind="form" label="Settings">
+            <interaction>the other instance, the sign-in there and how much is taken at a time recorded</interaction>
+            <link type="designs" ref="story/ConnectSystems#a8vux"/>
+            <link type="designs" ref="framework:story/EntitySync#aviv7"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EntitySync/EntitySyncDetail.xml#EntitySyncForm"/>
+        </element>
+        <element id="ebd97" kind="table" label="Artifact Groups">
+            <shows>the entities that the groups chosen come to</shows>
+            <interaction>a group of entities added to be included or left out, with dependent records if
+                chosen</interaction>
+            <link type="designs" ref="story/ConnectSystems#a8vux"/>
+            <link type="designs" ref="framework:story/EntitySync#aviv7"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EntitySync/EntitySyncDetail.xml#EntitySyncArtifactList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EntitySync/EntitySyncDetail.xml#CreateEntitySyncArtifact"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EntitySync/EntitySyncDetail.xml#EntityIncludeList"/>
+        </element>
+        <element id="ee760" kind="button" label="Reset From Running">
+            <interaction>chosen when a run stopped halfway</interaction>
+            <response>the next run can start</response>
+            <link type="designs" ref="story/ConnectSystems#aitg6"/>
+        </element>
+        <element id="eognp" kind="table" label="History">
+            <shows>each run with the time it covered, how many records were stored, and its error</shows>
+            <link type="designs" ref="story/ConnectSystems#aitg6"/>
+            <link type="designs" ref="framework:story/EntitySync#amd6l"/>
+            <link type="implements" artifact="form:component://tools/screen/System/EntitySync/EntitySyncHistory.xml#HistoryList"/>
+        </element>
+    </section>
+</screen-outline>

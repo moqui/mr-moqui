@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- hemp: tools:outline/ErrorsAndTraces -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Traces" default-menu-index="4" default-menu-group="Telemetry" menu-image="sym_o_timeline" menu-image-type="icon">
     <parameter name="from"/><parameter name="thru"/><parameter name="queryString"/>
     <parameter name="pageIndex"/><parameter name="pageSize"/><parameter name="order"/><parameter name="spanKind"/>
@@ -47,6 +48,7 @@
     ]]></script></actions>
     <widgets>
         <label text="Search traces by service, span name (* matches any text), status, duration in milliseconds and user, or with a query on any span field such as trace_id. Requests lists the SERVER span of each request; All spans lists every span. Missing spans may reflect sampling or telemetry loss." type="p"/>
+        <!-- hemp: tools:outline/ErrorsAndTraces#en5n9 -->
         <form-single name="SearchOptions" transition=".">
             <field name="serviceName"><default-field title="Service"><drop-down allow-empty="true"><list-options list="serviceOptions" key="${value}" text="${text}"/></drop-down></default-field></field>
             <field name="spanName"><default-field title="Name"><text-line size="40"/></default-field></field>
@@ -74,6 +76,7 @@
             </field-layout>
         </form-single>
         <section-iterate name="QueryNotices" list="queryNotices" entry="notice"><widgets><label text="${notice}" type="p"/></widgets></section-iterate>
+        <!-- hemp: tools:outline/ErrorsAndTraces#en5n9 -->
         <form-list name="TraceList" list="documentList" skip-form="true" show-page-size="true" select-columns="true">
             <field name="start"><default-field title="Started"><display format="yyyy-MM-dd HH:mm:ss.SSS"/></default-field></field>
             <field name="name"><default-field><display/></default-field></field>

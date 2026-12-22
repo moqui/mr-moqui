@@ -4,6 +4,7 @@
     shows it under its own root by location (BOSS Insights › Library panels): the list's links go by the mount's reportLinks
     (docs/tools/Monitoring.md, "Mounting the report screens"), a panel opening in the app's panel editor where the viewer
     authors. The menu image is for an app's menu that shows one for each item. -->
+<!-- hemp: tools:outline/DashboardsAndPanels -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Library panels" default-menu-index="4"
         menu-image="sym_o_bar_chart" menu-image-type="icon">
     <parameter name="previewPanelId"/>
@@ -19,6 +20,7 @@
             .map(definition=>({id:definition.id,title:definition.title || definition.id}))
     ]]></script></actions>
     <widgets>
+        <!-- hemp: tools:outline/DashboardsAndPanels#e3toc -->
         <form-single name="PreviewPanel" transition=".">
             <field name="previewPanelId"><default-field title="Preview a library panel"><drop-down allow-empty="true"><list-options list="panelOptions" key="${id}" text="${title}"/></drop-down></default-field></field>
             <field name="preview"><default-field><submit text="Preview"/></default-field></field>

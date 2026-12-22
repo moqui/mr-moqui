@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     environment, or one cluster of it: a new image to its instances of that kind, or a component's commit to its mr-moqui
     instances, one at a time (a cluster member drained over its link); refused without a passed run of the required
     pipeline for the commit; it runs now or goes to the lease dialog. -->
+<!-- hemp: tools:outline/InstanceSetup -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Environments" default-menu-index="2">
 
@@ -35,6 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-dialog id="StoreEnvironmentDialog" button-text="New environment">
+            <!-- hemp: tools:outline/InstanceSetup#e3p88 -->
             <form-single name="StoreEnvironment" transition="storeEnvironment">
                 <field name="environmentId"><default-field title="Id"><text-line size="30"/></default-field></field>
                 <field name="environmentName"><default-field title="Name"><text-line size="40"/></default-field></field>
@@ -74,6 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </container-dialog>
 
+        <!-- hemp: tools:outline/InstanceSetup#e3p88 -->
         <form-list name="EnvironmentList" list="environmentList" skip-form="true">
             <field name="environmentId"><default-field title="Id"><display/></default-field></field>
             <field name="environmentName"><default-field title="Name"><display/></default-field></field>
@@ -85,6 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="leaseLimitMinutes"><default-field title="Lease limit"><display/></default-field></field>
             <field name="deploy"><default-field title="">
                 <container-dialog id="Deploy_${environmentId}" button-text="Deploy">
+                    <!-- hemp: tools:outline/InstanceSetup#eji4d -->
                     <form-single name="DeployEnvironment" transition="requestDeploy">
                         <field name="environmentId"><default-field><hidden/></default-field></field>
                         <field name="clusterId"><default-field title="Cluster" tooltip="Empty: every instance of the environment the change is for">

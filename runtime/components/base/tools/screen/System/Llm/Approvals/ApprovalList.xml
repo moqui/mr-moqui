@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Every user's approvals: the decision, the kind and target, who and when. The arguments, the snapshot and the outcome
     are in ApprovalDetail, for its own user or with AgentAudit (logged). -->
+<!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Approvals" default-menu-index="1">
 
@@ -21,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="runDetail"><default-response url="../../Runs/RunDetail"/></transition>
 
     <widgets>
+        <!-- hemp: tools:outline/AgentRuns#el3z2 -->
         <form-list name="ApprovalList" list="approvalList" skip-form="true" header-dialog="true" show-csv-button="true">
             <entity-find entity-name="moqui.agent.AgentApproval" list="approvalList" use-clone="true">
                 <search-form-inputs default-order-by="-requestedDate" skip-fields="argumentsJson,snapshotJson,recordRefsJson,previewJson,reason,reasonWords,resultJson,verdictRule,verdictReason">

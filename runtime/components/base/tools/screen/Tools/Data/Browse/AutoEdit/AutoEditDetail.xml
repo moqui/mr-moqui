@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/BrowseRecords -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Edit Detail" default-menu-index="3">
@@ -93,6 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link url="list" text="Entity List" link-type="hidden-form"/>
             <link url="find" text="${ec.l10n.localize('Find')} ${ec.entity.getEntityDefinition(aen).getPrettyName(null, null)}" link-type="hidden-form"/>
             <container-dialog id="CreateValueDialog" button-text="${ec.l10n.localize('New')} ${ec.entity.getEntityDefinition(den).getPrettyName(null, aen)}">
+                <!-- hemp: tools:outline/BrowseRecords#ev74d -->
                 <form-single name="CreateEntityValue" transition="create" dynamic="true">
                     <auto-fields-entity exclude-deprecated="true" entity-name="${den}" field-type="edit"/>
                     <field name="aen"><default-field><hidden/></default-field></field>
@@ -101,6 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </container-dialog>
         </container>
+        <!-- hemp: tools:outline/BrowseRecords#ev74d -->
         <form-list name="ListEntityValue" list="entityValueList" list-entry="entityValue" header-dialog="true" skip-form="true" dynamic="true">
             <field name="aen"><header-field><hidden/></header-field><default-field><hidden/></default-field></field>
             <field name="den"><header-field><hidden/></header-field><default-field><hidden/></default-field></field>

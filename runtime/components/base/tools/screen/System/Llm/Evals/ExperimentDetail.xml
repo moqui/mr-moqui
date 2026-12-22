@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <!-- One experiment: each item and trial with its output, run and scores. -->
+<!-- hemp: tools:outline/Evals -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Experiment" default-menu-include="false">
     <parameter name="experimentId" required="true"/>
     <transition name="advanceNow" method="post">
@@ -55,6 +56,7 @@
             <link condition="running &amp;&amp; canRun" url="cancelExperiment" text="Cancel" link-type="hidden-form" confirmation="Cancel this experiment? Runs already started go on."><parameter name="experimentId"/></link>
         </container>
         <label text="By scorer" type="h6"/>
+        <!-- hemp: tools:outline/Evals#e45pn -->
         <form-list name="ScorerSummary" list="scorerRows" skip-form="true">
             <field name="scorerName"><default-field title="Scorer"><display/></default-field></field>
             <field name="count"><default-field title="Scores"><display/></default-field></field>
@@ -62,6 +64,7 @@
             <field name="pass"><default-field title="Passed"><display/></default-field></field>
         </form-list>
         <label text="Results" type="h6"/>
+        <!-- hemp: tools:outline/Evals#e45pn -->
         <form-list name="Results" list="resultRows" skip-form="true">
             <field name="itemId"><default-field title="Item"><display/></default-field></field>
             <field name="trialNum"><default-field title="Trial"><display/></default-field></field>
@@ -74,6 +77,7 @@
         </form-list>
         <section name="ReviewSection" condition="canEdit &amp;&amp; humanScorers.length"><widgets>
             <label text="Review a result" type="h6"/>
+            <!-- hemp: tools:outline/Evals#e45pn -->
             <form-single name="ReviewResult" transition="reviewResult">
                 <field name="experimentId"><default-field><hidden/></default-field></field>
                 <field name="resultId"><default-field title="Result"><drop-down><list-options list="resultRows" key="${resultId}" text="${itemId} #${trialNum}"/></drop-down></default-field></field>

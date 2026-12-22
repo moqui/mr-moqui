@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/ToolsHome -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-index="9" menu-image="sym_o_table_chart" menu-image-type="icon" default-menu-title="Artifact summary">
 
@@ -39,6 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <label text="Entity Stats" type="h3"/>
         <label text="Entities: ${parseInt(entityCount, 10)}, View Entities: ${parseInt(viewEntityCount, 10)}, EECA rules: ${eecaRuleCount}" type="p"/>
+        <!-- hemp: tools:outline/ToolsHome#e3du2 -->
         <form-list name="EntityInfoList" list="entityInfoList" skip-form="true">
             <field name="name"><default-field><display/></default-field></field>
             <field name="entities"><default-field><display/></default-field></field>
@@ -47,6 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
 
         <label text="Service Stats" type="h3"/>
         <label text="Services: ${knownServiceCount}, SECA rules: ${secaRuleCount}" type="p"/>
+        <!-- hemp: tools:outline/ToolsHome#e3du2 -->
         <form-list name="ServiceInfoList" list="serviceInfoList" skip-form="true">
             <field name="name"><default-field>
                 <link url="serviceReference" text="${name}" parameter-map="{serviceName:name}" link-type="anchor"/>
@@ -61,6 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
             </actions>
             <widgets>
                 <label text="Root Screen: ${rootLocation}" type="h4"/>
+                <!-- hemp: tools:outline/ToolsHome#e3du2 -->
                 <form-list name="ScreenInfoList" list="screenInfoList" list-entry="screenInfo" skip-form="true">
                     <field name="name" from="screenInfo.indentedName">
                         <default-field><display/></default-field></field>

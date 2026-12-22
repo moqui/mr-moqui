@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/BrowseRecords -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Edit Master" default-menu-index="3">
@@ -105,6 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
         <link url="list" text="Entity List" link-type="hidden-form"/>
         <link url="find" text="${ec.l10n.localize('Find')} ${ec.entity.getEntityDefinition(aen).getPrettyName(null, null)}" link-type="hidden-form"/>
         <container-dialog id="ExportMasterEntityDialog" button-text="Export">
+            <!-- hemp: tools:outline/BrowseRecords#e5un7 -->
             <form-single name="ExportMasterEntity" transition="export" dynamic="true">
                 <auto-fields-entity entity-name="${aen}" include="pk" field-type="hidden"/>
                 <field name="aen"><default-field><hidden/></default-field></field>
@@ -125,6 +127,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </container-dialog>
 
+        <!-- hemp: tools:outline/BrowseRecords#ell4d -->
         <form-single name="UpdateMasterEntityValue" transition="update" dynamic="true">
             <auto-fields-entity entity-name="${aen}" include="pk" field-type="display"/>
             <auto-fields-entity exclude-deprecated="true" entity-name="${aen}" include="nonpk" field-type="edit"/>

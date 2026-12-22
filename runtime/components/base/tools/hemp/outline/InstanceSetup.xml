@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Environments, hosts and images" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What instances are made from.</description>
+    <link type="implements" artifact="screen:component://tools/screen/System/Instances/Environments.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Instances/Hosts.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Instances/Images.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Instances/DatabaseHosts.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Instances/Kinds.xml"/>
+    <section id="siwgt" title="Places">
+        <element id="e3p88" kind="table" label="Environments">
+            <shows>each environment with its vault, the pipeline it requires and how long an approval holds</shows>
+            <interaction>one recorded, with who approves and whether it may work with nobody there</interaction>
+            <link type="designs" ref="story/ManageInstances#a6y4v"/>
+            <link type="designs" ref="framework:story/Operate#aei8g"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/Environments.xml#EnvironmentList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/Environments.xml#StoreEnvironment"/>
+        </element>
+        <element id="eji4d" kind="form" label="Deploy">
+            <interaction>a new image, or a component's commit, chosen for the environment or one of its
+                clusters</interaction>
+            <link type="designs" ref="story/ManageInstances#azubm"/>
+            <link type="designs" ref="framework:story/Operate#a2c8h"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/Environments.xml#DeployEnvironment"/>
+        </element>
+        <element id="e87so" kind="table" label="Hosts">
+            <shows>the servers that containers run on and how each is reached</shows>
+            <interaction>one recorded, with the vault its key is in</interaction>
+            <link type="designs" ref="story/ManageInstances#a6y4v"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/Hosts.xml#HostList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/Hosts.xml#StoreHost"/>
+        </element>
+        <element id="eu5zt" kind="table" label="Database Hosts">
+            <shows>the database servers not managed here</shows>
+            <interaction>one recorded, with the vault its login is in</interaction>
+            <link type="designs" ref="story/ManageInstances#a6y4v"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/DatabaseHosts.xml#DatabaseHostList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/DatabaseHosts.xml#StoreDatabaseHost"/>
+        </element>
+    </section>
+    <section id="shvzx" title="What is made">
+        <element id="ee5so" kind="table" label="Images">
+            <shows>each image with its kind, registry and revision</shows>
+            <interaction>one recorded</interaction>
+            <link type="designs" ref="story/ManageInstances#a6y4v"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/Images.xml#ImageList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/Images.xml#StoreImage"/>
+        </element>
+        <element id="elbb8" kind="table" label="Kinds">
+            <shows>for each kind of instance the secrets it needs and what it depends on</shows>
+            <link type="designs" ref="story/ManageInstances#ayr5y"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/Kinds.xml#KindList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/Kinds.xml#KindSecretList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Instances/Kinds.xml#KindDependencyList"/>
+        </element>
+    </section>
+</screen-outline>
