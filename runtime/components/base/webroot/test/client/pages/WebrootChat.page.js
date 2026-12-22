@@ -2341,3 +2341,13 @@ test("a voice note's WebM gets its duration in the Segment Info, added or writte
     const ogg = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 2]);
     assert.equal(chat.webmWithDuration(ogg, 1000), ogg);
 });
+
+test("the plain text of a message's HTML loads and runs nothing of it (SEC-CLI-201)", async () => {
+    window.plainTextRan = 0;
+    const text = chat.plainText('<p>Hello <b>Ann</b></p><p>two<br>three</p><img src="data:image/png;base64,no" onerror="window.plainTextRan++">');
+    assert.equal(text, "Hello Ann\ntwo\nthree");
+    // an image of a div made in the page would have loaded, and failed, by now
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(window.plainTextRan, 0);
+    delete window.plainTextRan;
+});

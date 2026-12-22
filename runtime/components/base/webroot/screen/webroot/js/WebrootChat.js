@@ -1016,9 +1016,10 @@
         plainText(html) {
             const doc = root.document;
             if (!doc) return String(html || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-            const div = doc.createElement("div");
-            div.innerHTML = String(html || "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|li|div|h[1-6]|blockquote|pre)>/gi, "$&\n");
-            return String(div.textContent || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+            // in a template, whose content loads and runs nothing (SEC-CLI-201: a div of the page loaded its images)
+            const box = doc.createElement("template");
+            box.innerHTML = String(html || "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|li|div|h[1-6]|blockquote|pre)>/gi, "$&\n");
+            return String(box.content.textContent || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
         },
         loadPurify() {
             return chat.purifyLoad || (chat.purifyLoad = moqui.loadScript("/libs/dompurify/purify.min.js", null, () => !!root.DOMPurify)
