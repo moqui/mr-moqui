@@ -227,8 +227,9 @@ lacks space. This supersedes the earlier one-card default and prototype results 
   chunk ahead at most. An error invalidates the partial state and any earlier rollback trail.
   For the helper, a single-slot text segment without MTP runs up to four chunks between
   cancellation checks. Prefix and turn snapshots still happen at their original marks.
-  Multi-slot scheduling, image segments and contexts with the drafting block retain ordinary
-  chunk scheduling. Single-chunk inputs and decode have no pipeline worker.
+  At this revision, multi-slot scheduling, image segments and contexts with the drafting
+  block retained ordinary chunk scheduling. [The follow-up](#pipelined-mtp) adds MTP.
+  Single-chunk inputs and decode have no pipeline worker.
 
 ### IQ3_S prompt products
 
@@ -321,3 +322,255 @@ stored Metal baseline. Both missing writes were on `asked-in-plan-to-just-do-it`
 model made no tool calls on those attempts. One permission-denied run reached the step budget.
 No timeout was logged. The samples give little evidence for a change in overall accuracy.
 The fixed-input comparisons above test the numerical effect at unchanged placement.
+
+## Short prompts and two-GPU MTP
+
+Follow-up to MR Moqui `3e026c04d`, changing Candle from `081b5763` to
+[`89b0710c`](https://github.com/moqui/candle/commit/89b0710c31b2afeee693e6fc864d235dccab2b50).
+Same files, release settings and Vulkan devices. **A one-layer split now beats llama.cpp's default two-card
+placement at 128 tokens and comes within 0.4% at 512. Tuning llama.cpp's split moves it ahead.**
+The 5070 Ti can hold the text model alone at the small test context. At 65,536 positions
+with MTP or with images, plan for a different placement.
+
+**Direct FP8 reads remain the default.** For faster dense prompt attention, set
+`CANDLE_VULKAN_STAGE_FP8_256=1` before opening the Vulkan device. This stages live
+FP8 entries in an FP16 scratch buffer. It can change tool choices. The initial Candle
+build `a94e7560` used staging automatically. The final pin makes it opt-in after
+[replaying identical inputs](#fixed-assist-replay).
+
+### Matched prompt comparison
+
+The temporary native probe used the earlier two reference prompts, repeated and truncated
+to length. The comparison build of `llama-bench` at `08c00f2` changed only the token source
+in `test_prompt`. Instead of random IDs it filled each batch with the following cycle,
+indexed by position from the start of the prompt.
+
+```text
+760 6511 314 9338 369 727 73111 1393 1590 198 262 4071 5423 279 307 7324 76938 1324 71483 198
+```
+
+Each engine ran separately. Median tokens/s after warm-up. Native used FP8 KV,
+512-token chunks, 4,096 positions for short prompts, no drafts and a readback of the
+last logits. Each split counts the first layers on the 5060 Ti, with the rest on the
+5070 Ti. llama.cpp used its default FP16 KV and benchmark context sizing, flash attention
+and `-p 128,512 -n 0 -r 15 -o json -fa 1 -ngl 99 -t 12`. Its tensor split is a ratio
+by device order. The engines account for the output layer differently.
+
+| Engine and placement | Repeats | Prompt 128 | Prompt 512 |
+|---|---:|---:|---:|
+| Native before, 3 layers | 3 | 1,622 | 2,834 |
+| Native, 3 layers | 3 | 1,747 | 3,065 |
+| Native, 2 layers | 5 | 1,771 | 3,161 |
+| Native, 1 layer | 5 | 1,806 | 3,287 |
+| Native, 5070 Ti alone, all experts on GPU | 5 | 1,885 | 3,517 |
+| Native, staged, 3 layers | 3 | 1,792 | 3,252 |
+| Native, staged, 2 layers | 5 | 1,800 | 3,316 |
+| Native, staged, 1 layer | 9 | 1,850 | 3,475 |
+| Native, staged, 12 layers | 3 | 1,620 | 2,918 |
+| Native, staged, 5070 Ti alone, all experts on GPU | 5 | 1,932 | 3,690 |
+| llama.cpp, `-dev Vulkan1/Vulkan2` | 15 | 1,551 | 3,300 |
+| llama.cpp, `-dev Vulkan2/Vulkan1 -ts 3/37` | 15 | 1,996 | 4,037 |
+| llama.cpp, `-dev Vulkan2/Vulkan1 -ts 1/39` | 15 | 1,952 | 4,251 |
+| llama.cpp, `-dev Vulkan1/Vulkan2 -ts 39/1` | 15 | 2,192 | 4,833 |
+
+The one-layer native split with direct reads is 7.5% behind at 128 and 23% behind at
+512 against the 1/39 run. At the same three-layer split the default native gains are
+7.7% and 8.2%. After 512 tokens, plain greedy decode with full logits read back went
+from 82.3 to 93.5 tokens/s. On 3,000 tokens the same split went from 2,292 to 2,451
+tokens/s (2,707 with staging). Moving one layer's experts to the CPU on a single card still costs a lot.
+With FP16 KV that setup reached 1,337 and 2,015 versus llama.cpp's 1,747 and 4,076
+with `-dev Vulkan1 -ncmoe 1` (nine-run means). Keep the model on the GPUs where it fits.
+
+Two other experiments on direct FP8 reads did not beat the one-layer placement.
+On 12 layers, 512 tokens as one chunk gave 2,782 tokens/s. Starting with 256, 320
+or 384 tokens gave 2,903, 2,681 or 2,620 respectively. The existing FP16 accumulation
+option (`CANDLE_VULKAN_COOPMAT2=1`) on one layer reached 1,529 and 2,929.
+Keep FP32 accumulation and the default chunk width.
+
+For comparison, the unmodified random-token benchmark with both cards gave 1,344 ± 307
+and 2,553 ± 28, and 92.0 ± 0.7 for 128 decode tokens. The first fixed-token run gave
+1,471 ± 350 and 3,114 ± 575. The 15-run medians above avoid depending on either noisy mean.
+Repeated token IDs exercise relatively few expert routes. These numbers describe short
+synthetic inputs, with no guarantee that an application prompt will have the same routing.
+
+### Where the time went
+
+Warm GPU timestamps in ms for the three-layer split, including optional staging. Profiling ran separately from the
+throughput measurements.
+
+| Work | Before | After |
+|---|---:|---:|
+| 102 FP32 matrix products at 512 | 14.22 | 8.70 |
+| 30 Gated DeltaNet recurrences at 512 | 20.86 | 14.12 |
+| 10 attention reads at 512 | 14.50 | 8.01 plus the cache conversion |
+| 208 FP32 matrix-vector products over two decode steps | 5.72 | 2.27 |
+
+- Narrow NVIDIA projections use smaller tiles or a deeper K step according to the number
+  of cores. Aligned short vector products use four rows per workgroup and eight unrolled
+  loads per lane.
+- The 128-wide recurrent rule uses four columns per subgroup with aligned vector reads
+  and prefetches the next token. The 5070 Ti benefits from 64 tokens on. The smaller
+  card keeps the previous rule below 512 tokens.
+- With staging enabled, for dense prompts of at least 64 tokens with 256-wide heads, convert the live FP8 keys
+  and values once to temporary FP16 storage. The persistent cache remains FP8. Selected
+  attention, decode, and devices without enough scratch space still read FP8 directly.
+- A separate Q8_0 tile sweep gave mixed results by projection and GPU. Kept the existing
+  tiles. The next largest costs at 512 are 91 indexed IQ3_S products (31.2 ms), 286 Q8_0
+  products (24.6 ms) and the remaining mixed expert types. Grouping still reads back
+  routing IDs once per layer.
+
+### Numerical checks
+
+The projection and recurrence changes alone preserved every prompt and final logit
+at 128, 512 and 3,000 tokens on the three-layer split. The FP8 conversion to FP16 is
+exact on finite values, but the two compiled attention kernels round arithmetic
+differently. In a direct comparison of a staged 64-token call and two ordinary 32-token
+calls the maximum output difference was 2.38e-7 on both cards. Trying twelve variations
+of the multiply-add order did not restore exact agreement.
+
+With staging also enabled, all 128 greedy decisions on each of the three- and 12-layer
+splits still matched the earlier native runs (32, 64 and 32 steps). **The logits moved.**
+On three layers, maximum absolute logit changes after the prompts were 1.70, 1.42
+and 1.00. The llama.cpp teacher-forced checks passed, including the two short references.
+At 3,000 tokens on 12 layers the top choice stayed at 32/32, with a mean absolute
+log-probability difference of 0.016.
+
+| Split at 12,000 tokens | Top choice before → after | Within 0.35 before → after | Mean absolute difference before → after |
+|---|---:|---:|---:|
+| 3 | 27 → 27 | 32 → 32 | 0.095 → 0.106 |
+| 12 | 27 → 26 | 29 → 30 | 0.101 → 0.127 |
+| 17 | 28 → 28 | 29 → 31 | 0.116 → 0.116 |
+
+The comparison isolates the effect of staging FP8 after the other kernel changes.
+The 32 reference decisions are the same across splits. These small samples show
+some additional numerical drift, particularly on 12 layers.
+
+### Pipelined MTP
+
+The [prompt pipeline](../crates/moqui-ml/src/ops/qwen4/pipeline.rs) can now run with
+the draft block loaded. On the primary, a [context](../crates/moqui-ml/src/ops/qwen4/context.rs)
+pairs each arriving chunk's tokens with the preceding residuals. A pending token already
+has a pair. The last residual carries over to the next chunk. The block updates its
+attention cache and indexer and skips attention readout, experts and vocabulary projection
+for known pairs. Only text runs in the pipeline, with the same four-chunk limit per
+helper step. Images and multiple slots keep their ordinary scheduling.
+
+Final release build with direct FP8 reads, 3,000 reference tokens, 12 layers on the 5060 Ti,
+FP8 KV, a 512-token chunk and 96 greedy decisions. One warm-up per case, then median
+tokens/s over three fresh contexts. The timer includes the prompt's final logit
+readback. Decode counts 95 tokens after the first. The block stays loaded even
+at zero drafts, so that row includes maintaining its state. CPU builds ran concurrently.
+
+| Schedule | Drafts | Prompt | Decode | Drafts accepted |
+|---|---:|---:|---:|---:|
+| Overlap | 0 | 2,675 | 89.8 | — |
+| Overlap | 1 | 2,661 | 111.6 | 43/51 |
+| Serial | 2 | 1,863 | 107.3 | 54/79 |
+| Overlap | 2 | 2,670 | 107.5 | 54/79 |
+| Overlap | 3 | 2,672 | 102.3 | 60/99 |
+
+At two drafts, overlap speeds up the prompt by 43%. MTP accounts for the decode gain.
+One draft wins here, 24% faster than zero. With the optional FP8 staging path,
+two drafts gave 2,034 → 2,880 prompt tokens/s for serial → overlap. With that path the
+best decode choice on the fixture changed to three drafts (89.9 → 124.6 tokens/s).
+All five configurations agreed on every prompt logit and all 96 greedy tokens. Serial
+and overlapped two-draft runs also matched on steps and acceptance. The snapshot check
+compares individual steps after a pending token and a restored prefix.
+
+To repeat with the exports above, run both ignored tests individually.
+
+```sh
+export MOQUI_QWEN4_SPLIT=1:12 MOQUI_QWEN4_KV=fp8 MOQUI_QWEN4_MTP=1
+export MOQUI_QWEN4_LONG=3000 MOQUI_QWEN4_REPEATS=3 MOQUI_QWEN4_TOKENS=96
+for test in pipelined_prompt_on_gpu pipelined_mtp_on_gpu; do
+  cargo test --locked --release -p moqui-ml --features vulkan --test qwen4 -- --ignored --exact "$test" --nocapture
+done
+```
+
+### Drafting in the release helper
+
+With the default direct FP8 reads, repeated the earlier [helper checks](#helper-checks)
+with automatic placement, a 65,536-position context and streaming requests. Reloaded
+once per draft count and ran three cycles.
+Medians for the uncached lookup's seconds to first content and for tokens/s after first
+content. The counting and image prompts each reused a prefix once per setting. The short
+lookup answers contain too few tokens for useful decode timings.
+
+| `mtp_drafts` | Lookup seconds | Counting tokens/s | Image answer tokens/s |
+|---:|---:|---:|---:|
+| 0 | 4.215 | 104.8 | 102.4 |
+| 1 | 4.079 | 141.6 | 138.7 |
+| 2 | 4.057 | 159.3 | 151.1 |
+| 3 | 4.081 | 172.6 | 164.1 |
+
+All twelve labels matched. All twelve image replies included order 100245 and quantity
+77. All twelve counting outputs were the same correct prefix through 34 and the first
+digit of 35 at the 128-token limit. The separate chat test passed its cached and
+recomputed answers with two drafts.
+
+The shorter untemplated reference prompts favored fewer drafts. In the second
+`mtp_on_gpu` pass at four layers, one draft took greedy prose from 93.9 to 137.0
+tokens/s and Fibonacci from 88.5 to 133.7. Sampling at temperature 1, including the
+prompt, one draft gave 86.0 versus 77.7 and 123.6 versus 96.7 respectively. The
+Fibonacci greedy run matched all 128 tokens at every draft count. On prose all three
+counts first differed from ordinary greedy at index 83, where the top two logits
+were 0.237 apart. Repeating the four-layer check on the previous release gave the
+same split at index 83, the same two token IDs and the same margin.
+
+Try one draft for mixed traffic on this hardware, or two to three for predictable
+continuations. Keep the catalog default of zero. The extra block costs GPU memory,
+first-use compilation can outweigh a short reply, and acceptance depends on the task.
+
+### Assist with and without staging
+
+Repeated the 25-task Assist evaluation with the same test host and isolated fixture,
+each helper build and the usual catalog settings (automatic placement and no drafts).
+The host reported the expected helper revision difference. The runner requested
+seeds 7–9. The local endpoint recorded a null seed in all 75 final trials. The runs
+overlapped CPU builds and regression checks.
+
+| Metric | Before | Staged | Final default |
+|---|---:|---:|---:|
+| Passes | 56/75 | 51/75 | 50/75 |
+| Tasks passing all three runs | 13/25 | 11/25 | 13/25 |
+| Wrong / total tool calls | 58/639 | 71/615 | 80/572 |
+| Expected approval counts | 73/75 | 73/75 | 75/75 |
+| Invented references | 1 | 0 | 0 |
+| Model calls | 710 | 689 | 648 |
+| Prompt tokens including reuse | 8,683,220 | 7,807,857 | 5,448,528 |
+| Completion tokens | 41,404 | 39,707 | 36,267 |
+
+**The final default failed the 75% gate at 66.7%.** Against the earlier helper,
+navigation, date resolution, edited approval and paging each lost two passes.
+The request to act in Plan mode rose from 1/3 to 3/3. Against the separate checked-in
+baseline the runner flagged nine success rates and ten token counts. All three builds
+logged blocked writes to UserRecentRecord during rendering. These live runs leave
+the cause of the score difference unresolved.
+
+**Staging also failed the gate at 68%.** Edited approval fell from 3/3 to 0/3,
+the shared-word negative from 2/3 to 0/3 and paging from 3/3 to 1/3.
+The two planning tasks together rose from 1/6 to 3/6. One permission denial
+used 100 model calls. One successful missing-record task used 92 calls and
+2.57 million tokens including reused context.
+
+### Fixed Assist replay
+
+Captured 100 input frames from three tasks on the previous release with temperature
+zero and seed 7 in an isolated copy of the Qwen4 script. The edited approval passed,
+the shared-word negative and paging failed. Replayed the same 25 model requests in
+the same order into fresh helpers, including the original tool responses, times
+and conversation history even where an earlier reply diverged. The diagnostic
+script returned input and output IDs and the logits before the first draw. All
+captures and diagnostics are local, outside version control.
+
+The previous release reproduced its capture. With staging, 17/25 generated token
+sequences matched. Three tool calls differed, including the screen destination
+in the edited-approval flow and a new attempt to open a screen in the shared-word
+negative. The first token was unchanged on every call. This is evidence of a
+numerical effect on decisions. The replay fixes later inputs, so it cannot say
+how those changes would affect a live task's outcome or attribute the full score drop.
+
+Disabling only staging restored every one of the 6,208,000 final prompt logits
+and all 1,307 output tokens. The helper rebuilt from the final pin repeated that result
+with 200,511 input tokens and 179,378 reused. The default therefore retains the faster recurrent
+rule and projections and reads FP8 directly.

@@ -41,6 +41,17 @@ impl Qwen4 {
     /// Run complete original chunks and a possible partial tail. A failed stage leaves
     /// the state unusable, since the two devices may have advanced by different amounts.
     pub(crate) fn pipeline(&self, ids: &[u32], state: &mut Qwen4State, split: usize) -> Result<Tensor> {
+        self.pipeline_with(ids, state, split, |_, _, _| Ok(()))
+    }
+
+    /// Consume the suffix's residual on the primary before releasing each chunk.
+    pub(crate) fn pipeline_with(
+        &self,
+        ids: &[u32],
+        state: &mut Qwen4State,
+        split: usize,
+        mut consume: impl FnMut(&[u32], &Tensor, &super::Images) -> Result<()>,
+    ) -> Result<Tensor> {
         if state.mixers.len() != self.layers.len() || state.ple.len() != self.layers.len() {
             return Err(Error::invalid(OP, "incomplete decoder state"));
         }
@@ -85,7 +96,7 @@ impl Qwen4 {
                 })
                 .map_err(|e| Error::invalid(OP, e))?;
             let mut last = None;
-            for Handoff { residual, engram } in recv {
+            for (Handoff { residual, engram }, tokens) in recv.into_iter().zip(ids.chunks(chunk)) {
                 let res =
                     (|| residual.to_device(&self.device)?.to_dtype(DType::F32))().op(OP, &[("res", &residual)])?;
                 let len = res.dim(0).op(OP, &[("res", &res)])?;
@@ -97,7 +108,9 @@ impl Qwen4 {
                     ple: late_ple,
                     check: None,
                 }];
-                last = Some(self.run_layers(&mut batch, split, res, || Ok(engram.clone()), &mut |_, _| {})?);
+                let h = self.run_layers(&mut batch, split, res, || Ok(engram.clone()), &mut |_, _| {})?;
+                consume(tokens, &h, images)?;
+                last = Some(h);
             }
             worker
                 .join()

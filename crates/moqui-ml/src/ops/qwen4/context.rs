@@ -46,7 +46,7 @@
 
 use super::model::{MixerState, Qwen4, Qwen4State, Seq};
 use super::mtp::{DraftStats, MtpSeq, MtpState};
-use super::positions::{common_prefix, HeldImage};
+use super::positions::{common_prefix, HeldImage, Images};
 use super::vision::{check_held, check_spans, ImageSpan};
 use crate::error::{Error, OpContext, Result};
 use crate::ops::sample::{
@@ -103,6 +103,56 @@ pub struct Context {
     stats: DraftStats,
     /// Names the attention caches, which snapshots share ([`Parked`]).
     caches: u64,
+}
+
+/// The draft state is disjoint from the main caches that the pipeline borrows.
+struct PromptPairs<'a> {
+    mtp: &'a mut MtpState,
+    last: &'a mut Option<Tensor>,
+    h: &'a mut Vec<Tensor>,
+    tokens: &'a mut Vec<u32>,
+    images: &'a [ImageSpan],
+}
+
+impl PromptPairs<'_> {
+    /// Pair each token with the preceding main residual. A pending token already
+    /// has a pair, possibly after earlier decisions the block has yet to read.
+    fn append(&mut self, model: &Qwen4, piece: &[u32], pending: bool, h: &Tensor, held: &Images) -> Result<()> {
+        if !pending {
+            self.h.push(before(model, self.last)?);
+        }
+        self.tokens.extend_from_slice(&piece[usize::from(pending)..]);
+        let last = piece.len() - 1;
+        if last > 0 {
+            self.h.push(h.narrow(0, 0, last).op(OP, &[("h", h)])?);
+        }
+        *self.last = Some(h.narrow(0, last, 1).op(OP, &[("h", h)])?);
+        self.read(model, held)
+    }
+
+    fn read(&mut self, model: &Qwen4, held: &Images) -> Result<()> {
+        let h = Tensor::cat(self.h.as_slice(), 0).op(OP, &[])?;
+        model.mtp_cache(MtpSeq {
+            h,
+            tokens: std::mem::take(self.tokens),
+            images: self.images,
+            held,
+            state: self.mtp,
+        })?;
+        self.h.clear();
+        Ok(())
+    }
+}
+
+/// The residual before the next token, zeros before any.
+fn before(model: &Qwen4, last: &Option<Tensor>) -> Result<Tensor> {
+    match last {
+        Some(h) => Ok(h.clone()),
+        None => {
+            let device = model.mtp.as_ref().map_or(&model.device, |m| &m.layer.device);
+            Tensor::zeros((1, model.hc, model.d), DType::F32, device).op(OP, &[])
+        }
+    }
 }
 
 impl Qwen4 {
@@ -322,35 +372,15 @@ impl Context {
         Ok(())
     }
 
-    /// The residual before the next token: the last run's, zeros before any.
-    fn before(&self, model: &Qwen4) -> Result<Tensor> {
-        match &self.last_h {
-            Some(h) => Ok(h.clone()),
-            None => {
-                let device = model.mtp.as_ref().map_or(&model.device, |m| &m.layer.device);
-                Tensor::zeros((1, model.hc, model.d), DType::F32, device).op(OP, &[])
-            }
-        }
-    }
-
-    /// The block reads the unread pairs, with the images among them.
-    fn read_pairs(&mut self, model: &Qwen4, images: &[ImageSpan]) -> Result<()> {
-        let Some(mtp) = self.mtp.as_mut() else {
-            return Ok(());
-        };
-        if self.pend_t.is_empty() {
-            return Ok(());
-        }
-        let h = Tensor::cat(&self.pend_h, 0).op(OP, &[])?;
-        model.mtp_forward_many(&mut [MtpSeq {
-            h,
-            tokens: std::mem::take(&mut self.pend_t),
-            images,
-            held: &self.state.images,
-            state: mtp,
-        }])?;
-        self.pend_h.clear();
-        Ok(())
+    fn prompt_parts(&mut self) -> (&mut Qwen4State, Option<PromptPairs<'_>>) {
+        let pairs = self.mtp.as_mut().map(|mtp| PromptPairs {
+            mtp,
+            last: &mut self.last_h,
+            h: &mut self.pend_h,
+            tokens: &mut self.pend_t,
+            images: &self.queued_images,
+        });
+        (&mut self.state, pairs)
     }
 
     /// Runs `tokens` after the context's (the pending token and the queued first), a piece of the model's prefill chunk
@@ -383,19 +413,31 @@ impl Context {
     }
 
     /// One bounded step on a model with only one active slot. The script queues
-    /// a segment only up to its next snapshot. Leave images and MTP pairs on the
-    /// ordinary path, which needs every residual. Poll for stops between groups.
+    /// a segment only up to its next snapshot. Leave images on the ordinary
+    /// path. Poll for stops between groups.
     pub(crate) fn prompt_group(&mut self, model: &Qwen4) -> Result<bool> {
-        if self.mtp.is_some() || !self.queued_images.is_empty() || self.queued.is_empty() {
+        if !self.queued_images.is_empty() || self.queued.is_empty() {
             return Ok(false);
         }
         let rows = self.queued.len() + usize::from(self.pending.is_some());
         let Some(split) = model.pipeline_split(rows) else {
             return Ok(false);
         };
-        let (piece, _) = self.take_piece(model.prefill_chunk.saturating_mul(4));
+        self.pipeline_group(model, split)?;
+        Ok(true)
+    }
+
+    fn pipeline_group(&mut self, model: &Qwen4, split: usize) -> Result<()> {
+        let (piece, mut pending) = self.take_piece(model.prefill_chunk.saturating_mul(4));
         self.full(piece.len())?;
-        let logits = match model.pipeline(&piece, &mut self.state, split) {
+        let (state, mut pairs) = self.prompt_parts();
+        let logits = match model.pipeline_with(&piece, state, split, |tokens, h, held| {
+            if let Some(pairs) = pairs.as_mut() {
+                pairs.append(model, tokens, pending, h, held)?;
+                pending = false;
+            }
+            Ok(())
+        }) {
             Ok(logits) => logits,
             Err(e) => {
                 self.release();
@@ -408,7 +450,7 @@ impl Context {
         if self.queued.is_empty() {
             self.generated.clear();
         }
-        Ok(true)
+        Ok(())
     }
 
     /// The next piece of the queued prompt, at most `most` tokens (the pending token first): its tokens, and whether
@@ -427,19 +469,8 @@ impl Context {
         if pending {
             self.pending = None;
         }
-        if self.mtp.is_some() {
-            let mut before = self.before(model)?;
-            for (i, &token) in piece.iter().enumerate() {
-                if !(i == 0 && pending) {
-                    self.pend_h.push(before.clone());
-                    self.pend_t.push(token);
-                }
-                before = h.narrow(0, i, 1).op(OP, &[("h", h)])?;
-            }
-            self.last_h = Some(before);
-            let images = std::mem::take(&mut self.queued_images);
-            self.read_pairs(model, &images)?;
-            self.queued_images = images;
+        if let (state, Some(mut pairs)) = self.prompt_parts() {
+            pairs.append(model, piece, pending, h, &state.images)?;
         }
         self.tokens.extend_from_slice(piece);
         // an image run whole needs its embeddings no more
@@ -486,10 +517,12 @@ impl Context {
     /// `token` decided after the last token run: its pair taken, it pending.
     fn decide(&mut self, model: &Qwen4, token: u32) -> Result<()> {
         if self.pend_t.len() >= PAIRS_HELD {
-            self.read_pairs(model, &[])?;
+            if let (state, Some(mut pairs)) = self.prompt_parts() {
+                pairs.read(model, &state.images)?;
+            }
         }
         if self.mtp.is_some() {
-            self.pend_h.push(self.before(model)?);
+            self.pend_h.push(before(model, &self.last_h)?);
             self.pend_t.push(token);
         }
         self.pending = Some(token);
