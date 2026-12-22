@@ -68,6 +68,25 @@ fn cache_size(kind: GlobalCache, context: u64, chunk: u64, unit: u64, cuda: bool
     }
 }
 
+// 128 MiB of packed keys and values, 2 KV heads × 128 elements × 2 bytes per half.
+pub(super) const VULKAN_FP8_POSITIONS: usize = 131072;
+
+// One scratch buffer shared across layers on each Vulkan device. Dense FP8
+// prompts convert a live prefix up to 128 MiB, then read FP8 in place. Short
+// decode steps use the same allocation for up to 4 MiB of partial sums.
+fn vulkan_scratch(kind: GlobalCache, context: u64, chunk: u64) -> u64 {
+    let decode = if context > 1024 { 4 * MIB } else { 0 };
+    if matches!(kind, GlobalCache::Fp8) && chunk >= 32 && context >= 32 {
+        decode.max(
+            (context * 1024)
+                .next_power_of_two()
+                .min(VULKAN_FP8_POSITIONS as u64 * 1024),
+        )
+    } else {
+        decode
+    }
+}
+
 /// Glimmer uses groups of 32 in an asymmetric INT4 cache with two half precision coefficients per group.
 /// The transfer scratch holds one unpacked global layer on each device. A rejected draft rewinds within
 /// the active chunk on each layer, so no committed chunk ever has to be repacked.
@@ -115,6 +134,11 @@ pub(crate) fn plan(
         other => return Err(Error::invalid("Glimmer", format!("unknown global cache type {other}"))),
     };
     let (global, scratch, cache_name) = cache_size(global_cache, context, chunk, unit, dev.is_cuda());
+    let scratch = if dev.is_vulkan() {
+        scratch + vulkan_scratch(global_cache, context, chunk)
+    } else {
+        scratch
+    };
     let global = contexts * global;
     let device_size = |device: String, n: u64, full: u64, weights: u64, main: bool| {
         GlimmerDevice {
@@ -252,6 +276,18 @@ fn both_split_policies_respect_both_device_budgets() {
     assert_eq!(choose_split(false, 42, 40, sizes), Some(30));
     assert_eq!(choose_split(false, 42, 19, sizes), Some(19));
     assert_eq!(choose_split(true, 42, 17, sizes), None);
+}
+
+#[test]
+fn vulkan_reuses_bounded_attention_scratch() {
+    assert_eq!(vulkan_scratch(GlobalCache::Fp8, 1 << 20, 512), 128 * MIB);
+    assert_eq!(vulkan_scratch(GlobalCache::Fp8, 131072, 512), 128 * MIB);
+    assert_eq!(vulkan_scratch(GlobalCache::Fp8, 32769, 512), 64 * MIB);
+    assert_eq!(vulkan_scratch(GlobalCache::Fp8, 32768, 512), 32 * MIB);
+    assert_eq!(vulkan_scratch(GlobalCache::Fp8, 8193, 512), 16 * MIB);
+    assert_eq!(vulkan_scratch(GlobalCache::Fp8, 8192, 16), 4 * MIB);
+    assert_eq!(vulkan_scratch(GlobalCache::Native, 8192, 512), 4 * MIB);
+    assert_eq!(vulkan_scratch(GlobalCache::Native, 512, 512), 0);
 }
 
 #[test]

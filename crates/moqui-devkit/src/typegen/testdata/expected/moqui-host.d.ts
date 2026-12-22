@@ -2516,6 +2516,7 @@ interface MoquiMlGrammar {
 
 /** Muse Glimmer 1.5. Contexts share immutable weights and keep separate attention caches. */
 interface MoquiMlGlimmer {
+    readonly pipeline: boolean;
     readonly plan: string;
     readonly vision: boolean;
     encode(bytes: Uint8Array): MoquiTensor;
@@ -2533,6 +2534,7 @@ interface MoquiMlGlimmer {
 }
 
 interface MoquiMlGlimmerContext {
+    prefill(ids: ArrayLike<number>, poll: () => boolean | void): MoquiTensor | null;
     readonly position: number;
     forward(ids: ArrayLike<number>, embeds?: MoquiTensor, offset?: number, length?: number): MoquiTensor;
     step(anchor: number, options: MoquiMlSampleOptions & { drafts?: number }, history: ArrayLike<number>): number[];

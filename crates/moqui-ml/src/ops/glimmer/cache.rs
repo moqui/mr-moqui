@@ -273,7 +273,7 @@ impl Cache {
 
     /// The offset of the new keys, relative to the start of this cache. Keep the previous window intact until
     /// we know how many tokens of this step will become part of the sequence.
-    fn prepare(&mut self, position: usize, rows: usize) -> Result<usize> {
+    pub(super) fn prepare(&mut self, position: usize, rows: usize) -> Result<usize> {
         let cap = self.kv.dim(2)?;
         let Some(past) = position.checked_sub(self.start) else {
             candle_core::bail!("Glimmer cache no longer holds position {position}")
@@ -314,6 +314,13 @@ impl Cache {
         let Some(w) = self.window.filter(|&w| at + rows > w) else {
             return Ok(None);
         };
+        // Full sliding windows overlap by w - 1 positions. Vulkan reads the
+        // unfolded rows directly, so upload only w + rows - 1 indices.
+        if self.kv.device().is_vulkan() && at + 1 >= w && rows > 1 {
+            let first = (at + 1 - w) as u32;
+            let indices = Tensor::arange(first, (at + rows) as u32, self.kv.device())?;
+            return indices.unfold(0, w, 1).map(Some);
+        }
         // Once all the rows have a complete window, send only the row and column offsets to
         // CUDA. For a 512-token chunk this avoids uploading a 4 MiB table on each GPU.
         if self.kv.device().is_cuda() && at + 1 >= w && rows >= 16 {
