@@ -892,6 +892,33 @@ fn a_part_that_is_a_link_is_replaced_and_one_model_fetches_once_at_a_time() {
 }
 
 #[test]
+#[cfg(unix)]
+fn a_duplicate_descriptor_does_not_extend_a_store_lock() {
+    let scratch = Scratch::new("store-duplicate");
+    let store = store(&scratch);
+    let model = entry("locked", &[("config.json", b"{}")]);
+    let dir = store.model_dir(&model.id).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+
+    // A concurrent process launch can hold the same open file description between fork and exec.
+    // Keep a duplicate open past the guard's lifetime without depending on process timing.
+    let check = |take: &dyn Fn() -> Result<StoreLock, StoreError>| {
+        let guard = take().unwrap();
+        let duplicate = guard.0.try_clone().unwrap();
+        assert!(matches!(
+            take(),
+            Err(StoreError::Busy { .. } | StoreError::Cancelled { .. })
+        ));
+        drop(guard);
+        let _next = take().expect("the store operation released its lock");
+        drop(duplicate);
+    };
+    check(&|| shared::model_lock(&store, &model.id));
+    check(&|| lock_fetch(&dir, &model.id));
+    check(&|| shared::hash_lock(&store, &model.files[0], &model.id, || false));
+}
+
+#[test]
 fn a_fetch_another_process_holds_is_busy_and_the_lock_is_left_out_of_the_listing() {
     let scratch = Scratch::new("store-lock");
     let store = store(&scratch);
