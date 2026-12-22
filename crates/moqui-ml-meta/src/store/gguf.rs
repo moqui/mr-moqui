@@ -92,6 +92,21 @@ pub fn quantized_bytes(path: &Path) -> Option<u64> {
 /// [`quantized_bytes`] less the tensors named in `except` (Qwen4's `token_embd.weight`, which it reads by row rather
 /// than maps).
 pub fn quantized_bytes_except(path: &Path, except: &[&str]) -> Option<u64> {
+    let mut total = 0u64;
+    let size = visit_tensors(path, |name, _, _, quantized| {
+        if !except.contains(&name) {
+            total = total.saturating_add(quantized);
+        }
+        Some(())
+    })?;
+    Some(total.min(size))
+}
+
+/// Visit a GGUF's tensor table without loading tensor data or the tokenizer. Reports the name, ggml type,
+/// element count and compressed bytes (zero for dense types). Returns the file size or `None` when the
+/// header cannot be read or the visitor rejects a tensor. As for [`quantized_bytes`], a crafted table
+/// can describe more data than the file holds, so callers must bound their totals.
+pub fn visit_tensors(path: &Path, mut visit: impl FnMut(&str, u32, u64, u64) -> Option<()>) -> Option<u64> {
     let (mut reader, tensors, entries) = open(path)?;
     let size = reader.left;
     for _ in 0..entries {
@@ -103,17 +118,14 @@ pub fn quantized_bytes_except(path: &Path, except: &[&str]) -> Option<u64> {
     if tensors > reader.left / MIN_TENSOR_ENTRY {
         return None;
     }
-    let mut total = 0u64;
+    // ggml stores names in 64 bytes. Allow longer converter names but never allocate from the table.
+    let mut buf = [0u8; 1024];
     for _ in 0..tensors {
         let len = reader.u64()?;
-        // a name is read only to be compared, and only one as short as those compared with
-        let skipped = if except.iter().any(|name| name.len() as u64 == len) {
-            let name = reader.read_len(len)?;
-            except.iter().any(|e| e.as_bytes() == name.as_slice())
-        } else {
-            reader.skip(len)?;
-            false
-        };
+        reader.take(len)?;
+        let name = buf.get_mut(..usize::try_from(len).ok()?)?;
+        reader.input.read_exact(name).ok()?;
+        let name = std::str::from_utf8(name).ok()?;
         let dims = u32::from_le_bytes(reader.bytes()?);
         if dims > MAX_DIMS {
             return None;
@@ -125,11 +137,12 @@ pub fn quantized_bytes_except(path: &Path, except: &[&str]) -> Option<u64> {
         let kind = u32::from_le_bytes(reader.bytes()?);
         let _offset = reader.u64()?;
         let (block, bytes) = block_of(kind)?;
-        if bytes > 0 && !skipped {
-            total = total.saturating_add((elements / block).checked_mul(bytes)?);
+        if !elements.is_multiple_of(block) {
+            return None;
         }
+        visit(name, kind, elements, (elements / block).checked_mul(bytes)?)?;
     }
-    Some(total.min(size))
+    Some(size)
 }
 
 /// A GGUF tensor type's block (elements) and its bytes; 0 bytes for the dense types (f32, f16, bf16), which are not
@@ -152,11 +165,13 @@ fn block_of(kind: u32) -> Option<(u64, u64)> {
         16 => (256, 66),
         17 => (256, 74),
         18 => (256, 98),
+        19 => (256, 50),
         20 => (32, 18),
         21 => (256, 110),
         22 => (256, 82),
         23 => (256, 136),
         29 => (256, 56),
+        42 => (64, 18),
         _ => return None,
     })
 }

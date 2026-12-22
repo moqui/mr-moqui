@@ -1645,11 +1645,18 @@ moqui test dev-aide --agents --spec dev --mix-name haiku-judge --llm-profile ass
 | `--mix-name name` | The name of the profile of several models: `mix-<name>` in reports, the run directory and the baseline (`baseline-mix-<name>.json`). The baseline keeps the models, and a run of others under the same name is refused before it starts, unless it writes the baseline anew |
 | `--replay dir` | No model: the model replies recorded in `<dir>/<spec>/<task>-<n>.jsonl` (else `<task>-1.jsonl`) are played by the scripted fake provider, with the recorded model's settings, and the tools run live. The replay model makes no side call (`sideCalls` N: no intent hint, the deterministic compaction summary, no schema repair call), since a recording holds only the steps' replies. The directory is a profile's set: `replay/` is the profile `replay`, another `replay-<name>/` (or `<name>/`) the profile `replay-<name>`, with its own baseline; a task the set has no recording of is skipped |
 | `--runs N` | Runs of each task, for pass@1 and pass^N. 1 by default |
-| `--seed S` | Run n sends `seed` S + n - 1 to a Chat Completions model (in the model row's `apiConfigJson`; other protocols take none) |
+| `--seed S` | Run n of each task sends `seed` S + n - 1 to Chat Completions and the built-in Qwen4 and Glimmer models. Each built-in seed must fit in 32 unsigned bits. Other models keep their own settings |
 | `--min-pass F` | The pass@1 a live run needs, 0.75 by default (6 of 8). A replay needs every task to pass |
 | `--write-baseline` | Write `test/agent/baseline-<profile>.json` (`baseline-replay.json`, `baseline-replay-small.json` for the replay sets) from this run |
 | `--reasoning level` | A live run's agents at this reasoning level (`none`, `low`, `medium`, `high`, `max`) over their own `reasoningLevel`, put back after; the profile is `<model>-<level>` in reports, the run directory and the baseline's name |
 | `--compare dir` | Runs nothing: the summaries of earlier runs (each a `runtime/log/agent-eval/<run>` directory; the option once for each) side by side, a table for each component with each task's pass@1, mean tokens and mean cost by profile, its rows by role, and each role's and the suite's line at its foot; printed and written to `runtime/log/agent-eval/compare-<stamp>.md` |
+
+For example, `--llm-profile qwen4-iq3 --seed 7 --runs 3` uses 7, 8 and 9 for each task.
+The transcript header records the run seed. It overrides a seed in the model's `apiConfigJson`
+or a reasoning level's options. Qwen4 restarts sampling with that seed on every request,
+including one that reuses a prompt cache. A seed alone cannot reproduce changes in
+the prompt, tool results or floating-point calculations. For a numerical comparison,
+replay identical model inputs as well.
 
 What a run changes in the database (the features' bindings, an agent's reasoning level, a model's seed, a quota row
 `AGENT_EVAL_NO_LIMIT`) is put back as it ends, also when it panics and, with `--db existing`, on Ctrl-C or a
@@ -1704,7 +1711,8 @@ model wait before it answers, so that workers overlap. To record a live run, cop
 the replay directory.
 
 A committed `test/agent/baseline-<profile>.json` holds each task's pass@1 and tokens a run, and the suite's wrong-call
-share, invented references and cache-hit ratio. A run with lower success, or more than 20% more tokens, than the baseline
+share, invented references and cache-hit ratio. Success rates are compared at the three decimal places stored in the
+baseline, so two passes in three runs match 0.667. A run with lower success, or more than 20% more tokens, than the baseline
 prints a `REGRESSION` line and fails; so does a task of the baseline that did not run, unless `--feature` or `--spec`
 picked some. The tools component has `baseline-replay.json` (26 tasks) and `baseline-replay-small.json` (9, JSON tool
 mode); the baselines of a live model (`baseline-local-qwen.json`, an 8B model's in JSON mode) are written by a live run

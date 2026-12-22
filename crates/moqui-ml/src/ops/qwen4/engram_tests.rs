@@ -58,3 +58,31 @@ fn refuses_a_row_past_the_end() {
     assert!(err.contains("row 5 of a table of 5 rows"), "{err}");
     std::fs::remove_file(&path).unwrap();
 }
+
+#[cfg(feature = "vulkan")]
+#[test]
+fn vulkan_gathers_match_cpu_with_and_without_repeated_rows() {
+    let gpu = crate::testdata::test_device();
+    if !gpu.is_vulkan() {
+        return;
+    }
+    let count = 64;
+    for (dtype, cols) in [(GgmlDType::BF16, 1024), (GgmlDType::F16, 1024), (GgmlDType::Q8_0, 128)] {
+        let values: Vec<f32> = (0..count * cols)
+            .map(|i| ((i * 37 % 101) as f32 - 50.0) / 7.0)
+            .collect();
+        let src = candle_core::Tensor::from_vec(values, (count, cols), &candle_core::Device::Cpu).unwrap();
+        let q = QTensor::quantize(&src, dtype).unwrap();
+        let path = std::env::temp_dir().join(format!("moqui-ml-engram-{}-gpu-{dtype:?}", std::process::id()));
+        std::fs::write(&path, q.data().unwrap().as_ref()).unwrap();
+        let table = EngramTable::from_parts(&path, File::open(&path).unwrap(), 0, dtype, cols, count as u64).unwrap();
+        for distinct in [1, 7, 64] {
+            let ids: Vec<u64> = (0..64).map(|i| (i * 19 + 3) % distinct).collect();
+            let want = table.gather(&ids, &Device::Cpu).unwrap().to_vec2::<f32>().unwrap();
+            let got = table.gather(&ids, &gpu).unwrap();
+            assert!(got.device().same_device(&gpu));
+            assert_eq!(got.to_vec2::<f32>().unwrap(), want, "{dtype:?}, {distinct} unique rows");
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+}

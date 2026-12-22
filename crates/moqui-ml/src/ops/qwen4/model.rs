@@ -40,7 +40,7 @@ use super::moe::{Expert, Experts, Moe};
 use super::mtp::Mtp;
 use super::ngram::{NgramHash, NgramHistory};
 use super::placement::{ModelSizes, PlacementConfig, Plan};
-use super::ple::{Ple, PleState};
+use super::ple::{Ple, PleState, Projected};
 use super::positions::{write_embeds, Images, Rope, Turns};
 use super::qsa::Indexer;
 use super::vision::ImageSpan;
@@ -1259,7 +1259,7 @@ impl Qwen4 {
         let (sent, received) = std::sync::mpsc::channel();
         let res = self.engram.readers()?.in_place_scope(|scope| {
             scope.spawn(move |_| {
-                let _ = sent.send(self.engram.gather(&rows, &Device::Cpu));
+                let _ = sent.send(self.prepare_engram(&rows, n, t, first));
             });
             self.run_layers(
                 &mut batch,
@@ -1312,6 +1312,29 @@ impl Qwen4 {
         Ok(passes)
     }
 
+    // On a one-layer Vulkan split the primary can finish both engram projections during layer zero.
+    // Keep batched calls on their original per-sequence projection shapes.
+    fn prepare_engram(
+        &self,
+        rows: &[u64],
+        sequences: usize,
+        tokens: usize,
+        first: &Device,
+    ) -> Result<(Tensor, Option<Projected>)> {
+        if sequences == 1 && tokens >= 32 && first.is_vulkan() {
+            let next = self.layers.iter().find_map(|l| l.ple.as_ref().map(|p| (&l.device, p)));
+            if let Some((device, ple)) = next.filter(|(device, _)| device.is_vulkan() && !first.same_device(device)) {
+                let rows = self.engram.gather(rows, device)?;
+                let emb = rows.reshape((tokens, ())).op(OP, &[("engram", &rows)])?;
+                let projected = ple.project(&emb)?;
+                // Submit this small batch now, before the residual arrives on this queue.
+                device.synchronize().op(OP, &[("engram", &emb)])?;
+                return Ok((emb, Some(projected)));
+            }
+        }
+        Ok((self.engram.gather(rows, &Device::Cpu)?, None))
+    }
+
     fn initial(&self, emb: &Tensor, t: usize) -> Result<Tensor> {
         (|| emb.unsqueeze(1)?.broadcast_as((t, self.hc, self.d))?.contiguous())().op(OP, &[("embed", emb)])
     }
@@ -1322,7 +1345,7 @@ impl Qwen4 {
         batch: &mut [Segment<'_>],
         offset: usize,
         mut res: Tensor,
-        mut gather: impl FnMut() -> Result<Tensor>,
+        mut gather: impl FnMut() -> Result<(Tensor, Option<Projected>)>,
         trace: &mut dyn FnMut(&str, &Tensor),
     ) -> Result<Tensor> {
         let n = batch.len();
@@ -1340,6 +1363,7 @@ impl Qwen4 {
                     .op(OP, &[("res", &res)])?;
             }
             if let Some(ple) = &layer.ple {
+                let mut projected = None;
                 let embedded = match &ngram {
                     Some(n) if n.device().same_device(&layer.device) => n.clone(),
                     Some(n) => {
@@ -1348,8 +1372,9 @@ impl Qwen4 {
                         n
                     }
                     None => {
-                        let host = gather()?;
-                        let n = (|| host.to_device(&layer.device)?.reshape((t, ())))().op(OP, &[("engram", &host)])?;
+                        let (rows, ready) = gather()?;
+                        projected = ready;
+                        let n = (|| rows.to_device(&layer.device)?.reshape((t, ())))().op(OP, &[("engram", &rows)])?;
                         trace("ple_embd", &n);
                         ngram = Some(n.clone());
                         n
@@ -1361,13 +1386,15 @@ impl Qwen4 {
                     let ple_state = s.ple[local]
                         .as_mut()
                         .ok_or_else(|| Error::op(OP, &[], format!("layer {il}'s PLE has no state")))?;
-                    outs.push(if let Some(check) = &mut s.check {
-                        let (out, rows) = ple.forward_recorded(&x, &e, ple_state)?;
-                        check.ple[il] = Some(rows);
-                        out
-                    } else {
-                        ple.forward(&x, &e, ple_state)?
-                    });
+                    let input = match projected.take() {
+                        Some(ready) => ready,
+                        None => ple.project(&e)?,
+                    };
+                    let (out, rows) = ple.forward_projected(&x, input, ple_state, s.check.is_some())?;
+                    if let Some(check) = &mut s.check {
+                        check.ple[il] = rows;
+                    }
+                    outs.push(out);
                 }
                 res = join(outs)?;
                 trace(&format!("ple_out-{il}"), &res);

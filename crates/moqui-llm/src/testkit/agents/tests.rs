@@ -418,7 +418,7 @@ fn the_summary_measures_pass_rates_and_flags_regressions() {
     assert!(
         found
             .iter()
-            .any(|line| line.starts_with("s/b: success 0.50, the baseline's 1.00")),
+            .any(|line| line.starts_with("s/b: success 0.500, the baseline's 1.000")),
         "{found:?}"
     );
     assert!(
@@ -434,6 +434,24 @@ fn the_summary_measures_pass_rates_and_flags_regressions() {
         "within 20% and as good"
     );
     assert_eq!(group(1_234_567), "1,234,567");
+}
+
+#[test]
+fn three_runs_compare_at_the_precision_written_to_the_baseline() {
+    let results = [
+        result("a", 1, true, 100),
+        result("a", 2, true, 100),
+        result("a", 3, false, 100),
+    ];
+    let summary = summarize("local-qwen", 3, &results);
+    let mut baseline = summary.baseline();
+    assert_eq!(baseline["passAt1"], json!(0.667));
+    assert!(regressions(&summary, &baseline).is_empty());
+    baseline["tasks"]["s/a"]["passAt1"] = json!(0.668);
+    assert_eq!(
+        regressions(&summary, &baseline),
+        ["s/a: success 0.667, the baseline's 0.668"]
+    );
 }
 
 #[test]

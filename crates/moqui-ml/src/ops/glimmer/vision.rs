@@ -417,28 +417,55 @@ mod tests {
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     #[test]
-    #[ignore = "requires the external 1.66 GB projector"]
+    #[ignore = "requires the external INT4 or BF16 Glimmer projector"]
     fn real_glimmer_projector() {
+        use candle_core::quantized::GgmlDType;
         use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder};
         let path = std::env::var("GLIMMER_PROJECTOR").expect("set GLIMMER_PROJECTOR");
-        let tower = Vision::load(Path::new(&path), &Device::Cpu).unwrap();
+        let mut file = File::open(Path::new(&path), &Device::Cpu, true).unwrap();
+        // Both projectors have BF16 adapters. Identify the tower by its attention weights.
+        let dtype = file.content.tensor_infos["v.blk.0.attn_q.weight"].ggml_dtype;
+        let tower = Vision::read(&mut file, &Device::Cpu).unwrap();
         // First 12 coordinates after input normalization. Measured with llama.cpp mtmd
         // on CPU (projector metadata alias "muse-glimmer", same tensor bytes). The two
         // rows of the non-square image distinguish height-fast and width-fast positions.
-        let reference = [
-            [
-                0.12850, 1.52875, 0.38196, 0.31865, 0.60618, 0.15737, 1.62107, -0.29511, -1.41638, -0.18970, 2.24598,
-                0.55092,
-            ],
-            [
-                -0.21575, 0.36716, 0.98449, -1.60092, 0.96866, 0.60164, 0.74353, -0.51202, -0.74174, -0.05635, 1.69067,
-                -0.49723,
-            ],
-            [
-                -0.75926, 0.13301, 0.56370, -0.60728, 0.59876, -0.29720, 0.04574, -0.01168, -0.98230, 0.15376, 1.54294,
-                -1.48878,
-            ],
-        ];
+        let (reference, minimum_cosine) = match dtype {
+            GgmlDType::Q4_1 => (
+                [
+                    [
+                        0.12850, 1.52875, 0.38196, 0.31865, 0.60618, 0.15737, 1.62107, -0.29511, -1.41638, -0.18970,
+                        2.24598, 0.55092,
+                    ],
+                    [
+                        -0.21575, 0.36716, 0.98449, -1.60092, 0.96866, 0.60164, 0.74353, -0.51202, -0.74174, -0.05635,
+                        1.69067, -0.49723,
+                    ],
+                    [
+                        -0.75926, 0.13301, 0.56370, -0.60728, 0.59876, -0.29720, 0.04574, -0.01168, -0.98230, 0.15376,
+                        1.54294, -1.48878,
+                    ],
+                ],
+                0.95,
+            ),
+            GgmlDType::BF16 => (
+                [
+                    [
+                        -0.02089, 1.68624, 0.19531, 0.47111, 0.44123, 0.18211, 1.61862, -0.25241, -1.47762, -0.15449,
+                        2.16197, 0.64531,
+                    ],
+                    [
+                        -0.43645, 0.62943, 1.30980, -1.43861, 1.11704, 0.60743, 0.68878, -0.07277, -1.05113, -0.10310,
+                        1.75248, -0.60914,
+                    ],
+                    [
+                        -0.62401, 0.20701, 0.24199, -0.11833, 0.44016, -0.17995, 0.35080, -0.11850, -2.00154, -0.03413,
+                        2.06842, -1.30822,
+                    ],
+                ],
+                0.99,
+            ),
+            other => panic!("no llama.cpp reference for Glimmer projector with {other:?} attention"),
+        };
         for tiles in 1..=2 {
             let mut bytes = Vec::new();
             let width = 28 * tiles;
@@ -457,7 +484,7 @@ mod tests {
                 let actual = &row[..expected.len()];
                 let cosine = dot(actual, &expected) / (dot(actual, actual) * dot(&expected, &expected)).sqrt();
                 eprintln!("Glimmer {width}x28 row {i}, cosine {cosine}, mean square {norm}, first twelve {actual:?}");
-                assert!((norm - 1.0).abs() < 0.02 && cosine > 0.95);
+                assert!((norm - 1.0).abs() < 0.02 && cosine > minimum_cosine);
             }
         }
     }

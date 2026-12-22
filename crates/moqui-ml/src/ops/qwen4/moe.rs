@@ -106,9 +106,8 @@ pub const GROUPED_FROM: usize = 32;
 /// tok/s against 150); from 6 MMQ is (four contexts stepped together 215 to 237 tok/s greedy, 198 to 229 sampled).
 pub const MMQ_FROM: usize = 6;
 
-/// The fewest tokens whose experts, held on a Vulkan GPU, run grouped ([`vulkan_grouped_forward`]): a prompt's piece. The
-/// routing is read to the host to group them, a wait a batched decode step would pay once in each layer; fewer tokens
-/// than this are not measured yet.
+/// The fewest tokens whose experts run grouped on Vulkan ([`vulkan_grouped_forward`]).
+/// Small decode batches still use the indexed matrix-vector products.
 #[cfg(feature = "vulkan")]
 pub const VULKAN_GROUPED_FROM: usize = GROUPED_FROM;
 
@@ -192,7 +191,8 @@ impl Moe {
                     on_cpu: false,
                 } if rows >= VULKAN_GROUPED_FROM && x.device().is_vulkan() => {
                     let routes = self.route(x, &self.router)?;
-                    vulkan_grouped_forward([gate, up, down], x, &routes)?
+                    let experts = self.router.dim(0).op(OP, &[("router", &self.router)])?;
+                    vulkan_grouped_forward([gate, up, down], x, &routes, experts)?
                 }
                 Experts::Stacked {
                     gate,
@@ -436,18 +436,23 @@ fn metal_grouped_forward([gate, up, down]: [&QMatMul; 3], x: &Tensor, routes: &R
 }
 
 /// [`stacked_forward`] for many tokens on a Vulkan GPU: each expert's rows read once for a tile of the pairs that chose
-/// it (our candle fork's `QTensor::moe_mmq_forward_grouped` there, the pairs grouped once on the host for the three
-/// products). [`stacked_forward`] where a dtype has no kernel.
+/// it. Group the router's choices once on the device for all three products. [`stacked_forward`] where a dtype
+/// has no kernel.
 #[cfg(feature = "vulkan")]
-fn vulkan_grouped_forward([gate, up, down]: [&QMatMul; 3], x: &Tensor, routes: &Routes) -> Result<Tensor> {
+fn vulkan_grouped_forward(
+    [gate, up, down]: [&QMatMul; 3],
+    x: &Tensor,
+    routes: &Routes,
+    experts: usize,
+) -> Result<Tensor> {
     let fail = |e: candle_core::Error| Error::op(OP, &[("x", x)], e);
     let (QMatMul::QTensor(g), QMatMul::QTensor(u), QMatMul::QTensor(d)) = (gate, up, down) else {
         return stacked_forward([gate, up, down], x, routes);
     };
     let xc = on_candle(OP, x)?;
     let run = || -> candle_core::Result<Option<candle_core::Tensor>> {
-        // The routing read to the host and grouped once, for the three products.
-        let Some(groups) = candle_core::quantized::QTensor::moe_tiles(&routes.ids, g.shape().dim(0)?)? else {
+        // Top-k indexes the router. Each grouped product checks its expert count against that router.
+        let Some(groups) = candle_core::quantized::QTensor::moe_tiles_from_topk(&routes.ids, experts)? else {
             return Ok(None);
         };
         let (Some(gx), Some(ux)) = (

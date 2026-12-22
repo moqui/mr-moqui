@@ -220,6 +220,104 @@ fn paired_attention_uses_normalized_queries_and_the_matching_gate() -> CandleRes
     Ok(())
 }
 
+#[cfg(feature = "vulkan")]
+fn prompt_ids(n: usize) -> Vec<u32> {
+    let mut ids: Vec<u32> = (0..n).map(|i| ((i * 6971 + 1) % 123031) as u32).collect();
+    ids[0] = 200000;
+    ids[n - 5..].copy_from_slice(&[954, 7963, 323, 11698, 373]);
+    ids
+}
+
+/// Measure both phases on a single card or with a fixed prefix on the second.
+/// Print a digest of all last-row logits for comparison across builds.
+#[cfg(feature = "vulkan")]
+#[test]
+#[ignore = "acceptance: GLIMMER_GGUF on Vulkan, optional GLIMMER_SPLIT and GLIMMER_DRAFT"]
+fn vulkan_glimmer_rates() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use crate::ops::{SampleOptions, Sampler};
+    use sha2::{Digest, Sha256};
+    use std::{env, time::Instant};
+
+    let split = env::var("GLIMMER_SPLIT")
+        .ok()
+        .map(|v| v.parse::<usize>())
+        .transpose()?
+        .unwrap_or(0);
+    let config = Config {
+        device: Device::new_vulkan(0)?,
+        second: if split == 0 {
+            None
+        } else {
+            Some((Device::new_vulkan(1)?, split))
+        },
+        context: 4608,
+        chunk: 512,
+        ..Config::default()
+    };
+    let mut model = Glimmer::load(Path::new(&env::var("GLIMMER_GGUF")?), config)?;
+    if let Some(path) = env::var_os("GLIMMER_DRAFT") {
+        model = model.with_draft(Path::new(&path))?;
+    }
+    let sync = || -> CandleResult<()> {
+        model.config.device.synchronize()?;
+        if let Some((dev, _)) = &model.config.second {
+            dev.synchronize()?;
+        }
+        Ok(())
+    };
+    let opts = SampleOptions {
+        temperature: 0.,
+        ..SampleOptions::default()
+    };
+    let drafts = if model.draft.is_some() { 15 } else { 0 };
+    for n in [512, 2560] {
+        let ids = prompt_ids(n);
+        let mut reference = None;
+        let mut prompt = Vec::new();
+        let mut decode = Vec::new();
+        for round in 0..=5 {
+            let mut ctx = model.context()?;
+            sync()?;
+            let start = Instant::now();
+            let logits = model.prefill(&mut ctx, &ids, || false)?.unwrap();
+            sync()?;
+            let prefill = start.elapsed().as_secs_f64();
+            let values = logits.flatten_all()?.to_vec1::<f32>()?;
+            assert_eq!(values.len(), model.shape.vocab);
+            assert!(values.iter().all(|x| x.is_finite()));
+            let mut hash = Sha256::new();
+            for x in values {
+                hash.update(x.to_le_bytes());
+            }
+            let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            let mut rng = Sampler::new(7);
+            let mut tokens = vec![13796];
+            let start = Instant::now();
+            while tokens.len() <= 64 {
+                tokens.extend(model.step(&mut ctx, *tokens.last().unwrap(), drafts, &opts, &tokens, &mut rng)?);
+            }
+            sync()?;
+            let generated = start.elapsed().as_secs_f64();
+            if round == 0 {
+                eprintln!("{n} tokens, {split} prefix layers, logits {digest}");
+                reference = Some((digest, tokens));
+            } else {
+                prompt.push(n as f64 / prefill);
+                decode.push((tokens.len() - 1) as f64 / generated);
+                assert_eq!(reference.as_ref().unwrap(), &(digest, tokens));
+            }
+        }
+        prompt.sort_by(f64::total_cmp);
+        decode.sort_by(f64::total_cmp);
+        eprintln!(
+            "{n} tokens, prompt {:.2} tok/s, decode {:.2} tok/s",
+            prompt[2], decode[2]
+        );
+    }
+    eprintln!("Vulkan fallbacks {:?}", candle_core::vulkan::fallback_counts());
+    Ok(())
+}
+
 /// Compare the exact last logits and the following decode on the same weights and devices.
 /// Use a fresh cache each time. The warmup covers both shader sets before the timed runs.
 #[cfg(feature = "vulkan")]
@@ -255,9 +353,7 @@ fn vulkan_pipeline_prompt() -> std::result::Result<(), Box<dyn std::error::Error
         ..SampleOptions::default()
     };
     for n in [512, 2560] {
-        let mut ids: Vec<u32> = (0..n).map(|i| ((i * 6971 + 1) % 123031) as u32).collect();
-        ids[0] = 200000;
-        ids[n - 5..].copy_from_slice(&[954, 7963, 323, 11698, 373]);
+        let ids = prompt_ids(n);
         let mut reference = None;
         let mut times = [Vec::new(), Vec::new()];
         for round in 0..4 {
