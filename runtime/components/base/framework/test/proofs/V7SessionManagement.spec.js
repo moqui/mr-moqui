@@ -17,6 +17,9 @@ const sessionCookie = (from) => (Array.isArray(from) ? from : from.cookies).find
 // The cookie of a session with `cookies`, as a Cookie header.
 const cookieHeader = (cookies) => cookies.map((c) => `${c.name}=${c.value}`).join("; ")
 
+// A protected Tools screen with no data to load until a flow is selected.
+const TOOLS_PAGE = "/apps/tools/StatusFlows"
+
 // The session cookie is the session id and a MAC of it under the server's key; a cookie whose MAC or id was changed is
 // no session.
 // Does not prove: the MAC's algorithm and key (HMAC-SHA256, in-process: session_tests.rs a_bad_mac_is_an_unknown_session).
@@ -33,7 +36,7 @@ feature("v5.0.0-7.2.1: a session cookie changed by the client signs nobody in", 
         const flip = (text) => text.slice(0, -1) + (text.slice(-1) == "A" ? "B" : "A")
         const others = jar.filter((c) => c.name != name)
         const withValue = (v) => cookieHeader(others.concat([{ name, value: v }]))
-        const get = (v) => session({ headers: { Cookie: withValue(v) } }).get("/apps/tools/Home")
+        const get = (v) => session({ headers: { Cookie: withValue(v) } }).get(TOOLS_PAGE)
         return { same: get(value), badMac: get(`${id}.${flip(mac)}`), badId: get(`${flip(id)}.${mac}`) }
     },
     then({ same, badMac, badId }) {
@@ -88,9 +91,9 @@ feature("v5.0.0-7.4.1: a signed-out session's cookies do not sign in again", {
         const signIn = s.formLogin(username, password)
         assert(signIn.status == 302 && !toSignIn(signIn), `the sign-in of ${username} did not succeed: HTTP ${signIn.status}`)
         const cookie = s.cookies().map((c) => `${c.name}=${c.value}`).join("; ")
-        const before = s.get("/apps/tools/Home")
+        const before = s.get(TOOLS_PAGE)
         s.logout()
-        const replayed = session({ headers: { Cookie: cookie } }).get("/apps/tools/Home")
+        const replayed = session({ headers: { Cookie: cookie } }).get(TOOLS_PAGE)
         return { before, replayed }
     },
     then({ before, replayed }) {
