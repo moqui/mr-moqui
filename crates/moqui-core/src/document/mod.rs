@@ -51,7 +51,8 @@ fn setting(key: &str, default: usize) -> usize {
         .unwrap_or(default)
 }
 
-fn max_bytes() -> usize {
+/// Effective input limit for a document, including when opening a saved attachment.
+pub fn max_bytes() -> usize {
     setting("max-bytes", 16 * 1024 * 1024).min(16 * 1024 * 1024)
 }
 
@@ -266,6 +267,9 @@ fn decode(name: &str, mime: &str, bytes: &[u8], request: &Json, stop: PdfStop) -
         None
     };
     let range = request_range(request)?;
+    if !request["childRange"].is_null() && range["member"].is_null() {
+        return Err("invalidRange");
+    }
     let mut doc = Document {
         stop: Some(stop),
         deadline: Some(Instant::now() + Duration::from_secs(setting("timeout-seconds", 30).min(300) as u64)),

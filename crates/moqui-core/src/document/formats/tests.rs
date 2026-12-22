@@ -75,7 +75,11 @@ fn slide_order_hidden_and_notes() {
             "ppt/slides/slide1.xml",
             r#"<p:sld show="0"><a:p><a:t>hidden</a:t></a:p></p:sld>"#,
         ),
-        ("ppt/slides/slide2.xml", "<p:sld><a:p><a:t>first</a:t></a:p></p:sld>"),
+        (
+            "ppt/slides/slide2.xml",
+            r#"<p:sld><p:sp><p:nvSpPr><p:cNvPr hidden="1"/></p:nvSpPr>
+            <a:p><a:t>private shape</a:t></a:p></p:sp><a:p><a:t>first</a:t></a:p></p:sld>"#,
+        ),
         (
             "ppt/slides/_rels/slide2.xml.rels",
             r#"<Relationships><Relationship Id="y" Type="test/notesSlide" Target="../notesSlides/n.xml"/></Relationships>"#,
@@ -109,7 +113,7 @@ fn chapter_order_and_rtf_skip_embedded_objects() {
         ),
         (
             "Book/chapter.xhtml",
-            "<html><body><script>ignore</script><p>hello</p></body></html>",
+            r#"<html><body><script>ignore</script><p hidden="hidden">private</p><p style="display: none">ignore</p><p>hello</p></body></html>"#,
         ),
     ]);
     let doc = read("epub", &epub, json!({})).unwrap();
@@ -205,5 +209,31 @@ fn formulas_without_saved_values_leave_search_incomplete() {
         };
         check_package(&book, &mut doc).unwrap();
         assert_eq!(!doc.warnings.is_empty(), missing);
+    }
+}
+
+#[test]
+fn directly_hidden_runs_and_sections_are_not_indexed() {
+    let word = package(&[(
+        "word/document.xml",
+        r#"<w:document><w:body><w:p>
+        <w:r><w:rPr><w:vanish/></w:rPr><w:t>hidden</w:t></w:r>
+        <w:r><w:rPr><w:vanish w:val="false"/></w:rPr><w:t>shown</w:t></w:r>
+        <w:r><w:rPr><w:webHidden/></w:rPr><w:t>hidden</w:t></w:r>
+        </w:p></w:body></w:document>"#,
+    )]);
+    let odt = package(&[(
+        "content.xml",
+        r#"<office:document-content><office:body>
+        <text:section text:display="none"><text:p>hidden</text:p></text:section>
+        <text:p>before<text:hidden-paragraph/>after</text:p>
+        <text:p>shown<text:hidden-text>hidden</text:hidden-text></text:p>
+        </office:body></office:document-content>"#,
+    )]);
+    for (ext, data) in [("docx", word), ("odt", odt)] {
+        let doc = read(ext, &data, json!({})).unwrap();
+        assert_eq!(doc.parts.len(), 1);
+        assert_eq!(doc.parts[0]["text"].as_str().unwrap().trim(), "shown");
+        assert!(!doc.warnings.is_empty());
     }
 }

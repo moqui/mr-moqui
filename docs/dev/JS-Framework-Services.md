@@ -390,11 +390,11 @@ are accepted. `DocumentSourceServices.find#DocumentFiles` takes `text` and retur
 | --- | --- |
 | `drive` | `driveId`, `path`, optional `versionName` under the drive's access rules |
 | `mail` | `store` (`email` or `internal`), `attachmentId` in the mounted Inbox provider |
-| `wiki` | `wikiPageId` and optional `versionName` for committed text, or `attachment` for a current page attachment |
+| `wiki` | `wikiPageId` and optional `versionName` for committed text, or `attachment` for a current page attachment. Room exclusions apply even before an agent run. Saved boards describe visible shapes at that revision. |
 | `git` | `repositoryId`, `path` and optional `revision` in a hosted repository. Use the owning drive or wiki for their repositories. |
 | `record` | `providerId: "invoice"`, `recordId`, `recordContentId` under the invoice provider's checks |
-| `sheet`, `board` | `documentId` or `roomId` for a CalcGrid JSON preview (top three rows and up to 30 columns from the first 20 visible sheets), `wikiPageId` for a board snapshot |
-| `transcript` | One of `callSessionId`, `callRecordingId`, `fileTranscriptId` for an existing retained transcript |
+| `sheet`, `board` | `documentId` or `roomId` for a CalcGrid JSON preview (top three rows and up to 30 columns from the first 20 visible sheets), `wikiPageId` for the live board's visible shapes as text |
+| `transcript` | One of `callSessionId`, `callRecordingId`, `fileTranscriptId` for a completed, retained transcript. Authorized call readers get `needsTranscript` when none is available. Files jobs require the requester and unchanged source content. |
 | `statement` | `driveId`, `path`, `paymentMethodId` and `formatEnumId` (`SifOfx`, `SifBai2` or `NachaReturn`) through Mantle |
 
 Uploads, room attachments and Dev worktree files use Assist's own conversation checks. See
@@ -412,7 +412,7 @@ half-open interval from zero. Use `limit` for fewer parts and `maxChars` for les
 
 | Input | Selectors and fidelity |
 | --- | --- |
-| Plain text, Markdown, source, JSON, XML, YAML, logs, CSV and TSV | `lines:[1,10]` or logical delimited `rows:[1,10]`. HTML returns visible paragraphs. |
+| Plain text, Markdown, source, JSON, XML, YAML, logs, CSV and TSV | `lines:[1,10]` or logical delimited `rows:[1,10]`. HTML and EPUB skip directly hidden content. They do not evaluate external stylesheets. |
 | PDF, PNG, JPEG, WebP, GIF, BMP, TIFF, HEIC and HEIF | `pages:[2,3]` for PDF. PDF requires the server's PDF engine, pictures require image support and HEIC/HEIF require `heic`. First frame or image only. |
 | XLSX, XLSM, XLSB, ODS | `sheet:"Prices"` or visible `sheetIndex:1`, `cells:"A2:E10"`. Saved values, no recalculation. Requires `xlsx`. |
 | DOCX, ODT, RTF, EPUB, PPTX, ODP | `section` and `paragraphs` for body text (paragraphs only for RTF), `slides` for slide text. Slide notes and hidden slides require `includeNotes` and `includeHidden` respectively. Layout and embedded graphics can be omitted. |

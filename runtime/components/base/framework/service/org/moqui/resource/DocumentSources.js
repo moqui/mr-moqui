@@ -6,9 +6,7 @@ const limit = {reasonCode: "limit"}
 const resource = "org.moqui.resource."
 const wiki = resource + "WikiServices."
 const git = "org.moqui.git.GitServices."
-const call = (name, params) => ec.service.sync().name(name).parameters(params).call() || {}
-// Preserve the caller's artifact checks for source rows.
-const sourceRow = (name, where) => ec.entity.find(name).condition(where).one()
+const {checkedCall: call, checkedOne: sourceRow} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const id = s => typeof s === "string" && s.length > 0 && s.length <= 255 && !/[\x00-\x1f#\\/]/.test(s)
 const pathOk = path => typeof path === "string" && path.length <= 2048 &&
     path.split("/").every(part => id(part) && part !== "." && part !== ".." && part.toLowerCase() !== ".trash")
@@ -54,6 +52,25 @@ function drive(source) {
     if (!info) return unavailable
     return bytesOf(ec.resource.getLocationReference(info.location), info.name, info.contentType)
 }
+// Only attachment metadata from the mounted Inbox provider. The drawer still needs an explicit selection.
+function mailAttachments(key) {
+    const match = typeof key === "string" && /^(email|internal):([^\x00-\x1f]{1,199})$/.exec(key)
+    if (!match || !eligible() || !comms()) return {attachments: []}
+    const [, store, threadId] = match
+    const result = call("org.moqui.comms.InboxServices.run#Operation", {
+        operation: "get#ThreadView", parameters: {store, threadId}
+    }).result
+    const attachments = []
+    for (const message of result?.thread?.messageList || []) {
+        if (message.store !== store || message.isDraft) continue
+        for (const file of message.attachmentList || []) {
+            if (attachments.length === 20) return {attachments, truncated: true}
+            attachments.push({store, message: message.key, date: message.date, name: String(file.name || "").slice(0, 255),
+                size: file.size ?? null})
+        }
+    }
+    return {attachments, truncated: false}
+}
 function mail({store, attachmentId}) {
     if (!["email", "internal"].includes(store) || !id(attachmentId) || !comms()) return unavailable
     const file = call("org.moqui.comms.InboxServices.run#Operation", {
@@ -70,12 +87,13 @@ function page({kind, wikiPageId, versionName, attachment}) {
     if (!row || !call(wiki + "get#WikiPageAccess", {wikiPageId}).canView) return unavailable
     const room = sourceRow("moqui.chat.ChatRoom", {wikiSpaceId: row.wikiSpaceId})
     if (room) {
-        const hidden = call("org.moqui.chat.ChatServices.find#AgentHiddenRooms", {chatRoomIdList: [room.chatRoomId], forRead: true})
-        if (hidden.hiddenRoomIdList?.length) return unavailable
+        const hidden = call("org.moqui.chat.ChatServices.find#AgentHiddenRooms",
+            {chatRoomIdList: [room.chatRoomId], forRead: true, forAgent: true})
+        if (hidden.hiddenRoomIdList?.length !== 0) return unavailable
     }
     if (kind === "board") {
-        const scene = ec.resource.script("component://framework/service/org/moqui/resource/WikiBoardTools.js").read({wikiPageId})
-        return {...named("board.json", "application/json"), text: JSON.stringify(scene, null, 2)}
+        const text = ec.resource.script("component://framework/service/org/moqui/resource/WikiBoardTools.js").read({wikiPageId})
+        return {...named("board.txt", "text/plain"), text}
     }
     if (attachment) {
         // get#WikiPageAttachment resolves only the current attachment, never a historical page's file.
@@ -85,8 +103,38 @@ function page({kind, wikiPageId, versionName, attachment}) {
     }
     const out = call(wiki + "render#WikiPage", {wikiPageId, versionName, textOnly: true})
     if (!out.exists || out.pageText == null) return unavailable
+    if (out.wikiType === "excalidraw") {
+        // A historical wiki version is a saved scene. Describe its visible shapes as board_read
+        // does, without returning deleted elements, editor state or a newer live scene.
+        const scene = ec.resource.script("component://framework/service/org/moqui/resource/WikiBoardScene.js").parseScene(out.pageText)
+        const text = ec.resource.script("component://framework/service/org/moqui/resource/WikiBoardDraw.js").board(scene).describe()
+        return {...named("board.txt", "text/plain"), text}
+    }
     const ext = ["md", "markdown", "html"].includes(out.wikiType) ? out.wikiType : "txt"
     return {...named("page." + ext), text: out.pageText}
+}
+// GitProvider accepts git:repo, git://repo and extra separators, including a directory root with
+// no trailing slash. A configured folder drive need not have repositoryId. Narrow by literal text
+// in the database, stream just the root field, then compare the exact first path component.
+function ownsRepository(entity, field, repositoryId) {
+    const cf = ec.entity.conditionFactory
+    const match = cf.makeCondition(cf.makeCondition(field, "begins", "git:"),
+        "and", cf.makeCondition(field, "contains", repositoryId))
+    const drive = entity === "moqui.resource.ResourceDrive"
+    const query = ec.entity.find(entity).selectField(field)
+    if (drive) query.selectField("repositoryId").condition(cf.makeCondition(
+        cf.makeCondition("repositoryId", "equals", repositoryId), "or", match))
+    else query.condition(match)
+    const roots = query.iterator()
+    try {
+        for (const row of roots) {
+            if (drive && row.repositoryId === repositoryId) return true
+            if (row[field]?.slice(4).split("/").find(Boolean) === repositoryId) return true
+        }
+        return false
+    } finally {
+        roots.close()
+    }
 }
 function repository({repositoryId, revision, path}) {
     if (!id(repositoryId) || !pathOk(path) || (revision && (typeof revision !== "string" || revision.length > 255))) return unavailable
@@ -94,8 +142,8 @@ function repository({repositoryId, revision, path}) {
     // Repositories used for drives or wikis also have a second, narrower path access rule. Use their own adapter.
     const repo = sourceRow("moqui.resource.GitRepository", {repositoryId})
     if (!repo || repo.repositoryKind === "remote" ||
-        ec.entity.find("moqui.resource.ResourceDrive").condition("repositoryId", repositoryId).count() ||
-        ec.entity.find("moqui.resource.wiki.WikiSpace").condition("rootPageLocation", "like", "git://" + repositoryId + "/%").count()) return unavailable
+        ownsRepository("moqui.resource.ResourceDrive", "rootLocation", repositoryId) ||
+        ownsRepository("moqui.resource.wiki.WikiSpace", "rootPageLocation", repositoryId)) return unavailable
     const tree = call(git + "get#GitTree", {repositoryId, revision, path})
     if (!tree.isFile || !tree.commitId) return unavailable
     const blob = call(git + "get#GitBlob", {repositoryId, revision: tree.commitId, path})
@@ -104,7 +152,8 @@ function repository({repositoryId, revision, path}) {
     return {...named(path.split("/").pop()), text: blob.text, contentBytes: blob.bytes, version: tree.commitId}
 }
 function transcript({callSessionId, callRecordingId, fileTranscriptId}) {
-    if (!comms() || [callSessionId, callRecordingId, fileTranscriptId].filter(id).length !== 1) return unavailable
+    const selected = [callSessionId, callRecordingId, fileTranscriptId].filter(value => value != null)
+    if (selected.length !== 1 || !id(selected[0])) return unavailable
     if (fileTranscriptId) {
         const job = sourceRow("moqui.call.CallFileTranscript", {fileTranscriptId})
         if (!job || job.userId !== ec.user.userId || job.statusId !== "CrxDone" || !job.sourceTag ||
@@ -113,7 +162,10 @@ function transcript({callSessionId, callRecordingId, fileTranscriptId}) {
         if (!info || ec.resource.getContentAddress(info.location)?.tag !== job.sourceTag) return unavailable
         return {...named("transcript.md"), text: job.document}
     }
-    const result = call("org.moqui.call.CallTranscriptServices.get#TranscriptDocument", {callSessionId, callRecordingId, summary: false})
+    if (!comms()) return unavailable
+    const result = call("org.moqui.call.CallTranscriptServices.get#TranscriptDocument",
+        {callSessionId, callRecordingId, summary: false, requireCompleted: true})
+    if (["notTranscribed", "notKept"].includes(result.reasonCode)) return {reasonCode: "needsTranscript"}
     return result.document ? {...named("transcript.md"), text: result.document} : unavailable
 }
 function sheet({documentId, roomId}) {
@@ -142,7 +194,22 @@ function statement(source) {
     return result.text ? {...named("statement.tsv", "text/tab-separated-values"), text: result.text, version} : unavailable
 }
 
-const eligible = () => ec.user.userId && ec.user.hasPermission("AgentUse") && !ec.user.hasPermission("EXTERNAL_USER")
+function eligible() {
+    if (!ec.user.userId || !ec.user.hasPermission("AgentUse") || ec.user.hasPermission("EXTERNAL_USER")) return false
+    // A remote chat member can have AgentUse through AGENT_MCP_USERS. Its reads stay in the
+    // existing MCP and chat adapters, even when its remote endpoint is no longer active.
+    if (!ec.factory.hasFeature("llm")) return true
+    ec.message.pushErrors()
+    try {
+        return call("org.moqui.agent.RemoteAgentServices.get#TurnRooms").remoteMember === false
+    } catch (e) {
+        ec.logger.warn("Could not check remote membership for Assist documents")
+        return false
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
+    }
+}
 function findFiles(text) {
     if (!eligible()) return []
     const files = []
@@ -200,4 +267,4 @@ function open(source) {
     }
 }
 
-;({open, findFiles})
+;({open, findFiles, mailAttachments})

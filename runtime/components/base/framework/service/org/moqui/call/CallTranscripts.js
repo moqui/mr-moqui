@@ -92,12 +92,14 @@ function transcriptKept(callSessionId) {
  * A call's live transcript, its hosts' (D8): the session, or a refusal; notKept for a call that never kept one (captions
  * kept by calls/captions@store alone are no transcript).
  */
-function liveSource(callSessionId) {
+function liveSource(callSessionId, requireCompleted = false) {
   const me = ec.user.userId
   if (!me) return { refusal: refuse('notSignedIn', 'Sign in to use calls') }
   const session = callSessionId ? one(SESSION, { callSessionId }) : null
   if (!session || !isHost(session, me)) return { refusal: refuse('notFound', 'Call not found') }
-  if (!transcriptKept(callSessionId)) return { refusal: refuse('notKept', 'No transcript was kept of this call') }
+  if (!transcriptKept(callSessionId)) {
+    return { refusal: requireCompleted ? { reasonCode: 'notKept' } : refuse('notKept', 'No transcript was kept of this call') }
+  }
   return { session }
 }
 
@@ -741,9 +743,12 @@ function sourceDocument(p) {
   if (p.callRecordingId) {
     const got = recordingSource(p.callRecordingId)
     if (got.refusal) return got
+    // The reader asks only for an existing transcript. Check playback rights first, then skip old
+    // turns from an earlier job while the current one is pending or failed.
+    if (p.requireCompleted && got.recording.transcriptStatusId !== 'CrxDone') return { refusal: { reasonCode: 'notTranscribed' } }
     return { doc: Object.assign(recordingDocument(got.recording, got.session), { kind: 'recording' }) }
   }
-  const got = liveSource(p.callSessionId)
+  const got = liveSource(p.callSessionId, p.requireCompleted)
   if (got.refusal) return got
   return { doc: Object.assign(liveDocument(got.session), { kind: 'live', made: true }) }
 }

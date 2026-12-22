@@ -2767,7 +2767,8 @@ along with this software (see the LICENSE.md file). If not, see
                 kind = 'pdf'
                 contentType = 'application/pdf'
                 const box = Math.max(16, Math.min(Number(size) || 256, 2048))
-                const key = keyOf(`pdf\n${box}`)
+                const limit = ec.factory.getConfValue('resource-facade/document-reader@max-bytes')
+                const key = keyOf(`pdf-v2\n${limit}\n${box}`)
                 const cached = `runtime://tmp/preview/${key}.png`
                 const infoRef = ec.resource.getLocationReference(`runtime://tmp/preview/${key}.json`)
                 let info = ec.resource.getLocationReference(cached).exists ? readJson(infoRef) : null
@@ -2783,7 +2784,7 @@ along with this software (see the LICENSE.md file). If not, see
             } else if (['xlsx', 'xlsm', 'xlsb', 'ods'].includes(ext)) {
                 kind = 'spreadsheet'
                 contentType = fileType || null
-                const ref = ec.resource.getLocationReference(`runtime://tmp/preview/${keyOf(`sheet\n${askedSheet}`)}.json`)
+                const ref = ec.resource.getLocationReference(`runtime://tmp/preview/${keyOf(`sheet-v2-100x26\n${askedSheet}`)}.json`)
                 let sheet = readJson(ref)
                 if (sheet == null) {
                     sheet = ec.resource.readSheetPreview(location, askedSheet, 100, 26)
@@ -2833,13 +2834,17 @@ along with this software (see the LICENSE.md file). If not, see
                 if (poster?.thumbnailLocation) { previewLocation = poster.thumbnailLocation; contentType = poster.contentType || 'image/jpeg' }
                 else contentType = fileType
             } else if (['docx', 'odt', 'pptx', 'odp', 'epub', 'rtf'].includes(ext)) {
-                text = ec.resource.extractText(location, keyOf('document-v1-preview-4000'), 4000, false)
+                try {
+                    text = ec.resource.extractText(location, keyOf('document-v2-preview-4000'), 4000, false)
+                } catch (e) {
+                    ec.logger.warn(`Preview of drive ${driveId} file ${path} unavailable: ${e}`)
+                    return
+                }
                 if (text) { kind = 'text'; contentType = 'text/plain' }
             } else if (ec.resource.isTextFilename(name)) {
                 kind = 'text'
                 contentType = fileType || 'text/plain'
-                const full = ec.resource.getLocationReference(location).getText()
-                text = full == null ? null : String(full).slice(0, 4000)
+                text = ec.resource.extractText(location, keyOf('plain-preview-4000'), 4000, false)
             }
         ]]></script></actions>
     </service>
@@ -2966,7 +2971,7 @@ along with this software (see the LICENSE.md file). If not, see
             removedCount = 0
             if (!ec.artifactExecution.authzDisabled()) { ec.message.addError(ec.l10n.localize('index#DriveFiles is internal')); return }
             // the text cache key: the file and its version and size (the same in index#DriveFiles and extract#DriveFileText)
-            const textKey = (driveId, path, change) => ec.user.singleUseCodeHash(`${driveId}\n${path}\n${change.versionName || change.date}\n${change.size}\ntext-v2-100000`).replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
+            const textKey = (driveId, path, change) => ec.user.singleUseCodeHash(`${driveId}\n${path}\n${change.versionName || change.date}\n${change.size}\ntext-v3-100000`).replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
             let available = false
             try { available = ec.search.isAvailable() } catch (e) { available = false }
             if (!available) return
@@ -3074,7 +3079,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             extractedCount = 0
             // the text cache key: the file and its version and size (the same in index#DriveFiles and extract#DriveFileText)
-            const textKey = (driveId, path, change) => ec.user.singleUseCodeHash(`${driveId}\n${path}\n${change.versionName || change.date}\n${change.size}\ntext-v2-100000`).replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
+            const textKey = (driveId, path, change) => ec.user.singleUseCodeHash(`${driveId}\n${path}\n${change.versionName || change.date}\n${change.size}\ntext-v3-100000`).replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
             const drive = ec.entity.find('moqui.resource.ResourceDrive').condition('driveId', driveId).disableAuthz().one()
             if (drive == null) return
             const root = String(drive.rootLocation).replace(/\/+$/, '')

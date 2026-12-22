@@ -156,3 +156,21 @@ fn compressed_member_keeps_a_bounded_page() {
         assert!(size <= 12000);
     }
 }
+
+#[test]
+fn a_selector_cannot_bypass_the_format_or_the_text_budget() {
+    let data = b"00:00:01 <script>never return</script>";
+    assert_eq!(ask("a.html", data, json!({"view":"transcript"})), Err("invalidView"));
+    assert_eq!(
+        ask("a.html", data, json!({"range":{"timeMs":[0,5000]}})),
+        Err("invalidRange")
+    );
+    assert_eq!(
+        ask("a.txt", data, json!({"childRange":{"lines":[1,1]}})),
+        Err("invalidRange")
+    );
+    let text = format!("{}\nnot inspected", "x".repeat(MAX_CHARS));
+    let page = ask("a.txt", text.as_bytes(), json!({"range":{"lines":[2,2]}})).unwrap();
+    assert_eq!(page["parts"], json!([]));
+    assert_eq!(page["coverage"]["complete"], false);
+}

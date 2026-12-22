@@ -37,7 +37,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 
 /// Segment boundaries for document citations, using the same escapes and separator rules as the importer.
-pub(crate) fn document_segments(text: &str, kind: &str) -> Result<Vec<String>, Error> {
+pub(crate) fn document_segments<'a>(text: &'a str, kind: &str) -> Result<impl Iterator<Item = &'a str>, Error> {
     let mut parser = EdiHandler::new();
     if text.starts_with("UNB") || (kind == "edifact" && !text.starts_with("UNA")) {
         parser.set_edifact_default_chars();
@@ -45,11 +45,16 @@ pub(crate) fn document_segments(text: &str, kind: &str) -> Result<Vec<String>, E
         parser.set_itrade_default_chars();
     }
     parser.determine_separators(text)?;
-    Ok(java_split(
-        text,
-        parser.segment_terminator.unwrap_or('~'),
-        parser.escape_character,
-    ))
+    // Avoid building a Vec<String> for the entire interchange, including its
+    // untrusted count of empty segments. Let the document reader stop early.
+    let terminator = parser.segment_terminator.unwrap_or('~');
+    let escape = parser.escape_character;
+    let mut previous = None;
+    Ok(text.split_terminator(move |ch| {
+        let split = ch == terminator && previous != Some(escape);
+        previous = Some(ch);
+        split
+    }))
 }
 
 /// One segment map: `elements` and child segment lists.

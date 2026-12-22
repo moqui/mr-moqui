@@ -5,6 +5,8 @@ const ROOT = "dbresource://drive/spec/" + DRIVE
 const key = {kind: "drive", driveId: DRIVE, path: "quote.txt"}
 const service = "org.moqui.resource.DocumentSourceServices.open#DocumentSource"
 const read = source => ec.service.sync().name(service).parameters({source}).call()
+const info = source => call("org.moqui.resource.DocumentServices.get#DocumentInfo", {source})
+const make = (entity, fields) => ec.entity.makeValue(entity).setFields(fields, true, null, null).create()
 const ref = () => ec.resource.getLocationReference(ROOT + "/" + key.path)
 function admin(run) {
     const off = ec.artifactExecution.disableAuthz()
@@ -68,8 +70,9 @@ feature("a completed transcript is available only for the same source content", 
         })
         try {
             const first = read(source)
+            const mixed = read({...source, callRecordingId: "bad/id"})
             admin(() => ref().putText("Change"))
-            return {first, stale: read(source)}
+            return {first, mixed, stale: read(source)}
         } finally {
             admin(() => {
                 ref().putText("Price")
@@ -77,8 +80,148 @@ feature("a completed transcript is available only for the same source content", 
             })
         }
     },
-    then({first, stale}) {
+    then({first, mixed, stale}) {
         first.text == "00:00:00 A: Costs"
+        mixed.reasonCode == "unavailable" && mixed.text == null
         stale.reasonCode == "unavailable" && stale.text == null
+    }
+})
+
+feature("the status of an unfinished transcript is visible only to a recording reader", {
+    when() {
+        const source = {kind: "transcript", callRecordingId: DRIVE}
+        const session = {kind: "transcript", callSessionId: DRIVE}
+        const recording = () => ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", DRIVE)
+        admin(() => {
+            make("moqui.call.CallSession", {callSessionId: DRIVE, kindEnumId: "CskGroup", statusId: "CssEnded",
+                startedByUserId: ec.user.userId})
+            make("moqui.call.CallRecording", {callRecordingId: DRIVE, callSessionId: DRIVE, ownerUserId: ec.user.userId,
+                kindEnumId: "CrkPerTrack", statusId: "CrsStopped", transcriptStatusId: "CrxRunning",
+                startedDate: new Date(Date.now() - 1000), endedDate: ec.user.nowTimestamp})
+        })
+        try {
+            const pending = info(source)
+            const denied = info(session) // the recording owner is not an admitted host
+            admin(() => recording().updateAll({transcriptStatusId: "CrxDone"}))
+            return {pending, denied, ready: read(source)}
+        } finally {
+            admin(() => {
+                recording().deleteAll()
+                ec.entity.find("moqui.call.CallSession").condition("callSessionId", DRIVE).deleteAll()
+            })
+        }
+    },
+    then({pending, denied, ready}) {
+        pending.reasonCode == "needsTranscript" && pending.result == null
+        denied.reasonCode == "unavailable" && denied.result == null
+        ready.fileName == "transcript.md" && !!ready.text
+    }
+})
+
+feature("a room wiki follows agent exclusions even when selected outside an agent run", {
+    requires: ["llm"],
+    when() {
+        const makePage = encrypted => admin(() => {
+            const {chatRoomId} = call("org.moqui.chat.ChatServices.create#Room",
+                {roomTypeEnumId: "CrtPrivate", roomName: "Room wiki selection", encrypted})
+            const {wikiSpaceId} = call("org.moqui.chat.RoomBoardServices.ensure#ChatRoomSpace", {chatRoomId})
+            const {wikiPageId} = call("org.moqui.resource.WikiServices.update#WikiPage",
+                {wikiSpaceId, pageName: "Notes", pageText: "Room notes"})
+            return {kind: "wiki", wikiPageId}
+        })
+        const control = read(makePage(false))
+        const source = makePage(true)
+        const own = admin(() => call("org.moqui.resource.WikiServices.render#WikiPage",
+            {wikiPageId: source.wikiPageId, textOnly: true}))
+        return {control, own, selected: read(source)}
+    },
+    then({control, own, selected}) {
+        control.text == "Room notes"
+        own.pageText == "Room notes"
+        selected.reasonCode == "unavailable" && selected.text == null
+    }
+})
+
+feature("a saved board describes visible elements at the selected wiki revision", {
+    when() {
+        const wikiSpaceId = "SPDOCBRD"
+        const save = text => call("org.moqui.resource.WikiServices.update#WikiPage", {
+            wikiSpaceId, pageName: "Meeting", wikiType: "excalidraw",
+            pageText: JSON.stringify({type: "excalidraw", version: 2, files: {}, appState: {name: "editor-only"},
+                elements: [{id: "title", type: "text", text, x: 0, y: 0, width: 100, height: 40},
+                    {id: "previous", type: "text", text: "erased", isDeleted: true}]})
+        })
+        const source = admin(() => {
+            call("org.moqui.resource.WikiServices.create#WikiSpace", {wikiSpaceId, description: "Board history"})
+            const {wikiPageId, versionName} = save("Original")
+            save("Replacement")
+            return {kind: "wiki", wikiPageId, versionName}
+        })
+        return {original: read(source), latest: read({kind: "wiki", wikiPageId: source.wikiPageId})}
+    },
+    then({original, latest}) {
+        original.text.includes("Original") && !original.text.includes("Replacement")
+        latest.text.includes("Replacement")
+        Array.of(original, latest).every(page => page.contentType == "text/plain" && !/erased|editor-only/.test(page.text))
+    }
+})
+
+feature("an MCP remote member cannot use a person's Files picker or linked document reads", {
+    requires: ["llm"],
+    when() {
+        const mine = read(key)
+        admin(() => make("moqui.agent.AgentDefinition", {agentId: DRIVE, agentName: "Documents remote member",
+            surfaces: "chat", chatUserId: ec.user.userId, remoteEndpointId: DRIVE}))
+        try {
+            const files = call("org.moqui.resource.DocumentSourceServices.find#DocumentFiles", {text: "quote.txt"}).files
+            return {mine, files, blocked: read(key)}
+        } finally {
+            admin(() => ec.entity.find("moqui.agent.AgentDefinition").condition("agentId", DRIVE).deleteAll())
+        }
+    },
+    then({mine, files, blocked}) {
+        mine.fileName == "quote.txt"
+        files.length == 0
+        blocked.reasonCode == "unavailable" && blocked.contentBytes == null
+    }
+})
+
+feature("a Git repository cannot be reopened directly once Files or a wiki manages its content", {
+    requires: ["git"],
+    when() {
+        const source = {kind: "git", repositoryId: DRIVE, path: "quote.txt"}
+        const driveId = DRIVE + "_GIT"
+        const wikiSpaceId = DRIVE + "_WIKI"
+        const drive = () => ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", driveId)
+        const wiki = () => ec.entity.find("moqui.resource.wiki.WikiSpace").condition("wikiSpaceId", wikiSpaceId)
+        admin(() => {
+            make("moqui.resource.GitRepository", {repositoryId: DRIVE, repositoryKind: "db", description: "Git document"})
+            source.revision = call("org.moqui.git.GitServices.commit#GitFiles",
+                {repositoryId: DRIVE, fileMap: {"quote.txt": "Prices"}, message: "New prices"}).commitId
+            // A similar id must not hide this repository.
+            make("moqui.resource.wiki.WikiSpace", {wikiSpaceId, rootPageLocation: "git://" + DRIVE + "_OTHER/README.md"})
+        })
+        try {
+            const own = read(source)
+            admin(() => wiki().updateAll({rootPageLocation: "git://" + DRIVE}))
+            const page = read(source)
+            admin(() => {
+                wiki().deleteAll()
+                make("moqui.resource.ResourceDrive", {driveId, driveName: "Managed file", driveKindEnumId: "RdkShared",
+                    rootLocation: "git:" + DRIVE + "/prices", ownerUserId: ec.user.userId, createdDate: ec.user.nowTimestamp})
+            })
+            return {own, page, file: read(source)}
+        } finally {
+            admin(() => {
+                drive().deleteAll()
+                wiki().deleteAll()
+                call("org.moqui.git.GitServices.delete#GitRepository", {repositoryId: DRIVE})
+            })
+        }
+    },
+    then({own, page, file}) {
+        own.text == "Prices" && !!own.version
+        page.reasonCode == "unavailable" && page.text == null
+        file.reasonCode == "unavailable" && file.text == null
     }
 })

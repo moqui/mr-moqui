@@ -255,6 +255,34 @@ pub(super) fn read(ext: &str, data: &[u8], range: &Value, doc: &mut Document) ->
     Ok(())
 }
 
+// Direct visibility markers only. Layout and external style sheets are never evaluated.
+fn hidden_element(kind: &str, name: &str, attributes: &Attrs) -> bool {
+    let value = |key: &str| attributes.get(key).map(String::as_str).unwrap_or_default();
+    match kind {
+        "odt" | "odp" => {
+            matches!(name, "hidden-text" | "hidden-paragraph")
+                || matches!(value("text:display"), "none" | "false")
+                || matches!(value("table:visibility"), "collapse" | "filter")
+                || matches!(value("draw:display"), "none" | "printer")
+                || (name != "page" && value("presentation:visibility") == "hidden")
+        }
+        "epub" => {
+            attributes.contains_key("hidden")
+                || value("aria-hidden") == "true"
+                || value("style")
+                    .split(';')
+                    .filter_map(|p| p.split_once(':'))
+                    .any(|(key, value)| {
+                        let key = key.trim();
+                        let value = value.split('!').next().unwrap_or_default().trim();
+                        (key.eq_ignore_ascii_case("display") && value.eq_ignore_ascii_case("none"))
+                            || (key.eq_ignore_ascii_case("visibility") && value.eq_ignore_ascii_case("hidden"))
+                    })
+        }
+        _ => false,
+    }
+}
+
 struct Text<'a> {
     kind: &'a str,
     include_notes: bool,
@@ -331,6 +359,9 @@ impl<'a> Text<'a> {
         let mut xml = xml(bytes)?;
         let mut depth = 0usize;
         let mut skip = 0;
+        // Visibility for a Word run or PowerPoint shape is carried by a descendant
+        // in its properties, preceding the text. Skip the enclosing run or shape.
+        let mut containers = Vec::new();
         let mut heading = None;
         let mut text = String::new();
         let mut capture = 0;
@@ -370,27 +401,56 @@ impl<'a> Text<'a> {
                             return Err("malformed");
                         }
                     }
-                    if matches!(
-                        tag_name,
-                        "del"
-                            | "moveFrom"
-                            | "tracked-changes"
-                            | "deletion"
-                            | "script"
-                            | "head"
-                            | "style"
-                            | "annotation"
-                            | "binary-data"
-                            | "image"
-                            | "img"
-                            | "pic"
-                            | "chart"
-                            | "blip"
-                            | "object"
-                            | "iframe"
-                            | "fallback"
-                            | "Fallback"
-                    ) {
+                    if (matches!(self.kind, "odt" | "odp") && matches!(tag_name, "p" | "h"))
+                        || (self.kind == "docx" && tag_name == "r")
+                        || (self.kind == "pptx" && matches!(tag_name, "sp" | "grpSp" | "graphicFrame" | "cxnSp"))
+                    {
+                        containers.push(depth);
+                    }
+                    if let Some(&enclosing) = containers.last() {
+                        let hidden_run = self.kind == "docx"
+                            && matches!(tag_name, "vanish" | "webHidden" | "specVanish")
+                            && !a
+                                .get("w:val")
+                                .is_some_and(|v| matches!(v.as_str(), "0" | "off" | "false"));
+                        let hidden_shape = self.kind == "pptx"
+                            && tag_name == "cNvPr"
+                            && a.get("hidden")
+                                .is_some_and(|v| matches!(v.as_str(), "1" | "on" | "true"));
+                        let hidden_paragraph = matches!(self.kind, "odt" | "odp") && tag_name == "hidden-paragraph";
+                        if hidden_paragraph {
+                            text.clear();
+                            heading = None;
+                        }
+                        if hidden_run || hidden_shape || hidden_paragraph {
+                            skip = enclosing;
+                            doc.warn("Hidden content omitted");
+                            continue;
+                        }
+                    }
+                    if hidden_element(self.kind, tag_name, &a)
+                        || matches!(
+                            tag_name,
+                            "del"
+                                | "moveFrom"
+                                | "tracked-changes"
+                                | "deletion"
+                                | "script"
+                                | "head"
+                                | "style"
+                                | "annotation"
+                                | "binary-data"
+                                | "image"
+                                | "img"
+                                | "pic"
+                                | "chart"
+                                | "blip"
+                                | "object"
+                                | "iframe"
+                                | "fallback"
+                                | "Fallback"
+                        )
+                    {
                         skip = depth;
                         doc.warn("Non-body content omitted");
                         continue;
@@ -478,6 +538,9 @@ impl<'a> Text<'a> {
                         if depth == capture {
                             capture = 0
                         }
+                    }
+                    if containers.last() == Some(&depth) {
+                        containers.pop();
                     }
                     if depth == skip {
                         skip = 0

@@ -19,13 +19,14 @@ spec({
                 ownerUserId: ec.user.userId, createdDate: ec.user.nowTimestamp}, true, null, null)
             row.create()
             file("prices.csv").putText("item,price\nA17,11.50\n")
+            file("long.txt").putText("  a\r\n" + "📝".repeat(4100))
             file("terms.rtf").putText("{\\rtf1\\ansi Net 30 days}")
         })
     },
     setup() { ec.user.internalLoginUser("john.doe"); ec.artifactExecution.enableAuthz() },
     cleanupSpec() {
         system(() => {
-            for (const path of ["prices.csv", "terms.rtf"]) if (file(path).exists) file(path).delete()
+            for (const path of ["prices.csv", "terms.rtf", "long.txt"]) if (file(path).exists) file(path).delete()
             // Files preview records an open. The linked reader must leave no such marker.
             ec.entity.find("moqui.resource.ResourceRecent").condition("driveId", driveId).deleteAll()
             ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", driveId).deleteAll()
@@ -64,14 +65,25 @@ feature("Files previews RTF text and the asynchronous extraction uses its own ca
     when() {
         const path = "terms.rtf"
         const preview = system(() => get("FileServices.get#Preview", {driveId, path}))
+        const smaller = withConf("resource-facade/document-reader@max-bytes", "8",
+            () => system(() => get("FileServices.get#Preview", {driveId, path})))
         const indexed = system(() => get("FileServices.extract#DriveFileText", {driveId, pathList: [path]}))
         const found = read({source: {...source, path}})
-        return {preview, indexed, found}
+        return {preview, smaller, indexed, found}
     },
-    then({preview, indexed, found}) {
+    then({preview, smaller, indexed, found}) {
         preview.kind == "text"
         preview.text == "Net 30 days"
+        smaller.kind == "none" && smaller.text == null
         indexed.extractedCount == 1
         found.result.parts[0].text == "Net 30 days"
+    }
+})
+
+feature("Files streams a text preview without losing indentation or splitting Unicode characters", {
+    when() { return system(() => get("FileServices.get#Preview", {driveId, path: "long.txt"})) },
+    then({kind, text}) {
+        kind == "text"
+        text == "  a\r\n" + "📝".repeat(3995)
     }
 })

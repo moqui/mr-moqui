@@ -53,6 +53,19 @@ pub(super) fn parse(name: &str, mime: &str, bytes: &[u8], doc: &mut Document) ->
         ext.as_str()
     };
     doc.format = kind.to_owned();
+    // A transcript must not reinterpret markup, delimiters or message bodies
+    // as raw timestamped lines and skip the format's own visibility rules.
+    if matches!(
+        kind,
+        "html" | "htm" | "csv" | "tsv" | "edi" | "x12" | "edifact" | "itrade"
+    ) {
+        if !doc.range["timeMs"].is_null() {
+            return Err("invalidRange");
+        }
+        if doc.view == "transcript" {
+            return Err("invalidView");
+        }
+    }
     for key in doc.range.as_object().into_iter().flat_map(serde_json::Map::keys) {
         let valid = match key.as_str() {
             "sheet" | "sheetIndex" | "cells" => matches!(kind, "xlsx" | "xlsm" | "xlsb" | "ods"),
@@ -168,6 +181,15 @@ fn text(doc: &mut Document, bytes: &[u8], kind: &str) -> Result<()> {
     if loss {
         doc.warn("Some characters could not be decoded.")
     }
+    // Bound work even when a selector would discard every line. In particular,
+    // allocating a CSV field index for every delimiter may dwarf the input.
+    let text = if let Some((end, _)) = text.char_indices().nth(super::MAX_CHARS) {
+        doc.warn("Text reached the extraction limit. The last record may be incomplete.");
+        &text[..end]
+    } else {
+        text.as_ref()
+    };
+    doc.check()?;
     if matches!(kind, "csv" | "tsv") {
         doc.views.push("rows");
         if doc.view != "text" && doc.range["lines"].is_null() {
@@ -201,6 +223,9 @@ fn text(doc: &mut Document, bytes: &[u8], kind: &str) -> Result<()> {
         doc.views.push("transcript");
         let mut prior = None;
         for (i, line) in text.lines().enumerate() {
+            if i % 1024 == 0 {
+                doc.check()?;
+            }
             let Some(time) = timestamp(line) else { continue };
             if let Some((n, start, body)) = prior.take() {
                 if !doc.text(json!({"lines":[n,n],"timeMs":[start,time]}), body) {
@@ -216,14 +241,14 @@ fn text(doc: &mut Document, bytes: &[u8], kind: &str) -> Result<()> {
         return Ok(());
     }
     if matches!(kind, "html" | "htm") {
-        for (i, block) in crate::screen::html_text::html_text(&text).blocks.iter().enumerate() {
+        for (i, block) in crate::screen::html_text::html_text(text).blocks.iter().enumerate() {
             if !doc.text(json!({"paragraphs":[i+1,i+1]}), &block.text) {
                 break;
             }
         }
     } else if matches!(kind, "edi" | "x12" | "edifact" | "itrade") {
-        let segments = crate::edi::document_segments(&text, kind).map_err(|_| "malformed")?;
-        for (i, line) in segments.iter().enumerate() {
+        let segments = crate::edi::document_segments(text, kind).map_err(|_| "malformed")?;
+        for (i, line) in segments.enumerate() {
             if !doc.text(json!({"segments":[i+1,i+1]}), line.trim()) {
                 break;
             }
@@ -375,20 +400,7 @@ fn workbook(doc: &mut Document, bytes: &[u8]) -> Result<()> {
         }
     })?;
     doc.views.push("rows");
-    let mut names = std::collections::HashSet::new();
-    if book
-        .sheets_metadata()
-        .iter()
-        .any(|s| !names.insert(s.name.to_lowercase()))
-    {
-        return Err("malformed");
-    }
-    let sheets: Vec<_> = book
-        .sheets_metadata()
-        .iter()
-        .filter(|sheet| sheet.visible == calamine::SheetVisible::Visible)
-        .map(|sheet| sheet.name.clone())
-        .collect();
+    let sheets = spreadsheet::visible_sheet_names(&book).map_err(|_| "malformed")?;
     if sheets.len() != book.sheets_metadata().len() {
         doc.warn("Hidden sheets omitted.");
     }

@@ -49,6 +49,7 @@ pub fn resolve(source: &Json) -> super::Result<Source> {
         "" => {}
         "limit" | "tooLarge" => return Err("limit"),
         "changed" => return Err("changed"),
+        "needsTranscript" => return Err("needsTranscript"),
         "featureOff" => return Err("featureOff"),
         _ => return Err("unavailable"),
     }
