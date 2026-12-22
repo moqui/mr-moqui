@@ -138,6 +138,7 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
   2026-12-10) is archived, with the engine in a CPU helper and optional candle CUDA and Burn Vulkan ones (Burn since
   removed), the 1.7B speech models as the GPU default, GPU memory in admission, a cheaper end of a live turn and the
   gateway's cache key; what is after it is in [Future-Plans](Future-Plans.md#machine-learning).
+- [Mistral 5 Nano on the built-in engine](NemoChonk.md#where-to-resume) covers the Vulkan and CPU split, matched llama.cpp benchmarks, MTP and seeded Assist comparisons.
 - [Qwen4-Local.md](Qwen4-Local.md): Qwen4-35B-A3B on the built-in engine, on CUDA and the CPU (built; next steps in its §6), and
   [Qwen4-Metal.md](Qwen4-Metal.md): the same on a 32 GB Mac's GPU (built 2026-12-12; what is open at its end).
 - The built-in ML engine is built: [Machine-Learning](archive/Machine-Learning.md) (M0b to M11, 2026-12-05 to

@@ -1,5 +1,30 @@
 # Mistral 5 Nano Preview in the ML helper
 
+## Where to resume
+
+Start with `nemochonk-concise-q3` on both Vulkan cards. With MTP off,
+[512-token prompt processing](#throughput-with-candle-a907b157) reached
+530 tokens/s against 486 for llama.cpp. Decode still trails at 39.7
+against 42.3. Keep stock MXFP4 as a cross-check and reserve IQ1_M for
+GPU-only experiments. The latest helper changes are in MR Moqui
+`279ca42c5` and Candle `a907b157`.
+
+1. **Decode.** Profile the router readback and waits between GPUs on
+   an idle host before moving experts. Repeat the matched 512-token run
+   with MTP off. Separately try [two drafts for Q3_K and one for MXFP4](#mtp-and-chat-checks)
+   on real Assist conversations. The coding test alone cannot establish
+   the best default.
+2. **Accuracy.** [All 25 fixed openings matched](#seeded-comparison-with-fixed-inputs).
+   The [live run](#what-changed-in-the-live-assist-run) scored 21/25
+   against 23/25. Capture later decisions with their exact tool results
+   to locate the first divergence. Keep the original baseline for comparison.
+3. **Assist.** Keep the shared prompt unchanged. Expand the
+   [screen description trial](#prompt-experiments) across ambiguous
+   searches, models and seeds. Review the permission, read-only action,
+   link and count checks separately from prompt tuning.
+
+## Models and profiles
+
 First measurements on Linux, 2026-12-22. The [catalog](../runtime/components/base/framework/ml/catalog.json)
 pins both LM Studio NemoChonk Nano 95B A7B Preview MXFP4_MOE shards
 (51.4 GiB together). Run the [native script](../runtime/components/base/framework/ml/nemochonk.js)
@@ -251,7 +276,11 @@ The most fragile pass was planning a change to many records. It took
 background load on the reference run cannot establish equivalent accuracy
 or a task speedup.
 
-### Next experiments
+### Experiments proposed after the MXFP4 run
+
+The [Q3_K round](#q3_k-cpu-multiplication-and-vulkan-overlap) profiled
+real routes and overlapped work without splitting an expert layer.
+See [where to resume](#where-to-resume) for the current priorities.
 
 1. Profile the remaining CPU expert time on the actual routed rows at
    512 tokens. Count rows per expert, measure packing, both products and

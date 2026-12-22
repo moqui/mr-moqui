@@ -25,6 +25,14 @@ Guides [Assist](../docs/ai/Assist.md), [A2A](../docs/ai/A2A.md), [MCP](../docs/a
 | Self audit | The owner's system reviewed by a model of their choice, from what people ask Assist, refuse and take back: an internal report, and as an option one to file upstream, with security problems apart. Not started; part F of [Assist-Upgrades2](archive/Assist-Upgrades2.md), which it follows, is built. Private conversations, its first step, can be built at any time. Three points to decide (SA3 to SA5) | [Self-Audit](Self-Audit.md) |
 | Assist-Upgrades2's ends | Built and archived 2026-12-18 ([Assist-Upgrades2](archive/Assist-Upgrades2.md)). Left: the clean build has no button in the terminal client, is refused when the landing card names no specs, and notes "did not run" for browser specs where the image has no Chromium; a file changed and changed back between the clean build and a run is not caught (a run is matched by its content hash, as on the agent's own `moqui`); an untrusted AGENTS.md shown through the terminal is not marked (its output is a stream with nothing that says which bytes came from which file); the desktop app's own `Cargo.lock` takes a new IronCalc pin only when the desktop is built (it needs `target/moqui-app`) | `dev-aide/src/clean_build.rs`, `card.rs`; [Attack-Surface-Dev](../docs/security/Attack-Surface-Dev.md) |
 
+### Mistral 5 Nano and Assist
+
+Profile Q3_K single-token routing and GPU waits, then check MTP on
+Assist conversations with Q3_K and stock MXFP4. Replay later tool
+decisions with fixed inputs, review the evaluation checks and test
+short screen descriptions across models. See the
+[Nano handoff](NemoChonk.md#where-to-resume).
+
 ### Muse Glimmer 1.5 on the built-in engine
 
 **Implementation and validation.** The catalog now includes `muse-glimmer-1.5-30b-int4` on
