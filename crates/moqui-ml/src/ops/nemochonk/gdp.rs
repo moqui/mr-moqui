@@ -49,6 +49,8 @@ pub(super) struct Gdp {
 struct Rule {
     a: Vec<f32>,
     dt: Vec<f32>,
+    #[cfg(feature = "vulkan")]
+    params: Option<Tensor>,
 }
 
 /// Clones share both histories until a branch advances. The convolution returns
@@ -57,6 +59,10 @@ struct Rule {
 pub(super) struct State {
     conv: Option<Tensor>,
     rows: Arc<Vec<Values>>,
+    // Column-major on Vulkan. The next dispatch writes a fresh buffer,
+    // so an outstanding snapshot keeps precisely its own prefix.
+    #[cfg(feature = "vulkan")]
+    columns: Option<Tensor>,
 }
 
 impl Gdp {
@@ -72,10 +78,10 @@ impl Gdp {
             gate: linear("attn_gate", INNER, 3072)?,
             output: linear("attn_output", 3072, INNER)?,
             conv: w.tensor(&format!("blk.{i}.ssm_conv1d.weight"))?,
-            rule: Rule {
-                a: w.tensor(&format!("blk.{i}.ssm_a.weight"))?.reshape(HEADS)?.to_vec1()?,
-                dt: w.tensor(&format!("blk.{i}.ssm_dt.bias"))?.reshape(HEADS)?.to_vec1()?,
-            },
+            rule: Rule::new(
+                w.tensor(&format!("blk.{i}.ssm_a.weight"))?.reshape(HEADS)?,
+                w.tensor(&format!("blk.{i}.ssm_dt.bias"))?.reshape(HEADS)?,
+            )?,
             unit: Tensor::ones(VALUE, DType::F32, norm.device())?,
             norm,
         })
@@ -96,12 +102,10 @@ impl Gdp {
             }
         };
         let (mixed, conv) = candle_nn::fused::causal_conv1d(&qkv, history, &self.conv, 1, true)?;
-        // Keep the GGUF projections, convolution and output gate on the model's
-        // device. Transfer only the rows needed for the recurrent rule together.
-        let packed = Tensor::cat(&[mixed, self.alpha.forward(x)?, self.beta.forward(x)?], 1)?;
+        let alpha = self.alpha.forward(x)?;
+        let beta = self.beta.forward(x)?;
         let gate = self.gate.forward(x)?;
-        let rows = packed.flatten_all()?.to_vec1::<f32>()?;
-        let read = self.rule.run(&rows, state)?.to_device(x.device())?;
+        let read = self.rule.update(&mixed, &alpha, &beta, state)?;
         // GDP applies SiLU before RMS normalization, independently per head.
         let gated = candle_nn::fused::silu_mul(&gate, &read)?.reshape((tokens * HEADS, VALUE))?;
         let normalized = candle_nn::ops::rms_norm(&gated, &self.unit, 1e-5)?;
@@ -119,6 +123,49 @@ fn normalized(x: &[f32]) -> [f32; KEY] {
 }
 
 impl Rule {
+    fn new(a: Tensor, dt: Tensor) -> Result<Self> {
+        Ok(Self {
+            #[cfg(feature = "vulkan")]
+            params: if a.device().is_vulkan() {
+                Some(Tensor::stack(&[&a, &dt], 0)?)
+            } else {
+                None
+            },
+            a: a.to_vec1()?,
+            dt: dt.to_vec1()?,
+        })
+    }
+
+    fn update(&self, mixed: &Tensor, alpha: &Tensor, beta: &Tensor, state: &mut State) -> Result<Tensor> {
+        #[cfg(feature = "vulkan")]
+        if let Some(params) = &self.params {
+            // If this device did not support the rule on the first
+            // chunk, continue the same CPU history on later chunks.
+            if state.rows.is_empty() {
+                let initial;
+                let columns = match &state.columns {
+                    Some(c) => c,
+                    None => {
+                        initial = Tensor::zeros((HEADS, VALUE, KEY), DType::F32, mixed.device())?;
+                        &initial
+                    }
+                };
+                if let Some((out, next)) =
+                    candle_core::vulkan::gated_delta_product(mixed, alpha, beta, params, columns)?
+                {
+                    state.columns = Some(next);
+                    return Ok(out);
+                }
+                if state.columns.is_some() {
+                    candle_core::bail!("GDP input layout changed during Vulkan inference")
+                }
+            }
+        }
+        let packed = Tensor::cat(&[mixed, alpha, beta], 1)?;
+        let rows = packed.flatten_all()?.to_vec1::<f32>()?;
+        self.run(&rows, state)?.to_device(mixed.device())
+    }
+
     fn run(&self, rows: &[f32], state: &mut State) -> Result<Tensor> {
         let (rows, tail) = rows.as_chunks::<ROW>();
         if rows.is_empty() || !tail.is_empty() {

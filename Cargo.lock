@@ -710,7 +710,7 @@ dependencies = [
 [[package]]
 name = "candle-core"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=255e6cacdd4d06f66add93b14042759c845b094c#255e6cacdd4d06f66add93b14042759c845b094c"
+source = "git+https://github.com/moqui/candle?rev=1145fa20aac1577ecb63ab774d4aa81d2744bd94#1145fa20aac1577ecb63ab774d4aa81d2744bd94"
 dependencies = [
  "accelerate-src",
  "ash",
@@ -745,7 +745,7 @@ dependencies = [
 [[package]]
 name = "candle-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=255e6cacdd4d06f66add93b14042759c845b094c#255e6cacdd4d06f66add93b14042759c845b094c"
+source = "git+https://github.com/moqui/candle?rev=1145fa20aac1577ecb63ab774d4aa81d2744bd94#1145fa20aac1577ecb63ab774d4aa81d2744bd94"
 dependencies = [
  "cudaforge",
 ]
@@ -753,7 +753,7 @@ dependencies = [
 [[package]]
 name = "candle-metal-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=255e6cacdd4d06f66add93b14042759c845b094c#255e6cacdd4d06f66add93b14042759c845b094c"
+source = "git+https://github.com/moqui/candle?rev=1145fa20aac1577ecb63ab774d4aa81d2744bd94#1145fa20aac1577ecb63ab774d4aa81d2744bd94"
 dependencies = [
  "block2",
  "half",
@@ -768,7 +768,7 @@ dependencies = [
 [[package]]
 name = "candle-nn"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=255e6cacdd4d06f66add93b14042759c845b094c#255e6cacdd4d06f66add93b14042759c845b094c"
+source = "git+https://github.com/moqui/candle?rev=1145fa20aac1577ecb63ab774d4aa81d2744bd94#1145fa20aac1577ecb63ab774d4aa81d2744bd94"
 dependencies = [
  "accelerate-src",
  "candle-core",
@@ -787,7 +787,7 @@ dependencies = [
 [[package]]
 name = "candle-vulkan-kernels"
 version = "0.11.1"
-source = "git+https://github.com/moqui/candle?rev=255e6cacdd4d06f66add93b14042759c845b094c#255e6cacdd4d06f66add93b14042759c845b094c"
+source = "git+https://github.com/moqui/candle?rev=1145fa20aac1577ecb63ab774d4aa81d2744bd94#1145fa20aac1577ecb63ab774d4aa81d2744bd94"
 
 [[package]]
 name = "castaway"

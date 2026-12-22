@@ -19,6 +19,36 @@ use candle_core::{quantized::QMatMul, Device, Module, Result, Tensor};
 use candle_nn::ops::rms_norm;
 
 fn activate(x: &Tensor) -> Result<Tensor> {
+    // Each token expands into ten 4096-element expert rows. Keep the
+    // clamp, soft cap and square in one pass over the CPU projection.
+    // tanh is monotone and zero at zero, so nonpositive inputs need no tanh.
+    // Retain the original vector tanh and its rounding on Accelerate and MKL.
+    if x.device().is_cpu()
+        && x.is_contiguous()
+        && x.dtype() == candle_core::DType::F32
+        && !candle_core::utils::has_accelerate()
+        && !candle_core::utils::has_mkl()
+    {
+        use rayon::prelude::*;
+        let (storage, layout) = x.storage_and_layout();
+        if let candle_core::Storage::Cpu(cpu) = &*storage {
+            let values = &cpu.as_slice::<f32>()?[layout.start_offset()..][..x.elem_count()];
+            let cap = |&v: &f32| {
+                if v > 0. {
+                    let y = (v / 16.).tanh() * 16.;
+                    y * y
+                } else {
+                    0.
+                }
+            };
+            let out: Vec<_> = if values.len() >= 65536 {
+                values.par_iter().with_min_len(8192).map(cap).collect()
+            } else {
+                values.iter().map(cap).collect()
+            };
+            return Tensor::from_vec(out, x.shape(), x.device());
+        }
+    }
     (x.affine(1. / 16., 0.)?.tanh()?.relu()? * 16.)?.sqr()
 }
 pub(super) struct Dense {
@@ -128,6 +158,23 @@ impl Routed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cpu_activation_matches_unfused_on_one_and_many_tokens() -> Result<()> {
+        for rows in [10, 30] {
+            let data: Vec<_> = (0..(rows + 1) * 4096)
+                .map(|i| (i as f32 % 4096. - 2048.) / 37.)
+                .collect();
+            let x = Tensor::from_vec(data, (rows + 1, 4096), &Device::Cpu)?.narrow(0, 1, rows)?;
+            let expected = (x.affine(1. / 16., 0.)?.tanh()?.relu()? * 16.)?.sqr()?;
+            let actual = activate(&x)?;
+            assert_eq!(actual.dims(), expected.dims());
+            let a = actual.flatten_all()?.to_vec1::<f32>()?;
+            let b = expected.flatten_all()?.to_vec1::<f32>()?;
+            assert!(a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()));
+        }
+        Ok(())
+    }
+
     #[test]
     fn small_scores_use_the_half_normal_floor() -> Result<()> {
         let (_, w) = routes(&[-16.; 512], &[0.; 512], &Device::Cpu)?;

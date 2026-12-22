@@ -41,7 +41,7 @@ function load(weights, conf) {
         think_open: tok.token_to_id("[THINK]"),
         think_close: tok.token_to_id("[/THINK]"),
         context: pick("max_tokens", {}, c, 65536),
-        chunk: pick("prefill_chunk", {}, c, 256),
+        chunk: pick("prefill_chunk", {}, c, 512),
         kept: new Map(),
         parked: 0,
         budget: Math.max(0, pick("parked_mb", {}, c, 2048)) * 1048576

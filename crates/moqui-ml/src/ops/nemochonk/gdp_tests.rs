@@ -19,13 +19,15 @@ fn one_decay_three_writes_and_a_scaled_read() -> Result<()> {
     let rule = Rule {
         a: vec![-1.; HEADS],
         dt: vec![0.; HEADS],
+        #[cfg(feature = "vulkan")]
+        params: None,
     };
     let (h, j) = (7, 19);
     let mut rows = vec![[0.; VALUE]; QUERY];
     rows[h * KEY][j] = 1.;
     let mut state = State {
-        conv: None,
         rows: Arc::new(rows),
+        ..Default::default()
     };
     let branch = state.clone();
     let mut x = vec![0.; ROW];
@@ -76,10 +78,7 @@ fn prompt_matches_incremental_convolution_and_recurrence() -> Result<()> {
         gate: project(INNER)?,
         output: QMatMul::Tensor(matrix(3, INNER)?),
         conv: matrix(CHANNELS, TAPS)?,
-        rule: Rule {
-            a: vec![-0.7; HEADS],
-            dt: vec![0.2; HEADS],
-        },
+        rule: Rule::new(Tensor::full(-0.7f32, HEADS, dev)?, Tensor::full(0.2f32, HEADS, dev)?)?,
         unit: Tensor::ones(VALUE, DType::F32, dev)?,
         norm: Tensor::ones(INNER, DType::F32, dev)?,
     };
@@ -95,6 +94,60 @@ fn prompt_matches_incremental_convolution_and_recurrence() -> Result<()> {
             .to_vec1::<f32>()?;
         for (&a, &b) in expected.iter().zip(&row) {
             assert!((a - b).abs() < 1e-4 * (1. + a.abs()), "token {i}: {a} vs {b}");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "vulkan")]
+#[test]
+fn vulkan_prompt_and_resumed_state_match_the_cpu() -> Result<()> {
+    let device = crate::testdata::test_device();
+    let Some(dev @ Device::Vulkan(_)) = device.as_candle() else {
+        return Ok(());
+    };
+    let mut seed = 7u32;
+    let mut floats = |n| -> Vec<_> {
+        (0..n)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                seed as f32 / u32::MAX as f32 * 2. - 1.
+            })
+            .collect()
+    };
+    let rule = Rule::new(
+        Tensor::from_vec(floats(HEADS).into_iter().map(|x| -x.abs()).collect(), HEADS, dev)?,
+        Tensor::from_vec(floats(HEADS), HEADS, dev)?,
+    )?;
+    let mut cpu = State::default();
+    let mut gpu = State::default();
+    for n in [1, 17, 512, 1] {
+        let rows = floats(n * ROW);
+        let expected = rule.run(&rows, &mut cpu)?.flatten_all()?.to_vec1::<f32>()?;
+        let x = Tensor::from_vec(rows, (n, ROW), dev)?;
+        let out = rule.update(
+            &x.narrow(1, 0, CHANNELS)?.contiguous()?,
+            &x.narrow(1, CHANNELS, HEADS)?.contiguous()?,
+            &x.narrow(1, CHANNELS + HEADS, WRITES * HEADS)?.contiguous()?,
+            &mut gpu,
+        )?;
+        let Some(columns) = &gpu.columns else {
+            // Devices without subgroup arithmetic retain the CPU rule.
+            assert!(
+                !dev.as_vulkan_device()?.cooperative_matrices(),
+                "expected GPU recurrence"
+            );
+            assert!(!gpu.rows.is_empty());
+            continue;
+        };
+        let actual = out.flatten_all()?.to_vec1::<f32>()?;
+        let saved = columns.transpose(1, 2)?.contiguous()?.flatten_all()?.to_vec1::<f32>()?;
+        for (a, b) in actual
+            .iter()
+            .zip(&expected)
+            .chain(saved.iter().zip(cpu.rows.as_flattened()))
+        {
+            assert!((a - b).abs() < 2e-5 * (1. + b.abs()), "chunk {n}: {a} vs {b}");
         }
     }
     Ok(())

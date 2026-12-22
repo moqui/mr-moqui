@@ -1025,7 +1025,7 @@
         "places_itself": true,
         "max_tokens": 65536,
         "contexts": 1,
-        "prefill_chunk": 256,
+        "prefill_chunk": 512,
         "parked_mb": 2048,
         "second_device": "none",
         "reasoning_effort": "high",
@@ -1064,7 +1064,7 @@
       "keeps_up_on": ["vulkan"],
       "working_memory_mb": 4096,
       "settings_offered": [
-        {"name": "prefill_chunk", "title": "Prompt chunk (tokens)", "type": "integer", "min": 16, "max": 256, "description": "Maximum prompt tokens per step. Defaults to 256."},
+        {"name": "prefill_chunk", "title": "Prompt chunk (tokens)", "type": "integer", "min": 16, "max": 512, "description": "Maximum prompt tokens per step. Defaults to 512."},
         {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["none", "vulkan:1"], "description": "With Vulkan 0 as primary, also place experts on Vulkan 1. Disabled by default."},
         {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "Host and device memory for saved conversations. Zero disables reuse."},
         {"name": "reasoning_effort", "title": "Reasoning effort", "type": "choice", "choices": ["low", "high", "max"], "description": "High by default. Low reduces time spent thinking."},

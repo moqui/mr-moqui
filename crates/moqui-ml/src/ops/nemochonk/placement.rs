@@ -94,7 +94,7 @@ pub(crate) fn plan(settings: &Value, dev: &Device, others: &[(String, i64)]) -> 
         }
     };
     let context = number("max_tokens", 65536, 1, 1048576)? as usize;
-    let chunk = number("prefill_chunk", 256, 1, 256)? as usize;
+    let chunk = number("prefill_chunk", 512, 1, 512)? as usize;
     number("contexts", 1, 1, 1)?;
     let reserve = number("reserve_mb", 512, 0, 1048576)? * MIB;
     let parked = number("parked_mb", 2048, 0, 1048576)? * MIB;

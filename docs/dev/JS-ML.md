@@ -296,7 +296,7 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
 
 - `new ec.ml.NemoChonk(first, second, options)` opens the two MXFP4_MOE GGUF shards in order.
   The text model keeps one active context. Options include `max_tokens` (65,536), `prefill_chunk`
-  (1–256), `reserve_mb`, `parked_mb` and `second_device` (another Vulkan GPU, disabled by default).
+  (1–512), `reserve_mb`, `parked_mb` and `second_device` (another Vulkan GPU, disabled by default).
   Experts that do not fit on Vulkan run on the CPU. Inspect `plan`, `held()`, `meta(name)` and
   `tokenizer()`. On a `context(seed)`, `prefill(ids, poll)` returns the last logits. Returning
   `false` from the poll interrupts prefill and returns `null`. Dispose of the interrupted context.

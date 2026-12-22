@@ -25,11 +25,12 @@ fn placement_covers_the_target_without_the_draft() {
     let cpu = EngineDevice::Cpu;
     let (config, p) = placement::plan(&json!({}), &cpu, &[]).unwrap();
     assert_eq!(p.cpu_layers, 28);
+    assert_eq!(config.chunk, 512);
     assert_eq!(p.host_experts, 28 * 512 * 2 * 768 * 4096 / 32 * 17u64);
     assert!((0..28).all(|i| config.expert_device(i).is_cpu()));
     for bad in [
         json!({"contexts":2}),
-        json!({"prefill_chunk":257}),
+        json!({"prefill_chunk":513}),
         json!({"max_tokens":0}),
         json!({"reserve_mb":-1}),
     ] {
@@ -114,14 +115,21 @@ fn real_nemochonk() -> std::result::Result<(), Box<dyn std::error::Error>> {
                 let t = Instant::now();
                 let mut id = next(&mut ctx, &ids)?;
                 let pp = n as f64 / t.elapsed().as_secs_f64();
+                let mut decode = [0; 64];
                 let t = Instant::now();
-                for _ in 0..64 {
+                for token in &mut decode {
+                    *token = id;
                     id = next(&mut ctx, &[id])?;
                 }
                 eprintln!(
                     "round {round} tokens {n} prompt {pp:.2} decode {:.2} tok/s",
                     64. / t.elapsed().as_secs_f64()
                 );
+                // The experts depend on each token. Give a reference
+                // benchmark the same 64 inputs when comparing decode.
+                if round == 1 {
+                    eprintln!("decode inputs {n} {decode:?}");
+                }
             }
         }
     }
