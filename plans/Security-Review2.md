@@ -625,6 +625,8 @@ Round 1's list is the start for the rest; pass P6 says which of its lines still 
 Filled at the close, in round 1's form. As of 2026-12-22, besides the units and passes [Coverage](#coverage) shows as
 left:
 
+- **Untested changes:** SEC-WEB-203 and SEC-WEB-204 were made from reading alone; a person checks an ordinary password
+  change, a second-factor sign-in and an error page before the release.
 - **The final pin**, after the fixes below, and the second check (P8) of every entry here by someone who did not write it.
 - **For the reading units:** the MySQL driver's `transmute` of a lifetime (E5); a group name used as a permission in
   mr-boss's `PriceNotices.js` and mr-pass's `ReportEvidence.js` (D19); `eventUrl` in invitations, and how an inbox matches
@@ -652,24 +654,24 @@ left:
 As of 2026-12-22; filled at the close with a second table of both reviews together. All are fixed or kept as their row
 says.
 
-| Area | High | Medium | Low | All |
-| --- | ---: | ---: | ---: | ---: |
-| CLI | | | 1 | 1 |
-| CLU | | | 1 | 1 |
-| DEV | | 2 | | 2 |
-| FIL | | | 1 | 1 |
-| GIT | | | 1 | 1 |
-| OUT | 1 | 2 | 1 | 4 |
-| SCR | | | 1 | 1 |
-| SUP | | 3 | | 3 |
-| WEB | | 1 | 1 | 2 |
-| **All** | **1** | **8** | **7** | **16** |
+| Area | Critical | High | Medium | Low | All |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CLI | | | | 1 | 1 |
+| CLU | | | | 1 | 1 |
+| DEV | | | 2 | | 2 |
+| FIL | | | | 1 | 1 |
+| GIT | | | | 1 | 1 |
+| OUT | | 1 | 2 | 1 | 4 |
+| SCR | | | | 1 | 1 |
+| SUP | | | 3 | | 3 |
+| WEB | 1 | 1 | 1 | 1 | 4 |
+| **All** | **1** | **2** | **8** | **7** | **18** |
 
 SEC-AI-103 to 109, found by the Assist presenter's own security pass, are listed below and not counted.
 
 ## Findings by area
 
-Filled by the area writers, in round 1's columns. Each fix has a regression test, named in its commit.
+Filled by the area writers, in round 1's columns. Each fix has a regression test, named in its commit, unless its row says it is untested.
 
 | ID | Location | Finding | Severity | Status |
 | --- | --- | --- | --- | --- |
@@ -689,6 +691,8 @@ Filled by the area writers, in round 1's columns. Each fix has a regression test
 | SEC-SUP-203 | `scripts/moq/release.sh`, [Downloads](../docs/Downloads.md) | A download has a checksum from the page it came from and no signature, so who can change one can change both | Medium | fixed: `--sign`, `--check` and how to verify. **Holds once** the owner's public key is in `docs/release-signers` |
 | SEC-WEB-201 | `moqui-host/src/guard.rs` | A production server reached directly has no limit for each client, on sign-ins or requests, and nothing says so: three proofs failed on `MoquiDemoConf.xml` | Medium | fixed: a warning at start, an item under Needs attention, on in `MoquiDemoConf.xml` (decision 18) |
 | SEC-WEB-202 | `moqui-core/src/web/address.rs` | With `client-ip-header` set and no `trusted-proxies`, any caller names itself loopback, which no limit counts | Low | fixed: a peer elsewhere cannot name a loopback address |
+| SEC-WEB-203 | webroot `Login.xml` `changePassword` | The sign-in after a password change rested on a name the request could also set, not only on the service's answer | Critical | fixed 2026-12-22, **an untested change**: found by reading, not reproduced, no test written or run for it. The second-factor checks of `Login.xml`, `SecondFactor.xml` and `rest.xml` clear their result before the call too |
+| SEC-WEB-204 | webroot `error/*.xml` | The five error screens write `errorCode` without encoding it | High | fixed 2026-12-22, **an untested change**: encoded in all five, no test written or run for the fix |
 | SEC-AI-103, -105, -107, -109 | The presenter ([Attack-Surface-AI](../docs/security/Attack-Surface-AI.md)) | Outside a content session's fence; a removed director; a page's title unwrapped; handshakes held open | | fixed, December 2026 |
 | SEC-AI-104 | The browser worker's link | `ws://` carries the token in the clear | | kept by decision until after 0.1.0; a readiness check warns |
 | SEC-AI-106, -108 | The content tab's popups; the call tab's session | WebRTC outside the proxy; the call tab's session not held to its page | | -108 fixed in part; the rest deferred with the external web (AP5) |
