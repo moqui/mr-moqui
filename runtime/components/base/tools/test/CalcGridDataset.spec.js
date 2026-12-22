@@ -32,7 +32,7 @@ function as(user, verbNoun, parameters) {
         ec.message.clearErrors()
         return {out, errors}
     } finally {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
     }
 }
 const source = (datasetId) => ({type: "dataset", datasetId, query: range})
@@ -121,7 +121,7 @@ feature("each reader's data sheet holds the documents of their groups; their sco
         let stored = []
         try {
             stored = Array.from(call(R + "get#Definition", {definitionId: "cgds-doc"}).definition.body.dataSheets[0].columns || [])
-        } finally { login("john.doe") }
+        } finally { assert.ok(ec.user.internalLoginUser("john.doe")) }
         as("ann", "close#CalcDocument", {roomId: ann.out.roomId})
         const annDoc = as("ann", "open#CalcDocument", {definitionId: "cgds-doc"})
         const ottoDoc = as("otto", "open#CalcDocument", {definitionId: "cgds-doc"})
@@ -131,7 +131,11 @@ feature("each reader's data sheet holds the documents of their groups; their sco
         for (const [user, opened] of [["ann", annDoc], ["otto", ottoDoc]]) as(user, "close#CalcDocument", {roomId: opened.out.roomId})
         // the document is its author's to delete
         ec.user.internalLoginUser(users.ann.username)
-        try { call(R + "delete#Definition", {definitionId: "cgds-doc"}) } finally { login("john.doe") }
+        try {
+            call(R + "delete#Definition", {definitionId: "cgds-doc"})
+        } finally {
+            assert.ok(ec.user.internalLoginUser("john.doe"))
+        }
         const sheet = (ann.out.sheets || [])[0] || {}
         return {ann, annTexts, saved, stored, annDoc, ottoDoc, ottoTexts, scopes, sheet}
     },

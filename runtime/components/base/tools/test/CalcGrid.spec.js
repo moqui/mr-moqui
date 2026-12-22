@@ -92,7 +92,7 @@ feature("an entity opens as the data sheet of a workbook, read a rectangle at a 
         const outsider = ec.service.sync().name("org.moqui.calc.CalcServices.get#CalcCells").parameters({roomId, sheet: 0, row: 1, column: 1, width: 3, height: 3}).disableAuthz().call() || {}
         const others = {blockJson: outsider.blockJson, errors: ec.message.getErrorsString()}
         ec.message.clearErrors()
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         call("calcClose", {roomId}, "post")
         const closed = call("calcCells", {roomId, sheet: 0, row: 1, column: 1, width: 3, height: 3})
         return {opened, sheet, cells, texts, tooMany, exported, others, closed, preview}
@@ -225,7 +225,7 @@ feature("CalcGrid in Dashboards: an administrator has the Tools app's own access
         try { scheduling = JSON.parse(String(ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").render("apps/dashboards/CalcGrid/calcAccess", {}, null).output || "")) } catch (e) { scheduling = {} }
         ec.user.internalLoginUser(OUTSIDER)
         const outsider = ec.resource.script("component://tools/template/CalcGrid.js").access()
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         // the screen's terminal render, its list and a sheet, is crates/moqui-host's monitor_tui test's
         ec.message.clearErrors()
         return {access, entityNames, opened, cellTexts, underProfile, notHeld, slowAt, scheduling, outsider}
@@ -967,7 +967,15 @@ feature("a share taken away ends the other person's open editing and frames at o
             ec.message.clearErrors()
             return read
         }
-        const asPeer = body => { ec.user.internalLoginUser(PEER); try { return body() } finally { ec.message.clearErrors(); login("john.doe") } }
+        const asPeer = body => {
+            ec.user.internalLoginUser(PEER)
+            try {
+                return body()
+            } finally {
+                ec.message.clearErrors()
+                assert.ok(ec.user.internalLoginUser("john.doe"))
+            }
+        }
         const out = {saved, owner}
         // a dashboard of the other person's with the range on it: rendered, its range panel's refusal is that panel's
         const board = "spec-calcgrid-revoke-board"

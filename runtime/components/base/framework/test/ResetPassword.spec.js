@@ -81,8 +81,7 @@ function mailedTo(userId) {
         const message = Array.from(capture.getMessages()).find((sent) => Array.from(sent.toList).includes(email(userId)))
         const found = message && /reset password has been set to: ([A-Za-z0-9_-]+)/.exec(`${message.bodyText} ${message.body}`)
         if (found) return found[1]
-        const pause = Date.now() + 20
-        while (Date.now() < pause) { /* look again shortly */ }
+        sleep(20)
     }
     return null
 }

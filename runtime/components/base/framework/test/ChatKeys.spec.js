@@ -60,8 +60,7 @@ function waitFor(test, millis) {
     const deadline = Date.now() + millis
     while (Date.now() < deadline) {
         if (test()) return true
-        const pause = Date.now() + 50
-        while (Date.now() < pause) { /* look again shortly */ }
+        sleep(50)
     }
     return test()
 }
@@ -468,10 +467,17 @@ feature("a revoke of a device with keys needs a recent sign-in, refused with the
         const confirmed = as(null, "org.moqui.sso.RecentAuthServices.reauthenticate#User", {password: PASSWORD})
         const checkAfter = as(null, "org.moqui.sso.RecentAuthServices.check#RecentAuth", {})
         const allowed = as(null, "revoke#ChatDevice", {deviceId: doomed})
-        // a sign-in older than the age asked is not recent
-        const pause = Date.now() + 1100
-        while (Date.now() < pause) { /* let a second pass */ }
-        const aged = as(null, "org.moqui.sso.RecentAuthServices.check#RecentAuth", {maxAgeSeconds: 1})
+        // Age the actual reauthentication stamp (user/login.rs), keeping its user. It must still pass the default age.
+        const session = ec.web.sessionAttributes
+        const stamp = session.moquiLastAuth
+        let aged
+        try {
+            session.moquiLastAuth = stamp.replace(/^\d+/, millis => String(Number(millis) - 2000))
+            assert.ok(as(null, "org.moqui.sso.RecentAuthServices.check#RecentAuth", {}).recent)
+            aged = as(null, "org.moqui.sso.RecentAuthServices.check#RecentAuth", {maxAgeSeconds: 1})
+        } finally {
+            session.moquiLastAuth = stamp
+        }
         // another user's internal login does not take B's recent sign-in
         const otherUser = as(A, "org.moqui.sso.RecentAuthServices.check#RecentAuth", {})
         return {refused, stillThere, bareRevoked, check, wrong, confirmed, checkAfter, allowed, aged, otherUser}

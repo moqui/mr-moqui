@@ -67,7 +67,7 @@ feature("an instance's page shows its secret bindings and its provision preview"
             environmentId: "SPEC_HI_ENV", instanceName: "spec-hi-pg", hostPort: "25499" })
         ec.user.internalLoginUser("spec.hi.holder")
         const res = ec.screen.makeTest().rootScreen("component://tools/screen/System.xml").renderMode("html")
-            .render("Instances/InstanceDetail", { appInstanceId: "spec-hi-pg" }, null)
+            .render("Instances/InstanceDetail", {appInstanceId: "spec-hi-pg", lastStandalone: true}, null)
         const out = { created: created.error, errors: res.errorMessages.join(" "), output: String(res.output || "") }
         ec.message.clearErrors()
         ec.user.logoutUser()
@@ -86,7 +86,7 @@ feature("an instance's page shows its secret bindings and its provision preview"
 
 feature("the generic tools do not write an InstanceImage, whose kind and registry decide what runs", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const res = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").render("Data/Browse/AutoEdit/AutoEditMaster/update",
             { aen: "moqui.server.instance.InstanceImage", instanceImageId: "SPEC_HI_IMAGE", imageName: "spec/hi:1", registryLogin: "Y" }, "post")
         ec.message.clearErrors()
@@ -192,7 +192,7 @@ feature("a service job's entity-auto run of a refused entity is refused, no gene
         make("moqui.service.job.ServiceJobParameter", { jobName: "SPEC_HI_JOB", parameterName: "hostTypeId", parameterValue: "SPEC_HI_JOB_HOST" })
         ec.artifactExecution.enableAuthz()
         // an administrator's run now, as System › Operations' runJobNow starts it (whose screen reads the job)
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         ec.artifactExecution.disableAuthz()
         const refusedRun = ec.service.job("SPEC_HI_JOB").run()
         const seedRun = ec.service.job("clean_ChatChanges_daily").run()
@@ -200,7 +200,7 @@ feature("a service job's entity-auto run of a refused entity is refused, no gene
         const runOf = (jobRunId) => ec.entity.find("moqui.service.job.ServiceJobRun").condition("jobRunId", jobRunId).useCache(false).one()
         const ended = (jobRunId) => runOf(jobRunId)?.endTime != null
         const until = Date.now() + 20000
-        while (Date.now() < until && !(ended(refusedRun) && ended(seedRun))) ec.factory.waitWorkerPoolEmpty(1)
+        while (Date.now() < until && !(ended(refusedRun) && ended(seedRun))) sleep(20)
         ec.artifactExecution.enableAuthz()
         const res = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").render("Data/Browse/AutoEdit/AutoEditMaster/update",
             { aen: "moqui.service.job.ServiceJob", jobName: "SPEC_HI_JOB", serviceName: "create#moqui.basic.EnumerationType" }, "post")

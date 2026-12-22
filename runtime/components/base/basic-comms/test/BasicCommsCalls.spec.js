@@ -137,7 +137,7 @@ feature("a user with no party calls john.doe and he answers, through the Calls t
         const caps = request(root, "Calls/capabilities", {}, null)
         const started = post(root, "startCall", {calleeUserIdList: john(), video: "true"})
         callId = started.json.callSessionId
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const ringing = request(root, "Calls/activeCalls", {}, null)
         const answered = post(root, "answerCall", {callSessionId: callId})
         const history = request(root, "Calls/History", {}, null)
@@ -168,7 +168,7 @@ feature("a user who is not in the call is refused what works for john.doe, throu
             move: post(r, "moveCall", {callSessionId: callId}).json,
             hold: post(r, "holdOwnLeg", {callSessionId: callId}).json
         }))
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const allowed = roots.map(r => request(r, "Calls/callState", {callSessionId: callId}, null).json)
         return {refused, allowed}
     },
@@ -214,7 +214,7 @@ function captionService(verb, parameters) {
 // (transcriptAllowed false), and a member asking to keep a transcript is refused.
 feature("a person on hold, captions off with Turn on, and a member's view without the Transcript menu", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const held = post(root, "holdOwnLeg", {callSessionId: callId}).json
         return withConf("calls/captions@enabled", "true", () => ({
             held,
@@ -266,7 +266,7 @@ feature("the terminal twin shows the call, its captions, a kept transcript's not
             ec.message.clearErrors()
             assist("N")
             sys(() => ec.entity.find("moqui.call.CallAssistLook").condition("callSessionId", callId).deleteAll())
-            login("john.doe")
+            assert.ok(ec.user.internalLoginUser("john.doe"))
             tui("withdrawTranscript")
             const withdrawn = consent()
             tui("ackTranscript")
@@ -305,7 +305,7 @@ feature("the terminal twin shows the call, its captions, a kept transcript's not
 
 feature("john leaves the call through the terminal twin, which ends it", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         request(root, "Calls/CallTui/leave", {callSessionId: callId}, "post")
         return {after: request(root, "Calls/callState", {callSessionId: callId}, null).json}
     },
@@ -329,7 +329,7 @@ feature("an end-to-end encrypted call through the transitions: john's view of it
         ec.user.internalLoginUser("basic.comms.caller")
         const started = post(root, "startCall", {calleeUserIdList: johnId, video: "true", requireE2ee: "true"})
         const encryptedId = started.json.callSessionId
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         // the call as john's views read it (get#Call): the terminal twin's encrypted state is its render's, checked once above
         const view = request(root, "Calls/callState", {callSessionId: encryptedId}, null).json
         const plainly = post(root, "answerCall", {callSessionId: encryptedId})
@@ -368,7 +368,7 @@ feature("an end-to-end encrypted call through the transitions: john's view of it
 
 feature("History has Call links, and the Meetings of an app's meetings-source through either mount", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const own = request(root, "Calls/History", {}, null)
         const app = bossInstalled ? request(bossRoot, "Calls/History", {}, null) : null
         const meetings = sys(() => call("org.moqui.ui.ShellServices.call#Providers", {hook: "meetings-source",
@@ -422,7 +422,7 @@ feature("Recordings lists a recording for its owner, and its file is nothing for
         ec.user.internalLoginUser("basic.comms.call.stranger")
         const stranger = request(root, "Calls/Recordings/recordingFile", file, null)
         const strangerList = request(root, "Calls/Recordings/recordings", {}, null).json
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const member = request(root, "Calls/Recordings/recordingFile", file, null)
         return {list, tuiText, owner, rangedOut, stranger, strangerList, member}
     },

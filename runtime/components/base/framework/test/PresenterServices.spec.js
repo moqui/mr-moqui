@@ -80,7 +80,7 @@ spec({
         })
     },
     cleanupSpec() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         removeAll()
         sys(() => ec.entity.find("moqui.security.UserGroupMember").condition({userGroupId: "ADMIN", userId: HOST}).deleteAll())
     }
@@ -88,9 +88,13 @@ spec({
 
 feature("a presenter profile needs a chat user and a run-as service user whose own groups only view", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const base = {agentId: PROFILE, agentName: "Presenter spec", surfaces: "presenter,chat", chatUserId: CHAT}
-        const store = fields => { const out = as("JOHN_DOE", STORE, Object.assign({}, base, fields)); login("john.doe"); return out }
+        const store = fields => {
+            const out = as("JOHN_DOE", STORE, Object.assign({}, base, fields))
+            assert.ok(ec.user.internalLoginUser("john.doe"))
+            return out
+        }
         return {
             password: store({runAsUserId: RUNAS_PW}),
             writer: store({runAsUserId: RUNAS_W}),
