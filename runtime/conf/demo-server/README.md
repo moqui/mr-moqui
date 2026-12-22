@@ -23,6 +23,7 @@ and the proxy's settings, and names the project's hosts.
 | `Containerfile`, `entrypoint.sh` | The image: a release archive, the demo component and Chromium for PDF; the entrypoint makes the seal and opens it |
 | `compose.yml`, `reset.sh` | The container, and a new one in its place with the demo as it first was |
 | `build.sh`, `deploy.sh` | Make the image from a published release, and put it on the server |
+| `overlays-<version>.txt` | The files laid over that release, newer than it |
 | `check.py`, `check-privacy.sh` | The pages the web site links to and what must be off; and no visitor's address kept |
 
 ## A new release on the demo server
@@ -38,7 +39,9 @@ cd runtime/conf/demo-server
 ```
 
 `--overlay runtime/<path>` on `build.sh` takes what was committed here since the release, in this repository or a
-component's, for files the server reads from the runtime (screens, scripts, styles, data), not for Rust code. A reset
+component's, for files the server reads from the runtime (screens, scripts, styles, data), not for Rust code. The
+overlays that stay belong in `overlays-<version>.txt`, which `build.sh` reads: an image built without them takes them off
+the demo (`docker inspect -f '{{.Config.Labels.overlays}}' moqui-mr-demo:latest` shows an image's). A reset
 takes about 80 seconds on the server's 4 cores, when the demo does not answer.
 
 ## The server, once

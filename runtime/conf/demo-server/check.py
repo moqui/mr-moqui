@@ -93,11 +93,11 @@ for page, shown in COMMUNITY_PAGES.items():
     check(f"Community {page} has no sign-in", "/account/" not in text)
 # what a visitor types is refused, by the shortest way to a post's text (the demo component's README, The public sites)
 TOPIC, TYPED = "Capsule stuck between floors", "Typed by a visitor"
-status, _, text = get(APPS, "/rest/s1/mantle/communicationEvents?" + urllib.parse.urlencode({"subject": TOPIC}))
+status, _, text = get(APPS, "/rest/s1/mantle/parties/communicationEvents?" + urllib.parse.urlencode({"subject": TOPIC}))
 posts = [row["communicationEventId"] for row in json.loads(text) if row.get("subject") == TOPIC] if status == 200 else []
 check("the topic is found over REST", posts, f"{status} {text[:80]}")
 for post in posts[:1]:
-    status, _, text = get(APPS, f"/rest/s1/mantle/communicationEvents/{post}", json.dumps({"subject": TYPED}), api, "PATCH")
+    status, _, text = get(APPS, f"/rest/s1/mantle/parties/communicationEvents/{post}", json.dumps({"subject": TYPED}), api, "PATCH")
     check("a visitor's own text in a post is refused", status >= 400 and "public sites" in text, f"{status} {text[:200]}")
 status, _, text = get(COMMUNITY, "/forum")
 check("and does not show", TOPIC in text and TYPED not in text, status)
