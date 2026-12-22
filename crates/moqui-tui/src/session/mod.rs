@@ -36,6 +36,7 @@ use crate::state::{Confirm, Edits, Finished, Lanes, Purpose, Request, Then};
 
 mod assist;
 mod assist_auto;
+mod assist_documents;
 mod assist_modes;
 mod dynamic;
 mod lists;

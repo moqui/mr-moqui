@@ -144,10 +144,16 @@ impl Named {
         if field("contentType").starts_with("image/") && !target.sees_images() {
             return Err(send::blind(target));
         }
-        let bytes = factory
+        use std::io::Read as _;
+        let opened = factory
             .resource()
-            .location_bytes(&field("location"))?
+            .open(&field("location"))?
             .ok_or_else(|| Error::new(format!("{} could not be read", self.path)))?;
+        let mut bytes = Vec::new();
+        moqui_core::resource::source::SourceReader::from(opened.source, 0)
+            .take(MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| Error::new(format!("cannot read file: {e}")))?;
         fits(bytes.len() as u64)?;
         Ok(Given {
             name: field("name"),
@@ -176,6 +182,31 @@ pub(crate) fn read(
             None => return Ok(None),
         },
     };
+    let ext = opened
+        .name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !opened.bytes.starts_with(b"%PDF")
+        && (moqui_core::document::office_text(&ext)
+            || matches!(
+                ext.as_str(),
+                "xlsx" | "xlsm" | "xlsb" | "ods" | "csv" | "tsv" | "txt" | "md" | "json" | "xml" | "html"
+            ))
+    {
+        if !input["pages"].is_null() {
+            return Err(Error::new("pages is for a PDF only"));
+        }
+        let text = moqui_core::document::extracted_text(&opened.name, "", &opened.bytes, MAX_TEXT)
+            .map_err(|reason| Error::new(format!("Document could not be read: {reason}")))?;
+        if text.trim().is_empty() {
+            return Err(Error::new("Document has no extractable text"));
+        }
+        return Ok(Some(Read {
+            text,
+            images: Vec::new(),
+        }));
+    }
     let sees = target.sees_images();
     if !sees && !opened.bytes.starts_with(b"%PDF") {
         return Err(send::blind(target));

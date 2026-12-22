@@ -91,6 +91,11 @@ pub enum Command {
     Back,
     /// `/grants`: the documents the agent may change without asking, and their end.
     Grants,
+    /// A typed document source, a drive path, a file search and a citation to re-open.
+    Document(String),
+    File(String),
+    Files(String),
+    Cite(String),
     New,
     Help,
 }
@@ -108,6 +113,10 @@ impl Command {
             "back" => Some(Command::Back),
             "grants" => Some(Command::Grants),
             "new" => Some(Command::New),
+            "document" => Some(Command::Document(argument)),
+            "file" => Some(Command::File(argument)),
+            "files" => Some(Command::Files(argument)),
+            "cite" => Some(Command::Cite(argument)),
             "help" => Some(Command::Help),
             _ => None,
         }
@@ -126,7 +135,7 @@ pub fn help(modes: &[String]) -> String {
         };
         format!("/plan [text] · /mode {} · {allow}", modes.join("|"))
     };
-    format!("{modes}/back · /grants · /new · /help")
+    format!("{modes}/back · /grants · /new · /help · /files [search] · /file DRIVE PATH · /document JSON · /cite REF")
 }
 
 /// The conversation's newest plan, as the server has it.

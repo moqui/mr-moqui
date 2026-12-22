@@ -197,12 +197,24 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <transition name="documentFiles" method="post" read-only="true" begin-transaction="false">
+        <actions><script><![CDATA[
+            const result = ec.user.userId && ec.service.sync().name("org.moqui.resource.DocumentSourceServices.find#DocumentFiles")
+                .parameter("text", context.text || "").call()
+            ec.web.sendJsonResponse({files: result?.files || []})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="queued" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'queued').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
     <transition name="attachments" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'attachments').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="document" method="get" read-only="true" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'document').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
     <transition name="attachment" method="get" read-only="true" begin-transaction="false">

@@ -104,7 +104,14 @@ impl Room {
                 ("chatRoomId", &self.id),
                 ("location", &location),
                 ("fileName", name),
-                ("contentType", "image/png"),
+                (
+                    "contentType",
+                    if name.ends_with(".txt") {
+                        "text/plain"
+                    } else {
+                        "image/png"
+                    },
+                ),
                 ("fileSize", &size),
                 ("uploadedByUserId", user),
             ];
@@ -405,4 +412,23 @@ fn a_room_is_told_once_that_the_model_sees_no_pictures() {
     assert_eq!(lines.count(), 1, "{said:?}");
     let kept = room.bed.facade.find(ARTIFACT).unwrap().disable_authz().count().unwrap();
     assert_eq!(kept, 0, "nothing is stored that nobody sees");
+}
+
+#[test]
+fn replying_can_link_a_document_until_the_message_is_deleted() {
+    let room = room("documents");
+    let _entered = room.bed.ctx.enter();
+    let seq = room.send(
+        "ann",
+        "see attached",
+        false,
+        &[("notes.txt", b"never inline".to_vec())],
+        &[],
+    );
+    let parts = room.given(seq).parts;
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0]["document"], "chat");
+    assert!(!parts[0].to_string().contains("never inline"));
+    room.set(EVENT, Some(seq), &[("redactedDate", moqui_core::user::stamp_value(1))]);
+    assert!(room.given(seq).parts.is_empty());
 }

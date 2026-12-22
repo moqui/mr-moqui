@@ -59,6 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <entity-find entity-name="moqui.entity.document.DataDocument"><order-by field-name="dataDocumentId"/></entity-find>
                     </entity-options></drop-down></default-field></field>
                 <field name="instructions"><default-field><text-area rows="6" cols="80"/></default-field></field>
+                <field name="documentsJson"><default-field title="Document sources (JSON)" tooltip="Optional list of document selections. Each run opens the files as the run-as user."><text-area rows="3" cols="80"/></default-field></field>
                 <field name="runAsUserId"><default-field title="Runs As" tooltip="Else the agent's run-as user"><text-line size="20"/></default-field></field>
                 <field name="batchSeconds"><default-field title="Batch Window" tooltip="Seconds the events of a record-change trigger gather into one run; 0 runs at once"><text-line size="6"/></default-field></field>
                 <field name="maxBatchEvents"><default-field title="Events per Run" tooltip="50 when empty"><text-line size="6"/></default-field></field>

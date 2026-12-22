@@ -25276,6 +25276,7 @@ module.exports = {
         };
     },
     computed: {
+        canAskAssist() { return !!(moqui.assist?.addDocument && moqui.assist.featureOn('documents')); },
         self() { return this; },
         // the desktop client's server out of reach (moqui.connection; never on the web): what needs it says so
         noConnection() { return !!(moqui.connection && moqui.connection.offline); },
@@ -25540,6 +25541,9 @@ module.exports = {
         pane() { this.$nextTick(() => this.measure()); }
     },
     methods: {
+        askAttachment(message, file) {
+            moqui.assist.addDocument({ kind: 'mail', store: message.store, attachmentId: String(file.id) }, file.name);
+        },
         t,
         fill,
         // ---- paths ----
@@ -30525,9 +30529,31 @@ module.exports = {
                                                                     ]),
                                                                     _: 2
                                                                   }, 1032, ["icon", "onClick"]),
-                                                                  (_ctx.hasDrive)
+                                                                  (_ctx.canAskAssist)
                                                                     ? (_openBlock(), _createBlock(_component_q_btn, {
                                                                         key: 0,
+                                                                        flat: "",
+                                                                        round: "",
+                                                                        dense: "",
+                                                                        size: "sm",
+                                                                        icon: "sym_o_auto_awesome",
+                                                                        "aria-label": _ctx.t('Ask Assist'),
+                                                                        onClick: $event => (_ctx.askAttachment(item.message, file))
+                                                                      }, {
+                                                                        default: _withCtx(() => [
+                                                                          _createVNode(_component_q_tooltip, null, {
+                                                                            default: _withCtx(() => [
+                                                                              _createTextVNode(_toDisplayString(_ctx.t('Ask Assist')) + " · " + _toDisplayString(file.name), 1)
+                                                                            ]),
+                                                                            _: 2
+                                                                          }, 1024)
+                                                                        ]),
+                                                                        _: 2
+                                                                      }, 1032, ["aria-label", "onClick"]))
+                                                                    : _createCommentVNode("", true),
+                                                                  (_ctx.hasDrive)
+                                                                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                                                                        key: 1,
                                                                         flat: "",
                                                                         round: "",
                                                                         dense: "",

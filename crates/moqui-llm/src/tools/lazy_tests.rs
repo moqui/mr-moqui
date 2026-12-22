@@ -334,6 +334,9 @@ fn the_catalog_holds_exposed_services_and_unpinned_add_on_tools_never_the_tool_l
     assert_eq!(
         classes,
         [
+            ("document_info", Classification::Read),
+            ("document_read", Classification::Read),
+            ("document_search", Classification::Read),
             ("enum_delete", Classification::Destructive),
             ("enum_find", Classification::Read),
             ("enum_sneaky", Classification::Read),
@@ -364,7 +367,7 @@ fn the_catalog_holds_exposed_services_and_unpinned_add_on_tools_never_the_tool_l
     assert!(
         !plain
             .iter()
-            .any(|name| name.starts_with("enum_") || name == "test_lazy"),
+            .any(|name| name.starts_with("enum_") || name.starts_with("document_") || name == "test_lazy"),
         "{plain:?}"
     );
     for variant in [PromptVariant::Standard, PromptVariant::Small] {

@@ -1742,6 +1742,7 @@ fn the_drawer_extras_over_http_on_postgres() {
         "{boot}"
     );
     assert_eq!(boot["limits"]["maxAttachments"], 5, "{boot}");
+    assert_eq!(features["documents"], true, "{boot}");
     assert_eq!(boot["memory"]["preference"], true, "{boot}");
     let (_, ann_boot) = ann.get("bootstrap", "");
     assert_eq!(ann_boot["features"]["saveSkill"], false, "ann has no AgentSkillAuthor");
@@ -1757,11 +1758,25 @@ fn the_drawer_extras_over_http_on_postgres() {
         &[],
     );
     assert_eq!(status, 415, "{refused}");
-    let (status, refused) = john.post_file("attachments", "file", "a.zip", "application/zip", "PK..", &[]);
+    let (status, refused) = john.post_file(
+        "attachments",
+        "file",
+        "a.7z",
+        "application/x-7z-compressed",
+        "7z..",
+        &[],
+    );
     assert!(
         status == 400 && str_of(&refused["errors"]).contains("cannot be attached"),
         "{refused}"
     );
+    // ZIP is a document container. Uploading one never presents the raw bytes as plain text.
+    let mut empty_zip = [0_u8; 22];
+    empty_zip[..4].copy_from_slice(b"PK\x05\x06");
+    let (status, archive) = john.post_file("attachments", "file", "a.zip", "application/zip", empty_zip, &[]);
+    assert_eq!(status, 200, "{archive}");
+    assert_eq!(archive["readable"], false, "{archive}");
+    assert_eq!(archive["mediaType"], "application/zip", "{archive}");
     let (status, file) = john.post_file(
         "attachments",
         "file",

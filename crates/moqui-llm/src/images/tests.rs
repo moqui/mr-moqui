@@ -647,3 +647,68 @@ fn a_pdf_without_a_browser_says_what_to_do() {
     assert_eq!(read(USER).unwrap_err().code, "no_pdf_reader");
     assert!(read("another").unwrap().is_none());
 }
+
+/// Exercise the actual catalog, result writer, and next provider request. Document bodies are ephemeral.
+#[test]
+fn document_read_reaches_the_model_once_and_only_the_receipt_is_replayed() {
+    let bed = bed("document", "");
+    let _entered = bed.ctx.enter();
+    let conversation = turn(&bed, None, &json!({}));
+    let upload = crate::assist::files::attach(
+        bed.factory.resource(),
+        &bed.facade,
+        USER,
+        Some(&conversation),
+        "values.txt",
+        "text/plain",
+        b"test-value-852",
+    )
+    .unwrap();
+    let field = upload["ref"].as_str().unwrap();
+    {
+        let open = |user: &str, id: &str, reference: &str| {
+            crate::assist::documents::open(&bed.facade, user, id, reference, None, false)
+        };
+        assert!(open(USER, &conversation, field).is_err(), "unsent draft");
+        assert!(open(USER, &conversation, &field.replacen('F', "D", 1)).is_err());
+        assert!(open(USER, "other", field).is_err());
+        assert!(open("other", &conversation, field).is_err());
+    }
+    let result = Step::Tool {
+        id: "read-file".into(),
+        name: "run_tool".into(),
+        arguments: json!({"name":"document_read", "parameters":{"ref":field}}).to_string(),
+        pieces: 1,
+    };
+    let answer = || fake::Reply::steps(vec![Step::Text("Done.".into()), Step::Finish("stop".into())]);
+    fake::script(
+        &bed.endpoint,
+        vec![
+            fake::Reply::steps(vec![result, Step::Finish("tool_calls".into())]),
+            answer(),
+            answer(),
+        ],
+    );
+    let send = |attachments| {
+        let request = StartRequest {
+            user_id: USER.into(),
+            text: "Look again".into(),
+            conversation_id: Some(conversation.clone()),
+            attachments,
+            ..StartRequest::default()
+        };
+        let started = start_run(&bed.factory, &request).unwrap();
+        assert_eq!(
+            wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+            RunState::Completed
+        );
+        fake::requests(&bed.endpoint).last().unwrap()["messages"].to_string()
+    };
+    let body = send(vec![upload]);
+    assert!(body.contains("test-value-852"), "{body}");
+    let history = send(vec![]);
+    assert!(
+        history.contains("documentRef") && !history.contains("test-value-852"),
+        "{history}"
+    );
+}

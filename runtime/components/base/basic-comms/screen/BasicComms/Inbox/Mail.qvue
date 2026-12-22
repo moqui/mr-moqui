@@ -537,6 +537,8 @@ along with this software (see the LICENSE.md file). If not, see
                                             <q-chip dense square clickable :icon="fileIcon(file)" class="m-tonal q-ml-none"
                                                     @click="openAttachment(item.message, file)">{{file.name}}<span v-if="file.size" class="m-muted q-ml-xs">{{sizeText(file.size)}}</span>
                                                 <q-tooltip>{{t('Download')}} {{file.name}}</q-tooltip></q-chip>
+                                            <q-btn v-if="canAskAssist" flat round dense size="sm" icon="sym_o_auto_awesome" :aria-label="t('Ask Assist')"
+                                                    @click="askAttachment(item.message, file)"><q-tooltip>{{t('Ask Assist')}} · {{file.name}}</q-tooltip></q-btn>
                                             <q-btn v-if="hasDrive" flat round dense size="sm" icon="sym_o_drive_folder_upload" :aria-label="t('Save to Files')"
                                                     @click="openSaveFiles(item.message, file)"><q-tooltip>{{t('Save to Files')}}</q-tooltip></q-btn>
                                         </span>
@@ -994,6 +996,7 @@ module.exports = {
         };
     },
     computed: {
+        canAskAssist() { return !!(moqui.assist?.addDocument && moqui.assist.featureOn('documents')); },
         self() { return this; },
         // the desktop client's server out of reach (moqui.connection; never on the web): what needs it says so
         noConnection() { return !!(moqui.connection && moqui.connection.offline); },
@@ -1258,6 +1261,9 @@ module.exports = {
         pane() { this.$nextTick(() => this.measure()); }
     },
     methods: {
+        askAttachment(message, file) {
+            moqui.assist.addDocument({ kind: 'mail', store: message.store, attachmentId: String(file.id) }, file.name);
+        },
         t,
         fill,
         // ---- paths ----

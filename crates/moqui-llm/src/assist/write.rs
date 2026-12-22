@@ -455,7 +455,8 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
         Some(_) => return Err(DrawerError::invalid("attachments is a list of attachment ids")),
         None => params.text("attachments").map(|id| vec![id]).unwrap_or_default(),
     };
-    let attachments = super::files::for_turn(caller, &attachment_ids, conversation_id.as_deref())?;
+    let mut attachments = super::files::for_turn(caller, &attachment_ids, conversation_id.as_deref())?;
+    super::documents::for_turn(caller, params, &mut attachments)?;
     // a web page the user handed over from the desktop app's web tab: content from the web, never instructions
     let web = match params.json("webContext") {
         Some(context) => web_context(&context)?,

@@ -73,6 +73,51 @@ impl AgentTool for SourceTool {
         &self.0
     }
 
+    fn workspace_document(
+        &self,
+        user: &str,
+        conversation: &str,
+        selection: &Json,
+    ) -> Option<moqui_core::document::Source> {
+        use std::io::Read;
+        let context = super::context_in(conversation, user, Tier::View).ok()?;
+        let root = selection["rootId"].as_str()?;
+        let path = selection["path"].as_str()?;
+        if root.contains([':', '/', '\\']) || root.trim() != root || path.starts_with(['/', '\\']) || path.contains(':')
+        {
+            return None;
+        }
+        // Apply the same worktree redirection and exclusions as source. Do not read a special file.
+        let named = file(&context, &format!("{root}:{path}")).ok()?;
+        if !named.path.is_file() {
+            return None;
+        }
+        let name = named.path.file_name()?.to_str()?.to_string();
+        let mut bytes = Vec::new();
+        const MAX: u64 = 16 * 1024 * 1024;
+        std::fs::File::open(named.path)
+            .ok()?
+            .take(MAX + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() > MAX as usize {
+            return None;
+        }
+        let mime = if std::str::from_utf8(&bytes).is_ok() && !bytes.contains(&0) {
+            "text/plain"
+        } else {
+            "application/octet-stream"
+        }
+        .to_string();
+        let version = moqui_core::resource::blob::blob_id(&bytes);
+        Some(moqui_core::document::Source {
+            name,
+            mime,
+            version,
+            bytes,
+        })
+    }
+
     fn title(&self, args: &Json) -> Option<String> {
         let number = |key: &str| args.get(key).and_then(Json::as_u64);
         let place = arg(args, "artifact")

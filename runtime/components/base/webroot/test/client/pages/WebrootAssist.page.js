@@ -1322,3 +1322,20 @@ test("the canvas's modes: Wide lets the drawer reach 45% of the window, the Canv
         Object.assign(s, saved);
     }
 });
+
+test("linked documents stay separate from uploaded files, including retries, and only receipts link", () => {
+    const source = { kind: "drive", driveId: "personal", path: "prices.xlsx" };
+    const state = assist.emptyState();
+    assist.addOutgoing(state, "m-doc", "compare", [{ fileName: "invoice.pdf", attachmentId: "1" }, { fileName: "prices.xlsx", document: source }]);
+    const item = state.items[0];
+    assert.deepEqual(item.attachmentIds, ["1"]);
+    assert.deepEqual(item.documents, [source]);
+    const turn = assist.turnParams({ text: "compare", attachments: item.attachmentIds, documents: item.documents });
+    assert.equal(assist.callParams(turn).documents, JSON.stringify([source]));
+    const row = { kind: "step", toolCallId: "c", name: "document_read", result: JSON.stringify({ callId: "c", documentRef: "D2",
+        citations: [{ cite: "D2.a.0.0", at: { cells: "B2:B3" } }, { cite: "javascript:unsafe", at: {} }] }) };
+    assert.deepEqual(assist.documentCitations(row).map((c) => c.label), ["D2 · cells B2:B3"]);
+    assert.deepEqual(assist.documentCitations(Object.assign({}, row, { kind: "text" })), []);
+    assert.deepEqual(assist.documentCitations(Object.assign({}, row, { toolCallId: "other" })), []);
+    assert.equal(assist.documentUrl({ kind: "unknown", url: "https://example.org" }), null);
+});

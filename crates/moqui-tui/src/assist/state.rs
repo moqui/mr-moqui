@@ -516,6 +516,16 @@ impl Thread {
                     "text" => Some(Part::Text(text(part, "text"))),
                     // a terminal names a file or an image: the drawer shows it
                     "file" => Some(Part::Text(format!("[attached {}]", text(part, "fileName")))),
+                    "document" => {
+                        let name = text(part, "fileName");
+                        let reason = text(part, "reasonCode");
+                        let reference = text(part, "ref");
+                        Some(Part::Text(if reason.is_empty() {
+                            format!("[{name} · /cite {reference}]")
+                        } else {
+                            format!("[{name} unavailable · {reason}]")
+                        }))
+                    }
                     "tool-call" => Some(Part::Step(Step {
                         tool_call_id: text(part, "toolCallId"),
                         name: text(part, "name"),
@@ -1269,10 +1279,55 @@ fn follow_of(kind: &str, p: &Value) -> Option<Follow> {
     })
 }
 
+/// Show the receipt's locations, never the document body or an arbitrary tool's text.
+fn document_brief(result: &Value) -> Option<String> {
+    let receipt = result.get("text")?.as_str()?.trim_start();
+    if !receipt.starts_with('{') {
+        return None;
+    }
+    let note: Value = serde_json::from_str(receipt).ok()?;
+    let reference = note["documentRef"].as_str()?;
+    if !super::document_reference(reference) || note["callId"].as_str()? != result["toolCallId"].as_str()? {
+        return None;
+    }
+    let citations = note["citations"].as_array()?;
+    let mut parts = vec![format!("/cite {reference}")];
+    for citation in citations.iter().take(3) {
+        let fields = citation["at"].as_object()?;
+        let location = fields
+            .iter()
+            .filter(|(name, value)| {
+                name.len() <= 32
+                    && name.chars().all(|c| c.is_ascii_alphabetic())
+                    && (value.is_number()
+                        || value
+                            .as_array()
+                            .is_some_and(|v| v.len() == 2 && v.iter().all(Value::is_number))
+                        || (matches!(name.as_str(), "cells" | "member" | "section")
+                            && value.as_str().is_some_and(|s| {
+                                s.len() <= 32 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == ':')
+                            })))
+            })
+            .map(|(name, value)| format!("{name} {value}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !location.is_empty() {
+            parts.push(location);
+        }
+    }
+    if citations.len() > 3 || note["moreCitations"] == true {
+        parts.push("…".to_string());
+    }
+    if note["complete"] == false {
+        parts.push("partial".to_string());
+    }
+    Some(parts.join(" · "))
+}
+
 /// The short result of a tool's result, with the names of the images that came with it.
 fn brief_of(result: &Value) -> String {
     let images = list(result, "images").map(|image| format!("image {}", text(image, "name")));
-    let brief = Some(text(result, "brief")).filter(|brief| !brief.is_empty());
+    let brief = document_brief(result).or_else(|| Some(text(result, "brief")).filter(|brief| !brief.is_empty()));
     brief.into_iter().chain(images).collect::<Vec<_>>().join(", ")
 }
 

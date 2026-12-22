@@ -124,8 +124,12 @@ fn gather(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, asked: 
     let mut given = Given::default();
     let mut notes: Vec<String> = Vec::new();
     let mut found: Vec<Source> = Vec::new();
+    let external = crate::chat::external_members(facade, room_id)?;
     for (row, quoted) in sources {
-        let files = pictures_of(facade, room_id, &row)?;
+        let mut files = pictures_of(facade, room_id, &row)?;
+        if external {
+            files.retain(picture);
+        }
         if files.is_empty() {
             continue;
         }
@@ -142,7 +146,11 @@ fn gather(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, asked: 
             )),
         }
     }
-    let count: usize = found.iter().map(|source| source.files.len()).sum();
+    let count = found
+        .iter()
+        .flat_map(|source| source.files.iter())
+        .filter(|file| picture(file))
+        .count();
     if count > 0 && !sees(factory, facade, asked.agent_id) {
         given.blind = true;
         notes.push(format!(
@@ -150,7 +158,10 @@ fn gather(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, asked: 
              once; say so in a few words only when the answer depends on them.]",
             if count == 1 { "picture" } else { "pictures" }
         ));
-        found.clear();
+        for source in &mut found {
+            source.files.retain(|f| !picture(f));
+        }
+        found.retain(|s| !s.files.is_empty());
     }
     let limits = crate::facade(factory).conf().assist.clone();
     let most = usize::try_from(limits.max_attachments).unwrap_or(usize::MAX);
@@ -167,6 +178,18 @@ fn gather(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, asked: 
             names.push(one_line(&own_name, 80));
             if given.parts.len() >= most {
                 left_out += 1;
+                continue;
+            }
+            if !picture(file) {
+                let selection = json!({"kind":"chat","roomId":room_id,"eventSeq":int_of(&source.row,"eventSeq"),"chatAttachmentId":text_of(file,"chatAttachmentId")});
+                if let Some(document) = document_file(factory, file) {
+                    match crate::assist::documents::link(facade, asked.sender, &selection, &document.version) {
+                        Ok(part) => given.parts.push(part),
+                        Err(error) => tracing::error!("chat document could not be linked: {error}"),
+                    }
+                } else {
+                    notes.push("[A file was unavailable or over the attachment limits.]".to_owned());
+                }
                 continue;
             }
             // another person's file is named by its place, and its own name stands with their words
@@ -196,7 +219,7 @@ fn gather(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, asked: 
     Ok(given)
 }
 
-/// The pictures attached to a message, in their order; a sticker is none.
+/// The files attached to a message, in their order; a sticker is none.
 fn pictures_of(facade: &EntityFacade, room_id: &str, message: &EntityValue) -> Result<Vec<EntityValue>, Error> {
     let Some(seq) = int_of(message, "eventSeq") else {
         return Ok(Vec::new());
@@ -209,14 +232,94 @@ fn pictures_of(facade: &EntityFacade, room_id: &str, message: &EntityValue) -> R
         .order_by("attachmentSeq", false)
         .disable_authz()
         .list()?;
-    Ok(files
-        .iter()
-        .filter(|file| {
-            text_of(file, "renditionLocation").is_some()
-                || text_of(file, "contentType").is_some_and(|kind| kind.to_ascii_lowercase().starts_with("image/"))
-        })
-        .cloned()
-        .collect())
+    Ok(files.iter().cloned().collect())
+}
+
+fn picture(file: &EntityValue) -> bool {
+    text_of(file, "renditionLocation").is_some()
+        || text_of(file, "contentType").is_some_and(|s| s.to_ascii_lowercase().starts_with("image/"))
+}
+
+fn document_file(factory: &Arc<ExecutionContextFactory>, file: &EntityValue) -> Option<moqui_core::document::Source> {
+    use std::io::Read as _;
+    let llm = crate::facade(factory);
+    let limits = &llm.conf().assist;
+    let mime = text_of(file, "contentType")?;
+    let name = text_of(file, "fileName")?;
+    if !limits.allows_type(&mime) || picture(file) {
+        return None;
+    }
+    let max = limits.max_attachment_bytes.min(16 * 1024 * 1024);
+    let opened = factory.resource().open(&text_of(file, "location")?).ok()??;
+    let mut bytes = Vec::new();
+    moqui_core::resource::source::SourceReader::from(opened.source, 0)
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > max {
+        return None;
+    }
+    let version = moqui_core::resource::blob::blob_id(&bytes);
+    Some(moqui_core::document::Source {
+        name,
+        mime,
+        version,
+        bytes,
+    })
+}
+
+/// Chat links can only be minted by gather. Recheck both the room and the original message
+/// on every read, even for a reference already used on an earlier turn.
+pub(crate) fn resolve_document(
+    facade: &EntityFacade,
+    user: &str,
+    source: &Json,
+    run: &crate::run::context::RunRef,
+) -> Result<moqui_core::document::Source, &'static str> {
+    let factory = crate::tools::apps::factory().map_err(|_| "unavailable")?;
+    quietly(|| -> Option<_> {
+        let room_id = source["roomId"].as_str()?;
+        let conversation = facade
+            .find(run::CONVERSATION)
+            .ok()?
+            .eq("conversationId", Value::string(&run.conversation_id))
+            .disable_authz()
+            .one()
+            .ok()??;
+        if text_of(&conversation, "chatRoomId").as_deref() != Some(room_id)
+            || crate::chat::member_role(facade, room_id, user).ok()??.is_empty()
+            || crate::chat::external_members(facade, room_id).ok()?
+        {
+            return None;
+        }
+        let room = facade
+            .find("moqui.chat.ChatRoom")
+            .ok()?
+            .eq("chatRoomId", Value::string(room_id))
+            .disable_authz()
+            .one()
+            .ok()??;
+        if text_of(&room, "encrypted").as_deref() == Some("Y") {
+            return None;
+        }
+        let message = facade
+            .find(EVENT)
+            .ok()?
+            .eq("chatRoomId", Value::string(room_id))
+            .eq("eventSeq", Value::I64(source["eventSeq"].as_i64()?))
+            .disable_authz()
+            .one()
+            .ok()??;
+        if kept_back(&room, &message).is_some() {
+            return None;
+        }
+        let file = pictures_of(facade, room_id, &message)
+            .ok()?
+            .into_iter()
+            .find(|file| text_of(file, "chatAttachmentId").as_deref() == source["chatAttachmentId"].as_str())?;
+        document_file(&factory, &file)
+    })
+    .ok_or("unavailable")
 }
 
 /// Why no agent gets the pictures of a message under the room's rules: for the model, or empty when it is told nothing.

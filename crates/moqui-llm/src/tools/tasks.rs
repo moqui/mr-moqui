@@ -361,6 +361,7 @@ impl DelegateTask {
                     "string",
                     "async (default): you go on at once. wait: you go on when it ended",
                 ),
+                Property::optional("documents","array","Explicit linked document refs, e.g. [D7]. The worker must have access and receives new references."),
                 Property::optional(
                     "paths",
                     "array",
@@ -537,7 +538,35 @@ impl AgentTool for DelegateTask {
                         held: giving.writes,
                     },
                 };
-                let begun = match workers::start(&manager_id, &ask, limits_of(ctx)) {
+                let documents = if let Some(refs) = args["documents"].as_array() {
+                    let max = crate::tools::apps::factory()
+                        .ok()
+                        .and_then(|f| usize::try_from(crate::facade(&f).conf().assist.max_attachments).ok())
+                        .unwrap_or_default();
+                    if refs.len() > max
+                        || !matches!(
+                            ctx.surface,
+                            crate::prompt::Surface::Drawer | crate::prompt::Surface::Tui | crate::prompt::Surface::Job
+                        )
+                    {
+                        return with_notes(fails("arguments", "Too many documents or unsupported surface."), &made);
+                    }
+                    match crate::assist::documents::transfer(&facade, &ctx.user.user_id, &conversation_id, refs) {
+                        Ok(parts) => parts,
+                        Err(_) => {
+                            return with_notes(
+                                fails(
+                                    "unavailable",
+                                    "Only linked documents of this conversation may be given to the worker.",
+                                ),
+                                &made,
+                            )
+                        }
+                    }
+                } else {
+                    Vec::new()
+                };
+                let begun = match workers::start_with_documents(&manager_id, &ask, limits_of(ctx), documents) {
                     Ok(begun) => begun,
                     Err(why) => return with_notes(fails("worker", why), &made),
                 };

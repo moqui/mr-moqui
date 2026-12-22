@@ -39,6 +39,7 @@ pub mod data;
 pub mod dates;
 pub mod delegate;
 pub mod discover;
+pub(crate) mod documents;
 pub mod format;
 pub mod lazy;
 pub mod live;
@@ -489,6 +490,16 @@ pub struct ToolInput {
 /// context logged in as the user, a READ under the read fence.
 pub trait AgentTool: Send + Sync {
     fn spec(&self) -> &ToolSpec;
+
+    /// The Dev Assist source tool alone can open a workspace selection in this session's tree.
+    fn workspace_document(
+        &self,
+        _user: &str,
+        _conversation: &str,
+        _selection: &Json,
+    ) -> Option<moqui_core::document::Source> {
+        None
+    }
 
     /// The name an agent's policy rules know it by: its own, or that of a part of a tool which a rule offers alone
     /// ([`data::RESULTS`]).

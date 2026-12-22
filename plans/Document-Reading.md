@@ -1,6 +1,8 @@
 # Reading documents with Assist
 
-**2026-12-21 · Active design and implementation plan.** DR0–DR7 are in scope. No release assigned.
+**2026-12-21 · Design and implementation plan.** See the [service contract](../docs/dev/JS-Framework-Services.md#documentservices),
+[Assist controls](../docs/ai/Assist.md#reading-documents) and [DR7 decision](Document-Legacy-Review.md).
+The sections below describe the design targets. The linked references describe the implemented subset.
 
 A buyer opens an email and asks, “Do the prices on this invoice agree with our price list in Files?” The buyer picks
 the attachment and the workbook. Assist finds the invoice lines on page 2, reads the matching rows of the Prices sheet,
@@ -294,3 +296,18 @@ Follow [Build and Test](../docs/Build-Test.md#before-a-commit) for the changed r
 only when added or changed, or when requested. Whole acceptance suites need permission for each run. Record timing,
 peak memory, bytes expanded and model input size for representative small and near-limit documents separately
 from the regression suite.
+
+### Local measurements
+
+On macOS arm64 with the optimized workspace test profile, the
+`compressed_member_keeps_a_bounded_page` fixture produced the following results. These were single observations
+on highly compressible text. Payload is the serialized result before the Assist wrapper. Times include decoding
+and page construction without compression, transport, source lookup or model calls.
+
+| ZIP bytes | Expanded bytes | Result bytes | Reader time | Coverage |
+| ---: | ---: | ---: | ---: | --- |
+| 128 | 1,024 | 1,303 | 0.21 ms | Complete |
+| 2,071 | 2,000,001 | 11,929 | 7.08 ms | Partial with warning and continuation |
+
+`/usr/bin/time -l` reported a peak footprint of 14.9 MiB and maximum resident size of 24.6 MiB for the
+combined test process. [The legacy format review](Document-Legacy-Review.md) records converter measurements.

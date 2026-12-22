@@ -37,6 +37,7 @@
 mod adjust;
 pub mod audit;
 mod canvas;
+pub(crate) mod documents;
 mod extras;
 pub mod files;
 mod history;
@@ -109,6 +110,7 @@ pub const CALLS: &[&str] = &[
     "queued",
     "attachments",
     "attachment",
+    "document",
     "transcribe",
     "speak",
     "textAction",
@@ -448,6 +450,7 @@ pub fn call(name: &str, params: &Params) -> Answer {
         "feedback" => write::feedback(&caller, params),
         "queued" => extras::queued(&caller, params),
         "attachments" => files::attachments(&caller, params),
+        "document" => documents::details(&caller, params),
         "attachment" => files::download(&caller, params).map(|()| Json::Null),
         "transcribe" => extras::transcribe(&caller, params),
         "speak" => extras::speak(&caller, params),

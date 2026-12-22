@@ -15,6 +15,7 @@
         <div class="row items-center q-gutter-sm q-mb-sm">
             <h1 class="text-h5 q-my-none">{{board.title}}</h1>
             <q-space/>
+            <q-btn v-if="!version && canAskAssist" flat icon="sym_o_auto_awesome" :label="t('Ask Assist')" @click="askBoard"/>
             <q-btn v-if="board.canEdit" flat icon="sym_o_save" :label="t('Save version')" @click="saveDialog=true"/>
             <q-btn-dropdown flat :label="t('Download')"><q-list>
                 <q-item v-for="fmt in ['excalidraw','svg','png']" :key="fmt" clickable v-close-popup @click="$refs.editor ? $refs.editor.download(fmt) : downloadRaw()">
@@ -54,6 +55,7 @@ module.exports = {
     inject:{mScreen:{default:null}},
     data() { return {board:null,boards:[],name:'',version:'',history:false,saveDialog:false,note:'',busy:false,error:'',requestNumber:0}; },
     computed:{
+        canAskAssist() { return !!(moqui.assist?.addDocument && moqui.assist.featureOn('documents')); },
         pageId() {
             if (this.mScreen?.path && !this.mScreen.path.endsWith('/Boards/Board')) return null;
             return (this.mScreen?.parameters || this.$root.currentParameters || {}).wikiPageId || '';
@@ -72,6 +74,7 @@ module.exports = {
     },
     watch:{pageId:{immediate:true,handler(id) { this.version=''; this.board=null; if(id===null)++this.requestNumber;else this.load(); }}},
     methods:{
+        askBoard() { moqui.assist.addDocument({kind:'board', wikiPageId:this.pageId}, this.board.title); },
         t(text) { return moqui.l10n.localize(text); },
         versionDate(value) { return value ? new Date(Number(value)).toLocaleString() : ''; },
         url(name) { return this.base + '/' + name; },
