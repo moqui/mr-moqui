@@ -19,6 +19,8 @@ along with this software (see the LICENSE.md file). If not, see
     purpose and the user's tier. Reads are GETs; writes are POSTs with the session token. The terminal shows
     WorkspaceTui.xml in a dynamic container, with the parameters below: its Code, Changes, Commits and Reloads tabs call the
     same services. -->
+<!-- hemp: dev-aide:outline/Changes dev-aide:outline/History dev-aide:outline/MergeRequests
+     dev-aide:outline/Sessions dev-aide:outline/Workspace -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Workspace" default-menu-index="9" menu-image="sym_o_folder_code" menu-image-type="icon" render-modes="qvue,tui">
     <!-- the file to open: rootId, path, line and view; or location, its component:// one or its full path (not "file": the

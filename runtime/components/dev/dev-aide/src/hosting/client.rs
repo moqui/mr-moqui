@@ -19,6 +19,7 @@
 //! task panel's reads go with a key for tasks alone, and an application's REST with the installed app's key, which is
 //! all it takes (question 18); a pasted token goes everywhere, as before.
 
+// hemp: dev-aide:interface/GroupServer
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;

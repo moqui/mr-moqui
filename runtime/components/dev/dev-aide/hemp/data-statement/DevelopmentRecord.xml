@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Development record" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What the instance records of development work itself.</description>
+    <statement id="dfdv0">
+        <text>Write of a file, a git command, a table change or a data load has who did it, where and when, and the
+            file before and after.</text>
+        <link type="designs" ref="story/EditFiles#ao39s"/>
+        <link type="designs" ref="story/VersionAndPublish#a9eh6"/>
+        <link type="designs" ref="story/ModelData#abyiz"/>
+        <link type="implements" artifact="entity:moqui.dev.DevAideAudit"/>
+    </statement>
+    <statement id="d4kaa">
+        <text>Write can have the agent's run that proposed it. (agentRunId)</text>
+        <link type="designs" ref="story/DelegateToAgents#abwem"/>
+    </statement>
+    <statement id="dxmzo">
+        <text>Spec Run tested exactly one state of the files and has its result.</text>
+        <link type="designs" ref="story/DelegateToAgents#a34if"/>
+        <link type="designs" ref="story/DelegateToAgents#af1q3"/>
+        <link type="implements" artifact="entity:moqui.dev.DevAideSpecRun"/>
+    </statement>
+    <statement id="d25gc">
+        <text>Data File has the text of its last load.</text>
+        <link type="designs" ref="story/ModelData#a2939"/>
+        <link type="implements" artifact="entity:moqui.dev.DevDataLoadBaseline"/>
+    </statement>
+</data-concept>

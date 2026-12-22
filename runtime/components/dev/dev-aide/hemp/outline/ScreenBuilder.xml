@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Screen builder" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Screens/Design.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Implementation/Screens/DesignTui.xml"/>
+    <section id="sikjf" title="Canvas">
+        <element id="e4b11" kind="form" label="The page">
+            <shows>the screen itself, from its unsaved text, with the parameters given</shows>
+            <interaction>an element chosen; a label's or link's text changed in place</interaction>
+            <response>the element's properties show</response>
+            <link type="designs" ref="story/BuildScreens#af77n"/>
+            <link type="designs" ref="story/BuildScreens#anntt"/>
+            <link type="designs" ref="story/BuildScreens#ac3e5"/>
+        </element>
+        <element id="eznc2" kind="table" label="Outline">
+            <shows>the screen's elements in their order and nesting</shows>
+            <interaction>an element chosen, moved or removed</interaction>
+            <link type="designs" ref="story/BuildScreens#af77n"/>
+        </element>
+        <element id="eto05" kind="form" label="Properties">
+            <link type="designs" ref="story/BuildScreens#af77n"/>
+        </element>
+        <element id="e4y9u" kind="button" label="Add">
+            <interaction>Add column, field, filter, section, button or row action</interaction>
+            <response>the element and what it needs, such as a button's transition, are added together</response>
+            <link type="designs" ref="story/BuildScreens#aepmb"/>
+        </element>
+        <element id="ecolk" kind="table" label="Extension points">
+            <shows>for a screen others maintain, the named places a change can go</shows>
+            <response>the change is written in the site component's extension</response>
+            <link type="designs" ref="story/BuildScreens#ap9wp"/>
+        </element>
+    </section>
+</screen-outline>

@@ -19,6 +19,7 @@
 //! reads a repository an application keeps as any other; a re-run of one the application keeps is refused there, with
 //! the application's REST named.
 
+// hemp: dev-aide:outline/MergeRequests
 use std::path::Path;
 
 use moqui_core::context::{Error, ExecutionContext};

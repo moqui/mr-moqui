@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Sessions, change sets and landing" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What a person sees of the agents' work: the Workspace's Sessions tab, the review of a change set
+        and the approval of a landing (the cards themselves are the Assist drawer's).</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Workspace.xml"/>
+    <link type="code" file="src/worktree.rs"/>
+    <link type="code" file="src/changeset.rs"/>
+    <link type="code" file="src/agent/propose.rs"/>
+    <link type="code" file="src/agent/workers.rs"/>
+    <section id="sw2cb" title="Sessions">
+        <element id="en8e7" kind="table" label="Sessions">
+            <shows>each worktree with its conversation, branch and uncommitted changes, and that its files are not
+                live</shows>
+            <interaction>one made for a conversation, opened or removed</interaction>
+            <response>a worktree with uncommitted changes is not removed</response>
+            <link type="designs" ref="story/DelegateToAgents#a7lfj"/>
+            <link type="designs" ref="story/DelegateToAgents#aau9x"/>
+        </element>
+    </section>
+    <section id="svdab" title="Change set">
+        <element id="e53vw" kind="label" label="Proposed change">
+            <shows>what the change does, artifact by artifact, with the problems found</shows>
+            <interaction>Preview, Accept all, Review or Reject</interaction>
+            <response>the page shows with the change in place, or the change is written, or nothing is</response>
+            <link type="designs" ref="story/DelegateToAgents#ajb8g"/>
+            <link type="designs" ref="story/DelegateToAgents#aezx1"/>
+            <link type="designs" ref="story/DelegateToAgents#abwem"/>
+        </element>
+        <element id="eefte" kind="form" label="Review">
+            <shows>each file with the text on disk beside the proposed one</shows>
+            <interaction>parts accepted or rejected; Save accepted</interaction>
+            <response>the accepted parts are saved as any save</response>
+            <link type="designs" ref="story/DelegateToAgents#abwem"/>
+        </element>
+        <element id="ern5h" kind="form" label="Plan">
+            <shows>the plan's steps, open to change</shows>
+            <interaction>the plan changed, approved or sent back</interaction>
+            <response>the agent carries out an approved plan, each change still asking</response>
+            <link type="designs" ref="story/DelegateToAgents#adhr4"/>
+        </element>
+        <element id="e2t0r" kind="table" label="Workers">
+            <shows>each worker's task, state and cost, and its answer</shows>
+            <link type="designs" ref="story/DelegateToAgents#a75fw"/>
+            <link type="designs" ref="story/DelegateToAgents#aysxe"/>
+            <link type="designs" ref="story/DelegateToAgents#a8lor"/>
+        </element>
+    </section>
+    <section id="s7int" title="Landing">
+        <element id="epldx" kind="label" label="What would land">
+            <shows>the branch and commits, the files with those that decide security first, what goes live, the
+                hooks that run, and the specs that ran on exactly these files</shows>
+            <interaction>files opened one by one; Approve or Reject</interaction>
+            <response>the work is merged into the main tree and reloaded, nothing pushed; a change of either side
+                meanwhile ends the approval</response>
+            <link type="designs" ref="story/DelegateToAgents#a34if"/>
+        </element>
+        <element id="e24og" kind="button" label="Build clean and run the specs">
+            <shows>how the build goes, then its result beside each spec</shows>
+            <response>the server builds what would land and runs the specs named on that build</response>
+            <link type="designs" ref="story/DelegateToAgents#af1q3"/>
+        </element>
+    </section>
+</screen-outline>

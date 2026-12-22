@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The dev-aide's records (plans/archive/design-dev-aide.md 16): an audit row for every write, the spec runs of agents,
     the roots and settings Settings adds over the conf, and the tokens a shared dev server's admin sets for network git. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
+    <!-- hemp: dev-aide:data-statement/DevelopmentRecord#dfdv0 -->
     <entity entity-name="DevAideAudit" package="moqui.dev" use="transactional" cache="never">
         <description>A write of the dev-aide: a save, create, move, delete, or a git command that writes, with who, where,
             the file's hashes before and after, and a JSON detail.</description>
@@ -36,6 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentApproval"/>
         <index name="DEV_AIDE_AUDIT_DATE"><index-field name="auditDate"/></index>
     </entity>
+    <!-- hemp: dev-aide:data-statement/DevelopmentRecord#dxmzo -->
     <entity entity-name="DevAideSpecRun" package="moqui.dev" use="transactional" cache="never">
         <description>Specs an agent's run_specs or a clean build ran to their end, with the hash of the very tree they tested
             (src/container_run/tree.rs, TreeCopy::hash), so that a landing of the same files can show what passed on them.
@@ -66,6 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="DEV_AIDE_SPEC_RUN_CONV"><index-field name="conversationId"/><index-field name="treeHash"/></index>
         <index name="DEV_AIDE_SPEC_RUN_DATE"><index-field name="ranDate"/></index>
     </entity>
+    <!-- hemp: dev-aide:data-statement/Root#d2z2m -->
     <entity entity-name="DevAideRoot" package="moqui.dev" use="configuration">
         <description>A root added in Settings, or the settings of a discovered one, by its location.</description>
         <field name="rootId" type="id" is-pk="true"/>
@@ -136,6 +139,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
         <index name="DEV_AIDE_WT_GONE_CONV"><index-field name="conversationId"/></index>
     </entity>
+    <!-- hemp: dev-aide:data-statement/DevelopmentRecord#d25gc -->
     <entity entity-name="DevDataLoadBaseline" package="moqui.dev" use="configuration" cache="never">
         <description>A data file's text as Load the changed records last loaded it (plans/archive/design-dev-aide.md 12): the
             base of the next load's three-way compare, written only after that load committed. One per root and file,
@@ -151,6 +155,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="LoadedBy" related="moqui.security.UserAccount">
             <key-map field-name="loadedByUserId" related="userId"/></relationship>
     </entity>
+    <!-- hemp: dev-aide:data-statement/ServerConnection#dm49g -->
     <entity entity-name="DevAideServer" package="moqui.dev" use="configuration">
         <description>A connection to a group server (plans/archive/design-dev-aide.md 21.2, D20): its address, what it offers (asked
             of it: /rest/s1/moqui/hosting/offer), the user's account there, and what Connect set from it, so Remove takes
@@ -192,6 +197,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="DEV_AIDE_SERVER_STATE"><index-field name="pendingState"/></index>
     </entity>
+    <!-- hemp: dev-aide:data-statement/ServerConnection#dagyv -->
     <entity entity-name="DevAideCredential" package="moqui.dev" use="configuration">
         <description>Shared mode (D19): a deploy token for a root's remote, or a user's HTTPS token, set by an admin; and
             a group server's login key (serverId), sent only to that server's address (urlPrefix).</description>
@@ -209,6 +215,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <relationship type="one-nofk" related="moqui.dev.DevAideServer"/>
     </entity>
+    <!-- hemp: dev-aide:data-statement/ServerConnection#d2ytu -->
     <entity entity-name="DevAideTaskSource" package="moqui.dev" use="configuration">
         <description>A user's task source (plans/archive/design-dev-aide.md 14): another Moqui instance, such as the team's Projects
             server, read over its REST API with the user's own access token. This instance's Mantle tasks need no row.</description>
@@ -227,6 +234,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <relationship type="one-nofk" related="moqui.dev.DevAideServer"/>
     </entity>
+    <!-- hemp: dev-aide:data-statement/ServerConnection#dv1en -->
     <entity entity-name="DevAideTaskApp" package="moqui.dev" use="configuration">
         <description>A task app added in Settings, as the conf's task-app: the paths that open a project, a task and a new task,
             with {projectId} and {taskId}, and a base URL when it is another instance.</description>

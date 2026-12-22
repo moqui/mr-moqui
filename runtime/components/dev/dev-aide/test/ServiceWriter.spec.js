@@ -6,6 +6,7 @@
 // Run: ./moq test dev-aide --spec ServiceWriter
 const svc = (name, params) => ec.service.sync().name("org.moqui.devaide.ServiceWriterServices." + name).parameters(params || {}).call()
 
+// hemp: dev-aide:scenario/WriteLogic
 spec({
     setupSpec() {
         login("john.doe")

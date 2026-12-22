@@ -12,6 +12,7 @@ const errorsOf = (name, params) => {
     return text
 }
 
+// hemp: dev-aide:scenario/ModelData
 spec({
     setupSpec() {
         login("john.doe")

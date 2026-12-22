@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     of the same references (a qvue page, P9, with BrowseTui its terminal twin); and Docs and Export docs, the Markdown
     docs of the artifacts (plans/archive/Autodoc.md). The site's customizations are Implementation's (plans/Dev-HEMP.md
     4). -->
+<!-- hemp: dev-aide:outline/ArtifactSearch -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Artifacts" default-menu-index="11" menu-image="sym_o_brick" menu-image-type="icon">
     <subscreens default-item="Search">

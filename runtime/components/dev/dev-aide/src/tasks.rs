@@ -19,6 +19,7 @@
 //! branch named for a task. Planning, boards and time are the project app's. A source that cannot be reached answers
 //! its error with no tasks, and the rest of the dev-aide goes on.
 
+// hemp: dev-aide:interface/TaskSource dev-aide:outline/Tasks
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_lib::error::Error as LibError;

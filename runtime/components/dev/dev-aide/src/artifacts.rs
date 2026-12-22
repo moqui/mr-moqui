@@ -17,6 +17,7 @@
 //! Workspace and whether it is the site's or upstream (D17), search for the screens and the shell's palette, the
 //! reference lists, go to definition, and the site's customizations with their state.
 
+// hemp: dev-aide:outline/ArtifactSearch
 use std::path::Path;
 
 use moqui_core::context::{Error, ExecutionContext};

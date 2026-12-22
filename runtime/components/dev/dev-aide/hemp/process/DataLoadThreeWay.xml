@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Load the changed records of a data file" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>How a data file and the database are reconciled record by record, so a load neither loses a user's
+        change nor writes what did not change.</description>
+    <link type="designs" ref="story/ModelData#a1dh8"/>
+    <link type="designs" ref="story/ModelData#a2939"/>
+    <link type="designs" ref="story/ModelData#agz0j"/>
+    <link type="implements" artifact="service:org.moqui.devaide.EntityServices.plan#DataLoad"/>
+    <link type="implements" artifact="service:org.moqui.devaide.EntityServices.load#ChangedRecords"/>
+    <link type="code" file="src/data_load.rs"/>
+    <trigger>A developer asks to load the changed records of a file.</trigger>
+    <step id="totku"><text>Take as the base the text the last load of the file committed, else the last
+        commit's.</text></step>
+    <step id="thsz7"><text>Match each record of the base, the file and the database by entity and key; tell a record
+        with no key by its values.</text></step>
+    <step id="tygq6"><text>Plan nothing for a record the file did not change; a write for one changed or added where
+        the database still has the base's; a conflict where both changed.</text></step>
+    <step id="t0gww"><text>List a record removed from the file; delete it only when the developer chooses
+        to.</text></step>
+    <step id="tlq7d"><text>Show the plan and wait for the developer's choices.</text></step>
+    <step id="tecwr"><text>Write the chosen records in one transaction through the entity's store service, so its
+        rules run.</text></step>
+    <step id="t9fin"><text>Move the base for the records written; one passed over keeps the old base and is offered
+        again.</text></step>
+</process-outline>

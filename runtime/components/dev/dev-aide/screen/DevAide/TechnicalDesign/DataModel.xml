@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Data Model, Technical Design's (plans/Dev-HEMP.md 4): the entity modeler (plans/archive/design-dev-aide.md 8,
     D18 guided): the entities and view entities by package and component; each opens in the entity view (Edit, the
     artifact in its view with Save, Text one click away, Problems and Assist). -->
+<!-- hemp: dev-aide:outline/EntityModeler -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Data Model" default-menu-index="2" menu-image="sym_o_schema" menu-image-type="icon">
     <subscreens default-item="List">

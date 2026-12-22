@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Land a worktree's work" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Landing has no service of its own: it is an action of the agent's vcs tool, approved by the person
+        (src/agent/land.rs).</description>
+    <link type="designs" ref="story/DelegateToAgents#a34if"/>
+    <link type="code" file="src/agent/land.rs"/>
+    <link type="code" file="src/agent/landing.rs"/>
+    <trigger>An agent asks to land the work of a conversation.</trigger>
+    <step id="tpc1k"><text>Look at every repository first; land none when one has uncommitted work, a conflict, a
+        file in the way or an unfinished merge.</text></step>
+    <step id="tpu4j"><text>Show the commits, the files with those that decide security first, what goes live, the
+        git hooks, and the specs that ran on exactly the files that land.</text></step>
+    <step id="tdcjp"><text>Hold the commits and the tree shown; end the approval when either side moves.</text></step>
+    <step id="twdwe"><text>Once approved, make each merge commit beside the working tree, then bring the main tree
+        forward to it.</text></step>
+    <step id="tohh1"><text>Reload the changed files and update the artifact index, as after a pull. Push
+        nothing.</text></step>
+</process-outline>

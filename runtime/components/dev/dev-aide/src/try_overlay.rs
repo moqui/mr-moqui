@@ -18,6 +18,7 @@
 //! (`moqui_core::service::overlay`): the service files' definitions and the script files' texts at their locations,
 //! held on the sim's thread only. Nothing of it is written, and it is held in the sim, never for a real run.
 
+// hemp: dev-aide:process/TryInSim
 use std::sync::Arc;
 
 use moqui_core::native::Parameters;

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Software Developer edits the files of a component"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Work on files, with what a save does on a running instance and what several people on one file do
+        (docs/tools/Dev-AIDE.md, The guided tools and the Workspace, Live reload, A shared dev server).</description>
+    <activity id="aenpe" actors="SoftwareDeveloper">
+        <action>opens a file by its name, its place in the tree or the artifact it defines</action>
+    </activity>
+    <activity id="abl10" actors="SoftwareDeveloper">
+        <action>changes the file's text, or the artifact in its visual view</action>
+    </activity>
+    <activity id="aefbw" actors="SoftwareDeveloper">
+        <action>reviews the problems found in what they wrote and corrects them</action>
+    </activity>
+    <activity id="ao39s" actors="SoftwareDeveloper">
+        <action>saves the file and reviews what it changed on the running instance</action>
+    </activity>
+    <activity id="aetr5" actors="SoftwareDeveloper">
+        <action>creates, renames, moves and deletes files and folders</action>
+    </activity>
+    <activity id="ayv0u" actors="SoftwareDeveloper">
+        <condition>When the same text changes in many files</condition>
+        <action>reviews each match and replaces the ones chosen</action>
+    </activity>
+    <break/>
+    <activity id="am0v7" actors="SoftwareDeveloper">
+        <condition>If the file changed on disk since it was opened</condition>
+        <action>compares the two texts and keeps theirs or takes the other</action>
+    </activity>
+    <activity id="aslr3" actors="SoftwareDeveloper">
+        <condition>If the work was left unsaved</condition>
+        <action>takes up the unsaved text again or discards it</action>
+    </activity>
+    <activity id="asvli" actors="SoftwareDeveloper">
+        <condition>If another developer has the file open</condition>
+        <action>sees who edits it and edits it together with them</action>
+    </activity>
+    <activity id="afn7e" actors="SoftwareDeveloper">
+        <condition>If a component needs a JavaScript library</condition>
+        <action>finds a release, reviews its license, notices and size, and adds it</action>
+    </activity>
+    <break/>
+    <activity id="ai2xo" actors="SoftwareDeveloper">
+        <condition>When a change cannot take effect on the running instance</condition>
+        <action>restarts it, after building it again for a change of Rust code</action>
+    </activity>
+</process-story>

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Server connection" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dm49g">
+        <text>Group Server has an address and what it offers.</text>
+        <link type="designs" ref="story/SetUpInstance#a7nrh"/>
+        <link type="implements" artifact="entity:moqui.dev.DevAideServer"/>
+    </statement>
+    <statement id="dagyv">
+        <text>Credential is one developer's, or a root's, for one host, kept encrypted.</text>
+        <link type="designs" ref="story/SetUpInstance#ayzs4"/>
+        <link type="implements" artifact="entity:moqui.dev.DevAideCredential"/>
+    </statement>
+    <statement id="d2ytu">
+        <text>Task Source is this instance or another, with the developer's access there.</text>
+        <link type="designs" ref="story/PickUpTask#a2mym"/>
+        <link type="implements" artifact="entity:moqui.dev.DevAideTaskSource"/>
+    </statement>
+    <statement id="dv1en">
+        <text>Task App has a page for a project and one for a task.</text>
+        <link type="designs" ref="story/PickUpTask#aq3m1"/>
+        <link type="implements" artifact="entity:moqui.dev.DevAideTaskApp"/>
+    </statement>
+</data-concept>

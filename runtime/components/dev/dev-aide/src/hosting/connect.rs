@@ -26,6 +26,7 @@
 //! else: the `.env` lines go back to what they were where they are still Connect's, a `myaddons.xml` repository it did
 //! not write stays, and the keys it was given are ended on the server, each by itself.
 
+// hemp: dev-aide:process/ConnectGroupServer
 use std::path::{Path, PathBuf};
 
 use base64::Engine;

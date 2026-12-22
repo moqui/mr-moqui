@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     working tree, its log followed by get#LocalRun. And Rebuild (6.5, src/rebuild.rs): ./moq build in a host session of
     the Terminal, which the restart banner follows. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <!-- hemp: dev-aide:process/LocalJob -->
     <service verb="get" noun="LocalJobs" type="rust" location="dev_aide::local_run::get_local_jobs" allow-remote="false" read-only="true">
         <description>The jobs of the working tree's ci.xml (or why there are none: no file, an error with its line):
             each pipeline, job, image, its matrix combinations (matrixKeys, and combinations: each with its steps,
@@ -33,6 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="note"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/LocalJob -->
     <service verb="start" noun="LocalRun" type="rust" location="dev_aide::local_run::start_local_run" allow-remote="false" outside-effect="process">
         <description>Run one job (pipeline, job, matrixKey: one combination of a matrix job, the first by default) of
             the working tree's ci.xml in a new host session of the Terminal, in the working tree: its steps in order as
@@ -67,6 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="engine"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/LocalJob -->
     <service verb="get" noun="LocalRun" type="rust" location="dev_aide::local_run::get_local_run" allow-remote="false" read-only="true">
         <description>A run in the job's image (runId) of the current user's: state (starting while its image is pulled
             and its container made, running, exited, failed with error, or missing), exitCode once it ended, and log, its
@@ -81,6 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="timedOut" type="Boolean"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/AgentContainer -->
     <service verb="get" noun="AgentContainer" type="rust" location="dev_aide::container_run::get_agent_container" allow-remote="false" read-only="true">
         <description>Whether an agent's specs and commands run in a container here (the dev-aide conf's agent-container,
             agent-image, agent-run-* and agent-build-* limits; src/container_run/agent.rs): available with the engine, whether the
@@ -104,6 +108,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="buildJobs" type="Long"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/AgentContainer -->
     <service verb="sweep" noun="ContainerRuns" type="rust" location="dev_aide::container_run::sweep_container_runs" authenticate="false" allow-remote="false" outside-effect="process">
         <description>Remove what container runs left behind on this machine (the job sweep_DevAideContainerRuns_frequent):
             the containers of agents' runs this server made and follows no more, as after it was killed, those of Run locally
@@ -113,6 +118,7 @@ along with this software (see the LICENSE.md file). If not, see
             none of now (src/container_run/clean.rs); and the kept spec runs (DevAideSpecRun) older than 30 days.</description>
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/CleanBuild -->
     <service verb="start" noun="CleanBuild" type="rust" location="dev_aide::agent::clean_build::start_clean_build" allow-remote="false" outside-effect="process">
         <description>A clean build for the landing approvalId (Dev Assist's land) that waits for the current user's decision: in
             the background, the server builds moqui from the session's tree, which is what would land, itself, with cargo build
@@ -128,6 +134,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="line"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/CleanBuild -->
     <service verb="get" noun="CleanBuild" type="rust" location="dev_aide::agent::clean_build::get_clean_build" allow-remote="false" read-only="true">
         <description>The current user's clean build for the landing approvalId: available and reason (whether one runs here, as
             far as that is known without a container), state (none, running, passed, failed, stopped or error), line (what it
@@ -150,6 +157,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="specsError"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/CleanBuild -->
     <service verb="stop" noun="CleanBuild" type="rust" location="dev_aide::agent::clean_build::stop_clean_build" allow-remote="false" outside-effect="process">
         <description>Stop the current user's clean build for the landing approvalId: its container is stopped and its volume
             removed.</description>
@@ -159,6 +167,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="state"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/LocalJob -->
     <service verb="stop" noun="LocalRun" type="rust" location="dev_aide::local_run::stop_local_run" allow-remote="false" outside-effect="process">
         <description>A run in the job's image of the current user's removed, running or not; one still being made is
             stopped and removed once it is.</description>
@@ -167,6 +176,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <!-- Rebuild from the app (plans/archive/design-dev-aide.md 6.5), src/rebuild.rs. -->
+    <!-- hemp: dev-aide:process/RebuildRestart -->
     <service verb="rebuild" noun="Server" type="rust" location="dev_aide::rebuild::rebuild_server" allow-remote="false" outside-effect="process">
         <description>./moq build of the package this server runs (--debug for target/debug/moqui, and so on), typed into
             a new host session of the Terminal in the checkout as exec ./moq build, so the session ends with the build's
@@ -179,6 +189,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/RebuildRestart -->
     <service verb="get" noun="Rebuild" type="rust" location="dev_aide::rebuild::get_rebuild" allow-remote="false" read-only="true">
         <description>Whether this runtime can rebuild (available: Unix, it has moq, and the user the full tier), and a rebuild's
             session (sessionId, else the user's last): state running, succeeded (ended with 0), failed or gone (no longer

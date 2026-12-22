@@ -20,6 +20,7 @@
 //! The image is `podman/Containerfile.agent`'s, made on this machine on the host's own release, so the server's
 //! executable runs in it; it is never pulled.
 
+// hemp: dev-aide:process/AgentContainer
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};

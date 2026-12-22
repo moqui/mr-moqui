@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Data Model" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The entity modeler: the list, the visual view and its terminal form.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/DataModel.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/DataModel/List.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/DataModel/Edit.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/TechnicalDesign/DataModel/EditTui.xml"/>
+    <link type="code" file="src/entities.rs"/>
+    <section id="s9ghq" title="Entities">
+        <element id="evtdk" kind="table" label="Entities">
+            <interaction>filtered by name, package or component; one opened</interaction>
+            <link type="designs" ref="story/ModelData#ag9b5"/>
+            <link type="designs" ref="story/FindArtifacts#ayxtk"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/TechnicalDesign/DataModel/List.xml#EntityList"/>
+        </element>
+    </section>
+    <section id="sk3cm" title="Entity">
+        <element id="e3tsa" kind="table" label="Fields">
+            <shows>each field with its type and where it is defined: its component, an extension or a database
+                form</shows>
+            <interaction>a field added by kind, changed, moved or removed; a picklist or status with its
+                values</interaction>
+            <response>the change is in the entity, or in the site's extension of it when others maintain it, with
+                its first data</response>
+            <link type="designs" ref="story/ModelData#ag9b5"/>
+            <link type="designs" ref="story/ModelData#abjf9"/>
+            <field id="fwp71" label="Name"/>
+            <field id="f9r6x" label="Type"/>
+        </element>
+        <element id="euobp" kind="table" label="Relationships and indexes">
+            <shows>the entity's relationships, those that point to it, and its indexes</shows>
+            <link type="designs" ref="story/ModelData#ato8z"/>
+        </element>
+        <element id="eo59d" kind="table" label="View members, aliases and condition">
+            <shows>a view entity's members as a diagram or a table, and the statement a find makes with its first
+                rows</shows>
+            <interaction>Run</interaction>
+            <link type="designs" ref="story/ModelData#a8ebm"/>
+        </element>
+        <element id="ee00y" kind="form" label="Table">
+            <shows>the differences between the table and the entity, and the statements a change would run</shows>
+            <interaction>drop a column, change a type, copy a renamed field or make the table anew, the table's name
+                typed to confirm</interaction>
+            <response>the statements run and are recorded</response>
+            <link type="designs" ref="story/ModelData#abyiz"/>
+        </element>
+    </section>
+</screen-outline>

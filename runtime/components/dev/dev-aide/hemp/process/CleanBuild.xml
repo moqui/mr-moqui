@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Build a landing afresh" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/DelegateToAgents#af1q3"/>
+    <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.start#CleanBuild"/>
+    <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.get#CleanBuild"/>
+    <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.stop#CleanBuild"/>
+    <link type="code" file="src/agent/clean_build.rs"/>
+    <trigger>A developer asks for a clean build on a landing's card.</trigger>
+    <step id="touew"><text>Wait for a build slot, one build at a time for each user.</text></step>
+    <step id="t7fbf"><text>Build the server from what would land, in a container with no network, in a volume no
+        agent's command has had.</text></step>
+    <step id="tvrku"><text>Run the specs the card names on that build.</text></step>
+    <step id="t39hs"><text>Keep each run with the hash of the tree it tested; keep none when a file changed
+        meanwhile.</text></step>
+    <step id="t484j"><text>Remove the volume, also after a failure or a stop.</text></step>
+</process-outline>

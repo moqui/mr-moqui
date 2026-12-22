@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Software Developer writes services and rules"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Service &amp; API and ECA Rule as they are made and tried (docs/tools/Dev-AIDE.md, Services and ECA
+        rules).</description>
+    <activity id="aturr" actors="SoftwareDeveloper">
+        <action>defines a service with what goes in and what comes out</action>
+    </activity>
+    <activity id="a3ysa" actors="SoftwareDeveloper">
+        <action>composes the service's actions, or writes its script</action>
+    </activity>
+    <activity id="ag4go" actors="SoftwareDeveloper">
+        <action>tries the service on given values and reviews what it would write, with nothing kept</action>
+    </activity>
+    <activity id="apmk4" actors="SoftwareDeveloper">
+        <condition>If the effect itself is wanted</condition>
+        <action>runs the saved service for real after confirming it</action>
+    </activity>
+    <activity id="a26kq" actors="SoftwareDeveloper">
+        <condition>When a piece of logic is in question</condition>
+        <action>tries a few lines alone</action>
+    </activity>
+    <activity id="am5ho" actors="SoftwareDeveloper">
+        <condition>When something must follow an event of a service, an entity, a mail or a push</condition>
+        <action>writes a rule for it</action>
+    </activity>
+    <activity id="ar4ef" actors="SoftwareDeveloper">
+        <action>reviews the rules in force, in their order, and which replace others</action>
+    </activity>
+    <activity id="a6e3f" actors="SoftwareDeveloper">
+        <action>tries a rule's condition against a record or an event that happened</action>
+    </activity>
+    <activity id="a7uoy" actors="SoftwareDeveloper">
+        <condition>Once a try shows what is wanted</condition>
+        <action>keeps it as a spec and runs the spec</action>
+    </activity>
+</process-story>

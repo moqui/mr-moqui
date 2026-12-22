@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Software Developer picks up a task"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The task side of a change: tasks may be of this instance's Mantle, of another instance or of a
+        group server's hosted repository (docs/tools/Dev-AIDE.md, Tasks).</description>
+    <activity id="a2mym" actors="SoftwareDeveloper">
+        <action>records where their tasks are kept</action>
+    </activity>
+    <activity id="adypm" actors="SoftwareDeveloper">
+        <action>reviews their open tasks, each with its status and project</action>
+    </activity>
+    <activity id="ak5y6" actors="SoftwareDeveloper">
+        <condition>If the work has no task yet</condition>
+        <action>records a new task</action>
+    </activity>
+    <activity id="akj5u" actors="SoftwareDeveloper">
+        <condition>If the work is an issue of the hosted repository</condition>
+        <action>reviews the open issues, or records a new one</action>
+    </activity>
+    <activity id="au15s" actors="SoftwareDeveloper">
+        <action>chooses the task they work on, which the messages of their commits then name</action>
+    </activity>
+    <activity id="awe29" actors="SoftwareDeveloper">
+        <condition>If the task has a branch of its own</condition>
+        <action>creates a branch named for the task</action>
+    </activity>
+    <activity id="aq3m1" actors="SoftwareDeveloper">
+        <condition>When the task needs more than its summary</condition>
+        <action>reviews the whole task where the team keeps it</action>
+    </activity>
+</process-story>

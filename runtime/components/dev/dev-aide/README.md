@@ -38,10 +38,11 @@ What is here:
   `screen/devstatic/`: the browser client of the Workspace and its views.
 - `book/`: the HEMP book, a Markdown file per chapter with its figures ([book/README.md](book/README.md)), which the
   Book screen shows (`screen/DevAide/Book.xml`, read through `service/org/moqui/devaide/Book.js`).
-- `hemp/`: Dev AIDE's own HEMP set ([plans/Dev-HEMP.md H22](../../../../plans/Dev-HEMP.md#0-decisions)): the book's
-  chapter 2 as its summary story (`story/HempProcess.xml`) with a detailed story for each high-level activity, the
-  roles, the business case, an outline of each HEMP screen and of the menu, and process outlines of the services more
-  than one screen uses (`process/`); the screens, those services and the Rust modules of `src/hemp/` carry `hemp:`
+- `hemp/`: Dev AIDE's own HEMP set ([plans/Dev-HEMP.md H22](../../../../plans/Dev-HEMP.md#0-decisions)): a
+  summary story of developing a site (`story/DevelopSite.xml`) with a detailed story for each activity, among them the
+  HEMP process (`story/HempProcess.xml`, the book's chapter 2), the roles, business case and requirements, an outline of
+  each task area's screens, process outlines of the services more than one screen uses (`process/`), the group server
+  and task source interfaces, and the data statements; the screens, services, entities and Rust modules carry `hemp:`
   tags. Check it with
   `moqui check --hemp runtime/components/dev/dev-aide`.
 - `entity/`, `data/` (access, the dev agent, the worktree sweep job), `skill/` (the dev agent's skills and recipes,

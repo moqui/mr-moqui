@@ -18,6 +18,7 @@
 //! story file by line; and the files that gave none. Bounded: each artifact is traced once, at most [`MAX_ARTIFACTS`]
 //! of them, each trace at most [`TRACE_LIMIT`] nodes, over at most [`MAX_FILES`] files.
 
+// hemp: dev-aide:process/PublishSite
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

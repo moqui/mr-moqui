@@ -22,6 +22,7 @@
 //! archived or deleted: the component's `DevAide.eecas.xml` hears it), a clean worktree is removed the same way and one
 //! with uncommitted changes is kept, its user told once.
 
+// hemp: dev-aide:outline/Sessions dev-aide:process/Worktree
 use std::path::{Path, PathBuf};
 
 use moqui_core::context::{Error, ExecutionContext};

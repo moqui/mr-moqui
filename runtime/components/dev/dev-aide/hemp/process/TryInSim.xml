@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Try a service without keeping its effects" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/WriteLogic#ag4go"/>
+    <link type="designs" ref="story/WriteLogic#a26kq"/>
+    <link type="designs" ref="story/WriteLogic#a6e3f"/>
+    <link type="designs" ref="story/DelegateToAgents#al27i"/>
+    <link type="implements" artifact="service:org.moqui.devaide.ServiceWriterServices.try#Service"/>
+    <link type="implements" artifact="service:org.moqui.devaide.ServiceWriterServices.try#Snippet"/>
+    <link type="implements" artifact="service:org.moqui.devaide.ServiceWriterServices.try#Rule"/>
+    <link type="code" file="src/services.rs"/>
+    <link type="code" file="src/try_overlay.rs"/>
+    <trigger>A developer or an agent tries a service, a snippet or a rule.</trigger>
+    <step id="tfsgf"><text>Put an overlay over the database that takes the writes, and a fence against effects
+        outside it.</text></step>
+    <step id="tloq8"><text>At the extend tier define the service and scripts as the unsaved text has them.</text></step>
+    <step id="tkpcy"><text>Run it as the user, with the values given.</text></step>
+    <step id="tpq8j"><text>Answer the result, the messages, each row it would write before and after, the log and
+        the time, and which blocks of the actions ran.</text></step>
+    <step id="tfwa1"><text>Drop the overlay.</text></step>
+</process-outline>

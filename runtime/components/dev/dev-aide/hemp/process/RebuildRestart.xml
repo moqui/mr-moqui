@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Build and restart the instance" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/EditFiles#ai2xo"/>
+    <link type="designs" ref="story/SetUpInstance#aszz4"/>
+    <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.rebuild#Server"/>
+    <link type="implements" artifact="service:org.moqui.devaide.LocalRunServices.get#Rebuild"/>
+    <link type="code" file="src/rebuild.rs"/>
+    <trigger>A developer asks for a rebuild when a change of Rust code waits.</trigger>
+    <step id="t8eub"><text>Open a terminal session on the host that runs the build of the package this server
+        runs.</text></step>
+    <step id="t2kbe"><text>Follow it and say how it ended.</text></step>
+    <step id="tpg3p"><text>When it succeeded, offer the restart, after which the open pages connect again.</text></step>
+</process-outline>
