@@ -85,7 +85,7 @@ const privilegedIds = () => new Set(Array.from(UserSecurityChecks.privilegedGrou
 const sealedIds = () => new Set(Array.from(UserSecurityChecks.sealedPermissions()))
 // The registered bundles in use: enabled rows whose group exists; a row naming a missing group is logged by name and left out.
 function bundles() {
-    const groupIds = new Set(rows(GROUP).map(row => row.userGroupId))
+    const groupIds = new Set(Array.from(find(GROUP).selectField("userGroupId").list(), row => row.userGroupId))
     const found = new Map()
     for (const row of rows(BUNDLE)) {
         if (row.disabled === "Y") continue
@@ -261,12 +261,22 @@ function groupSummary(group, context) {
         canChange: context.privileged.has(groupId)
             ? ec.user.isInGroup(groupId)
             : bundle
-              ? delegable(bundle, context.privileged)
+              ? context.delegable.has(bundle.userGroupId)
               : custom,
         memberCount: context.counts.get(groupId) || 0,
         permissionCount: grants.length,
         appGates: (context.authz.get(groupId) || []).map(row => row.artifactGroupId),
         revision: stamp(group)
+    }
+}
+function bundleContext() {
+    const registry = bundles()
+    const privileged = privilegedIds()
+    const candidates = Array.from(registry.values()).filter(bundle => eligible(bundle, privileged))
+    return {
+        registry,
+        privileged,
+        delegable: grantGuard.grantableGroups(candidates.map(bundle => bundle.userGroupId))
     }
 }
 function listContext() {
@@ -280,9 +290,8 @@ function listContext() {
     }
     const purposeRows = rows("moqui.basic.Enumeration", {enumTypeId: "UserGroupType"})
     return {
+        ...bundleContext(),
         at: nowMs(),
-        registry: bundles(),
-        privileged: privilegedIds(),
         sealed: sealedIds(),
         counts: memberCounts(),
         grants: grouped(GRANT),
@@ -514,7 +523,7 @@ function bundleOptions(context = listContext()) {
             bundleGroupId: bundle.userGroupId,
             appName: bundle.appName || "",
             description: bundle.description || one(GROUP, {userGroupId: bundle.userGroupId})?.description || "",
-            delegable: delegable(bundle, context.privileged),
+            delegable: context.delegable.has(bundle.userGroupId),
             privileged: context.privileged.has(bundle.userGroupId),
             permissions: (permissions.get(bundle.userGroupId) || []).map(row => ({
                 userPermissionId: row.userPermissionId,
@@ -522,7 +531,7 @@ function bundleOptions(context = listContext()) {
                 capabilityKindEnumId: row.capabilityKindEnumId || null,
                 sealed: context.sealed.has(row.userPermissionId),
                 grantable:
-                    delegable(bundle, context.privileged) &&
+                    context.delegable.has(bundle.userGroupId) &&
                     (!context.sealed.has(row.userPermissionId) || ec.user.hasPermission(row.userPermissionId))
             })),
             artifacts: (artifacts.get(bundle.userGroupId) || []).map(row => ({
@@ -757,10 +766,9 @@ function endMembership(p) {
 // ===== grants =====
 // The changes of a grant request, each a permission or an artifact binding of the group, added or ended, or a registered filter
 // set bound to one of its bindings (a row rule); a bundle named alone stands for each of its permissions and bindings.
-function requested(p) {
+function requested(p, registry) {
     const list = Array.isArray(p.grantList) ? p.grantList : Array.from(p.grantList || [])
     const changes = []
-    const registry = bundles()
     for (const item of list.map(map)) {
         const action = item.action === "end" ? "end" : "add"
         const base = {action, bundleGroupId: item.bundleGroupId || null, fromDate: item.fromDate, thruDate: item.thruDate}
@@ -786,18 +794,16 @@ function requested(p) {
     })
 }
 // Each change's effect and whether the actor may make it, against the group's rows as they are.
-function evaluate(group, changes) {
-    const registry = bundles()
+function evaluate(group, changes, registry, privileged) {
     const sealed = sealedIds()
     const at = nowMs()
-    const privileged = privilegedIds()
-    const delegableBundles = Array.from(registry.values()).filter(bundle => delegable(bundle, privileged))
+    // Check delegation only for bundles that actually register the requested permission.
     const registeredPermission = (permissionId, bundleGroupId) =>
         rows(BUNDLE_PERMISSION, {userPermissionId: permissionId}).find(
             row =>
                 registry.has(row.userGroupId) &&
                 (!bundleGroupId || row.userGroupId === bundleGroupId) &&
-                delegableBundles.some(bundle => bundle.userGroupId === row.userGroupId)
+                delegable(registry.get(row.userGroupId), privileged)
         ) || null
     const mayCopy = row => eligible(registry.get(row.userGroupId), privileged) &&
         (mayCopyBinding(row, registeredFilters(row)) ?? grantGuard.mayGive(row.userGroupId))
@@ -936,8 +942,11 @@ function evaluateScope(change, result, refuse, context) {
 function grantPreview(p) {
     const group = one(GROUP, {userGroupId: p.userGroupId})
     if (!group) throw new Error("Group " + p.userGroupId + " is not available")
-    const refusal = groupRefusal(group)
-    const changes = evaluate(group, requested(p))
+    // One registry per preview. Applying a proposal still checks against a fresh registry.
+    const registry = bundles()
+    const privileged = privilegedIds()
+    const refusal = groupRefusal(group, registry, privileged)
+    const changes = evaluate(group, requested(p, registry), registry, privileged)
     // a group the actor is in now, or from a later date, gets no permission or binding added by them: that would widen their
     // own access, which another access administrator does (SEC-ADM-90). Ending one, and a row rule (which narrows), stay
     // theirs; a member of ADMIN is exempt, and the change is marked on the audit log (applyGrants).
@@ -1326,6 +1335,7 @@ const lib = {
     isCustom,
     purposes,
     groupRefusal,
+    bundleContext,
     listContext,
     groupSummary,
     grantRevision,

@@ -672,6 +672,11 @@ feature("disabled authorization cannot transfer a protected binding or change it
             try {
                 as(adminUser, () => {
                     ec.artifactExecution.disableAuthz()
+                    // A protected binding in one group must neither disappear nor seal the other in a batch.
+                    const guard = ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
+                    const allowed = guard.grantableGroups([userGroupId, bundleId])
+                    assert.ok(!allowed.has(userGroupId))
+                    assert.ok(allowed.has(bundleId))
                     const attempts = [
                         () => policy("UserGroupMember", {userId: adminId, userGroupId, fromDate: 0}),
                         () => policy("UserGroupMember", {userId: targetId, userGroupId, fromDate: 0}),
