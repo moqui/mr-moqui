@@ -904,12 +904,13 @@ stage_desktop_runtime() {
     need_tool rsync
     run_cmd mkdir -p "$stage" || die "could not create $(rel "$stage")"
     # components/dev: the Dev AIDE and the example, which load only on a dev instance (the tray's Developer tools). No
-    # tests or plans, as in ./moq archive: the test set and each component's test/, plan/ and plans/.
+    # tests or plans, as in ./moq archive: the test set and each component's test/, plan/, plans/ and
+    # hemp/.
     local -a no_tests
     for name in components conf; do
         no_tests=()
         [ "$name" != components ] || no_tests=(--exclude "/${TEST_SET#components/}/" --exclude '/*/*/test/'
-            --exclude '/*/*/plan/' --exclude '/*/*/plans/')
+            --exclude '/*/*/plan/' --exclude '/*/*/plans/' --exclude '/*/*/hemp/')
         if [ -d "$RUNTIME_DIR/$name" ]; then
             # never the GPL helper (docs/Build-Test.md, The GPL helper), should a copy be put in the runtime
             run_cmd rsync -a --delete --exclude .git --exclude target --exclude '.DS_Store' --exclude moqui-gpl-helper \

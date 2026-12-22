@@ -71,12 +71,12 @@ impl Level {
     }
 
     /// The top-level directories of a component that are neither packed nor compared at this level: what only the
-    /// tests (the regression and acceptance suites) and the plans need.
+    /// tests (the regression and acceptance suites) need, the plans, and the HEMP sets (`hemp/`, which Dev AIDE reads).
     #[must_use]
     pub fn component_skip(self) -> &'static [&'static str] {
         match self {
-            Self::Framework => &["test"],
-            Self::Production => &["test", "plan", "plans"],
+            Self::Framework => &["test", "hemp"],
+            Self::Production => &["test", "plan", "plans", "hemp"],
             Self::All => &[],
         }
     }

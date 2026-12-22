@@ -23,7 +23,7 @@ A conf's `component-list` may name a `component` or a `component-dir`; each goes
 
 `disabled` in a `component.xml` is read only by the directory scan (`component.rs:302`, `:345-351`); `component_from_dir` does not read it (`:406-459`). A conf's `component` element (`component_from_element`, `:384-393`) loads the component whatever its `disabled` says, which is how `MoquiDemoConf.xml` loads `demo`. Of purposes, the naming element's are used, else the `component.xml`'s (`:441-444`).
 
-`./moq archive` leaves out `components/dev` unless `--with-dev`, and `components/test` and each component's `test/`, `plan/` and `plans/` unless `--with-tests` (`moq`, `task` archive, the `excludes` list). The default conf of an archive is `conf/MoquiProductionConf.xml`. The task's help states that `--binary` builds the same file set in (`--embed production`, or `--embed all` with either option) and that the archive includes `runtime/.env`, `runtime/db` and `runtime/cert` unless `--no-data`. `--with-dev` keeps the whole dev set: `dev-aide`, `example`, `template` and `demo`.
+`./moq archive` leaves out `components/dev` unless `--with-dev`, and `components/test` and each component's `test/`, `plan/`, `plans/` and `hemp/` unless `--with-tests` (`moq`, `task` archive, the `excludes` list). The default conf of an archive is `conf/MoquiProductionConf.xml`. The task's help states that `--binary` builds the same file set in (`--embed production`, or `--embed all` with either option) and that the archive includes `runtime/.env`, `runtime/db` and `runtime/cert` unless `--no-data`. `--with-dev` keeps the whole dev set: `dev-aide`, `example`, `template` and `demo`.
 
 ## Dev AIDE
 

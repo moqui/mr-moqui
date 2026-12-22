@@ -2017,9 +2017,11 @@ if have zip && have unzip && have tar && have gzip; then
     : >"$R/runtime/components/base/fw-z/test/acceptance/Walk.spec.js"
     : >"$R/runtime/components/base/fw-z/service/z/test/Keep.xml"
     mkdir -p "$R/runtime/components/base/fw-z/plan" "$R/runtime/components/base/fw-z/plans" \
+        "$R/runtime/components/base/fw-z/hemp" \
         "$R/runtime/components/base/fw-z/screen/plan"
     : >"$R/runtime/components/base/fw-z/plan/design.md"
     : >"$R/runtime/components/base/fw-z/plans/Next.md"
+    : >"$R/runtime/components/base/fw-z/hemp/actors.xml"
     : >"$R/runtime/components/base/fw-z/screen/plan/Keep.xml"
     : >"$R/runtime/components/test/tc/component.xml"
     : >"$R/runtime/components/dev/dv/component.xml"
@@ -2067,7 +2069,7 @@ if have zip && have unzip && have tar && have gzip; then
         check "$kind keeps a deeper plan directory" 0 '' -- grep -qF " $top/components/base/fw-z/screen/plan/Keep.xml" <<<"$list"
         check "$kind keeps a deeper target directory" 0 '' -- grep -qF " $top/components/base/fw-z/src/target/Keep.rs" <<<"$list"
         for unwanted in "$top/runtime" "$top/log" "$top/tmp" "$top/save" "$top/install" db/install \
-            cert/dev-ca/signer opensearch/logs/. '\.git/' '\.moq-archive' fw-z/test/ fw-z/plan/ fw-z/plans/ components/test/ components/dev/ \
+            cert/dev-ca/signer opensearch/logs/. '\.git/' '\.moq-archive' fw-z/test/ fw-z/plan/ fw-z/plans/ fw-z/hemp/ components/test/ components/dev/ \
             fw-z/target/ __pycache__ 'Edit\.xml~' fw-z/moqui-gpl-helper db/seal.json; do
             lacks "$kind leaves out $unwanted" "$unwanted" -- printf '%s\n' "$list"
         done
@@ -2095,7 +2097,7 @@ if have zip && have unzip && have tar && have gzip; then
         check "$kind readme" 0 'keep this archive private' -- cat "$O/x/$top/README.txt"
         check "$kind readme has the steps of a first start, with no database in it" 0 'initial_admin_enabled=true' -- \
             cat "$O/x/$top/README.txt"
-        check "$kind readme says the tests are left out" 0 'each component.s test/, plan/ and plans/' -- \
+        check "$kind readme says the tests are left out" 0 'each component.s test/, plan/, plans/' -- \
             cat "$O/x/$top/README.txt"
         check "$kind readme says the seal is left out" 0 'the seal \(db/seal.json: no database goes in with it\)' -- \
             cat "$O/x/$top/README.txt"
@@ -2225,6 +2227,7 @@ if have zip && have unzip && have tar && have gzip; then
     check "archive --with-tests keeps the test set" 0 ' tested/components/test/tc/component.xml' -- unzip -l "$O/tested.zip"
     check "archive --with-tests keeps plan/" 0 ' tested/components/base/fw-z/plan/design.md' -- unzip -l "$O/tested.zip"
     check "archive --with-tests keeps plans/" 0 ' tested/components/base/fw-z/plans/Next.md' -- unzip -l "$O/tested.zip"
+    check "archive --with-tests keeps hemp/" 0 ' tested/components/base/fw-z/hemp/actors.xml' -- unzip -l "$O/tested.zip"
     lacks "archive --with-tests still leaves out the dev set" 'components/dev/' -- unzip -l "$O/tested.zip"
     check "archive --with-dev keeps the dev set" 0 ' withdev/components/dev/dv/component.xml' -- \
         sh -c "'$M' archive --with-dev '$O/withdev.zip' && unzip -l '$O/withdev.zip'"
