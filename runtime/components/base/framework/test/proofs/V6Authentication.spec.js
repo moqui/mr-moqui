@@ -175,7 +175,8 @@ feature("v5.0.0-6.3.1: one client's sign-ins are limited after ten tries a minut
     when() {
         const statuses = []
         for (let i = 0; i < 11; i++) {
-            statuses.push(restLogin(`proof.unknown.${Date.now()}.${i}`, "NotAPassword1!").status)
+            statuses.push(session().post("/rest/login", { json: { username: `proof.unknown.${Date.now()}.${i}`, password: "NotAPassword1!" },
+                accept: "json", csrf: false, waitLimit: false }).status)
         }
         return { statuses }
     },

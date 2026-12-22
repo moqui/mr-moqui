@@ -615,7 +615,8 @@ From the scripted runs, each at the commit its run read:
   `moqui_lib::http` use its resolvers.
 - No localized message adds an expression the English lacks and gets it rendered: the framework refuses it.
 - On the demo server's conf the sign-in, burst and forwarded-address limits hold from another address, and the 12 stubbed
-  screens stay stubbed.
+  screens stay stubbed. On `MoquiDemoConf.xml`, where those three proofs failed on December 20, they pass since the fix
+  (run on 2026-12-22 from a container's gateway address).
 
 Round 1's list is the start for the rest; pass P6 says which of its lines still hold at the pinned commit.
 
@@ -674,7 +675,7 @@ Filled by the area writers, in round 1's columns. Each fix has a regression test
 | --- | --- | --- | --- | --- |
 | SEC-CLI-201 | webroot `js/WebrootChat.js` `plainText` | A message's HTML is read in an element of the page, which loads its images and runs their handlers | Low | fixed |
 | SEC-CLU-201 | `moqui-host/src/guard.rs` `is_shed_exempt_path` | Load shedding exempts every `/cluster/` path on the public listener, so an anonymous caller is never shed there | Low | fixed: the cluster has a listener of its own, and the path is no longer exempt |
-| SEC-DEV-201 | `components/dev/demo`; the demo server's community and Shop | Any visitor of the demo, signed in as John Doe, publishes text and links of their own on the project's hosts | Medium | fixed: generated from a seed or refused, in the services and at the rows ([the demo component](../runtime/components/dev/demo/README.md#the-public-sites)) |
+| SEC-DEV-201 | `components/dev/demo`; the demo server's community and Shop | Any visitor of the demo, signed in as John Doe, publishes text and links of their own on the project's hosts | Medium | fixed: generated from a seed or refused, in the services and at the rows ([the demo component](../runtime/components/dev/demo/README.md#the-public-sites)); live since 2026-12-22, when the demo went from rc2 to the latest code |
 | SEC-DEV-202 | `components/dev/demo/test/Demo.spec.js` | The spec that checks what the demo's ADMIN keeps reads four base components, not the add-ons, which give it 177 permissions and 37 grants | Medium | fixed: each is listed, and a new one fails the spec |
 | SEC-FIL-201 | `moqui-host/src/termws.rs` | `/termws` sets no message size, so the library's 64 MiB stands for a signed-in user | Low | fixed: 1 MiB, and the browser sends a long paste in pieces |
 | SEC-GIT-201 | `moqui-git/src/ci/runner/mod.rs` | A job that prints one unbroken line, or prints faster than the server takes it, grows the runner's memory without end | Low | fixed: a line is cut at a cap, and the channel is bounded |

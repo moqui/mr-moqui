@@ -341,8 +341,8 @@ page's `moqui-config` JSON. The session sends it as `X-CSRF-Token`.
 **Logins.** `login(user, password)`, on `http` or any session, posts `/rest/login`, the API login, which needs no
 session token, and returns that response. The password is `moqui` when left out. It throws when the login fails
 (`login of no.such.user failed: HTTP 401: ...`) or needs a second factor (`login of <user> needs a second factor`).
-In the `deployment` profile a login the server's limit refuses (429) waits as long as its `Retry-After` says, up to 90
-seconds, and tries once more.
+In the `deployment` profile a request to `/rest/login` or `/Login/...` that the server's limit refuses (429) waits as long
+as its `Retry-After` says, up to 90 seconds, and is sent once more; `waitLimit: false` in its options leaves the 429.
 `logout()` gets `/rest/logout`. `formLogin(user, password, { returnTo, headers })` gets `/Login` for its cookie, then posts `/Login/login` with
 redirects off and returns that response, for the redirect proofs.
 
