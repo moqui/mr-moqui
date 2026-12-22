@@ -207,6 +207,9 @@ pub static CATALOG: &[Unit] = &[
         single("operations", TELEMETRY).children(&[keyed("operation", &["service"], TELEMETRY)]),
         // read on each post (moqui-report browser.rs)
         single("browser", Class::Live),
+        // client telemetry (telemetry/client.rs): the level on each batch and each page's settings, the declared events
+        // built again from the conf on the first batch after a reload
+        single("client", Class::Live).children(&[keyed("event", &["name"], Class::Live)]),
         // the OTLP receiver's switches, read on each request over HTTP and gRPC, which the gRPC listener's entry also
         // reads to open its own port while a service is on (plans/archive/Runtime-Config.md §3.8, RC9); its shedding
         // settings are read on each 1s tick; the rest is read once

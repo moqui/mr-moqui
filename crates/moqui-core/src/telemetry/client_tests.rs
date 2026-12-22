@@ -1,0 +1,541 @@
+use super::*;
+use crate::search::query::{FieldOp, Query};
+use crate::telemetry::ingest::{Decoder, Signal};
+use serde_json::json;
+
+const CONF: &str = r#"<moqui-conf><telemetry><client level="interaction" max-string="64">
+    <event name="moqui.form.submit" level="interaction" attributes="moqui.form.name,moqui.input.count,moqui.form.outcome"
+           enums="moqui.form.outcome=ok|failed"/>
+    <event name="app.crash" level="crash" attributes="exception.type"/>
+    <event name="moqui.undo" level="interaction" attributes="moqui.undo.of" max-per-minute="2"/>
+    <event name="moqui.telemetry.deletion_request" level="crash" attributes="moqui.deletion.id"/>
+</client></telemetry></moqui-conf>"#;
+
+const TOKEN: &str = "0f3c2a9e77aa4d1b9c2e";
+
+fn registry() -> Registry {
+    Registry::from_conf(CONF)
+}
+
+/// Log records, decoded as the receiver decodes them, each `(event name, attributes)`.
+fn logs(records: &[(&str, serde_json::Value)]) -> Vec<Document> {
+    let records: Vec<_> = records
+        .iter()
+        .map(|(name, attributes)| {
+            json!({"timeUnixNano":"1000000000","eventName":name,"body":{"stringValue":""},"attributes":attributes})
+        })
+        .collect();
+    let request = json!({"resourceLogs":[{"resource":{"attributes":[]},"scopeLogs":[{"logRecords":records}]}]});
+    Decoder::default()
+        .decode_value(Signal::Logs, &request, "key", "app")
+        .documents
+}
+
+fn string(key: &str, value: &str) -> serde_json::Value {
+    json!({"key":key,"value":{"stringValue":value}})
+}
+
+fn int(key: &str, value: i64) -> serde_json::Value {
+    json!({"key":key,"value":{"intValue":value}})
+}
+
+fn admit_at(level: Level, strict: bool, documents: &mut Vec<Document>) -> Admission {
+    let rates = Rates::default();
+    admit_documents(
+        &registry(),
+        crate::search::telemetry::LOGS,
+        documents,
+        &Sender {
+            level,
+            strict,
+            key: "k",
+        },
+        &rates,
+        &|_| false,
+        0,
+    )
+}
+
+fn attributes(document: &Document) -> &Document {
+    match document.get("attributes") {
+        Some(Value::Map(attributes)) => attributes,
+        _ => panic!("no attributes"),
+    }
+}
+
+#[test]
+fn the_event_name_is_stored_from_the_field_and_else_from_the_otel_event_name_attribute() {
+    let request = json!({"resourceLogs":[{"resource":{"attributes":[]},"scopeLogs":[{"logRecords":[
+        {"timeUnixNano":"1000000000","eventName":"app.crash"},
+        {"timeUnixNano":"1000000000","attributes":[string("otel.event.name", "device.anr")]},
+        {"timeUnixNano":"1000000000","attributes":[string("event_name", "posed")]}
+    ]}]}]});
+    let documents = Decoder::default()
+        .decode_value(Signal::Logs, &request, "key", "app")
+        .documents;
+    assert_eq!(documents[0].get("event_name"), Some(&Value::string("app.crash")));
+    assert_eq!(documents[1].get("event_name"), Some(&Value::string("device.anr")));
+    assert_eq!(
+        documents[2].get("event_name"),
+        None,
+        "an attribute does not name an event"
+    );
+    let mapping = crate::search::telemetry::telemetry_mapping(crate::search::telemetry::LOGS).unwrap();
+    assert!(mapping.root.fields.contains_key("event_name"), "event_name is indexed");
+}
+
+#[test]
+fn an_undeclared_event_is_refused() {
+    let mut documents = logs(&[
+        ("moqui.made_up", json!([])),
+        ("moqui.form.submit", json!([])),
+        ("other.thing", json!([])),
+    ]);
+    let admission = admit_at(Level::Interaction, false, &mut documents);
+    assert_eq!(admission.refused.get("undeclared"), Some(&1), "in a declared namespace");
+    assert_eq!(documents.len(), 2, "another namespace passes for an ingest key");
+    let mut documents = logs(&[("other.thing", json!([]))]);
+    let admission = admit_at(Level::Interaction, true, &mut documents);
+    assert_eq!(
+        admission.refused.get("undeclared"),
+        Some(&1),
+        "a browser's must be declared"
+    );
+    assert!(documents.is_empty());
+}
+
+#[test]
+fn an_attribute_not_declared_for_its_event_is_dropped() {
+    let mut documents = logs(&[(
+        "moqui.form.submit",
+        json!([string("moqui.form.name", "OrderForm"), string("customer.note", "hello")]),
+    )]);
+    let admission = admit_at(Level::Interaction, false, &mut documents);
+    assert_eq!(admission.attributes_dropped, 1);
+    let kept = attributes(&documents[0]);
+    assert!(kept.contains_key("moqui.form.name"));
+    assert!(!kept.contains_key("customer.note"));
+}
+
+#[test]
+fn an_enum_value_not_in_its_list_is_dropped() {
+    let mut documents = logs(&[
+        ("moqui.form.submit", json!([string("moqui.form.outcome", "ok")])),
+        ("moqui.form.submit", json!([string("moqui.form.outcome", "maybe")])),
+    ]);
+    let admission = admit_at(Level::Interaction, false, &mut documents);
+    assert_eq!(admission.attributes_dropped, 1);
+    assert!(attributes(&documents[0]).contains_key("moqui.form.outcome"));
+    assert!(!attributes(&documents[1]).contains_key("moqui.form.outcome"));
+}
+
+#[test]
+fn each_value_pattern_and_an_overlong_value_are_rejected() {
+    for (value, reason) in [
+        ("jane.doe@example.com", "email"),
+        ("+1 (555) 123-4567", "phone"),
+        ("555-123-4567", "phone"),
+        ("4111 1111 1111 1111", "card"),
+        ("4111111111111111", "card"),
+        ("GB82 WEST 1234 5698 7654 32", "iban"),
+        ("10.20.30.40", "ip"),
+        ("2001:db8::8a2e:370:7334", "ip"),
+        ("ref 123456789", "digits"),
+        (&"x".repeat(65), "length"),
+    ] {
+        assert_eq!(super::super::rejected_value(value, 64), Some(reason), "{value}");
+    }
+    for value in [
+        "OrderForm",
+        "ok",
+        "2-10",
+        "/apps/order/detail",
+        "2026-12-19",
+        "v1.2.3",
+        "rage",
+    ] {
+        assert_eq!(super::super::rejected_value(value, 64), None, "{value}");
+    }
+    assert_ne!(
+        super::super::rejected_value("4111 1111 1111 1112", 64),
+        Some("card"),
+        "a number that fails Luhn is not a card"
+    );
+    let mut documents = logs(&[(
+        "moqui.form.submit",
+        json!([
+            string("moqui.form.name", "jane.doe@example.com"),
+            int("moqui.input.count", 3)
+        ]),
+    )]);
+    let admission = admit_at(Level::Interaction, false, &mut documents);
+    assert_eq!(admission.attributes_dropped, 1);
+    assert!(!attributes(&documents[0]).contains_key("moqui.form.name"));
+    assert!(attributes(&documents[0]).contains_key("moqui.input.count"));
+}
+
+#[test]
+fn an_event_above_the_level_is_refused_and_off_stores_nothing() {
+    let records = [
+        ("moqui.form.submit", json!([])),
+        ("app.crash", json!([string("exception.type", "Panic")])),
+    ];
+    let mut documents = logs(&records);
+    let admission = admit_at(Level::Crash, false, &mut documents);
+    assert_eq!(admission.refused.get("level"), Some(&1));
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].get("event_name"), Some(&Value::string("app.crash")));
+
+    let mut documents = logs(&records);
+    let admission = admit_at(Level::Off, true, &mut documents);
+    assert_eq!(admission.refused.get("level"), Some(&2));
+    assert!(documents.is_empty(), "off keeps no client event");
+    let mut spans = vec![attempt("ok", &[])];
+    let rates = Rates::default();
+    let sender = Sender {
+        level: Level::Off,
+        strict: true,
+        key: "k",
+    };
+    admit_documents(
+        &registry(),
+        crate::search::telemetry::SPANS,
+        &mut spans,
+        &sender,
+        &rates,
+        &|_| false,
+        0,
+    );
+    assert!(spans.is_empty(), "off keeps no attempt");
+}
+
+#[test]
+fn an_event_over_its_rate_is_refused() {
+    let mut documents = logs(&[
+        ("moqui.undo", json!([])),
+        ("moqui.undo", json!([])),
+        ("moqui.undo", json!([])),
+    ]);
+    let admission = admit_at(Level::Interaction, false, &mut documents);
+    assert_eq!(admission.refused.get("rate"), Some(&1));
+    assert_eq!(documents.len(), 2);
+}
+
+#[test]
+fn a_user_preference_lowers_the_level_but_cannot_raise_it() {
+    assert_eq!(lowered(Level::Interaction, Some("crash"), true), Level::Crash);
+    assert_eq!(
+        lowered(Level::Error, Some("interaction"), true),
+        Level::Error,
+        "cannot raise"
+    );
+    assert_eq!(lowered(Level::Error, Some("off"), true), Level::Off);
+    assert_eq!(lowered(Level::Error, Some("everything"), true), Level::Error);
+    assert_eq!(lowered(Level::Error, None, true), Level::Error);
+    assert_eq!(
+        lowered(Level::Error, Some("crash"), false),
+        Level::Error,
+        "user-may-lower off"
+    );
+    assert_eq!(lowered(Level::Off, Some("interaction"), true), Level::Off);
+}
+
+#[test]
+fn the_registry_reads_the_conf_and_the_default_conf_is_off() {
+    let registry = registry();
+    assert_eq!(registry.level, Level::Interaction);
+    assert_eq!(
+        registry.event("moqui.undo").and_then(|event| event.max_per_minute),
+        Some(2)
+    );
+    assert!(registry.in_namespace("moqui.anything"));
+    assert!(!registry.in_namespace("other.thing"));
+    let shipped = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../runtime/components/base/framework/conf/MoquiDefaultConf.xml"),
+    )
+    .unwrap();
+    let shipped = Registry::from_conf(&shipped);
+    assert_eq!(shipped.level, Level::Off, "client telemetry is off by default");
+    assert!(shipped.warnings.is_empty(), "{:?}", shipped.warnings);
+    for name in ["app.crash", "moqui.form.submit", "moqui.search", DELETION_REQUEST] {
+        assert!(shipped.event(name).is_some(), "{name} is declared");
+    }
+}
+
+/// An attempt span as the receiver decodes it.
+fn attempt(outcome: &str, extra: &[serde_json::Value]) -> Document {
+    let mut attributes = vec![
+        string("moqui.attempt.task", "FindOrder"),
+        string("moqui.attempt.outcome", outcome),
+        string("moqui.attempt.reason", "network.offline"),
+        int("moqui.input.count", 4),
+    ];
+    attributes.extend(extra.iter().cloned());
+    let request = json!({"resourceSpans":[{"resource":{"attributes":[string("service.name", "shop"), string("service.version", "2")]},
+        "scopeSpans":[{"spans":[{"traceId":"6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a","spanId":"1111111111111111","name":"moqui.attempt",
+        "kind":1,"startTimeUnixNano":"1000000000","endTimeUnixNano":"1500000000","attributes":attributes}]}]}]});
+    Decoder::default()
+        .decode_value(Signal::Traces, &request, "key", "app")
+        .documents
+        .remove(0)
+}
+
+#[test]
+fn an_attempt_span_keeps_only_its_declared_attributes_with_keyword_indexes() {
+    let mut spans = vec![attempt(
+        "ok",
+        &[
+            string("customer.name", "Jane"),
+            string("moqui.attempt.revision", "jane@example.com"),
+        ],
+    )];
+    let rates = Rates::default();
+    let sender = Sender {
+        level: Level::Interaction,
+        strict: false,
+        key: "k",
+    };
+    let admission = admit_documents(
+        &registry(),
+        crate::search::telemetry::SPANS,
+        &mut spans,
+        &sender,
+        &rates,
+        &|_| false,
+        0,
+    );
+    assert_eq!(admission.attributes_dropped, 2);
+    let kept = attributes(&spans[0]);
+    assert!(kept.contains_key("moqui.attempt.task") && kept.contains_key("moqui.input.count"));
+    assert!(!kept.contains_key("customer.name") && !kept.contains_key("moqui.attempt.revision"));
+    assert_eq!(spans[0].get("moqui.attempt.task"), Some(&Value::string("FindOrder")));
+    let mut failed = vec![attempt("failed", &[])];
+    let sender = Sender {
+        level: Level::Error,
+        strict: false,
+        key: "k",
+    };
+    admit_documents(
+        &registry(),
+        crate::search::telemetry::SPANS,
+        &mut failed,
+        &sender,
+        &rates,
+        &|_| false,
+        0,
+    );
+    assert_eq!(failed.len(), 1, "a failed attempt is kept at error");
+    let mut ok = vec![attempt("ok", &[])];
+    admit_documents(
+        &registry(),
+        crate::search::telemetry::SPANS,
+        &mut ok,
+        &sender,
+        &rates,
+        &|_| false,
+        0,
+    );
+    assert!(ok.is_empty(), "a finished attempt needs interaction");
+}
+
+/// A store of documents that answers the queries [`delete_token`] makes: field eq and range, and bool all and none.
+#[derive(Default)]
+struct Held(Mutex<Vec<(String, Document)>>);
+
+fn matches(query: &Query, document: &Document) -> bool {
+    match query {
+        Query::MatchAll => true,
+        Query::Field(field) => {
+            let value = document.get(&field.name);
+            let number = |value: Option<&Value>| match value {
+                Some(Value::I64(number)) => Some(*number),
+                _ => None,
+            };
+            let positive = match field.op {
+                FieldOp::Eq => value == Some(&field.value),
+                FieldOp::Range => {
+                    let at = number(value);
+                    at.is_some_and(|at| {
+                        number(field.gte.as_ref()).is_none_or(|gte| at >= gte)
+                            && number(field.lt.as_ref()).is_none_or(|lt| at < lt)
+                    })
+                }
+                FieldOp::Exists => value.is_some(),
+                _ => panic!("not used"),
+            };
+            positive != field.negate
+        }
+        Query::Bool { all, any, none, .. } => {
+            all.iter().all(|query| matches(query, document))
+                && (any.is_empty() || any.iter().any(|query| matches(query, document)))
+                && !none.iter().any(|query| matches(query, document))
+        }
+        _ => panic!("not used"),
+    }
+}
+
+impl Store for Held {
+    fn delete(&self, index: &str, filter: &Query) -> Result<u64, Error> {
+        let mut held = lock(&self.0);
+        let before = held.len();
+        held.retain(|(at, document)| at != index || !matches(filter, document));
+        Ok((before - held.len()) as u64)
+    }
+
+    fn deletion_requests(&self, since: i64) -> Result<Vec<Document>, Error> {
+        Ok(lock(&self.0)
+            .iter()
+            .filter(|(_, document)| {
+                document.get("event_name") == Some(&Value::string(DELETION_REQUEST))
+                    && matches!(document.get("timestamp"), Some(Value::I64(at)) if *at >= since)
+            })
+            .map(|(_, document)| document.clone())
+            .collect())
+    }
+}
+
+#[test]
+fn a_deletion_request_deletes_its_records_and_refuses_later_batches_with_its_token() {
+    let now = 30 * DAY;
+    let with_token = |documents: Vec<Document>, timestamp: i64| -> Vec<Document> {
+        documents
+            .into_iter()
+            .map(|mut document| {
+                document.insert("timestamp".into(), Value::I64(timestamp));
+                document
+            })
+            .collect()
+    };
+    let token = string(DELETION_ID, TOKEN);
+    let held = Held::default();
+    for document in with_token(
+        logs(&[
+            ("app.crash", json!([token.clone()])),
+            ("app.crash", json!([string(DELETION_ID, "another-token-0001")])),
+        ]),
+        now - DAY,
+    ) {
+        lock(&held.0).push((crate::search::telemetry::LOGS.into(), document));
+    }
+    let mut span = attempt("ok", std::slice::from_ref(&token));
+    span.insert("start".into(), Value::I64(now - DAY));
+    lock(&held.0).push((crate::search::telemetry::SPANS.into(), span));
+
+    let mut batch = with_token(
+        logs(&[
+            (DELETION_REQUEST, json!([token.clone()])),
+            ("app.crash", json!([token.clone()])),
+        ]),
+        now,
+    );
+    let tokens = DeletionTokens::default();
+    let rates = Rates::default();
+    let sender = Sender {
+        level: Level::Interaction,
+        strict: true,
+        key: "k",
+    };
+    let admission = admit_documents(
+        &registry(),
+        crate::search::telemetry::LOGS,
+        &mut batch,
+        &sender,
+        &rates,
+        &|token| tokens.denied(token, now),
+        now,
+    );
+    assert_eq!(admission.deletions, vec![TOKEN.to_string()]);
+    assert_eq!(
+        admission.refused.get("deleted"),
+        Some(&1),
+        "the same batch's records go too"
+    );
+    assert_eq!(batch.len(), 1, "the request itself is kept");
+    for token in &admission.deletions {
+        tokens.deny(token, now + TOKEN_DAYS * DAY);
+        assert_eq!(
+            delete_token(&held, token, now).unwrap(),
+            2,
+            "its log record and its span"
+        );
+    }
+    lock(&held.0).push((crate::search::telemetry::LOGS.into(), batch.remove(0)));
+    assert_eq!(
+        lock(&held.0).len(),
+        2,
+        "the other token's record and the request are left"
+    );
+
+    let mut later = logs(&[("app.crash", json!([token.clone()]))]);
+    let admission = admit_documents(
+        &registry(),
+        crate::search::telemetry::LOGS,
+        &mut later,
+        &sender,
+        &rates,
+        &|token| tokens.denied(token, now + DAY),
+        now + DAY,
+    );
+    assert_eq!(admission.refused.get("deleted"), Some(&1));
+    assert!(later.is_empty());
+    assert!(!tokens.denied(TOKEN, now + TOKEN_DAYS * DAY + 1), "for seven days");
+
+    let restarted = DeletionTokens::default();
+    load_tokens(&restarted, &held, now + DAY);
+    assert!(
+        restarted.denied(TOKEN, now + DAY),
+        "a restarted server reads the requests back"
+    );
+}
+
+#[test]
+fn the_hourly_rollup_counts_client_events_and_attempts() {
+    let mut events = logs(&[
+        ("app.crash", json!([])),
+        ("app.crash", json!([])),
+        ("moqui.undo", json!([])),
+    ]);
+    for event in &mut events {
+        event.insert("service.name".into(), Value::string("shop"));
+    }
+    let spans = vec![attempt("ok", &[]), attempt("ok", &[]), attempt("failed", &[])];
+    let rollups = crate::telemetry::maintenance::client_rollups(&events, &spans, 3_600_000, 3_600_000);
+    let find = |name: &str, key: &str, value: &str| {
+        rollups
+            .iter()
+            .find(|document| {
+                document.get("name") == Some(&Value::string(name)) && document.get(key) == Some(&Value::string(value))
+            })
+            .unwrap_or_else(|| panic!("{name} {key}={value} in {rollups:?}"))
+    };
+    let crashes = find("moqui.client.events", "event_name", "app.crash");
+    assert_eq!(crashes.get("count"), Some(&Value::I64(2)));
+    assert_eq!(crashes.get("granularity"), Some(&Value::string("hour")));
+    assert_eq!(
+        find("moqui.attempt.count", "moqui.attempt.outcome", "ok").get("count"),
+        Some(&Value::I64(2))
+    );
+    assert_eq!(
+        find("moqui.attempt.count", "moqui.attempt.outcome", "failed").get("count"),
+        Some(&Value::I64(1))
+    );
+    let cost = find("moqui.attempt.cost_ms", "moqui.attempt.outcome", "ok");
+    assert_eq!(cost.get("aggregation"), Some(&Value::string("histogram")));
+    assert_eq!(cost.get("sum"), Some(&Value::F64(1000.0)));
+    let inputs = find("moqui.attempt.inputs", "moqui.attempt.outcome", "ok");
+    assert_eq!(inputs.get("sum"), Some(&Value::F64(8.0)));
+    assert_eq!(
+        find("moqui.attempt.count", "moqui.attempt.task", "FindOrder").get("service.name"),
+        Some(&Value::string("shop"))
+    );
+    // a rollup done again has the same ids
+    let again = crate::telemetry::maintenance::client_rollups(&events, &spans, 3_600_000, 3_600_000);
+    let ids = |documents: &[Document]| {
+        documents
+            .iter()
+            .map(|document| document.get("_id").cloned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&rollups), ids(&again));
+}

@@ -454,6 +454,28 @@ pub(crate) fn enqueue(
             format!("{}; {note}", decoded.message)
         };
     }
+    // client events and attempts are held to the registry and the instance's ceiling (telemetry/client.rs)
+    let client_refused = moqui_core::telemetry::client::admit(
+        factory,
+        decoded.index,
+        &mut decoded.documents,
+        &moqui_core::telemetry::client::Sender {
+            level: moqui_core::telemetry::client::ceiling(factory),
+            strict: false,
+            key: source,
+        },
+    );
+    if client_refused > 0 {
+        decoded.rejected += client_refused;
+        let note = format!(
+            "{client_refused} client records refused: not declared, above the client level, over their rate or deleted"
+        );
+        decoded.message = if decoded.message.is_empty() {
+            note
+        } else {
+            format!("{}; {note}", decoded.message)
+        };
+    }
     telemetry.note_dropped(decoded.rejected);
     // The queue counts each record it cannot take.
     telemetry.try_ingest(decoded.index, decoded.documents).map_err(|_| {
