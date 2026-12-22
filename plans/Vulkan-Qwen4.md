@@ -574,3 +574,132 @@ Disabling only staging restored every one of the 6,208,000 final prompt logits
 and all 1,307 output tokens. The helper rebuilt from the final pin repeated that result
 with 200,511 input tokens and 179,378 reused. The default therefore retains the faster recurrent
 rule and projections and reads FP8 directly.
+
+## IQ3_S and Q8_0 with seeded Assist
+
+MR Moqui `769983582` with the evaluation changes below. Compared Candle `89b0710c`
+with [`6b4cd1d0`](https://github.com/moqui/candle/commit/6b4cd1d082f1326aed13d3d28d28228367ae3fb7)
+on the same GPUs and GSQ-RCO IQ3_S files. Repeated the [matched prompt comparison](#matched-prompt-comparison)
+with one layer on the 5060 Ti and the remaining layers on the 5070 Ti. Native used direct
+FP8 KV reads, FP32 accumulation, 512-token chunks and no drafts. Staging remains opt-in.
+The native numbers are medians of five warm runs with 32 greedy output tokens and full
+logit readback. The two llama.cpp columns are new 15-run medians at `08c00f2`, using
+FP16 KV and the same token cycle. Rates are in tokens/s.
+
+| Prompt length | Native before | Native after | Gain | llama.cpp 1/39 | llama.cpp reversed 39/1 | Decode before | Decode after |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128 | 1,832 | 2,243 | +22.4% | 2,083 | 2,187 | 111.2 | 109.0 |
+| 512 | 3,312 | 3,597 | +8.6% | 4,248 | 4,800 | 102.5 | 101.7 |
+| 3,000 | 2,388 | 2,530 | +6.0% | — | — | 96.0 | 98.7 |
+
+**At 128 tokens native reached parity with tuned llama.cpp.** The 2.6% lead is
+small relative to run variation. A second native sample with seven warm runs and
+four decode steps gave 1,818 to 2,238 at 128 and 3,309 to 3,608 at 512. At 512,
+native still trails by 15.3% with matching device order and 25.1% against the
+fastest order. The repeated IDs limit the variety of expert routes. Decode showed
+no consistent gain.
+
+### Which tiles helped
+
+| GPU time at 512 tokens, ms | Calls | Before | After |
+|---|---:|---:|---:|
+| Indexed IQ3_S | 91 | 30.88 | 29.06 |
+| Other indexed IQ formats | 29 | 16.57 | 12.75 |
+| Q8_0 | 286 | 24.18 | 14.66 |
+
+- A sweep with 24 independent products in flight favored 64×128 tiles. In the model
+  Q8_0 rose to 32.49 ms and an early indexed change took IQ3_S to 36.04 ms.
+  Measuring dependent dispatches exposed the latency of the narrow 260×8,192 projection.
+- NVIDIA Q8_0 uses 32×32 tiles with four subgroups and a 128-value K step where
+  64×64 tiles would leave cores idle. The path requires 256–512 outputs, at least 128
+  prompt positions and K divisible by 128 and at least 2,048. Other aligned products
+  can store full cooperative matrices directly. Partial tiles retain bounds checks.
+- The wide IQ3_S path applies four sign bits together before rounding to FP16.
+  An expert with at most 16 routed pairs skips loading, multiplying and storing
+  the second half of a 32-column tile. The smaller IQ formats share a lookup grid
+  across four subgroups on NVIDIA.
+
+All 96 greedy IDs and all six arrays of 248,320 logits (prompt and final at
+each length) matched bit for bit across builds. No CPU fallbacks were recorded.
+Both cards passed the 23 Vulkan and 16 quantized tests, including 15/16/17 routed
+pairs, partial tiles, an offset input and a K of 2,080 outside the deeper path.
+
+At 512 tokens, catching the faster llama.cpp order would require saving about 36 ms.
+Even eliminating all 29 ms of IQ3_S would fall short. Next measure GPU-side grouping
+to avoid the routing readback per layer, and profile the 14.6 ms gated attention,
+13.2 ms recurrent rule and 11.2 ms Q5_K projections on real Assist inputs. Keep
+evaluating tile choices with dependent products and replay before enabling any change
+that alters arithmetic.
+
+### Native evaluation seeds
+
+The evaluation selected only Glimmer among local catalog models for seeding.
+It now recognizes all four native Qwen4 entries too. The run seed temporarily
+overrides the model and any conflicting reasoning options. The original row is
+restored after the run. The script restarts sampling for each request, even when it
+reuses cached context. This leaves ordinary chats unchanged.
+
+```sh
+moqui test tools --agents --spec assist --llm-profile qwen4-iq3 --reasoning none --runs 3 --seed 7
+```
+
+The live run used the release helper on Vulkan, automatic placement, 65,536 positions,
+direct FP8 KV reads, no drafts and an isolated fixture. With a custom helper, set
+`moqui_conf__ml__helper` to its absolute path. An initial smoke test with only
+`MOQUI_ML_HELPER` used the installed binary and is excluded.
+
+For a separate navigation and filter task, captured the 13 calls across seeds 7–9.
+Replaying with diagnostics on both builds matched all 3,228,160 prompt logits,
+746 generated tokens, tool choices and cache use (79,246 of 89,636 input tokens).
+The live task passed once in three tries.
+
+**Full live Assist scored 54/75 (72%), below the 75% gate.** Each of the 657
+generation requests carried the expected seed in the helper session, in transcript
+order. The initial model info lookup is excluded.
+
+| Seed | Tasks passed | Generation calls |
+|---:|---:|---:|
+| 7 | 20/25 | 196 |
+| 8 | 19/25 | 198 |
+| 9 | 15/25 | 263 |
+
+Twelve tasks passed all three times. All 75 trials had the expected approval
+count and none invented references. There were 93 wrong tool calls out of 583
+(16.0%). One plan for a change to many records hit 100 model calls and used
+2,107,718 tokens including reuse. Navigation and the capabilities question each
+scored 0/3. The run again logged blocked UserRecentRecord writes.
+
+On the 23 tasks common to the checked-in baseline, success fell from 53/69
+to 49/69. Navigation and paging each lost two passes. The runner reported eight
+success regressions and eleven token increases. One success warning was spurious.
+It compared 2/3 with the rounded baseline 0.667. Comparing at the same precision
+removes that warning, leaving seven lower rates. The overall gate is unchanged.
+The earlier 50/75 live run had no seed. Differences in live prompts, tool responses
+and sampling prevent attributing the four extra passes to these kernels.
+
+### Replaying all 75 seeded trials
+
+Captured the complete local helper input stream, then replayed it separately into
+fresh release helpers at both pins. Preserved request order, prompts, tool results,
+timestamps, session options and closes. Both helpers reproduced the live run's
+**657/657 replies**, including the text, finish reason and token counts for every
+request. Only timing fields changed. Each consumed 6,913,268 prompt tokens
+(6,619,409 cached) and produced 37,998 tokens. The published build also repeated
+the 13-call logit comparison exactly. The full replay compares responses, without
+collecting logits. This rules out a changed answer on these inputs, including all
+of the failed trials. It does not predict how a new live session will score.
+
+| Helper timing over 657 calls | Before | Published |
+|---|---:|---:|
+| Total prompt time | 229.14 s | 208.69 s |
+| Median time to first token | 314 ms | 284 ms |
+| Total decode time | 417.05 s | 420.18 s |
+
+Total prompt time fell 8.9%. The median paired reduction was 5.3% per request.
+The 582 requests without parking, resuming or saving a prefix on either run
+used 182.79 s and 161.84 s for prompts. Among those, the 144 requests with
+128–255 uncached tokens had a median paired reduction of 10.1%, and the 182 with
+512–1,023 had a 5.4% reduction. Decode was essentially flat. These are script
+timings from one sequential replay per build, including prompt setup, with CPU
+regression checks running in the background. The captures contain conversation
+data and stay out of version control.
