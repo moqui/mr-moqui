@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="designs" ref="story/Chat#acgbx"/>
     <link type="implements" artifact="service:org.moqui.chat.MeshServices.store#Radio"/>
     <link type="implements" artifact="service:org.moqui.chat.MeshServices.find#Radios"/>
+    <link type="code" file="crate://moqui-mesh/src/lib.rs"/>
     <format>MeshCore and Meshtastic packets, read by a separate helper program.</format>
     <transport>USB, Bluetooth or network from the helper to the radio; a local link from the server to the
         helper.</transport>

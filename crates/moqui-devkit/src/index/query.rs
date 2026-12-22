@@ -70,6 +70,10 @@ pub fn exact_ids(name: &str) -> Vec<String> {
         return Vec::new();
     }
     let mut ids = vec![name.to_string()];
+    if name.starts_with(crate::index::hemp::CRATE_SCHEME) {
+        ids.push(format!("{}:{name}", crate::index::hemp::FILE_KIND));
+        return ids;
+    }
     if name.starts_with("component://") {
         if [".rs", ".qvue", ".js"]
             .iter()
@@ -147,9 +151,16 @@ impl MemoryIndex {
     }
 }
 
-/// The file of a `component://<component>/<path>` location in a component `factory` loaded, when it is there.
+/// The file of a `component://<component>/<path>` location in a component `factory` loaded, or of a
+/// `crate://<crate>/src/<path>` one in the framework's checkout, when it is there.
 #[must_use]
 pub fn location_file(factory: &ExecutionContextFactory, location: &str) -> Option<std::path::PathBuf> {
+    if let Some(path) = location.trim().strip_prefix(super::hemp::CRATE_SCHEME) {
+        super::hemp::code_location("", location)?;
+        return super::crates_dir(factory)
+            .map(|crates| crates.join(path))
+            .filter(|path| path.is_file());
+    }
     let (name, rest) = location.trim().strip_prefix("component://")?.split_once('/')?;
     if rest.split('/').any(|part| part == "..") {
         return None;

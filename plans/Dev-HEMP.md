@@ -464,9 +464,14 @@ mirrors the link (§3.4). **State** is what the link counts for (§3.6).
   artifact. In a file it does not (Rust in a component's `src/`, `.qvue`, client JavaScript) a line scan finds the
   tags, and a file with one becomes a `file:` artifact with those references, by line. Because the index has them,
   Rename and Move rewrite tags as they rewrite links.
-- **Rust outside a component** (`crates/`) has no component to be named in a HEMP file: its tags are read by the
-  check and by `moqui refs` in the framework's checkout, resolve like any other, and have no link on the HEMP side.
-  Dev AIDE's own set (H22) uses this for the framework code it describes.
+- **Rust outside a component** (`crates/`) is in no component, so a `code` link names it by its crate:
+  `<link type="code" file="crate://moqui-host/src/smtp.rs"/>`, a `.rs` file under the crate's `src/`. In the framework's
+  checkout the index reads the crates' tagged files as `file:crate://...` artifacts, so the check, the trace, `moqui
+  refs` and the Artifact Browser treat them as a component's Rust, and a tag there with no link back is told too. A
+  package has no crates: there the link is not verifiable, not broken. The tests beside the code are not read.
+  (Amended 2026-12-22: these tags had no link on the HEMP side.)
+- **A script the index reads as an artifact** (JavaScript in `service/`) is linked with `code` by its path in the
+  component too (`file="service/demo/PublicText.js"`), and carries the tag. (Amended 2026-12-22.)
 - **Both sides in one change set.** Create screen, Add to data model, Save as spec, and Link to in the entity,
   service and screen editors write the link and the tag together; so does an agent's change set (D11).
 
@@ -985,8 +990,8 @@ sets of the same kind. They follow these rules:
 - One outline describes a task area: its list, detail, dialogs and terminal twin.
 - The base components' files carry the tags too, but not `.qvue` files, from which the desktop client's precompiled copy
   is made.
-- An interface whose protocol is written in `crates/` links the services beside it; the crate file carries a `// hemp:`
-  tag, which the set cannot link back to (§3.4).
+- An interface whose protocol is written in `crates/` links the services beside it with `implements` and the crate file
+  with `code` (§3.4), which is for finding: it does not make the interface's activities implemented.
 - The server packages leave `hemp/` out, as they do `test/`, `plan/` and `plans/`.
 
 **Outside the app.** The book is the guide to the HEMP screens: `docs/README.md` links `DA/book/README.md`, and no
@@ -1107,8 +1112,7 @@ Proposed on 2026-12-05 and open to change: H29, H31, H32, H33 and H34. Left open
 - **A spec's results on its scenario.** The security proofs join a feature to its requirement at run time
   (`crates/moqui-host/src/test_client/proofs.rs`). The same join would show which scenario steps have a passing
   feature. Proposed: later (§11).
-- **Rust in `crates/`.** Its tags have no link on the HEMP side, since no component holds it (§3.4). Accepted for Dev
-  AIDE's own set unless a way to name a crate's file from a HEMP file is wanted.
+- **Rust in `crates/`.** Closed 2026-12-22: a `code` link names a crate's file as `crate://<crate>/src/<path>` (§3.4).
 - **Git's trailer parsing** beside a `Fixes` line: tested in P5 (§3.5) with git 2.54. `git interpret-trailers --parse`
   and `git log --format=%(trailers:key=Activity)` give nothing for a message whose last paragraph is `Fixes #12` and two
   `Activity:` lines: git takes a paragraph as trailers only when every line is `Key: value`, or when a quarter are and

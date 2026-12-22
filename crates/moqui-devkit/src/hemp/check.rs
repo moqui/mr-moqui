@@ -22,14 +22,14 @@
 //!   of a server): a link or tag to nothing or to something removed, into a component not loaded, through an alias, to
 //!   a target of a kind its type does not allow, a built-for link with no tag, a tag with no link, a loop of detailed
 //!   stories.
-//! - [`check_components`], the command line's run of both over the components asked for, with the framework's own
-//!   Rust tags ([`crate_tag_problems`]) in its checkout.
+//! - [`check_components`], the command line's run of both over the components asked for, in the framework's
+//!   checkout with the tags in its crates' Rust.
 //!
 //! Every rule is a warning but the duplicate id and the loop, which are errors ([`RULES`]).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::node::MNode;
@@ -38,7 +38,7 @@ use super::registry::{self, Tag, Target};
 use super::{owner, Reference, REF_TYPE_PREFIX};
 use crate::autodoc::source::{DocIndex, MemorySource};
 use crate::index::extract::{short_of, ArtifactRow, FileInfo};
-use crate::index::hemp::{self as indexed, BrokenLink, Dropped, FILE_KIND, TAG_REF_TYPE};
+use crate::index::hemp::{self as indexed, BrokenLink, Dropped, CRATE_SCHEME, FILE_KIND, TAG_REF_TYPE};
 use crate::index::{Direction, MemoryIndex, RefEntry};
 use crate::{ArtifactKind, Problem, Severity};
 
@@ -461,7 +461,8 @@ impl Links<'_> {
         if let Some(row) = registry::rows_of_ref_type(&entry.ref_type).find(|row| row.from.contains(&from_kind)) {
             let allowed: &[&str] = match row.to {
                 Target::Hemp(kinds) | Target::Artifact(kinds) => kinds,
-                Target::File => &[FILE_KIND],
+                // a script is a file the index reads as an artifact of its own
+                Target::File => &[FILE_KIND, "script"],
                 Target::Any => &[],
             };
             if !allowed.is_empty() && !allowed.contains(&target.kind.as_str()) {
@@ -494,6 +495,7 @@ impl Links<'_> {
         }
         let component = match target {
             Some(target) => target.component.clone(),
+            None if entry.to_name.contains(CRATE_SCHEME) => crate::index::CRATES_COMPONENT.to_string(),
             None => match owner::owner_of(&entry.to_kind, &entry.to_name) {
                 owner::Owner::Component(component) => component,
                 _ => return None,
@@ -621,7 +623,8 @@ fn article(word: &str) -> &'static str {
 /// The problems of the HEMP links and tags from `from` (HEMP items and files, and artifacts carrying tags) in `source`:
 /// broken, not verifiable (one warning per owner and file, [`collapse`]), through an alias, of a kind the type does not
 /// point to, a built-for link with no tag in a writable component ([`Scope::writable`]), and a tag with no link (on an
-/// artifact of a file the index reads, not a `file:` one read only for its tags). An index that cannot be read gives
+/// artifact of a file the index reads or a crate's file, not a component's `file:` one read only for its tags, whose
+/// functions' tags name what links to their services). An index that cannot be read gives
 /// what was found before.
 #[must_use]
 pub fn link_problems(source: &dyn DocIndex, from: &[ArtifactRow], scope: &Scope<'_>) -> Vec<Problem> {
@@ -679,7 +682,7 @@ pub fn link_problems(source: &dyn DocIndex, from: &[ArtifactRow], scope: &Scope<
         let problem = if entry.ref_type == TAG_REF_TYPE {
             target
                 .as_ref()
-                .filter(|_| item.kind != FILE_KIND)
+                .filter(|_| item.kind != FILE_KIND || is_crate_file(item))
                 .and_then(|target| links.unlinked(entry, item, target))
         } else {
             links.untagged(entry, item, target.as_ref())
@@ -971,10 +974,15 @@ pub fn upstream_locked(factory: &ExecutionContextFactory) -> bool {
     !developed && setting("allow-upstream-edits") != "true"
 }
 
-/// The problems of `index`'s HEMP links and tags in `components`, and of the detail loops through their stories: the
-/// index part of [`check_components`].
+/// Whether `artifact` is a tagged Rust file of the framework's crates.
+fn is_crate_file(artifact: &ArtifactRow) -> bool {
+    artifact.kind == FILE_KIND && artifact.name.starts_with(CRATE_SCHEME)
+}
+
+/// The problems of `index`'s HEMP links and tags in `components`, with `crates` of the tags in the framework's crates
+/// too, and of the detail loops through the components' stories: the index part of [`check_components`].
 #[must_use]
-pub fn index_problems(index: &MemoryIndex, components: &[String], scope: &Scope<'_>) -> Vec<Problem> {
+pub fn index_problems(index: &MemoryIndex, components: &[String], crates: bool, scope: &Scope<'_>) -> Vec<Problem> {
     let source = MemorySource::new(index);
     let linking: HashSet<&str> = index
         .refs
@@ -985,7 +993,14 @@ pub fn index_problems(index: &MemoryIndex, components: &[String], scope: &Scope<
     let from: Vec<ArtifactRow> = index
         .artifacts
         .iter()
-        .filter(|artifact| components.contains(&artifact.component) && linking.contains(artifact.id.as_str()))
+        .filter(|artifact| {
+            if is_crate_file(artifact) {
+                crates
+            } else {
+                components.contains(&artifact.component)
+            }
+        })
+        .filter(|artifact| linking.contains(artifact.id.as_str()))
         .cloned()
         .collect();
     let stories: Vec<ArtifactRow> = index
@@ -999,102 +1014,13 @@ pub fn index_problems(index: &MemoryIndex, components: &[String], scope: &Scope<
     problems
 }
 
-/// The tags in the Rust files under `crates_dir` (the framework's `crates/`, §3.4), resolved in `index`: a tag to
-/// nothing or to a removed item is broken, one into a component not loaded not verifiable, one through an alias
-/// named. They have no HEMP side, so they are never unlinked. A file that does not read is logged and passed over.
-#[must_use]
-pub fn crate_tag_problems(index: &MemoryIndex, crates_dir: &Path) -> Vec<Problem> {
-    let source = MemorySource::new(index);
-    let scope = Scope { writable: &|_| false };
-    let links = Links {
-        source: &source,
-        scope: &scope,
-    };
-    let mut files = Vec::new();
-    rust_files(crates_dir, &mut files);
-    let mut found: Vec<Found> = Vec::new();
-    for file in files {
-        let text = match std::fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(err) => {
-                tracing::error!("HEMP check: {} not read: {err}", file.display());
-                continue;
-            }
-        };
-        let path = file.display().to_string();
-        for (line, refs) in indexed::tag_lines(&text) {
-            for reference in refs {
-                let name = reference.to_string();
-                match index.resolver.hemp_target(&name).and_then(|id| index.describe(&id)) {
-                    None => found.push(links.unresolved((&path, line, 1), TAG_REF_TYPE, "hemp", &name)),
-                    Some(target) => {
-                        let entry = RefEntry {
-                            path: path.clone(),
-                            line,
-                            column: 1,
-                            ref_type: TAG_REF_TYPE.to_string(),
-                            from: format!("{FILE_KIND}:{path}"),
-                            to_kind: "hemp".to_string(),
-                            to_name: name,
-                            to_id: Some(target.id.clone()),
-                            resolved: true,
-                            other: None,
-                            calls: 0,
-                            observed_only: false,
-                            operation: String::new(),
-                            origin: String::new(),
-                            origin_hash: String::new(),
-                        };
-                        found.extend(
-                            links
-                                .resolved(&entry, FILE_KIND, &target)
-                                .into_iter()
-                                .map(|problem| (problem, None)),
-                        );
-                    }
-                }
-            }
-        }
-    }
-    collapse(found)
-}
-
-/// The `.rs` files under `dir`, but in a `target`, `tests`, `testdata` or hidden directory, and the tests beside the
-/// code (`*_tests.rs`, `tests.rs`), whose tags are fixtures' text. A directory that does not read is logged and passed
-/// over.
-fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(err) => {
-            tracing::error!("HEMP check: {} not read: {err}", dir.display());
-            return;
-        }
-    };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-    paths.sort();
-    for path in paths {
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        if path.is_dir() {
-            if !name.starts_with('.') && !matches!(name, "target" | "tests" | "testdata") {
-                rust_files(&path, into);
-            }
-        } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") && name != "tests.rs" {
-            into.push(path);
-        }
-    }
-}
-
 /// `moqui check --hemp` over `components` (names of loaded components): the text of each of their HEMP files and
 /// boards ([`file_problems`]), their links and tags and the detail loops through their stories over the memory index
-/// of every loaded component ([`index_problems`], writable by [`writable_components`]), and with `crates_dir` the
-/// framework's Rust tags ([`crate_tag_problems`]). In file and line order. A file that does not read is logged and
+/// of every loaded component ([`index_problems`], writable by [`writable_components`]), and with `crates` the tags in
+/// the framework's Rust. In file and line order. A file that does not read is logged and
 /// passed over.
 #[must_use]
-pub fn check_components(
-    factory: &ExecutionContextFactory,
-    components: &[String],
-    crates_dir: Option<&Path>,
-) -> Vec<Problem> {
+pub fn check_components(factory: &ExecutionContextFactory, components: &[String], crates: bool) -> Vec<Problem> {
     let index = MemoryIndex::build(factory);
     let writable = writable_components(factory);
     let scope = Scope {
@@ -1120,10 +1046,7 @@ pub fn check_components(
             &text,
         ));
     }
-    problems.extend(index_problems(&index, components, &scope));
-    if let Some(dir) = crates_dir {
-        problems.extend(crate_tag_problems(&index, dir));
-    }
+    problems.extend(index_problems(&index, components, crates, &scope));
     problems.sort_by(|a, b| (&a.path, a.line, a.column, &a.rule).cmp(&(&b.path, b.line, b.column, &b.rule)));
     problems.dedup();
     problems

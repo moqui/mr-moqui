@@ -45,6 +45,7 @@ use std::path::Path;
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_devkit::hemp::{self, registry, Reference};
+use moqui_devkit::index::hemp::{code_location, CRATE_SCHEME};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_lib::xml_edit::{self, comments, Locator, Op, OutlineNode};
@@ -60,7 +61,8 @@ use crate::workspace::{text, Context};
 
 /// What a built-for link names: an implementation artifact by its whole index id (`entity:mantle.party.Party`,
 /// `field:mantle.party.Party.nickname`, `service:my.site.PackServices.pack#Shipment`, `seca:component://...#Named`), or a
-/// file of the design's component that the index does not read as an artifact (a `code` link: `src/pack.rs`).
+/// file of the design's component by its path there (a `code` link: `src/pack.rs`), or of the framework's crates
+/// (`crate://moqui-host/src/smtp.rs`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Built {
     Artifact(String),
@@ -906,11 +908,11 @@ pub(crate) fn commit_or_none(context: &Context, changes: Vec<FileChange>) -> Res
 // ---------------------------------------------------------------------------------------------------------------------
 // Finding the target's file.
 
-/// The file `built` is in, for a link from a design of `set`: a `code` file in the set's component; an artifact by the
-/// index's row when the index has it (its line too), moved to the set's root when that root is a worktree of the
-/// row's; else, with no index or for a worktree's own artifact, by its location (`component://...`) or the component's
-/// files (a service's file by its name, an entity's among the `entity/` files, a REST resource among the
-/// `service/*.rest.xml`).
+/// The file `built` is in, for a link from a design of `set`: a `code` file in the set's component or in the
+/// framework's crates; an artifact by the index's row when the index has it (its line too), moved to the set's root
+/// when that root is a worktree of the row's; else, with no index or for a worktree's own artifact, by its location
+/// (`component://...`) or the component's files (a service's file by its name, an entity's among the `entity/` files, a
+/// REST resource among the `service/*.rest.xml`).
 ///
 /// # Errors
 ///
@@ -920,12 +922,22 @@ pub(crate) fn locate(context: &Context, set: &Set, built: &Built) -> Result<Loca
     let id = match built {
         Built::File(path) => {
             let path = path.trim_start_matches('/');
-            if path.is_empty()
-                || path
-                    .split('/')
-                    .any(|segment| segment.is_empty() || segment == "." || segment == "..")
-            {
-                return Err(LibError::new(format!("{path} is not a path in the component")));
+            if code_location(&set.component, path).is_none() {
+                return Err(LibError::new(format!(
+                    "{path} is not a path in the component, nor crate://<crate>/src/<path>.rs"
+                )));
+            }
+            // the framework's Rust, in the root that has it
+            if path.starts_with(CRATE_SCHEME) {
+                let found = moqui_devkit::index::location_file(&context.factory, path)
+                    .ok_or_else(|| LibError::new(format!("there is no file {path} in this checkout")))?;
+                let (root, relative) = crate::roots::locate(&context.roots, &found)
+                    .ok_or_else(|| LibError::new(format!("{path} is in no repository of the Workspace")))?;
+                return Ok(Located {
+                    root_id: own_root(context, set, root),
+                    relative,
+                    line: None,
+                });
             }
             return Ok(Located {
                 root_id: set.root_id.clone(),
@@ -939,12 +951,8 @@ pub(crate) fn locate(context: &Context, set: &Set, built: &Built) -> Result<Loca
         match moqui_devkit::index::describe(&context.factory, id) {
             Ok(Some(row)) => {
                 if let Some((root, relative)) = crate::roots::locate(&context.roots, Path::new(&row.path)) {
-                    let root_id = match context.root(&set.root_id) {
-                        Ok(own) if own.worktree_of.as_deref() == Some(root.id.as_str()) => own.id.clone(),
-                        _ => root.id.clone(),
-                    };
                     return Ok(Located {
-                        root_id,
+                        root_id: own_root(context, set, root),
                         relative,
                         line: usize::try_from(row.line).ok().filter(|line| *line > 0),
                     });
@@ -958,6 +966,14 @@ pub(crate) fn locate(context: &Context, set: &Set, built: &Built) -> Result<Loca
         }
     }
     search(context, set, id)
+}
+
+/// The root a design of `set` writes a file of `root` in: the set's own when that is a worktree of `root`.
+fn own_root(context: &Context, set: &Set, root: &crate::roots::Root) -> String {
+    match context.root(&set.root_id) {
+        Ok(own) if own.worktree_of.as_deref() == Some(root.id.as_str()) => own.id.clone(),
+        _ => root.id.clone(),
+    }
 }
 
 /// `path` in the component whose directory in its root is `dir`.

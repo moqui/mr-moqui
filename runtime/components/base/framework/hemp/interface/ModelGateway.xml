@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.agent.AgentAdminServices.store#LlmApiClient"/>
     <link type="implements" artifact="service:org.moqui.agent.AgentAdminServices.make#LlmApiClientKey"/>
     <link type="implements" artifact="service:org.moqui.agent.AgentAdminServices.check#LlmQuota"/>
+    <link type="code" file="crate://moqui-host/src/llm/gateway.rs"/>
     <format>The JSON of the well-known model APIs.</format>
     <transport>HTTPS at /llm/v1, with a key of the client.</transport>
     <field id="fkzfn" label="Client">

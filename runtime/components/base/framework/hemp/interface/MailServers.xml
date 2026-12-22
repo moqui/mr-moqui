@@ -23,6 +23,8 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.mail.EmailServices.poll#EmailServer"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailServices.send#Email"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailServices.test#EmailServer"/>
+    <link type="code" file="crate://moqui-host/src/smtp.rs"/>
+    <link type="code" file="crate://moqui-mail/src/sync.rs"/>
     <format>Internet messages (MIME); delivery reports as RFC 3464 and RFC 5965.</format>
     <transport>IMAP or POP3 to read, SMTP to send, over TLS; SMTP to receive, on the instance or its edge
         node.</transport>

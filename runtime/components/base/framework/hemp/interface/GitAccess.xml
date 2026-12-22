@@ -24,6 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.git.GitRestServices.create#MergeRequest"/>
     <link type="implements" artifact="service:org.moqui.git.GitRestServices.create#CommitStatus"/>
     <link type="implements" artifact="service:org.moqui.git.GitServices.get#GitCloneUrls"/>
+    <link type="code" file="crate://moqui-host/src/git_http.rs"/>
     <format>Git's own protocol, with LFS; JSON for the REST.</format>
     <transport>HTTPS or SSH, with an access token, an app password or a key.</transport>
 </system-interface>

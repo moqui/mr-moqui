@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.agent.McpOAuthServices.show#Authorize"/>
     <link type="implements" artifact="service:org.moqui.agent.McpOAuthServices.decide#Authorize"/>
     <link type="implements" artifact="service:org.moqui.agent.McpOAuthServices.revoke#McpOAuthGrant"/>
+    <link type="code" file="crate://moqui-host/src/llm/mcp.rs"/>
     <format>JSON-RPC (Model Context Protocol).</format>
     <transport>HTTPS at /mcp, with a key of the user or a grant the user approved.</transport>
 </system-interface>

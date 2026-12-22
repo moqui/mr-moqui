@@ -20,6 +20,8 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.resource.DavServices.serve#DavRequest"/>
     <link type="implements" artifact="service:org.moqui.resource.DavServices.get#SyncAddresses"/>
     <link type="implements" artifact="service:org.moqui.impl.UserServices.create#UserAppPassword"/>
+    <link type="code" file="crate://moqui-dav/src/dav/mod.rs"/>
+    <link type="code" file="crate://moqui-host/src/ssh/sftp_fs.rs"/>
     <format>iCalendar, vCard and files.</format>
     <transport>WebDAV, CalDAV and CardDAV over HTTPS at /dav, and SFTP, each signed in to with a password for that
         device.</transport>

@@ -43,6 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicCommunicationEvent"/>
     <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicContactList"/>
     <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicPublicSiteProfile"/>
+    <link type="code" file="service/demo/PublicText.js"/>
     <trigger>A signed-in user calls a service that writes for a public site, or a record such a site shows is
         written.</trigger>
     <step id="tluwm"><text>Leave the demo data's own services as they are; they write real text.</text></step>
