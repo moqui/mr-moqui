@@ -444,12 +444,26 @@ framework_specs() {
         suite "$step" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" ${SINGLE_BUILD:+--nobuild} -- "${server[@]}" --workers "$TEST_WORKERS" \
             ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
     fi
+    # Run the served suites first so their database and Chromium startups overlap less with
+    # the host integration tests, which start many servers in parallel later in the workspace run.
+    if [ ${#proofs[@]} -gt 0 ]; then
+        step="moqui test-client --serve --proofs (framework)"
+        suite_report_args "$step" client
+        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve --proofs "${proofs[@]}" \
+            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
+    fi
+    if [ ${#client[@]} -gt 0 ]; then
+        step="moqui test-client --serve (framework)"
+        suite_report_args "$step" client
+        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve "${client[@]}" \
+            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
+    fi
     # SSH off as on a demo server: the demo component turns it off, and the dev conf sets only its host
     step="moqui test demo"
     suite_report_args "$step"
     suite "$step" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" --nobuild -D demo_disabled=false demo \
         ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
-    # the binary is built by now. Offline specs open no server; --serve runs the suites that declare one.
+    # The offline specs open no server.
     step="moqui test-client webroot --offline"
     suite_report_args "$step" client
     suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- webroot --offline \
@@ -458,18 +472,6 @@ framework_specs() {
     suite_report_args "$step" client
     suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- "runtime/$DEV_SET/dev-aide" --offline \
         ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
-    if [ ${#client[@]} -gt 0 ]; then
-        step="moqui test-client --serve (framework)"
-        suite_report_args "$step" client
-        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve "${client[@]}" \
-            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
-    fi
-    if [ ${#proofs[@]} -gt 0 ]; then
-        step="moqui test-client --serve --proofs (framework)"
-        suite_report_args "$step" client
-        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve --proofs "${proofs[@]}" \
-            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
-    fi
 }
 
 # The applications' suites: the specs, client specs and security proofs of the components under
@@ -1083,17 +1085,17 @@ runtime/components/dev, moq or the scripts.
   moqui test <components> --workers 4
                                     the specs of components/base and components/dev (test/*.spec.js),
                                     on 4 workers (MOQ_TEST_WORKERS)
+  moqui test-client --serve --proofs <components>
+                                    their security proofs (test/proofs/), each against the server its
+                                    test/proofs/suite.js declares, with the summary by requirement
+  moqui test-client --serve <components>
+                                    the client specs of components/base and components/dev whose
+                                    test/client/suite.js declares a server, each against it
   moqui test demo                   the demo component's specs, with -D demo_disabled=false (it is off
                                     by default) and SSH off, as on a demo server
   moqui test-client webroot --offline
   moqui test-client runtime/components/dev/dev-aide --offline
                                     the offline client specs: pages at https://moqui.test, no server
-  moqui test-client --serve <components>
-                                    the client specs of components/base and components/dev whose
-                                    test/client/suite.js declares a server, each against it
-  moqui test-client --serve --proofs <components>
-                                    their security proofs (test/proofs/), each against the server its
-                                    test/proofs/suite.js declares, with the summary by requirement
 Cargo continues after a failing test binary (--no-fail-fast) and reports all failed targets.
 After the baseline, on 8 or more CPUs the workspace tests run alongside the component tests.
 MOQ_TEST_PARALLEL=0 runs them in turn, 1 overlaps them on fewer CPUs too. Explicit --debug runs stay serial.
