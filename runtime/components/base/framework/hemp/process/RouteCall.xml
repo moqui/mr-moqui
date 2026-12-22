@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Route a phone call" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/SIP.md.</description>
+    <link type="designs" ref="story/CallRouting#a2eee"/>
+    <link type="designs" ref="story/CallRouting#ahlml"/>
+    <link type="designs" ref="story/CallRouting#ayhv0"/>
+    <link type="designs" ref="story/CallRouting#a8fgx"/>
+    <link type="designs" ref="story/CallRouting#az3t7"/>
+    <link type="designs" ref="story/CallRouting#amkuz"/>
+    <link type="implements" artifact="service:org.moqui.call.VoiceServices.receive#PhoneCall"/>
+    <link type="implements" artifact="service:org.moqui.call.CallHandlingServices.inbound#PhoneCall"/>
+    <link type="implements" artifact="service:org.moqui.call.CallHandlingServices.evaluate#CallHandling"/>
+    <link type="implements" artifact="service:org.moqui.call.CallHandlingServices.advance#CallRoute"/>
+    <link type="implements" artifact="service:org.moqui.call.IvrServices.route#IvrCall"/>
+    <link type="implements" artifact="service:org.moqui.call.CallQueueServices.tick#QueueCall"/>
+    <trigger>A call comes in on a trunk to one of the instance's numbers.</trigger>
+    <step id="t4eck"><text>Find what the number is for: a user, a ring group, a menu, a queue or the voicemail
+        access; refuse one it does not have.</text></step>
+    <step id="t0mis"><text>Make the plan: the user's rules for this caller and time, or the group's way of ringing
+        and its fallback.</text></step>
+    <step id="t99h6"><text>Ring the plan's step on every device of those it names.</text></step>
+    <step id="t70dl"><text>In a menu, say its prompt and go where the key leads.</text></step>
+    <step id="t8v4a"><text>In a queue, offer the call to the next free agent, or to all at once where the queue says
+        so, tell the caller their place, and go to the fallback when the wait is over.</text></step>
+    <step id="tocvk"><text>When nobody answers or all decline, take the next step, and at the end what is recorded
+        for it: voicemail, another group, an outside number, or the end of the call.</text></step>
+</process-outline>

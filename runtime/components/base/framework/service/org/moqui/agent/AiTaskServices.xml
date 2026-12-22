@@ -159,6 +159,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="taskTypeList" type="List"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/ServeModel -->
     <service verb="execute" noun="AiTask" type="rust" location="moqui_llm::ai_task::execute_ai_task"
             allow-remote="false" transaction="ignore">
         <description>Internal: the job of an async task (run on a service worker as its user), which ends its record and

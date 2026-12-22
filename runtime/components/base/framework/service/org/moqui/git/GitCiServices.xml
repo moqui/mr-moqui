@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <!-- ========== what the rules and the ServiceJobs call ========== -->
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="queue" noun="PushRuns" type="rust" location="moqui_git::ci::service::queue_push_runs">
         <description>For the framework's post-receive gitECA rule (Git.gitecas.xml): queue the push pipelines of each
             branch that moved and the tag pipelines of each tag created, at their new commits, as the user who pushed,
@@ -35,6 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="runList" type="List"><description>Maps: pipelineRunId, runNum, pipelineName,
             statusId, statusCode (queued, waiting or error)</description></parameter></out-parameters>
     </service>
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="queue" noun="MergeRequestRuns" type="rust" location="moqui_git::ci::service::queue_merge_request_runs">
         <description>For the service ECA rule on queue#MergeRequestEvent (GitCi.secas.xml): queue the merge-request
             pipelines of a merge request that was opened, reopened, made ready or whose head moved (synchronize), at
@@ -49,11 +51,13 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="runList" type="List"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="queue" noun="ScheduledRuns" type="rust" location="moqui_git::ci::service::queue_scheduled_runs">
         <description>Queue the schedule pipelines whose cron came due since they were last checked (the
             queue_ScheduledPipelineRuns_frequent ServiceJob). One that fails is logged and the others still run.</description>
         <out-parameters><parameter name="queuedCount" type="Integer"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="start" noun="QueuedJobRuns" type="rust" location="moqui_git::ci::service::start_queued_job_runs">
         <description>Start queued job runs, oldest first, up to each pool's maxConcurrent: a container through the
             pool's host type, with the server's URL and a job token (the start_QueuedJobRuns_frequent ServiceJob; a
@@ -64,6 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="refusedCount" type="Integer"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="end" noun="OverdueJobRuns" type="rust" location="moqui_git::ci::service::end_overdue_job_runs">
         <description>End the job runs past their time limit, the ones whose runner is gone (its container lost or
             exited with no result) and the queued ones no runner took, then remove from each host the containers of
@@ -79,6 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="deployFailedCount" type="Integer"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="expire" noun="RunData" type="rust" location="moqui_git::ci::service::expire_run_data">
         <description>The retention of run data (the expire_PipelineRunData_daily ServiceJob): artifacts, reports and
             caches past their expireDate that are not kept, the logs of jobs that ended more than git-ci
@@ -298,6 +304,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="statusId"/><parameter name="statusCode"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="approve" noun="PipelineRun" type="rust" location="moqui_git::ci::service::approve_pipeline_run">
         <description>Let a run that waits for approval start (an untrusted run, or one the application's run check
             held). Needs the update right on the repository, or authorization disabled: an application with roles of
@@ -481,6 +488,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <!-- ========== deployments (docs/interfaces/Pipelines.md "Deployments", plans/Dogfood.md §8.6) ========== -->
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="request" noun="GitDeployment" type="rust" location="moqui_git::ci::service::deploys::request_git_deployment">
         <description>Deploy a commit of a branch to an environment of the repository, as the caller (the update right):
             its head, an older commit of it (commitId), or a tag's commit on it (refName refs/tags/..., plans/Dogfood.md
@@ -518,6 +526,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="message"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="decide" noun="GitDeployment" type="rust" location="moqui_git::ci::service::deploys::decide_git_deployment">
         <description>Approve or refuse a deployment whose pipeline passed and that waits for approval: by a member of
             the environment's approverGroupId who views the repository, else a maintainer (the delete right), or the

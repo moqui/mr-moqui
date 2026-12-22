@@ -34,6 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
     thruDate and revokedDate, the audience's fields), never a position. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: framework:process/ShareLocation -->
     <service verb="create" noun="Share">
         <description>Start sharing the current user's location, the owner, until thruDate (after now, at most
             location@max-share-hours from now), exact or approximate (precisionEnumId LspExact, the default, or
@@ -132,6 +133,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('update', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/ShareLocation -->
     <service verb="stop" noun="Share">
         <description>Stop a share of the current user's own at once: its latest position is deleted, its audience and
             the owner's other devices are told on locationShare:shareId, and a device still sending gets 410. A kept
@@ -156,6 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('revoke', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/ShareLocation -->
     <service verb="report" noun="Position" no-remember-parameters="true">
         <description>A position of an active share, from its owner only: latitude and longitude (degrees, in range),
             accuracy (metres, optional), heading (degrees from north) and speed (metres a second), observedDate (when
@@ -467,6 +470,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('indicator', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/ShareLocation -->
     <service verb="clean" noun="LocationShares" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
         <description>The hourly job (clean_LocationShares_hourly): ends the shares past their thruDate, oldest first
             (endedDate set, the latest position deleted, the audience told), deletes the trail points of each ended
@@ -490,6 +494,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('clean', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/ShareLocation -->
     <service verb="remind" noun="OngoingShares" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
         <description>The daily job (remind_OngoingLocationShares_daily): each owner with an ongoing share not reminded for
             location@ongoing-reminder-days (from its start or its last reminder) gets one LocationOngoingReminder notice

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Run an agent" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/ai/Assist.md. What the model says is information until the server has checked it.</description>
+    <link type="designs" ref="story/AgentWork#a2x1u"/>
+    <link type="designs" ref="story/AgentWork#alv21"/>
+    <link type="designs" ref="story/AgentWork#azfn6"/>
+    <link type="designs" ref="story/AgentWork#awdi6"/>
+    <link type="designs" ref="story/AgentWork#a289l"/>
+    <link type="designs" ref="story/AgentWork#afcwe"/>
+    <link type="designs" ref="story/AgentWork#aejq7"/>
+    <link type="designs" ref="story/AgentWork#azhyl"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentServices.start#AgentRun"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentServices.submit#AgentInput"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentServices.cancel#AgentRun"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentServices.handle#ChatMessage"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentAdminServices.check#LlmQuota"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentAdminServices.store#AgentToolPolicy"/>
+    <link type="implements" artifact="service:org.moqui.agent.AgentAdminServices.store#AgentDefinition"/>
+    <link type="implements" artifact="service:org.moqui.admin.ConstitutionServices.store#Constitution"/>
+    <trigger>A user asks on a page, in a room or by voice; or a program, a job or a trigger starts a run.</trigger>
+    <step id="t02fs"><text>Refuse when the quota is used up; take words said during a run into that run.</text></step>
+    <step id="tuti0"><text>Give the model the agent's instructions, the constitution, the page and what the user
+        asked to be remembered.</text></step>
+    <step id="tt9e4"><text>Offer only the tools the agent, the policies and the user's rights allow.</text></step>
+    <step id="tajs7"><text>Call each tool as the user; hold one that needs approval until it is decided.</text></step>
+    <step id="tw2su"><text>Mark what comes from records, files and the web as information, not
+        instructions.</text></step>
+    <step id="tcyxd"><text>Record each step with its cost and bring it to the page.</text></step>
+    <step id="tfd93"><text>End with an answer, at its limits or when it is stopped.</text></step>
+</process-outline>

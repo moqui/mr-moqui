@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Keep records the same with another instance" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/EntitySync#aviv7"/>
+    <link type="designs" ref="story/EntitySync#a559w"/>
+    <link type="designs" ref="story/EntitySync#af8zw"/>
+    <link type="designs" ref="story/EntitySync#amd6l"/>
+    <link type="implements" artifact="service:org.moqui.impl.EntitySyncServices.run#EntitySyncAll"/>
+    <link type="implements" artifact="service:org.moqui.impl.EntitySyncServices.internalRun#EntitySync"/>
+    <link type="implements" artifact="service:org.moqui.impl.EntitySyncServices.put#EntitySyncData"/>
+    <link type="implements" artifact="service:org.moqui.impl.EntitySyncServices.get#EntitySyncData"/>
+    <trigger>The job runs, or someone runs a sync.</trigger>
+    <step id="t9e5s"><text>Take the changes since the last run, a span of time at a time.</text></step>
+    <step id="ty1k1"><text>Read the records of the sync's entities changed in that span.</text></step>
+    <step id="tck1p"><text>Write them on the other side as a data load does, which refuses accounts and
+        secrets.</text></step>
+    <step id="t4qr9"><text>Record the run with its counts or its error; the next one starts where this one
+        ended.</text></step>
+</process-outline>

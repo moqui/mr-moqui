@@ -70,6 +70,7 @@
 //! seconds for each command line or data chunk, `smtp-server` `session-timeout` seconds for a whole connection. Each session's
 //! outcome is logged, with its addresses and sizes, never the message.
 
+// hemp: framework:interface/MailServers
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};

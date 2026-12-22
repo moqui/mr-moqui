@@ -662,6 +662,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/MapPackages.js').execute('devicePackages', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/TakeMapData -->
     <service verb="build" noun="Package" allow-remote="false" transaction="ignore">
         <description>The MapPackageBuild ServiceJob's run (started when its turn comes by schedule#PackageBuilds,
             after create#Package, update#Package, a cancel or delete, each build's end and the hourly clean): the user's

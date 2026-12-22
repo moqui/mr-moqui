@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Take in messages of another network" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/Chat-Bridges.md, SMS.md, RCS.md, GroupMe.md, iMessage.md, SIM.md,
+        XMPP.md.</description>
+    <link type="designs" ref="story/Chat#a4w0d"/>
+    <link type="designs" ref="story/Chat#ax73n"/>
+    <link type="designs" ref="story/Chat#akcij"/>
+    <link type="designs" ref="story/Chat#ady7s"/>
+    <link type="designs" ref="story/Chat#acgbx"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatBridgeServices.ingest#Event"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatBridgeServices.process#Inbound"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatBridgeServices.apply#EdgeWebhook"/>
+    <link type="implements" artifact="service:org.moqui.call.SmsServices.receive#Sms"/>
+    <link type="implements" artifact="service:org.moqui.call.SmsServices.note#SmsKeyword"/>
+    <link type="implements" artifact="service:org.moqui.call.SmsSpamServices.judge#SmsText"/>
+    <link type="implements" artifact="service:org.moqui.chat.XmppServices.receive#RemoteStanza"/>
+    <link type="implements" artifact="service:org.moqui.chat.SimServices.receive#SimItems"/>
+    <trigger>A network sends events of its rooms or numbers.</trigger>
+    <step id="t1qfs"><text>Check the network's signature or the bridge's token.</text></step>
+    <step id="tuzif"><text>Store the batch once.</text></step>
+    <step id="tll09"><text>For a text, keep the word that ends or resumes texts, and judge whether it is
+        unwanted.</text></step>
+    <step id="txl9a"><text>Find or make the room of the number, person or group, and the outside person as its
+        member.</text></step>
+    <step id="t9rr5"><text>Work each item in a transaction of its own: a message, correction, reaction or deletion;
+        reject one that fails and go on; let one wait for the message it is about.</text></step>
+    <step id="t2hom"><text>Fetch its files.</text></step>
+</process-outline>

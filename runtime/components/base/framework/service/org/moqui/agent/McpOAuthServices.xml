@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     are Rust (crates/moqui-llm/src/mcp/oauth/); the registration and token endpoints are host routes there too. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: framework:interface/McpServer -->
     <service verb="show" noun="Authorize" type="rust" location="moqui_llm::mcp::oauth::consent::show_authorize"
             authenticate="anonymous-all">
         <description>The authorization request of an MCP OAuth client (RFC 6749 4.1.1 with PKCE S256 and RFC 8707's
@@ -35,6 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="resource"/><parameter name="scope"/>
         </in-parameters>
     </service>
+    <!-- hemp: framework:interface/McpServer -->
     <service verb="decide" noun="Authorize" type="rust" location="moqui_llm::mcp::oauth::consent::decide_authorize"
             authenticate="anonymous-all">
         <description>The signed-in user's answer to the consent page, the permissions and the request checked again.
@@ -64,6 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
             runs it.</description>
         <out-parameters><parameter name="grants" type="Long"/><parameter name="clients" type="Long"/></out-parameters>
     </service>
+    <!-- hemp: framework:interface/McpServer -->
     <service verb="revoke" noun="McpOAuthGrant" type="rust" location="moqui_llm::mcp::oauth::revoke_mcp_oauth_grant">
         <description>End an MCP OAuth grant: its refresh tokens stop and its access token ends. Needs AgentAdmin; a user
             ends their own from their devices (revoke#UserDeviceKey).</description>

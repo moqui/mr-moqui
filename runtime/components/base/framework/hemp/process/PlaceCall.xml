@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Call a phone number" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/CallRouting#a7845"/>
+    <link type="designs" ref="story/CallRouting#au6gx"/>
+    <link type="designs" ref="story/CallRouting#aqmgd"/>
+    <link type="implements" artifact="service:org.moqui.call.VoiceServices.place#PhoneCall"/>
+    <link type="implements" artifact="service:org.moqui.call.CallTransferServices.transfer#Call"/>
+    <trigger>A user calls a number, or hands a call on to one.</trigger>
+    <step id="t8sa8"><text>Put an emergency call through first, whatever the limits, with the user's validated
+        location; refuse it only when that location, a trunk for emergency calls, a number to call back or someone to
+        notify is missing, and say which.</text></step>
+    <step id="trsyw"><text>Check the user's right to call out, to that kind of number, from the number they show,
+        and the limits at once and for the day.</text></step>
+    <step id="trw3t"><text>Call through the number's trunk.</text></step>
+    <step id="t4iat"><text>For a transfer, let the user leave at once or speak to the target first; when nobody
+        answers a user's transferred call, take it to their voicemail.</text></step>
+</process-outline>

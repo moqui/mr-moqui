@@ -43,6 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/SignInUser -->
     <service verb="login" noun="UserAccount" authenticate="anonymous-all" allow-remote="false">
         <implements service="org.moqui.impl.UserServices.get#ExternalUserAuthcFactorInfo"/>
         <in-parameters>
@@ -474,6 +475,7 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="update#moqui.security.UserAccount" in-map="{userId: userId, disabled: 'Y', disabledDateTime: null}"/>
         </actions>
     </service>
+    <!-- hemp: framework:process/AccountRecovery -->
     <service verb="reset" noun="Password" authenticate="anonymous-all" allow-remote="true">
         <in-parameters>
             <parameter name="userId"/>
@@ -610,6 +612,7 @@ along with this software (see the LICENSE.md file). If not, see
             </if>
         </actions>
     </service>
+    <!-- hemp: framework:process/AccountRecovery -->
     <service verb="create" noun="InitialAdminAccount" authenticate="anonymous-all"
             type="rust" location="moqui_core::service::initial_admin::create_first_admin">
         <description>After checking the setup secret or local request, lock the seed account, recheck that no account
@@ -799,6 +802,7 @@ along with this software (see the LICENSE.md file). If not, see
                     in-map="{userId: userAccount.get('userId'), code: code, countFailure: true}" out-map="context"/>
         </actions>
     </service>
+    <!-- hemp: framework:process/SignInUser -->
     <service verb="validate" noun="UserAuthcFactorCode">
         <description>Determine whether a user inputted code is valid based on the current UserAuthcFactor entries for that user.</description>
         <in-parameters>
@@ -1395,6 +1399,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="loginKey" required="true"/></in-parameters>
         <out-parameters><parameter name="revoked" type="Boolean"/></out-parameters>
     </service>
+    <!-- hemp: framework:interface/DeviceSync -->
     <service verb="create" noun="UserAppPassword" type="rust" location="moqui_core::service::user_keys::create_app_password">
         <description>A new app password for the current user, for one device or app and one protocol (scope): only that
             protocol's server takes it, with the username; the web login does not. It is shown only in the out parameters

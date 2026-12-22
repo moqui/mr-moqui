@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Call" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dnhv8">
+        <text>Call is between users, of a room or with phones, is video or sound, and has a status and the reason it
+            ended.</text>
+        <link type="designs" ref="story/CallRouting#a7845"/>
+        <link type="designs" ref="story/CallRouting#avs34"/>
+        <link type="implements" artifact="entity:moqui.call.CallSession"/>
+    </statement>
+    <statement id="dmoc8">
+        <text>Participant is a user, a guest or a phone, and has a leg for each device they took part with.</text>
+        <link type="designs" ref="story/CallRouting#az3t7"/>
+        <link type="designs" ref="story/CallRouting#a50oj"/>
+        <link type="implements" artifact="entity:moqui.call.CallParticipant"/>
+        <link type="implements" artifact="entity:moqui.call.CallLeg"/>
+        <link type="implements" artifact="entity:moqui.call.CallGuest"/>
+    </statement>
+    <statement id="dpdnf">
+        <text>Call Link opens a meeting to those who have it, at once or when let in.</text>
+        <link type="designs" ref="story/CallRouting#a50oj"/>
+        <link type="implements" artifact="entity:moqui.call.CallLink"/>
+    </statement>
+    <statement id="dmhrq">
+        <text>Call can have recordings, each with its tracks and the date it is deleted.</text>
+        <link type="designs" ref="story/CallRouting#a1ev7"/>
+        <link type="implements" artifact="entity:moqui.call.CallRecording"/>
+        <link type="implements" artifact="entity:moqui.call.CallRecordingTrack"/>
+    </statement>
+    <statement id="dmp0f">
+        <text>Notice has who was told, how, and whether they agreed.</text>
+        <link type="designs" ref="story/CallRouting#aujrw"/>
+        <link type="implements" artifact="entity:moqui.call.CallNoticeConsent"/>
+    </statement>
+    <statement id="dmcub">
+        <text>Call, recording or voicemail can have a transcript.</text>
+        <link type="designs" ref="story/CallRouting#aeasi"/>
+        <link type="implements" artifact="entity:moqui.call.CallTranscript"/>
+    </statement>
+</data-concept>

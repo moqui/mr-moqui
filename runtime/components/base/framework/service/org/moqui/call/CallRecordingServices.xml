@@ -63,6 +63,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('state', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/RecordCall -->
     <service verb="start" noun="Recording">
         <description>Start recording an active call (a host of it, with calls/recording@enabled on). kind: perTrack (each
             track and the mixed audio, the default) or mixed (the mixed audio only). Every current leg gets the notice, logged
@@ -124,6 +125,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Notice and consent ========== -->
 
+    <!-- hemp: framework:process/RecordCall -->
     <service verb="ack" noun="RecordingNotice" authenticate="anonymous-all">
         <description>The current user's leg in the call (a guest's by its credential) acknowledges the recording notice
             (a click; a phone presses 1 instead, ack#LegRecordingNotice). A withdrawal before is taken back. When
@@ -139,6 +141,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('ack', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/RecordCall -->
     <service verb="withdraw" noun="RecordingConsent" authenticate="anonymous-all">
         <description>The current user's leg (a guest's by its credential) withdraws its consent: the recording pauses
             while that leg is in the call; the call goes on. Acknowledging again takes the withdrawal back.</description>
@@ -332,6 +335,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('claimExport', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/RecordCall -->
     <service verb="run" noun="RecordingExport" authenticate="false" allow-remote="false" transaction="ignore">
         <description>Internal (the exports' drain, on a framework thread of its own as the requester): a claimed export
             made by MediaServices compose#Recording from the recording's stored segments (the cameras, screen shares and
@@ -359,6 +363,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallRecordings.js').execute('noteExportProgress', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/RecordCall -->
     <service verb="expire" noun="Recordings" authenticate="anonymous-all" transaction="ignore">
         <description>The recording job (hourly): recordings past their retentionUntilDate are deleted, files and rows, and
             the live captions kept (calls/captions@store, or for a transcript; not a voice note's) past

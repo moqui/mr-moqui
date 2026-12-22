@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Review and publish a page" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/FilesAndPages#a1bq0"/>
+    <link type="designs" ref="story/FilesAndPages#adf53"/>
+    <link type="designs" ref="story/Notify#a3t7f"/>
+    <link type="implements" artifact="service:org.moqui.resource.WikiServices.request#WikiPageReview"/>
+    <link type="implements" artifact="service:org.moqui.resource.WikiServices.decide#WikiPageReview"/>
+    <link type="implements" artifact="service:org.moqui.resource.WikiServices.approve#WikiPageReview"/>
+    <link type="implements" artifact="service:org.moqui.resource.WikiServices.set#PublishedVersion"/>
+    <trigger>An editor asks for a page's version to be reviewed.</trigger>
+    <step id="tq56t"><text>Tell each reviewer, who must be able to read the page; with none named, tell the space's
+        administrators.</text></step>
+    <step id="tltqc"><text>Take an approval, or a request for changes with its reason, on the page or in the
+        notification.</text></step>
+    <step id="t5us8"><text>On approval make that version the published one, and tell the editor.</text></step>
+</process-outline>

@@ -31,6 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="refusedUserIdList" type="List"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/InviteToRoom -->
     <service verb="create" noun="InviteLink">
         <description>A room's invite link, /join/&lt;token&gt;: in a private room by a moderator or owner, with approval or not; in a public room by any member, never with approval. expiryHours 1 to 720, 0 for no end, empty for a week; maxUses 1, 5, 10, 25 or 100, empty for no limit; a label. The token is in the answer, and kept encrypted for the room's moderators. Refused (reasonCode): notAllowed (not a moderator of a private room, not a member of a public room, an external user), roomType (direct, record, phone), archived, tooManyLinks (20 in force), badExpiry, badUses.</description>
         <in-parameters>
@@ -118,6 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatInvites.js').execute('checkToken', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/InviteToRoom -->
     <service verb="join" noun="ByInvite" authenticate="anonymous-all">
         <description>The signed-in user joins a room by an invite link's token, or asks to: a link with approval, or a person another member took out of the room, makes a join request (with note), else they join (the membership event via link). A join or a request is a use. outcome joined, requested or member; chatRoomId and roomUrl when in. Refused: notSignedIn, notFound (a link that takes no one, one whose maker blocked the user, an external user and a public room), rateLimited (30 an hour), deniedRecently (7 days), tooManyRequests (10 pending), queueFull (100 pending a room).</description>
         <in-parameters>
@@ -134,6 +136,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatInvites.js').execute('joinByInvite', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/InviteToRoom -->
     <service verb="request" noun="Join">
         <description>Ask to join a private room its owner listed in Browse: a join request for its moderators, with the refusals of join#ByInvite.</description>
         <in-parameters>
@@ -184,6 +187,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatInvites.js').execute('requestCount', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/InviteToRoom -->
     <service verb="decide" noun="JoinRequest">
         <description>Approve (add#Member, as this moderator, with its checks) or deny (decision) a pending join request, or each of chatJoinRequestIdList on its own, in a transaction of its own (failedList names the ones that failed). The person gets the ChatJoinDecision notification.</description>
         <in-parameters>
@@ -215,6 +219,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Person invites (docs/tools/Comms.md "Invite-only rooms"): a member invites a person by name, and the person accepts.
         In a room of an invite-only type (its ChatRoomType value's optionValue invite-only) this is the only way in:
         ChatInviteOnly.eecas.xml refuses every other write that makes someone a member. -->
+    <!-- hemp: framework:process/InviteToRoom -->
     <service verb="invite" noun="Person">
         <description>A current member of a room invites userId: a pending invite (ChatRoomInvite) for 30 days, and the person told (the ChatRoomInvite notification). The person's pending invite to the room is answered again (repeated). Refused (reasonCode): notSignedIn, notFound (a room the caller is not a current member of, or a person the caller may not reach: the chat directory's rule with blocks, answered as not found), archived, member (already in), roomFull (an invite-only room at location@max-audience current members).</description>
         <in-parameters>

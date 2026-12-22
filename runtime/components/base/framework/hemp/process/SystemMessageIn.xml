@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Receive a system message" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/SystemMessages#auak5"/>
+    <link type="designs" ref="story/SystemMessages#a5p9h"/>
+    <link type="designs" ref="story/SystemMessages#ad8iv"/>
+    <link type="designs" ref="story/SystemMessages#aqmpx"/>
+    <link type="designs" ref="story/SystemMessages#a6oyy"/>
+    <link type="designs" ref="story/SystemMessages#a0ik2"/>
+    <link type="implements" artifact="service:org.moqui.impl.SystemMessageServices.receive#IncomingSystemMessage"/>
+    <link type="implements" artifact="service:org.moqui.impl.SystemMessageServices.store#ReceivedSystemMessage"/>
+    <link type="implements" artifact="service:org.moqui.impl.SystemMessageServices.consume#ReceivedSystemMessage"/>
+    <link type="implements" artifact="service:org.moqui.impl.SystemMessageServices.consume#AllReceivedSystemMessages"/>
+    <link type="implements" artifact="service:org.moqui.sftp.SftpMessageServices.poll#SystemMessageSftp"/>
+    <trigger>A partner's system posts a message, or leaves a file.</trigger>
+    <step id="tvgj1"><text>Check who sent it as its remote's settings say.</text></step>
+    <step id="tn5qp"><text>Record it as received and answer. Where the type is received with a check for repeats,
+        keep one copy, and answer a repeat with the id of the first.</text></step>
+    <step id="tutxs"><text>Call the message type's service in the background; put the message back as it was when
+        that fails, with the error recorded.</text></step>
+    <step id="tjizq"><text>Take up what is left by a job.</text></step>
+</process-outline>

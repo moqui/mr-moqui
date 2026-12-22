@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="Text message providers" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/SMS.md, RCS.md, SIM.md.</description>
+    <link type="designs" ref="story/Chat#a4w0d"/>
+    <link type="designs" ref="story/Chat#ax73n"/>
+    <link type="designs" ref="story/Chat#akcij"/>
+    <link type="implements" artifact="service:org.moqui.call.SmsServices.receive#Sms"/>
+    <link type="implements" artifact="service:org.moqui.SmsServices.send#SmsMessage"/>
+    <link type="implements" artifact="service:org.moqui.chat.ChatBridgeServices.note#DeliveryReceipt"/>
+    <link type="implements" artifact="service:org.moqui.chat.SimServices.receive#SimItems"/>
+    <format>The provider's own.</format>
+    <transport>HTTPS both ways, signed by the provider; or the phone app of a user, which hands on its own
+        texts.</transport>
+</system-interface>

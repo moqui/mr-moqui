@@ -22,6 +22,7 @@
 //! and its endpoint slot. `/llm/v1` is exempt from the request deadline: the gateway's own `timeout`
 //! bounds a call and answers 504 in the OpenAI shape.
 
+// hemp: framework:interface/ModelGateway
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

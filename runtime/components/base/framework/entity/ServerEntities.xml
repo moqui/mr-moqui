@@ -140,6 +140,7 @@ along with this software (see the LICENSE.md file). If not, see
         where its files are and where they came from, the data types loaded, and its state. A component placed in a
         component directory and loaded from System > Components has source directory; one deployed from a git URL has
         source git. -->
+    <!-- hemp: framework:data-statement/Instance#dathy -->
     <entity entity-name="DeployedComponent" package="moqui.server" use="configuration" cache="never">
         <field name="componentName" type="text-medium" is-pk="true"/>
         <field name="source" type="text-short"><description>directory or git</description></field>
@@ -211,6 +212,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="source" type="text-medium"/>
         <field name="takenDate" type="date-time"/>
     </entity>
+    <!-- hemp: framework:data-statement/Instance#dathy -->
     <entity entity-name="DeployedComponentHistory" package="moqui.server" use="nontransactional" cache="never">
         <field name="deployedComponentHistoryId" type="id" is-pk="true"
                 default="ec.entity.sequencedIdPrimary('moqui.server.DeployedComponentHistory')"/>
@@ -239,6 +241,7 @@ along with this software (see the LICENSE.md file). If not, see
         data only (crates/moqui-entity/src/entity/sensitive.rs). The services are Rust (crates/moqui-instance), over the
         container driver CI's runs use too (moqui_lib::docker). The seed rows are in framework/data/InstanceTypeData.xml. -->
 
+    <!-- hemp: framework:data-statement/Instance#dsbp9 -->
     <entity entity-name="InstanceEnvironment" package="moqui.server.instance" use="configuration">
         <description>Production, staging or demo: its operational vault, who approves its leases, the pipeline that gates its
             deploys (M3), whether its operations may run under the vault's machine access (§3.8), its unseal policy and
@@ -294,6 +297,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.server.instance.InstanceEnvironment"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/Instance#divf7 -->
     <entity entity-name="InstanceHost" package="moqui.server.instance" use="configuration">
         <field name="instanceHostId" type="id" is-pk="true"/>
         <field name="hostTypeId" type="id"/>
@@ -477,6 +481,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/Instance#divf7 -->
     <entity entity-name="AppInstance" package="moqui.server.instance" use="configuration">
         <field name="appInstanceId" type="id" is-pk="true"/>
         <field name="instanceKindId" type="id"/>
@@ -524,6 +529,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- K5, D4: what the monitor, the manager link and the sealed start write about an instance live in three rows
         keyed by it, so the configuration row a person edits (audited, configuration) is not rewritten by a loop.
         Nothing deletes an instance (a removed one keeps its row with IdsRemoved); code that does deletes these first. -->
+    <!-- hemp: framework:data-statement/Instance#divf7 -->
     <entity entity-name="AppInstanceObserved" package="moqui.server.instance" use="transactional" cache="never">
         <description>What the manager last observed of an instance (crates/moqui-instance monitor, lifecycle, link): its
             container's state and health, its seal and link state, and the version its link reported.</description>
@@ -549,6 +555,7 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- no foreign key: an older member deletes an instance without this row -->
         <relationship type="one-nofk" related="moqui.server.instance.AppInstance" short-alias="instance"/>
     </entity>
+    <!-- hemp: framework:data-statement/Instance#dnm7i -->
     <entity entity-name="AppInstancePairing" package="moqui.server.instance" use="transactional" cache="never">
         <description>The pairing of the manager with an instance (crates/moqui-instance link.rs): its one-time pairing
             token, the keys pinned at pairing, and how the manager reaches it.</description>
@@ -719,6 +726,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="LastAction" related="moqui.server.instance.InstanceAction">
             <key-map field-name="lastActionId" related="instanceActionId"/></relationship>
     </entity>
+    <!-- hemp: framework:data-statement/Instance#d2umw -->
     <entity entity-name="InstanceAction" package="moqui.server.instance" use="nontransactional" cache="never">
         <description>A change to an instance (§4.1): provision, deploy, upgrade, start, stop, restart, drain, rotate,
             unseal or remove; its state, the lease it ran under (or the environment's machine access), the deploy when
@@ -1157,6 +1165,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sequenceNum" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
     </entity>
+    <!-- hemp: framework:data-statement/FormsAndPrint#dho00 -->
     <entity entity-name="TransferBatch" package="moqui.server" cache="never">
         <description>One export of an export target (status exported: who, the target, scopeKey, the selection and field
             names in requestJson, rowCount, the file's name and the hash of its content, never the content; the record
@@ -1218,6 +1227,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsComplete" toStatusId="TbsPartial" transitionName="Apply in Part"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/FormsAndPrint#dho00 -->
     <entity entity-name="TransferItem" package="moqui.server" cache="never">
         <description>One row of a TransferBatch: what the file held (sourceJson), what validation made of it (previewJson:
             the values its apply would be given, warnings and the source's revision) and its outcome: result staged,

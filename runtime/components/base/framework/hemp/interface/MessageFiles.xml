@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="System messages by files" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/SystemMessages#aqmpx"/>
+    <link type="implements" artifact="service:org.moqui.sftp.SftpMessageServices.poll#SystemMessageSftp"/>
+    <link type="implements" artifact="service:org.moqui.sftp.SftpMessageServices.send#SystemMessageSftp"/>
+    <format>One file for each message.</format>
+    <transport>SFTP, to a partner's server or to the instance's own.</transport>
+    <field id="f2160" label="Path">
+        <link type="maps" artifact="field:moqui.service.message.SystemMessageType.receivePath"/>
+    </field>
+    <field id="f3cni" label="File names">
+        <link type="maps" artifact="field:moqui.service.message.SystemMessageType.receiveFilePattern"/>
+    </field>
+    <field id="fr7mv" label="Moved to">
+        <link type="maps" artifact="field:moqui.service.message.SystemMessageType.receiveMovePath"/>
+    </field>
+</system-interface>

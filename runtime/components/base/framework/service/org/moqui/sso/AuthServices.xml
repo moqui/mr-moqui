@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The moqui-sso component's services, in the framework. The bodies are Rust (crates/moqui-core/src/service/sso.rs)
         on the host's OIDC and OAuth 2 client (huskarl). -->
 
+    <!-- hemp: framework:process/SignInUser -->
     <service verb="login" noun="User" type="rust" location="moqui_core::service::sso::login_user" authenticate="anonymous-all">
         <description>
             Starts a login at the identity provider of the AuthFlow: keeps a same-origin returnTo, keeps the flow state
@@ -28,6 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reauth" type="Boolean"><description>A re-authentication (check#RecentAuth): an OpenID provider is asked to sign the user in again (prompt=login)</description></parameter>
         </in-parameters>
     </service>
+    <!-- hemp: framework:process/SignInUser -->
     <service verb="handle" noun="Callback" type="rust" location="moqui_core::service::sso::handle_callback"
             authenticate="anonymous-all">
         <description>

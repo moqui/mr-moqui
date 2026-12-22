@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Drive" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dqyvr">
+        <text>Drive is a user's own or shared, holds files in a place of its kind, and can have a limit of size.</text>
+        <link type="designs" ref="story/FilesAndPages#aalrb"/>
+        <link type="designs" ref="story/FilesAndPages#a0ym3"/>
+        <link type="implements" artifact="entity:moqui.resource.ResourceDrive"/>
+    </statement>
+    <statement id="d49cz">
+        <text>Drive Member may read, write or manage.</text>
+        <link type="designs" ref="story/FilesAndPages#aalrb"/>
+        <link type="implements" artifact="entity:moqui.resource.ResourceDriveMember"/>
+    </statement>
+    <statement id="dp275">
+        <text>File or folder can be shared with a user, a group, an address or by a link, until a date.</text>
+        <link type="designs" ref="story/FilesAndPages#a03ph"/>
+        <link type="designs" ref="story/FilesAndPages#al3cz"/>
+        <link type="implements" artifact="entity:moqui.resource.ResourceShare"/>
+    </statement>
+    <statement id="dk26j">
+        <text>Deleted file is in the trash with where it was, who deleted it and when.</text>
+        <link type="designs" ref="story/FilesAndPages#ac9og"/>
+        <link type="implements" artifact="entity:moqui.resource.ResourceTrash"/>
+    </statement>
+    <statement id="dhsyc">
+        <text>File can be locked by one user for a time.</text>
+        <link type="designs" ref="story/FilesAndPages#avosv"/>
+        <link type="designs" ref="story/FilesAndPages#ahdfj"/>
+        <link type="implements" artifact="entity:moqui.resource.ResourceLock"/>
+    </statement>
+</data-concept>

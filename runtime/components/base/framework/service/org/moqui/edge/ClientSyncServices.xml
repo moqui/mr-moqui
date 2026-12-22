@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== A request made once by its clientRef ========== -->
 
+    <!-- hemp: framework:process/OfflineRequest -->
     <service verb="claim" noun="ClientRequest" allow-remote="false">
         <description>Start a request the current user makes with their own reference (clientRef, ^[A-Za-z0-9_.:-]{1,64}$) of
             serviceName (a service or an operation, as the caller names it). A reference already used answers duplicate true
@@ -52,6 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/OfflineRequest -->
     <service verb="store" noun="ClientRequest" allow-remote="false">
         <description>Keep what a request claimed by claim#ClientRequest answered, as JSON (dates as milliseconds), in the
             request's transaction: a retry with the same clientRef gets it with duplicate true. An answer over 256 KB is
@@ -130,6 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Files sent in chunks ========== -->
 
+    <!-- hemp: framework:process/OfflineRequest -->
     <service verb="upload" noun="Chunk" allow-remote="false">
         <description>One chunk of a file the current user sends in parts (ClientUpload): uploadId, the client's own name of
             the upload (^[A-Za-z0-9_.:-]{1,64}$); offset, where the chunk starts; total, the file's size (at most 25 MB);
@@ -270,6 +273,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/OfflineRequest -->
     <service verb="take" noun="Upload" allow-remote="false">
         <description>Internal, for the attachment services that take a file by uploadId: the current user's complete upload,
             its file's location, fileName, contentType and fileSize. An upload of another user, or one not complete, is an

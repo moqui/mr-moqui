@@ -93,6 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Access.js').execute('createGroup', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/ChangeGrants -->
     <service verb="store" noun="Group" allow-remote="false">
         <description>A group's safe profile (description; a custom group's purpose) and sign-in policy (requireAuthcFactor, ipAllowed,
             comma separated patterns as login reads them), for a registered bundle, a custom group or a privileged group the
@@ -118,6 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Access.js').execute('storeGroup', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/ChangeGrants -->
     <service verb="store" noun="Membership" allow-remote="false">
         <description>A dated membership of a user in a registered bundle or a custom group, from fromDate (now when empty) to thruDate;
             with the id of an existing membership and its revision, a change of its end date. Refused for an unregistered
@@ -174,6 +176,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Access.js').execute('endMembership', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/ChangeGrants -->
     <service verb="preview" noun="Grants" allow-remote="false">
         <description>The effective change of a grant request on a group, nothing written: each permission or artifact binding added or
             ended, before and after, the kind and bundle it comes from, whether the actor may make it and why not
@@ -205,6 +208,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Access.js').execute('previewGrants', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/ChangeGrants -->
     <service verb="apply" noun="Grants" allow-remote="false">
         <description>The previewed grant change: dated UserGroupPermission rows added or ended (never deleted) and registered artifact
             bindings added (ArtifactAuthz with the bundle's filter sets) or removed (recorded in the audit log), and registered
@@ -266,6 +270,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Access.js').execute('checkGrantProposal', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/ChangeGrants -->
     <service verb="apply" noun="GrantProposal" allow-remote="false">
         <description>The memberships of a grant proposal for one account (a staff account Mantle creates, later an accepted
             invitation), each a dated row from fromDate (now when empty) written with authorization on, so the sealed and
@@ -356,6 +361,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccessCapabilities.js').execute('getScopeRules', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/ChangeGrants -->
     <service verb="get" noun="GrantReview" allow-remote="false">
         <description>The access and grant review of up to 60 groups (those named, or an app's registered bundles) as of a date and
             time (now when empty), one projection for print and CSV: each group's permission grants open then (kind, dates,
@@ -456,6 +462,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="canManage" from="found.canManage"/>
         </actions>
     </service>
+    <!-- hemp: framework:process/ChangeGrants -->
     <service verb="apply" noun="MatrixChanges" allow-remote="false">
         <description>Applies a matrix proposal (changes, as get#MatrixContext) group by group through apply#Grants: each group's
             changes as one change at the grant revision previewed for it (revisions, a JSON object by group), in its own

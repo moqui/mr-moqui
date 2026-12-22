@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User and Administrator work from anywhere, on any device"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/ui/Mobile-Client.md, docs/ui/Desktop-Client.md, docs/Run-Deploy.md (the edge node).</description>
+    <activity id="aw2ga" actors="User">
+        <action>signs in in the phone or desktop app</action>
+    </activity>
+    <activity id="ag3qy" actors="User">
+        <condition>If the connection is lost</condition>
+        <action>goes on working, and finds everything sent once it is back</action>
+    </activity>
+    <activity id="ay3th" actors="User">
+        <action>sends a large file in parts, over a poor connection</action>
+    </activity>
+    <activity id="aa7y4" actors="User">
+        <action>hears of a call or message with the app closed</action>
+    </activity>
+    <break/>
+    <activity id="a9jqc" actors="Administrator">
+        <condition>If the instance is not reachable from outside</condition>
+        <action>pairs it with an edge node that is</action>
+    </activity>
+    <activity id="a9n8k" actors="Administrator">
+        <action>records which names, mail and calls the edge node takes for it</action>
+    </activity>
+    <activity id="ac36x" actors="Correspondent">
+        <condition>While the instance is away</condition>
+        <action>writes and calls all the same, and is heard when it is back</action>
+    </activity>
+    <activity id="ador3" actors="Administrator">
+        <action>reviews what waits at each end and what could not be taken</action>
+    </activity>
+</process-story>

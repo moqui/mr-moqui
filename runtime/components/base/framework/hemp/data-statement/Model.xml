@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Model" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dcpzb">
+        <text>Model is served at an Endpoint, has its size and prices, and what it can do.</text>
+        <link type="designs" ref="story/AgentWork#a5d7l"/>
+        <link type="implements" artifact="entity:moqui.llm.LlmEndpoint"/>
+        <link type="implements" artifact="entity:moqui.llm.LlmModel"/>
+        <link type="implements" artifact="entity:moqui.llm.LlmModelCapability"/>
+    </statement>
+    <statement id="dkguf">
+        <text>Program that uses the gateway names a model by an alias.</text>
+        <link type="designs" ref="story/AgentWork#a39fu"/>
+        <link type="implements" artifact="entity:moqui.llm.LlmModelAlias"/>
+    </statement>
+    <statement id="djxqy">
+        <text>Each kind of work of agents and tasks has a model, and may have one to fall back on.</text>
+        <link type="designs" ref="story/AgentWork#a5d7l"/>
+        <link type="implements" artifact="entity:moqui.llm.LlmFeatureBinding"/>
+    </statement>
+    <statement id="dquu7">
+        <text>Local model has its files, the program that runs it and whether an administrator confirmed that
+            program.</text>
+        <link type="designs" ref="story/AgentWork#adw9r"/>
+        <link type="implements" artifact="entity:moqui.llm.LlmLocalModel"/>
+        <link type="implements" artifact="entity:moqui.llm.LlmHelper"/>
+    </statement>
+    <statement id="dbjvm">
+        <text>User or group can have a limit of tokens and cost for a day or month, and of calls for a minute;
+            client has its own limits for a day.</text>
+        <link type="designs" ref="story/AgentWork#a4uyg"/>
+        <link type="implements" artifact="entity:moqui.llm.LlmQuota"/>
+        <link type="implements" artifact="entity:moqui.llm.LlmApiClient"/>
+    </statement>
+    <statement id="dene7">
+        <text>Model call has who made it for what, its tokens, time and cost.</text>
+        <link type="designs" ref="story/AgentWork#aqdt9"/>
+        <link type="designs" ref="story/AgentWork#a4uyg"/>
+        <link type="implements" artifact="entity:moqui.llm.LlmCall"/>
+        <link type="implements" artifact="entity:moqui.llm.LlmUsageDaily"/>
+    </statement>
+</data-concept>

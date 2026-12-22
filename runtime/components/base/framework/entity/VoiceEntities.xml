@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     org.moqui.call.VoiceServices, whose admin services need the VoiceAdmin permission. No Java counterpart. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dkq56 -->
     <entity entity-name="VoiceTrunk" package="moqui.call" use="configuration" cache="never">
         <description>A SIP trunk: a provider (or a PBX) that carries calls to and from the phone network. TLS signaling
             (transportEnumId VtrTls) with SRTP media (VmeSrtp) is the default; UDP or TCP signaling, or plain RTP, needs a
@@ -70,6 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="statusId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dkq56 -->
     <entity entity-name="PhoneNumber" package="moqui.call" use="configuration" cache="never">
         <description>A number a trunk brings, in E.164 (+15551234567). A call to it goes where routeTypeEnumId and routeId
             say: PnrUser rings that user (routeId the userId) under their call handling rules, PnrRingGroup that ring group
@@ -79,6 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="phoneNumber" type="id" is-pk="true"/>
         <field name="voiceTrunkId" type="id"/>
         <field name="messagingBridgeId" type="id"/>
+        <!-- hemp: framework:data-statement/PhoneSystem#d8lo5 -->
         <field name="routeTypeEnumId" type="id"/>
         <field name="routeId" type="text-medium"/>
         <field name="emergencyLocationId" type="id"/>
@@ -125,6 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.call.VoiceTrunk"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#d3t9q -->
     <entity entity-name="PhoneNumberUser" package="moqui.call" use="configuration" cache="never">
         <description>A caller-ID grant: the user may present this number on the calls they place, from fromDate until
             thruDate. Without a grant a user's call goes out with no number of theirs and is refused.</description>
@@ -145,6 +149,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="PHONENUMUSR_USER"><index-field name="userId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dis3d -->
     <entity entity-name="EmergencyLocation" package="moqui.call" use="configuration" cache="never">
         <description>Where a caller is, for emergency calls (§5.2, D-V2): a dispatchable address validated with the trunk
             provider (providerReference, its id for the address), the callback number emergency services call back, and the
@@ -251,6 +256,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== V2: voicemail (plans/archive/Comms-Framework.md §5.3, §5.4; docs/interfaces/Voicemail.md) ========== -->
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dpuh5 -->
     <entity entity-name="VoicemailBox" package="moqui.call" use="transactional" cache="never">
         <description>A user's voicemail box, made the first time a call to them goes to voicemail or they open its settings
             (a ring group's box, ringGroupId, V3, is shared by its members: any of them reads it, and a message one of them
@@ -284,6 +290,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="VOICEMAIL_BOX_GROUP"><index-field name="ringGroupId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dpuh5 -->
     <entity entity-name="Voicemail" package="moqui.call" use="transactional" cache="never">
         <description>A message left in a box: the call it came on, the caller's number, when, how long, and the audio (Ogg
             Opus under dbresource://moqui/call/voicemail/, read only through VoicemailServices get#VoicemailAudio by the
@@ -337,6 +344,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== V4: the registrar for desk and soft phones (plans/archive/Comms-Framework.md §5.2 "Registrar for phones",
         §5.4; docs/interfaces/SIP.md "Registrar"). The services are org.moqui.call.SipDeviceServices (SipDevices.js). ========== -->
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dh5nh -->
     <entity entity-name="SipDevice" package="moqui.call" use="configuration" cache="never">
         <description>A user's desk or soft phone that registers with Moqui's registrar: its generated SIP username and the
             realm its credentials are for, a name, the revision of its credentials (each rotation adds one, which ends the
@@ -421,6 +429,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== V3: call handling rules, schedules, ring groups (plans/archive/Comms-Framework.md §5.3, §5.4; docs/interfaces/SIP.md
         "Call handling"). The services are org.moqui.call.CallHandlingServices (CallHandling.js). ========== -->
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dvzmb -->
     <entity entity-name="CommsSchedule" package="moqui.call" use="configuration" cache="never">
         <description>Business hours: the weekly hours, dated hours and holidays of its CommsScheduleRule rows, read in its
             timeZone (an IANA name; empty: the server's). A user's own schedule (ownerUserId) is for their call handling
@@ -465,6 +474,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#d6va2 -->
     <entity entity-name="RingGroup" package="moqui.call" use="configuration" cache="never">
         <description>A ring or hunt group: a number routed to it (PhoneNumber PnrRingGroup) rings its members by strategy:
             RgsSimultaneous (all at once, their tabs and phones), RgsInOrder (one at a time by sequenceNum, ringSeconds each)
@@ -512,6 +522,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="lastMemberUserId" related="userId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#d6va2 -->
     <entity entity-name="RingGroupMember" package="moqui.call" use="configuration" cache="never">
         <description>A user in a ring group, rung in sequenceNum order by the in-order and round-robin strategies.</description>
         <field name="ringGroupId" type="id" is-pk="true"/>
@@ -522,6 +533,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="RING_GROUP_MEMBER_USER"><index-field name="userId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dvzmb -->
     <entity entity-name="CallerList" package="moqui.call" use="configuration" cache="never">
         <description>A user's list of callers for their selective rules (forward, reject, accept). listTypeEnumId CltBlocked
             is the user's one Blocked list (plans/archive/Comms-Messaging.md §18.3 phase 11): made on the first block, named by its
@@ -551,6 +563,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.call.CallerList" short-alias="list"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dvzmb -->
     <entity entity-name="CallHandlingRule" package="moqui.call" use="configuration" cache="never">
         <description>One of a user's call handling rules (§5.3, Zimbra's call features), read in sequenceNum order for a call
             to them: ChrAnonymousReject (callers with no number), ChrSelectiveReject, ChrSelectiveAccept (only the callers on
@@ -644,6 +657,7 @@ along with this software (see the LICENSE.md file). If not, see
         "IVR", "Queues", "Transfer and merge"). The services are org.moqui.call.IvrServices (Ivr.js), CallQueueServices
         (CallQueues.js) and CallTransferServices (CallTransfers.js). ========== -->
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dfhw0 -->
     <entity entity-name="IvrMenu" package="moqui.call" use="configuration" cache="never">
         <description>An auto attendant menu: a number routed to it (PhoneNumber PnrIvr), an option or a queue's fallback plays
             its prompt (promptLocation, Ogg Opus the admin uploaded under dbresource://moqui/call/prompt/; else promptText,
@@ -690,6 +704,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dfhw0 -->
     <entity entity-name="IvrOption" package="moqui.call" use="configuration" cache="never">
         <description>A key (or keys, for a menu of several digits) of a menu and where it goes; promptLocation (else
             promptText, spoken), when set, plays before the call goes there ("connecting you to sales").</description>
@@ -719,6 +734,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.call.IvrMenu"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#d74e9 -->
     <entity entity-name="CallQueue" package="moqui.call" use="configuration" cache="never">
         <description>A call queue: a number routed to it (PnrQueue), an IVR option or a transfer puts a call in it; the caller
             hears hold music (holdMusicLocation, else the deployment's calls@hold-music-location, else a tone pattern) and,
@@ -769,6 +785,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="lastAgentUserId" related="userId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#d74e9 -->
     <entity entity-name="CallQueueAgent" package="moqui.call" use="transactional" cache="never">
         <description>A user who takes a queue's calls: logged in (loggedIn Y) and not paused, not in a call (UserStatus.inCall)
             and out of wrap-up (wrapUpUntilDate) they are offered its calls. lastCallEndDate (or loggedInDate) is how long
@@ -888,6 +905,7 @@ along with this software (see the LICENSE.md file). If not, see
         A number's texts go through its messagingBridgeId (a ChatBridge of type CbtSms) and land in the number pair's external
         room (ChatRoom CrtExternal, one per our number and their number, mapped by a ChatRoomBridge whose externalRoomId is
         "ours/theirs"). org.moqui.call.SmsServices and Sms.js; the Telnyx adapter is crates/moqui-channels. -->
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#d2gyo -->
     <entity entity-name="SmsOptOut" package="moqui.call" use="transactional" cache="never">
         <description>Whether the person at otherNumber has opted out of texts from our phoneNumber: STOP (and its synonyms)
             sets optedOut Y, START sets it N; HELP is kept as the last keyword. A send to an opted-out pair is refused before

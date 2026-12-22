@@ -36,6 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="sessions" type="List"><parameter name="session" type="Map"/></parameter>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/OpenTerminal -->
     <service verb="open" noun="TerminalSession" type="rust" location="moqui_host::term::services::open_terminal_session"
             allow-remote="false" transaction="ignore">
         <description>Open a session at cols by rows (20 by 10 to 1000 by 500) and answer its sessionId and the session
@@ -108,6 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="sessionId" required="true"/></in-parameters>
         <out-parameters><parameter name="reasonCode"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/OpenTerminal -->
     <service verb="confirm" noun="TerminalUser" type="rust" location="moqui_host::term::services::confirm_terminal_user"
             allow-remote="false" transaction="ignore" outside-effect="process">
         <description>The signed-in user's password, and the code of their second factor, checked in this request as
@@ -136,6 +138,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/OpenTerminal -->
     <service verb="end" noun="TerminalSessionOf" type="rust" location="moqui_host::term::services::end_terminal_session_of"
             allow-remote="false" transaction="ignore" outside-effect="process">
         <description>End any user's terminal session: its program is asked to end, and killed when it has not after five
@@ -339,6 +342,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="username" required="true"/></in-parameters>
         <out-parameters><parameter name="reasonCode"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/OpenTerminal -->
     <service verb="share" noun="TerminalSession" type="rust" location="moqui_host::term::share::share_terminal_session"
             allow-remote="false" transaction="ignore">
         <description>Share one of the caller's own command lines or shells with username: to watch it, or with write Y
@@ -361,6 +365,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="session" type="Map"/><parameter name="reasonCode"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/OpenTerminal -->
     <service verb="clean" noun="TerminalSessions" authenticate="anonymous-all">
         <description>The job clean_TerminalSessions_daily: deletes the audit rows (moqui.terminal.TerminalSession) of
             sessions opened more than daysToKeep days ago, and the shares (moqui.terminal.TerminalSessionShare) made as long

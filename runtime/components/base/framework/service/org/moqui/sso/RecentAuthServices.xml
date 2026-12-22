@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     Rust (crates/moqui-core/src/service/recent_auth.rs, crates/moqui-core/src/user/login.rs). No Java counterpart. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: framework:process/RecentAuth -->
     <service verb="check" noun="RecentAuth" type="rust" location="moqui_core::service::recent_auth::check_recent_auth"
             authenticate="anonymous-all">
         <description>Whether the session's user signed in within maxAgeSeconds (default 300): recent, and authAgeSeconds
@@ -46,6 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/RecentAuth -->
     <service verb="require" noun="RecentAuth" type="rust" location="moqui_core::service::recent_auth::require_recent_auth_service"
             allow-remote="false">
         <description>The rule of an action that makes or ends a credential or a sign-in factor of the caller's own account
@@ -62,6 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/RecentAuth -->
     <service verb="reauthenticate" noun="User" type="rust" location="moqui_core::service::recent_auth::reauthenticate_user">
         <description>Confirm the signed-in user again: their password, then the code of their second factor when the account
             has one (a password checked here waits five minutes for the code, which may come without it). Nothing about the

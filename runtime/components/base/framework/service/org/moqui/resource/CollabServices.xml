@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
         record that several people edit at once in m-coedit over the notification WebSocket, kept as
         moqui.resource.CollabDocument and written to its record (a wiki page, documentKey WikiPage:<wikiPageId>) only as a
         version: on Save, after two minutes without an edit on database files, and when its last editor leaves. -->
+    <!-- hemp: framework:process/SaveFile -->
     <service verb="save" noun="CollabDocument" type="rust" location="moqui_collab::service::save_document">
         <description>Save a co-edited document as a version of its record now, as the current user (update access to the
             record), with versionNote, or a note naming its editors: the record's text becomes the document's markdown. The

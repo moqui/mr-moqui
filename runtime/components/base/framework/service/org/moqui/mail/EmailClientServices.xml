@@ -2198,6 +2198,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/SyncMail -->
     <service verb="push" noun="RemoteChanges" type="rust" location="moqui_mail::push_remote_changes"
             allow-remote="false">
         <description>Internal (authorization disabled): queue the server side of a local change of an account with an
@@ -2224,6 +2225,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Sync, autodiscover and import (Rust: moqui_core::service::mail) ========== -->
 
+    <!-- hemp: framework:process/SyncMail -->
     <service verb="sync" noun="EmailAccount" type="rust" location="moqui_mail::sync_account"
             transaction="ignore" allow-remote="false">
         <description>
@@ -2282,6 +2284,7 @@ along with this software (see the LICENSE.md file). If not, see
             its own.</description>
         <out-parameters><parameter name="clearedCount" type="Integer"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/SyncMail -->
     <service verb="sync" noun="DueEmailAccounts" type="rust" location="moqui_mail::sync_due_accounts"
             transaction="ignore" authenticate="anonymous-all" allow-remote="false">
         <description>The ServiceJob sync_EmailAccounts_frequent: sync each account with an incoming server whose last sync
@@ -2298,6 +2301,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="busyCount" type="Integer"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/SyncMail -->
     <service verb="discover" noun="EmailServer" type="rust" location="moqui_mail::discover_server"
             transaction="ignore" allow-remote="false">
         <description>The servers for an address, for the MailAccounts wizard, within a few seconds: Thunderbird autoconfig
@@ -2327,6 +2331,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <!-- ========== Sign-in with a provider (OAuth 2.0; Rust: moqui_mail::oauth, docs/interfaces/Mail-OAuth.md) ========== -->
 
+    <!-- hemp: framework:process/MailOAuth -->
     <service verb="start" noun="OAuthSignIn" type="rust" location="moqui_mail::start_oauth_sign_in"
             transaction="ignore" allow-remote="false">
         <description>Begin the sign-in with Google or Microsoft for a mail account, in a popup (moqui.oauthPopup). For an
@@ -2365,6 +2370,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="expiresIn" type="Integer"><description>Seconds the sign-in may take</description></parameter>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/MailOAuth -->
     <service verb="complete" noun="OAuthSignIn" type="rust" location="moqui_mail::complete_oauth_sign_in"
             transaction="ignore" authenticate="anonymous-all" allow-remote="false">
         <description>Internal: the provider's callback, run by the webroot transition /emailOAuth/callback (sendPage sends
@@ -2473,6 +2479,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="providerName"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/MailOAuth -->
     <service verb="revoke" noun="OAuthSignIn" type="rust" location="moqui_mail::revoke_oauth_sign_in"
             allow-remote="false">
         <description>Sign an account (manage permission) out of its provider: the refresh token is revoked there when
@@ -3309,6 +3316,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/NightlyClean -->
     <service verb="clean" noun="MailChanges" authenticate="anonymous-all" transaction="ignore">
         <description>The daily job of the mail change cursors: a cursor not read for days (the property
             client-sync@mail-change-keep-days, 30 by default) goes dormant: its log goes and no change is noted for it until it is read
@@ -3754,6 +3762,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/SendMail -->
     <service verb="send" noun="Draft" transaction="ignore">
         <description>
             Send a draft (or retry a send that failed) from an account the user may send from, through the account's server
@@ -3872,6 +3881,7 @@ along with this software (see the LICENSE.md file). If not, see
             statusId = 'ES_DRAFT'
         ]]></script></actions>
     </service>
+    <!-- hemp: framework:process/SendMail -->
     <service verb="claim" noun="DraftSend">
         <description>Internal (authorization disabled): move a message from one of fromStatusIdList to toStatusId
             (ES_SCHEDULED with its scheduledSendDate, or ES_READY to send now) under a row lock, out of its folder (the
@@ -3907,6 +3917,7 @@ along with this software (see the LICENSE.md file). If not, see
             sendClaimDate = message.sendClaimDate ?? null
         ]]></script></actions>
     </service>
+    <!-- hemp: framework:process/SendMail -->
     <service verb="deliver" noun="DraftMessage" transaction="ignore">
         <description>Internal (authorization disabled), for send#Draft and send#DueDrafts, in three steps that each hold
             a transaction only while they write: claim the message (claim#DraftSend to ES_READY, from fromStatusIdList)
@@ -4024,6 +4035,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!result.claimed) ec.logger.warn(`Email message ${emailMessageId} was not sent: its send claim is no longer its own`)
         ]]></script></actions>
     </service>
+    <!-- hemp: framework:process/SendMail -->
     <service verb="record" noun="SendResult">
         <description>Internal (authorization disabled): after send#EmailMessage, a sent message goes to its account's Sent
             folder, read, dated when it was sent, and the message it replies to is marked answered; one that failed stays
@@ -4744,6 +4756,7 @@ along with this software (see the LICENSE.md file). If not, see
                     .updateAll({sequenceNum: (index + 1) * 10}))
         ]]></script></actions>
     </service>
+    <!-- hemp: framework:process/SyncMail -->
     <service verb="run" noun="EmailRules">
         <description>
             Run the rules of an account on messages: on the mail the sync just stored (emailAccountId and
@@ -5204,6 +5217,7 @@ along with this software (see the LICENSE.md file). If not, see
             testedCount = result.testedCount || 0
         ]]></script></actions>
     </service>
+    <!-- hemp: framework:process/SyncMail -->
     <service verb="report" noun="Spam">
         <description>Spam: move messages (or a thread) to their account's Junk folder (send permission), with the IMAP
             keyword $Junk where the server keeps keywords, so a server that learns from it does. notSpam moves those in
@@ -5312,6 +5326,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/HandleMail -->
     <service verb="unsubscribe" noun="Message" transaction="ignore">
         <description>
             Unsubscribe from the list a message came from, by its List-Unsubscribe header (RFC 2369), the way it offers:
@@ -5747,6 +5762,7 @@ along with this software (see the LICENSE.md file). If not, see
             ec.entity.find('moqui.basic.email.EmailOutOfOfficeSent').condition('emailAccountId', emailAccountId).deleteAll()
         ]]></script></actions>
     </service>
+    <!-- hemp: framework:process/SyncMail -->
     <service verb="send" noun="OutOfOfficeReplies" transaction="ignore">
         <description>
             Internal (authorization disabled), for the sync after the rules: the account's automatic reply

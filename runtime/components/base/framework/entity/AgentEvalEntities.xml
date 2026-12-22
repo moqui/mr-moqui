@@ -4,6 +4,7 @@
     agent (as an AgentRun) or a service, then scores each output with the scorers attached to the dataset. Live scoring
     scores a sample of an agent's finished runs. Services: org.moqui.agent.AgentEvalServices; screens: System › LLM and Agents › Evals. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
+    <!-- hemp: framework:data-statement/AgentRunRecord#dulwk -->
     <entity entity-name="AgentScorer" package="moqui.agent" use="configuration" cache="never">
         <description>A way to score an output from 0 to 1. A service scorer calls serviceName with input, output,
             groundTruth, runId and config (configJson) and reads score and reason. A judge scorer asks a model (the
@@ -90,6 +91,7 @@
         <index name="AGENT_DSITEM_CASE"><index-field name="agentDatasetId"/><index-field name="caseKey"/><index-field name="thruVersion"/></index>
         <index name="AGENT_DSITEM_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/AgentRunRecord#dulwk -->
     <entity entity-name="AgentExperiment" package="moqui.agent" use="transactional" cache="never">
         <description>One run of a dataset version through a target: an agent (each item and trial an AgentRun on the job
             surface, as startedByUserId) or a service (called with input and metadata, its output parameter read).
@@ -155,6 +157,7 @@
         <index name="AGENT_EXPRES_EXP"><index-field name="experimentId"/><index-field name="statusId"/></index>
         <index name="AGENT_EXPRES_ITEM"><index-field name="experimentId"/><index-field name="itemId"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/AgentRunRecord#dulwk -->
     <entity entity-name="AgentScore" package="moqui.agent" use="transactional" cache="never">
         <description>A score a scorer gave an output, 0 to 1, and why. sourceEnumId is where it came from: AgssExperiment
             (an experiment result), AgssLive (a sampled run of an attached agent), AgssTrace (someone scored a run from

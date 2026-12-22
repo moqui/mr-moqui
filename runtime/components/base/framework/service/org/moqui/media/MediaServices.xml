@@ -115,6 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/PrintDocument -->
     <service verb="transcode" noun="Media" type="rust" location="moqui_host::media::services::transcode_media" transaction="ignore" outside-effect="resource">
         <description>A file made by a preset and stored at outputLocation (an export to someone's files, a phone prompt),
             which only a caller with authorization disabled names, having checked where the file may go (a drive's quota,
@@ -141,6 +142,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/PrintDocument -->
     <service verb="get" noun="MediaVariant" type="rust" location="moqui_host::media::services::get_media_variant" transaction="ignore">
         <description>A file derived from the source by a preset (a web-video of a .mov, a web-audio of a recording), made
             once and kept under media@variant-location for media@variant-days, named by a hash of the source's location,

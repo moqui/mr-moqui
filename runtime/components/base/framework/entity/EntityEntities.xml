@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- moqui.entity -->
     <!-- ========================================================= -->
 
+    <!-- hemp: framework:data-statement/AuditLog#dw7fx -->
     <entity entity-name="EntityAuditLog" package="moqui.entity" use="logging" cache="never" create-only="true">
         <field name="auditHistorySeqId" type="id" is-pk="true"/>
         <field name="changedEntityName" type="text-medium"/>
@@ -106,6 +107,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- moqui.entity.document -->
     <!-- ========================================================= -->
 
+    <!-- hemp: framework:data-statement/SearchDocument#dp2uj -->
     <entity entity-name="DataDocument" package="moqui.entity.document" use="configuration" short-alias="dataDocuments">
         <field name="dataDocumentId" type="id" is-pk="true"><description>For ElasticSearch compatibility, and as a general good
             practice for use as a dynamic view-entity, must follow entity name convention of camel case and starting with a capital letter.</description></field>
@@ -141,6 +143,7 @@ along with this software (see the LICENSE.md file). If not, see
             <detail relationship="feeds"><detail relationship="feed"/></detail>
         </master>
     </entity>
+    <!-- hemp: framework:data-statement/SearchDocument#dp2uj -->
     <entity entity-name="DataDocumentField" package="moqui.entity.document" use="configuration">
         <field name="dataDocumentId" type="id" is-pk="true"/>
         <field name="fieldSeqId" type="id" is-pk="true"/>
@@ -224,6 +227,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- moqui.entity.feed -->
     <!-- ========================================================= -->
 
+    <!-- hemp: framework:data-statement/SearchDocument#dnvi0 -->
     <entity entity-name="DataFeed" package="moqui.entity.feed" use="configuration">
         <field name="dataFeedId" type="id" is-pk="true"/>
         <field name="dataFeedTypeEnumId" type="id"/>
@@ -252,6 +256,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.entity.feed.DataFeed" short-alias="feed"/>
         <relationship type="one" related="moqui.entity.document.DataDocument" short-alias="document"/>
     </entity>
+    <!-- hemp: framework:data-statement/SearchDocument#dnvi0 -->
     <entity entity-name="DataFeedPending" package="moqui.entity.feed" use="transactional" cache="never">
         <field name="dataFeedPendingId" type="id" is-pk="true"/>
         <field name="dataDocumentId" type="id"/>
@@ -284,6 +289,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- moqui.entity.sync -->
     <!-- ========================================================= -->
 
+    <!-- hemp: framework:data-statement/EntitySyncRecord#dkhpk -->
     <entity entity-name="EntitySync" package="moqui.entity.sync" use="configuration" short-alias="entitySyncs">
         <field name="entitySyncId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -336,6 +342,7 @@ along with this software (see the LICENSE.md file). If not, see
             </detail>
         </master>
     </entity>
+    <!-- hemp: framework:data-statement/EntitySyncRecord#dkhpk -->
     <entity entity-name="EntitySyncArtifact" package="moqui.entity.sync" use="configuration">
         <description>
             Associates a set of entities through ArtifactGroupMember records associated with an ArtifactGroup.
@@ -369,6 +376,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias-all entity-alias="ESA"/>
         <alias-all entity-alias="AGM"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/EntitySyncRecord#dj70a -->
     <entity entity-name="EntitySyncHistory" package="moqui.entity.sync" use="nontransactional" cache="never">
         <field name="entitySyncHistoryId" type="id" is-pk="true"
                 default="ec.entity.sequencedIdPrimary('moqui.entity.sync.EntitySyncHistory')"/>

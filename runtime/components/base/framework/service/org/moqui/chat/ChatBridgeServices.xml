@@ -47,6 +47,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Inbound ========== -->
 
+    <!-- hemp: framework:process/BridgeIn -->
     <service verb="ingest" noun="Event" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
         <description>Take a batch of events from a bridge's network. token is the bridge's inbound token (check#BridgeToken).
             itemList: up to 200 items of {itemId (the item's name in the outcomes), type (message, edit, reaction or
@@ -213,6 +214,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/BridgeIn -->
     <service verb="process" noun="Inbound" allow-remote="false" transaction="ignore">
         <description>Internal: work the items of a stored batch that have no final outcome yet, in order, each in a transaction
             of its own (process#InboundItem; one that fails is rejected with its error and the rest go on), passing again
@@ -767,6 +769,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Through an edge node (plans/archive/Edge-Node.md §5.4, E6): the handlers of the link's queue kinds
         chatWebhook and chatMedia (MoquiDefaultConf.xml edge), granted to _EDGE_ in EdgeSetupData.xml ========== -->
+    <!-- hemp: framework:process/BridgeIn -->
     <service verb="apply" noun="EdgeWebhook" type="rust" location="moqui_core::service::chat_bridge::edge::apply_edge_webhook"
             allow-remote="false">
         <description>On a local node, the queue kind chatWebhook: a network's webhook request its edge node queued by the
@@ -924,6 +927,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/BridgeOut -->
     <service verb="retry" noun="Delivery">
         <description>Send a delivery that failed or is uncertain again, with the same idempotency key: the message's sender, a
             moderator or owner of the room, or a user with ChatBridgeAdmin. An uncertain one may then reach the network twice.
@@ -950,6 +954,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:interface/TextMessages framework:process/BridgeOut -->
     <service verb="note" noun="DeliveryReceipt" allow-remote="false">
         <description>Internal (an adapter, for its network's delivery receipts): what became of message remoteEventId on bridge
             chatBridgeId: status sent, delivered, unconfirmed or failed (with error), at receiptDate. A failed one fails its
@@ -1240,6 +1245,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/BridgeOut -->
     <service verb="run" noun="BridgeDeliveries" type="rust" location="moqui_core::service::chat_bridge::run_bridge_deliveries"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Internal: one round of the delivery worker now (at nowMillis: a test's clock): start the bridges, work the

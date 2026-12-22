@@ -143,6 +143,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="accessList" type="List"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Audit.js').execute('findSecretAccess', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/NightlyClean -->
     <service verb="purge" noun="EntityAuditLog" type="rust" location="moqui_core::service::secret_access::purge_entity_audit_log"
             authenticate="false" allow-remote="false" transaction="ignore">
         <description>Delete the audit log rows (moqui.entity.EntityAuditLog) of the entities in entityNames that are more than
@@ -157,6 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="recordsRemoved" type="Long"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/NightlyClean -->
     <service verb="purge" noun="SecretAccessLog" type="rust" location="moqui_core::service::secret_access::purge_secret_access_log"
             authenticate="false" allow-remote="false" transaction="ignore" transaction-timeout="600">
         <description>Delete the rows of the decrypt log and the use log of secrets (moqui.security.SecretAccessLog) older

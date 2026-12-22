@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Open a terminal session" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/ui/Terminal.md.</description>
+    <link type="designs" ref="story/Operate#ahz8f"/>
+    <link type="implements" artifact="service:org.moqui.terminal.TerminalServices.open#TerminalSession"/>
+    <link type="implements" artifact="service:org.moqui.terminal.TerminalServices.share#TerminalSession"/>
+    <link type="implements" artifact="service:org.moqui.terminal.TerminalServices.confirm#TerminalUser"/>
+    <link type="implements" artifact="service:org.moqui.terminal.TerminalServices.end#TerminalSessionOf"/>
+    <link type="implements" artifact="service:org.moqui.terminal.TerminalServices.clean#TerminalSessions"/>
+    <trigger>An operator opens a session of the applications, a command or the server's own command line.</trigger>
+    <step id="tuv97"><text>Check the right to that kind of session, and for the server's command line a recent
+        sign-in.</text></step>
+    <step id="tqaii"><text>Keep the session when the page goes, so it can be taken up again.</text></step>
+    <step id="te0im"><text>Let another see it, or work in it, when its user shares it.</text></step>
+    <step id="t97lz"><text>Record it where the profile says so.</text></step>
+    <step id="tm70g"><text>End it when its user or an administrator does, or its time is over.</text></step>
+</process-outline>

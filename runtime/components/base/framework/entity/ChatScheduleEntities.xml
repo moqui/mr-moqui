@@ -23,6 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
     only, never its text. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#d5gsa -->
     <entity entity-name="ChatScheduledMessage" package="moqui.chat" use="transactional" cache="never">
         <description>A message its sender scheduled for sendDate. statusId: CsmScheduled (waiting), CsmSent (sentEventSeq is
             the message it made), CsmFailed (not sent: reasonCode and lastError, kept for the sender to see, with Send now and
@@ -102,6 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.chat.ChatScheduledMessage"/>
     </extend-entity>
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#d5gsa -->
     <entity entity-name="ChatMessageReminder" package="moqui.chat" use="transactional" cache="never">
         <description>A reminder a user set on a message (eventSeq of chatRoomId) for remindDate. statusId: CrmPending,
             CrmFired (firedDate: its Activity row, notification and push were made), CrmCancelled, CrmDropped (not sent:

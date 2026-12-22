@@ -142,6 +142,7 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="getPageText"><set field="pageText" from="pageReference.getText(versionName)"/></if>
         </actions>
     </service>
+    <!-- hemp: framework:process/ReviewPage -->
     <service verb="set" noun="PublishedVersion">
         <description>Publish a version of a page (the version get#PublishedWikiPageText reads), or none with an empty
             publishedVersionName, for a user who may update the page (get#WikiPageAccess; internal work with no user and
@@ -923,6 +924,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <!-- hemp: framework:process/SaveFile -->
     <service verb="update" noun="WikiPage" transaction="cache">
         <description>Write a page's text as a new version and, when its name or parent changes, move it (move#WikiPage, which
             keeps its history and leaves an alias at the old path). A page is found by wikiPageId, else by its exact path
@@ -3343,6 +3345,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Review ========== -->
 
+    <!-- hemp: framework:process/ReviewPage -->
     <service verb="request" noun="WikiPageReview">
         <description>Ask for a review of a version of a page (the current one by default) before it is published: a
             WikiPageReview row per reviewer, each told on topic WikiPageReview (an approval in the tray: approve publishes,
@@ -3452,6 +3455,7 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script>
         </actions>
     </service>
+    <!-- hemp: framework:process/ReviewPage -->
     <service verb="decide" noun="WikiPageReview">
         <description>The reviewer's decision on a requested review: approve (the reviewed version is published unless
             publish is false) or changes (decisionNote says what to change). A review for a named reviewer is theirs
@@ -3538,6 +3542,7 @@ along with this software (see the LICENSE.md file). If not, see
                     .parameter('notificationMessageId', review.notificationMessageId).call()
         ]]></script></actions>
     </service>
+    <!-- hemp: framework:process/ReviewPage -->
     <service verb="approve" noun="WikiPageReview">
         <description>The approve service of topic WikiPageReview (R23): the tray's Approve on the reviewer's notification,
             decide#WikiPageReview with approve (which publishes the version); the requester's notification opens the

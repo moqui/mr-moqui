@@ -87,6 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="userId"/><parameter name="username"/><parameter name="appPasswordId"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/ChatFederation -->
     <service verb="check" noun="Credential" authenticate="false" allow-remote="false">
         <description>Internal: whether a signed-in XMPP session may go on: the account may still sign in (get#Account's
             canLogin: not disabled, not past its terminateDate) and the app password it signed in with (appPasswordId) is the user's and not revoked. The session
@@ -270,6 +271,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Federation: remote users (plans/archive/JMP-Chat.md §4.2, J2c; XmppFederation.js) ========== -->
 
+    <!-- hemp: framework:interface/ChatFederation -->
     <service verb="receive" noun="QueuedStanza" type="rust" location="moqui_host::xmpp::wire::receive_queued_stanza"
             allow-remote="false" transaction="ignore">
         <description>The edge queue's xmppIn handler on a local node that federates through its edge node
@@ -307,6 +309,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="retryLater"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/ChatFederation framework:process/BridgeIn -->
     <service verb="receive" noun="RemoteStanza" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
         <description>Internal (the federation router, its domain authenticated; an edge node's xmppIn queue later): a stanza
             from another server to one of this server's users. A message is stored in the user's conversation with its

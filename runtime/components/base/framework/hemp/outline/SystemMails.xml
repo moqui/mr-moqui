@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Mails the framework sends" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The screens in framework/screen that make the bodies of the mails sent through email templates and
+        by scheduled reports. An application gives its own in place of any of them.</description>
+    <link type="implements" artifact="screen:component://framework/screen/PasswordReset.xml"/>
+    <link type="implements" artifact="screen:component://framework/screen/SingleUseCode.xml"/>
+    <link type="implements" artifact="screen:component://framework/screen/EmailAuthcFactorSent.xml"/>
+    <link type="implements" artifact="screen:component://framework/screen/AddedEmailAuthcFactor.xml"/>
+    <link type="implements" artifact="screen:component://framework/screen/AccountSignInEmail.xml"/>
+    <link type="implements" artifact="screen:component://framework/screen/NotificationEmail.xml"/>
+    <link type="implements" artifact="screen:component://framework/screen/NotificationDigestEmail.xml"/>
+    <link type="implements" artifact="screen:component://framework/screen/ScreenRenderEmail.xml"/>
+    <link type="implements" artifact="screen:component://framework/screen/DashboardReportEmail.xml"/>
+    <link type="implements" artifact="screen:component://framework/screen/ReportAlertEmail.xml"/>
+    <section id="s2uju" title="About an account">
+        <element id="eqmpw" kind="label" label="Password reset">
+            <shows>that a new password was asked for, and how to set it</shows>
+            <link type="designs" ref="story/SignIn#atkjj"/>
+        </element>
+        <element id="era9j" kind="label" label="Code by mail">
+            <shows>a code to confirm a sign-in or an address, or that an address was added as a second factor</shows>
+            <link type="designs" ref="story/SignIn#alcwy"/>
+            <link type="designs" ref="story/SignIn#ax6sv"/>
+        </element>
+        <element id="e0010" kind="label" label="New sign-in">
+            <shows>when and from what device and network the account was signed in to</shows>
+            <interaction>the link to the sessions followed</interaction>
+            <response>the user's sessions show, where they can end it</response>
+            <link type="designs" ref="story/SignIn#a9wad"/>
+        </element>
+    </section>
+    <section id="s4nlq" title="What concerns the user">
+        <element id="eyjy7" kind="label" label="Notification">
+            <shows>one notification's title with its link</shows>
+            <link type="designs" ref="story/Notify#aoepi"/>
+        </element>
+        <element id="e6vvc" kind="label" label="Daily digest">
+            <shows>the notifications not yet seen, by application and topic, each with its link</shows>
+            <link type="designs" ref="story/Notify#apnyq"/>
+        </element>
+    </section>
+    <section id="s5zm8" title="Reports">
+        <element id="etpea" kind="label" label="Report">
+            <shows>the rendered report or dashboard, or that it is attached</shows>
+            <link type="designs" ref="story/Reporting#afrez"/>
+            <link type="designs" ref="story/Mail#afq4g"/>
+        </element>
+        <element id="equq6" kind="label" label="Alert">
+            <shows>the alert, its state and its value, with a link to it</shows>
+            <link type="designs" ref="story/Reporting#at7fb"/>
+        </element>
+    </section>
+</screen-outline>

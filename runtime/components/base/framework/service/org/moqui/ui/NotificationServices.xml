@@ -272,6 +272,7 @@ along with this software (see the LICENSE.md file). If not, see
                     in-map="{notificationMessageId: notificationMessageId, decision: 'refuse', reason: reason}" out-map="context"/>
         </actions>
     </service>
+    <!-- hemp: framework:process/NotifyUsers -->
     <service verb="decide" noun="NotificationMessage" allow-remote="false">
         <description>The body of approve#NotificationMessage and refuse#NotificationMessage.</description>
         <in-parameters>
@@ -335,6 +336,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/NotifyUsers -->
     <service verb="send" noun="NotificationDigests" authenticate="anonymous-all" transaction-timeout="1800">
         <description>The daily digest (a ServiceJob): for each user who has the digest on for a topic
             (NotificationTopicUser.digest=Y, or NotificationTopic.digestDefault=Y and no user row that says N), one email
@@ -504,6 +506,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="subscriptionCount" type="Long"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/NotifyUsers -->
     <service verb="store" noun="WebPushSubscription" type="rust" location="moqui_core::service::web_push::store_subscription">
         <description>Store the current user's browser subscription (the PushSubscription's endpoint and its p256dh and
             auth keys, base64url). The endpoint must be https and the keys a P-256 point and 16 bytes. An endpoint stored
@@ -532,6 +535,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="userId" required="true"/></in-parameters>
         <out-parameters><parameter name="deletedCount" type="Integer"/></out-parameters>
     </service>
+    <!-- hemp: framework:interface/PushServices framework:process/NotifyUsers -->
     <service verb="send" noun="WebPush" type="rust" location="moqui_core::service::web_push::send_web_push"
             authenticate="false" allow-remote="false" transaction="ignore">
         <description>Internal: run on a service worker when a persisted notification is sent, and for a call's ring
@@ -587,6 +591,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Native push (FCM; plans/archive/Mobile-Desktop.md §5) ========== -->
 
+    <!-- hemp: framework:interface/PushServices framework:process/NotifyUsers -->
     <service verb="register" noun="PushDevice" type="rust" location="moqui_core::service::web_push::register_device">
         <description>Keep the push registration of the native app this request comes from, for the current user: an FCM
             registration token (provider fcm, pushProviderEnumId PushFcm) or a UnifiedPush distributor's endpoint where the
@@ -625,6 +630,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="registered" type="Boolean"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:interface/PushServices -->
     <service verb="ack" noun="Push" type="rust" location="moqui_core::service::chat_push::ack_push">
         <description>The current user's device showed a push (plans/archive/Comms-Messaging.md §7.3, Acknowledgement): ackId is a
             chat push's ackId (its PushOutbox id, in the encrypted payload), or the pushId a push of send#WebPush carries

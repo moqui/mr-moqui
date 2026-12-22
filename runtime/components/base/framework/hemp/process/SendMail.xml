@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Send a message" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/WorkByTheClock#amxi0"/>
+    <link type="designs" ref="story/Mail#a9yll"/>
+    <link type="designs" ref="story/Mail#a6tor"/>
+    <link type="designs" ref="story/Mail#a4mhw"/>
+    <link type="designs" ref="story/Mail#afq4g"/>
+    <link type="designs" ref="story/Mail#at4iy"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.send#Draft"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.claim#DraftSend"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.deliver#DraftMessage"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.record#SendResult"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailServices.send#EmailMessage"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailServices.send#EmailTemplate"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailServices.read#DeliveryReport"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailServices.note#EdgeMailStatus"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailServices.get#DkimRecord"/>
+    <trigger>A user sends a draft, its time comes, or an application makes a message from a template.</trigger>
+    <step id="tj5tg"><text>Hold it for the time in which it can be taken back, or until the time chosen.</text></step>
+    <step id="t9orx"><text>Claim it under a lock, so it is sent once.</text></step>
+    <step id="tvkss"><text>Send it by the account's server, the system's or the edge node, signed for its domain
+        where the instance does so.</text></step>
+    <step id="tjyfy"><text>Record it as sent, or its error, to be tried again or shown to its sender.</text></step>
+    <step id="txuct"><text>Read from a delivery report that comes back which recipients it is about and why, for the
+        application to act on; for mail sent through an edge node, note it on the message.</text></step>
+</process-outline>

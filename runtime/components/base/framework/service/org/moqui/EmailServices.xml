@@ -71,6 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     
+    <!-- hemp: framework:process/HandleMail -->
     <service verb="process" noun="EmailEca" type="interface">
         <description>Defines input parameters matching what is available when an Email ECA rule is called.</description>
         <in-parameters>

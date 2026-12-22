@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Administrator and Partner System exchange messages between systems"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <activity id="a6oyy" actors="Administrator">
+        <action>records each kind of message, and what handles it when it comes and when it goes</action>
+    </activity>
+    <activity id="a0ik2" actors="Administrator">
+        <action>records the partner's system, how it is reached and how it proves who it is</action>
+    </activity>
+    <activity id="auak5" actors="PartnerSystem">
+        <action>sends a message</action>
+    </activity>
+    <activity id="a5p9h" actors="Administrator">
+        <action>finds the message handled and its record made</action>
+    </activity>
+    <activity id="almzz" actors="Administrator">
+        <condition>When something happened that the partner is to know</condition>
+        <action>finds a message to them sent</action>
+    </activity>
+    <activity id="ad8iv" actors="PartnerSystem">
+        <action>confirms that the message came</action>
+    </activity>
+    <activity id="aew1o" actors="Administrator">
+        <condition>If a message was not sent or not handled</condition>
+        <action>reviews its errors</action>
+    </activity>
+    <activity id="a72bk" actors="Administrator">
+        <action>corrects the cause and sends or handles it again, or cancels it</action>
+    </activity>
+    <activity id="aqmpx" actors="PartnerSystem">
+        <condition>If the partner exchanges files</condition>
+        <action>leaves files on a file server and takes them from it</action>
+    </activity>
+    <activity id="a3rz8" actors="PartnerSystem">
+        <condition>If the partner wants to hear of events</condition>
+        <action>receives a call for each event it chose</action>
+    </activity>
+</process-story>

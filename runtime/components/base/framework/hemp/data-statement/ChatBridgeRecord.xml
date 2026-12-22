@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<data-concept title="Chat bridge" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <statement id="dcawf">
+        <text>Chat Bridge is one connection to a network, with its account there.</text>
+        <link type="designs" ref="story/Chat#acgbx"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatBridge"/>
+    </statement>
+    <statement id="duf6y">
+        <text>Room can be bridged to rooms of several networks, each both ways or one way.</text>
+        <link type="designs" ref="story/Chat#a4w0d"/>
+        <link type="designs" ref="story/Chat#ax73n"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatRoomBridge"/>
+    </statement>
+    <statement id="dpf0v">
+        <text>Outside person is one actor for each address they write from; addresses can be put together as one
+            person.</text>
+        <link type="designs" ref="story/Chat#a4w0d"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatExternalUser"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatPerson"/>
+    </statement>
+    <statement id="df9hi">
+        <text>Message has a delivery for each network it goes to, with its state and tries.</text>
+        <link type="designs" ref="story/Chat#ax73n"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatBridgeDelivery"/>
+    </statement>
+    <statement id="d2gyo">
+        <text>Pair of numbers can be stopped by the person texted.</text>
+        <link type="designs" ref="story/Chat#akcij"/>
+        <link type="implements" artifact="entity:moqui.call.SmsOptOut"/>
+    </statement>
+    <statement id="djad2">
+        <text>Radio address can be linked to a user, follow rooms and be trusted with commands.</text>
+        <link type="designs" ref="story/Chat#al4um"/>
+        <link type="designs" ref="story/Chat#apg8i"/>
+        <link type="designs" ref="story/Chat#a1ryj"/>
+        <link type="implements" artifact="entity:moqui.chat.ChatAddress"/>
+        <link type="implements" artifact="entity:moqui.chat.MeshFollow"/>
+        <link type="implements" artifact="entity:moqui.chat.MeshAdminTrust"/>
+    </statement>
+</data-concept>

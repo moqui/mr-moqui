@@ -41,6 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('getMine', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeshLine -->
     <service verb="create" noun="LinkCode">
         <description>A new one-time code (8 digits, good once for 15 minutes) for the current user to send from their radio
             to the server's radio, which makes the radio's key their address (link#Address). It replaces their earlier
@@ -146,6 +147,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('findSender', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeshLine -->
     <service verb="link" noun="Address" allow-remote="false">
         <description>Internal (the adapter): linkCode came from the radio of key externalKey (its name addressName) through
             bridge chatBridgeId. A code in force makes the key an address of its user (out chatAddressId, userId,
@@ -218,6 +220,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('setQuiet', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeshLine -->
     <service verb="post" noun="Line" allow-remote="false" transaction="ignore">
         <description>Internal (the adapter): a line from the key's radio to its follow tagged tagNum, or with none to the one
             it used last. A registered address posts as its user (send#Message senderUserId), with its ChatEventExternal
@@ -303,6 +306,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Administration: System, Chat Bridges, Mesh ========== -->
 
+    <!-- hemp: framework:interface/MeshHelper -->
     <service verb="find" noun="Radios">
         <description>The radios (ChatBridgeAdmin): radioList [{meshRadioId, chatBridgeId, name, connectionText, publicKey,
             fingerprint, radioName, presetText, strangersEnabled, statusId, statusText, lastError, lastErrorDate,
@@ -325,6 +329,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/Mesh.js').execute('findRadios', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:interface/MeshHelper -->
     <service verb="store" noun="Radio">
         <description>Add a radio or change one (ChatBridgeAdmin): name, connectionKind serial (serialPath: /dev/ttyACM0,
             COM5) or tcp (tcpHost, tcpPort, 5000 by default), strangersEnabled (Y or N), trustNetwork (Y or N: its

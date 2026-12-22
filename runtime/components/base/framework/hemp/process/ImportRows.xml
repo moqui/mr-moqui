@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Take in rows of a file" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/PrintAndConvert#a3pf0"/>
+    <link type="designs" ref="story/Operate#aausk"/>
+    <link type="implements" artifact="service:org.moqui.admin.DataTransferServices.stage#Import"/>
+    <link type="implements" artifact="service:org.moqui.admin.DataTransferServices.validate#Import"/>
+    <link type="implements" artifact="service:org.moqui.admin.DataTransferServices.apply#Import"/>
+    <trigger>An administrator gives a file for a kind of record.</trigger>
+    <step id="t6x3r"><text>Keep its rows apart from the records.</text></step>
+    <step id="ta1d6"><text>Check each row and say what would happen with it.</text></step>
+    <step id="thlpm"><text>Refuse to apply when the file or the mapping changed since the check.</text></step>
+    <step id="tkx2r"><text>Apply each row as the administrator, on its own; name one that fails and go on; never
+        apply one twice.</text></step>
+</process-outline>

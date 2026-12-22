@@ -296,6 +296,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/SaveFile -->
     <service verb="create" noun="Drive">
         <description>A shared drive of the current user (its owner). storage: folder (the database tree, each file with its
             own versions; the default), gitDb (a git repository in the database), gitLocal (a bare git repository on disk
@@ -1268,6 +1269,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/SaveFile -->
     <service verb="upload" noun="Resource">
         <description>Upload files into a folder of a drive as one change set (one commit on a git drive) with an optional
             version note: fileList (uploaded files, or streams such as ref.openStream()) or file, each named by its file
@@ -1485,6 +1487,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/SaveFile -->
     <service verb="save" noun="Text">
         <description>Write a text file of a drive (a new note, or an edit) with a version note. Edit permission. Refused when
             the drive has a quota the write would pass (the text's UTF-8 bytes less the file it replaces, as upload#Resource
@@ -1977,6 +1980,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Trash ========== -->
 
+    <!-- hemp: framework:process/SaveFile -->
     <service verb="trash" noun="Resource">
         <description>Move files and folders (path, or pathList) to the drive's trash as one change set: on the database
             tree each moves, with its history, into the drive's hidden trash folder (.trash/trashId/name); on a git drive
@@ -2235,6 +2239,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Sharing ========== -->
 
+    <!-- hemp: framework:process/SaveFile -->
     <service verb="share" noun="Resource">
         <description>Share a file or folder with a user (sharedWithUserId), a user group, a party, an email address, or by
             link (isLink Y): permissionEnumId RspView (the default), RspEdit, or RspUpload (a folder only: a file drop),
@@ -3188,6 +3193,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/SaveFile -->
     <service verb="open" noun="PublicShare" authenticate="anonymous-all">
         <description>Open a link: the token is checked first (a bad, revoked or expired one is "not found" and nothing more
             is read), then the password when the link has one: at most 10 tries of a link's password in ten minutes, and 30

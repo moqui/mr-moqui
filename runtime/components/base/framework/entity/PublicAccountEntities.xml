@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Framework identity state; contains no Mantle/site business records. CC0 plus patent grant. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
+  <!-- hemp: framework:data-statement/UserAccount#d9m4k -->
   <entity entity-name="VerifiedAddress" package="moqui.security.public">
     <field name="userId" type="id" is-pk="true"/>
     <field name="emailAddress" type="text-medium" is-pk="true"/>
     <field name="verifiedDate" type="date-time"/>
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
+  <!-- hemp: framework:data-statement/UserAccount#d9m4k -->
   <entity entity-name="RegistrationChallenge" package="moqui.security.public" runtime="true">
     <field name="registrationChallengeId" type="id" is-pk="true"/>
     <field name="userId" type="id"/>

@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The moqui-sftp component's services, in the framework. The bodies are Rust
         (crates/moqui-core/src/service/system_sync/sftp.rs) on the host's SFTP client (russh and russh-sftp). -->
 
+    <!-- hemp: framework:interface/MessageFiles framework:process/SystemMessageOut -->
     <service verb="send" noun="SystemMessageSftp" type="rust" location="moqui_core::service::system_sync::sftp::send">
         <description>
             Send message by dropping a file on a SFTP server for messages of a specific type to a specific remote server.
@@ -38,6 +39,7 @@ along with this software (see the LICENSE.md file). If not, see
         <implements service="org.moqui.impl.SystemMessageServices.send#SystemMessage"/>
     </service>
 
+    <!-- hemp: framework:interface/MessageFiles framework:process/SystemMessageIn -->
     <service verb="poll" noun="SystemMessageSftp" type="rust" location="moqui_core::service::system_sync::sftp::poll"
             authenticate="anonymous-all">
         <description>

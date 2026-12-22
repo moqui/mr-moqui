@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Run a pipeline" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/interfaces/Pipelines.md.</description>
+    <link type="designs" ref="story/GitHosting#a75tb"/>
+    <link type="designs" ref="story/GitHosting#ag8ft"/>
+    <link type="designs" ref="story/GitHosting#aq58a"/>
+    <link type="designs" ref="story/GitHosting#atig8"/>
+    <link type="designs" ref="story/WorkByTheClock#al4jm"/>
+    <link type="implements" artifact="service:org.moqui.git.GitCiServices.queue#PushRuns"/>
+    <link type="implements" artifact="service:org.moqui.git.GitCiServices.queue#MergeRequestRuns"/>
+    <link type="implements" artifact="service:org.moqui.git.GitCiServices.queue#ScheduledRuns"/>
+    <link type="implements" artifact="service:org.moqui.git.GitCiServices.approve#PipelineRun"/>
+    <link type="implements" artifact="service:org.moqui.git.GitCiServices.start#QueuedJobRuns"/>
+    <link type="implements" artifact="service:org.moqui.git.GitCiServices.end#OverdueJobRuns"/>
+    <link type="implements" artifact="service:org.moqui.git.GitCiServices.request#GitDeployment"/>
+    <link type="implements" artifact="service:org.moqui.git.GitCiServices.decide#GitDeployment"/>
+    <link type="implements" artifact="service:org.moqui.git.GitCiServices.expire#RunData"/>
+    <trigger>A push, a merge request, a schedule, a person or a deployment asks for a run.</trigger>
+    <step id="t4vh1"><text>Read the pipeline's definition at that commit.</text></step>
+    <step id="t2ppc"><text>Hold an outsider's run until someone who may push allows it, and give it no
+        secrets.</text></step>
+    <step id="t3kqt"><text>Start each job once those it needs are done and its pool has room: in a container, or on
+        a registered runner.</text></step>
+    <step id="tq9ef"><text>Keep the log, the files and the failed tests as they come.</text></step>
+    <step id="tkrgb"><text>Report the result on the commit; end a job that takes too long.</text></step>
+    <step id="tkkoq"><text>For a deployment, wait for its approval, then deploy the commit whose run
+        passed.</text></step>
+    <step id="t7lc4"><text>Delete run data when its time is over.</text></step>
+</process-outline>

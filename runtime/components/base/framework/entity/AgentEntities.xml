@@ -25,6 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Agents and policy ========== -->
 
+    <!-- hemp: framework:data-statement/AgentRecord#dmc8t -->
     <entity entity-name="AgentDefinition" package="moqui.agent" use="configuration" cache="true">
         <description>An agent: its instructions (Markdown, inline or at instructionsLocation), the model it uses (a feature
             binding, else a tier), its default reasoning level, the role group that bounds what it may do (its
@@ -101,6 +102,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="usePermissionId" related="userPermissionId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRecord#dqk2x -->
     <entity entity-name="AgentToolPolicy" package="moqui.agent" use="configuration" cache="true">
         <description>Which tools an agent may call, in sequence order, the first matching pattern deciding: toolPattern is a
             tool name, a pattern with *, or data:artifact (of data the rest of a long result alone), the classification
@@ -170,6 +172,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="domain" type="id" is-pk="true"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRunRecord#d3st0 -->
     <entity entity-name="AgentConversation" package="moqui.agent" use="transactional" cache="never">
         <description>A conversation of a user with an agent on one surface; it is an A2A context (conversationId is the
             contextId). A chat-room conversation names its room and thread root. One run at a time is active
@@ -269,6 +272,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGENT_CONV_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRunRecord#d3st0 -->
     <entity entity-name="AgentRun" package="moqui.agent" use="transactional" cache="never">
         <description>One user request carried to an end, across pauses; it is an A2A task (agentRunId is the task id). Its status
             is an A2A task state (AgentRun status type; llm/run/state.rs). A paused run (input or auth required) names what
@@ -464,6 +468,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGENT_TASK_CHCONV"><index-field name="childConversationId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRunRecord#d3st0 -->
     <entity entity-name="AgentRunStep" package="moqui.agent" use="transactional" cache="never">
         <description>One step of a run: one model call (callId, the last attempt) and the tool calls it asked for.</description>
         <field name="agentRunId" type="id" is-pk="true"/>
@@ -584,6 +589,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentToolCall"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRunRecord#djbd9 -->
     <entity entity-name="AgentToolCall" package="moqui.agent" use="transactional" cache="never">
         <description>A tool call of a run: the provider's id of it, the tool, its classification, its arguments and their
             canonical hash. A call left running when its node stopped is UnknownOutcome: a read may run again, a write never
@@ -625,6 +631,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Approvals, questions and hand-offs ========== -->
 
+    <!-- hemp: framework:data-statement/AgentRunRecord#dtmpb -->
     <entity entity-name="AgentApproval" package="moqui.agent" use="transactional" cache="never">
         <description>A write the agent asked to make, decided by its user (userId) in an interactive session, or in their place as
             decisionChannel says: bound to
@@ -861,6 +868,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGENT_SKUSE_CONV"><index-field name="conversationId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRecord#dc9fi -->
     <entity entity-name="AgentLesson" package="moqui.agent" use="transactional" cache="never">
         <description>A lesson learned in use, anchored to a skill, a screen path or a service: visible to its author at once,
             to others once a reviewer approves it (AglApproved). Proposed by the agent's remember with about, by a
@@ -894,6 +902,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGENT_LESSON_SKID"><index-field name="skillId"/><index-field name="statusId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRecord#drwcz -->
     <entity entity-name="AgentMemory" package="moqui.agent" use="transactional" cache="never">
         <description>A fact the agent keeps about its user (for one agent when agentId is set), from the conversation that
             made it. Used while active; a temporary memory ends at thruDate.</description>
@@ -944,6 +953,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Triggers ========== -->
 
+    <!-- hemp: framework:data-statement/AgentRecord#d0fe0 -->
     <entity entity-name="AgentTrigger" package="moqui.agent" use="configuration" cache="true">
         <description>An agent run started on a schedule (cronExpression, through the ServiceJob agent_trigger_[triggerId]
             that store#AgentTrigger keeps) or by a record change (a DataDocument the AgentTriggers DataFeed delivers): its
@@ -1077,6 +1087,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGENT_PUSHD_NEXT"><index-field name="deliveredDate"/><index-field name="nextAttemptDate"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRecord#d4xsb -->
     <entity entity-name="AgentRemoteA2a" package="moqui.agent" use="configuration" cache="true">
         <description>A remote A2A agent an agent may delegate to (the tool a2a__remoteId, docs/ai/A2A.md): its card URL
             (admin configuration only), its authentication (encrypted, never shown: {"bearer": key}, {"basic": {username,
@@ -1178,6 +1189,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGENT_RTASK_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRecord#d4xsb -->
     <entity entity-name="AgentMcpServer" package="moqui.agent" use="configuration" cache="true">
         <description>A remote MCP server whose tools agents may call (the tools mcp__server__tool, docs/ai/MCP.md): its
             URL (admin configuration only), its authentication (encrypted, never shown, as AgentRemoteA2a's), whether
@@ -1344,6 +1356,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== The MCP server's OAuth 2.1 authorization server (docs/ai/MCP.md "OAuth") ========== -->
 
+    <!-- hemp: framework:data-statement/AgentRecord#dyt4k -->
     <entity entity-name="AgentMcpOAuthClient" package="moqui.agent" use="transactional" cache="never">
         <description>An OAuth client of the MCP server: one a client registered (RFC 7591, POST /oauth/mcp/register), or
             the cached Client ID Metadata Document of one whose client_id is an https URL (clientIdUrl, fetched again
@@ -1365,6 +1378,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGT_MCP_OAC_KEY" unique="true"><index-field name="clientKeyHash"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRecord#dyt4k -->
     <entity entity-name="AgentMcpOAuthGrant" package="moqui.agent" use="transactional" cache="never">
         <description>A user's consent to an OAuth client of the MCP server (GET /oauth/mcp/authorize): its single-use code
             (stored hashed, PKCE S256 codeChallenge, redirectUri and resource), then the refresh token (hashed, rotated on

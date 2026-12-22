@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Run and deliver a report" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="designs" ref="story/Reporting#aeouu"/>
+    <link type="designs" ref="story/Reporting#azhd4"/>
+    <link type="designs" ref="story/Reporting#aax68"/>
+    <link type="designs" ref="story/Reporting#apfwp"/>
+    <link type="designs" ref="story/Reporting#a7089"/>
+    <link type="designs" ref="story/Reporting#anjkk"/>
+    <link type="designs" ref="story/Reporting#afrez"/>
+    <link type="designs" ref="story/Reporting#af5kf"/>
+    <link type="designs" ref="story/Reporting#auvai"/>
+    <link type="implements" artifact="service:org.moqui.report.ReportServices.run#Query"/>
+    <link type="implements" artifact="service:org.moqui.report.ReportServices.save#Definition"/>
+    <link type="implements" artifact="service:org.moqui.report.ReportServices.validate#BusinessDataset"/>
+    <link type="implements" artifact="service:org.moqui.report.ReportServices.store#BusinessDataset"/>
+    <link type="implements" artifact="service:org.moqui.report.ReportServices.store#Schedule"/>
+    <link type="implements" artifact="service:org.moqui.report.ReportServices.run#ScheduledReport"/>
+    <link type="implements" artifact="service:org.moqui.report.ReportServices.retry#ReportRecipients"/>
+    <link type="implements" artifact="service:org.moqui.report.ReportServices.create#Annotation"/>
+    <trigger>Someone reads a dashboard or runs a query, or a schedule's time comes.</trigger>
+    <step id="tv585"><text>Take the definition as it is now; for a schedule's run, keep to the version of its
+        start.</text></step>
+    <step id="tfezv"><text>Limit the dataset to the rows the reader may see.</text></step>
+    <step id="tcvip"><text>Run the query within its limits of time and rows.</text></step>
+    <step id="tdhr2"><text>For a schedule, make the report as its owner, and leave out each recipient who would not
+        read exactly the same.</text></step>
+    <step id="toiuf"><text>Send it and record the delivery; never send again what was sent, and settle what is
+        uncertain first.</text></step>
+</process-outline>

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Collect telemetry and find regressions" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/tools/Monitoring.md.</description>
+    <link type="designs" ref="story/Telemetry#ajtlc"/>
+    <link type="designs" ref="story/Telemetry#aklgc"/>
+    <link type="designs" ref="story/Telemetry#a176e"/>
+    <link type="designs" ref="story/Telemetry#abzff"/>
+    <link type="designs" ref="story/Telemetry#arjgg"/>
+    <link type="designs" ref="story/WorkByTheClock#alcva"/>
+    <link type="designs" ref="story/WorkByTheClock#a4lt3"/>
+    <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.receive#BrowserTelemetry"/>
+    <link type="implements" artifact="service:org.moqui.monitor.TelemetryServices.scrape#Targets"/>
+    <link type="implements" artifact="service:org.moqui.monitor.TelemetryServices.run#Checks"/>
+    <link type="implements" artifact="service:org.moqui.monitor.TelemetryServices.rollup#Metrics"/>
+    <link type="implements" artifact="service:org.moqui.monitor.TelemetryServices.clean#TelemetryData"/>
+    <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.detect#Regressions"/>
+    <link type="implements" artifact="service:org.moqui.monitor.MonitorServices.create#IngestKey"/>
+    <trigger>A request is served, a job runs, a page is used, another program sends its figures, or a check is
+        due.</trigger>
+    <step id="tgo3l"><text>Take what other programs send only with a key; put the session's own identity on what a
+        page sends.</text></step>
+    <step id="toomy"><text>Read each target and try each check when it is due; one that fails is recorded and the
+        others go on.</text></step>
+    <step id="t53wc"><text>Sum minutes up into hours and hours into days, and delete the detail when its time is
+        over.</text></step>
+    <step id="t4582"><text>Compare each version's requests with its baseline; open a regression, and an incident
+        when it is severe.</text></step>
+</process-outline>
