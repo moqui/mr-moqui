@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Mail accounts" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The settings page of the user's accounts, with the accounts they removed and kept the mail
+        of.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/MailAccounts.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/MailAccounts/List.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/MailAccounts/Removed.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/MailAccounts/SyncProgress.xml"/>
+    <section id="sddmi" title="Accounts">
+        <element id="e9tip" kind="table" label="Mail accounts">
+            <shows>each account with its state, last sync, what is unread and not sent, and who shares it; what is
+                wrong in plain words</shows>
+            <interaction>Fix the sign-in, Continue setup, or Settings chosen</interaction>
+            <response>the page that puts it right opens</response>
+            <link type="designs" ref="story/MailAccounts#aalq9"/>
+            <link type="designs" ref="framework:story/Mail#axrtw"/>
+        </element>
+        <element id="eulrz" kind="button" label="Sync now">
+            <shows>how far a running sync is, by folder</shows>
+            <link type="designs" ref="story/MailAccounts#aalq9"/>
+            <link type="designs" ref="framework:story/Mail#aldfr"/>
+        </element>
+        <element id="euw2h" kind="button" label="Pause, Resume">
+            <response>no mail is fetched until it is resumed</response>
+            <link type="designs" ref="story/MailAccounts#a1p2b"/>
+        </element>
+        <element id="e5z4u" kind="link" label="Add an account">
+            <link type="designs" ref="story/MailAccounts#a4z6l"/>
+            <link type="target" ref="outline/AddMailAccount"/>
+        </element>
+    </section>
+    <section id="s1uyw" title="Removed accounts">
+        <element id="ejgdl" kind="table" label="Removed accounts">
+            <shows>each account that was removed with its mail kept, and how many messages there are</shows>
+            <interaction>Delete with its mail</interaction>
+            <response>after confirming, its mail is deleted, but for messages a record still refers to</response>
+            <link type="designs" ref="story/MailAccounts#agmo6"/>
+        </element>
+    </section>
+</screen-outline>

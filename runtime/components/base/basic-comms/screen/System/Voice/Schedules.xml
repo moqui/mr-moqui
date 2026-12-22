@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     call handling rules: weekly hours, hours on dates, and holidays (once, or each year), read in the schedule's time zone; with
     whether each is open now. org.moqui.call.CallHandlingServices find#CommsSchedules (shared), store#, delete#CommsSchedule,
     store#, delete#CommsScheduleRule and check#CommsSchedule (the VoiceAdmin permission). A user's own schedules are theirs. -->
+<!-- hemp: basic-comms:outline/CallGroups -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Schedules" default-menu-index="9">
 
@@ -73,6 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="h6" text="Schedules" style="q-my-none"/>
             <container style="col"/>
             <container-dialog id="NewScheduleDialog" button-text="Add a schedule" icon="sym_o_add" width="560" title="Add a schedule" type="primary">
+                <!-- hemp: basic-comms:outline/CallGroups#epm9f -->
                 <form-single name="NewSchedule" transition="storeSchedule" map="newSchedule" focus-field="name">
                     <field name="name"><default-field title="Name"><text-line size="30"/></default-field></field>
                     <field name="timeZone"><default-field title="Time zone" tooltip="Such as America/Chicago; empty: the server's"><text-line size="30"/></default-field></field>
@@ -81,6 +83,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
             </container-dialog>
             <container-dialog id="NewRuleDialog" button-text="Add hours or a holiday" icon="sym_o_schedule" width="560" title="Add hours or a holiday">
+                <!-- hemp: basic-comms:outline/CallGroups#epm9f -->
                 <form-single name="NewRule" transition="storeRule" map="newRule">
                     <field name="commsScheduleId"><default-field title="Schedule"><drop-down><list-options list="scheduleOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                     <field name="ruleTypeEnumId"><default-field title="Kind"><drop-down><list-options list="typeOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
@@ -96,6 +99,7 @@ along with this software (see the LICENSE.md file). If not, see
             </container-dialog>
         </container>
         <container-box><box-body-nopad>
+            <!-- hemp: basic-comms:outline/CallGroups#epm9f -->
             <form-list name="ScheduleList" list="scheduleList" skip-form="true" paginate="false">
                 <field name="name"><default-field title="Schedule"><display style="text-weight-medium"/></default-field></field>
                 <field name="zoneText"><default-field title="Time zone"><display/></default-field></field>
@@ -103,6 +107,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="description"><default-field title="Description"><display style="text-caption"/></default-field></field>
                 <field name="tools" align="right"><default-field title="">
                     <container-dialog id="EditScheduleDialog_${commsScheduleId}" button-text="Edit" icon="sym_o_edit" width="560" title="${ec.l10n.localize('Edit')} ${name}">
+                        <!-- hemp: basic-comms:outline/CallGroups#epm9f -->
                         <form-single name="EditSchedule" transition="storeSchedule">
                             <field name="commsScheduleId" from="commsScheduleId"><default-field><hidden/></default-field></field>
                             <field name="name" from="name"><default-field title="Name"><text-line size="30"/></default-field></field>
@@ -120,6 +125,7 @@ along with this software (see the LICENSE.md file). If not, see
             </widgets></section>
         </box-body-nopad></container-box>
         <container-box><box-header title="Hours and holidays"/><box-body-nopad>
+            <!-- hemp: basic-comms:outline/CallGroups#epm9f -->
             <form-list name="RuleList" list="ruleList" skip-form="true" paginate="false">
                 <field name="scheduleName"><default-field title="Schedule"><display/></default-field></field>
                 <field name="whatText"><default-field title="When"><display/></default-field></field>

@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     knows: the caller IDs, the recent numbers, and a search for a person or a number (CallHandlingServices search#Dialable:
     the recipient-source providers, or the framework's users with a number), with what a typed number becomes in E.164. To
     talk, the user calls from the browser. -->
+<!-- hemp: basic-comms:outline/Dialer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Dialer" default-menu-include="false">
 
@@ -51,11 +52,13 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="PhoneOff" condition="!phoneActive"><widgets><label type="p" text="Phone calls are not available here." style="text-warning"/></widgets></section>
         <label type="p" text="Calls from: ${callerIdText}"/>
         <label type="p" text="${hideText}" condition="hideText" style="m-muted"/>
+        <!-- hemp: basic-comms:outline/Dialer#e9294 -->
         <form-single name="DialSearch" transition="." map="searchForm">
             <field name="text"><default-field title="Name or number"><text-line size="30"/></default-field></field>
             <field name="submitButton"><default-field title="Search"><submit/></default-field></field>
         </form-single>
         <label type="p" text="${numberText}" condition="numberText"/>
+        <!-- hemp: basic-comms:outline/Dialer#eh603 -->
         <form-list name="Results" list="resultList" skip-form="true" paginate="false">
             <field name="name"><default-field title="Name"><display/></default-field></field>
             <field name="number"><default-field title="Number"><display/></default-field></field>
@@ -63,6 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
         </form-list>
         <container-box><box-header title="Recent numbers"/><box-body>
             <section name="NoRecent" condition="!recentList.length"><widgets><label type="p" text="No phone calls yet." style="m-muted"/></widgets></section>
+            <!-- hemp: basic-comms:outline/Dialer#e1pox -->
             <form-list name="Recent" list="recentList" skip-form="true" paginate="false">
                 <field name="number"><default-field title="Number"><display/></default-field></field>
                 <field name="whenText"><default-field title="When"><display/></default-field></field>

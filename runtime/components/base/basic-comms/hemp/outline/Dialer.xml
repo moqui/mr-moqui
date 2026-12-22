@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Dialer" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Calling by number or name, as a page, in the panel beside any page, and in the terminal.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Calls/Dialer.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Calls/DialerTui.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Panel/Dialer.xml"/>
+    <section id="sl7et" title="Dial">
+        <element id="e9294" kind="form" label="Name or number">
+            <shows>the people and contacts that match</shows>
+            <interaction>a number typed or a person chosen; Call</interaction>
+            <response>the call opens; a call that is not allowed says why, and an emergency call says what is
+                missing for it</response>
+            <link type="designs" ref="story/CallsAndVoicemail#a9jkn"/>
+            <link type="designs" ref="framework:story/CallRouting#a7845"/>
+            <link type="designs" ref="framework:story/CallRouting#au6gx"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/DialerTui.xml#DialSearch"/>
+            <field id="fb0x6" label="Call from"/>
+        </element>
+        <element id="eh603" kind="table" label="Results">
+            <link type="designs" ref="story/CallsAndVoicemail#a9jkn"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/DialerTui.xml#Results"/>
+        </element>
+        <element id="e1pox" kind="table" label="Recents">
+            <shows>the last calls, the missed ones marked</shows>
+            <interaction>one chosen to call again</interaction>
+            <link type="designs" ref="story/CallsAndVoicemail#a0gv5"/>
+            <link type="designs" ref="story/CallsAndVoicemail#a9jkn"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Calls/DialerTui.xml#Recent"/>
+        </element>
+    </section>
+</screen-outline>

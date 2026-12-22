@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     it, as IronStone BOSS sets its contact books), and without one only people inside); and the same reply on every account at
     once. The framework sends it from the sync (send#OutOfOfficeReplies: never to lists, bulk mail, other
     automatic replies or spam). org.moqui.comms.MailSettingsServices get and store#OutOfOffice; the access is the framework's. -->
+<!-- hemp: basic-comms:outline/MailRules -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Out of office" default-menu-index="4" server-static="qvt" menu-image="sym_o_do_not_disturb_on" menu-image-type="icon">
 
@@ -118,6 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <box-body>
                     <label type="p" text="${statusText}" style="${isActive ? 'text-warning text-weight-medium' : 'm-muted'}"/>
                     <label type="p" text="This account has no server, so no reply can go out from it." style="text-negative" condition="!hasServer"/>
+                    <!-- hemp: basic-comms:outline/MailRules#en2kc -->
                     <form-single name="OutOfOfficeReply" transition="storeReply" map="replyForm">
                         <field name="emailAccountId"><default-field><hidden/></default-field></field>
                         <field name="enabled"><default-field title=""><check><option key="Y" text="Send an automatic reply"/></check></default-field></field>

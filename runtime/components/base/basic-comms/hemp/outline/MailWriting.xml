@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Identities and text blocks" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Under whose name the user writes, and texts to use again; with the index of the settings.</description>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/Index.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/Identities.xml"/>
+    <link type="implements" artifact="screen:component://basic-comms/screen/BasicComms/Settings/TextBlocks.xml"/>
+    <section id="sipit" title="Settings">
+        <element id="e8k7v" kind="link" label="Settings">
+            <shows>each settings page, how many accounts need attention, and whether an automatic reply is on</shows>
+            <interaction>a page chosen</interaction>
+            <response>it opens</response>
+            <link type="designs" ref="story/MailAccounts#aalq9"/>
+            <link type="designs" ref="story/MailAccounts#aogx6"/>
+        </element>
+    </section>
+    <section id="sqadx" title="Identities">
+        <element id="eubkv" kind="table" label="Identities">
+            <shows>by account, each name and address the user may write under, and which is used first</shows>
+            <interaction>Make default or Delete</interaction>
+            <link type="designs" ref="story/MailAccounts#axgnq"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Identities.xml#IdentityList"/>
+        </element>
+        <element id="epm1z" kind="form" label="Add an identity, Edit">
+            <interaction>the name, address, where replies go, and the signature with its place</interaction>
+            <response>the composer offers it and adds the signature</response>
+            <link type="designs" ref="story/MailAccounts#axgnq"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Identities.xml#NewIdentity"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/Identities.xml#EditIdentity"/>
+        </element>
+    </section>
+    <section id="s410h" title="Text blocks">
+        <element id="ec0mx" kind="table" label="Text blocks">
+            <shows>the user's own blocks and those a group shares, and who shares them</shows>
+            <link type="designs" ref="story/MailAccounts#abr2u"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/TextBlocks.xml#TextBlockList"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/TextBlocks.xml#TextBlockSearch"/>
+        </element>
+        <element id="er8gt" kind="form" label="Add a text block, Edit">
+            <interaction>a name, a shortcut, the text, and the group it is for</interaction>
+            <response>it can be used in the composer; only its owner can change it</response>
+            <link type="designs" ref="story/MailAccounts#abr2u"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/TextBlocks.xml#NewTextBlock"/>
+            <link type="implements" artifact="form:component://basic-comms/screen/BasicComms/Settings/TextBlocks.xml#EditTextBlock"/>
+        </element>
+    </section>
+</screen-outline>

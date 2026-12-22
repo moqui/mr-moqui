@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     provider a lookup found the mail at (oauthProvider, for a company domain at Google or Microsoft); hosted, and shared
     delivered here, carry delivery=gateway and no servers. When the wizard already made the account for this address, its
     own settings go on instead of a new lookup. fresh=Y starts a new account. -->
+<!-- hemp: basic-comms:outline/AddMailAccount -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Address" default-menu-index="1" server-static="qvt" menu-image="sym_o_contact_mail" menu-image-type="icon">
 
@@ -103,6 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <container-box><box-header title="Your email address"/><box-body>
             <label type="p" text="The address you want to read and send mail from here. Gmail, Outlook.com, Yahoo, iCloud, Fastmail, your own domain or any provider with IMAP or POP and SMTP. Or an address this business hosts, which the mail gateway delivers." style="m-muted"/>
+            <!-- hemp: basic-comms:outline/AddMailAccount#epwtc -->
             <form-single name="AccountAddress" transition="findServers" map="address" focus-field="emailAddress">
                 <field name="emailAccountId"><default-field><hidden/></default-field></field>
                 <field name="emailAddress"><default-field title="Email address"><text-line size="40" input-type="email"/></default-field></field>

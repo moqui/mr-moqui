@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     over the name, the shortcut and the text. New and Edit are dialogs with the body in m-rich-text and the group to share
     with (empty: just me); only its owner changes or deletes a block. org.moqui.comms.MailSettingsServices get and store#TextBlock
     (the body cleaned as safe HTML) over the framework's text block services, which check the owner and the group. -->
+<!-- hemp: basic-comms:outline/MailWriting -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Text blocks" default-menu-index="5" menu-image="sym_o_text_snippet" menu-image-type="icon">
 
@@ -49,6 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="h5" text="Text blocks" style="q-my-none"/>
             <container style="col"/>
             <container-dialog id="NewTextBlockDialog" button-text="New text block" icon="sym_o_add" width="640" title="New text block">
+                <!-- hemp: basic-comms:outline/MailWriting#er8gt -->
                 <form-single name="NewTextBlock" transition="storeTextBlock" focus-field="title">
                     <field name="title"><default-field title="Name"><text-line size="40"/></default-field></field>
                     <field name="shortcut"><default-field title="Shortcut" tooltip="Type / and the shortcut in a message to put the text in"><text-line size="15"/></default-field></field>
@@ -66,6 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
         </container>
         <label type="p" text="Text you write often (a greeting, directions, an answer to a common question), one click or a / and its shortcut away when you write a message. Share one with a group and its members have it too." style="m-muted"/>
 
+        <!-- hemp: basic-comms:outline/MailWriting#ec0mx -->
         <form-single name="TextBlockSearch" transition="." map="search">
             <field name="searchText"><default-field title="Search"><text-line size="30"/></default-field></field>
             <field name="searchButton"><default-field title="Find"><submit/></default-field></field>
@@ -73,6 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
         </form-single>
 
         <container-box><box-header title="${searching ? 'Text blocks found' : 'Your text blocks'}"/><box-body-nopad>
+            <!-- hemp: basic-comms:outline/MailWriting#ec0mx -->
             <form-list name="TextBlockList" list="textBlocks" skip-form="true" paginate="false">
                 <field name="title"><default-field title="Name"><display style="text-weight-medium"/></default-field></field>
                 <field name="shortcutText"><default-field title="Shortcut"><display style="text-caption text-primary"/></default-field></field>
@@ -80,6 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="sharedText"><default-field title="Who has it"><display style="text-caption"/></default-field></field>
                 <field name="tools" align="right"><conditional-field condition="isOwner" title="">
                     <container-dialog id="EditTextBlockDialog" button-text="Edit" icon="sym_o_edit" width="640" title="${ec.l10n.localize('Edit')} ${title}">
+                        <!-- hemp: basic-comms:outline/MailWriting#er8gt -->
                         <form-single name="EditTextBlock" transition="storeTextBlock">
                             <field name="emailTextBlockId" from="emailTextBlockId"><default-field><hidden/></default-field></field>
                             <field name="title" from="title"><default-field title="Name"><text-line size="40"/></default-field></field>

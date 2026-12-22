@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     (org.moqui.comms.MailSettingsServices store#Identity, which cleans the signature as safe HTML, and the framework's identity
     services, which check the permission); a member who only sends sees them. An address added must be one the provider lets
     the account send as (an alias), or the provider rewrites or refuses it. -->
+<!-- hemp: basic-comms:outline/MailWriting -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Identities and signatures" default-menu-index="2" menu-image="sym_o_person" menu-image-type="icon">
 
@@ -61,6 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <box-toolbar>
                     <container-dialog id="NewIdentityDialog" button-text="Add an identity" icon="sym_o_add" width="640" title="Add an identity to ${account.accountName}"
                             condition="account.canManage">
+                        <!-- hemp: basic-comms:outline/MailWriting#epm1z -->
                         <form-single name="NewIdentity" transition="storeIdentity" focus-field="displayName">
                             <field name="emailAccountId" from="account.emailAccountId"><default-field><hidden/></default-field></field>
                             <field name="displayName" from="ec.user.userAccount?.userFullName || ''"><default-field title="Name"><text-line size="30"/></default-field></field>
@@ -84,6 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </box-toolbar>
                 <box-body-nopad>
                     <label type="p" text="${account.emailAddress}${account.canManage ? '' : ' · managed by its owner'}" style="text-caption m-muted q-px-sm q-pt-sm q-mb-none"/>
+                    <!-- hemp: basic-comms:outline/MailWriting#eubkv -->
                     <form-list name="IdentityList" list="account.identityRows" skip-form="true" paginate="false">
                         <field name="nameText"><default-field title="Sends as"><display style="text-weight-medium"/></default-field></field>
                         <field name="defaultText"><default-field title=""><display style="text-caption text-primary"/></default-field></field>
@@ -92,6 +95,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="placementText"><default-field title="In replies"><display style="text-caption"/></default-field></field>
                         <field name="tools" align="right"><conditional-field condition="canManage" title="">
                             <container-dialog id="EditIdentityDialog" button-text="Edit" icon="sym_o_edit" width="640" title="${ec.l10n.localize('Edit')} ${nameText}">
+                                <!-- hemp: basic-comms:outline/MailWriting#epm1z -->
                                 <form-single name="EditIdentity" transition="storeIdentity">
                                     <field name="emailIdentityId" from="emailIdentityId"><default-field><hidden/></default-field></field>
                                     <field name="displayName" from="displayName"><default-field title="Name"><text-line size="30"/></default-field></field>

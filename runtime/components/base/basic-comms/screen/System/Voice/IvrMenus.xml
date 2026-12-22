@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     takes (more than one: an extension ended by #), its options (a key and where it goes: a user, a ring group, a queue,
     another menu, a voicemail box, an outside number, this menu again or the end), and where no key, a wrong key and its
     closed hours go. Route a number to a menu under Numbers. org.moqui.call.IvrServices (the VoiceAdmin permission). -->
+<!-- hemp: basic-comms:outline/CallGroups -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="IVR menus" default-menu-index="10">
 
@@ -99,6 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="h6" text="IVR menus" style="q-my-none"/>
             <container style="col"/>
             <container-dialog id="NewMenuDialog" button-text="Add a menu" icon="sym_o_add" width="640" title="Add a menu" type="primary">
+                <!-- hemp: basic-comms:outline/CallGroups#e29fa -->
                 <form-single name="NewMenu" transition="storeMenu" map="newMenu" focus-field="name">
                     <field name="name"><default-field title="Name"><text-line size="30"/></default-field></field>
                     <field name="description"><default-field title="Description"><text-line size="40"/></default-field></field>
@@ -114,6 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
             </container-dialog>
         </container>
         <container-box><box-body-nopad>
+            <!-- hemp: basic-comms:outline/CallGroups#e29fa -->
             <form-list name="MenuList" list="menuList" skip-form="true" paginate="false">
                 <field name="name"><default-field title="Menu"><display style="text-weight-medium"/></default-field></field>
                 <field name="optionsText"><default-field title="Options"><display/></default-field></field>
@@ -125,6 +128,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="numbersText"><default-field title="Numbers"><display/></default-field></field>
                 <field name="tools" align="right"><default-field title="">
                     <container-dialog id="EditMenuDialog_${ivrMenuId}" button-text="Edit" icon="sym_o_edit" width="640" title="${ec.l10n.localize('Edit')} ${name}">
+                        <!-- hemp: basic-comms:outline/CallGroups#e29fa -->
                         <form-single name="EditMenu" transition="storeMenu">
                             <field name="ivrMenuId" from="ivrMenuId"><default-field><hidden/></default-field></field>
                             <field name="name" from="name"><default-field title="Name"><text-line size="30"/></default-field></field>
@@ -140,6 +144,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                     </container-dialog>
                     <container-dialog id="AddOptionDialog_${ivrMenuId}" button-text="Add an option" icon="sym_o_dialpad" width="560" title="Add an option to ${name}">
+                        <!-- hemp: basic-comms:outline/CallGroups#e29fa -->
                         <form-single name="AddOption" transition="storeOption">
                             <field name="ivrMenuId" from="ivrMenuId"><default-field><hidden/></default-field></field>
                             <field name="digits"><default-field title="Key" tooltip="0 to 9, * or #; for an extension menu, its digits"><text-line size="10"/></default-field></field>
@@ -152,6 +157,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <container-dialog id="PromptDialog_${ivrMenuId}" button-text="Prompt" icon="sym_o_record_voice_over" width="520" title="The prompt of ${name}">
                         <label type="p" text="A WAV (16-bit PCM) or Ogg Opus file of at most a minute, recorded or made elsewhere; without one the menu plays a tone pattern. Moqui ships no recorded speech." style="m-muted" condition="!anyAudio"/>
                         <label type="p" text="Any audio file of up to 10 MB, recorded or made elsewhere; the first minute is kept, its loudness evened. Without one the menu plays a tone pattern. Moqui ships no recorded speech." style="m-muted" condition="anyAudio"/>
+                        <!-- hemp: basic-comms:outline/CallGroups#ep3sc -->
                         <form-single name="UploadPrompt" transition="uploadPrompt">
                             <field name="ivrMenuId" from="ivrMenuId"><default-field><hidden/></default-field></field>
                             <field name="promptFile"><default-field title="Audio"><file size="30"/></default-field></field>
@@ -159,6 +165,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                         <link url="removePrompt" text="Remove the prompt" link-type="hidden-form-link" parameter-map="{ivrMenuId:ivrMenuId}" condition="hasPrompt"/>
                         <label type="p" text="Or as text, spoken by the model bound to the speak feature when there is no upload (the tones play when it cannot be spoken)." style="m-muted q-mt-md"/>
+                        <!-- hemp: basic-comms:outline/CallGroups#ep3sc -->
                         <form-single name="SpeakPrompt" transition="speakPrompt">
                             <field name="ivrMenuId" from="ivrMenuId"><default-field><hidden/></default-field></field>
                             <field name="promptText" from="promptText"><default-field title="Text"><text-area rows="3" cols="50" maxlength="4000"/></default-field></field>
@@ -178,6 +185,7 @@ along with this software (see the LICENSE.md file). If not, see
             </widgets></section>
         </box-body-nopad></container-box>
         <container-box><box-header title="Options"/><box-body-nopad>
+            <!-- hemp: basic-comms:outline/CallGroups#e29fa -->
             <form-list name="OptionList" list="optionList" skip-form="true" paginate="false">
                 <field name="menuName"><default-field title="Menu"><display/></default-field></field>
                 <field name="digits"><default-field title="Key"><display style="text-weight-medium"/></default-field></field>
@@ -188,6 +196,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <container-dialog id="OptionPromptDialog_${ivrMenuId}_${digits}" button-text="Prompt" icon="sym_o_record_voice_over" width="520" title="Before ${digits} goes on">
                         <label type="p" text="Plays as the call goes on (for example, connecting you to sales). A WAV or Ogg Opus file of at most a minute." style="m-muted" condition="!anyAudio"/>
                         <label type="p" text="Plays as the call goes on (for example, connecting you to sales). Any audio file of up to 10 MB; the first minute is kept." style="m-muted" condition="anyAudio"/>
+                        <!-- hemp: basic-comms:outline/CallGroups#ep3sc -->
                         <form-single name="UploadOptionPrompt" transition="uploadPrompt">
                             <field name="ivrMenuId" from="ivrMenuId"><default-field><hidden/></default-field></field>
                             <field name="digits" from="digits"><default-field><hidden/></default-field></field>
@@ -196,6 +205,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                         <link url="removePrompt" text="Remove the prompt" link-type="hidden-form-link" parameter-map="{ivrMenuId:ivrMenuId, digits:digits}" condition="hasPrompt"/>
                         <label type="p" text="Or as text, spoken when there is no upload." style="m-muted q-mt-md"/>
+                        <!-- hemp: basic-comms:outline/CallGroups#ep3sc -->
                         <form-single name="SpeakOptionPrompt" transition="speakPrompt">
                             <field name="ivrMenuId" from="ivrMenuId"><default-field><hidden/></default-field></field>
                             <field name="digits" from="digits"><default-field><hidden/></default-field></field>

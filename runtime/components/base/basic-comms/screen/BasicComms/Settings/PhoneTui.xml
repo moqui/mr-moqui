@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     (org.moqui.call.VoicemailServices): the email notice with its attachments (off by default; mail cannot be recalled), the
     rings, the PIN (set, changed or removed) and whether there is a greeting, which is recorded or uploaded in the browser and
     can be removed here. -->
+<!-- hemp: basic-comms:outline/Voicemail -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Phone" default-menu-include="false">
 
@@ -84,6 +85,7 @@ along with this software (see the LICENSE.md file). If not, see
         </box-body></container-box>
         <container-box><box-header title="Voicemail PIN"/><box-body>
             <label type="p" text="${pinText}"/>
+            <!-- hemp: basic-comms:outline/Voicemail#eusar -->
             <form-single name="PinForm" transition="setPin" map="pinForm">
                 <field name="pin"><default-field title="New PIN (${pinMinDigits} to 12 digits)"><password size="12"/></default-field></field>
                 <field name="submitButton"><default-field title="Save PIN"><submit/></default-field></field>
@@ -91,6 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link url="clearPin" text="Remove the PIN" icon="sym_o_key_off" condition="hasPin" confirmation="Remove the PIN? Your voicemail can no longer be reached by phone."/>
         </box-body></container-box>
         <container-box><box-header title="Voicemail notices"/><box-body>
+            <!-- hemp: basic-comms:outline/Voicemail#eggys -->
             <form-single name="NoticeForm" transition="saveNotices" map="notices">
                 <field name="notifyEmail"><default-field title="Email me at"><text-line size="40"/></default-field></field>
                 <field name="attachAudio"><default-field title="Attach the audio (mail cannot be recalled)"><radio><option key="N" text="No"/><option key="Y" text="Yes"/></radio></default-field></field>

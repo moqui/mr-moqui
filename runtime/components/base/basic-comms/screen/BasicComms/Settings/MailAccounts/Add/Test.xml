@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     step shows (Test again reloads it). An account with no incoming server (hosted, or shared and delivered here) is not
     signed in to: the step says the gateway delivers, and Next goes on. Otherwise Next goes on when the test passed, or with
     "Continue anyway" (the account stays as it is and its sync reports the problem). -->
+<!-- hemp: basic-comms:outline/AddMailAccount -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Test" default-menu-index="3" menu-image="sym_o_network_check" menu-image-type="icon">
 
@@ -87,6 +88,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-box type="success"><box-header title="Delivered here"/><box-body>
                 <label type="p" text="Nothing to sign in to. The mail gateway delivers mail for ${gatewayAddress}." style="q-mb-sm"/>
                 <label type="p" text="A tag after a plus sign still arrives here: sales+news@example.com goes to sales@example.com." style="m-muted"/>
+                <!-- hemp: basic-comms:outline/AddMailAccount#e6q2p -->
                 <form-single name="AccountGatewayConfirm" transition="confirmTest" map="confirm">
                     <field name="emailAccountId"><default-field><hidden/></default-field></field>
                     <field name="testPassed"><default-field><hidden/></default-field></field>
@@ -129,6 +131,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <section name="FixLink" condition="!passed"><widgets>
                         <link url="../Connect" text="Change the password or the server settings" icon="sym_o_edit" parameter-map="{emailAccountId:emailAccountId}"/>
                     </widgets></section>
+                    <!-- hemp: basic-comms:outline/AddMailAccount#e6q2p -->
                     <form-single name="AccountTestConfirm" transition="confirmTest" map="confirm">
                         <field name="emailAccountId"><default-field><hidden/></default-field></field>
                         <field name="testPassed"><default-field><hidden/></default-field></field>
@@ -141,6 +144,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="Folders" condition="passed &amp;&amp; folderRows.length"><widgets>
                 <container-box><box-header title="Folders"/><box-body-nopad>
                     <label type="p" text="How the server's folders show here. ${folderCountText}" style="text-caption m-muted q-pa-sm q-mb-none"/>
+                    <!-- hemp: basic-comms:outline/AddMailAccount#erg95 -->
                     <form-list name="TestFolderMap" list="folderRows" skip-form="true" skip-header="true" paginate="false">
                         <field name="kindLabel"><default-field title="Here"><display style="text-weight-medium"/></default-field></field>
                         <field name="mappedText"><default-field title="On the server"><display/></default-field></field>

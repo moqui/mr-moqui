@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     and length limits and the fallback past them, wrap-up after a call, how often the caller hears their place, hold music
     and a position prompt (uploaded; without them a tone pattern), and hours. Route a number to a queue under Numbers.
     org.moqui.call.CallQueueServices (the VoiceAdmin permission). -->
+<!-- hemp: basic-comms:outline/CallGroups -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Queues" default-menu-index="11">
 
@@ -96,6 +97,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="h6" text="Queues" style="q-my-none"/>
             <container style="col"/>
             <container-dialog id="NewQueueDialog" button-text="Add a queue" icon="sym_o_add" width="640" title="Add a queue" type="primary">
+                <!-- hemp: basic-comms:outline/CallGroups#eq1of -->
                 <form-single name="NewQueue" transition="storeQueue" map="newQueue" focus-field="name">
                     <field name="name"><default-field title="Name"><text-line size="30"/></default-field></field>
                     <field name="description"><default-field title="Description"><text-line size="40"/></default-field></field>
@@ -113,6 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
             </container-dialog>
         </container>
         <container-box><box-body-nopad>
+            <!-- hemp: basic-comms:outline/CallGroups#eq1of -->
             <form-list name="QueueList" list="queueList" skip-form="true" paginate="false">
                 <field name="name"><default-field title="Queue"><display style="text-weight-medium"/></default-field></field>
                 <field name="statsText"><default-field title="Now"><display/></default-field></field>
@@ -123,6 +126,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="numbersText"><default-field title="Numbers"><display/></default-field></field>
                 <field name="tools" align="right"><default-field title="">
                     <container-dialog id="EditQueueDialog_${callQueueId}" button-text="Edit" icon="sym_o_edit" width="640" title="${ec.l10n.localize('Edit')} ${name}">
+                        <!-- hemp: basic-comms:outline/CallGroups#eq1of -->
                         <form-single name="EditQueue" transition="storeQueue">
                             <field name="callQueueId" from="callQueueId"><default-field><hidden/></default-field></field>
                             <field name="name" from="name"><default-field title="Name"><text-line size="30"/></default-field></field>
@@ -140,6 +144,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </form-single>
                     </container-dialog>
                     <container-dialog id="AddAgentDialog_${callQueueId}" button-text="Add an agent" icon="sym_o_person_add" width="520" title="Add an agent to ${name}">
+                        <!-- hemp: basic-comms:outline/CallGroups#eq1of -->
                         <form-single name="AddAgent" transition="storeAgent">
                             <field name="callQueueId" from="callQueueId"><default-field><hidden/></default-field></field>
                             <field name="userId"><default-field title="Who"><drop-down><dynamic-options transition="searchUsers" server-search="true" min-length="0"/></drop-down></default-field></field>
@@ -150,6 +155,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <container-dialog id="AudioDialog_${callQueueId}" button-text="Audio" icon="sym_o_music_note" width="520" title="Hold music and position prompt of ${name}">
                         <label type="p" text="Upload hold music you may use (WAV or Ogg Opus, at most a minute, looped), and a prompt played before the caller's place in the queue. Without them callers hear a tone pattern; Moqui ships no music or recorded speech." style="m-muted" condition="!anyAudio"/>
                         <label type="p" text="Upload hold music you may use (any audio file of up to 10 MB; the first minute is kept, looped, its loudness evened), and a prompt played before the caller's place in the queue. Without them callers hear a tone pattern; Moqui ships no music or recorded speech." style="m-muted" condition="anyAudio"/>
+                        <!-- hemp: basic-comms:outline/CallGroups#e32lk -->
                         <form-single name="UploadAudio" transition="uploadAudio">
                             <field name="callQueueId" from="callQueueId"><default-field><hidden/></default-field></field>
                             <field name="kind"><default-field title="Which"><drop-down><option key="music" text="Hold music"/><option key="position" text="Position prompt"/></drop-down></default-field></field>
@@ -159,6 +165,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <link url="removeAudio" text="Remove the hold music" link-type="hidden-form-link" parameter-map="{callQueueId:callQueueId, kind:'music'}" condition="hasHoldMusic"/>
                         <link url="removeAudio" text="Remove the position prompt" link-type="hidden-form-link" parameter-map="{callQueueId:callQueueId, kind:'position'}" condition="hasPositionPrompt"/>
                         <label type="p" text="Or the position prompt as text, spoken by the model bound to the speak feature when there is no upload." style="m-muted q-mt-md"/>
+                        <!-- hemp: basic-comms:outline/CallGroups#e32lk -->
                         <form-single name="SpeakPositionPrompt" transition="speakPositionPrompt">
                             <field name="callQueueId" from="callQueueId"><default-field><hidden/></default-field></field>
                             <field name="promptText" from="positionPromptText"><default-field title="Text"><text-area rows="2" cols="50" maxlength="4000"/></default-field></field>
@@ -178,6 +185,7 @@ along with this software (see the LICENSE.md file). If not, see
             </widgets></section>
         </box-body-nopad></container-box>
         <container-box><box-header title="Agents"/><box-body-nopad>
+            <!-- hemp: basic-comms:outline/CallGroups#eq1of -->
             <form-list name="AgentList" list="agentList" skip-form="true" paginate="false">
                 <field name="queueName"><default-field title="Queue"><display/></default-field></field>
                 <field name="userName"><default-field title="Agent"><display/></default-field></field>

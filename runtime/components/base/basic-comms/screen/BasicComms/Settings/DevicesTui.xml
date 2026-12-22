@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The terminal twin of Devices (style-guide §4.8): the browsers that hold the user's encryption keys, with Rename and
     Remove (org.moqui.chat.ChatKeyServices). The terminal has no crypto device of its own, so verification and the key
     backup (C7) are the browser's; it says so. -->
+<!-- hemp: basic-comms:outline/EncryptedRooms -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="My devices" default-menu-include="false">
 
@@ -63,6 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" text="The browsers that hold your encryption keys, for encrypted calls. Remove one you no longer use: it gets no new keys, and others stop encrypting to it." style="m-muted"/>
         <label type="p" text="Verifying a device, the key backup and its recovery key are done in a browser, which holds the keys." style="m-muted"/>
         <section name="NoDevices" condition="!deviceList.length"><widgets><label type="p" text="No devices yet: a browser gets one the first time it needs encryption."/></widgets></section>
+        <!-- hemp: basic-comms:outline/EncryptedRooms#e8l7t -->
         <form-list name="DeviceList" list="deviceList" skip-form="true">
             <field name="displayName"><default-field title="Device"><display/></default-field></field>
             <field name="deviceId"><default-field title="ID"><display/></default-field></field>
@@ -74,6 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <parameter name="deviceId"/></link>
             </default-field></field>
         </form-list>
+        <!-- hemp: basic-comms:outline/EncryptedRooms#eo2aw -->
         <form-single name="RenameDevice" transition="rename">
             <field name="deviceId"><default-field title="Device"><drop-down>
                 <list-options list="deviceList" key="${deviceId}" text="${displayName}"/></drop-down></default-field></field>
@@ -81,6 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="submitButton"><default-field title="Rename"><submit/></default-field></field>
         </form-single>
         <label type="p" text="Removing a device that has keys asks you to confirm it is you when you signed in more than five minutes ago." style="m-muted"/>
+        <!-- hemp: basic-comms:outline/EncryptedRooms#ek457 -->
         <form-single name="ConfirmItIsYou" transition="reauth">
             <field name="password"><default-field title="Password"><password size="30"/></default-field></field>
             <field name="code"><default-field title="Authentication code" tooltip="Only for an account with a second factor"><text-line size="10"/></default-field></field>
