@@ -89,7 +89,7 @@ pub struct EvalOptions {
     pub mode: Mode,
     /// Runs of each task.
     pub runs: u32,
-    /// The seed of the first run; run n sends `seed + n - 1` (Chat Completions and native Glimmer).
+    /// The seed of the first run. Run n sends `seed + n - 1` (Chat Completions, native Glimmer and Qwen4).
     pub seed: Option<u64>,
     /// Only the tasks whose name contains this.
     pub task_filter: Option<String>,

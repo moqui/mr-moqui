@@ -113,7 +113,7 @@ const CHAT: &str = r"
   // the next caller gets the conversations it keeps
   reset(model) { return model; },
   generate(model, messages, opts, onToken) {
-    const last = messages[messages.length - 1].content;
+    const last = opts.seed === undefined ? messages[messages.length - 1].content : String(opts.seed);
     if (last === 'deaf') for (;;) onToken('x');
     const earlier = opts.cache ? model.seen.get(opts.cache) || 0 : 0;
     if (opts.cache) model.seen.set(opts.cache, messages.length);
@@ -495,6 +495,15 @@ fn a_chat_model_streams_its_reply_keeps_a_conversation_and_reports_its_context()
     );
     let reply = engine.chat(&chat, &second, &mut |_| true, &within()).unwrap();
     assert_eq!((reply.input, reply.cached), (30, 10));
+    // The evaluation updates the model row between runs. A warm script sees each
+    // new session seed even if the request reuses the same conversation.
+    for seed in [7, 8, 0, 7] {
+        let mut seeded = chat.clone();
+        seeded.api_config = Some(serde_json::json!({"seed": seed}));
+        let reply = engine.chat(&seeded, &second, &mut |_| true, &within()).unwrap();
+        assert_eq!(reply.cached, 30);
+        assert_eq!(reply.text, seed.to_string());
+    }
     // a caller that stops it ends the call well
     let mut got = 0;
     let reply = engine
