@@ -66,7 +66,10 @@ BasicComms (`runtime/components/base/basic-comms`) is the framework's Comms app.
 ## Call links
 
 `/call/<token>` is a call link's guest page. Its token is 32 random characters; only its hash is stored. The token is
-refused once the link is revoked or expired. The page's transitions are `joinGuest`, `guestState`, `iceServers`,
+refused once the link is revoked or expired, and while its owner's account is disabled for good or past its end date; a
+guest's credential then works nowhere either. After a guest was removed from a meeting or turned away, each later guest of
+it waits in the lobby whatever the link's policy (`Calls.js` `straightIn`); nothing tells one guest from another, so the
+same person may ask again under any name. The page's transitions are `joinGuest`, `guestState`, `iceServers`,
 `recordingState`, `ackRecording`, `withdrawRecording`, `ackTranscript`, `withdrawTranscript`, `boardFile`,
 `uploadBoardFile` and `leaveGuest`, all
 without the session token. `joinGuest` takes a name of up to 60 characters and gives a 40-character credential that
