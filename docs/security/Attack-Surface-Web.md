@@ -143,7 +143,9 @@ from its caller (default 300); `/ReAuth/check`, the only outside path to it, pas
 form that refuses, passes a caller with authorization disabled (`service/recent_auth.rs`), so a guarded service called
 inside a disabled-authorization scope does not ask. An SSO re-authentication is a POST of `/sso/reauth` with the session
 token; `/sso/login` is always a plain sign-in (`webroot/sso.xml`), so a link or another site's navigation does not start
-one. For an OpenID flow the callback then needs an `auth_time` after the request (`prompt=login` is sent); an OAuth 2 flow
+one. A plain sign-in another site started (`/sso/login`, `/sso/appLogin`) signs nobody in either: it gets a page that names the
+provider and asks, whose button is the start (`asked_first`), since a provider the user is signed in at may answer with no
+question; one from this server's own page, typed in, or opened by an installed app goes straight to the provider. For an OpenID flow the callback then needs an `auth_time` after the request (`prompt=login` is sent); an OAuth 2 flow
 (`AftOauth`) has no such proof, and its round trip counts as a recent sign-in only when the flow's
 `OauthFlow.reauthPrompts` is Y (`service/sso.rs`). An account with no password and a verified address confirms by a code
 mailed there (`send#ReauthEmailCode`; [Recent sign-in](Recent-Auth.md)).

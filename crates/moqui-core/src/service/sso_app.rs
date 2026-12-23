@@ -117,9 +117,9 @@ fn start_app_login(
     let state = param_text(parameters, "state");
     let redirect = param_text(parameters, "redirectUri");
     let method = param_text(parameters, "codeChallengeMethod");
-    // what was left of an earlier one is not this one
-    set_session_attribute(PENDING_APP, None);
     if let Err(reason) = check_start(&challenge, &method, &state, &redirect, &Redirects::configured()) {
+        // what was left of an earlier one is not this one
+        set_session_attribute(PENDING_APP, None);
         tracing::warn!("App SSO sign-in refused: {reason}");
         crate::web::send_json_error(400, &reason);
         return Ok(BTreeMap::new());
@@ -127,6 +127,18 @@ fn start_app_login(
     let device: String = param_text(parameters, "deviceName").chars().take(255).collect();
     let flow = param_text(parameters, "authFlowId");
     let local = flow.is_empty();
+    // the server's own login, or its confirmation, asks the user something in any case
+    let fields = [
+        "authFlowId",
+        "codeChallenge",
+        "codeChallengeMethod",
+        "state",
+        "redirectUri",
+        "deviceName",
+    ];
+    if !local && super::sso::asked_first(parameters, facade, "/sso/appLogin", &fields) {
+        return Ok(BTreeMap::new());
+    }
     let pending = serde_json::json!({ "challenge": challenge, "state": state, "redirectUri": redirect, "device": device,
         "startedAt": crate::user::now_millis(), "local": local });
     set_session_attribute(PENDING_APP, Some(&pending.to_string()));
@@ -636,6 +648,27 @@ fn send_page(status: u16, title: &str, text: &str, form: Option<&str>) {
         form.unwrap_or("")
     );
     crate::web::send_bytes_with_headers(status, page_headers(), html.into_bytes());
+}
+
+/// The page that asks a browser another site sent to a sign-in with the provider `name` whether its user means it: a
+/// button that asks for `path` with `fields` from this page.
+pub(super) fn send_ask_page(name: &str, path: &str, fields: &[(&str, String)]) {
+    let localize = |text: &str| escape(&crate::l10n::localize(text).unwrap_or_else(|_| text.to_string()));
+    let hidden: String = fields
+        .iter()
+        .map(|(name, value)| format!("<input type=\"hidden\" name=\"{name}\" value=\"{}\">", escape(value)))
+        .collect();
+    let form = format!(
+        "<form method=\"get\" action=\"{path}\">{hidden}<button type=\"submit\">{} {}</button></form>",
+        localize("Sign in with"),
+        escape(name)
+    );
+    send_page(
+        200,
+        &localize("Sign in?"),
+        &localize("Another site sent you here to sign in. Go on only if you meant to."),
+        Some(&form),
+    );
 }
 
 /// The headers of the browser's pages of an app sign-in: HTML, never in a frame, never cached.

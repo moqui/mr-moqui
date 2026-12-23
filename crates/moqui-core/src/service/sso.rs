@@ -82,9 +82,38 @@ fn login_user(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
+    let ask = matches!(param_text(parameters, "askFirst").as_str(), "true" | "Y");
+    if ask && asked_first(parameters, facade, "/sso/login", &["authFlowId", "returnTo"]) {
+        return Ok(BTreeMap::new());
+    }
     // a browser's own login is no app's sign-in (sso_app.rs)
     set_session_attribute(super::sso_app::PENDING_APP, None);
     finish("org.moqui.sso.AuthServices.login#User", login(parameters, facade))
+}
+
+/// Whether this start was answered with a page that asks the user first (ASVS 7.6.2): one that another site made the
+/// browser send. A provider the user is signed in at may answer with no question, so it would sign them in here with
+/// nothing they did. The page's button sends the start again, with `fields` of its parameters to `path`, from this
+/// server's own page. A flow that is not there is left to the start, which refuses it.
+pub(super) fn asked_first(
+    parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+    path: &str,
+    fields: &[&str],
+) -> bool {
+    if !crate::web::current_request().is_some_and(|request| crate::web::started_by_another_site(&request)) {
+        return false;
+    }
+    let Ok((flow, _)) = load_flow(facade, &param_text(parameters, "authFlowId")) else {
+        return false;
+    };
+    let fields: Vec<(&str, String)> = fields
+        .iter()
+        .map(|name| (*name, param_text(parameters, name)))
+        .filter(|(_, value)| !value.is_empty())
+        .collect();
+    super::sso_app::send_ask_page(&field(&flow, "description"), path, &fields);
+    true
 }
 
 /// `login#User` for an app's sign-in (`sso_app.rs`), which has checked and kept its own part first.

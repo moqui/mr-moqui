@@ -435,6 +435,42 @@ fn an_oidc_login_creates_the_user_maps_groups_and_rotates_the_session() {
         "the code was not redeemed"
     );
 
+    // ASVS 7.6.2: a start another site made the browser send signs nobody in: a page asks first, in no frame, and the click
+    // on it, from this server's own page, is the start. One typed in, or from this server's page, goes straight through.
+    let started_from =
+        |site: &str, path: &str| exchange(server, &http_request("GET", path, &[("Sec-Fetch-Site", site)], ""));
+    for site in ["cross-site", "same-site"] {
+        let (status, headers, page) = started_from(site, "/sso/login?authFlowId=MOCK&returnTo=%2Fqapps&askFirst=false");
+        assert_eq!((status, location(&headers).as_str()), (200, ""), "{site}: {headers:?}");
+        assert!(
+            page.contains("Sign in with Mock IdP") && page.contains("action=\"/sso/login\""),
+            "{page}"
+        );
+        assert!(page.contains("name=\"returnTo\" value=\"/qapps\""), "{page}");
+        assert_eq!(
+            crate::common::header(&headers, "x-frame-options").as_deref(),
+            Some("DENY")
+        );
+    }
+    let (status, headers, _) = exchange(
+        server,
+        &http_request(
+            "POST",
+            "/sso/login",
+            &[
+                ("Content-Type", "application/x-www-form-urlencoded"),
+                ("Sec-Fetch-Site", "cross-site"),
+            ],
+            "authFlowId=MOCK",
+        ),
+    );
+    assert_eq!((status, location(&headers).as_str()), (200, ""), "another site's form");
+    for site in ["same-origin", "none"] {
+        let (status, headers, _) = started_from(site, "/sso/login?authFlowId=MOCK&returnTo=%2Fqapps");
+        assert_eq!(status, 302, "{site}");
+        assert!(location(&headers).contains("/authorize?"), "{site}: {headers:?}");
+    }
+
     // An off-site returnTo is not followed.
     let (cookie, status, headers, _) = sso_login(server, "https://evil.example/steal", false);
     assert_eq!(status, 302);
@@ -482,6 +518,27 @@ fn an_app_signs_in_in_the_browser_and_takes_its_code_for_a_device_key() {
         &http_request("GET", &start("https://evil.example/sso"), &[], ""),
     );
     assert_eq!(status, 400, "{text}");
+
+    // another site's link to it signs nobody in (ASVS 7.6.2): a page asks first, whose button is the app's own start
+    let (status, _, page) = exchange(
+        server,
+        &http_request(
+            "GET",
+            &start("org.moqui.desktop:/sso"),
+            &[("Sec-Fetch-Site", "cross-site")],
+            "",
+        ),
+    );
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains("action=\"/sso/appLogin\""), "{page}");
+    assert!(
+        page.contains(&format!("name=\"codeChallenge\" value=\"{challenge}\"")),
+        "{page}"
+    );
+    assert!(
+        page.contains("name=\"redirectUri\" value=\"org.moqui.desktop:/sso\""),
+        "{page}"
+    );
 
     // a start with no provider round trip gives no code, even in a browser that is signed in already
     let (status, headers, _) = exchange(server, &http_request("GET", &start("org.moqui.desktop:/sso"), &[], ""));
