@@ -1631,22 +1631,31 @@ fn scope_granted(granted: &str, wanted: &str) -> bool {
         .any(|scope| scope.eq_ignore_ascii_case(wanted) || (!tail(wanted).is_empty() && tail(scope) == tail(wanted)))
 }
 
-/// The keys a provider publishes ([`Provider::keys_url`]), and when they were read.
+/// The keys a provider publishes ([`Provider::keys_url`]), when they were read, and when that was last tried.
 struct Keys {
     read: i64,
+    tried: i64,
     keys: Vec<Json>,
 }
 
 /// How long a provider's keys are used before they are read again.
 const KEYS_MILLIS: i64 = 60 * 60 * 1000;
-/// The keys are read again for a key id they do not have, at most this often.
+/// The keys are read again for a key id they do not have, or after a read that failed, at most this often.
 const KEYS_AGAIN_MILLIS: i64 = 60 * 1000;
+/// How long the keys read last go on when they cannot be read again: sign-ins outlast a provider's outage, and a key the
+/// provider withdrew meanwhile is taken no longer than this.
+const KEYS_KEPT_MILLIS: i64 = 24 * 60 * 60 * 1000;
+
+fn kept_keys() -> &'static Mutex<HashMap<String, Keys>> {
+    static KEYS: OnceLock<Mutex<HashMap<String, Keys>>> = OnceLock::new();
+    KEYS.get_or_init(Mutex::default)
+}
 
 /// The keys at `url` that may be the one `kid` names (every one when a token names none), read again when they are old
-/// or have no such key: a provider changes its keys.
+/// or have no such key: a provider changes its keys. When they cannot be read, those read last, for
+/// [`KEYS_KEPT_MILLIS`].
 fn provider_keys(url: &str, kid: &str) -> Result<Vec<Json>, String> {
-    static KEYS: OnceLock<Mutex<HashMap<String, Keys>>> = OnceLock::new();
-    let kept = KEYS.get_or_init(Mutex::default);
+    let kept = kept_keys();
     let named = |keys: &[Json]| -> Vec<Json> {
         keys.iter()
             .filter(|key| kid.is_empty() || json_text(key.get("kid")) == kid)
@@ -1654,18 +1663,40 @@ fn provider_keys(url: &str, kid: &str) -> Result<Vec<Json>, String> {
             .collect()
     };
     let now = now_millis();
-    let mut fresh_enough = false;
-    if let Some(found) = lock(kept).get(url) {
+    let mut last = Vec::new();
+    if let Some(found) = lock(kept).get_mut(url) {
         let age = now - found.read;
         let named = named(&found.keys);
         if !named.is_empty() && (0..KEYS_MILLIS).contains(&age) {
             return Ok(named);
         }
-        fresh_enough = (0..KEYS_AGAIN_MILLIS).contains(&age);
+        if (0..KEYS_KEPT_MILLIS).contains(&age) {
+            last = named;
+        }
+        if (0..KEYS_AGAIN_MILLIS).contains(&(now - found.tried)) {
+            return Ok(last);
+        }
+        found.tried = now;
     }
-    if fresh_enough {
-        return Ok(Vec::new());
-    }
+    let keys = match read_provider_keys(url) {
+        Ok(keys) => keys,
+        Err(err) if !last.is_empty() => {
+            tracing::warn!("The keys at {url} could not be read again, and those read last go on: {err}");
+            return Ok(last);
+        }
+        Err(err) => return Err(err),
+    };
+    let named = named(&keys);
+    let read = Keys {
+        read: now,
+        tried: now,
+        keys,
+    };
+    lock(kept).insert(url.to_string(), read);
+    Ok(named)
+}
+
+fn read_provider_keys(url: &str) -> Result<Vec<Json>, String> {
     let request = http()
         .get(url)
         .header("Accept", "application/json")
@@ -1675,10 +1706,19 @@ fn provider_keys(url: &str, kid: &str) -> Result<Vec<Json>, String> {
         return Err(format!("its keys could not be read: HTTP {}", response.status()));
     }
     let read: Json = serde_json::from_slice(response.bytes()).unwrap_or(Json::Null);
-    let keys = read.get("keys").and_then(Json::as_array).cloned().unwrap_or_default();
-    let named = named(&keys);
-    lock(kept).insert(url.to_string(), Keys { read: now, keys });
-    Ok(named)
+    match read.get("keys").and_then(Json::as_array) {
+        Some(keys) if !keys.is_empty() => Ok(keys.clone()),
+        _ => Err("its keys could not be read: the answer has none".to_string()),
+    }
+}
+
+/// `millis` pass for the keys kept of the provider at `url`.
+#[cfg(test)]
+pub(super) fn age_provider_keys(url: &str, millis: i64) {
+    if let Some(found) = lock(kept_keys()).get_mut(url) {
+        found.read -= millis;
+        found.tried -= millis;
+    }
 }
 
 /// Whether `key` (a JWK) signed `message` with `alg`: RS256 or ES256, and no other algorithm, whatever the token or the

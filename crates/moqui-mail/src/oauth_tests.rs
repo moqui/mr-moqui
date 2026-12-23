@@ -1796,6 +1796,16 @@ fn a_mail_id_token_is_taken_only_with_a_signature_of_the_providers_key() {
         let taken = exchange(&|claims| own.sign(header, claims));
         assert_eq!(out_text(&taken, "status"), "success", "{header}: {taken:?}");
     }
+    // while the provider's keys cannot be read, those read last go on for a day, and no longer
+    let keys_url = fake.url("/keys");
+    lock(&fake.state).keys_down = true;
+    let hour = 60 * 60 * 1000;
+    for (hours, status) in [(2, "success"), (20, "success"), (3, "error")] {
+        super::oauth::age_provider_keys(&keys_url, hours * hour);
+        let taken = exchange(&|claims| own.sign(&es, claims));
+        assert_eq!(out_text(&taken, "status"), status, "{hours} hours on: {taken:?}");
+    }
+    lock(&fake.state).keys_down = false;
     // no keys, nobody
     update(
         &facade,
