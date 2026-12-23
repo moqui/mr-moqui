@@ -56,8 +56,8 @@ fn initial_admin_memberships_are_limited_to_one_checked_creation() {
                 &std::collections::BTreeMap::from([
                     ("username".into(), Value::string(username)),
                     ("setupSecret".into(), Value::string(secret)),
-                    ("newPassword".into(), Value::string("Initial-Admin-1")),
-                    ("newPasswordVerify".into(), Value::string("Initial-Admin-1")),
+                    ("newPassword".into(), Value::string("Lagoon-quartz-1")),
+                    ("newPasswordVerify".into(), Value::string("Lagoon-quartz-1")),
                     ("joinAdvanced".into(), Value::Bool(advanced)),
                 ]),
                 &CallOptions::default(),

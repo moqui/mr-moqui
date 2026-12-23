@@ -90,6 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
                     if (place == null) return
                     if (context.output == "file") edw.file(place)
                     else edw.directory(place)
+                    if (edw.getLeftOut()) ec.message.addMessage(edw.getLeftOut(), "danger")
                 } else if (context.output == "browser") {
                     // The data writer has no writer(Writer): it answers the text, which is sent as a download
                     const stamp = ec.l10n.format(ec.user.nowTimestamp, 'yyyyMMdd_HHmm')
@@ -119,6 +120,9 @@ along with this software (see the LICENSE.md file). If not, see
                             `EntityExport_${stamp}.${fileType == 'JSON' ? 'json' : fileType == 'CSV' ? 'csv' : 'xml'}`)
                     }
                     if (ec.message.hasError()) return
+                    // the file is sent all the same, and the answer is the file: what it is without comes as a notification
+                    if (edw.getLeftOut()) ec.makeNotificationMessage().topic("EntityExportIncomplete").userId(ec.user.userId)
+                        .message({leftOut: edw.getLeftOut()}).send()
                     ec.web.response.setHeader("Cache-Control", "no-cache, must-revalidate, private")
                     noResponse = true
                 }

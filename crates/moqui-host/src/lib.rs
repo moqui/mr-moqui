@@ -2052,6 +2052,16 @@ fn serve_thread(
     // While no account exists, the setup secret that creates the first administrator from another machine (SEC-WEB-08)
     if !matches!(bind, ListenBind::None) {
         moqui_core::user::log_initial_admin_setup(&factory);
+        moqui_core::user::log_sign_in_settings(&factory);
+    }
+    // Encrypted values left in a format of Moqui Java, which are refused by default: an error names the setting and the
+    // rewrap. In the background, and not for a server a test starts on a port of its own.
+    if !matches!(bind, ListenBind::Address(_)) {
+        if let Some(facade) = factory.entity() {
+            if let Err(err) = moqui_core::seal::v2_only::start_old_values_check(facade) {
+                tracing::warn!("The check for encrypted values in a format of Moqui Java did not start: {err}");
+            }
+        }
     }
     // the topics peers posted, over the cluster port (open or not now) or the SSH channel
     let posts = std::sync::Arc::clone(&process.cluster_posts);

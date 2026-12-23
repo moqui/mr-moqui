@@ -1641,6 +1641,13 @@ fn resource_digests_archives_and_line_windows() {
                 && ec.resource.getLocationText(dir + "/out/dump/rows.sql") === "first\r\nsecond\nthird";
         })()"#,
     );
+    // ASVS 5.2.3: past its entries or bytes an archive is refused before a file of it is written
+    holds(
+        r#"["maxEntries", "maxBytes"].every((name, i) => {
+            try { ec.resource.extractArchive(dir + "/archive.tar.gz", dir + "/over" + i, {[name]: [2, 1000][i]}); return false }
+            catch (e) { return !ec.resource.getLocationReference(dir + "/over" + i + "/dump/rows.sql").exists }
+        }) && ec.resource.extractArchive(dir + "/archive.tar.gz", dir + "/within", {maxEntries: 3, maxBytes: 100000}).entries.length === 1"#,
+    );
     holds(
         r#"(function () {
             const first = ec.resource.readLines(dir + "/out/dump/rows.sql", 0, 2, 1000);
@@ -1660,6 +1667,15 @@ fn resource_digests_archives_and_line_windows() {
     holds(
         r#"(function () { try { ec.resource.gunzip(dir + "/dump.sql.gz", dir + "/small.sql", 4); return false } catch (e) { return true } })()"#,
     );
+    // one past the limit writes nothing over what is there
+    let mut long = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut long, &vec![b'x'; 1 << 20]).unwrap();
+    std::fs::write(dir.join("long.gz"), long.finish().unwrap()).unwrap();
+    std::fs::write(dir.join("kept.txt"), "kept").unwrap();
+    holds(
+        r#"(function () { try { ec.resource.gunzip(dir + "/long.gz", dir + "/kept.txt", 900000); return false } catch (e) { return String(e.message).includes("size limit") } })()"#,
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("kept.txt")).unwrap(), "kept");
     holds(
         r#"(function () {
             ec.resource.writeTarGz(dir + "/round.tar.gz", [{path: "a/abc.txt", location: dir + "/abc.txt"}]);

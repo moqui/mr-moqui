@@ -162,7 +162,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- Save location: the adapter registered as adapterKey (get#AdapterService, store), called with the record's key, the
         version the dialog read and the point; its refusal (a changed record, no right to write) comes back as the error -->
-    <transition name="storeLocation">
+    <transition name="storeLocation" method="post">
         <actions><script><![CDATA[
             const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             let key = null

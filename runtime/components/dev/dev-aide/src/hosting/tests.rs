@@ -369,9 +369,22 @@ fn review_threads_have_each_servers_contract() {
         "/rest/s1/pass/v1/sites/S/smithy/repositories/R1/merge-requests/3/threads/CE%201/resolve"
     );
     assert_eq!(resolved.body, Some(json!({ "resolved": true })));
-    let review = review_call(&Via::Framework, "/rest/s1/moqui/git", "acme", "3", "approve", "Good");
+    let review = review_call(
+        &Via::Framework,
+        "/rest/s1/moqui/git",
+        "acme",
+        "3",
+        "approve",
+        "Good",
+        "",
+    );
     assert_eq!(review.path, "/rest/s1/moqui/git/acme/mergeRequests/3/reviews");
     assert_eq!(review.body, Some(json!({ "decision": "approve", "note": "Good" })));
+    // with the head the reviewer read, to a server of either kind
+    for via in [&Via::Framework, &smithy] {
+        let review = review_call(via, "/rest/s1/moqui/git", "acme", "3", "approve", "Good", "abc123");
+        assert_eq!(review.body.unwrap()["expectedHeadCommitId"], "abc123");
+    }
 
     // Mantle's shape through the framework, and Smithy's
     let mantle = thread_item(

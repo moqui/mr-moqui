@@ -24,7 +24,7 @@ use moqui_lib::object::Value;
 
 use super::{backoff_millis, mirror_maps, parse_mirror_url, MirrorUrl, GIT_REPOSITORY_MIRROR};
 use crate::server::hosting_tests::{call, get, list, ok, s, text_of};
-use crate::server::smart_http::{check_url, redact};
+use crate::server::smart_http::{check_url, check_webhook_url, redact};
 use crate::server::tests::{define, fixture_with, http_server, settled, Fixture, PASSWORD, WRITER};
 use crate::service::commit::tests::internal;
 
@@ -73,6 +73,17 @@ fn mirror_urls_carry_no_credential_and_patterns_are_of_branches_and_tags() {
         "HTTP 401 for *** at host (***)"
     );
     assert_eq!(redact("nothing here", None), "nothing here");
+}
+
+/// A webhook's address is read as a remote's is, and may have a query, where many services put the receiver's key.
+#[test]
+fn a_webhook_address_may_have_a_query() {
+    assert!(check_webhook_url("https://hooks.example.test/ci", false).is_ok());
+    assert!(check_webhook_url("https://hooks.example.test/ci?token=abc&room=2", false).is_ok());
+    assert!(check_webhook_url("http://ci.local/hook?token=abc", true).is_ok());
+    assert!(check_webhook_url("http://ci.local/hook?token=abc", false).is_err());
+    assert!(check_webhook_url("https://bot:pw@hooks.example.test/ci?token=abc", false).is_err());
+    assert!(check_url("https://github.com/o/r.git?x=1", false).is_err());
 }
 
 fn fixture(name: &str, extra: &str) -> Fixture {

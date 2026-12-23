@@ -1094,10 +1094,11 @@ Each working tree whose remote is on a connected server then knows its hosted re
 fork, merge request settings, agreement), and the Workspace has:
 
 - **Merge requests** (a tab): mine, asking for my review, and all open, each with its state and checks; **Check out**
-  (into a local branch; it warns that the code runs here); **New merge request** (from a fork's remote when the branch
-  is there); **Review**: the changes in the merge view with the server's threads on their lines, Reply, Resolve, a
-  comment on a line, and a review (approve, comment, request changes). Open threads of the checked-out merge request
-  mark the editor's gutter. Merging stays on the server's page.
+  (into a local branch; it names the commit you confirm, warns that the code runs here, and is refused when the merge
+  request has moved on since); **New merge request** (from a fork's remote when the branch is there); **Review**: the
+  changes in the merge view with the server's threads on their lines, Reply, Resolve, a comment on a line, and a review
+  (approve, comment, request changes) of the commit in its title. Open threads of the checked-out merge request mark the
+  editor's gutter. Merging stays on the server's page.
 - **Push** and **Publish** open a merge request when the branch rule or the publish branch asks; **Propose** pushes to
   review (`refs/for/<branch>`) when you may view and not push; **Fork** makes your fork where the server makes forks.
 - **Checks**: chips on Commits and Branches; a commit's checks (statuses, runs, jobs), a job's log followed while it

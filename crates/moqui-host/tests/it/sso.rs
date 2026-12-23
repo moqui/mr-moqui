@@ -48,6 +48,8 @@ struct Idp {
     /// How long ago the next ID token says the user signed in (`auth_time`): 0 for a sign-in now, more for one answered
     /// from the provider's own session.
     auth_age: u64,
+    /// How the next ID token says the user signed in (`amr`); empty leaves the claim out.
+    amr: Vec<String>,
     /// The last authorization request's query.
     authorize_query: HashMap<String, String>,
 }
@@ -162,7 +164,7 @@ async fn token(
     let id_token = jwt(&serde_json::json!({
         "iss": idp.issuer, "sub": "idp-user-1", "aud": CLIENT, "exp": now + 300, "iat": now, "auth_time": now - idp.auth_age,
         "nonce": nonce, "preferred_username": "sso.joe", "email": "sso.joe@example.com", "email_verified": true,
-        "given_name": "Joe", "family_name": "Single", "roles": idp.roles,
+        "given_name": "Joe", "family_name": "Single", "roles": idp.roles, "amr": idp.amr,
     }));
     (
         StatusCode::OK,
@@ -178,7 +180,7 @@ async fn userinfo(headers: HeaderMap) -> impl IntoResponse {
     }
     (
         StatusCode::OK,
-        Json(serde_json::json!({ "sub": "idp-user-1", "zoneinfo": "America/Chicago" })),
+        Json(serde_json::json!({ "sub": "idp-user-1", "zoneinfo": "America/Chicago", "amr": ["mfa"] })),
     )
 }
 
@@ -244,6 +246,12 @@ fn sso_login(server: SocketAddr, return_to: &str, tamper: bool) -> (String, u16,
     sso_login_with(server, "/sso/login", return_to, tamper, "")
 }
 
+/// What a browser says of an address typed in, or opened by an app.
+const TYPED: (&str, &str) = ("Sec-Fetch-Site", "none");
+
+/// An `extra` of [`sso_login_with`] whose answer comes to another provider's address.
+const ANSWERS_ELSEWHERE: &str = "&answers=elsewhere";
+
 /// [`sso_login`] at `path` (`/sso/reauth` for a re-authentication) with more form parameters (`extra`, as
 /// `&name=value`).
 fn sso_login_with(
@@ -259,7 +267,10 @@ fn sso_login_with(
         &http_request(
             "POST",
             path,
-            &[("Content-Type", "application/x-www-form-urlencoded")],
+            &[
+                ("Content-Type", "application/x-www-form-urlencoded"),
+                ("Sec-Fetch-Site", "same-origin"),
+            ],
             &body,
         ),
     );
@@ -279,8 +290,12 @@ fn sso_login_with(
     );
     assert_eq!(status, 303, "{headers:?}");
     let mut callback = location(&headers);
+    assert!(callback.contains("/sso/callback/MOCK?"), "{callback}");
     if tamper {
         callback = callback.replace("state=", "state=x");
+    }
+    if extra == ANSWERS_ELSEWHERE {
+        callback = callback.replace("/callback/MOCK", "/callback/PARTNER");
     }
     let callback_path = callback.split_once("://").unwrap().1.split_once('/').unwrap().1;
     let (status, headers, text) = exchange(
@@ -403,6 +418,40 @@ fn an_oidc_login_creates_the_user_maps_groups_and_rotates_the_session() {
         "a re-authentication the provider did is recent"
     );
 
+    // ASVS 6.8.4: a flow that requires a method and an age of the provider's sign-in asks for the age, and takes only an ID
+    // token that says both; what the user info says of them (mfa, here) does not count.
+    let require = |amr: &str, minutes: Option<i64>| {
+        let mut flow = facade
+            .find("moqui.security.sso.OidcFlow")
+            .unwrap()
+            .eq("authFlowId", Value::string("MOCK"))
+            .one()
+            .unwrap()
+            .unwrap();
+        flow.set("requiredAmr", Value::string(amr));
+        flow.set("maxSignInMinutes", minutes.map_or(Value::Null, Value::I64));
+        flow.update(&facade).unwrap();
+    };
+    let sign_in = |amr: &[&str], auth_age: u64| {
+        let mut idp = provider.lock().unwrap();
+        idp.amr = amr.iter().map(ToString::to_string).collect();
+        idp.auth_age = auth_age;
+        drop(idp);
+        let (_, status, headers, _) = sso_login(server, "/qapps", false);
+        assert_eq!(status, 302);
+        location(&headers)
+    };
+    require("mfa", Some(30));
+    assert_eq!(sign_in(&["pwd", "mfa"], 60), "/qapps");
+    let query = provider.lock().unwrap().authorize_query.clone();
+    assert_eq!(query.get("max_age").map(String::as_str), Some("1800"), "{query:?}");
+    assert!(sign_in(&["pwd"], 60).ends_with("/Login"), "another method");
+    assert!(sign_in(&[], 60).ends_with("/Login"), "no method in the ID token");
+    assert!(sign_in(&["mfa"], 3600).ends_with("/Login"), "signed in an hour ago");
+    require("", None);
+    assert_eq!(sign_in(&[], 3600), "/qapps", "nothing required");
+    provider.lock().unwrap().auth_age = 0;
+
     // The next login without the staff role ends that membership and adds the default group.
     provider.lock().unwrap().roles = Vec::new();
     let (_, status, _, text) = sso_login(server, "/qapps", false);
@@ -416,6 +465,77 @@ fn an_oidc_login_creates_the_user_maps_groups_and_rotates_the_session() {
     let (_, status, headers, _) = sso_login(server, "/qapps", true);
     assert_eq!(status, 302);
     assert!(location(&headers).ends_with("/Login"), "{headers:?}");
+
+    // Nor is an answer that comes to another provider's address, and its code is not sent on (ASVS 10.2.2).
+    let codes = provider.lock().unwrap().codes.len();
+    let (_, status, headers, _) = sso_login_with(server, "/sso/login", "/qapps", false, ANSWERS_ELSEWHERE);
+    assert_eq!(status, 302);
+    assert!(location(&headers).ends_with("/Login"), "{headers:?}");
+    assert_eq!(
+        provider.lock().unwrap().codes.len(),
+        codes + 1,
+        "the code was not redeemed"
+    );
+
+    // ASVS 7.6.2: a start another site made the browser send signs nobody in: a page asks first, in no frame, and the click
+    // on it, from this server's own page, is the start. One typed in, or from this server's page, goes straight through.
+    let started_from =
+        |site: &str, path: &str| exchange(server, &http_request("GET", path, &[("Sec-Fetch-Site", site)], ""));
+    for site in ["cross-site", "same-site"] {
+        let (status, headers, page) = started_from(site, "/sso/login?authFlowId=MOCK&returnTo=%2Fqapps&askFirst=false");
+        assert_eq!((status, location(&headers).as_str()), (200, ""), "{site}: {headers:?}");
+        assert!(
+            page.contains("Sign in with Mock IdP") && page.contains("action=\"/sso/login\""),
+            "{page}"
+        );
+        assert!(page.contains("name=\"returnTo\" value=\"/qapps\""), "{page}");
+        assert_eq!(
+            crate::common::header(&headers, "x-frame-options").as_deref(),
+            Some("DENY")
+        );
+    }
+    let (status, headers, _) = exchange(
+        server,
+        &http_request(
+            "POST",
+            "/sso/login",
+            &[
+                ("Content-Type", "application/x-www-form-urlencoded"),
+                ("Sec-Fetch-Site", "cross-site"),
+            ],
+            "authFlowId=MOCK",
+        ),
+    );
+    assert_eq!((status, location(&headers).as_str()), (200, ""), "another site's form");
+    for site in ["same-origin", "none"] {
+        let (status, headers, _) = started_from(site, "/sso/login?authFlowId=MOCK&returnTo=%2Fqapps");
+        assert_eq!(status, 302, "{site}");
+        assert!(location(&headers).contains("/authorize?"), "{site}: {headers:?}");
+    }
+
+    // over plain http nothing may say who started it: it is asked, and the page's button goes through once, by what the page
+    // gave this browser alone, though the browser still says nothing
+    let silent = |body: &str, cookie: &str| {
+        let form = ("Content-Type", "application/x-www-form-urlencoded");
+        exchange(
+            server,
+            &http_request("POST", "/sso/login", &[form, ("Cookie", cookie)], body),
+        )
+    };
+    let (status, headers, page) = silent("authFlowId=MOCK&returnTo=%2Fqapps", "");
+    assert_eq!((status, location(&headers).as_str()), (200, ""), "{page}");
+    let asked = page
+        .split("name=\"asked\" value=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("what the button sends");
+    let button = format!("authFlowId=MOCK&returnTo=%2Fqapps&asked={asked}");
+    let asking = merge_cookies("", &headers);
+    assert_eq!(silent(&button, "").0, 200, "another browser is asked");
+    let (status, headers, _) = silent(&button, &asking);
+    assert_eq!(status, 302, "the button");
+    assert!(location(&headers).contains("/authorize?"), "{headers:?}");
+    assert_eq!(silent(&button, &asking).0, 200, "once");
 
     // An off-site returnTo is not followed.
     let (cookie, status, headers, _) = sso_login(server, "https://evil.example/steal", false);
@@ -465,8 +585,32 @@ fn an_app_signs_in_in_the_browser_and_takes_its_code_for_a_device_key() {
     );
     assert_eq!(status, 400, "{text}");
 
+    // another site's link to it signs nobody in (ASVS 7.6.2): a page asks first, whose button is the app's own start
+    let (status, _, page) = exchange(
+        server,
+        &http_request(
+            "GET",
+            &start("org.moqui.desktop:/sso"),
+            &[("Sec-Fetch-Site", "cross-site")],
+            "",
+        ),
+    );
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains("action=\"/sso/appLogin\""), "{page}");
+    assert!(
+        page.contains(&format!("name=\"codeChallenge\" value=\"{challenge}\"")),
+        "{page}"
+    );
+    assert!(
+        page.contains("name=\"redirectUri\" value=\"org.moqui.desktop:/sso\""),
+        "{page}"
+    );
+
     // a start with no provider round trip gives no code, even in a browser that is signed in already
-    let (status, headers, _) = exchange(server, &http_request("GET", &start("org.moqui.desktop:/sso"), &[], ""));
+    let (status, headers, _) = exchange(
+        server,
+        &http_request("GET", &start("org.moqui.desktop:/sso"), &[TYPED], ""),
+    );
     assert_eq!(status, 302, "{headers:?}");
     let unfinished = merge_cookies("", &headers);
     let (status, _, _) = exchange(
@@ -476,7 +620,10 @@ fn an_app_signs_in_in_the_browser_and_takes_its_code_for_a_device_key() {
     assert_eq!(status, 400, "no callback, no confirmation");
 
     // a callback that fails goes back to the app with the error and its state, not to the web's /Login
-    let (status, headers, _) = exchange(server, &http_request("GET", &start("org.moqui.desktop:/sso"), &[], ""));
+    let (status, headers, _) = exchange(
+        server,
+        &http_request("GET", &start("org.moqui.desktop:/sso"), &[TYPED], ""),
+    );
     assert_eq!(status, 302, "{headers:?}");
     let failing = merge_cookies("", &headers);
     let to_idp = location(&headers);
@@ -497,7 +644,10 @@ fn an_app_signs_in_in_the_browser_and_takes_its_code_for_a_device_key() {
         "org.moqui.desktop:/sso?error=server_error&state=s-1"
     );
 
-    let (status, headers, _) = exchange(server, &http_request("GET", &start("org.moqui.desktop:/sso"), &[], ""));
+    let (status, headers, _) = exchange(
+        server,
+        &http_request("GET", &start("org.moqui.desktop:/sso"), &[TYPED], ""),
+    );
     assert_eq!(status, 302, "{headers:?}");
     let cookie = merge_cookies("", &headers);
     let to_idp = location(&headers);

@@ -1,6 +1,6 @@
 # Security review
 
-> Archived 2026-11-27: finished. Of its 778 findings, 776 are fixed (724), fixed in part (15), accepted (28, all
+> Archived 2026-11-27: finished. Of its 778 findings, 776 are fixed (725), fixed in part (15), accepted (27, all
 > Info), refuted (4), moved (4) or kept by decision (1): the last 220 were closed on 2026-11-27 in four reviewed
 > batches ([What is left](#what-is-left), item 14). The other two, SEC-CLI-128 and SEC-CLI-129, are `proposed`: the
 > security cost of [App-Startup](../App-Startup.md#decisions)'s undecided D1 and D3, which go with that plan's
@@ -526,7 +526,7 @@ Checked by a reviewer and reported as holding (none read a second time unless a 
    by a reviewer and read again after its follow-ups (two or three rounds each): F1, the framework's web, routes,
    administration, tools, AI, git, data, script, outbound and development findings (70); F2, mail, files, calls and
    chat, cluster and the clients (53); C1, PASS and the forum (45); C2, BOSS, the business apps and SEC-DAT-86 and 88
-   (52). Of the 220: 170 fixed, 15 fixed in part, 28 accepted (every one Info), 4 refuted (SEC-BOS-111, SEC-BOS-128,
+   (52). Of the 220: 170 fixed, 15 fixed in part, 28 accepted (every one Info; SEC-BOS-134 fixed since, 2026-12-23), 4 refuted (SEC-BOS-111, SEC-BOS-128,
    SEC-BAP-122, SEC-BAP-130), 4 moved (SEC-COM-84, SEC-DAT-13, SEC-PSF-07, SEC-PSA-11) and SEC-BOS-105 kept by
    decision; no new id was filed. Every finding of the register now has one of those statuses or `fixed`, but for SEC-CLI-128 and
    SEC-CLI-129, filed the same day by the [App-Startup](../App-Startup.md#decisions) plan with the status `proposed`:
@@ -1283,7 +1283,7 @@ Map file: [Attack-Surface-Apps-BOSS.md](../../runtime/components/addon/mr-boss/d
 | SEC-BOS-131 | `runtime/components/addon/mr-boss/service/ironstone/projects/TimeServices.xml:1274-1280` | A Projects manager renames another organization's work type | Low | fixed |
 | SEC-BOS-132 | `runtime/components/addon/mr-boss/service/ironstone/projects/CodeServices.xml:1121-1149` | A Projects manager grants `SSH_GIT` to any user group, the client group included | Low | fixed |
 | SEC-BOS-133 | `crates/moqui-llm/src/tools/screen.rs:285`, `:320`; `crates/moqui-llm/src/skills/mod.rs:1062-1067` | A skill's `risk` never reaches the approval card of a screen write, so no BOSS skill's risk is shown (SEC-BOS-07's fix changes a value nothing reads for these writes) | Info | fixed |
-| SEC-BOS-134 | `runtime/components/addon/mr-boss/screen/Admin/Users/Invitations.xml:67-72`; `runtime/components/addon/mr-mantle/service/mantle/party/Invitations.js:697-716` | Admin's Invitations page makes a new invitation link in its render actions, on a GET parameter | Info | accepted |
+| SEC-BOS-134 | `runtime/components/addon/mr-boss/screen/Admin/Users/Invitations.xml:67-72`; `runtime/components/addon/mr-mantle/service/mantle/party/Invitations.js:697-716` | Admin's Invitations page makes a new invitation link in its render actions, on a GET parameter | Info | fixed |
 | SEC-BOS-135 | `runtime/components/addon/mr-mantle/service/mantle/work/CalendarServices.xml:424`, `:597`; `runtime/components/addon/mr-mantle/service/mantle/request/RequestServices.xml:723-725`, `:754-755` | A published calendar's token and a project form's token are stored in clear | Info | accepted |
 | SEC-BOS-136 | `runtime/components/base/framework/service/org/moqui/resource/WikiServices.xml:1219-1222` | Duplicating a Knowledge page does not carry its restriction | Info | fixed |
 | SEC-BOS-137 | `runtime/components/addon/mr-boss/service/ironstone/people/People.js:1494-1506` | A payroll reader's payee drop-down lists every organization of the instance | Info | fixed |

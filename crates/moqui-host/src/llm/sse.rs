@@ -124,9 +124,13 @@ enum Opened {
 
 impl Opened {
     /// Whether it is still `user_id`'s, whose account is open and holds `AgentUse`. Read in the context in place.
-    fn stands(&self, factory: &ExecutionContextFactory, user_id: &str) -> Result<bool, moqui_lib::error::Error> {
+    fn stands(&mut self, factory: &ExecutionContextFactory, user_id: &str) -> Result<bool, moqui_lib::error::Error> {
         let user = match self {
-            Self::Session(id) => crate::notws::user_of(factory, id)?,
+            Self::Session(id) => {
+                // a re-authentication gives the session a new id, which the stream stands on from then
+                *id = moqui_core::user::session::current_id(factory, id);
+                crate::notws::user_of(factory, id)?
+            }
             Self::LoginKey(hash) => moqui_core::user::login_key_user_by_hash(hash)?,
         };
         Ok(user.as_deref() == Some(user_id)
@@ -261,7 +265,8 @@ pub(crate) async fn events(
         .name("moqui-agent-sse".to_string())
         .spawn(move || {
             let _open = open;
-            let stands = || opened.stands(&factory, &user_id);
+            let opened = std::cell::RefCell::new(opened);
+            let stands = || opened.borrow_mut().stands(&factory, &user_id);
             stream(&factory, &run_id, after, &tx, &closing, &stands);
         });
     if let Err(error) = spawned {

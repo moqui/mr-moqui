@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
     Each reaches the framework service, which checks ADMIN_CONNECTION_MANAGE whatever opens the screen; every refusal comes
     back as a reason shown here. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
-    <transition name="storeConnection">
+    <transition name="storeConnection" method="post">
         <actions>
             <set field="rowNumbers" from="Object.keys(ec.web.parameters).filter(key =&gt; /^fieldName_\d+$/.test(key)).map(key =&gt; key.slice(10))"/>
             <!-- a secret comes as secretPassword_N: a name the framework takes for a credential, so a refused save keeps it
@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="adapterKey"/><parameter name="connectionKey"/></default-response>
         <error-response url="."><parameter name="adapterKey"/><parameter name="connectionKey"/></error-response>
     </transition>
-    <transition name="testConnection">
+    <transition name="testConnection" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.test#Connection" out-map="tested"
                     in-map="{adapterKey:adapterKey, connectionKey:connectionKey, testKind:(testKind || null)}"/>
@@ -68,7 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="adapterKey"/><parameter name="connectionKey"/></default-response>
         <error-response url="."><parameter name="adapterKey"/><parameter name="connectionKey"/></error-response>
     </transition>
-    <transition name="setEnabled">
+    <transition name="setEnabled" method="post">
         <actions>
             <service-call name="org.moqui.admin.ConfigurationServices.store#Connection" out-map="stored"
                     in-map="{adapterKey:adapterKey, connectionKey:connectionKey, expectedRevision:expectedRevision, enabled:(enable === 'Y'),

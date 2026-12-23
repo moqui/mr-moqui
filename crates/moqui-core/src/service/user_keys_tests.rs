@@ -431,8 +431,8 @@ fn git_and_tasks_keys_open_only_the_resources_that_declare_them_and_end_only_the
 
 /// An SSH key, an access token and an app password are made only after a sign-in in the last five minutes (SEC-ADM-03,
 /// SEC-ADM-07, SEC-COM-21), so a session or key that came without one cannot make itself lasting credentials. A token
-/// lasts at most 366 days and is git's alone (SEC-PFS-61): git and the git REST take it, every other login refuses it, as
-/// it does a token made before tokens had a scope.
+/// lasts at most 366 days and is git's alone (SEC-PFS-61): git and the git REST take it, every other login refuses it, and
+/// one whose row lost its scope is refused there too.
 #[test]
 fn credentials_need_a_recent_sign_in_and_an_access_token_is_for_git_alone() {
     let (facade, context) = entered();
@@ -505,7 +505,7 @@ fn credentials_need_a_recent_sign_in_and_an_access_token_is_for_git_alone() {
     // the terminal's driving paths take a key made for the terminal alone (plans/archive/Terminal-Fancy2.md §4.3)
     assert_eq!(scopes("/rest/s1/moqui/terminal/s1/screen"), ["terminal"]);
 
-    // a token made before tokens had a scope is git's too
+    // a key with no scope is refused everywhere, by git too
     {
         let _authz = context.disable_authz();
         facade
@@ -515,9 +515,8 @@ fn credentials_need_a_recent_sign_in_and_an_access_token_is_for_git_alone() {
             .update_all([("scope".to_string(), Value::Null)])
             .unwrap();
     }
-    assert!(refused_everywhere(&token), "an older token opens no login but git's");
-    crate::user::login_user_key_for(&token, crate::user::ACCESS_TOKEN_SCOPE).unwrap();
-    crate::user::logout().unwrap();
+    assert!(refused_everywhere(&token), "no other login takes it");
+    assert!(crate::user::login_user_key_for(&token, crate::user::ACCESS_TOKEN_SCOPE).is_err());
 }
 
 /// A scoped key's login runs its request as the key's user while the web session keeps its own identity (none here):

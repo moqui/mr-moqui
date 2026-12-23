@@ -32,7 +32,7 @@
     <parameter name="panelId"/>
     <parameter name="queryIndex"/>
 
-    <transition name="recipientChoices" read-only="true">
+    <transition name="recipientChoices" method="get" read-only="true">
         <actions><script>ec.web.sendJsonResponse(ec.resource.script('component://tools/template/ReportAlerts.js').recipientChoices({term:term, selected:selected}))</script></actions>
         <default-response type="none"/>
     </transition>

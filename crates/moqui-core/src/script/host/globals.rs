@@ -83,7 +83,7 @@ const GLOBALS_JS: &str = concat!(
         secretCodeHash: hidden.secretCodeHash };
     const web = helpers.WebUtilities, string = helpers.StringUtilities, collection = helpers.CollectionUtilities;
     for (const name of ["encodeHtml", "encodeHtmlJsSafe", "fieldValuesEncodeHtmlJsSafe", "ipMatches",
-        "isSafeSinglePathSegment", "isSameOriginRedirect", "lastPathSegment", "reportSaveLocationProblem"]) web[name] = hidden[name];
+        "isSafeSinglePathSegment", "isSameOriginRedirect", "lastPathSegment", "reportSaveLocationProblem", "urlParts"]) web[name] = hidden[name];
     for (const name of ["encodeForXmlAttribute", "base64UrlEncode", "base64UrlDecode", "base64Encode", "base64Decode",
         "cleanHtml", "cleanChatHtml", "cleanMarkdown", "regexTest", "regexMask",
         "stripTags", "stripStyleScript", "urlEncodeIfNeeded"]) string[name] = hidden[name];
@@ -314,6 +314,7 @@ pub(crate) static SHIM: Shim = Shim {
             leaf,
             report_save_location_problem
         ),
+        method!("WebUtilities", "urlParts", [OptNullableText], None, leaf, url_parts),
         method!(
             "StringUtilities",
             "encodeForXmlAttribute",
@@ -1137,6 +1138,25 @@ fn report_save_location_problem(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let roots = crate::context::ExecutionContext::with_current(|ec| crate::context::report_save_roots(ec.factory()))
         .unwrap_or_else(|| crate::context::DEFAULT_REPORT_SAVE_ROOTS.to_string());
     Ok(crate::context::report_save_location_problem(&location, &roots).into())
+}
+
+/// `WebUtilities.urlParts(text)`: `{scheme, host, port, path, query, userInfo}` of a URL as the parser of every outbound
+/// fetch reads it ([`moqui_lib::net::url_parts`]), so a script that checks where a URL goes and the call that goes there
+/// read one host; null for text that is not an absolute URL.
+fn url_parts(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let Some(parts) = call.opt_text(0).and_then(|text| moqui_lib::net::url_parts(&text)) else {
+        return Ok(Ret::Value(Value::Null));
+    };
+    let text = |part: Option<String>| part.map_or(Value::Null, Value::String);
+    let mut out = moqui_lib::object::ValueMap::default();
+    out.insert("scheme".to_string(), Value::String(parts.scheme));
+    out.insert("host".to_string(), text(parts.host));
+    let port = parts.port.map_or(Value::Null, |port| Value::I32(port.into()));
+    out.insert("port".to_string(), port);
+    out.insert("path".to_string(), Value::String(parts.path));
+    out.insert("query".to_string(), text(parts.query));
+    out.insert("userInfo".to_string(), text(parts.user_info));
+    Ok(Ret::from(Value::Map(out)))
 }
 
 fn safe_segment(call: &mut Call<'_>) -> Result<Ret, HostError> {

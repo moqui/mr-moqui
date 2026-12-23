@@ -10,8 +10,8 @@
 <!-- hemp: tools:outline/DefinitionEditor -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Definition" default-menu-include="false">
     <parameter name="definitionId"/><parameter name="definitionType"/><parameter name="leftVersion"/><parameter name="rightVersion"/>
-    <transition name="reference"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url(definitionType === 'panel' ? 'panel' : 'definition')}"/></transition>
-    <transition name="dashboard"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('dashboard')}"/></transition>
+    <transition name="reference" method="get"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url(definitionType === 'panel' ? 'panel' : 'definition')}"/></transition>
+    <transition name="dashboard" method="get"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('dashboard')}"/></transition>
     <transition name="save" method="post" authz-action="update">
         <actions><script><![CDATA[
             const body=JSON.parse(definitionJson || '{}')

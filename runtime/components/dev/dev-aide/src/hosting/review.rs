@@ -891,6 +891,11 @@ fn checkout_branch(parameters: &Parameters, number: &str) -> String {
         .unwrap_or_else(|| format!("mr/{number}"))
 }
 
+/// The first ten characters of a commit's id, as a message shows it.
+fn short_id(commit: &str) -> String {
+    commit.chars().take(10).collect()
+}
+
 /// What checking out a merge request means here: its code runs in this instance.
 pub const CHECKOUT_WARNING: &str = "This is someone else's code: the file watcher reloads it into this instance as it \
     is checked out, so its services, screens and scripts run here with your rights. Read the changes first.";
@@ -898,7 +903,9 @@ pub const CHECKOUT_WARNING: &str = "This is someone else's code: the file watche
 /// `checkout#MergeRequest`: `refs/merge-requests/<n>/head` of the hosted remote fetched into a local branch (`mr/<n>`
 /// by default) and switched to. A branch is never overwritten by force: a new branch is made from the head; the
 /// merge request's own `mr/<n>` takes a new head only when it has no commits of its own that the head lacks; any other
-/// branch that exists is refused. The answer warns that the code now runs here (hot reload).
+/// branch that exists is refused. With `headCommitId` (the head the page showed) only that commit is checked out: a
+/// head that moved since is refused, before any branch changes. The answer warns that the code now runs here (hot
+/// reload).
 fn checkout_merge_request(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -932,10 +939,25 @@ fn checkout_merge_request(
     let fetched =
         run_network_with(&context, root, &["fetch", "--", &hosted.remote, &source], None)?.checked("fetch")?;
     shown.push_str(&fetched.stderr);
+    // the commit fetched, by its id from here on: what was compared is what is checked out
+    let head = context
+        .git()
+        .read(&root.path, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?
+        .trim()
+        .to_string();
+    let expected = text(parameters, "headCommitId");
+    if !expected.is_empty() && !expected.eq_ignore_ascii_case(&head) {
+        return Err(LibError::new(format!(
+            "merge request !{number} is at {} now, not at {}: it has changed since you read it, so read its changes \
+             again, then check it out",
+            short_id(&head),
+            short_id(&expected)
+        )));
+    }
     if exists {
         let ahead = context
             .git()
-            .read(&root.path, &["rev-list", "--count", &format!("FETCH_HEAD..{local}")])
+            .read(&root.path, &["rev-list", "--count", &format!("{head}..{local}")])
             .map(|out| out.trim().to_string())
             .unwrap_or_default();
         if ahead != "0" {
@@ -949,25 +971,19 @@ fn checkout_merge_request(
             // the working tree's own changes are kept; a change that the new head touches stops it
             context
                 .git()
-                .run(&root.path, Mode::Write, &["reset", "--keep", "FETCH_HEAD"], &[], None)?
+                .run(&root.path, Mode::Write, &["reset", "--keep", &head], &[], None)?
                 .checked("reset --keep")?
         } else {
             context
                 .git()
-                .run(
-                    &root.path,
-                    Mode::Write,
-                    &["update-ref", &local, "FETCH_HEAD"],
-                    &[],
-                    None,
-                )?
+                .run(&root.path, Mode::Write, &["update-ref", &local, &head], &[], None)?
                 .checked("update-ref")?
         };
         shown.push_str(&moved.stdout);
     } else {
         let made = context
             .git()
-            .run(&root.path, Mode::Write, &["branch", &branch, "FETCH_HEAD"], &[], None)?
+            .run(&root.path, Mode::Write, &["branch", &branch, &head], &[], None)?
             .checked("branch")?;
         shown.push_str(&made.stderr);
     }
@@ -982,10 +998,11 @@ fn checkout_merge_request(
         &context,
         root,
         "checkout-merge-request",
-        json!({ "number": number, "branch": branch }),
+        json!({ "number": number, "branch": branch, "commit": head }),
     );
     let mut out = Parameters::new();
     out.insert("branch".into(), Value::string(branch));
+    out.insert("headCommitId".into(), Value::string(head));
     out.insert("output".into(), Value::string(shown));
     out.insert("warning".into(), Value::string(CHECKOUT_WARNING));
     // the file watcher reloads what changed; a changed entity or conf file still takes a restart

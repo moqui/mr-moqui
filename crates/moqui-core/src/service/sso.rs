@@ -63,6 +63,8 @@ use crate::user::session::{session_attribute, set_session_attribute};
 const ACCOUNT: &str = "moqui.security.UserAccount";
 
 const PENDING: &str = "moquiAuthFlowPending";
+/// The session attribute of the button on the page that asks first ([`asked_first`]): what it sends in `asked`.
+const ASKED: &str = "moquiAuthFlowAsked";
 const RETURN_TO: &str = "moquiAuthFlowReturnTo";
 const EXTERNAL_LOGOUT: &str = "moquiAuthFlowExternalLogout";
 const FLOW_ID: &str = "moquiAuthFlowId";
@@ -82,9 +84,48 @@ fn login_user(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
+    let ask = matches!(param_text(parameters, "askFirst").as_str(), "true" | "Y");
+    if ask && asked_first(parameters, facade, "/sso/login", &["authFlowId", "returnTo"]) {
+        return Ok(BTreeMap::new());
+    }
     // a browser's own login is no app's sign-in (sso_app.rs)
     set_session_attribute(super::sso_app::PENDING_APP, None);
     finish("org.moqui.sso.AuthServices.login#User", login(parameters, facade))
+}
+
+/// Whether this start was answered with a page that asks the user first (ASVS 7.6.2): one that another site made the
+/// browser send, or may have: over plain http a browser says nothing of it when that site suppresses the `Referer`. A
+/// provider the user is signed in at may answer with no question, so it would sign them in here with nothing they did.
+/// The page's button sends the start again, with `fields` of its parameters to `path` and, in `asked`, what this session
+/// alone knows. A flow that is not there is left to the start, which refuses it.
+pub(super) fn asked_first(
+    parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+    path: &str,
+    fields: &[&str],
+) -> bool {
+    let clicked = param_text(parameters, "asked");
+    if !clicked.is_empty() && session_attribute(ASKED).as_deref() == Some(clicked.as_str()) {
+        set_session_attribute(ASKED, None);
+        return false;
+    }
+    if !crate::web::current_request().is_some_and(|request| crate::web::may_be_another_sites(&request)) {
+        return false;
+    }
+    let Ok((flow, _)) = load_flow(facade, &param_text(parameters, "authFlowId")) else {
+        return false;
+    };
+    // with none the page asks again: it never lets a start through
+    let asked = crate::user::random_string(32).unwrap_or_default();
+    let mut fields: Vec<(&str, String)> = fields
+        .iter()
+        .map(|name| (*name, param_text(parameters, name)))
+        .filter(|(_, value)| !value.is_empty())
+        .collect();
+    set_session_attribute(ASKED, Some(&asked));
+    fields.push(("asked", asked));
+    super::sso_app::send_ask_page(&field(&flow, "description"), path, &fields);
+    true
 }
 
 /// `login#User` for an app's sign-in (`sso_app.rs`), which has checked and kept its own part first.
@@ -96,10 +137,13 @@ pub(super) fn login_user_for_app(
 }
 
 fn handle_callback(
-    _parameters: &BTreeMap<String, Value>,
+    parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    finish("org.moqui.sso.AuthServices.handle#Callback", callback(facade))
+    finish(
+        "org.moqui.sso.AuthServices.handle#Callback",
+        callback(parameters, facade),
+    )
 }
 
 fn logout_user(
@@ -153,6 +197,16 @@ fn base() -> String {
         .unwrap_or_default()
         .trim_end_matches('/')
         .to_string()
+}
+
+/// The address the provider of a flow sends the browser back to, registered there: one for each provider, so an answer
+/// says which one it is of ([`callback`]).
+fn callback_uri(auth_flow_id: &str) -> String {
+    format!(
+        "{}/sso/callback/{}",
+        base(),
+        crate::screen::encode_path_name(auth_flow_id)
+    )
 }
 
 fn field(row: &EntityValue, name: &str) -> String {
@@ -217,10 +271,14 @@ fn load_flow_as(
                 client_id: field(&row, "clientId"),
                 secret: field(&row, "secret"),
                 discovery_uri: field(&row, "discoveryUri"),
+                issuer: field(&row, "issuer"),
                 realm: field(&row, "realm"),
                 base_uri: field(&row, "baseUri"),
                 preferred_jws_algorithm,
                 use_nonce: field(&row, "useNonce") == "Y",
+                required_acr: field(&row, "requiredAcr"),
+                required_amr: field(&row, "requiredAmr"),
+                max_sign_in_minutes: field(&row, "maxSignInMinutes").parse().ok(),
                 apple_team_id: field(&row, "appleTeamId"),
                 apple_key_id: field(&row, "appleKeyId"),
             })
@@ -285,7 +343,7 @@ fn check_flow(
         )));
     }
     let auth_flow_id = param_text(parameters, "authFlowId");
-    let redirect_uri = format!("{}/sso/callback", base());
+    let redirect_uri = callback_uri(&auth_flow_id);
     let started = load_flow_as(facade, &auth_flow_id, true)
         .and_then(|(_, flow)| crate::sso::client()?.start(&flow, &redirect_uri));
     let mut out = BTreeMap::new();
@@ -317,7 +375,7 @@ fn login(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Result<
         Some(url) => set_session_attribute(RETURN_TO, Some(&url)),
         None => set_session_attribute(RETURN_TO, None),
     }
-    let redirect_uri = format!("{}/sso/callback", base());
+    let redirect_uri = callback_uri(&auth_flow_id);
     let started = crate::sso::client()?.start(&flow, &redirect_uri)?;
     // A re-authentication (check#RecentAuth) asks an OpenID provider to sign the user in again rather than answer from
     // its own session (OIDC `prompt=login`, and `max_age=0`, with which the ID token must carry `auth_time`); the
@@ -326,18 +384,86 @@ fn login(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Result<
     let pending = serde_json::json!({ "authFlowId": auth_flow_id, "pending": started.pending, "reauth": reauth,
         "startedAt": crate::user::now_millis() });
     set_session_attribute(PENDING, Some(&pending.to_string()));
-    let authorize_url = if reauth && matches!(flow.kind, FlowKind::Oidc(_)) {
-        let separator = if started.authorize_url.contains('?') { '&' } else { '?' };
-        format!("{}{separator}prompt=login&max_age=0", started.authorize_url)
-    } else {
-        started.authorize_url
-    };
+    let mut authorize_url = started.authorize_url;
+    if let FlowKind::Oidc(config) = &flow.kind {
+        for (name, value) in asked_of_provider(config, reauth) {
+            let separator = if authorize_url.contains('?') { '&' } else { '?' };
+            authorize_url = format!("{authorize_url}{separator}{name}={}", super::sso_app::percent(&value));
+        }
+    }
     crate::web::send_redirect(&authorize_url);
     Ok(())
 }
 
+/// What the authorization request asks an OpenID provider about the user's sign-in there: a new one for a
+/// re-authentication, else one no older than the flow allows, and of the strength it requires. What it answers is checked
+/// all the same ([`check_assurance`]).
+fn asked_of_provider(config: &crate::sso::OidcConfig, reauth: bool) -> Vec<(&'static str, String)> {
+    let mut asked = Vec::new();
+    if reauth {
+        asked.push(("prompt", "login".to_string()));
+        asked.push(("max_age", "0".to_string()));
+    } else if let Some(minutes) = config.max_sign_in_minutes {
+        asked.push(("max_age", minutes.saturating_mul(60).to_string()));
+    }
+    let acr = config.required_acr.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !acr.is_empty() {
+        asked.push(("acr_values", acr));
+    }
+    asked
+}
+
+/// Refuse a sign-in the provider did not make as the flow requires (ASVS 6.8.4): the ID token's `acr` not one of
+/// `requiredAcr`, its `amr` with none of `requiredAmr`, or its `auth_time` older than `maxSignInMinutes`. A claim that is
+/// required and missing is a refusal. OAuth has no such claims, and its flows no such settings.
+fn check_assurance(flow: &FlowConfig, profile: &SsoProfile, now: i64) -> Result<(), LibError> {
+    let FlowKind::Oidc(config) = &flow.kind else {
+        return Ok(());
+    };
+    let refuse = |what: String| Err(LibError::new(format!("AuthFlow {}: {what}", flow.auth_flow_id)));
+    let given = |name: &str| -> Vec<String> {
+        match profile.attributes.get(name) {
+            Some(Value::List(values)) => values.iter().map(to_plain_string).collect(),
+            Some(value) if !is_empty(value) => vec![to_plain_string(value)],
+            _ => Vec::new(),
+        }
+    };
+    for (claim, required) in [("acr", &config.required_acr), ("amr", &config.required_amr)] {
+        let values = given(claim);
+        if !required.trim().is_empty()
+            && !required
+                .split_whitespace()
+                .any(|one| values.iter().any(|value| value == one))
+        {
+            return refuse(format!(
+                "the provider signed the user in with {claim} {}, and one of {required} is required",
+                if values.is_empty() {
+                    "none".to_string()
+                } else {
+                    values.join(" ")
+                }
+            ));
+        }
+    }
+    if let Some(minutes) = config.max_sign_in_minutes {
+        let Some(at) = auth_time(profile) else {
+            return refuse("the provider did not say when the user signed in (no auth_time)".to_string());
+        };
+        if now - at > minutes.saturating_mul(60_000).saturating_add(AUTH_TIME_SKEW_MILLIS) {
+            return refuse(format!(
+                "the user signed in at the provider more than {minutes} minutes ago"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// `handle#Callback`: complete the flow the session started, sync the account, log in.
-fn callback(facade: &EntityFacade) -> Result<(), LibError> {
+///
+/// The session says which provider the browser was sent to, and the address the answer came to whose it is
+/// (`authFlowId`, [`callback_uri`]). An answer at another provider's address is refused before its code goes anywhere:
+/// a provider that sent the browser on to another one would else be given that one's code (ASVS 10.2.2).
+fn callback(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Result<(), LibError> {
     let stored = session_attribute(PENDING).ok_or_else(|| LibError::new("no SSO login is in progress"))?;
     // One callback per login: the state cannot be replayed.
     set_session_attribute(PENDING, None);
@@ -353,6 +479,15 @@ fn callback(facade: &EntityFacade) -> Result<(), LibError> {
         .and_then(serde_json::Value::as_str)
         .unwrap_or("")
         .to_string();
+    let answered = param_text(parameters, "authFlowId");
+    if answered != auth_flow_id {
+        return Err(LibError::new(format!(
+            "the browser was sent to the provider of AuthFlow {auth_flow_id} and came back at the address of another one \
+             ({}): register {} at the provider",
+            if answered.is_empty() { "none" } else { &answered },
+            callback_uri(&auth_flow_id)
+        )));
+    }
     let (flow_row, flow) = load_flow(facade, &auth_flow_id)?;
     // The OIDC and OAuth parameters only. `RelayState`, which Java takes as the return URL ahead of the session's, is
     // SAML's (not in this port), so a return URL is never taken from the callback's query.
@@ -408,6 +543,7 @@ fn sign_in(
         .clone()
         .filter(|name| !name.is_empty())
         .ok_or_else(|| LibError::new(format!("AuthFlow {auth_flow_id}: the provider gave no username")))?;
+    check_assurance(flow, profile, crate::user::now_millis())?;
     let username = sync_account(facade, flow_row, profile, &username)?;
     let authenticated_at = sign_in_time(flow, profile, reauth, started_at, crate::user::now_millis());
     if reauth && authenticated_at.is_none() {
@@ -524,6 +660,18 @@ fn note_linked(facade: &EntityFacade, flow_row: &EntityValue, flow: &FlowConfig,
     }
 }
 
+/// The ID token's `auth_time` in milliseconds.
+fn auth_time(profile: &SsoProfile) -> Option<i64> {
+    let seconds = profile
+        .attributes
+        .get("auth_time")
+        .map(to_plain_string)
+        .and_then(|text| text.trim().parse::<f64>().ok())
+        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)?;
+    #[allow(clippy::cast_possible_truncation)]
+    Some((seconds * 1000.0) as i64)
+}
+
 /// How long before the login request an ID token's `auth_time` may be and still answer a re-authentication (clock skew
 /// between the provider and this server).
 const AUTH_TIME_SKEW_MILLIS: i64 = 60_000;
@@ -546,14 +694,7 @@ fn sign_in_time(
     match &flow.kind {
         FlowKind::Oauth(config) => (reauth && config.reauth_prompts).then_some(now),
         FlowKind::Oidc(_) => {
-            let seconds = profile
-                .attributes
-                .get("auth_time")
-                .map(to_plain_string)
-                .and_then(|text| text.trim().parse::<f64>().ok())
-                .filter(|seconds| seconds.is_finite() && *seconds > 0.0)?;
-            #[allow(clippy::cast_possible_truncation)]
-            let at = ((seconds * 1000.0) as i64).min(now);
+            let at = auth_time(profile)?.min(now);
             if reauth && started_at.is_none_or(|started| at < started - AUTH_TIME_SKEW_MILLIS) {
                 return None;
             }

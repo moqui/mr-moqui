@@ -249,6 +249,7 @@ fn the_call_media_turn_and_sip_settings_apply_through_the_listeners_hook() {
         "rtp-host",
         "public-address",
         "domain",
+        "md5-digest",
     ] {
         assert_eq!(sip.attr_class(setting), LISTENERS, "{setting}");
     }

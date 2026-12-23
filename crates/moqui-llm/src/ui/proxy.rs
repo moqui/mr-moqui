@@ -153,7 +153,8 @@ pub fn read(
     })?;
     match output.status {
         200 => {}
-        409 => {
+        // a held write, or a transition that names its method and takes no GET
+        405 | 409 => {
             return Err(ReadError::new(
                 403,
                 format!("{bare} writes, and a canvas only reads; a write is a Mutation the user's click runs"),
