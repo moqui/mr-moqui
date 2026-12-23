@@ -38,7 +38,8 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - F6. A write may name the type of a key as a find does (`"weight:number-decimal"`): the value is checked against the type and stored in
   its one form. The services always write that way, from the definition.
 - F7. A copy of a record as the same kind (clone, from a template, split, the next of a recurring one, a renewal) carries its custom fields.
-  A record made from one of another kind (an invoice from an order, a task from a request) does not. Batch 11 brings the copies in line.
+  A record made from one of another kind (an invoice from an order, a task from a request) does not: carrying values
+  between kinds is for later ([Future-Plans](Future-Plans.md#custom-fields)). Batch 11 brings the copies in line.
 
 **Tasks**
 
