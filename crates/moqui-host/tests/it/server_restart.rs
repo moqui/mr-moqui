@@ -351,8 +351,8 @@ fn a_signal_during_a_restart_stops_the_server() {
 /// What the start's line of values in a format of Moqui Java says of them (`moqui_core::seal::v2_only`).
 const OLD_VALUES: &str = "in a format of Moqui Java";
 
-/// An upgrade of a server whose database holds a value in a format of Moqui Java, which is refused by default
-/// (`entity-facade@crypt-read-java`): the server starts and serves, and its log has an error that names the entity, the
+/// A server whose database holds a row copied from Moqui Java with its encrypted value as it was, a format refused by
+/// default (`entity-facade@crypt-read-java`): the server starts and serves, and its log has an error that names the entity, the
 /// setting and the rewrap; the value is still as it was stored (ASVS 11.3.1 to 11.3.3). A start with none says nothing
 /// ([`a_restart_runs_the_server_again`]). What a read of the value gives is `field_rw.rs`'s test.
 #[test]

@@ -610,6 +610,10 @@ and the admin shell off for everyone, each checked when a channel asks for it; t
 user. `ssh-server@login-dialog` is retired: a conf that sets it is
 refused at boot, naming `access` (`true` was `open`, `false` was `login`).
 
+SSH refuses a peer that knows only old algorithms: key exchange by `diffie-hellman-group14` or group exchange, or AES-CTR
+with a MAC that is not encrypt-then-MAC. That holds for the clients of this server and for the SFTP servers MR Moqui
+calls. OpenSSH from 6.5 (2014) and PuTTY from 0.68 (2017) connect.
+
 **The SMTP listener applies live** ([plan](../plans/archive/Runtime-Config.md), RC8). `smtp-server@enabled` starts and stops it
 while the server runs, and a new `listen-port`, `listen-host`, `protocol` (smtp or lmtp) or STARTTLS certificate
 (`starttls`, `tls-cert-file` and `tls-key-file`, or the `runtime/cert` one found by `hostname`) binds it again, new port
@@ -2036,10 +2040,6 @@ first. On a shared dev server it is used once an administrator sets `dev-aide@ag
 
 ### Upgrading
 
-SSH refuses a peer that knows only old algorithms: key exchange by `diffie-hellman-group14` or group exchange, or AES-CTR
-with a MAC that is not encrypt-then-MAC. It applies to clients of the SSH server and to the SFTP servers MR Moqui calls.
-OpenSSH since 6.5 (2014) and PuTTY since 0.68 (2017) connect; update an older client or server.
-
 A Constitution document customized before the revision of Nov 28, 2026 (`runtime/conf/Constitution.json`, or an
 organization's) keeps its old rule ids and holds on every rule; reset or edit it to take the groups and levels
 ([Constitution](ai/Constitution.md#which-document-applies)).
@@ -2073,12 +2073,6 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
    without which no repository row is written). New seed data is not
    loaded on its own. To load it, stop the server, run `cd /opt/moqui && sudo -u moqui ./moqui load types=seed`, and start it
    again. Leave out `seed-initial`, whose rows the deployment may have changed since.
-
-   A database that holds encrypted values in a format of Moqui Java (rows copied from a Java database, or a development
-   database older than December 2026) starts with an error that names them: they are refused by default and kept as they
-   are. Set `entity-facade@crypt-read-java` to true (`moqui_conf__entity_facade__crypt_read_java=true`), restart, run
-   `org.moqui.impl.EntityServices.rewrap#EncryptedFields` until it leaves none, then take the setting out and restart
-   ([Encrypted fields](dev/Moqui-Java-Migration.md#what-converts)). A value the server wrote itself is not affected.
 
    A development instance that had Dev AIDE before its workers (December 2026) loads their rules once, by their file, after that
    seed load: `./moqui load location=runtime/components/dev/dev-aide/data/DevAideWorkerData.xml`. Until then they have no tool, so
