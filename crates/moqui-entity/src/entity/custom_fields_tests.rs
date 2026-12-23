@@ -364,6 +364,10 @@ fn a_document_leaves_a_limited_field_out() {
             "oldValueText (moqui.entity.EntityAuditLog)"
         ]
     );
+    // of a field that is no custom field, as an order's changes of status, they stay
+    let logs = ["testId", "mediumLogs:newValueText", "shutLogs:newValueText"];
+    document("CfLogs", CUSTOM, &logs);
+    assert_eq!(omitted("CfLogs"), ["newValueText (moqui.entity.EntityAuditLog)"]);
 }
 
 /// The rows a search takes and their order say nothing of a limited value: a condition or an order on it is left out, and a

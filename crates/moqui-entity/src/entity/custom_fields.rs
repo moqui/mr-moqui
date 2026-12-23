@@ -430,6 +430,14 @@ pub fn is_limited(facade: &EntityFacade, entity_name: &str, field: &str) -> Resu
     }))
 }
 
+/// Whether a relationship to `related` with `key_values` reads the audit log of one field that is not a custom field.
+pub(super) fn audits_a_column(related: &str, key_values: &[moqui_db::model::KeyValue]) -> bool {
+    related == AUDIT_LOG
+        && key_values
+            .iter()
+            .any(|pair| pair.related == AUDIT_FIELD_NAME && !pair.value.starts_with(CUSTOM_FIELDS))
+}
+
 /// The entities, no views, that have `customFields` of their own: what a custom field may be of.
 #[must_use]
 pub fn entity_names(facade: &EntityFacade) -> Vec<String> {
@@ -731,26 +739,21 @@ struct AuditNames {
 
 /// The audit log's fields in `entity_name`: `EntityAuditLog`, or a view that has it, through views of views.
 fn audit_names(facade: &EntityFacade, entity_name: &str, depth: u32) -> Option<AuditNames> {
-    let view = facade
-        .with_entity(entity_name, |entity, _, _| {
-            Ok(if entity.is_view {
-                Err(entity.clone())
-            } else {
-                Ok(entity.full_name == AUDIT_LOG)
-            })
-        })
-        .ok()?;
-    let view = match view {
-        Ok(true) => {
-            return Some(AuditNames {
+    let found = facade.with_entity(entity_name, |entity, _, _| {
+        Ok(if entity.is_view {
+            view_audit_names(facade, entity, depth)
+        } else {
+            (entity.full_name == AUDIT_LOG).then(|| AuditNames {
                 entity: Some(AUDIT_ENTITY_NAME.to_string()),
                 field: Some(AUDIT_FIELD_NAME.to_string()),
                 values: AUDIT_VALUES.iter().map(|name| (*name).to_string()).collect(),
             })
-        }
-        Ok(false) => return None,
-        Err(view) => view,
-    };
+        })
+    });
+    found.ok().flatten()
+}
+
+fn view_audit_names(facade: &EntityFacade, view: &EntityDefinition, depth: u32) -> Option<AuditNames> {
     if depth > MAX_VIEW_DEPTH {
         return None;
     }
@@ -792,22 +795,16 @@ enum Origin {
 /// The fields of `entity_name` that hold custom fields, for a view each alias that reads one, through views of views.
 fn origins(facade: &EntityFacade, entity_name: &str, depth: u32) -> Vec<(String, Origin)> {
     let found = facade.with_entity(entity_name, |entity, _, _| {
-        if !entity.is_view {
-            let has = entity.is_json_field(CUSTOM_FIELDS);
-            return Ok(Err(if has {
-                vec![(CUSTOM_FIELDS.to_string(), Origin::Document(entity.full_name.clone()))]
-            } else {
-                Vec::new()
-            }));
-        }
-        Ok(Ok(entity.clone()))
+        Ok(if entity.is_view {
+            view_origins(facade, entity, depth)
+        } else if entity.is_json_field(CUSTOM_FIELDS) {
+            vec![(CUSTOM_FIELDS.to_string(), Origin::Document(entity.full_name.clone()))]
+        } else {
+            Vec::new()
+        })
     });
-    match found {
-        Ok(Ok(view)) => view_origins(facade, &view, depth),
-        Ok(Err(fields)) => fields,
-        // an entity that does not resolve has none here; its find fails on its own
-        Err(_) => Vec::new(),
-    }
+    // an entity that does not resolve has none here; its find fails on its own
+    found.unwrap_or_default()
 }
 
 fn view_origins(facade: &EntityFacade, view: &EntityDefinition, depth: u32) -> Vec<(String, Origin)> {

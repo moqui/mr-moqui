@@ -75,6 +75,17 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- records that are written with it, under it -->
         <relationship type="many" title="Like" related="moqui.test.TestCustom" short-alias="likes">
             <key-map field-name="testId" related="testMedium"/></relationship>
+        <!-- its changes of one field, as an order has those of its status, and of a custom field -->
+        <relationship type="many" title="Medium" related="moqui.entity.EntityAuditLog" short-alias="mediumLogs">
+            <key-map field-name="testId" related="pkPrimaryValue"/>
+            <key-value related="changedEntityName" value="moqui.test.TestCustom"/>
+            <key-value related="changedFieldName" value="testMedium"/>
+        </relationship>
+        <relationship type="many" title="Shut" related="moqui.entity.EntityAuditLog" short-alias="shutLogs">
+            <key-map field-name="testId" related="pkPrimaryValue"/>
+            <key-value related="changedEntityName" value="moqui.test.TestCustom"/>
+            <key-value related="changedFieldName" value="customFields.shut"/>
+        </relationship>
     </entity>
     <entity entity-name="TestCustomLocked" package="moqui.test" custom-fields="true" optimistic-lock="true">
         <field name="testId" type="id" is-pk="true"/>
