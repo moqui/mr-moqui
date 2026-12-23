@@ -645,6 +645,35 @@ interface EntityDataLoader {
 
 // ---- server ec: the facade surface ----
 
+/** A custom field defined for an entity (docs/data/Custom-Fields.md), as `ec.entity.getCustomFields` answers it. */
+interface MoquiCustomField {
+    customFieldId: string;
+    /** `customFields.weight`: its name in forms, finds and rows. */
+    name: string;
+    key: string;
+    /** `weight:number-decimal`: the key as a write names it. */
+    typedKey: string;
+    label: string;
+    help: string | null;
+    /** An enumeration of CustomFieldType, such as `CftDecimal`. */
+    type: string;
+    required: boolean;
+    defaultValue: string | null;
+    minValue: string | null;
+    maxValue: string | null;
+    maxLength: number | null;
+    showInList: boolean;
+    isFilter: boolean;
+    isIndexed: boolean;
+    typeFieldName: string | null;
+    recordTypes: string[];
+    screens: string[];
+    options: { value: string; label: string; ended: boolean }[];
+    mayChange: boolean;
+    ended: boolean;
+    record: { entityName: string; text: string } | null;
+}
+
 interface MoquiEntityFacade {
     find<N extends (keyof MoquiEntityMap & string) | (string & {})>(entityName: N): EntityFind<N>;
     makeValue<N extends (keyof MoquiEntityMap & string) | (string & {})>(entityName: N): EntityValue<N>;
@@ -682,6 +711,15 @@ interface MoquiEntityFacade {
      * service with `transaction="ignore"` registered on commit.
      */
     addJsonKeyIndex(entityName: string, fieldName: string): boolean;
+    /** MR Moqui: the custom fields defined for an entity that the user sees, in the order they are shown. */
+    getCustomFields(entityName: string): MoquiCustomField[];
+    /** MR Moqui: the entities that have `customFields`, no views: what a custom field may be of. */
+    getCustomFieldEntityNames(): string[];
+    /**
+     * MR Moqui: a condition for a find of EntityAuditLog that leaves out the changes of the custom fields the user does
+     * not see; null when they see them all.
+     */
+    customFieldAuditCondition(entityName: string | string[]): EntityCondition | null;
     /** MR Moqui: drop the index `addJsonKeyIndex` made; true when it is gone. An error with a transaction open. */
     dropJsonKeyIndex(entityName: string, fieldName: string): boolean;
     /** The time zone of the database timestamps: UTC. Accepted and ignored as the fourth argument of `ec.l10n.format`. */

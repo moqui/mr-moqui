@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- For moqui test runs only (docs/Build-Test.md, "Files and order"): the CustomFields spec's app root, whose shell-providers
+    name the screens a user manages the custom fields of (test/screen/CustomFieldsApp.xml), and the services it calls. -->
+<moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
+    <screen-facade>
+        <screen location="component://webroot/screen/webroot/apps.xml">
+            <subscreens-item name="customFieldsTest" menu-title="Custom fields test" menu-index="99"
+                    location="component://tools/test/screen/CustomFieldsApp.xml"/>
+        </screen>
+    </screen-facade>
+    <service-facade>
+        <service-file location="component://tools/test/service/org/moqui/customfieldtest/CustomFieldTestServices.xml"/>
+    </service-facade>
+</moqui-conf>

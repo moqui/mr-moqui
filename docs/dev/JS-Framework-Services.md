@@ -239,6 +239,20 @@ Form responses, database forms and scheduled screen renders.
 
 The other DbForm services (`create#DbFormField`, `update#DbFormField`, `end#DbFormField`, `create#DbFormFieldSuccessor`, `store#DbFormFieldDependency`, ...) are what the form editor calls ([Db-Forms](../ui/Db-Forms.md)).
 
+### CustomFieldServices
+
+Custom field definitions and the values of a record ([Custom-Fields](../data/Custom-Fields.md#who-defines-a-field)).
+
+| Service | |
+|---|---|
+| `find#CustomField` | `customFieldId`, `entityName`, `screenPath`, `appPath`, `text`, `includeEnded` → `fieldList`, `entityList`, `typeFieldList`, `screenList`, `groupList`, `mayShare`: what the user may define, and what a new field may be made of |
+| `store#CustomField` | `customFieldId`, `revision`, the fields of `CustomField`, `options`, `screens`, `recordTypes`, `userGroups` → `customFieldId` |
+| `end#CustomField` | `customFieldId*`, `restore` |
+| `get#CustomFieldValues` | `entityName*`, `primaryKey`, `recordType`, `screenPath`, `includeEnded` → `fieldList`: a record's custom fields that the user sees, or a new record's with their defaults. Only for services: it does not check the record |
+| `store#CustomFieldValues` | `entityName*`, `primaryKey*`, `values`, `screenPath`, `isCreate`, `lastUpdatedStamp` → `changedNames`: checks the values against the definitions and stores them. Only for services: it does not check the record |
+
+Interface to implement: `get#ManagedScreens` (→ `screenList`, `groupList`), a `custom-field-screens` provider of an app: the screens whose custom fields the user manages, and the groups a field may be limited to.
+
 ### PrintServices, ImageServices
 
 | Service | |

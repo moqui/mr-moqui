@@ -66,6 +66,15 @@ pub(super) static PATHS: &[Path] = &[
     Path::function("ec.entity.vectorBacklog", &super::vectors::VECTOR_BACKLOG),
     Path::function("ec.entity.addJsonKeyIndex", &ADD_JSON_KEY_INDEX),
     Path::function("ec.entity.dropJsonKeyIndex", &DROP_JSON_KEY_INDEX),
+    Path::function("ec.entity.getCustomFields", &super::custom_fields::GET_CUSTOM_FIELDS),
+    Path::function(
+        "ec.entity.getCustomFieldEntityNames",
+        &super::custom_fields::ENTITY_NAMES,
+    ),
+    Path::function(
+        "ec.entity.customFieldAuditCondition",
+        &super::custom_fields::AUDIT_CONDITION,
+    ),
     Path::object("ec.entity.conditionFactory", &super::conditions::CONDITION_FACTORY),
 ];
 

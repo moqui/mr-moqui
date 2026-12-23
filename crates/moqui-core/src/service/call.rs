@@ -791,6 +791,12 @@ fn sync_input(
     let Some(def) = def else {
         return Err(Error::new(format!("Service {name} not found")));
     };
+    if def.internal && !command {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::Unauthorized,
+            format!("Service {} is internal: only another service calls it", def.name),
+        ));
+    }
     let _profile = crate::telemetry::profile::operation(&def.name);
     super::coverage::record(&def.name);
     // Java's `currentParameters`: what a pre-validate rule sets is what is validated.
@@ -1708,12 +1714,18 @@ impl ToolService {
     ///
     /// # Errors
     ///
-    /// Returns an error when no service has that name, or it is an interface.
+    /// Returns an error when no service has that name, or it is an interface or internal.
     pub fn of(name: &str) -> Result<Self, Error> {
         let def = resolve(&canonical(name), current_facade().as_ref())?;
         if def.kind == ServiceKind::Interface {
             return Err(Error::new(format!(
                 "{} is an interface service, which cannot run",
+                def.name
+            )));
+        }
+        if def.internal {
+            return Err(Error::new(format!(
+                "{} is internal: only another service calls it",
                 def.name
             )));
         }

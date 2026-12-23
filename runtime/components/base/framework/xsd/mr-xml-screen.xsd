@@ -767,6 +767,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element ref="chat-calendar"/>
             <xs:element ref="shell-indicator"/>
             <xs:element ref="fill-source"/>
+            <xs:element ref="custom-field-screens"/>
         </xs:choice>
     </xs:complexType></xs:element>
     <xs:attributeGroup name="provider-attributes">
@@ -836,6 +837,12 @@ along with this software (see the LICENSE.md file). If not, see
         that the user may see; given partyId, that one record, or none when the user may not see it. Each record
         {partyId, label, fullName, organization, email, phone, address1, address2, city, region, postalCode, country,
         countryCode}. With no provider only the user's own account (name and email) is offered.</xs:documentation></xs:annotation></xs:element>
+    <xs:element name="custom-field-screens" type="provider-type"><xs:annotation><xs:documentation>The screens of the app whose
+        custom fields the current user manages (org.moqui.impl.CustomFieldServices.get#ManagedScreens, called by
+        find#CustomField and store#CustomField): screenList, each {screenPath, label, entityNames}, and groupList, the groups
+        {userGroupId, label} a field on them may be limited to. It checks that the user manages the app's settings, and
+        answers nothing when they do not. With no provider only a holder of CUSTOM_FIELD_ADMIN defines
+        fields.</xs:documentation></xs:annotation></xs:element>
 
     <!-- ================ Declared actions and panels ================ -->
     <xs:attributeGroup name="ext-item-attributes">

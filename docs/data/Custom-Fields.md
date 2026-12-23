@@ -273,8 +273,62 @@ A key with no definition is seen by the holders of `CUSTOM_FIELD_ADMIN` alone, a
 left out, the server logs a warning with the entity and the key: values loaded before their definition show again once there
 is one.
 
-In Rust, `moqui_entity::entity::custom_fields` answers who sees and changes a field: `custom_field_access(facade, entity)` for a record's
-`customFields`, and `sensitive::generic_access` for any field, a view's aliases among them.
+### Who defines a field
+
+`org.moqui.impl.CustomFieldServices` makes and changes definitions:
+
+| Service | |
+|---|---|
+| `find#CustomField` | The fields the user may see the definition of, each with `mayEdit`, and the records, screens and groups a field may have |
+| `store#CustomField` | Makes a field, or changes one. What is wrong is an error of its field |
+| `end#CustomField` | Ends a field, or brings one back with `restore`. Nothing is deleted |
+
+- **`CUSTOM_FIELD_ADMIN`** (granted to `ADMIN`) defines any field, and is needed for one that is on every screen. It shows
+  no value of a field limited to groups the holder is not in: being in the group does, and a change of a group's members is
+  audited.
+- **A manager of an app's screens** defines the fields that are on those screens alone. An app says which they are with a
+  provider in its root screen, whose service implements `get#ManagedScreens`: it checks that the user manages the app's
+  settings, and answers the screens they may open and the groups a field may be limited to.
+
+  ```xml
+  <shell-providers><custom-field-screens name="shop.fields" service="shop.SettingServices.get#ManagedScreens"/></shell-providers>
+  ```
+
+  A save asks again, for the screens the field has and the ones it is given: an app cannot take over another app's field.
+
+What stays as it is made: the entity and the key always, the type once a record has the key. An option left out of the list
+goes when no record has it and ends when one does. A label, a help text, an option and a default may not have `${` in them, as
+they are attributes of a form. A field that a data document has cannot be limited to groups.
+
+An index of a field (`isIndexed`) is made on commit, dropped when the field ends or is no longer indexed, and made again when
+it comes back. One the database does not make is logged, and finds work without it.
+
+### The values of a record
+
+Two `internal` services read and store a record's values by the definitions. **Neither checks the record: the service that
+calls them has**, so [only a service may call them](../logic/Services.md#a-service-that-only-services-call).
+
+```xml
+<!-- in a service that has checked that the user may change the task -->
+<service-call name="org.moqui.impl.CustomFieldServices.store#CustomFieldValues" out-map="context"
+        in-map="{entityName: 'mantle.work.effort.WorkEffort', primaryKey: {workEffortId}, values: parameters, screenPath}"/>
+```
+
+- **`store#CustomFieldValues`** takes from `values` what a form posts (`customFields.weight`) and a map `customFields`, and
+  leaves any other name alone, so a service may pass all of its parameters. It stores the values that are given and answers
+  the `changedNames`. An empty value removes the key. When one is refused, each has its error, on its field, and nothing is
+  stored. A field the user may not change has the error of one that is not there.
+- `isCreate` is for a new record: a required field of the `screenPath` must be given, and a field that is not given gets its
+  default. Without it a required field may be left out, but not emptied.
+- Call it after the record's own fields are stored: the record's type says which fields it has.
+- **`get#CustomFieldValues`** answers `fieldList`: `name`, `key`, `label`, `help`, `type`, `required`, `mayChange`, `value`,
+  `text` (the value as shown) and `options`, of the fields the user sees. Without a `primaryKey` it answers a new record's.
+
+A script reads the definitions with [`ec.entity.getCustomFields`](../dev/JS-Core-API.md#entity-definitions-and-admin-calls),
+and an audit list leaves the changes of limited fields out with `ec.entity.customFieldAuditCondition`.
+
+In Rust, `moqui_entity::entity::custom_fields` answers who sees and changes a field: `custom_field_access(facade, entity)`
+for a record's `customFields`, and `sensitive::generic_access` for any field, a view's aliases among them.
 
 ## Tests
 

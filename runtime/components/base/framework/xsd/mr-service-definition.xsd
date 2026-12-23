@@ -129,6 +129,12 @@ along with this software (see the LICENSE.md file). If not, see
                     not automatically remove unspecified parameters.</xs:documentation></xs:annotation>
             </xs:attribute>
 
+            <xs:attribute name="internal" type="boolean" default="false">
+                <xs:annotation><xs:documentation>If true only the body of another service calls the service, which has
+                    checked what this one does not, such as whether the user may change the record. Refused from a screen
+                    or its transition, a REST path, Tools › Service Run, a job and a script outside a service, for an
+                    administrator too, and never an agent's or MCP tool. No Java counterpart.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="no-remember-parameters" type="boolean" default="false">
                 <xs:annotation><xs:documentation>
                     If true do not remember parameters in ArtifactExecutionFacade history and stack, important for service calls

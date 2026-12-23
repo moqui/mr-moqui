@@ -1015,6 +1015,46 @@ fn an_interface_service_is_an_error_before_it_runs() {
     assert!(ctx.message().errors().is_empty(), "{:?}", ctx.message().errors());
 }
 
+/// An internal service runs for another service and for nothing else: a call of a request, of a screen, of a job and of an
+/// agent's tool are all the outermost call.
+#[test]
+fn an_internal_service_runs_for_another_service_alone() {
+    let path = write_fixture(
+        "internal",
+        r#"<services>
+                <service verb="read" noun="Unchecked" internal="true">
+                    <out-parameters><parameter name="found"/></out-parameters>
+                    <actions><set field="found" value="yes"/></actions>
+                </service>
+                <service verb="read" noun="Checked">
+                    <out-parameters><parameter name="found"/></out-parameters>
+                    <actions><service-call name="read#Unchecked" out-map="context"/></actions>
+                </service>
+                <service verb="read" noun="Scripted">
+                    <out-parameters><parameter name="found"/></out-parameters>
+                    <actions><script>found = ec.service.sync().name("read#Unchecked").requireNewTransaction(true).call().found</script></actions>
+                </service>
+            </services>"#,
+    );
+    let ctx = ExecutionContextFactory::test_context();
+    ctx.factory().set_entity(crate::testing::open());
+    let _entered = ctx.enter();
+    crate::service::lint(std::slice::from_ref(&path)).unwrap();
+    let _authz = ctx.disable_authz();
+    let refused = [
+        sync("read#Unchecked", &BTreeMap::new()).unwrap_err(),
+        super::ToolService::of("read#Unchecked").err().unwrap(),
+        crate::script::run_script("ec.service.sync().name('read#Unchecked').call()").unwrap_err(),
+    ];
+    for err in refused {
+        assert!(err.message().contains("is internal"), "{err}");
+    }
+    for name in ["read#Checked", "read#Scripted"] {
+        let out = sync(name, &BTreeMap::new()).unwrap();
+        assert_eq!(out.get("found").and_then(Value::as_str), Some("yes"), "{name}");
+    }
+}
+
 #[test]
 fn parameters_are_converted_then_checked_and_defaults_apply() {
     let path = write_fixture(

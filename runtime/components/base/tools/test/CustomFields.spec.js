@@ -1,0 +1,255 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+// The custom fields defined for an entity (org.moqui.impl.CustomFieldServices, docs/data/Custom-Fields.md): who defines
+// what, the checks of a definition and of a value, and that only a service calls the value services. The test app
+// (test/screen/CustomFieldsApp.xml, test/MoquiConf.xml) manages one screen for the users of CUSTOM_FIELD_TEST.
+// Run: ./moq test tools --spec CustomFields
+const ENTITY = "moqui.test.TestCustomLocked"
+const HERE = "customFieldsTest/Record"
+const SERVICES = "org.moqui.impl.CustomFieldServices."
+const TEST = "org.moqui.customfieldtest.CustomFieldTestServices."
+const PASSWORD = "Custom-fields-9!"
+
+function sys(run) {
+    ec.artifactExecution.disableAuthz()
+    try { return run() } finally { ec.artifactExecution.enableAuthz() }
+}
+// a call's result and its errors, by field for the ones of a field
+function attempt(name, parameters) {
+    ec.message.pushErrors()
+    try {
+        const out = sys(() => ec.service.sync().name(name).parameters(parameters).requireNewTransaction(true).call()) || {}
+        const fields = Object.fromEntries(ec.message.validationErrors.map(error => [error.field, error.message]))
+        return Object.assign({errors: ec.message.errors.join(" | "), fields}, out)
+    } catch (error) {
+        return {errors: String(error.message ?? error), fields: {}}
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
+    }
+}
+const define = fields => attempt(SERVICES + "store#CustomField", Object.assign({entityName: ENTITY, screens: [HERE]}, fields))
+const ids = {}
+const make = (name, fields) => {
+    const made = define(fields)
+    if (made.errors) throw new Error(`${name}: ${made.errors}`)
+    ids[name] = made.customFieldId
+}
+const stored = id => sys(() => ec.entity.find("moqui.entity.CustomField").condition("customFieldId", id).one())
+const record = testId => sys(() => ec.entity.find(ENTITY).condition("testId", testId).one())
+const save = (testId, values, more) => attempt(TEST + "store#Record", Object.assign({testId, values, screenPath: HERE}, more))
+const shown = (testId, more) => attempt(TEST + "get#Record", Object.assign({testId, screenPath: HERE}, more)).fieldList
+const dueIndexes = () => {
+    const {tableName, groupName} = ec.entity.getEntityDefinition(ENTITY)
+    return sys(() => ec.entity.runSqlStatement(groupName || "transactional", `SELECT indexname FROM pg_indexes WHERE lower(tablename) = lower('${
+        tableName.replace(/.*\./, "").replace(/"/g, "")}') AND indexdef LIKE '%due%'`, 9)).records.length
+}
+// the index is made and dropped after the commit, on another thread
+function waitForIndexes(count) {
+    const until = Date.now() + 5000
+    while (dueIndexes() !== count && Date.now() < until) sleep(20)
+    return dueIndexes()
+}
+const asUser = (username, run) => {
+    logout(); login(username, PASSWORD)
+    try { return run() } finally { logout(); login("john.doe") }
+}
+
+spec({
+    setupSpec() {
+        login("john.doe")
+        sys(() => {
+            const make = (entity, fields) => ec.entity.makeValue(entity).setAll(fields).createOrUpdate()
+            make("moqui.security.UserGroup", {userGroupId: "CUSTOM_FIELD_TEST", description: "Testers"})
+            make("moqui.security.ArtifactGroup", {artifactGroupId: "CUSTOM_FIELD_TEST", description: "Custom fields test"})
+            make("moqui.security.ArtifactGroupMember", {artifactGroupId: "CUSTOM_FIELD_TEST", artifactTypeEnumId: "AT_XML_SCREEN",
+                artifactName: "component://tools/test/screen/CustomFieldsApp.xml", inheritAuthz: "Y"})
+            make("moqui.security.ArtifactAuthz", {artifactAuthzId: "CUSTOM_FIELD_TEST", userGroupId: "CUSTOM_FIELD_TEST",
+                artifactGroupId: "CUSTOM_FIELD_TEST", authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"})
+            for (const username of ["cf.manager", "cf.other"]) {
+                make("moqui.security.UserAccount", {userId: username, username, userFullName: `${username} full`})
+                ec.service.sync().name("org.moqui.impl.UserServices.update#PasswordInternal")
+                    .parameters({userId: username, newPassword: PASSWORD, newPasswordVerify: PASSWORD}).call()
+            }
+            make("moqui.security.UserGroupMember", {userGroupId: "CUSTOM_FIELD_TEST", userId: "cf.manager", fromDate: "2020-01-01 00:00:00"})
+            for (const testId of ["CF1", "CF2"]) make(ENTITY, {testId, testTypeEnumId: testId === "CF1" ? "CftText" : "CftDate"})
+        })
+    }
+})
+
+feature("an administrator defines a field of each kind, and a definition that cannot be is refused by field", {
+    when() {
+        make("weight", {label: "Weight", fieldTypeEnumId: "CftDecimal", minValue: "0.5", maxValue: "100", isRequired: "Y", sequenceNum: 1})
+        make("severity", {label: "How severe?", fieldTypeEnumId: "CftChoice", sequenceNum: 2, defaultValue: "low",
+            options: [{label: "Low"}, {label: "High"}, {optionValue: "V.H", label: "Very high"}]})
+        make("tags", {label: "Tags", fieldTypeEnumId: "CftChoices", sequenceNum: 3, options: [{label: "Red"}, {label: "Blue"}]})
+        make("seen", {label: "Seen", fieldTypeEnumId: "CftDateTime", sequenceNum: 4})
+        make("due", {label: "Due", fieldTypeEnumId: "CftDate", minValue: "2026-01-01", sequenceNum: 5, isIndexed: "Y"})
+        make("link", {label: "Link", fieldTypeEnumId: "CftLink", sequenceNum: 6})
+        make("owner", {label: "Owner", fieldTypeEnumId: "CftUser", sequenceNum: 7})
+        make("typed", {label: "For texts", fieldKey: "typed", fieldTypeEnumId: "CftText", maxLength: 5, isRequired: "Y", sequenceNum: 8,
+            typeFieldName: "testTypeEnumId", recordTypes: ["CftText"]})
+        make("elsewhere", {label: "Elsewhere", fieldTypeEnumId: "CftText", isRequired: "Y", screens: ["other/Screen"], sequenceNum: 9})
+        make("shared", {label: "Everywhere", fieldTypeEnumId: "CftInteger", screens: [], sequenceNum: 10})
+        const wrong = {label: "Weight ${ec}", fieldKey: "Bad", fieldTypeEnumId: "CftInteger", minValue: "9", maxValue: "2", defaultValue: "x",
+            limitToGroups: "Y", typeFieldName: "testMedium", recordTypes: ["CftText"]}
+        return {wrong: define(wrong).fields, again: define({label: "Weight", fieldTypeEnumId: "CftText"}).fields,
+            list: define({label: "List", fieldTypeEnumId: "CftChoice", options: [{optionValue: "a b", label: "A"}]}).fields,
+            entity: define({entityName: "moqui.basic.Enumeration", label: "X", fieldTypeEnumId: "CftText"}).fields,
+            severity: stored(ids.severity), weight: stored(ids.weight)}
+    },
+    then({wrong, again, list, entity, severity, weight}) {
+        Object.keys(wrong).sort().join() == "defaultValue,fieldKey,label,maxValue,typeFieldName,userGroups"
+        again.fieldKey.includes("another key")
+        "options" in list
+        "entityName" in entity
+        severity.fieldKey == "howSevere" && severity.defaultValue == "low"
+        weight.minValue == "0.5"
+    }
+})
+
+feature("values are checked by field, and nothing is stored while one is refused", {
+    when() {
+        const bad = save("CF1", {"customFields.weight": "0.1", "customFields.howSevere": "none", "customFields.tags": ["red", "green"],
+            "customFields.seen": "soon", "customFields.due": "2025-12-31", "customFields.link": "javascript:alert(1)", "customFields.owner": "nobody.here",
+            "customFields.typed": "too long", "customFields.nothing": "x", testMedium: "left alone"}).fields
+        const untouched = record("CF1").customFields
+        const good = save("CF1", {"customFields.weight": "2.50", customFields: {howSevere: "V.H", tags: "red,blue"}, "customFields.due": "2026-12-31",
+            "customFields.seen": "2026-12-31T10:00:00+02:00", "customFields.owner": "cf.manager", "customFields.typed": "abc"})
+        const again = save("CF1", {"customFields.weight": "2.5", "customFields.tags": "", "customFields.owner": null})
+        return {bad, untouched, good, again, now: record("CF1").customFields, emptied: save("CF1", {"customFields.weight": ""}).fields,
+            fields: shown("CF1"), other: save("CF2", {"customFields.typed": "abc"}).fields}
+    },
+    then({bad, untouched, good, again, now, emptied, fields, other}) {
+        Object.keys(bad).map(name => name.substring(13)).sort().join() == "due,howSevere,link,nothing,owner,seen,tags,typed,weight"
+        bad["customFields.due"] == "At least 2026-01-01"
+        untouched == null
+        good.errors == "" && good.changedNames.length == 7
+        again.changedNames.sort().join() == "customFields.owner,customFields.tags"
+        Object.keys(now).sort().map(key => now[key]).join() == "2026-12-31,V.H,2026-12-31T08:00:00.000Z,abc,2.5"
+        emptied["customFields.weight"].includes("required")
+        fields.map(field => field.key).join() == "weight,howSevere,tags,seen,due,link,owner,typed,everywhere"
+        fields[4].text == "2026-12-31"
+        fields[1].text == "Very high" && fields[1].options.length == 3
+        "customFields.typed" in other
+    }
+})
+
+feature("a new record gets the defaults, and what its screen requires must be given", {
+    when() {
+        return {missing: save("CF2", {}, {isCreate: true}).fields, blankForm: shown(null, {recordType: "CftDate"}),
+            made: save("CF2", {"customFields.weight": 3}, {isCreate: true}), now: record("CF2").customFields}
+    },
+    then({missing, blankForm, made, now}) {
+        // the field for another type of record, and the one of another screen, are not asked for
+        Object.keys(missing).join() == "customFields.weight"
+        !blankForm.some(field => field.key == "typed")
+        blankForm[1].value == "low"
+        made.errors == "" && now.howSevere == "low"
+    }
+})
+
+feature("with values, the type stays, an option left out ends, and an ended field keeps its values and can come back", {
+    when() {
+        const type = define({customFieldId: ids.weight, fieldTypeEnumId: "CftText"}).fields
+        const freed = define({customFieldId: ids.link, fieldTypeEnumId: "CftText"}).errors
+        const options = define({customFieldId: ids.severity, options: [{optionValue: "low", label: "Low"}]})
+        const rows = sys(() => ec.entity.find("moqui.entity.CustomFieldOption").condition("customFieldId", ids.severity).list()
+            .map(row => `${row.optionValue}${row.thruDate ? " ended" : ""}`).sort())
+        const kept = shown("CF1").find(field => field.key == "howSevere")
+        const again = [save("CF1", {"customFields.howSevere": "V.H"}).errors, save("CF2", {"customFields.howSevere": "V.H"}).errors]
+        attempt(SERVICES + "end#CustomField", {customFieldId: ids.weight})
+        const ended = {fields: shown("CF1").map(field => field.key), all: shown("CF1", {includeEnded: true})[0], set: save("CF1", {"customFields.weight": 4}).fields,
+            value: record("CF1").customFields.weight}
+        attempt(SERVICES + "end#CustomField", {customFieldId: ids.weight, restore: true})
+        // the index of a field goes when it ends or is no longer indexed, and is made again when it comes back
+        const indexes = [waitForIndexes(1)]
+        attempt(SERVICES + "end#CustomField", {customFieldId: ids.due})
+        indexes.push(waitForIndexes(0))
+        attempt(SERVICES + "end#CustomField", {customFieldId: ids.due, restore: true})
+        indexes.push(waitForIndexes(1))
+        define({customFieldId: ids.due, isIndexed: "N"})
+        indexes.push(waitForIndexes(0))
+        const found = () => attempt(SERVICES + "find#CustomField", {customFieldId: ids.severity})
+        const {revision} = found().fieldList[0]
+        const kinds = found().typeFieldList.map(field => `${field.name} ${field.values.some(item => item.value === "CftText")}`)
+        // a change of the options alone is one of the field
+        const saves = ["Lowest", "Low"].map(label => define({customFieldId: ids.severity, revision, options: [{optionValue: "low", label}]}).errors)
+        return {type, freed, options, rows, kept, again, ended, back: shown("CF1")[0].text, indexes, kinds, saves}
+    },
+    then({type, freed, options, rows, kept, again, ended, back, indexes, kinds, saves}) {
+        "fieldTypeEnumId" in type
+        freed == "" && options.errors == ""
+        rows.join() == "V.H ended,low"
+        kept.text == "Very high" && kept.options.length == 1
+        again[0] == "" && again[1] != ""
+        !ended.fields.includes("weight") && ended.all.value == "2.5" && !ended.all.mayChange
+        "customFields.weight" in ended.set && ended.value == "2.5"
+        back == "2.5"
+        indexes.join() == "1,0,1,0"
+        kinds.join() == "testTypeEnumId true"
+        saves[0] == "" && saves[1].includes("changed this field")
+    }
+})
+
+feature("a manager of one app defines fields of its screens alone, and limits one to a group the app offers", {
+    when() {
+        const limited = {label: "Private", fieldTypeEnumId: "CftText", limitToGroups: "Y", userGroups: [{userGroupId: "CUSTOM_FIELD_TEST", mayChange: "Y"}], sequenceNum: 11}
+        const manager = asUser("cf.manager", () => {
+            const found = attempt(SERVICES + "find#CustomField", {})
+            make("private", limited)
+            return {found, shared: define({label: "All", fieldTypeEnumId: "CftText", screens: []}).fields,
+                taken: define({customFieldId: ids.elsewhere, screens: [HERE]}).errors, sharedChange: define({customFieldId: ids.shared, label: "Mine"}).errors,
+                away: define({customFieldId: ids.link, screens: [HERE, "other/Screen"]}).errors,
+                group: define(Object.assign({}, limited, {label: "Other", userGroups: [{userGroupId: "ADMIN"}]})).fields,
+                ended: attempt(SERVICES + "end#CustomField", {customFieldId: ids.elsewhere}).errors,
+                set: save("CF1", {"customFields.private": "mine"}).errors, sees: shown("CF1").some(field => field.key == "private")}
+        })
+        const other = asUser("cf.other", () => ({found: attempt(SERVICES + "find#CustomField", {}).fieldList.length,
+            make: define({label: "Mine", fieldTypeEnumId: "CftText"}).errors}))
+        // an administrator defines the field and sees no value of it
+        return {manager, other, admin: {sees: shown("CF1").some(field => field.key == "private"), set: save("CF1", {"customFields.private": "x"}).fields,
+            defined: attempt(SERVICES + "find#CustomField", {customFieldId: ids.private}).fieldList[0]}}
+    },
+    then({manager, other, admin}) {
+        manager.found.fieldList.find(field => field.fieldKey == "everywhere").mayEdit == false
+        manager.found.fieldList.find(field => field.fieldKey == "tags").mayEdit == true
+        !manager.found.fieldList.some(field => field.fieldKey == "elsewhere") && !manager.found.mayShare
+        "screens" in manager.shared
+        [manager.taken, manager.sharedChange, manager.away, manager.ended].every(error => error != "")
+        "userGroups" in manager.group
+        manager.set == "" && manager.sees
+        other.found == 0 && other.make != ""
+        !admin.sees && "customFields.private" in admin.set
+        admin.defined.groupsText == "Testers" && admin.defined.mayEdit
+        record("CF1").customFields.private == "mine"
+    }
+})
+
+feature("only a service calls the value services, whoever asks", {
+    when() {
+        const values = {entityName: ENTITY, primaryKey: {testId: "CF1"}, values: {"customFields.typed": "in"}}
+        const direct = ["get", "store"].map(verb => attempt(`${SERVICES}${verb}#CustomFieldValues`, values).errors)
+        const through = asUser("cf.manager", () => ec.screen.makeTest().baseScreenPath("apps/customFieldsTest").render("passThrough", values, "post"))
+        const run = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").render("Service/ServiceRun/run",
+            Object.assign({serviceName: SERVICES + "store#CustomFieldValues"}, values), "post")
+        const tool = attempt("org.moqui.agent.AgentAdminServices.store#AgentToolExposure", {toolName: "custom_fields", serviceName: SERVICES + "get#CustomFieldValues"})
+        return {direct, through: through.errorMessages.join(), run: run.errorMessages.join(), tool: tool.errors, typed: record("CF1").customFields.typed}
+    },
+    then({direct, through, run, tool, typed}) {
+        direct.concat([through, run, tool]).filter(error => !error.includes("is internal")).join(" | ") == ""
+        typed == "abc"
+    }
+})

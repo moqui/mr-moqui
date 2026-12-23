@@ -416,6 +416,23 @@ pub fn is_limited(facade: &EntityFacade, entity_name: &str, field: &str) -> Resu
     }))
 }
 
+/// The entities, no views, that have `customFields` of their own: what a custom field may be of.
+#[must_use]
+pub fn entity_names(facade: &EntityFacade) -> Vec<String> {
+    let has_them = |name: &String| {
+        let own = facade.with_entity(name, |entity, _, _| {
+            Ok(!entity.is_view
+                && entity
+                    .field(CUSTOM_FIELDS)
+                    .is_some_and(moqui_db::model::FieldDefinition::is_json))
+        });
+        own.unwrap_or(false)
+    };
+    let mut names = super::info::all_entity_names(facade, "");
+    names.retain(has_them);
+    names
+}
+
 /// What the current user may do with the custom fields of one entity: the one rule for every path that reads or writes
 /// `customFields` without the custom field services. A field limited to groups is seen by a user in one of them, and
 /// changed by one in a group that may. A key no definition names is seen by a holder of [`ADMIN_PERMISSION`] and

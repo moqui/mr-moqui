@@ -1503,6 +1503,21 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="location" type="xs:string" use="required"/>
                     <xs:attribute name="default-subscreen" type="xs:string"/>
                 </xs:complexType></xs:element>
+                <xs:element minOccurs="0" maxOccurs="unbounded" name="custom-field-record"><xs:complexType>
+                    <xs:annotation><xs:documentation>What a custom field of a user or a party (moqui.entity.CustomField,
+                        docs/data/Custom-Fields.md) is a record of. Without it such a field shows its ID. Merged by type. No
+                        Java counterpart.</xs:documentation></xs:annotation>
+                    <xs:attribute name="type" use="required"><xs:annotation><xs:documentation>The type of the
+                        field.</xs:documentation></xs:annotation><xs:simpleType><xs:restriction base="xs:token">
+                        <xs:enumeration value="CftUser"/>
+                        <xs:enumeration value="CftParty"/>
+                    </xs:restriction></xs:simpleType></xs:attribute>
+                    <xs:attribute name="entity-name" type="xs:string" use="required"><xs:annotation><xs:documentation>The
+                        entity, of one key field, that the value is a key of.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="text" type="xs:string"><xs:annotation><xs:documentation>The text shown for a record,
+                        as the text of a display-entity: the name of a LocalizedMessage such as
+                        PartyNameTemplate.</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
                 <xs:element minOccurs="0" name="shell-providers"><xs:complexType>
                     <xs:annotation><xs:documentation>Providers of the hooks the framework asks for whoever acts, the system
                         with no user included, registered by a component apart from any app root (an app root's
