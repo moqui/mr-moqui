@@ -111,13 +111,17 @@ feature("v5.0.0-3.4.8: a page is cut off from the windows of other sites, but fo
         const policy = (res) => res.headers("Cross-Origin-Opener-Policy").join(",")
         return {
             shell: policy(session({ user: username, password }).get("/qapps")),
-            others: everyAnswer().filter(({ page, sandboxed }) => !page && !sandboxed).map(({ res }) => policy(res)),
+            // the refused origin's is an answer of /Login, a step of the sign-in
+            others: everyAnswer().filter(({ what, sandboxed }) => !sandboxed && what != "page" && what != "refused origin")
+                .map(({ what, res }) => ({ what, header: policy(res) })),
             signIn: policy(session().get("/Login")),
             canvas: policy(session().get("/assist/sandbox")),
         }
     },
     then({ shell, others, signIn, canvas }) {
         shell == "same-origin-allow-popups"
+        others.length >= 5
+        others.filter(({ header }) => header != "same-origin-allow-popups").map(({ what, header }) => `${what}: ${header}`) == []
         signIn == "" && canvas == ""
     },
 })
