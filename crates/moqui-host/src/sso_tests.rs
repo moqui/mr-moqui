@@ -67,6 +67,36 @@ fn a_flow_allowed_the_private_network_sends_nothing_to_a_link_local_address() {
     }
 }
 
+/// A flow's requests go only to a host of the deployer's list, whatever its `allowPrivateNetwork`.
+#[test]
+fn a_flow_allowed_the_private_network_is_held_to_the_outbound_list() {
+    moqui_lib::net::install_outbound_hosts(|| moqui_core::context::conf_env::setting("resource-facade@outbound-hosts"));
+    for (hosts, listed) in [("id.example.com", false), ("127.0.0.1", true)] {
+        let context = moqui_core::context::ExecutionContextFactory::test_context_in(
+            &format!(r#"<moqui-conf><resource-facade outbound-hosts="{hosts}"/></moqui-conf>"#),
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+        );
+        let _entered = context.enter();
+        let transport = super::ReqwestTransport::new(false).unwrap();
+        // nothing listens there: a request that goes out fails to connect
+        let request = http::Request::get("http://127.0.0.1:1/token")
+            .body(bytes::Bytes::new())
+            .unwrap();
+        let err = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(transport.send(request))
+            .unwrap_err();
+        assert_eq!(
+            err.contains("resource-facade@outbound-hosts"),
+            !listed,
+            "{hosts}: {err}"
+        );
+    }
+}
+
 fn username(kind: FlowKind, client_type: &str, claims: serde_json::Value) -> Option<String> {
     let flow = FlowConfig {
         auth_flow_id: "F".to_string(),

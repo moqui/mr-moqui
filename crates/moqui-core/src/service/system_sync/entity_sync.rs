@@ -501,7 +501,7 @@ fn remote_or_error(
     }
 }
 
-fn call_remote(
+pub(super) fn call_remote(
     sync: &moqui_lib::object::ValueMap,
     operation: &str,
     parameters: &BTreeMap<String, Value>,
@@ -537,6 +537,7 @@ fn call_remote(
             format!("Basic {}", STANDARD.encode(credentials)),
         ));
     }
+    crate::outbound::check_listed(&url)?;
     let response = crate::outbound::send(crate::outbound::Request {
         method: crate::outbound::Method::Post,
         url,

@@ -1055,9 +1055,9 @@
         it until the trash is emptied.
         outbound-hosts: the hosts the server may call when the address comes from a user or a stored row (a link's preview,
         a webhook, a remote, an http resource location, a script's rest(), a mail server, a git remote), beside the refusal
-        of internal addresses and wherever that holds: on a production instance, and not for a row allowed the private
-        network. Entries apart by commas or white space: api.example.com, api.example.com:8443, *.example.com (the names
-        below it), or a URL whose path and those below it are allowed. Empty, the default, is any public host. Not held to
+        of internal addresses: on a production instance, and also for a row or setting that allows the private network.
+        Entries apart by commas or white space: api.example.com, api.example.com:8443, *.example.com (the names
+        below it), or a URL whose path and those below it are allowed. Empty, the default, is no list. Not held to
         it: mail to its recipients' servers and XMPP federation, which go where an address says. -->
     <resource-facade xml-actions-template-location="component://framework/template/XmlActions.groovy.ftl"
             blob-chunk-size="1048576" blob-gc-prune-days="14" dbresource-blob-threshold="65536" trash-days="30"

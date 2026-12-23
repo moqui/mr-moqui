@@ -109,6 +109,27 @@ pub fn deny_private_network(allow_private_network: &str) -> bool {
     }
 }
 
+/// Refuse a stored row's `url` whose host is not on the deployer's list (`resource-facade@outbound-hosts`), whatever
+/// its `allowPrivateNetwork`: with `Y` its request goes on the client of the conf's own addresses, which has no list.
+///
+/// # Errors
+///
+/// A URL that does not parse, or a host that is not on the list.
+pub fn check_listed(url: &str) -> Result<(), Error> {
+    if !moqui_lib::net::outbound_limited() {
+        return Ok(());
+    }
+    let refusal = match moqui_lib::net::url_parts(url) {
+        Some(parts) => moqui_lib::net::outbound_refusal(
+            parts.host.as_deref().unwrap_or_default(),
+            parts.port.unwrap_or_default(),
+            Some(url),
+        ),
+        None => Some("the URL does not parse".to_string()),
+    };
+    refusal.map_or(Ok(()), |refusal| Err(Error::new(refusal)))
+}
+
 /// Sends a request on the host's transport. A transport failure is an error; an HTTP error status is
 /// a [`Response`].
 pub trait HttpSender: Send + Sync {

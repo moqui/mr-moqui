@@ -856,7 +856,7 @@ leaves the rest for the next run. A repository has at most `max-webhooks` (20) w
 more. `find#GitWebhookDeliveries` is the delivery log, each attempt's error kept
 (`SystemMessageError`); `test#GitWebhook` sends a `ping` now. A webhook URL that names, or resolves to, a loopback,
 private or link-local address is refused unless `git-server` `webhook-private-network="true"` (a CI server on the same
-network). A webhook URL is https, plain http only with that setting, and has no user or password in it: `store#GitWebhook`
+network), which still refuses a link-local one and a host off `resource-facade@outbound-hosts`. A webhook URL is https, plain http only with that setting, and has no user or password in it: `store#GitWebhook`
 (through `check#GitWebhookUrl`) and each delivery refuse one, as a push mirror's URL is refused. Pushes and tags are queued by the framework's post-receive rule (`framework/service/Git.gitecas.xml`), merge
 request events by the review services. An event is signed with the webhook's secret, so who may queue one is who may
 change the repository: `queue#GitWebhookEvent` and `queue#MergeRequestEvent` need the update right on the repository,

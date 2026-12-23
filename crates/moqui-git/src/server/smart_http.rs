@@ -79,7 +79,7 @@ pub(crate) fn check_url(url: &str, private_network: bool) -> Result<(), String> 
 impl Remote<'_> {
     fn client(&self, timeout: Duration) -> RestClient {
         RestClient::new()
-            .deny_internal_addresses(!self.private_network)
+            .private_network(self.private_network)
             .timeout(timeout)
             .redirects(0, false)
     }

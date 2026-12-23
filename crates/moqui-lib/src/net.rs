@@ -74,6 +74,11 @@ pub fn outbound_refusal(host: &str, port: u16, url: Option<&str>) -> Option<Stri
         .then(|| format!("{host} is not one of the hosts a request may go to here (resource-facade@outbound-hosts)"))
 }
 
+/// Whether the deployer has set a list of hosts ([`outbound_refusal`]).
+pub fn outbound_limited() -> bool {
+    OUTBOUND_HOSTS.get().is_some_and(|read| !read().trim().is_empty())
+}
+
 /// Whether `list` has `host` and `port`. Its entries, apart by commas or white space, are a host (`api.example.com`, any
 /// port), a host and port, `*.example.com` for every name below that one, or a URL (`https://api.example.com/v2`), which
 /// an HTTP request's `url` must be at or under: its scheme, host and port, and its path or one below it. Each is read
@@ -147,6 +152,22 @@ pub fn guarded_addresses(
     match outbound_refusal(host, port, None) {
         Some(refusal) => Err(refusal.into()),
         None => public_addresses(host, port),
+    }
+}
+
+/// [`non_link_local_addresses`] of a host on the deployer's list ([`outbound_refusal`]): [`guarded_addresses`] for a
+/// row or a setting that allows the private network. What it allows is an internal address, not a host off the list.
+///
+/// # Errors
+///
+/// Returns an error when the host is not on the list, does not resolve or has only link-local addresses.
+pub fn listed_addresses(
+    host: &str,
+    port: u16,
+) -> Result<Vec<std::net::SocketAddr>, Box<dyn std::error::Error + Send + Sync>> {
+    match outbound_refusal(host, port, None) {
+        Some(refusal) => Err(refusal.into()),
+        None => non_link_local_addresses(host, port),
     }
 }
 

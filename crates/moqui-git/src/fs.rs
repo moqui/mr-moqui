@@ -348,10 +348,24 @@ fn pin_ssh(repo: &mut gix::Repository, url: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The transport options of an https remote `url` whose client resolves through [`moqui_lib::http::PublicOnly`],
-/// with no proxy (which would resolve the name itself), and refuses a request to an internal address written out
-/// ([`DenyInternal`]); none for another scheme.
-fn public_only_options(repo: &gix::Repository, url: &str) -> Result<Option<Box<dyn std::any::Any>>, Error> {
+/// Refuse a remote whose host is not on the deployer's list (`resource-facade@outbound-hosts`); a remote with no host
+/// (a path) is not asked about.
+fn check_listed(url: &str) -> Result<(), Error> {
+    let Ok(parsed) = gix::url::parse(gix::bstr::BStr::new(url.as_bytes())) else {
+        return Ok(());
+    };
+    let Some(host) = parsed.host() else {
+        return Ok(());
+    };
+    let port = parsed.port_or_default().unwrap_or(22);
+    moqui_lib::net::outbound_refusal(host, port, Some(url)).map_or(Ok(()), |refusal| Err(Error::new(refusal)))
+}
+
+/// The transport options of an http or https remote `url` whose requests go only to the hosts of the deployer's list,
+/// and with `public` to public addresses ([`DenyInternal`]): its client then resolves through
+/// [`moqui_lib::http::PublicOnly`], with no proxy (which would resolve the name itself), and refuses a request to an
+/// internal address written out. With these options gitoxide follows no redirect. None for another scheme.
+fn guarded_options(repo: &gix::Repository, url: &str, public: bool) -> Result<Option<Box<dyn std::any::Any>>, Error> {
     use gix::error::ErrorExt as _;
     use gix::protocol::transport::client::blocking_io::http;
     let options = repo.transport_options(url, None).map_err(|err| {
@@ -367,13 +381,17 @@ fn public_only_options(repo: &gix::Repository, url: &str) -> Result<Option<Box<d
         return Ok(None);
     };
     let backend = http::reqwest::Options {
-        configure_client: Some(Box::new(|builder| {
-            Ok(builder
-                .no_proxy()
-                .dns_resolver(std::sync::Arc::new(moqui_lib::http::PublicOnly)))
+        configure_client: Some(Box::new(move |builder| {
+            Ok(if public {
+                builder
+                    .no_proxy()
+                    .dns_resolver(std::sync::Arc::new(moqui_lib::http::PublicOnly))
+            } else {
+                builder
+            })
         })),
-        configure_request: Some(Box::new(|request| {
-            if moqui_lib::http::internal_literal(request.url()) {
+        configure_request: Some(Box::new(move |request| {
+            if public && moqui_lib::http::internal_literal(request.url()) {
                 return Err(gix::error::message("the fetch was sent to an internal address").raise());
             }
             if let Some(refusal) = moqui_lib::http::outbound_refusal(request.url()) {
@@ -497,8 +515,10 @@ pub(crate) fn fetch(
     if deny_internal {
         pin_ssh(&mut repo, url)?;
     }
-    let public_only = if deny_internal {
-        public_only_options(&repo, url)?
+    // with internal addresses allowed the list still holds, for the address and for a redirect of it
+    let guarded = if deny_internal || moqui_lib::net::outbound_limited() {
+        check_listed(url)?;
+        guarded_options(&repo, url, deny_internal)?
     } else {
         None
     };
@@ -526,7 +546,7 @@ pub(crate) fn fetch(
             ),
         )
     })?;
-    let connection = match public_only {
+    let connection = match guarded {
         Some(options) => connection.with_transport_options(options),
         None => connection,
     };

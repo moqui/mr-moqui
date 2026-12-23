@@ -88,7 +88,7 @@ listed under both.
 
 | Item | Requirement | Status | Proof | Where it is thin |
 | --- | --- | --- | --- | --- |
-| A01:2025 Broken Access Control | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | Deny by default (8.2.1), record access (8.2.2) and field access (8.2.3) are Gaps with open register entries. Outbound requests have an internal-address guard but no allowlist (1.3.6). A same-origin GET with no parameters still runs an acting transition (3.5.3). |
+| A01:2025 Broken Access Control | [v5.0.0-8.1.1](V8-Authorization.md) | Application | document | Deny by default (8.2.1), record access (8.2.2) and field access (8.2.3) are Gaps with open register entries. Outbound requests have an internal-address guard, and an allowlist a deployer fills (1.3.6). A same-origin GET with no parameters still runs an acting transition (3.5.3). |
 |  | [v5.0.0-8.2.1](V8-Authorization.md) | Gap | none |  |
 |  | [v5.0.0-8.2.2](V8-Authorization.md) | Gap | none |  |
 |  | [v5.0.0-8.2.3](V8-Authorization.md) | Gap | none |  |

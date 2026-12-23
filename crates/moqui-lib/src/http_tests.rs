@@ -103,6 +103,38 @@ fn internal_addresses_are_recognized() {
     }
 }
 
+thread_local! {
+    /// The deployer's list as this thread's test has it.
+    static LISTED: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+/// What a row or a setting that allows the private network allows is an internal address: a link-local or metadata one
+/// stays refused, and so does a host off the deployer's list, on a client and for a connection of its own.
+#[test]
+fn the_private_network_is_allowed_only_to_a_listed_host() {
+    crate::net::install_outbound_hosts(|| LISTED.with(std::cell::Cell::get).to_string());
+    let failure = |client: RestClient, url: &str| {
+        let request = client.get(url).prepare(false).unwrap();
+        client.execute(request).unwrap_err().message().to_string()
+    };
+    let url = "http://127.0.0.1:1/x";
+    let metadata = "http://169.254.169.254/latest";
+    let unlisted = "is not one of the hosts";
+    assert!(failure(RestClient::new().private_network(false), url).contains("internal address"));
+    assert!(failure(RestClient::new().private_network(true), metadata).contains("link-local address"));
+    assert!(crate::net::listed_addresses("127.0.0.1", 1).is_ok());
+    for (list, refused) in [("", false), ("127.0.0.1", false), ("api.example.com", true)] {
+        LISTED.with(|listed| listed.set(list));
+        let asked = failure(RestClient::new().private_network(true), url);
+        assert_eq!(asked.contains(unlisted), refused, "{list}: {asked}");
+        assert_eq!(crate::net::listed_addresses("127.0.0.1", 1).is_err(), refused, "{list}");
+        // the conf's own addresses are not asked about
+        let own = failure(RestClient::new().deny_link_local_addresses(true), url);
+        assert!(!own.contains(unlisted), "{list}: {own}");
+    }
+    LISTED.with(|listed| listed.set(""));
+}
+
 #[test]
 fn an_internal_literal_is_found_in_a_url_and_a_name_is_left_to_the_resolver() {
     for url in [

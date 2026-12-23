@@ -16,7 +16,7 @@
 //! command is pinned to the address checked, the host's name kept for its host key.
 
 use super::{
-    deny_internal, fetch, network_scheme, pin_ssh, pinned_ssh_command, public_only_options, Credentials, FsStore,
+    deny_internal, fetch, guarded_options, network_scheme, pin_ssh, pinned_ssh_command, Credentials, FsStore,
     DENY_INTERNAL,
 };
 
@@ -50,13 +50,13 @@ fn the_guard_holds_for_its_life_on_its_thread() {
 #[test]
 fn an_https_fetch_gets_the_public_only_client_and_an_ssh_one_a_pinned_command() {
     let (dir, mut repo) = repo("pins");
-    let https = public_only_options(&repo, "https://git.example.com/r.git").unwrap();
+    let https = guarded_options(&repo, "https://git.example.com/r.git", true).unwrap();
     let options = https
         .expect("options for an https remote")
         .downcast::<gix::protocol::transport::client::blocking_io::http::Options>()
         .expect("http options");
     assert!(options.backend.is_some(), "the client is configured");
-    assert!(public_only_options(&repo, "git@git.example.com:org/r.git")
+    assert!(guarded_options(&repo, "git@git.example.com:org/r.git", true)
         .unwrap()
         .is_none());
 
