@@ -277,7 +277,7 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
 - **Entity filters hold writes too.** A user's write is held to the `EntityFilter` rows of the grant that authorizes it,
   as their finds are ([Attack-Surface-Data](../security/Attack-Surface-Data.md)). With `write-filters="refuse"` in the
   conf, an update or a delete of a row the filters leave out is the error of a row that is not there, and a create, or a
-  change of a field a filter reads, that leaves a row outside them is an authorization error; with `log`,
+  change of a field a filter reads, that leaves a row outside them is an authorization error; with `log`, the default,
   each goes on with the warning `Write outside the entity filters` in the log. Write services for `refuse`:
   - Write the organization (or the owner) in the create itself, not in an update after it, and leave no row of a filtered
     entity without one unless its filter says so.
