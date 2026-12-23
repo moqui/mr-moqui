@@ -114,7 +114,7 @@ pub(crate) static FIND: HostClass = HostClass {
         method!(
             "EntityFind",
             "condition",
-            [Parameters, OptValue, OptValue],
+            [Conditions, OptValue, OptValue],
             None,
             leaf,
             condition
@@ -174,7 +174,14 @@ pub(crate) static FIND: HostClass = HostClass {
             leaf,
             result_set_concurrency
         ),
-        method!("EntityFind", "havingCondition", [Value], None, leaf, having_condition),
+        method!(
+            "EntityFind",
+            "havingCondition",
+            [Conditions],
+            None,
+            leaf,
+            having_condition
+        ),
         method!("EntityFind", "nearest", [Text, OptValue], None, leaf, nearest),
         method!("EntityFind", "nearestScores", [], None, leaf, nearest_scores),
         method!(
@@ -760,6 +767,9 @@ fn with_find_entity<T>(
         .map_err(lib)
 }
 
+/// How a map's conditions go on a find: [`EntityFind::condition_from_map`] or [`EntityFind::having`].
+type AddCondition = fn(EntityFind, Condition) -> EntityFind;
+
 /// `find` with the conditions of a map a script gives it: its entries that are fields, or keys of a json one, in their
 /// order. A name that is neither is left out, as a map may carry others, and noted for a bulk change to refuse. A json
 /// field given a value is an error: no condition compares one, and the find would be wider than the caller meant.
@@ -767,6 +777,7 @@ fn with_map(
     call: &mut Call<'_>,
     find: EntityFind,
     entries: moqui_lib::object::ValueMap,
+    add: AddCondition,
 ) -> (EntityFind, Result<(), HostError>) {
     // which of the entries are fields: no set of every field name made per call (plans/archive/Profiling3.md W8)
     let known: Result<Vec<bool>, HostError> = with_find_entity(call, &find, |entity| {
@@ -793,7 +804,7 @@ fn with_map(
         Ok((conditions, unknown))
     });
     match made {
-        Ok((conditions, unknown)) => (and_all(find, conditions).leave_out_names(unknown), Ok(())),
+        Ok((conditions, unknown)) => (conditions.into_iter().fold(find, add).leave_out_names(unknown), Ok(())),
         Err(err) => (find, Err(err)),
     }
 }
@@ -801,7 +812,7 @@ fn with_map(
 /// `find` with a condition for each field of its entity the context has. The context holds whatever the services and
 /// forms before the find put in it, a record's custom fields among them, so a json field is left out, and noted for a
 /// bulk change to refuse.
-fn with_context(call: &mut Call<'_>, find: EntityFind) -> (EntityFind, Result<(), HostError>) {
+fn with_context(call: &mut Call<'_>, find: EntityFind, add: AddCondition) -> (EntityFind, Result<(), HostError>) {
     // the script's values written back first, as `ec.context` is read
     let fields = call.ops.flush(super::FlushBefore::Keep).and_then(|()| {
         with_find_entity(call, &find, |entity| {
@@ -825,13 +836,9 @@ fn with_context(call: &mut Call<'_>, find: EntityFind) -> (EntityFind, Result<()
         Ok((conditions, whole))
     });
     match made {
-        Ok((conditions, whole)) => (and_all(find, conditions).read_input(whole), Ok(())),
+        Ok((conditions, whole)) => (conditions.into_iter().fold(find, add).read_input(whole), Ok(())),
         Err(err) => (find, Err(err)),
     }
-}
-
-fn and_all(find: EntityFind, conditions: Vec<Condition>) -> EntityFind {
-    conditions.into_iter().fold(find, EntityFind::condition_from_map)
 }
 
 fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -861,8 +868,12 @@ fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
         let condition = comparison(&field, "equals", call.value_or_null(1)).map_err(lib)?;
         return chain(call, |find| find.condition_field(condition));
     }
-    let entries = match &first {
-        // `condition(context)`, read from the stack
+    add_map(call, &first, EntityFind::condition_from_map)
+}
+
+/// The find with a condition for each field in `given`, a map or a record, or null for the context, read from the stack.
+fn add_map(call: &mut Call<'_>, given: &Value, add: AddCondition) -> Result<Ret, HostError> {
+    let entries = match given {
         Value::Null => None,
         // a list has no names
         Value::List(_) => return chain(call, |find| find.read_input(None)),
@@ -874,8 +885,8 @@ fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let (state, find) = take_find(call)?;
     // a find a map fails for is as it was
     let (find, made) = match entries {
-        Some(entries) => with_map(call, find, entries),
-        None => with_context(call, find),
+        Some(entries) => with_map(call, find, entries, add),
+        None => with_context(call, find, add),
     };
     put_back(&state, find);
     made.map(|()| Ret::This)
@@ -1203,11 +1214,11 @@ fn find_one_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let whole_context = matches!(call.arg(2), super::Arg::WholeContext);
     if whole_context || !auto.is_null() {
         let (filled, made) = if whole_context {
-            with_context(call, find)
+            with_context(call, find, EntityFind::condition_from_map)
         } else {
             let entries = crate::script::value_map(&auto)
                 .ok_or_else(|| HostError::message("entity condition needs a field and a value"))?;
-            with_map(call, find, entries)
+            with_map(call, find, entries, EntityFind::condition_from_map)
         };
         made?;
         find = filled;
@@ -1319,13 +1330,17 @@ fn purge(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::I64(purged.deleted)))
 }
 
-/// A condition on an aggregate alias of a view-entity. A null condition is skipped.
+/// A condition on aggregate aliases of a view-entity: one made by the factory, or a map as `condition(map)` takes it. A
+/// null condition is skipped.
 fn having_condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let condition = condition_in(&call.value_or_null(0));
-    chain(call, |find| match condition {
-        Some(condition) => find.having(condition),
-        None => find,
-    })
+    let given = call.value_or_null(0);
+    if given.is_null() && !matches!(call.arg(0), super::Arg::WholeContext) {
+        return chain(call, |find| find);
+    }
+    match condition_in(&given) {
+        Some(condition) => chain(call, |find| find.having(condition)),
+        None => add_map(call, &given, EntityFind::having),
+    }
 }
 
 /// `searchFormMap(inputFields, defaultParameters, skipFields, defaultOrderBy, paginate, genericInput)`; `genericInput`

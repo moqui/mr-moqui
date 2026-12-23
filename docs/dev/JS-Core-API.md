@@ -600,7 +600,7 @@ takes every row. An entity-auto `delete#` with `*` in its key goes by the fields
 | `condition(condition)` | A condition of the factory; null is skipped |
 | `conditionToField(field, operator, toField)` | One field against another |
 | `conditionDate(fromField, thruField, moment)` | Rows in effect at the moment (now when empty): from is null or not after it, thru is null or after it |
-| `havingCondition(condition)` | A condition on an aggregate alias of a view entity; null is skipped |
+| `havingCondition(condition)` | A condition on aggregate aliases of a view entity, one of the factory or a map; null is skipped |
 | `searchFormMap(inputs, defaultParameters, skipFields, defaultOrderBy, alwaysPaginate, genericInput)` | The conditions, order and page a search form's inputs give (`name`, `name_op`, `name_not`, `name_ic`, `name_from`, `name_thru`, `orderByField`, `pageIndex`, `pageSize`); what it applied is put in the context. The inputs take no condition or order on a password field, nor an order on an encrypted field or a `skipFields` one; an encrypted field takes only an `equals`, and none at all with `genericInput` (a find whose entity the request named) |
 | `searchFormInputs(inputFieldsMapName, defaultOrderBy, alwaysPaginate)` | `searchFormMap` over the context, or over the map of that name in it |
 | `searchFormInputs(inputFieldsMapName, defaultParameters, defaultOrderBy, alwaysPaginate)` | The same with default parameters |
@@ -820,8 +820,8 @@ ec.entity.find("moqui.agent.AgentConversation")
 | Member | |
 |---|---|
 | `makeCondition(field, operator, value, orNull, ignoreCase)` | A comparison; with `orNull` the field may also be null; with `ignoreCase` text compares without regard to case |
-| `makeCondition(left, joinOperator, right)` | Two conditions joined: `makeCondition(a, "or", b)` |
-| `makeCondition(conditions, joinOperator, mapOperator, mapJoinOperator)` | A list joined (`and`). A map in the list is its entries compared with `mapOperator` (`equals`) and joined by `mapJoinOperator` (`and`) |
+| `makeCondition(left, joinOperator, right)` | Two conditions joined: `makeCondition(a, "or", b)`. A map as the right side is its entries as equals conditions; null is skipped |
+| `makeCondition(conditions, joinOperator, mapOperator, mapJoinOperator)` | A list joined (`and`). A map or a record in the list is its entries compared with `mapOperator` (`equals`) and joined by `mapJoinOperator` (`and`); null is skipped, and anything else is an error |
 | `makeCondition(fields, operator, joinOperator)` | The entries of a map compared with `operator` (`equals`) and joined by `joinOperator` (`and`) |
 | `makeConditionToField(field, operator, toField)` | One field against another |
 | `makeConditionDate(fromField, thruField, moment, ignoreIfEmpty, ignore)` | From and thru date fields that cover the moment, or now; null when ignored |

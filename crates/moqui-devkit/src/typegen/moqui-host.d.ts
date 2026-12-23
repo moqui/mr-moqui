@@ -388,7 +388,7 @@ interface EntityFind<N extends string = string> {
     conditionDate(fromField: string, thruField: string, moment?: TimestampInput | null): EntityFind<N>;
     condition(fields: MoquiMap | null): EntityFind<N>;
     condition(condition: EntityCondition | null): EntityFind<N>;
-    havingCondition(condition: EntityCondition | null): EntityFind<N>;
+    havingCondition(condition: EntityCondition | MoquiMap | null): EntityFind<N>;
     searchFormMap(inputs: MoquiMap, defaultParameters?: MoquiMap | null, skipFields?: string | null, ...rest: unknown[]): EntityFind<N>;
     requireSearchFormParameters(require?: boolean): EntityFind<N>;
     useCache(flag?: boolean | null): EntityFind<N>;
@@ -704,7 +704,7 @@ interface MoquiEntityFacade {
     getConditionFactory(): MoquiEntityFacade["conditionFactory"];
     readonly conditionFactory: {
         /** A condition joined to another: `makeCondition(left, "or", right)`. */
-        makeCondition(left: EntityCondition, joinOperator: string, right: EntityCondition | null): EntityCondition;
+        makeCondition(left: EntityCondition, joinOperator: string, right: EntityCondition | MoquiMap | null): EntityCondition;
         makeConditionToField(field: string, operator: string, toField: string): EntityCondition;
         /** A condition every row meets. */
         getTrueCondition(): EntityCondition;
@@ -716,8 +716,8 @@ interface MoquiEntityFacade {
         makeConditionWhere(sql: string): EntityCondition | null;
         /** A search by word: every word of `text` (the first 10) in one of the fields, ignoring case and taken as typed (`contains`); null when the text has no word. */
         makeContains(fields: string | string[], text: string | null): EntityCondition | null;
-        /** A map in the list is its entries compared with `mapOperator` (equals) and joined by `mapJoinOperator` (and). */
-        makeCondition(conditions: (EntityCondition | MoquiMap)[], joinOperator?: string, mapOperator?: string, mapJoinOperator?: string): EntityCondition;
+        /** A map or a record in the list is its entries compared with `mapOperator` (equals) and joined by `mapJoinOperator` (and); null is skipped, and anything else is an error. */
+        makeCondition(conditions: (EntityCondition | MoquiMap | null | undefined)[], joinOperator?: string, mapOperator?: string, mapJoinOperator?: string): EntityCondition;
         /** The entries compared with `operator` (equals) and joined by `joinOperator` (and). */
         makeCondition(fields: MoquiMap, operator?: string, joinOperator?: string): EntityCondition;
         makeConditionDate(

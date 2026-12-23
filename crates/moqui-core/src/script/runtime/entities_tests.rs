@@ -153,6 +153,47 @@ fn conditions_on_one_field_are_anded_and_only_a_second_field_value_replaces() {
     holds(r#"mapped?.enumId === "E2""#);
 }
 
+/// What a script gives as a condition is one, or an error, and never left out: a map, a record or a script `Map`, alone,
+/// in a list or as the right side. A null is skipped.
+#[test]
+fn a_map_a_record_and_a_script_map_are_conditions_wherever_one_is_given() {
+    let context = enumerations();
+    let _entered = context.enter();
+    seed();
+    holds(
+        r#"(() => { const cf = ec.entity.conditionFactory; const find = () => ec.entity.find("moqui.basic.Enumeration");
+            const E1 = {enumId: "E1"}, byMap = new Map([["enumId", "E1"], ["notAField", 1]]), a = cf.makeCondition(E1);
+            const record = find().condition(E1).selectField("enumId").one();
+            const only = {
+                map: find().condition(byMap), record: find().condition(record),
+                "a list of records": find().condition(cf.makeCondition([record, null, undefined], "and")),
+                "a list with a Map": find().condition(cf.makeCondition([new Map([["enumId", "E1"]])], "or")),
+                "a Map": find().condition(cf.makeCondition(new Map([["enumId", "E1"]]))),
+                "a right side": find().condition(cf.makeCondition(cf.makeCondition("enumId", "in", "E1,E2"), "and", E1)),
+                "a Map as the right side": find().condition(cf.makeCondition(cf.makeCondition("enumId", "in", "E1,E2"), "and", new Map([["enumId", "E1"]]))),
+                "no right side": find().condition(cf.makeCondition(a, "and", null))
+            };
+            for (const [what, found] of Object.entries(only)) {
+                const ids = found.list().map((row) => row.enumId).join();
+                if (ids !== "E1") throw new Error(`${what}: ${ids}`);
+            }
+            return cf.makeCondition([null, undefined], "and") === null && cf.makeCondition([], "or") === null; })()"#,
+    );
+    for (call, named) in [
+        (r#"makeCondition([a, "enumId = 'E1'"], "and")"#, "item 1 of the list"),
+        (r#"makeCondition([[a], a], "or")"#, "item 0 of the list"),
+        (r#"makeCondition([a, false])"#, "item 1 of the list"),
+        (r#"makeCondition(a, "and", "E1")"#, "right side"),
+        (r#"makeCondition([new Map([[{}, "E1"]])])"#, "not a field's name"),
+    ] {
+        let script = format!(
+            r#"(() => {{ const cf = ec.entity.conditionFactory; const a = cf.makeCondition("enumId", "equals", "E1"); cf.{call}; }})()"#
+        );
+        let err = run_script(&script).unwrap_err().to_string();
+        assert!(err.contains(named), "{call}: {err}");
+    }
+}
+
 /// A join operator is `and`, `or` (in any case) or empty: any other is an error, in each form that takes one, where it
 /// was taken as AND and a typo narrowed a find without a word (Big-Reviews1 4.5, Framework B1-3).
 #[test]

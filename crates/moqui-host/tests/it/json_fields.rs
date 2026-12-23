@@ -318,6 +318,15 @@ const BULK: &str = r#"(() => {
     refused("delete# by no key", () => wildcard({testMedium: "bulk", "customFields.no-key": "gone"}), "no-key");
     wildcard({testMedium: "bulk", "customFields.severity": "gone"});
     if (rows().length !== 1) throw new Error(`${rows().length} rows left by delete#`);
+
+    // a map is a condition on a view's aggregates too
+    rows()[0].set("customFields", {severity: "having", weight: "123.25"}).update();
+    const totals = (having) => ec.entity.find("moqui.test.TestCustomCount").havingCondition(having).list().map((row) => row.severity).join();
+    for (const having of [{weightTotal: 123.25, notAField: 1}, new Map([["weightTotal", 123.25]]), factory.makeCondition("weightTotal", "equals", 123.25)]) {
+        if (totals(having) !== "having") throw new Error(`havingCondition by a map: ${totals(having)}`);
+    }
+    if (totals(null).split(",").length < 2) throw new Error("no havingCondition");
+    rows()[0].set("customFields", {severity: "high", weight: null}).update();
 })()"#;
 
 const SCRIPT: &str = r#"(() => {

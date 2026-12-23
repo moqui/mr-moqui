@@ -50,6 +50,10 @@ use crate::script::host::{
 pub(crate) trait OxideHooks {
     /// A script value as a host value; a value it cannot convert throws.
     fn to_host(&self, scope: &mut Scope<'_>, value: &JsValue) -> JsResult<Value>;
+    /// [`Self::to_host`] of what gives a find its conditions ([`ArgKind::Conditions`]).
+    fn conditions_to_host(&self, scope: &mut Scope<'_>, value: &JsValue) -> JsResult<Value> {
+        self.to_host(scope, value)
+    }
     /// A host value as a script value.
     fn to_js(&self, scope: &mut Scope<'_>, value: Value) -> JsResult<JsValue>;
     /// Write the engine's tracked values back to the context stack before a method that reads it. None are tracked in
@@ -721,7 +725,10 @@ fn convert_args(
             }
         }
         // text for a value read the same way: as a string, it converts to its text and nothing else
-        if matches!(kind, ArgKind::Value | ArgKind::OptValue) {
+        if matches!(
+            kind,
+            ArgKind::Value | ArgKind::OptValue | ArgKind::Conditions | ArgKind::OptConditions
+        ) {
             if let Some(text) = scope.arg_text(index) {
                 converted.push(Arg::Value(Value::String(text)));
                 continue;
@@ -738,7 +745,7 @@ fn convert_args(
         let void = matches!(value, JsValue::Undefined | JsValue::Null);
         converted.push(match (kind, &value) {
             (ArgKind::Value, _) => Arg::Value(binder.hooks.to_host(scope, &value)?),
-            (ArgKind::OptValue, JsValue::Undefined) => Arg::Undefined,
+            (ArgKind::OptValue | ArgKind::OptConditions, JsValue::Undefined) => Arg::Undefined,
             (ArgKind::OptValue, _) => Arg::Value(binder.hooks.to_host(scope, &value)?),
             (ArgKind::NullableText | ArgKind::OptNullableText, _) if void => Arg::Undefined,
             (
@@ -773,8 +780,11 @@ fn convert_args(
                 return Err(plain_error(scope, "limit is not an integer"))
             }
             (ArgKind::Whole | ArgKind::OptWhole, _) => return Err(plain_error(scope, "limit is not a number")),
-            (ArgKind::Parameters, _) if is_ec_context(scope, &value)? => Arg::WholeContext,
+            (ArgKind::Parameters | ArgKind::Conditions, _) if is_ec_context(scope, &value)? => Arg::WholeContext,
             (ArgKind::Parameters, _) => Arg::Value(binder.hooks.to_host(scope, &value)?),
+            (ArgKind::Conditions | ArgKind::OptConditions, _) => {
+                Arg::Value(binder.hooks.conditions_to_host(scope, &value)?)
+            }
             (ArgKind::Thrown, _) => thrown_text(scope, &value)?.map_or(Arg::Missing, Arg::Text),
             (ArgKind::Host, JsValue::Object(object)) => match scope.host_data::<OxideHost>(object)? {
                 Some(held) => Arg::Host(held.held(scope)?),
