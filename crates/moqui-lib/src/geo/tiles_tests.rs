@@ -206,6 +206,29 @@ fn a_zoom_being_made_can_be_stopped() {
 }
 
 #[test]
+fn a_run_can_be_stopped_while_its_shapes_are_simplified() {
+    // a track of 150,000 points: told of before the zoom's tiles are known, and stopped there
+    let track: Vec<[f64; 2]> = (0..150_000)
+        .map(|index| [f64::from(index) * 0.001 - 75.0, (f64::from(index) * 0.01).sin()])
+        .collect();
+    let track = Feature {
+        id: "f1".to_string(),
+        geometry: Geometry::LineString(track),
+        label: "Track".to_string(),
+        description: String::new(),
+    };
+    let features = [TileFeature::of_overlay(track, 1).unwrap()];
+    let mut told = Vec::new();
+    let stopped = build_tiles(&features, &limits(6), &|tile| tile.to_vec(), &mut |at: Progress| {
+        told.push((at.zoom, at.tiles));
+        at.zoom < 1
+    })
+    .unwrap();
+    assert!(stopped.is_none());
+    assert_eq!(told, [(0, 0), (0, 1), (1, 0)]);
+}
+
+#[test]
 fn points_lines_and_the_poles_and_antimeridian_count_their_own_tiles() {
     // two points at opposite ends of the world and a line across the antimeridian: their tiles, not their boxes
     let points = from_geojson(

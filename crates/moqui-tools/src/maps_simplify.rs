@@ -19,8 +19,9 @@
 //! ([`moqui_lib::pmtiles::write_archive`], tiles and directories gzipped), answered as bytes for MapOverlays.js to
 //! store beside the file in its drive. It runs in the MapOverlayTiles ServiceJob: each zoom made is written to the
 //! overlay's `MapOverlayTiles` row as its progress (`tilesProgress`, in a transaction of its own) and its `tilesCancel` is read
-//! between zooms, so a cancel stops it. Memory is bounded by the file's size limit and the tiles' limits. It reads
-//! whatever location it is given, so it is no group's and not remote.
+//! then and at most once a second within a zoom, so a cancel stops it. Memory is bounded by the file's size limit and
+//! the tiles' limits, and the time by the positions the file has and may clip. It reads whatever location it is given,
+//! so it is no group's and not remote.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -165,13 +166,13 @@ pub(crate) fn generalize_overlay(
         if overlay_id.is_empty() {
             return true;
         }
-        let zoom_end = at.tiles_done == at.tiles;
+        let zoom_end = at.tiles > 0 && at.tiles_done == at.tiles;
         if !zoom_end && last_report.is_some_and(|last| last.elapsed() < REPORT_EVERY) {
             return true;
         }
         last_report = Some(std::time::Instant::now());
         let share = if at.tiles == 0 {
-            1.0
+            0.0
         } else {
             at.tiles_done as f64 / at.tiles as f64
         };

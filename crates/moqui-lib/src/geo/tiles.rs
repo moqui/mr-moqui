@@ -171,7 +171,8 @@ pub struct TileSet {
     pub stopped: Option<String>,
 }
 
-/// Where a run is, for its progress: the zoom being made, the highest it may make, and the tiles of the zoom made so far.
+/// Where a run is, for its progress: the zoom being made, the highest it may make, and the tiles of the zoom made so
+/// far (none of none while its shapes are simplified, before its tiles are known).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
     pub zoom: u8,
@@ -182,6 +183,8 @@ pub struct Progress {
 
 /// How often, in tiles, a zoom being made reports its progress.
 const PROGRESS_TILES: usize = 64;
+/// How often, in positions simplified, a zoom reports before its tiles are made.
+const PROGRESS_POSITIONS: usize = 100_000;
 
 /// The tiles of zoom `z` that `bbox` touches with the buffer: x and y ranges.
 fn tile_range(bbox: Rect, z: u8) -> (u32, u32, u32, u32) {
@@ -374,8 +377,9 @@ fn zoom_cost(
     Ok(work)
 }
 
-/// The tiles of `features` (see the module), each compressed by `compress`. `progress` is told where the run is every
-/// few tiles and after each zoom, and answers whether to go on: false stops, and the answer is `Ok(None)`.
+/// The tiles of `features` (see the module), each compressed by `compress`. `progress` is told where the run is as a
+/// zoom's shapes are simplified, every few tiles and after each zoom, and answers whether to go on: false stops, and
+/// the answer is `Ok(None)`.
 ///
 /// # Errors
 ///
@@ -392,7 +396,23 @@ pub fn build_tiles(
     let mut work_done = 0u64;
     let refuse = |z: u8, why: String| Error::new(format!("the overlay cannot be tiled at zoom {z}: {why}"));
     for z in 0..=top {
-        let shapes: Vec<Shape> = features.iter().map(|feature| simplified(&feature.shape, z)).collect();
+        let mut shapes: Vec<Shape> = Vec::with_capacity(features.len());
+        let mut unreported = 0;
+        for feature in features {
+            shapes.push(simplified(&feature.shape, z));
+            unreported += feature.shape.positions();
+            if unreported >= PROGRESS_POSITIONS {
+                unreported = 0;
+                if !progress(Progress {
+                    zoom: z,
+                    top,
+                    tiles_done: 0,
+                    tiles: 0,
+                }) {
+                    return Ok(None);
+                }
+            }
+        }
         let covers: Vec<Cover> = features
             .iter()
             .zip(&shapes)

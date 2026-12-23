@@ -421,7 +421,9 @@ upload in `Maps/overlays`, a picked file where it is, which the user must be abl
 `MapOverlayTiles` ServiceJob starts as the user (`MapSourceServices.build#OverlayTiles`, `MapOverlays.js`). It cuts the
 file into vector tiles in Rust (`generalize#Overlay`, `moqui-tools` `maps_simplify.rs` over `moqui-lib` `geo/tiles.rs`,
 `geo/simplify.rs` and `geo/mvt.rs`): projected to Web Mercator, and for each zoom from 0 simplified by Douglas–Peucker to
-half a pixel of a 256-pixel tile, clipped to each tile it touches with a small buffer (Sutherland–Hodgman for rings,
+half a pixel of a 256-pixel tile (in time that goes by its positions: a line that would take far more than lines do is
+cut into pieces of 256 points, each simplified by itself, which keeps a few points more), clipped to each tile it touches
+with a small buffer (Sutherland–Hodgman for rings,
 Liang–Barsky for lines), points thinned to one a pixel, written as one MVT layer `overlay` with each feature's label and
 description. It stops at the first zoom from 12 that keeps every position and point (a map draws that zoom's tiles larger
 past it), at zoom 14, or before a zoom that would pass a limit, the note on the row saying which. Before a zoom is made
@@ -441,8 +443,9 @@ tile. A drive that keeps it in git outside Git LFS is refused (every tile would 
 overlay, or a failed run, leaves the archive in the user's files, as removing an overlay leaves its file. Browse then draws it from the tile transition above, as `overlay:ID` with the archive's
 revision, which checks the reader's access to the overlay's **file** in its drive on every request, as the overlay
 transition does: a share of the file reaches its tiles, and a revoked share is refused at the next request. Layers shows
-the run's progress (written to the row in a transaction of its own after each zoom and at most once a second within one;
-Browse asks for it with a light call, `get#OverlayTilesStatus`, waiting twice as long each time up to a minute and not
+the run's progress (written to the row in a transaction of its own after each zoom and at most once a second within one,
+as its shapes are simplified and its tiles made; Browse asks for it with a light call, `get#OverlayTilesStatus`, waiting
+twice as long each time up to a minute and not
 while the page is hidden) with **Stop simplifying** (`cancel#OverlayTiles`: the run reads it when it writes its progress
 and stops), and the user is notified when it ends (topic `MapOverlayTiles`). The row records its job run: a run that
 ended without saying so (its run gone or ended, or older than the job's hour-long transaction) is ended by Stop
