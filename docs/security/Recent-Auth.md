@@ -55,6 +55,8 @@ The code is `crates/moqui-core/src/user/login.rs` (`recent_auth`, `last_auth_mil
 | `require#RecentAuth` | Refuses unless the user signed in within the last five minutes: the error "Confirm it is you: sign in again to do this", `reasonCode` `reauthRequired`, and the response header `X-Moqui-Reauth: required`. A caller with authorization disabled (a job, a setup service) passes. It guards the caller's own credentials and factors, and an administrator's actions on another account |
 
 A service that guards an action calls `check#RecentAuth` or `require#RecentAuth` and refuses when it is not recent.
+Both only answer about the caller's session, so a call of either needs no grant (`authenticate="anonymous-all"`), also
+from a service an app's own request calls.
 The ChatKeys services answer `reasonCode` `reauthRequired` ([Chat keys](../interfaces/Chat-Keys.md)). The account
 services go through `org.moqui.impl.UserServices.check#AccountAction` with `recentAuth`: the factor and code services
 on the user's own account, and `update#UserAccount` when it changes the user's own `emailAddress` or `externalUserId`
