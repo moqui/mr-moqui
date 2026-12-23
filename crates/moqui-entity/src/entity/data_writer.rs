@@ -34,7 +34,7 @@ use zip::{CompressionMethod, DateTime, ZipWriter};
 
 use super::facade::EntityFacade;
 use super::find::EntityFind;
-use super::query_rest::{csv_cell, data_body, RecordGuard};
+use super::query_rest::{counted_ciphertext_fields, csv_cell, data_body, LeftOut, RecordGuard};
 use super::sensitive;
 use crate::transaction::TransactionAttribute;
 use moqui_db::sql::Condition;
@@ -109,6 +109,8 @@ pub struct EntityDataWriter {
     table_column_names: bool,
     /// Every entity and field, for a full backup; else the restricted entities and the secret fields are left out.
     full: bool,
+    /// The values the file being written is without ([`Self::say_left_out`]).
+    left_out: std::cell::RefCell<LeftOut>,
 }
 
 impl EntityDataWriter {
@@ -128,6 +130,7 @@ impl EntityDataWriter {
             iso_date_time: false,
             table_column_names: false,
             full: false,
+            left_out: std::cell::RefCell::default(),
         }
     }
 
@@ -219,6 +222,29 @@ impl EntityDataWriter {
         self
     }
 
+    /// Say what a full backup is without, as an error: a value of an encrypted field that is not in the current format
+    /// (one of Moqui Java, or plain text) is carried neither in clear nor as a text that a load would take for the
+    /// value itself, so a restore of this file would lose it. A file of the other kind leaves every such field out.
+    fn say_left_out(&self) {
+        let left_out = self.left_out.take();
+        if !self.full || left_out.is_empty() {
+            return;
+        }
+        let count: u64 = left_out.values().sum();
+        let names: Vec<String> = left_out
+            .iter()
+            .map(|(name, count)| format!("{name} ({count})"))
+            .collect();
+        let text = format!(
+            "The backup is not complete: it is without {count} values of encrypted fields that are not in this server's \
+             format: {}. Move them to it with org.moqui.impl.EntityServices.rewrap#EncryptedFields, then make the \
+             backup again",
+            names.join(", ")
+        );
+        tracing::error!("{text}");
+        add_error(text);
+    }
+
     fn guard(&self) -> RecordGuard {
         if self.full {
             RecordGuard::Backup
@@ -284,6 +310,7 @@ impl EntityDataWriter {
             Ok(written) => written,
             Err(err) => write_failed("text", &err),
         };
+        self.say_left_out();
         Ok((String::from_utf8_lossy(&out).into_owned(), written))
     }
 
@@ -311,6 +338,7 @@ impl EntityDataWriter {
             Err(err) => return Ok(write_failed(filename, &err)),
         };
         add_message(format!("Wrote {written} records to file {filename}"));
+        self.say_left_out();
         Ok(written)
     }
 
@@ -345,6 +373,7 @@ impl EntityDataWriter {
             Err(err) => return Ok(write_failed(zip_filename, &err)),
         };
         add_message(format!("Wrote {written} records to file {zip_filename}"));
+        self.say_left_out();
         Ok(written)
     }
 
@@ -395,6 +424,7 @@ impl EntityDataWriter {
                 }
             }
         }
+        self.say_left_out();
         Ok(written)
     }
 
@@ -436,6 +466,7 @@ impl EntityDataWriter {
             zip.finish().map_err(|err| zip_error(zip_filename, err))?;
             Ok(written)
         });
+        self.say_left_out();
         Ok(written.unwrap_or_else(|err| write_failed(zip_filename, &err)))
     }
 
@@ -515,7 +546,11 @@ impl EntityDataWriter {
             let mut count = 0_u64;
             while let Some(value) = cursor.next_value()? {
                 // never opened: a full backup carries the ciphertext, a file leaves the field out
-                rows.push(super::query_rest::ciphertext_fields(&self.facade, &value));
+                rows.push(counted_ciphertext_fields(
+                    &self.facade,
+                    &value,
+                    &mut self.left_out.borrow_mut(),
+                ));
                 if !held && rows.len() >= CHUNK {
                     count += self.write_rows(&full_name, &rows, master, out)?;
                     rows.clear();
@@ -561,6 +596,7 @@ impl EntityDataWriter {
             &self.prefix,
             self.iso_date_time,
             self.guard(),
+            &mut self.left_out.borrow_mut(),
         )
     }
 

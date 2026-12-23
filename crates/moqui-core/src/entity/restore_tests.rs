@@ -124,3 +124,71 @@ fn a_backup_restored_into_a_clean_database_under_the_same_seal_reads_every_encry
     );
     assert_eq!(read_secret(&foreign, "R1"), None);
 }
+
+/// A full backup says, as an error of its result, how many values of encrypted fields it is without and which: one in a
+/// format of Moqui Java or in plain text, which a restore would lose. So also for the records written below another.
+/// One that has them all, and a file that leaves encrypted fields out by rule, say nothing.
+#[test]
+fn a_full_backup_says_which_encrypted_values_it_is_without() {
+    const JAVA: &str = "00112233445566778899aabbccddeeff";
+    const SERVER: &str = "moqui.basic.email.EmailServer";
+    const TOKEN: &str = "moqui.basic.email.EmailServerAccessToken";
+    let scratch = Scratch::new();
+    let keeper = Keeper::open(&file::path_in(&scratch.0), SealConf::with_purpose("dev")).unwrap();
+    keeper.start(Mode::Unattended).unwrap();
+    let facade = crate::testing::open();
+    crate::seal::keyring::install(&facade, Arc::new(keeper));
+    let context = crate::context::ExecutionContextFactory::test_context();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    for id in ["S1", "S2", "S3"] {
+        let mut server = facade.make_value(SERVER).unwrap();
+        server.set("emailServerId", Value::string(id));
+        server.create(&facade).unwrap();
+        let mut token = facade.make_value(TOKEN).unwrap();
+        token.set("emailServerId", Value::string(id));
+        token.set("accessToken", Value::string("the plain token"));
+        token.create(&facade).unwrap();
+    }
+    let store = |id: &str, stored: &str| {
+        facade
+            .transactions_for(TOKEN)
+            .unwrap()
+            .with_reserve(|conn| {
+                conn.execute(
+                    "UPDATE \"email_server_access_token\" SET \"access_token\" = ? WHERE \"email_server_id\" = ?",
+                    &[Value::string(stored), Value::string(id)],
+                )
+            })
+            .unwrap();
+    };
+    let written = |entity: &str, full: bool| {
+        context.message().clear_errors();
+        let mut writer = EntityDataWriter::new(&facade);
+        writer.entity_name(entity).dependent_levels(1).full(full);
+        let (text, _) = writer.text().unwrap();
+        (text, context.message().errors().join("\n"))
+    };
+    // the tokens by themselves, then each below its server
+    for entity in [TOKEN, SERVER] {
+        let (text, errors) = written(entity, true);
+        assert_eq!((text.matches("v2:").count(), errors.as_str()), (3, ""), "{entity}");
+    }
+    store("S2", JAVA);
+    store("S3", "never encrypted");
+    for entity in [TOKEN, SERVER] {
+        let (text, errors) = written(entity, true);
+        assert_eq!(text.matches("v2:").count(), 1, "{entity}: {text}");
+        assert!(!text.contains(JAVA) && !text.contains("never encrypted"), "{text}");
+        for part in [
+            "not complete",
+            "2 values",
+            "accessToken of moqui.basic.email.EmailServerAccessToken (2)",
+            "rewrap",
+        ] {
+            assert!(errors.contains(part), "{entity}: {errors}");
+        }
+        assert_eq!(written(entity, false).1, "", "{entity}");
+    }
+}
