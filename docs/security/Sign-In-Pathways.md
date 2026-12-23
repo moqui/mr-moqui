@@ -27,7 +27,7 @@ alone means that a refusal is noted for it. "None" under second factor means the
 | SecondFactor page | password step in this session | this is it | count; web limits | when a factor is required | `SecondFactor.xml`; `factor.rs` |
 | HTTP Basic, `authUsername` | password | left signed out when one is owed | count; ban | always on | `screen/mod.rs` `authenticate` |
 | Login changePassword | old or reset password | asked | count | always on | `Login.xml` |
-| `api_key`, `login_key` header, unscoped | key (hash, expiry) | none | ban | per key; 144 h by default | `login.rs` |
+| `api_key`, `login_key` header, scope `account` | key (hash, expiry); one with no scope is refused | none | ban | per key; 144 h by default | `login.rs` |
 | Device key | key made after a sign-in | at its making | ban | per device; 2160 h, renewed | `login.rs`; `user_keys.rs` |
 | Scoped key (Git, tasks, gateway) | key, on its declared paths, one request | none | ban | per key | `login.rs`; `key-scope` in `.rest.xml` |
 | SSO, OIDC and OAuth 2 | provider's answer, state, nonce, PKCE | left to the provider | none here | per AuthFlow | `moqui-host/src/sso.rs`; `/sso` |

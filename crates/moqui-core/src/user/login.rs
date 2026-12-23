@@ -41,17 +41,17 @@ const KEY_USE_FIELDS: &[&str] = &["lastUsedDate", "lastAuthDate"];
 const USER_APP_PASSWORD: &str = "moqui.security.UserAppPassword";
 /// The protocols an app password may be made for (`UserAppPassword.scope`, SEC-COM-21): DAV; SSH, SFTP and git over
 /// SSH; git over HTTP; XMPP; the LLM gateway, A2A and MCP; the user's CardDAV address books alone (the phone's contacts
-/// sync, plans/archive/Comms-Messaging2.md §4). A row with no scope, made before there were scopes, is taken by each of them.
+/// sync, plans/archive/Comms-Messaging2.md §4). A row with no scope is taken by none of them.
 pub const APP_PASSWORD_SCOPES: [&str; 6] = ["dav", "ssh", "git", "xmpp", "ai", "carddav"];
 /// The scope of an XMPP sign-in ([`login_verified_app_password`]).
 const XMPP_SCOPE: &str = "xmpp";
 
 /// Whether an app password's row may be used where `scope` is asked (none: anywhere, for a check before the login that
-/// asks its own): a row with no scope is taken everywhere, and a `dav` row where `carddav` is asked too (the DAV server
-/// asks `carddav` for the address books, `dav` for the rest).
+/// asks its own): a row with no scope is refused everywhere, and a `dav` row is taken where `carddav` is asked too (the
+/// DAV server asks `carddav` for the address books, `dav` for the rest).
 fn scope_allows(row: &EntityValue, scope: Option<&str>) -> bool {
     let own = text_field(row, "scope");
-    own.is_empty() || scope.is_none_or(|scope| own == scope || (scope == "carddav" && own == "dav"))
+    !own.is_empty() && scope.is_none_or(|scope| own == scope || (scope == "carddav" && own == "dav"))
 }
 const USER_LOGIN_HISTORY: &str = "moqui.security.UserLoginHistory";
 const PASSWORD_HISTORY: &str = "moqui.security.UserPasswordHistory";
@@ -1167,7 +1167,9 @@ pub fn login_key_user_by_hash(hashed: &str) -> Result<Option<String>, Error> {
         return Ok(None);
     };
     let now = now_millis();
-    if field_millis(&row, "thruDate").is_some_and(|thru| key_ended(thru, now)) || !key_scope(&row).is_empty() {
+    if field_millis(&row, "thruDate").is_some_and(|thru| key_ended(thru, now))
+        || KeyScope::of(&row) != KeyScope::Account
+    {
         return Ok(None);
     }
     let user_id = text_field(&row, "userId");
@@ -1307,14 +1309,12 @@ impl LoginKeyKind {
 
     fn of(row: &EntityValue) -> Self {
         let scope = text_field(row, "scope");
-        if scope == ACCESS_TOKEN_SCOPE || (scope.is_empty() && is_access_token(row)) {
+        if scope == ACCESS_TOKEN_SCOPE {
             Self::Token
-        } else if !scope.is_empty() {
+        } else if scope != ACCOUNT_KEY_SCOPE {
             Self::Scoped
         } else if !text_field(row, "deviceName").is_empty() {
             Self::Device
-        } else if !text_field(row, "description").is_empty() {
-            Self::Token
         } else {
             Self::Session
         }
@@ -1326,26 +1326,34 @@ impl LoginKeyKind {
 /// git is not the account's key on the web, the REST, a socket or a PASS page.
 pub const ACCESS_TOKEN_SCOPE: &str = "git";
 
-/// Whether `row` is an access token by its fields: a description and no device. One made before tokens had a scope has
-/// an empty `scope` and is still git's alone ([`key_scope`]), so no stored row needs changing.
-fn is_access_token(row: &EntityValue) -> bool {
-    !text_field(row, "description").is_empty() && text_field(row, "deviceName").is_empty()
+/// The scope of the account's own key: a signed-in session's ([`get_login_key`]) or a device's ([`get_device_key`]), which
+/// every login takes. Written on the row as every other scope is, so what a key opens is always said there.
+pub const ACCOUNT_KEY_SCOPE: &str = "account";
+
+/// What a key opens, by its row's `scope`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum KeyScope {
+    /// The account's own key ([`ACCOUNT_KEY_SCOPE`]), which every login takes.
+    Account,
+    /// One service alone.
+    Service(String),
+    /// Nothing said: no login takes it.
+    Missing,
 }
 
-/// The one service a key opens alone: its `scope`, or [`ACCESS_TOKEN_SCOPE`] for an access token without one; empty for
-/// the account's key (a session's or a device's), which every login takes.
-fn key_scope(row: &EntityValue) -> String {
-    let scope = text_field(row, "scope");
-    if scope.is_empty() && is_access_token(row) {
-        ACCESS_TOKEN_SCOPE.to_string()
-    } else {
-        scope
+impl KeyScope {
+    fn of(row: &EntityValue) -> Self {
+        match text_field(row, "scope") {
+            scope if scope.is_empty() => Self::Missing,
+            scope if scope == ACCOUNT_KEY_SCOPE => Self::Account,
+            scope => Self::Service(scope),
+        }
     }
 }
 
 /// `session_user`, when the session is already signed in, is the only user the key may log in: a key for another
 /// user is refused before the login, so it never takes over that session or its attributes. A key made for one scope
-/// (`UserLoginKey.scope`) logs in only where `scopes` names it.
+/// (`UserLoginKey.scope`) logs in only where `scopes` names it, and one with no scope nowhere.
 fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Result<(), Error> {
     if key.is_empty() {
         return Err(refused_credential(Credential::Key, ""));
@@ -1364,11 +1372,12 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     if session_user.is_some_and(|signed_in| signed_in != user_id) {
         return Err(refused_credential(Credential::Key, ""));
     }
-    let key_scope = key_scope(&row);
-    // a presenter's sign-in key is taken by its own sign-in alone, whatever scopes a path declares
-    if key_scope == PRESENTER_KEY_SCOPE || (!key_scope.is_empty() && !scopes.contains(&key_scope.as_str())) {
-        return Err(refused_credential(Credential::Key, ""));
-    }
+    let service = match KeyScope::of(&row) {
+        KeyScope::Account => None,
+        // a presenter's sign-in key is taken by its own sign-in alone, whatever scopes a path declares
+        KeyScope::Service(scope) if scope != PRESENTER_KEY_SCOPE && scopes.contains(&scope.as_str()) => Some(scope),
+        KeyScope::Service(_) | KeyScope::Missing => return Err(refused_credential(Credential::Key, "")),
+    };
     if let Some(thru) = field_millis(&row, "thruDate") {
         if key_ended(thru, now_millis()) {
             save_history(&user_id, false);
@@ -1381,7 +1390,7 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     // a key for one service alone signs in its own request alone: the web session keeps its own identity, and gets no
     // cookie or token from it, so a later request by cookie is not the account's. Held only for the login itself, after
     // the key's own checks; a login that fails puts the session's identity back
-    let held = !key_scope.is_empty() && session_user.is_none() && session::hold_for_scoped_key();
+    let held = service.is_some() && session_user.is_none() && session::hold_for_scoped_key();
     // the key began the session's login when the session had no login of this user, or one a key began
     let began = session::current_user_id()?.as_deref() != Some(user_id.as_str())
         || session::session_attribute(KEY_LOGIN).is_some();
@@ -1393,19 +1402,19 @@ fn check_login_key(key: &str, session_user: Option<&str>, scopes: &[&str]) -> Re
     }
     if held {
         session::note_scoped_login();
-    } else if began && key_scope.is_empty() {
+    } else if began && service.is_none() {
         session::set_session_attribute(KEY_LOGIN, Some(&hashed));
     }
     let kind = LoginKeyKind::of(&row);
     session::set_login_key_kind(Some(kind));
-    session::set_narrow_scope(matches!(kind, LoginKeyKind::Token | LoginKeyKind::Scoped).then_some(key_scope.as_str()));
+    session::set_narrow_scope(service.as_deref());
     session::set_login_key_id(Some(hashed.clone()));
     if kind == LoginKeyKind::Device {
         session::set_device_key(Some(hashed.clone()));
         let used = key_use(&facade, &hashed);
         restore_key_stamps(&row, used.as_ref(), &user_id);
     }
-    if !key_scope.is_empty() {
+    if service.is_some() {
         session::set_scoped_key(Some(hashed.clone()));
     }
     // a device's key shows when it was last used, in the user's device list (plans/archive/Mobile-Desktop.md, MD3)
@@ -1537,7 +1546,7 @@ fn store_key_use(
 /// Log in with an app password (`UserAppPassword`), the password of one device's or app's client for one protocol,
 /// which the web login does not take. The stored `passwordHash` is [`super::password::hash_login_key`] of the password
 /// without its dashes and spaces, in lower case; the row must not be revoked, must be made for `scope` (one of
-/// [`APP_PASSWORD_SCOPES`]) or for none, and must be the user's whose username is given. The account's own
+/// [`APP_PASSWORD_SCOPES`]), and must be the user's whose username is given. The account's own
 /// checks then apply ([`internal_login_user`]), and `lastUsedDate` is written at most once a minute, in a transaction of
 /// its own. A refusal is noted for the web protection; it is not an account failure, so guesses cannot lock the
 /// account.
@@ -1697,7 +1706,7 @@ fn note_app_password_used(facade: &EntityFacade, row: &EntityValue) {
 /// app password): the account's checks of a key login (lock window, terminate date, a display account, `ipAllowed`
 /// against the [`with_client_ip`] address), recorded in the login history, and the app password's `lastUsedDate`
 /// written, as a PLAIN sign-in ([`login_app_password`]) does (SEC-COM-11, SEC-COM-22). `app_password_id` must be the
-/// user's, not revoked, and made for XMPP or for no protocol (SEC-COM-21).
+/// user's, not revoked, and made for XMPP (SEC-COM-21).
 ///
 /// # Errors
 ///
@@ -1839,6 +1848,22 @@ pub fn get_scoped_key(scope: &str, device: &str) -> Result<String, Error> {
         Some(scope),
         None,
     )
+}
+
+/// A new access token of the logged-in user, `description` in their list: a key for git alone ([`ACCESS_TOKEN_SCOPE`]),
+/// good for `hours`. The token is returned once and stored hashed.
+///
+/// # Errors
+///
+/// Returns an error when nobody is logged in or a write fails.
+pub(crate) fn make_access_token(hours: f64, description: &str) -> Result<String, Error> {
+    let Some(user_id) = session::current_user_id()?.filter(|id| !id.is_empty()) else {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::AuthenticationRequired,
+            "No active user, cannot make an access token",
+        ));
+    };
+    make_key(&user_id, hours, None, Some(ACCESS_TOKEN_SCOPE), Some(description))
 }
 
 /// A new key of `user_id` that opens only `scope` (one of [`KEY_SCOPES`]), as [`get_scoped_key`] makes the logged-in
@@ -2062,7 +2087,7 @@ pub fn renew_device_key(key: &str) -> Result<Option<(String, i64)>, Error> {
     let old_thru = field_millis(&old, "thruDate");
     if text_field(&old, "userId") != user_id
         || device.is_empty()
-        || !key_scope(&old).is_empty()
+        || KeyScope::of(&old) != KeyScope::Account
         || old_thru.is_some_and(|thru| thru <= now)
     {
         return Ok(None);
@@ -2242,9 +2267,7 @@ fn make_key(
     if let Some(device) = device {
         row.set("deviceName", Value::string(device));
     }
-    if let Some(scope) = scope {
-        row.set("scope", Value::string(scope));
-    }
+    row.set("scope", Value::string(scope.unwrap_or(ACCOUNT_KEY_SCOPE)));
     if let Some(description) = description {
         row.set("description", Value::string(description));
     }

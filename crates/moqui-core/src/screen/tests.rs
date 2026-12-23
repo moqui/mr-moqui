@@ -344,6 +344,7 @@ fn explicit_keys_revalidate_with_a_cookie_without_using_ambient_authority() {
         let mut row = world.facade.make_value("moqui.security.UserLoginKey").unwrap();
         row.set("loginKey", Value::string(crate::user::hash_login_key(key).unwrap()));
         row.set("userId", Value::string(user));
+        row.set("scope", Value::string(crate::user::ACCOUNT_KEY_SCOPE));
         row.set("fromDate", stamp());
         if expired {
             row.set("thruDate", stamp());

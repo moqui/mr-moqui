@@ -1051,8 +1051,7 @@ fn key_app_password_and_external_logins_leave_history_rows() {
 /// ipAllowed against the session's address, and is recorded in the login history with the app password's last use;
 /// another user's or a revoked app password is refused.
 /// SEC-COM-21: an app password made for one protocol is taken by that protocol's login only, the check before a body
-/// too; one made before scopes is taken by each; an XMPP sign-in the protocol verified itself takes one made for XMPP
-/// or for none. A `carddav` one is taken only where `carddav` is asked, where a `dav` one is taken too (the DAV server
+/// too; one with no scope is taken by none; an XMPP sign-in the protocol verified itself takes one made for XMPP. A `carddav` one is taken only where `carddav` is asked, where a `dav` one is taken too (the DAV server
 /// asks it for the address books).
 #[test]
 fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
@@ -1076,7 +1075,7 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
         password
     };
     let dav = made("AP_DAV", "dav");
-    let any = made("AP_ANY", "");
+    let none = made("AP_NONE", "");
     let carddav = made("AP_CARDDAV", "carddav");
     for scope in super::APP_PASSWORD_SCOPES {
         assert_eq!(
@@ -1092,10 +1091,9 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
         );
         logout().unwrap();
         assert!(
-            login_app_password("pat", &any, scope).is_ok(),
+            login_app_password("pat", &none, scope).is_err(),
             "one with no scope, by {scope}"
         );
-        logout().unwrap();
     }
     let basic = |password: &str| {
         format!(
@@ -1118,6 +1116,11 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
         "any, for a check before the login"
     );
     assert_eq!(
+        credential_user(None, None, Some(&basic(&none)), false, None).unwrap(),
+        None,
+        "one with no scope, by the check before the login"
+    );
+    assert_eq!(
         credential_user(None, None, Some(&basic(&carddav)), false, Some("dav")).unwrap(),
         None,
         "a carddav password opens no other DAV path"
@@ -1131,7 +1134,12 @@ fn an_app_password_is_taken_only_by_the_protocol_it_was_made_for() {
         "not made for XMPP"
     );
     logout().unwrap();
-    login_verified_app_password("pat", Some("AP_ANY")).unwrap();
+    assert!(
+        login_verified_app_password("pat", Some("AP_NONE")).is_err(),
+        "made for nothing"
+    );
+    made("AP_XMPP", "xmpp");
+    login_verified_app_password("pat", Some("AP_XMPP")).unwrap();
     logout().unwrap();
 }
 

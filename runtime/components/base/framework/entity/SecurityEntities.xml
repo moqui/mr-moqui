@@ -512,13 +512,14 @@ along with this software (see the LICENSE.md file). If not, see
             password alone never does until such a re-authentication</description></field>
         <field name="reauthPasswordDate" type="date-time"><description>A device's key only: when a re-authentication
             checked the password in a request signed in by it, while it waits for the second factor's code</description></field>
-        <field name="scope" type="text-short"><description>A key that opens one service alone (create#UserScopedKey):
-            gateway, the LLM gateway's /llm/v1, which every other login refuses; git, an access token
+        <field name="scope" type="text-short"><description>What the key opens. account: the account's own key, a signed-in
+            session's or a device's, which every login takes. Else one service alone (create#UserScopedKey): gateway, the LLM gateway's /llm/v1, which every other login refuses; git, an access token
             (create#UserAccessToken) or a scoped key, which git over HTTP and the REST resources that declare key-scope git
             (the framework's git and hosting reads) take; tasks, which only the REST resources that declare key-scope tasks
             take (Mantle's my/tasks and a repository's issues: reading the user's tasks, and reading and filing a repository's
-            issues). A key with a scope, git's included, signs in its own request alone, never the web session. Empty: the account's key, except an access token made before
-            tokens had a scope (a description and no deviceName), which is git's too.</description></field>
+            issues); mcp and presenter, made and taken by the MCP server and the presenter's sign-in alone. A key for one
+            service signs in its own request alone, never the web session. Set when the key is made; a row with none is
+            refused by every login.</description></field>
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
     <entity entity-name="UserLoginKeyUse" package="moqui.security" use="transactional" cache="never">
@@ -571,8 +572,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="revokedDate" type="date-time"/>
         <field name="scope" type="text-short"><description>The one protocol that takes it: dav, ssh (SSH, SFTP, git over
             SSH), git (git over HTTP), xmpp, ai (the LLM gateway, A2A, MCP), or carddav (the user's DAV address books
-            alone, /dav/addressbooks/username/, which a dav password opens too); set when it is made, never changed.
-            Empty on a row made before scopes, which each of them takes (SEC-COM-21).</description></field>
+            alone, /dav/addressbooks/username/, which a dav password opens too); set when it is made, never changed. A row
+            with none is refused by each of them (SEC-COM-21).</description></field>
         <field name="deviceLoginKey" type="text-medium"><description>The hash of the device key (UserLoginKey.loginKey) that
             made it (create#UserAppPassword forThisDevice, the phone's contacts sync, plans/archive/Comms-Messaging2.md §4): the
             password is refused once that key is gone or past its thruDate, is revoked with the key, and moves to the

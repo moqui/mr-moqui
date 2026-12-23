@@ -1236,19 +1236,30 @@ fn a_key_login_names_its_kind_for_the_request_and_a_cookie_session_has_none() {
     let _entered = ctx.enter();
     let factory = Arc::clone(ctx.factory());
     create_user(&facade, "ada", "Secret1!");
-    for (key, field, value) in [
-        ("device-key", "deviceName", "Ada's phone"),
-        ("token-key", "description", "CI token"),
-        ("session-key", "", ""),
-        ("scoped-key", "scope", "gateway"),
+    for (key, fields) in [
+        ("device-key", vec![("deviceName", "Ada's phone")]),
+        (
+            "token-key",
+            vec![("description", "CI token"), ("scope", login::ACCESS_TOKEN_SCOPE)],
+        ),
+        ("session-key", vec![]),
+        ("scoped-key", vec![("scope", "gateway")]),
+        ("no-scope-key", vec![("scope", "")]),
     ] {
         create_login_key(&facade, key, "ada", None);
-        if !field.is_empty() {
+        if !fields.is_empty() {
             facade
                 .find("moqui.security.UserLoginKey")
                 .unwrap()
                 .eq("loginKey", Value::string(hash_login_key(key).unwrap()))
-                .update_all([(field.to_string(), Value::string(value))])
+                .update_all(fields.iter().map(|(field, value)| {
+                    let value = if value.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::string(*value)
+                    };
+                    ((*field).to_string(), value)
+                }))
                 .unwrap();
         }
     }
@@ -1256,6 +1267,21 @@ fn a_key_login_names_its_kind_for_the_request_and_a_cookie_session_has_none() {
     let guard = bind(&factory, None, None, false).unwrap();
     // an access token logs in only on git's paths (its scope, SEC-PFS-61)
     assert!(login::apply_header_keys(Some("token-key"), None, None).is_err());
+    // a key whose row says no scope is no login's, nor a socket's
+    for scope in [None, Some(login::ACCESS_TOKEN_SCOPE), Some("gateway"), Some("")] {
+        assert!(
+            login::apply_header_keys(Some("no-scope-key"), None, scope).is_err(),
+            "{scope:?}"
+        );
+    }
+    let hashed = |key: &str| hash_login_key(key).unwrap();
+    assert_eq!(login::login_key_user_by_hash(&hashed("no-scope-key")).unwrap(), None);
+    assert_eq!(
+        login::login_key_user_by_hash(&hashed("session-key"))
+            .unwrap()
+            .as_deref(),
+        Some("ada")
+    );
     for (key, kind, scope) in [
         ("device-key", "device", None),
         ("token-key", "token", Some(login::ACCESS_TOKEN_SCOPE)),
@@ -1875,6 +1901,7 @@ fn create_login_key(facade: &EntityFacade, key: &str, user_id: &str, thru_millis
     let mut row = facade.make_value("moqui.security.UserLoginKey").unwrap();
     row.set("loginKey", Value::string(hash_login_key(key).unwrap()));
     row.set("userId", Value::string(user_id));
+    row.set("scope", Value::string(login::ACCOUNT_KEY_SCOPE));
     row.set("fromDate", stamp(1));
     if let Some(millis) = thru_millis {
         row.set("thruDate", stamp(millis));

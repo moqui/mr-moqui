@@ -122,7 +122,7 @@ const ensureUser = ({ username, password, group }) => {
     }
     return userId
 }
-// The account's own key, as getLoginKey makes it: no description, which would make it an access token (git's alone).
+// The account's own key, as getLoginKey makes it (its scope account).
 // `days` from now to its end (a negative number: a key that has ended).
 const ensureLoginKey = (userId, hash = LOGIN_KEY_HASH, days = 365) => {
     if (one("moqui.security.UserLoginKey", { loginKey: hash }) != null) return
@@ -130,7 +130,7 @@ const ensureLoginKey = (userId, hash = LOGIN_KEY_HASH, days = 365) => {
     const fromDate = new Date(now - (days < 0 ? 2 * 24 * 60 * 60 * 1000 : 0))
     const thruDate = new Date(now + days * 24 * 60 * 60 * 1000)
     const row = ec.entity.makeValue("moqui.security.UserLoginKey")
-    row.setFields({ loginKey: hash, userId, fromDate, thruDate }, true, null, null)
+    row.setFields({ loginKey: hash, userId, scope: "account", fromDate, thruDate }, true, null, null)
     row.create()
 }
 // Consuming the code sets thruDate; a later run puts the same hash back and clears thruDate.
