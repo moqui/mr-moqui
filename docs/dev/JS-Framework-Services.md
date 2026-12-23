@@ -573,6 +573,7 @@ A notification itself is sent with `ec.makeNotificationMessage()` ([JS-Core-API]
 | `sso.RecentAuthServices.check#RecentAuth` | `maxAgeSeconds`, `required` → `recent`, `authAgeSeconds`, `method`, `secondFactor` |
 | `sso.RecentAuthServices.reauthenticate#User` | `password`, `code` → `reauthenticated`, `codeNeeded`, `sendableFactors` |
 | `public.AccountServices.start#Session`, `complete#Session`, `end#Session` | `input` → `result`: sign in and out |
+| `public.AccountServices.send#SessionCode` | `input` (`factorId`, one of the `sendableFactors` that `start#Session` answered) → `result.message`: a code for the sign-in that waits in this session, with the same answer when none waits |
 | `public.AccountServices.begin#Registration`, `verify#Registration`, `request#Recovery`, `manage#Account` | `input` → `result` |
 | `ext.GoogleServices.verify#ReCaptcha` | `reCaptchaToken`, `reCaptchaSecret`: an error when the token does not verify |
 

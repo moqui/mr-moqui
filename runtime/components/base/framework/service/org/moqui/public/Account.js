@@ -77,9 +77,11 @@ function requesterKey() {
 /* Each action's limits: attempts per requester in ten minutes, and per address (an email or a user name) in its window.
    A sign-in ('session': startSession and completeSession) counts per requester, so one client cannot try one password
    on many accounts, and per user name, so many clients cannot try many passwords on one (SEC-PSA-01); a person's few
-   sign-ins and second-factor steps stay well inside both. */
+   sign-ins and second-factor steps stay well inside both. A code asked for ('code') counts per requester here; what one
+   account may have sent is send#ExternalAuthcCode's own limit. */
 const THROTTLE = {
     verification: { requester: 20 },
+    code: { requester: 20, message: 'Wait before asking for another code' },
     session: {
         requester: 20,
         address: 10,
@@ -318,6 +320,49 @@ function verifyRegistration(p) {
     c.update()
     return { verified: true }
 }
+/* An address or a number as a page may show it before the second factor: enough for its owner to know it by. */
+function masked(address) {
+    const text = String(address || ''),
+        at = text.lastIndexOf('@')
+    return at > 0 ? text.slice(0, 1) + '•••' + text.slice(at) : '•••' + text.slice(-2)
+}
+/* What the sign-in that waits for a code takes: the kinds of factor, and those a code can be sent to
+   (sendSessionCode). */
+function factorsOffered() {
+    const info = ec.service
+        .sync()
+        .name('org.moqui.impl.UserServices.get#ExternalUserAuthcFactorInfo')
+        .call()
+    ec.message.clearErrors()
+    return {
+        factorTypeEnumIds: Array.from(info?.factorTypeEnumIds || []),
+        sendableFactors: Array.from(info?.sendableFactors || []).map((factor) => ({
+            factorId: factor.factorId,
+            factorTypeEnumId: factor.factorTypeEnumId,
+            address: masked(factor.factorOption),
+        })),
+    }
+}
+/* A code for the sign-in or the password change whose password this session proved, and good in it alone
+   (UserAuthcFactor.attemptHash). Nothing waiting, a factor that is not offered and a mail that fails answer alike; a
+   limit is told, which only who gave the right password reaches. */
+function sendSessionCode(p) {
+    if (ec.user.preAuthenticated('passwordChange')) {
+        const out = ec.service
+            .sync()
+            .name('org.moqui.impl.UserServices.send#ExternalAuthcCode')
+            .parameters({ factorId: p.factorId })
+            // of its own, so a refusal that is not told does not roll back the caller's either
+            .requireNewTransaction(true)
+            .call()
+        const refusal = ec.message.hasError() ? ec.message.errors[0] : null
+        // the messages too: they name the whole address
+        ec.message.clearAll()
+        if (refusal && out?.limited) fail('Tarpit', refusal)
+        if (refusal) ec.logger.warn('No code was sent for a public sign-in: ' + refusal)
+    }
+    return { message: ec.l10n.localize('If a sign-in waits for a code, it was sent. It is good for a few minutes, in this sign-in only.') }
+}
 function startSession(p) {
     const out = ec.service
         .sync()
@@ -335,7 +380,7 @@ function startSession(p) {
         }
         if (ec.web.sessionAttributes.moquiAuthcFactorRequired) {
             ec.message.clearErrors()
-            return { authenticated: false, secondFactorRequired: true }
+            return { authenticated: false, secondFactorRequired: true, ...factorsOffered() }
         }
         ec.message.clearErrors()
         fail('AuthenticationRequired', 'Sign-in failed')
@@ -595,6 +640,10 @@ function execute(op, p) {
                     null,
             )
             return startSession(p)
+        }
+        if (op === 'sendSessionCode') {
+            throttle('code')
+            return sendSessionCode(p)
         }
         if (op === 'issueDelegation') return issueDelegation(p)
         if (op === 'requestRecovery') {
