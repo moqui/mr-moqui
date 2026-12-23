@@ -29,4 +29,7 @@ server = 43
 # rounded up. A review of regression vs acceptance is due.
 client = 8
 # Nov 18, 2026: proofs raised with the user's agreement for P5 (level 2): 4.0 s measured, set to 5.
-proofs = 5
+# Dec 23, 2026: proofs raised with the user's agreement for the web edge batch (plans/Proofs-Complete.md, B1), whose two proofs in
+# a real browser take most of it: 14.0 s measured beside other builds, set to 15. An interim figure, so that CI passes: it is
+# set again from a quiet run when the set is complete.
+proofs = 15
