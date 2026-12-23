@@ -390,6 +390,9 @@ impl Room {
     pub fn of_copy(copied: Copied) -> Result<Self, Error> {
         let Copied { mut head, workbook } = copied;
         let text = |value: &Json| value.as_str().unwrap_or_default().to_string();
+        let mut drawn = fill::open_stored(&workbook)?;
+        // the copy is not calculated before its first edit, and its rules were bounded when the room opened
+        drawn.evaluate_conditional_formatting();
         let mut copy = Self {
             id: text(&head["id"]),
             shared: false,
@@ -416,7 +419,7 @@ impl Room {
             seq: head["seq"].as_i64().unwrap_or(0),
             inverses: BTreeMap::new(),
             own_log: Vec::new(),
-            model: user_model(fill::open_stored(&workbook)?),
+            model: user_model(drawn),
             filled_at: Instant::now(),
             changed: None,
             values_only: true,
