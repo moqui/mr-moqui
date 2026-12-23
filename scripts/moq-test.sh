@@ -1561,6 +1561,13 @@ check "release-audit needs a version without a workspace" 1 'give --version' -- 
 check "release-audit runs the audit with the apps, writing here" 0 \
     'cargo run -q -p moqui-release -- audit --root .* --version 9.9.9 --moq .*/moq --out .*/release-audit-9.9.9.md --app crates/moqui-client-tauri=x86_64-unknown-linux-gnu --app crates/moqui-mobile=aarch64-linux-android .*--app crates/moqui-desktop=x86_64-unknown-linux-gnu$' -- \
     dry "$M" release-audit --version 9.9.9
+check "sbom lists the release's binaries for its targets" 0 \
+    'moqui-release -- sbom --root .* --version 9.9.9 --build moqui=maximal.+devtools --build moqui-ml-helper=vulkan --target x86_64-unknown-linux-gnu.+aarch64-apple-darwin --out .*/out.cdx.json$' -- \
+    dry "$M" sbom --version 9.9.9 out.cdx.json
+check "advisories checks the workspace and the apps" 0 \
+    'moqui-release -- advisories --root .* --app crates/moqui-client-tauri=x86_64-unknown-linux-gnu .*--app crates/moqui-desktop=x86_64-unknown-linux-gnu$' -- \
+    dry "$M" advisories
+check "advisories --release fails on any" 0 'moqui-release -- advisories --root .* --release --app' -- dry "$M" advisories --release
 check "release-test refuses an unknown step" 1 'no step docs to skip' -- dry "$M" release-test --version 9.9.9 --skip docs
 check "release-test writes its report from the results directory" 0 \
     'moqui-release -- test-report --root .* --dir .*/target/release-test/9.9.9-[0-9]{8}-[0-9]{6} --version 9.9.9 --out .*/release-test-9.9.9.md$' -- \
@@ -2491,7 +2498,7 @@ lacks "a dry run prints no directory" '^/' -- win_tool MOQ_DRY_RUN=1 "$BASH" "$R
 
 A=$FIX/archives
 mkdir -p "$A" "$R/docs"
-for name in mr-moqui-9.9.9-source.tar.gz mr-moqui-9.9.9-linux-x86_64.tar.gz moqui-ml-helper-9.9.9-linux-x86_64-vulkan.tar.gz \
+for name in mr-moqui-9.9.9-source.tar.gz mr-moqui-9.9.9.cdx.json mr-moqui-9.9.9-linux-x86_64.tar.gz moqui-ml-helper-9.9.9-linux-x86_64-vulkan.tar.gz \
     mr-moqui-desktop_9.9.9_amd64.deb mr-moqui-mobile-9.9.9-android.apk mr-moqui-9.9.9-macos-aarch64.tar.gz \
     mr-moqui-desktop-9.9.9-macos-aarch64.dmg; do
     echo "$name" >"$A/$name"
@@ -2509,7 +2516,7 @@ if have ssh-keygen; then
     printf '# the release key\nmr-moqui namespaces="mr-moqui-release" %s\n' "$(cat "$FIX/release-key.pub")" >"$R/docs/release-signers"
     check "release-archives --sign refuses another key" 1 'the signature does not verify' -- rel999 --sign "$FIX/other-key" --dir "$A"
     check "release-archives --sign" 0 'Signed: ' -- rel999 --sign "$FIX/release-key" --dir "$A"
-    check "the sums name every file" 0 '^7$' -- sh -c "wc -l <'$A/SHA256SUMS' | tr -d ' '"
+    check "the sums name every file" 0 '^8$' -- sh -c "wc -l <'$A/SHA256SUMS' | tr -d ' '"
     check "release-archives --check takes the signature" 0 'signed    SHA256SUMS' -- rel999 --check "$A"
     # a file replaced with its own .sha256 beside it: only the signed list tells
     echo tampered >"$A/mr-moqui-mobile-9.9.9-android.apk"

@@ -18,8 +18,11 @@
 //! - `test-report`: `release-test-<version>.md` from a `./moq release-test` results directory (test_report.rs);
 //! - `version`: the version set in every place versions.rs knows (set_version.rs);
 //! - `tag`: `v<version>` tags and the release branch in each repository of the release (tag.rs);
-//! - `notices`: the third-party notices of a binary of the workspace, from the crates it links (notices.rs).
+//! - `notices`: the third-party notices of a binary of the workspace, from the crates it links (notices.rs);
+//! - `sbom`: the inventory of a release's third-party components, as CycloneDX JSON (sbom.rs);
+//! - `advisories`: the security advisories of the crates against the patching deadlines (advisories.rs).
 
+mod advisories;
 mod audit;
 mod authors;
 mod cmd;
@@ -27,6 +30,7 @@ mod licenses;
 mod notices;
 mod report;
 mod repos;
+mod sbom;
 mod set_version;
 mod tag;
 mod test_report;
@@ -44,7 +48,9 @@ const USAGE: &str = "usage:
   moqui-release test-report --dir DIR [--root DIR] [--version X] [--out FILE]
   moqui-release version <version> [component...] [--check] [--root DIR]
   moqui-release tag [--version X] [--push] [--sign] [--root DIR]
-  moqui-release notices --package NAME [--features LIST] [--target TRIPLE] [--title TEXT] [--out FILE] [--root DIR]";
+  moqui-release notices --package NAME [--features LIST] [--target TRIPLE] [--title TEXT] [--out FILE] [--root DIR]
+  moqui-release sbom --build PACKAGE=FEATURES... [--target TRIPLE,...] [--version X] [--out FILE] [--root DIR]
+  moqui-release advisories [--release] [--app DIR=TARGET]... [--root DIR]";
 
 #[derive(Default)]
 struct Args {
@@ -54,6 +60,7 @@ struct Args {
     dir: Option<PathBuf>,
     moq: Option<PathBuf>,
     apps: Vec<(String, String)>,
+    builds: Vec<(String, String)>,
     package: Option<String>,
     features: Option<String>,
     target: Option<String>,
@@ -61,6 +68,7 @@ struct Args {
     check: bool,
     push: bool,
     sign: bool,
+    release: bool,
     positional: Vec<String>,
 }
 
@@ -88,6 +96,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 let (dir, target) = spec.split_once('=').ok_or("--app takes DIR=TARGET")?;
                 parsed.apps.push((dir.to_string(), target.to_string()));
             }
+            "--build" => {
+                let spec = value("--build")?;
+                let (package, features) = spec.split_once('=').ok_or("--build takes PACKAGE=FEATURES")?;
+                parsed.builds.push((package.to_string(), features.to_string()));
+            }
+            "--release" => parsed.release = true,
             "--check" => parsed.check = true,
             "--push" => parsed.push = true,
             "--sign" => parsed.sign = true,
@@ -125,6 +139,12 @@ fn main() -> ExitCode {
         "test-report" => run_test_report(root, args),
         "version" => run_version(root, args),
         "notices" => run_notices(root, args),
+        "sbom" => run_sbom(root, args),
+        "advisories" => advisories::run(&advisories::Options {
+            root,
+            apps: args.apps,
+            release: args.release,
+        }),
         "tag" => tag::run(
             &root,
             &tag::Options {
@@ -214,6 +234,23 @@ fn run_version(root: PathBuf, args: Args) -> Result<(), String> {
     Ok(())
 }
 
+/// The inventory of `--build`'s binaries and the repository's libraries, to `--out` or standard output.
+fn run_sbom(root: PathBuf, args: Args) -> Result<(), String> {
+    let version = version_or_workspace(&root, args.version)?;
+    // every crate of the lock on disk first, for the offline reads (a CI job's new CARGO_HOME)
+    let fetch = cmd::run(&root, "cargo", &["fetch", "--locked"])?;
+    if !fetch.ok {
+        return Err(format!("cargo fetch --locked: {}", fetch.error_text()));
+    }
+    let text = sbom::run(&sbom::Options {
+        root,
+        version,
+        builds: args.builds,
+        target: args.target,
+    })?;
+    write_or_print(args.out, &text)
+}
+
 /// The notices of `--package`'s binary for its features and target, to `--out` or standard output.
 fn run_notices(root: PathBuf, args: Args) -> Result<(), String> {
     let package = args
@@ -226,7 +263,11 @@ fn run_notices(root: PathBuf, args: Args) -> Result<(), String> {
         target: args.target,
         title: args.title,
     })?;
-    match args.out {
+    write_or_print(args.out, &text)
+}
+
+fn write_or_print(out: Option<PathBuf>, text: &str) -> Result<(), String> {
+    match out {
         Some(out) => std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display())),
         None => {
             print!("{text}");

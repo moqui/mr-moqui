@@ -71,6 +71,56 @@ task_release_audit() {
     return $status
 }
 
+# The targets of the release's server archives (release_archive_files), whose crates its inventory lists.
+SBOM_TARGETS=x86_64-unknown-linux-gnu,aarch64-apple-darwin
+
+task_sbom() {
+    local version='' file=''
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --version)
+                [ $# -ge 2 ] || die "--version needs a value"
+                version=$2
+                shift
+                ;;
+            -*) die "unknown option $1 (sbom takes --version and a file)" ;;
+            *)
+                [ -z "$file" ] || die "sbom takes one file name"
+                file=$1
+                ;;
+        esac
+        shift
+    done
+    version=${version:-$(workspace_version)}
+    [ -n "$version" ] || die "no [workspace.package] version in Cargo.toml: give --version"
+    file=$(abs_path "${file:-mr-moqui-$version.cdx.json}")
+    release_tool sbom --root "$ROOT" --version "$version" --build "moqui=$(package_features release)" \
+        --build "moqui-ml-helper=vulkan" --target "$SBOM_TARGETS" --out "$file" || return 1
+    dry_run || info "Created $(rel "$file")"
+}
+
+task_advisories() {
+    local line dir release=''
+    local -a apps
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --release) release=1 ;;
+            *) die "unknown argument $1 (advisories takes --release)" ;;
+        esac
+        shift
+    done
+    need_cargo
+    command -v cargo-deny >/dev/null 2>&1 || dry_run || die "no cargo-deny: cargo install --locked cargo-deny"
+    apps=()
+    for line in $DENY_APP_TARGETS; do
+        dir=${line%%|*}
+        seed_app_lock "$dir"
+        [ "$dir" != crates/moqui-desktop ] || write_desktop_app_crate
+        apps+=(--app "$dir=${line#*|}")
+    done
+    release_tool advisories --root "$ROOT" ${release:+--release} "${apps[@]}"
+}
+
 # release_skipped <step>: whether --skip named it.
 release_skipped() {
     case ",$RELEASE_SKIP," in
@@ -465,6 +515,32 @@ cargo-deny (cargo install --locked cargo-deny); the advisories and npm audit rea
 EOF
 }
 
+help_sbom() {
+    cat <<EOF
+Writes the inventory of the release's third-party components as CycloneDX 1.6 JSON, to
+mr-moqui-<version>.cdx.json in the current directory or the file named: each crate the server and the
+ML helper link on Linux x86-64 and macOS (Cargo.lock, with its checksum and license), those that only
+run while building (scope excluded), every library of the components' MANIFEST.json, and the pinned
+Postgres, pgvector and OpenSearch. Not the mobile and desktop apps' own crates, nor the GPL helper's.
+A release has it beside its downloads (./moq release-archives, and the release pipeline in ci.xml).
+  ./moq sbom
+  ./moq sbom --version 2.1.0-acme.3 dist/acme.cdx.json
+EOF
+}
+
+help_advisories() {
+    cat <<EOF
+Lists the security advisories against the crates of the workspace and of the apps (cargo deny check
+advisories), each vulnerability with the day its fix is due: 14 days after its publication when it is
+critical, 30 when it is high, by its CVSS 3 score; one with no such score is due as a critical one.
+Everything else is due by the next release. The exit is 1 when one is late, and with --release when
+there is any. CI runs it every night (ci.xml). The libraries of npm are ./moq audit-js's.
+Needs cargo-deny (cargo install --locked cargo-deny) and the network.
+  ./moq advisories
+  ./moq advisories --release
+EOF
+}
+
 help_release_test() {
     cat <<EOF
 Runs the release validation and writes release-test-<version>.md in the current directory, with
@@ -595,7 +671,7 @@ RELEASE_GLIBC_MAX=2.39
 release_archive_files() {
     local version=$1 system=${2:-}
     if [ "$system" != macos ]; then
-        printf '%s\n' "mr-moqui-$version-source.tar.gz" "mr-moqui-$version-linux-x86_64.tar.gz" \
+        printf '%s\n' "mr-moqui-$version-source.tar.gz" "mr-moqui-$version.cdx.json" "mr-moqui-$version-linux-x86_64.tar.gz" \
             "moqui-ml-helper-$version-linux-x86_64-vulkan.tar.gz" "mr-moqui-desktop_${version}_amd64.deb" \
             "mr-moqui-mobile-$version-android.apk"
     fi
@@ -891,6 +967,8 @@ task_release_archives() {
     if [ "$system" = linux ]; then
         release_skipped source || run_cmd "$MOQ" source-archive "$dir/mr-moqui-$version-source.tar.gz" ||
             die "./moq source-archive failed"
+        release_skipped source || run_cmd "$MOQ" sbom --version "$version" "$dir/mr-moqui-$version.cdx.json" ||
+            die "./moq sbom failed"
         release_skipped server || release_archives_linux_server "$version" "$dir"
         release_skipped desktop || release_archives_linux_desktop "$version" "$dir"
         release_skipped android || release_archives_android "$version" "$dir"
@@ -913,6 +991,7 @@ help_release_archives() {
 Makes the release's downloads (docs/Downloads.md) on this machine, into target/release-archives/<version>/:
 
   on Linux x86-64            mr-moqui-<version>-source.tar.gz         ./moq source-archive
+                             mr-moqui-<version>.cdx.json              ./moq sbom (with the source part)
                              mr-moqui-<version>-linux-x86_64.tar.gz   ./moq build --release and archive --tgz
                              moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz   --no-data --no-downloads
                                                                       --ml-helper-downloads,
