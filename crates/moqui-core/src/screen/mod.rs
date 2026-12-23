@@ -239,10 +239,14 @@ pub fn serve_at_to(
         );
     }
     if let Some(origin) = web::refused_origin(factory, &request) {
-        tracing::warn!(
-            "Origin not allowed: {origin} for {} {}",
-            request.method,
-            token_route::redact(factory, &request.path)
+        crate::security_events::note_refusal(
+            crate::security_events::REFUSED_ORIGIN,
+            &web::client_ip(&request),
+            &format!(
+                "origin {origin}, {} {}",
+                request.method,
+                token_route::redact(factory, &request.path)
+            ),
         );
         return web::early_error(factory, &request, 401, "Origin not allowed");
     }
@@ -312,6 +316,8 @@ fn handle(
 ) -> Result<WebResponse, Error> {
     let session_cookie = web::session_cookie_of(request);
     let visitor_cookie = web::visitor_cookie_of(request);
+    // one under the plain name over https is read and set again under its own
+    let held_visitor = visitor_cookie.clone().filter(|_| web::visitor_cookie_is_current(request));
     let presented = session_cookie
         .as_deref()
         .map(user::verify_session_cookie)
@@ -363,9 +369,9 @@ fn handle(
                     .push(("Retry-After".to_string(), user::device::RETRY_AFTER_SECONDS.to_string()));
             }
             if refusal.ends_cookie() {
-                response
-                    .headers
-                    .push(("Set-Cookie".to_string(), user::device::expired_cookie(request.https)));
+                for cookie in user::device::expired_cookies(request) {
+                    response.headers.push(("Set-Cookie".to_string(), cookie));
+                }
             }
             stamp_http_log(&mut response);
             // a refused request carries no session cookie: one made for it now is never seen again
@@ -467,7 +473,7 @@ fn handle(
         request: Arc::clone(request),
         cookies: guard.cookies(),
         presented: presented.clone(),
-        visitor_cookie: visitor_cookie.clone(),
+        visitor_cookie: held_visitor.clone(),
         token_before: token_before.clone(),
         new_session,
         decided: Rc::clone(&decided),
@@ -535,7 +541,7 @@ fn handle(
             &mut response,
             guard.cookies(),
             presented.as_deref(),
-            visitor_cookie.as_deref(),
+            held_visitor.as_deref(),
             token_before.as_deref(),
         )?;
         response
@@ -544,8 +550,9 @@ fn handle(
     // not one a shared cache may keep), else it is not made: a browser that misses it is stopped as a copy (user/device.rs)
     if let Some(device) = device.as_mut().filter(|_| !is_public(&response)) {
         match device.rotate() {
-            Ok(Some(cookie)) => response.headers.push(("Set-Cookie".to_string(), cookie)),
-            Ok(None) => {}
+            Ok(cookies) => response
+                .headers
+                .extend(cookies.into_iter().map(|cookie| ("Set-Cookie".to_string(), cookie))),
             Err(err) => tracing::error!(
                 "Shared device {}: its secret was not replaced: {err}",
                 device.scope().device_id

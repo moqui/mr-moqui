@@ -46,6 +46,141 @@ feature("v5.0.0-3.3.4: the session cookie is HttpOnly, out of reach of page scri
     },
 })
 
+// One answer of each way the server makes one: a page, a script file, REST's 401, a page that is not there, the health
+// probe and the DAV and git handlers (which no screen serves), a request refused before any of them, and the frame that
+// draws an Assist canvas, which has a policy of its own.
+let answers = null
+const everyAnswer = () => {
+    if (answers) return answers
+    const get = (path, options) => session().get(path, options)
+    answers = [
+        { what: "page", res: get("/Login"), page: true },
+        { what: "script", res: get("/js/MoquiLib.js") },
+        { what: "REST refusal", res: get("/rest/e1/moqui.basic.Enumeration", { accept: "json" }) },
+        { what: "not found", res: get("/no/such/page") },
+        { what: "health", res: get("/health") },
+        { what: "DAV", res: session().request("PROPFIND", "/dav/") },
+        { what: "git", res: get("/git/none/none.git/info/refs?service=git-upload-pack") },
+        { what: "refused origin", res: get("/Login", { headers: { Origin: EVIL_ORIGIN } }) },
+        { what: "canvas frame", res: get("/assist/sandbox"), sandboxed: true },
+    ]
+    return answers
+}
+const one = (res, name) => res.headers(name).length == 1 ? res.header(name) : `${res.headers(name).length} ${name} headers`
+
+// The control: the answers are of different status, so of different makers.
+// Does not prove: the 400 or 431 of a request that is no HTTP request, which the HTTP library answers before the server
+// sees it.
+feature("v5.0.0-3.4.4: every kind of answer says nosniff, once", {
+    when() { return { all: everyAnswer().map(({ what, res }) => ({ what, status: res.status, header: one(res, "X-Content-Type-Options") })) } },
+    then({ all }) {
+        new Set(all.map(({ status }) => status)).size >= 3
+        all.filter(({ header }) => header.toLowerCase() != "nosniff").map(({ what, status, header }) => `${what} ${status}: ${header}`) == []
+    },
+})
+
+// Does not prove: that a browser keeps the page out of a frame, which is its part, nor an application's own policy.
+feature("v5.0.0-3.4.6: every kind of answer names who may frame it", {
+    when() { return { all: everyAnswer().map(({ what, res, sandboxed }) => ({ what, sandboxed, header: one(res, "Content-Security-Policy") })) } },
+    then({ all }) {
+        // a page of the application may be framed by none, a file or frame with a policy of its own by this site alone
+        const ancestors = (header) => (header.match(/(?:^|;)\s*frame-ancestors ([^;]*)/) ?? [])[1]?.trim().toLowerCase()
+        const wanted = (answer) => answer.sandboxed ? ["'self'", OWN_ORIGIN] : ["'none'"]
+        all.filter((answer) => !(ancestors(answer.header) || "none named").split(/\s+/).every((source) => wanted(answer).includes(source))).map(({ what, header }) => `${what}: ${header}`) == []
+    },
+})
+
+// HSTS is https only, since a browser ignores it over http: a deployment's proof; the values of the shipped conf and the
+// answers that get them are the Rust proof's (web::tests::an_answer_outside_the_screens_gets_the_security_headers_it_lacks).
+feature("v5.0.0-3.4.1: over https every kind of answer keeps browsers on https for a year, subdomains too", {
+    given() { if (!server.secure) skip("this server is reached over plain http, where the header has no effect: a deployment's proof") },
+    when() { return { all: everyAnswer().map(({ what, res }) => ({ what, header: one(res, "Strict-Transport-Security") })) } },
+    then({ all }) {
+        const holds = (header) => Number((header.match(/max-age=(\d+)/i) ?? [])[1] ?? 0) >= 31536000 && /includeSubDomains/i.test(header)
+        all.filter(({ header }) => !holds(header)).map(({ what, header }) => `${what}: ${header}`) == []
+    },
+})
+
+// The sign-in steps are left out on purpose: an application's window that opens one to sign its user in, as an MCP client
+// does, waits for its answer, which the policy would cut off. A sandboxed answer is an origin of its own, and a browser
+// refuses the two together.
+// Does not prove: that a browser cuts the windows off, which is its part, and only over https or on localhost.
+feature("v5.0.0-3.4.8: a page is cut off from the windows of other sites, but for the steps of a sign-in", {
+    when() {
+        const { username, password } = account()
+        const policy = (res) => res.headers("Cross-Origin-Opener-Policy").join(",")
+        return {
+            shell: policy(session({ user: username, password }).get("/qapps")),
+            // the refused origin's is an answer of /Login, a step of the sign-in
+            others: everyAnswer().filter(({ what, sandboxed }) => !sandboxed && what != "page" && what != "refused origin")
+                .map(({ what, res }) => ({ what, header: policy(res) })),
+            signIn: policy(session().get("/Login")),
+            canvas: policy(session().get("/assist/sandbox")),
+        }
+    },
+    then({ shell, others, signIn, canvas }) {
+        shell == "same-origin-allow-popups"
+        others.length >= 5
+        others.filter(({ header }) => header != "same-origin-allow-popups").map(({ what, header }) => `${what}: ${header}`) == []
+        signIn == "" && canvas == ""
+    },
+})
+
+// The policy of the shipped conf, in a browser. It opens the sign-in page and the signed-in shell's tools, which must break
+// none of it, then puts a script and a base element of another site in the page, which the browser must refuse and report.
+// The script's address answers nothing: the policy refuses it before any request.
+// Does not prove: that the policy stops an inline script. html pages have inline scripts and the client compiles its
+// templates, so 'unsafe-inline' and 'unsafe-eval' stay; text put in pages is what stops those (3.2.2).
+feature("v5.0.0-3.4.3: the pages break none of the policy that refuses other sites' scripts, plugins and base addresses", {
+    when() {
+        const { username, password } = account()
+        const page = browser.newPage({ user: username, password })
+        // a person without a photo: the avatar shows initials
+        page.allowProblems(/userPhoto\?userId=/)
+        const listen = () => page.evaluate(() => {
+            window.cspSeen = window.cspSeen ?? []
+            document.addEventListener("securitypolicyviolation", (event) => window.cspSeen.push(`${event.effectiveDirective} ${event.blockedURI}`))
+            return true
+        })
+        const opened = ["/apps/tools/StatusFlows", "/qapps/tools/StatusFlows"].map((path) => {
+            const res = page.goto(path)
+            listen()
+            return { path, status: res.status, policy: res.headers["content-security-policy"] ?? "" }
+        })
+        // a violation of the load itself, before the listener, is a console error
+        const own = page.evaluate(() => window.cspSeen.slice())
+            .concat(page.problems().map(String).filter((problem) => /Content Security Policy/i.test(problem)))
+        page.allowProblems(/evil\.invalid|Content Security Policy/i)
+        const planted = page.evaluate(async () => {
+            const tried = await new Promise((resolve) => {
+                const script = document.createElement("script")
+                script.onload = () => resolve("ran")
+                script.onerror = () => resolve("refused")
+                script.src = "https://evil.invalid/x.js"
+                document.head.appendChild(script)
+            })
+            const base = document.createElement("base")
+            base.href = "https://evil.invalid/"
+            document.head.prepend(base)
+            const resolved = new URL(document.createElement("a").baseURI).host == location.host
+            base.remove()
+            await new Promise((resolve) => setTimeout(resolve, 0))
+            return { tried, resolved, seen: window.cspSeen.slice() }
+        })
+        return { opened, own, planted }
+    },
+    then({ opened, own, planted }) {
+        const directives = (policy) => Object.fromEntries(policy.split(";").map((part) => part.trim().split(/\s+/)).map(([name, ...values]) => [name, values.join(" ")]))
+        opened.every(({ status }) => status == 200)
+        opened.every(({ policy }) => directives(policy)["object-src"] == "'none'" && directives(policy)["base-uri"] == "'none'")
+        opened.every(({ policy }) => directives(policy)["script-src"] == "'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'")
+        own == []
+        planted.tried == "refused" && planted.resolved
+        planted.seen.some((line) => line.startsWith("script-src") && line.includes("evil.invalid"))
+        planted.seen.some((line) => line.startsWith("base-uri"))
+    },
+})
+
 // test_a02_headers.py: test_cors_unknown_origin_is_401, test_cors_preflight_unknown_origin_is_401
 // Does not prove: the origins a deployment lists itself; /Login stands for the screen chain.
 feature("v5.0.0-3.4.2: a foreign origin is 401 with no Access-Control-Allow-Origin (#method)", {
@@ -293,6 +428,36 @@ feature("v5.0.0-3.5.4: another application's host serves none of the framework's
         there.every(({ res }) => res.status == 404)
         !socket.open
         cookies.every((cookie) => cookie.domain == null || cookie.domain == "")
+    },
+})
+
+// Sign-out stands for the transitions that change something: a page can put its address in an image, a script or a link of
+// another site, and the browser then sends the session's cookie with it. The browser says what it loads and who asked for it
+// (Sec-Fetch-Dest, Sec-Fetch-Site), which the check reads.
+// Does not prove: a link of the site's own pages that a person follows, which still runs one, nor a client that sends
+// neither header, which no page can make a browser do.
+feature("v5.0.0-3.5.3: a GET an image tag or another site's page loads changes nothing (#what)", {
+    where: [
+        { what: "image", headers: { "Sec-Fetch-Dest": "image", "Sec-Fetch-Site": "same-origin", Accept: "image/*" } },
+        { what: "image, older browser", headers: { Accept: "image/avif,image/webp,*/*;q=0.8" } },
+        { what: "script", headers: { "Sec-Fetch-Dest": "script", "Sec-Fetch-Site": "same-origin" } },
+        { what: "another site's link", headers: { "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "cross-site", Accept: "text/html" } },
+    ],
+    given() { if (!params.user) needsFixtures("an account to sign out (or --param user=NAME and MOQUI_TEST_PASSWORD)") },
+    when({ headers }) {
+        // a sign-out ends the account's sessions, so in the fixtures profile not john.doe's, whom other proofs use
+        const { username, password } = params.user ? account() : { username: "sec.view.only", password: "SecView1!!" }
+        const s = session({ user: username, password })
+        const loaded = s.get("/Login/logout", { headers })
+        const after = s.get("/qapps").status
+        const own = s.get("/Login/logout", { headers: { "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "same-origin", Accept: "text/html" } })
+        return { loaded, after, own, ended: s.get("/qapps").status }
+    },
+    then({ loaded, after, own, ended }) {
+        loaded.status == 403
+        after == 200
+        // the control: the page's own link signs out
+        own.status == 302 && ended == 302
     },
 })
 

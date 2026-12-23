@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use moqui_lib::node::MNode;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
-use moqui_lib::string::url_encode_if_needed;
+use moqui_lib::string::url_encode;
 
 use super::definition::{ScreenDef, SubscreensItem};
 use super::menu;
@@ -666,7 +666,7 @@ fn number_or_null(number: Option<i64>) -> Value {
 fn encoded_path(segments: &[String]) -> String {
     segments
         .iter()
-        .map(|name| url_encode_if_needed(name))
+        .map(|name| super::url::encode_path_name(name))
         .collect::<Vec<_>>()
         .join("/")
 }
@@ -748,9 +748,9 @@ impl<'a> Shell<'a> {
             if !query.is_empty() {
                 query.push('&');
             }
-            query.push_str(&url_encode_if_needed(name));
+            query.push_str(&url_encode(name));
             query.push('=');
-            query.push_str(&url_encode_if_needed(value));
+            query.push_str(&url_encode(value));
         }
         let mut url = format!("{}/{}", self.link_base, encoded_path(&segments));
         if !query.is_empty() {

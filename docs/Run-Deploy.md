@@ -1588,7 +1588,8 @@ and https redirects; empty is 443, as in Moqui Java. To make generated URLs use 
 Left false, the URLs follow the listeners ([plan](../plans/archive/Runtime-Config.md), §3.9): while plain HTTP is off and HTTPS
 on, as by default, an http:// URL would reach nothing, so the URLs (in mail, notifications, a render with no request)
 are https at `https-host` (else `http-host`) on `https-port`, else the HTTPS listener's own port (8443); only
-`https-enabled` makes the server redirect a screen asked for over http, or refuse a writing transition over http.
+`https-enabled` makes the server redirect a page asked for over http by GET, and refuse anything else over http (a
+transition, a REST call, a write) with 403, so a program with the wrong scheme fails at once.
 
 | Clients reach the server | Set |
 |---|---|
@@ -2387,7 +2388,8 @@ hand on Edge Clients is not checked against the edge node's own names.
 
 **Web access.** Point each host name's DNS at the edge node; in the office's DNS the same name can point at the local
 node. A name is **passthrough**, the default (the edge node sends the connection down the link before any TLS, and the
-local node ends the TLS with its own certificate, so the edge node sees no content), or **terminate** (the edge node
+local node ends the TLS with its own certificate, so the edge node sees no content; over plain HTTP it sends a GET
+or HEAD with no key or session token to https and refuses anything else with 403), or **terminate** (the edge node
 ends the TLS, runs its web protection, and shows an offline page while the link is down). The apps, `/notws` and the
 other sockets, DAV and git over HTTPS work in both, and the local node's logs and web protection see the client's
 address.

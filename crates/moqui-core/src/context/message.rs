@@ -235,11 +235,28 @@ impl MessageFacade {
         self.push_error(error.into(), class);
     }
 
+    /// The error of a login that did not sign in. A refusal writes no line here: the attempt has its own
+    /// (`security_events::note_sign_in`). Any other error is logged as [`Self::add_error`] does.
+    pub fn add_login_error(&mut self, error: impl Into<String>) {
+        let error = error.into();
+        if error == crate::user::signin_core::REFUSAL {
+            self.keep_error(error, ErrorClass::Refusal);
+        } else {
+            self.push_error(error, ErrorClass::Refusal);
+        }
+    }
+
     fn push_error(&mut self, error: String, class: ErrorClass) {
+        if !error.is_empty() {
+            tracing::error!("{error}");
+        }
+        self.keep_error(error, class);
+    }
+
+    fn keep_error(&mut self, error: String, class: ErrorClass) {
         if error.is_empty() {
             return;
         }
-        tracing::error!("{error}");
         self.errors.push(error);
         self.classes.push(class);
         self.added += 1;

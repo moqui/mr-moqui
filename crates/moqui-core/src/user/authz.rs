@@ -896,6 +896,10 @@ fn record_failure(
         row.set("userId", Value::string(user_id));
         row.set("failureDate", super::login::now_value());
         row.set("isDeny", Value::string(if is_deny { "Y" } else { "N" }));
+        let client_ip = super::login::client_ip();
+        if !client_ip.is_empty() {
+            row.set("clientIpAddress", Value::String(client_ip));
+        }
         row.create(facade)?;
         Ok(())
     })();

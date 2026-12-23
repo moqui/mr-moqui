@@ -1624,11 +1624,20 @@ the client shows it as a native notification instead and does not start Web Push
 - On each page load the client checks it against the server (`moqui.push.start`). A subscription the server does not
   hold for the signed-in user, and that this user did not turn on in this browser, is ended in the browser.
 - Storing an endpoint another user had moves it to the new user.
-- The logout link ends the subscription first (bounded at 1.5 seconds).
+- The logout link asks the server to sign out, for JSON, after asking the user when the browser keeps drafts or unsent chat
+  messages (`moqui.unsentCount`). With no answer, or an error, it says so and nothing ends. A second click waits for the
+  first one's answer.
 - The server's logout deletes the subscriptions the visit stored.
-- The logout link also runs `moqui.beforeLogoutHooks` (a `Set` of functions, each called once and its promise waited on,
-  a failing one passed over): what a screen forgets of the user in this browser, such as Maps › Browse's list of the live
-  location shares the tab sends. Among them the shell's own clears every shell indicator (below).
+- Once the server answered, the page ends the browser's push subscription (`moqui.push.endHere`), runs
+  `moqui.beforeLogoutHooks`, closes the chat's crypto store and removes the drafts and unsent messages
+  (`moqui.forgetUnsent`), each bounded at 2 seconds, and goes to the answer's address. The chat keys stay.
+- `moqui.beforeLogoutHooks` is a `Set` of functions, each called once and its promise waited on, a failing one passed over:
+  what a screen forgets of the user in this browser, such as Maps › Browse's list of the live location shares the tab
+  sends. The session has ended by then, so a hook asks the server nothing. Among them the shell's own clears every shell
+  indicator (below).
+- After a session that ended without a sign-out the drafts and unsent messages wait for the same user; a sign-in as another
+  user removes them (`moqui.claimUnsent`). After either, a page of the user before that is still open keeps nothing
+  (`moqui.keepsUnsent`; `moqui.drafts.put` answers false), and a draft opens only for the user who wrote it.
 
 **Shell indicators** (`moqui.shellIndicators`, `WebrootVue.qvt.js`): status chips in the app bar, after its title and
 before Search, on every screen and at every density. The shell keeps them, so they stay across in-app navigation while
@@ -1779,9 +1788,12 @@ web and in the client:
   messages of rooms
   ([Desktop-Client](Desktop-Client.md#offline-in-the-screens)).
 - `moqui.drafts` (`ready`, `get`, `keys`, `files`, `put`, `remove`, `saveFile`, `fetch`) is the drafts of Chat and
-  Compose: the host's where there is one, else `localStorage` under `scopedKey`. `ready()` resolves once the host's are
-  read, and moves the drafts this browser kept before into the host once, the newer copy kept; in the client `get` and
-  `keys` answer nothing until then, so callers wait for it. `fetch(key)` reads one again from the host, for a draft
+  Compose: the host's where there is one, else `localStorage` under `scopedKey`, each sealed with a key of this browser
+  that no script can read out (`moqui.draftSeal`), or the tab's `sessionStorage` over plain http, which has no Web
+  Crypto. A draft is removed when the key at hand does not open it, never when the key is out of reach: then the next
+  `ready()` tries again. A tab whose key another tab's sign-out forgot takes the new one. `ready()` resolves once they are
+  read; in the client it also drops the drafts this browser kept before. `get`
+  and `keys` answer nothing until then, so callers wait for it. `fetch(key)` reads one again from the host, for a draft
   the host kept itself since (a conflict's copy).
 - `moqui.scopedKey(key)` keeps the rest (the crypto device pointer and store) apart per account.
 

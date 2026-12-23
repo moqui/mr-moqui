@@ -368,6 +368,31 @@ fn logout_ends_the_local_login_when_the_provider_url_cannot_be_had() {
     assert_eq!(session_attribute(FLOW_ID), None);
 }
 
+/// The shell asks for JSON to know that the sign-out happened: the address to go on to is in the answer, no redirect.
+#[test]
+fn a_logout_asked_for_json_answers_with_the_address() {
+    let (facade, context) = entered();
+    let _entered = context.enter();
+    for (accept, status) in [("application/json", 200), ("text/html", 302)] {
+        let mut request = crate::web::WebRequest::new("GET", "/Login/logout");
+        request.set_header("host", "erp.example.com");
+        request.set_header("accept", accept);
+        let _web = crate::web::install(BTreeMap::new());
+        crate::web::set_request(std::sync::Arc::new(request), bytes::Bytes::new());
+        logout(&BTreeMap::new(), &facade).unwrap();
+        let response = crate::web::take_response();
+        assert_eq!(response.status, status, "{accept}");
+        let location = response.headers.iter().find(|(name, _)| name == "Location");
+        if status == 200 {
+            let answer: serde_json::Value = serde_json::from_str(&response.body_text()).unwrap();
+            assert!(answer["redirectUrl"].as_str().unwrap().ends_with("/Login"), "{answer}");
+            assert!(location.is_none());
+        } else {
+            assert!(location.unwrap().1.ends_with("/Login"));
+        }
+    }
+}
+
 #[test]
 fn a_call_takes_only_the_errors_it_added() {
     let (_facade, context) = entered();
