@@ -854,15 +854,16 @@ const orders = ec.entity.find("mantle.order.OrderHeader").condition(cf.makeCondi
 | `componentNameList(names)` | Only the data files of these components |
 | `defaultValues(values)` | Field values for records that do not set them |
 | `csvEntityName(name)`, `csvFieldNames(names)`, `csvDelimiter(char)`, `csvCommentStart(char)`, `csvQuoteChar(char)` | How CSV text is read; the field names are for text with no header line |
-| `transactionTimeout(seconds)` | The timeout of the load's transaction |
+| `transactionTimeout(seconds)` | The timeout of each of the load's transactions |
 | `useTryInsert(flag)` | Accepted and not used |
 | `onlyCreate(flag)` | Leave records that are there as they are |
 | `dummyFks(flag)` | Create a dummy record for a foreign key that points nowhere |
 | `disableEntityEca(flag)`, `disableAuditLog(flag)`, `disableFkCreate(flag)`, `disableDataFeed(flag)` | Switch each off for the load's own writes: not for another thread's, and back on when the load ends. Under `disableEntityEca` the `UserSecurityChecks` rules still run |
 | `messageNoActionFiles(flag)` | With false, no message for a file that had nothing to load |
+| `restoreSnapshot(flag)` | The import of a data snapshot ([Database](../tools/Database.md#export-and-snapshots)): the load goes on past a record it cannot store, names it in the failures, and leaves out the entities a snapshot does not bring. It commits as it goes |
 | `restrictSensitiveEntities(flag)` | Refuse records of the entities a request may not name |
 | `protectUserAccounts(flag)` | With `restrictSensitiveEntities`, also refuse a `UserAccount` record that sets a password field (`currentPassword`, `passwordSalt` and the rest), or that changes an identity field (`username`, `emailAddress`, `disabled` and the rest) of an account that is there; a new account may set those. Tools' Data Load sets it, the seed and component loads do not |
-| `load(messages, failures)` | Loads; the number of records. The messages are added to an array given. As Java, the load sets the caller's transaction aside and loads each text and file in a transaction of its own. A file or location that fails (a directory's file included) is logged, named in the messages and added to a `failures` array given as `{location, reason}`, and the next one loads. A text that fails loads nothing and throws: the message names the text, the record (`Could not store moqui.basic.Enumeration [enumId=X]`) and the database's reason |
+| `load(messages, failures, skipped)` | Loads; the number of records. The messages are added to an array given. As Java, the load sets the caller's transaction aside and loads each text and file in a transaction of its own. A file or location that fails (a directory's file included) is logged, named in the messages and added to a `failures` array given as `{location, reason}`, and the next one loads. A text that fails loads nothing and throws: the message names the text, the record (`Could not store moqui.basic.Enumeration [enumId=X]`) and the database's reason. With `restoreSnapshot` a failure's reason also names the records of an entity that did not load, and `skipped` gets the entities left out by rule, as `{entityName, records, reason}` |
 | `check()`, `check(messages)` | Compares the data with the database and writes nothing: the messages of what did not match, or with an array the fields checked |
 | `checkInfo()`, `checkInfo(diffInfoList, messages)` | A row for each record not found and each field that did not match, or with arrays the fields checked |
 | `list()`, `list(messages, failures)` | The values of the records the data has, with nothing written; a location that fails is in the arrays given, as for `load` |

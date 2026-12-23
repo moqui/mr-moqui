@@ -2246,6 +2246,19 @@ impl FieldKeySource for KeyringSource {
         }
         fresh && self.keeper.is_unsealed()
     }
+
+    fn check_key_row(&self, row: &crate::entity::EntityValue) -> Result<(), moqui_lib::error::Error> {
+        let opens =
+            !self.keeper.is_ephemeral() && open_row(&self.keeper.keyring()?.key, &text(row, "purpose"), row).is_some();
+        if opens {
+            return Ok(());
+        }
+        Err(moqui_lib::error::Error::new(
+            "the key does not open under this server's seal, so the data is another instance's: its keyring is not \
+             loaded, and neither is a record with an encrypted value under one of its keys. This server's own keys and \
+             values are as they were. To load the data whole, load it where that instance's seal.json is",
+        ))
+    }
 }
 
 impl KeyringSource {

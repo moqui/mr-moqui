@@ -523,6 +523,33 @@ both whatever calls them.
 - **Snapshots** (`Data/Snapshots.xml`) exports and imports whole snapshots as zips in `runtime/db/snapshot`. Upload
   Snapshot puts a zip there, replacing one of the same name; Download and Delete act on one.
 
+A snapshot loads into an instance that has its seed data and an account to sign in with. Upload and Import need
+`ADMIN_BACKUP_DOWNLOAD`, and a snapshot taken by a holder of it has every field. The import (the service
+`import#EntityDataSnapshot`, which the page starts as a job) goes on past what it cannot load, and its job run says what
+that was:
+
+- **Order.** An export of every entity writes each one after those its foreign keys name. A record whose related record
+  is not there yet waits for it, for as long as others go in, so records that refer to one another load in any order.
+- **Records that fail.** A record that is refused or cannot be stored is left out and named, by entity, with the reason;
+  the others are loaded. They are written up to 500 at a time, each group in a transaction of its own that **Transaction
+  Timeout** bounds, so an import that is interrupted leaves what it has loaded.
+- **Records already here.** The snapshot's record takes the place of one with the same id, except where a field cannot be
+  changed once it is stored: that record stays, and the snapshot's is named among the ones that fail. An instance's audit
+  log starts at the same id as any other's, so the first rows of the snapshot's are usually among them. The created
+  date and creator of a record here are kept, as at any update.
+- **Left out by rule.** The records only their own services may write (external database connections, database jobs, the
+  kept uses of protected files, operation receipts, code agent runs, location shares), and the running state of the
+  instance the snapshot was taken from (its sessions, locks and cluster members, and a job run with the id of the import's
+  own). The run's messages count them. Enter the connections again; the rest belongs to the other instance (`snapshot_left_out`,
+  `crates/moqui-entity/src/entity/sensitive.rs`).
+- **Sequences** are raised to the snapshot's and never lowered.
+- **Dummy Fks** makes a dummy record for a related one that is in neither the snapshot nor the database. Without it the
+  record that names it is left out. No dummy is made of an account's permissions or another restricted entity.
+- **Encrypted values** open only under the seal they were written under. A snapshot of another instance says so: its
+  keyring is not loaded, nor is a record with an encrypted value, and this instance's own keys stay as they are. To move
+  the whole of an instance, move its `seal.json` too ([Run-Deploy](../Run-Deploy.md#where-secrets-live)), or restore a
+  backup.
+
 ## Schema
 
 - **Entities and Entity** (`Schema/Entities.xml`, `Schema/Entity.xml`): the entity list with table sizes, and one

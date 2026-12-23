@@ -307,8 +307,10 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="recordsLoaded" type="Long"/>
-            <!-- each file that failed while the others loaded, as {location, reason}; each is an error too -->
+            <!-- each file and each record that failed while the others loaded, as {location, reason}; each is an error too -->
             <parameter name="failures" type="List"/>
+            <!-- each entity a snapshot does not load, as {entityName, records, reason}; each is a warning message too -->
+            <parameter name="skipped" type="List"/>
         </out-parameters>
         <actions>
             <!-- a snapshot restores every record of any entity (memberships, sealed grants) and runs its service elements
@@ -322,14 +324,19 @@ along with this software (see the LICENSE.md file). If not, see
                 const edl = ec.entity.makeDataLoader().dummyFks(dummyFks).useTryInsert(useTryInsert)
                         .disableEntityEca(disableEntityEca).disableAuditLog(disableAuditLog)
                         .disableFkCreate(disableFkCreate).disableDataFeed(disableDataFeed)
-                        .transactionTimeout(transactionTimeout)
+                        .transactionTimeout(transactionTimeout).restoreSnapshot(true)
                 edl.location(ec.factory.getRuntimePath() + "/db/snapshot/" + String(zipFilename))
-                // a file of the snapshot that could not be read or loaded is an error naming it and the loader's
-                // reason, so the import, its job run and the wrapped import fail rather than end clean (TOOL-UI-008)
+                // the snapshot loads in batches, each its own transaction: a record that does not load is left out and
+                // the rest goes on. Each file or record that could not be read or loaded is an error naming it and the
+                // loader's reason, so the import, its job run and the wrapped import fail rather than end clean
+                // (TOOL-UI-008); what a snapshot never loads is named in a warning
                 failures = []
-                recordsLoaded = edl.load([], failures)
+                skipped = []
+                recordsLoaded = edl.load([], failures, skipped)
                 for (const failure of failures) ec.message.addError(ec.resource.expand('Could not load [${location}]: ${reason}', '',
                     {location: String(failure.location), reason: String(failure.reason)}))
+                for (const left of skipped) ec.message.addMessage(ec.resource.expand('Not loaded: ${entityName} (${records}), ${reason}', '',
+                    {records: ec.l10n.format(left.records), entityName: String(left.entityName), reason: String(left.reason)}), 'warning')
                 // the sequence bank cache of Java; the port's bank is not a cache
                 if (ec.cache.cacheExists("entity.sequence.bank")) ec.cache.getCache("entity.sequence.bank").clear()
             ]]></script>

@@ -296,6 +296,45 @@ pub fn is_audit_entity(entity_name: &str) -> bool {
     AUDIT_ENTITY_KEYS.contains(&simple_entity_key(entity_name).as_str())
 }
 
+/// The audit entities ([`AUDIT_ENTITY_KEYS`]) the import of a data snapshot does load: the stored content, the evidence
+/// and the ETL mappings of the instance it was taken from, which nothing else would bring back. Every other one is left
+/// out ([`snapshot_left_out`]), one added to the list later among them.
+const SNAPSHOT_AUDIT_ENTITY_KEYS: &[&str] = &[
+    "authzhistory",
+    "backuprequestledger",
+    "contentblob",
+    "contentblobchunk",
+    "contentblobupload",
+    "databaseaudit",
+    "etlmapping",
+    "etlmappingfield",
+    "etlvaluemap",
+    "etlvaluemapentry",
+    "locationtrailpoint",
+    "secretaccesslog",
+];
+
+/// Why the import of a data snapshot leaves out the records of `entity_name`, or `None` for an entity it loads.
+///
+/// The import is an administrator's whole-database operation, so it loads what a generic write may not (accounts,
+/// permissions, service jobs), but not the entities whose own service is what makes a record good: an external
+/// database's connection, whose host is sent its password; the SQL of a database job; the use a protected version of a
+/// file is kept for; the receipt of an operation; a run and its owner's outputs; who sees a person's location. Nor the
+/// running state (`runtime="true"`) of the instance the snapshot was taken from: its sessions, locks, counters and
+/// cluster members, which would be taken for this one's.
+#[must_use]
+pub fn snapshot_left_out(facade: &crate::entity::EntityFacade, entity_name: &str) -> Option<&'static str> {
+    if facade
+        .with_entity(entity_name, |entity, _, _| Ok(entity.runtime))
+        .unwrap_or(false)
+    {
+        return Some("it is the running state of the instance the snapshot was taken from");
+    }
+    let refused =
+        is_audit_entity(entity_name) && !SNAPSHOT_AUDIT_ENTITY_KEYS.contains(&simple_entity_key(entity_name).as_str());
+    refused.then_some("only its own services write it")
+}
+
 /// Entities the generic tools and loads do not take from a request entity name: identity-admin, secret-config and
 /// audit. `UserAccount` stays available there.
 pub fn is_restricted_generic_entity(entity_name: &str) -> bool {

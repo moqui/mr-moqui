@@ -28,6 +28,7 @@ use super::loader::{
     decode_binary, entity_defined, inherit_pk_fields, shape_of, shared_pks, skip_type, store_record, Record,
 };
 use super::pull::Pull;
+use super::restore;
 use super::{DataFileService, LoadOptions};
 use crate::entity::facade::EntityFacade;
 use crate::entity::FieldMap;
@@ -77,7 +78,14 @@ pub(super) fn load_json_reader(
                     }
                 }
                 if !marker && !skip_type(file_type.as_deref(), &options.data_types) {
-                    total = total.saturating_add(load_json_document(facade, location, value, options)?);
+                    let loaded = match load_json_document(facade, location, value, options) {
+                        Err(err) if restore::restoring() => {
+                            restore::not_a_record(&err);
+                            0
+                        }
+                        loaded => loaded?,
+                    };
+                    total = total.saturating_add(loaded);
                 }
                 let end = input.take_with(json_after_value, "json separator")?;
                 if end {
