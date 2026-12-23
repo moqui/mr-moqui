@@ -1037,8 +1037,8 @@
             collab-max-state-bytes="8388608" sftp-max-read="67108864" pinned-max-age="86400">
         <!-- A drive's share links (FileServices download#PublicShare and upload#PublicShare; SEC-BOS-83, SEC-FIL-06), per
             link and per requester, the counts in a window (ten minutes for a folder's zip, an hour for uploads):
-            folder-zip-max-bytes and folder-zip-max-files: the most a folder's zip holds; a larger folder is refused, not
-            cut. folder-zip-builds-per-link: the zips made for a link in ten minutes (a zip kept and sent again counts
+            folder-zip-max-bytes and folder-zip-max-files: the most a folder's zip holds (and the most folders below it); a
+            larger folder is refused, not cut. folder-zip-builds-per-link: the zips made for a link in ten minutes (a zip kept and sent again counts
             nothing). folder-zip-downloads-per-requester: the folder zips one requester asks for in ten minutes.
             upload-max-files and upload-max-bytes: one upload call; upload-link-max-files and upload-link-max-bytes: through
             a link in all; upload-calls-per-link and upload-calls-per-requester: upload calls in an hour. -->

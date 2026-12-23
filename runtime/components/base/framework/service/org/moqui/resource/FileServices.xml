@@ -78,7 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const number = Number(value)
                 return Number.isNaN(number) ? new Date(String(value)).getTime() : number
             }
-            const clean = (text) => String(text == null ? '' : text).split('/').filter((part) => part && part !== '.').join('/')
+            const {clean, pathWithin, inTrash} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
             level = 0; permissionEnumId = null; isOwner = false; canWrite = false; canUpload = false; viaShareId = null; drive = null
             recordList = []
             const currentUserId = ec.user.userId
@@ -86,7 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!userId) userId = currentUserId
             if (userId && userId !== currentUserId && !authzOff) { ec.message.addError(`The drives of user ${userId} are not yours to see`); return }
             // a '#' ends a location where it is read, so a path with one would reach another file (SEC-PFS-82): none here
-            if (path != null && (String(path).split('/').includes('..') || String(path).includes('#'))) return
+            if (path != null && pathWithin(path) == null) return
             const row = ec.entity.find('moqui.resource.ResourceDrive').condition('driveId', driveId).one()
             if (row == null) return
             // the repository with its state (head, last fetch: GitRepositoryState)
@@ -163,7 +163,7 @@ along with this software (see the LICENSE.md file). If not, see
             // the hidden trash folder is the owner's only, at every service that takes a path (SEC-FIL-98): copy, move,
             // rename, a text save, a new folder in it, its name in any case (a store may read it so); a job (no user)
             // and an internal call keep their level
-            if (path != null && String(clean(path).split('/')[0]).toLowerCase() === '.trash' && userId && !isOwner && !(internal && authzOff)) {
+            if (path != null && inTrash(path) && userId && !isOwner && !(internal && authzOff)) {
                 level = 0; canUpload = false; viaShareId = null
             }
             permissionEnumId = [null, 'RdpView', 'RdpEdit', 'RdpManage'][level]
@@ -785,16 +785,18 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const root = drive.rootLocation.replace(/\/+$/, '')
             const entries = []
-            const walk = (folder, depth) => {
-                if (depth > 32 || entries.length >= 100000) return
-                for (const child of ec.resource.getChildChanges(folder ? `${root}/${folder}` : root)) {
-                    const path = folder ? `${folder}/${child.name}` : child.name
-                    if (!folder && String(child.name).toLowerCase() === '.trash') continue
-                    if (child.isFile) entries.push({path: path, location: `${root}/${path}`})
-                    else walk(path, depth + 1)
-                }
-            }
-            walk('', 0)
+            const {inTrash, walkFiles} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const whole = walkFiles({
+                maxFolders: 100000,
+                children: (folder) => ec.resource.getChildChanges(folder ? `${root}/${folder}` : root)
+                        .filter((child) => folder || !inTrash(child.name)),
+                onFile: (child, path) => {
+                    if (entries.length >= 100000) return false
+                    entries.push({path: path, location: `${root}/${path}`})
+                },
+                onSkipped: (path) => ec.message.addMessage(`Not exported: ${path}: a name with # in it`, 'warning')
+            })
+            if (!whole) ec.message.addMessage(ec.l10n.localize('This export was cut short: it holds at most 100000 files, 32 folders deep'), 'warning')
             // a drive manager's named zip goes under runtime/drive-export, never to a place on the server they name
             // (a component, the conf, another drive)
             let target = targetLocation ? String(targetLocation) : ''
@@ -1893,7 +1895,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="copiedList" type="List"/></out-parameters>
         <actions><script><![CDATA[
-            const clean = (text) => String(text == null ? '' : text).split('/').filter((part) => part && part !== '.').join('/')
+            const {clean, reachable} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
             copiedList = []
             const items = (pathList ? Array.from(pathList) : (path ? [path] : [])).map((item) => String(item))
             if (!items.length) { ec.message.addError(ec.l10n.localize('Nothing to copy')); return }
@@ -1951,6 +1953,10 @@ along with this software (see the LICENSE.md file). If not, see
                     if (!children.length) changeSet.mkdir(targetPath)
                     for (const child of children) {
                         if (child.name === '.gitkeep') continue
+                        if (!reachable(child)) {
+                            ec.message.addMessage(`Not copied: ${sourcePath}/${child.name}: a name with # in it`, 'warning')
+                            continue
+                        }
                         copyTree(`${sourcePath}/${child.name}`, `${targetPath}/${child.name}`, child.isFile, depth + 1)
                     }
                 }
@@ -2583,12 +2589,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fileCount" type="Integer"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const clean = (text) => String(text == null ? '' : text).split('/').filter((part) => part && part !== '.').join('/')
+            const {clean, inTrash, walkFiles} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
             zipLocation = null; zipFilename = null; fileCount = 0
             const items = (pathList ? Array.from(pathList) : [path || '']).map((item) => String(item))
             if (items.some((item) => item.split('/').includes('..'))) { ec.message.addError(ec.l10n.localize('File not found')); return }
             const entries = []
             let drive = null
+            let whole = true
             for (const raw of items) {
                 const item = clean(raw)
                 const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: driveId, path: item}).call()
@@ -2599,23 +2606,28 @@ along with this software (see the LICENSE.md file). If not, see
                 if (change == null) { ec.message.addError(ec.l10n.localize('File not found')); return }
                 const base = item ? item.slice(item.lastIndexOf('/') + 1) : drive.driveName
                 const gated = drive.driveKindEnumId === 'RdkRecords' && access.level < 3
-                const walk = (sourcePath, zipPath, isFile, depth) => {
-                    if (entries.length >= 20000 || depth > 32) return
-                    if (isFile) { entries.push({path: zipPath, location: `${root}/${sourcePath}`}); return }
+                const below = (sourcePath) => {
                     let children = ec.resource.getChildChanges(sourcePath ? `${root}/${sourcePath}` : root)
                     if (gated && children.length) {
                         const infos = ec.service.sync().name('org.moqui.resource.FileServices.check#RecordPaths').parameters({driveId: driveId,
                             pathList: children.map((child) => sourcePath ? `${sourcePath}/${child.name}` : child.name)}).call()?.pathInfoList || []
                         children = children.filter((child, index) => infos[index] != null && infos[index].visible === true)
                     }
-                    for (const child of children) {
-                        if (!sourcePath && String(child.name).toLowerCase() === '.trash') continue
-                        if (child.name === '.gitkeep') continue
-                        walk(sourcePath ? `${sourcePath}/${child.name}` : child.name, zipPath ? `${zipPath}/${child.name}` : child.name, child.isFile, depth + 1)
-                    }
+                    return children.filter((child) => child.name !== '.gitkeep' && !(!sourcePath && inTrash(child.name)))
                 }
-                walk(item, items.length === 1 && !change.isFile ? '' : base, change.isFile, 0)
+                const add = (sourcePath, zipPath) => {
+                    if (entries.length >= 20000) return false
+                    entries.push({path: zipPath, location: `${root}/${sourcePath}`})
+                }
+                if (change.isFile) { whole = add(item, base) !== false && whole; continue }
+                const under = (folder, path) => folder && path ? `${folder}/${path}` : folder || path
+                whole = walkFiles({
+                    children: (folder) => below(under(item, folder)),
+                    onFile: (child, path) => add(under(item, path), under(items.length === 1 ? '' : base, path)),
+                    onSkipped: (path) => ec.message.addMessage(`Not in the zip: ${under(item, path)}: a name with # in it`, 'warning')
+                }) && whole
             }
+            if (!whole) ec.message.addMessage(ec.l10n.localize('This zip was cut short: it holds at most 20000 files, 32 folders deep'), 'warning')
             const single = items.length === 1 ? clean(items[0]) : ''
             zipFilename = `${(single ? single.slice(single.lastIndexOf('/') + 1) : (drive ? drive.driveName : 'files')).replace(/[\\/:*?"<>|]/g, '_')}.zip`
             zipLocation = `runtime://tmp/drive-zip/${ec.user.randomString(16)}.zip`
@@ -3265,15 +3277,16 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(ec.l10n.localize('Enter the password of the link')); return
             }
             if (row.permissionEnumId === 'RspUpload') { uploadOnly = true; return }
-            const inner = String(path == null ? '' : path)
-            if (inner.split('/').includes('..')) { ec.message.addError(ec.l10n.localize('Not found')); return }
-            const relative = inner.split('/').filter((part) => part && part !== '.').join('/')
+            // the path checked as get#DriveAccess checks a signed-in user's
+            const {pathWithin, inTrash} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const relative = pathWithin(path)
+            if (relative == null) { ec.message.addError(ec.l10n.localize('Not found')); return }
             const drive = ec.entity.find('moqui.resource.ResourceDrive').condition('driveId', row.driveId).disableAuthz().one()
             if (drive == null) { ec.message.addError(ec.l10n.localize('Not found')); return }
             const root = String(drive.rootLocation).replace(/\/+$/, '')
             const sharePath = String(row.path || '')
             // a link to the whole drive does not reach its hidden trash folder
-            if (!sharePath && String(relative.split('/')[0]).toLowerCase() === '.trash') { ec.message.addError(ec.l10n.localize('Not found')); return }
+            if (!sharePath && inTrash(relative)) { ec.message.addError(ec.l10n.localize('Not found')); return }
             const base = sharePath ? `${root}/${sharePath}` : root
             if (row.isDirectory !== 'Y') {
                 if (relative) { ec.message.addError(ec.l10n.localize('Not found')); return }
@@ -3301,7 +3314,8 @@ along with this software (see the LICENSE.md file). If not, see
             share) a zip of it (location under runtime://tmp/drive-zip). The token is checked first, then the grant when
             the link has a password. Refused for an upload-only link. A folder's zip (SEC-BOS-83), within the
             resource-facade/drive-share settings: a requester asks for folder-zip-downloads-per-requester in ten minutes; a
-            folder past folder-zip-max-bytes or folder-zip-max-files is refused; one zip is kept for the link and the folder
+            folder past folder-zip-max-bytes or folder-zip-max-files, with more folders than that below it or deeper than 32
+            is refused; one zip is kept for the link and the folder
             while its files are unchanged, so asking again sends the same file, and a changed folder's zip replaces it; a
             zip made counts against folder-zip-builds-per-link, and one is made at a time (a claim taken after that count,
             released when the build ends and stale after five minutes; "being prepared" meanwhile).
@@ -3333,16 +3347,17 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(ec.l10n.localize('Enter the password of the link')); return
             }
             if (row.permissionEnumId === 'RspUpload') { ec.message.addError(ec.l10n.localize('Not found')); return }
-            const inner = String(path == null ? '' : path)
-            if (inner.split('/').includes('..')) { ec.message.addError(ec.l10n.localize('Not found')); return }
-            const relative = inner.split('/').filter((part) => part && part !== '.').join('/')
+            // the path checked as get#DriveAccess checks a signed-in user's
+            const {pathWithin, inTrash, walkFiles} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const relative = pathWithin(path)
+            if (relative == null) { ec.message.addError(ec.l10n.localize('Not found')); return }
             if (relative && row.isDirectory !== 'Y') { ec.message.addError(ec.l10n.localize('Not found')); return }
             const drive = ec.entity.find('moqui.resource.ResourceDrive').condition('driveId', row.driveId).disableAuthz().one()
             if (drive == null) { ec.message.addError(ec.l10n.localize('Not found')); return }
             const root = String(drive.rootLocation).replace(/\/+$/, '')
             const sharePath = String(row.path || '')
             // a link to the whole drive does not reach its hidden trash folder
-            if (!sharePath && String(relative.split('/')[0]).toLowerCase() === '.trash') { ec.message.addError(ec.l10n.localize('Not found')); return }
+            if (!sharePath && inTrash(relative)) { ec.message.addError(ec.l10n.localize('Not found')); return }
             const base = sharePath ? `${root}/${sharePath}` : root
             const target = relative ? `${base}/${relative}` : base
             const change = ec.resource.getLastChange(target)
@@ -3355,8 +3370,8 @@ along with this software (see the LICENSE.md file). If not, see
             } else {
                 // a folder's zip (SEC-BOS-83), within the resource-facade/drive-share limits: counted by the requester before
                 // anything is read, as open#PublicShare counts password tries; at most folder-zip-max-bytes in
-                // folder-zip-max-files, refused past that rather than cut; one zip kept for the link and the folder, named
-                // by them and by the state of its files, so asking again sends the same file until one changes, and a new
+                // folder-zip-max-files, in as many folders, refused past that rather than cut; one zip kept for the link
+                // and the folder, named by them and by the state of its files, so asking again sends the same file until one changes, and a new
                 // one replaces the link's earlier zip of that folder (clean#DriveTempFiles removes it after a day); a zip
                 // made counts against the link, one made at a time (a claim released when the build ends), the others told it
                 // is being prepared.
@@ -3377,23 +3392,19 @@ along with this software (see the LICENSE.md file). If not, see
                 const entries = []
                 const marks = []
                 let bytes = 0
-                let tooLarge = false
-                const walk = (folder, zipPath, depth) => {
-                    if (tooLarge || depth > 32) return
-                    for (const child of ec.resource.getChildChanges(folder)) {
-                        if (child.name === '.gitkeep' || (folder === root && String(child.name).toLowerCase() === '.trash')) continue
-                        const childZip = zipPath ? `${zipPath}/${child.name}` : child.name
-                        if (child.isFile) {
-                            bytes += Number(child.size || 0)
-                            if (entries.length >= MAX_FILES || bytes > MAX_BYTES) { tooLarge = true; return }
-                            entries.push({path: childZip, location: `${folder}/${child.name}`})
-                            marks.push(`${childZip}\t${child.size ?? ''}\t${child.versionName ?? ''}\t${child.date ?? ''}`)
-                        } else walk(`${folder}/${child.name}`, childZip, depth + 1)
-                        if (tooLarge) return
-                    }
-                }
-                walk(target, '', 0)
-                if (tooLarge) {
+                const whole = walkFiles({
+                    maxFolders: MAX_FILES,
+                    children: (folder) => ec.resource.getChildChanges(folder ? `${target}/${folder}` : target)
+                            .filter((child) => child.name !== '.gitkeep' && !(!folder && target === root && inTrash(child.name))),
+                    onFile: (child, zipPath) => {
+                        bytes += Number(child.size || 0)
+                        if (entries.length >= MAX_FILES || bytes > MAX_BYTES) return false
+                        entries.push({path: zipPath, location: `${target}/${zipPath}`})
+                        marks.push(`${zipPath}\t${child.size ?? ''}\t${child.versionName ?? ''}\t${child.date ?? ''}`)
+                    },
+                    onSkipped: (zipPath) => ec.logger.warn(`Not in the zip of share ${row.resourceShareId}, a name with # in it: ${zipPath}`)
+                })
+                if (!whole) {
                     ec.message.addError(ec.l10n.localize('This folder is too large to download as one zip; download its folders or files one at a time'))
                     return
                 }
@@ -3465,12 +3476,13 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(ec.l10n.localize('Enter the password of the link')); return
             }
             if (row.isDirectory !== 'Y' || !['RspUpload', 'RspEdit'].includes(row.permissionEnumId)) { ec.message.addError(ec.l10n.localize('This link takes no files')); return }
-            const inner = String(path == null ? '' : path)
-            if (inner.split('/').includes('..')) { ec.message.addError(ec.l10n.localize('Not found')); return }
-            const relative = inner.split('/').filter((part) => part && part !== '.').join('/')
+            // the path checked as get#DriveAccess checks a signed-in user's
+            const {pathWithin, inTrash} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const relative = pathWithin(path)
+            if (relative == null) { ec.message.addError(ec.l10n.localize('Not found')); return }
             if (relative && row.permissionEnumId === 'RspUpload') { ec.message.addError(ec.l10n.localize('Not found')); return }
             const sharePath = String(row.path || '')
-            if (!sharePath && String(relative.split('/')[0]).toLowerCase() === '.trash') { ec.message.addError(ec.l10n.localize('Not found')); return }
+            if (!sharePath && inTrash(relative)) { ec.message.addError(ec.l10n.localize('Not found')); return }
             const folder = [sharePath, relative].filter((part) => part).join('/')
             // a link's own limits: files and bytes in one call, then calls an hour by link and by requester, then what the
             // link has taken in all
