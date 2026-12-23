@@ -1465,11 +1465,11 @@ along with this software (see the LICENSE.md file). If not, see
                 // digest; the markdown's links to them point at the files (Knowledge reads _attachments/<name>)
                 const TYPES = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif'}
                 const ONE_MAX = 2 * 1024 * 1024, ALL_MAX = 10 * 1024 * 1024, COUNT_MAX = 20
-                const scans = !!ec.factory.getConfValue('resource-facade/malware-scan@address')
                 keptImages = []
+                const found = []
                 let total = 0
                 for (const image of Array.from(images || [])) {
-                    if (keptImages.length >= COUNT_MAX) break
+                    if (found.length >= COUNT_MAX) break
                     const url = String(image?.url || '')
                     const extension = TYPES[String(image?.contentType || '').toLowerCase()]
                     if (!/^https?:\/\//i.test(url) || !extension || !String(markdown).includes('](' + url)) continue
@@ -1478,12 +1478,19 @@ along with this software (see the LICENSE.md file). If not, see
                     if (!bytes.length || bytes.length > ONE_MAX || total + bytes.length > ALL_MAX) continue
                     total += bytes.length
                     const filename = 'capture-' + ec.resource.digestText(url).slice(0, 16) + '.' + extension
-                    // one the malware scan refuses, when the server has a scanner, stays a link
-                    if (scans && ec.service.sync().name('org.moqui.resource.MalwareServices.scan#File').parameters({content: bytes, fileName: filename,
-                            place: 'an image of a page kept in the wiki'}).call()?.message) continue
+                    found.push({url, filename, bytes})
+                }
+                // one the malware scan refuses, when the server has a scanner, stays a link; once the scanner does not answer,
+                // so do those after it
+                const scans = found.length && ec.factory.getConfValue('resource-facade/malware-scan@address')
+                const scanned = scans ? Array.from(ec.service.sync().name('org.moqui.resource.MalwareServices.scan#File').parameters({
+                    fileList: found.map(({filename, bytes}) => ({content: bytes, fileName: filename})), place: 'an image of a page kept in the wiki'
+                }).call()?.resultList || []) : []
+                found.forEach(({url, filename, bytes}, index) => {
+                    if (scans && (!scanned[index] || scanned[index].message)) return
                     if (!keptImages.some((kept) => kept.filename === filename)) keptImages.push({filename, bytes})
                     markdown = String(markdown).split('](' + url + ')').join('](_attachments/' + filename + ')')
-                }
+                })
             ]]></script>
             <!-- no page named: today's note in the user's notes space -->
             <if condition="!wikiSpaceId &amp;&amp; !wikiPageId">
