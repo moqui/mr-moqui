@@ -115,6 +115,12 @@ function unusablePassword() {
         '!'.repeat(Number(rules.minOthers) || 0)
     )
 }
+/* What update#PasswordInternal found wrong with a password, which the visitor can put right: the public messages after
+   the first `told`. */
+function passwordIssues(told) {
+    return ec.message.getPublicMessages().slice(told).join('. ') || ec.l10n.localize('Password does not satisfy account policy')
+}
+
 /* The account a registration's address names, by its email address or its user name, either ignoring case, as
    create#UserAccount refuses one (SEC-PSA-06). */
 function accountNamed(field, email) {
@@ -288,9 +294,7 @@ function verifyRegistration(p) {
             .call()
         if (ec.message.hasError() || !out.updateSuccessful) {
             ec.message.clearErrors()
-            // what update#PasswordInternal found wrong with it, which the visitor can put right
-            const issues = ec.message.getPublicMessages().slice(told).join('. ')
-            fail('Unprocessable', issues || ec.l10n.localize('Password does not satisfy account policy'))
+            fail('Unprocessable', passwordIssues(told))
         }
     }
     c.set('usedDate', ec.user.nowTimestamp)
@@ -591,8 +595,9 @@ function execute(op, p) {
         if (op === 'manageAccount') {
             const ua = ec.user.userAccount
             if (!ua) fail('AuthenticationRequired', ec.l10n.localize('Sign in to continue'))
-            if (p.action === 'password')
-                return ec.service
+            if (p.action === 'password') {
+                const told = ec.message.getPublicMessages().length
+                const out = ec.service
                     .sync()
                     .name('org.moqui.impl.UserServices.update#Password')
                     .parameters({
@@ -605,6 +610,12 @@ function execute(op, p) {
                         endCredentials: p.endCredentials === true || p.endCredentials === 'true',
                     })
                     .call()
+                if (out?.passwordIssues && ec.message.hasError()) {
+                    ec.message.clearErrors()
+                    fail('Unprocessable', passwordIssues(told))
+                }
+                return out
+            }
             if (p.action === 'endVisit')
                 return ec.service
                     .sync()
