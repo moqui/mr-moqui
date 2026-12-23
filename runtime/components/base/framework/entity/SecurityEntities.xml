@@ -379,8 +379,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastTotpStep" type="number-integer"><description>An authenticator factor: the step (30 second period
             since the epoch) of the last code taken, so a code works once (validate#UserAuthcFactorCode,
             ec.user.totpCodeStep)</description></field>
-        <field name="attemptHash" type="text-medium"><description>A code that was sent: the digest of the sign-in attempt (the
-            session) that asked for it, where alone it is taken (ec.user.codeAttempt). Empty for a printed code, taken in
+        <field name="attemptHash" type="text-medium"><description>A code that was sent: the digest of the sign-in attempt or
+            signed-in session that asked for it, where alone it is taken (ec.user.codeAttempt). Empty for a printed code, taken in
             any.</description></field>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user">
             <description>No FK in order to allow externally authenticated users.</description></relationship>

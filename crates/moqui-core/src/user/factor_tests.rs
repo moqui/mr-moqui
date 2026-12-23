@@ -126,17 +126,35 @@ fn a_phone_never_verified_is_no_second_factor() {
     session::reset_session();
 }
 
-/// A sent code keeps the digest of the attempt it was sent in; the comparison is compare#UserAuthcFactorCode's.
+/// A sent code keeps the digest of what it belongs to; the comparison is compare#UserAuthcFactorCode's. A sign-in that
+/// starts again is another attempt, and so is the same person's in another session.
 #[test]
-fn a_sessions_code_attempt_stays_its_own_and_another_session_has_another() {
-    let (ctx, _facade) = open_ctx();
+fn a_code_belongs_to_the_attempt_it_was_sent_for() {
+    use crate::user::pre_authc::{self, Proof};
+    let (ctx, facade) = open_ctx();
     let _guard = ctx.enter();
-    assert_eq!(code_attempt(false).unwrap(), None, "no code was sent");
-    let first = code_attempt(true).unwrap().unwrap();
-    assert_eq!(code_attempt(false).unwrap().as_deref(), Some(first.as_str()));
-    assert_eq!(code_attempt(true).unwrap().as_deref(), Some(first.as_str()));
+    let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+    account.set("userId", Value::string("ada"));
+    account.set("username", Value::string("ada"));
+    account.create(&facade).unwrap();
+    pre_authc::note(&account, "stored", Proof::SignIn).unwrap();
+    let first = code_attempt().unwrap();
+    assert_eq!(code_attempt().unwrap(), first);
+    let named = pre_authc::attempt().unwrap();
+    assert!(!first.contains(&named), "the digest, not the attempt");
+    pre_authc::note(&account, "stored", Proof::SignIn).unwrap();
+    assert_ne!(code_attempt().unwrap(), first, "the sign-in started again");
+    // the terminal's dialog proves the password again to give the code sent before
+    pre_authc::resume_attempt(&named);
+    assert_eq!(code_attempt().unwrap(), first);
     session::reset_session();
-    assert_eq!(code_attempt(false).unwrap(), None);
-    assert_ne!(code_attempt(true).unwrap().unwrap(), first);
+    pre_authc::note(&account, "stored", Proof::SignIn).unwrap();
+    assert_ne!(code_attempt().unwrap(), first, "another session");
+    // with no attempt it is the session: the same while it lasts, another's not
+    session::reset_session();
+    let session_of = code_attempt().unwrap();
+    assert_eq!(code_attempt().unwrap(), session_of);
+    session::reset_session();
+    assert_ne!(code_attempt().unwrap(), session_of);
     session::reset_session();
 }

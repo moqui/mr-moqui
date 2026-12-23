@@ -138,7 +138,7 @@ listed under both.
 |  | [v5.0.0-11.4.2](V11-Cryptography.md) | Framework | `hash_password_is_an_argon2id_phc_string` (`password.rs`) |  |
 |  | [v5.0.0-11.4.3](V11-Cryptography.md) | Gap | none |  |
 |  | [v5.0.0-11.4.4](V11-Cryptography.md) | Framework | `a_production_instance_refuses_a_passphrase_seal_under_the_server_cost` (`seal/tests.rs`) |  |
-|  | [v5.0.0-11.5.1](V11-Cryptography.md) | Gap | none |  |
+|  | [v5.0.0-11.5.1](V11-Cryptography.md) | Framework | `ResetPassword` (spec) |  |
 |  | [v5.0.0-11.6.1](V11-Cryptography.md) | Gap | none |  |
 |  | [v5.0.0-12.1.1](V12-Secure-Communication.md) | Framework | `the_https_listener_speaks_tls_13_and_12_only_preferring_13` (`tls_tests.rs`) |  |
 |  | [v5.0.0-12.1.2](V12-Secure-Communication.md) | Framework | `the_https_listener_enables_only_aead_suites_with_forward_secrecy` (`tls_tests.rs`) |  |
@@ -185,16 +185,16 @@ listed under both.
 |  | [v5.0.0-15.1.3](V15-Secure-Coding-and-Architecture.md) | Framework | document |  |
 |  | [v5.0.0-15.2.2](V15-Secure-Coding-and-Architecture.md) | Gap | none |  |
 | A07:2025 Authentication Failures | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | All of V6 and V7 answers to A07, and the OAuth and OIDC client rows of V10; these are the rows that bear most, and the others are in the NIST table below and the chapter files. No absolute session lifetime (7.3.2). A re-authentication keeps the session id (7.2.4). |
-|  | [v5.0.0-6.2.4](V6-Authentication.md) | Gap | none |  |
-|  | [v5.0.0-6.2.5](V6-Authentication.md) | Gap | none |  |
-|  | [v5.0.0-6.2.12](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.2.4](V6-Authentication.md) | Framework | `V6Authentication` |  |
+|  | [v5.0.0-6.2.5](V6-Authentication.md) | Framework | `V6Authentication` |  |
+|  | [v5.0.0-6.2.12](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) |  |
 |  | [v5.0.0-6.3.2](V6-Authentication.md) | Framework | `V6Authentication`; `only_a_loopback_peer_with_no_proxy_header_is_local` (`setup_tests.rs`) |  |
 |  | [v5.0.0-6.3.3](V6-Authentication.md) | Configuration | `V6Authentication` (deployment) |  |
 |  | [v5.0.0-6.3.4](V6-Authentication.md) | Gap | none |  |
 |  | [v5.0.0-6.4.1](V6-Authentication.md) | Framework | `ResetPassword` (spec); `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) |  |
-|  | [v5.0.0-6.4.3](V6-Authentication.md) | Gap | none |  |
-|  | [v5.0.0-6.5.2](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.4.3](V6-Authentication.md) | Framework | `V6Authentication` |  |
+|  | [v5.0.0-6.5.2](V6-Authentication.md) | Framework | `SignInCodes` (spec) |  |
 |  | [v5.0.0-6.6.3](V6-Authentication.md) | Framework | `V6Authentication` (wrong codes at once); regression test: `SecurityAuthn` (wrong codes in turn) |  |
 |  | [v5.0.0-6.8.2](V6-Authentication.md) | Gap | part: `an_id_token_is_taken_only_when_its_signature_is_there_and_verifies` (`sso_tests.rs`) |  |
 |  | [v5.0.0-7.2.1](V7-Session-Management.md) | Framework | `V7SessionManagement`; `a_bad_mac_is_an_unknown_session` (`session_tests.rs`) |  |
@@ -337,43 +337,43 @@ judge mr-moqui by ASVS; a note says where SP 800-63B-4 asks more than the ASVS r
 | [2.2.3](https://pages.nist.gov/800-63-4/sp800-63b.html#aal2reauth) Reauthentication (AAL2) | [v5.0.0-7.3.1](V7-Session-Management.md) | Framework | `an_idle_session_expires_and_its_row_is_deleted` (`session_tests.rs`) | The 60-minute idle timeout fits AAL2. There is no overall timeout, which every level asks for (2.1.3, 2.2.3, 2.3.3). |
 |  | [v5.0.0-7.3.2](V7-Session-Management.md) | Gap | none |  |
 | [3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver) Password Verifiers | [v5.0.0-6.2.1](V6-Authentication.md) | Framework | `V6Authentication`; `password_acceptable_asks_a_length_and_no_kind_of_character` (`policy.rs`) | The minimum of 8 (`user-facade/password@min-length`) meets 3.1.1.2 only for a password used with a second factor; one used alone needs 15. The default `change-weeks` 104 is a rotation that 3.1.1.2 forbids; set it to 0. A blocklist screens new passwords (`user/screen.rs`). argon2id is not a scheme of SP 800-132, which 3.1.1.2 recommends. |
-|  | [v5.0.0-6.2.4](V6-Authentication.md) | Gap | none |  |
-|  | [v5.0.0-6.2.5](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.2.4](V6-Authentication.md) | Framework | `V6Authentication` |  |
+|  | [v5.0.0-6.2.5](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.6](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.7](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.8](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.9](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.2.10](V6-Authentication.md) | Configuration | `a_password_stays_valid_with_change_weeks_zero_and_the_shipped_default_rotates_it` (`login_tests.rs`) |  |
-|  | [v5.0.0-6.2.11](V6-Authentication.md) | Gap | none |  |
-|  | [v5.0.0-6.2.12](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.2.11](V6-Authentication.md) | Framework | `V6Authentication` |  |
+|  | [v5.0.0-6.2.12](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-6.1.2](V6-Authentication.md) | Application | none |  |
 |  | [v5.0.0-6.4.2](V6-Authentication.md) | Framework | `V6Authentication` |  |
 |  | [v5.0.0-11.4.2](V11-Cryptography.md) | Framework | `hash_password_is_an_argon2id_phc_string` (`password.rs`) |  |
 |  | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) |  |
-| [3.1.2.2](https://pages.nist.gov/800-63-4/sp800-63b.html#lookupver) Look-Up Secret Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | Codes are kept as SHA-256 under a fixed salt; for a secret under 112 bits 3.1.2.2 asks a salted password hash. |
-|  | [v5.0.0-6.5.2](V6-Authentication.md) | Gap | none |  |
+| [3.1.2.2](https://pages.nist.gov/800-63-4/sp800-63b.html#lookupver) Look-Up Secret Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `V6Authentication`; `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | Codes are kept as SHA-256 under a fixed salt; for a secret under 112 bits 3.1.2.2 asks a salted password hash. |
+|  | [v5.0.0-6.5.2](V6-Authentication.md) | Framework | `SignInCodes` (spec) |  |
 |  | [v5.0.0-6.5.4](V6-Authentication.md) | Framework | `random_codes_have_the_width_and_strings_are_url_safe` (`factor.rs`) |  |
-| [3.1.3.2](https://pages.nist.gov/800-63-4/sp800-63b.html#out-of-band-verifiers) Out-of-Band Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | A sent code is good for 24 hours, where 3.1.3.2 allows 10 minutes; it is not bound to its sign-in attempt; codes sent at once are not all counted (SEC-WEB-87). |
+| [3.1.3.2](https://pages.nist.gov/800-63-4/sp800-63b.html#out-of-band-verifiers) Out-of-Band Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `V6Authentication`; `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | A sent code is good for 10 minutes (`user-facade/login@sent-code-minutes`; 3.1.3.2 allows no longer) and only in the sign-in attempt that asked for it (6.5.5, 6.6.2). |
 |  | [v5.0.0-6.5.3](V6-Authentication.md) | Framework | `factor_seeds_and_codes_come_from_the_operating_systems_random_source` (`login_tests.rs`) |  |
 |  | [v5.0.0-6.5.4](V6-Authentication.md) | Framework | `random_codes_have_the_width_and_strings_are_url_safe` (`factor.rs`) |  |
-|  | [v5.0.0-6.5.5](V6-Authentication.md) | Gap | none |  |
-|  | [v5.0.0-6.6.2](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.5.5](V6-Authentication.md) | Framework | `SignInCodes` (spec) |  |
+|  | [v5.0.0-6.6.2](V6-Authentication.md) | Framework | `V6Authentication`; `SignInCodes` (spec) |  |
 |  | [v5.0.0-6.6.3](V6-Authentication.md) | Framework | `V6Authentication` (wrong codes at once); regression test: `SecurityAuthn` (wrong codes in turn) |  |
-| [3.1.3.3](https://pages.nist.gov/800-63-4/sp800-63b.html#pstnOOB) Authentication Using the Public Switched Telephone Network | [v5.0.0-6.6.1](V6-Authentication.md) | Gap | none | An unvalidated SMS factor is counted and sendable; no risk notice. |
-| [3.1.4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#single-factor-otp-verifiers) Single-Factor OTP Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | A TOTP code is taken once, for a step after the last, and is good one step either side of its 30 seconds; 6.5.5 is a Gap for the sent codes' 24 hours. |
+| [3.1.3.3](https://pages.nist.gov/800-63-4/sp800-63b.html#pstnOOB) Authentication Using the Public Switched Telephone Network | [v5.0.0-6.6.1](V6-Authentication.md) | Framework | `SignInCodes` (spec) | A phone counts only once verified, and the page that adds one says the risk; `user-facade/login@phone-codes` `false` takes none. |
+| [3.1.4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#single-factor-otp-verifiers) Single-Factor OTP Verifiers | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `V6Authentication`; `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) | A TOTP code is taken once, for a step after the last, and is good one step either side of its 30 seconds. |
 |  | [v5.0.0-6.5.3](V6-Authentication.md) | Framework | `factor_seeds_and_codes_come_from_the_operating_systems_random_source` (`login_tests.rs`) |  |
-|  | [v5.0.0-6.5.5](V6-Authentication.md) | Gap | none |  |
+|  | [v5.0.0-6.5.5](V6-Authentication.md) | Framework | `SignInCodes` (spec) |  |
 | [3.2.2](https://pages.nist.gov/800-63-4/sp800-63b.html#throttle) Rate Limiting (Throttling) | [v5.0.0-6.1.1](V6-Authentication.md) | Framework | document | The account lock is on by default (3 failures, 5 minutes); per-client limits need web protection. Wrong codes count as passwords do, those sent at once too (6.6.3). |
 |  | [v5.0.0-6.3.1](V6-Authentication.md) | Configuration | `V6Authentication` (deployment, opt-in); regression test: `SecurityAuthn` (the account lock) |  |
 |  | [v5.0.0-6.6.3](V6-Authentication.md) | Framework | `V6Authentication` (wrong codes at once); regression test: `SecurityAuthn` (wrong codes in turn) |  |
-| [3.2.7](https://pages.nist.gov/800-63-4/sp800-63b.html#replay) Replay Resistance | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) |  |
+| [3.2.7](https://pages.nist.gov/800-63-4/sp800-63b.html#replay) Replay Resistance | [v5.0.0-6.5.1](V6-Authentication.md) | Framework | `V6Authentication`; `a_code_is_taken_for_a_step_after_the_last_one` (`totp.rs`) |  |
 | [3.2.12](https://pages.nist.gov/800-63-4/sp800-63b.html#randomness) Random Values | [v5.0.0-6.4.1](V6-Authentication.md) | Framework | `ResetPassword` (spec); `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) |  |
 |  | [v5.0.0-6.5.3](V6-Authentication.md) | Framework | `factor_seeds_and_codes_come_from_the_operating_systems_random_source` (`login_tests.rs`) |  |
 |  | [v5.0.0-7.2.3](V7-Session-Management.md) | Framework | `V7SessionManagement`; `session_ids_and_tokens_are_160_bits_from_the_operating_systems_random_source` (`session_tests.rs`) |  |
 | [4.1.2.1](https://pages.nist.gov/800-63-4/sp800-63b.html#bindexisting) Binding an Additional Authenticator | [v5.0.0-6.2.2](V6-Authentication.md) | Framework | `V6Authentication` | Open under 7.5.1: SEC-ADM-81, SEC-WEB-84. The notice 4.1.2.1 asks for on a new authenticator has its ASVS row at level 3 (6.3.7) and is not graded. |
 |  | [v5.0.0-6.2.3](V6-Authentication.md) | Framework | `V6Authentication`; `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) |  |
 |  | [v5.0.0-7.5.1](V7-Session-Management.md) | Gap | none |  |
-| [4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#recovery) Account Recovery | [v5.0.0-6.4.3](V6-Authentication.md) | Gap | none | A relay administrator receives reset mail (SEC-ADM-82). No identity proofing step. |
+| [4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#recovery) Account Recovery | [v5.0.0-6.4.3](V6-Authentication.md) | Framework | `V6Authentication` | No identity proofing step. |
 |  | [v5.0.0-6.4.4](V6-Authentication.md) | Application | none |  |
 | [4.2.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#issuedrecovery) Issued Recovery Codes | [v5.0.0-6.4.1](V6-Authentication.md) | Framework | `ResetPassword` (spec); `the_old_password_of_a_change_is_behind_the_login_gate` (`login_tests.rs`) | An emailed reset password is good for `user-facade/password@email-expire-hours`, 48 by default; 4.2.1.2 allows 24 hours for email. |
 | [4.2.3](https://pages.nist.gov/800-63-4/sp800-63b.html#recoverynotification) Account Recovery Notification; [4.6](https://pages.nist.gov/800-63-4/sp800-63b.html#notification) Account Notifications | none | - | - | No ASVS row at levels 1 and 2 (6.3.7 is level 3); not graded. |

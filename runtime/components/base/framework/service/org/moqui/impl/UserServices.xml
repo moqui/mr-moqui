@@ -908,7 +908,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <econdition field-name="factorTypeEnumId" operator="not-equals" value="UafEmail"/>
             </entity-find>
 
-            <!-- Single-use codes: a sent one only in the session that asked for it (attemptHash; ASVS v5.0.0-6.6.2), a
+            <!-- Single-use codes: a sent one only where it was asked for (attemptHash; ASVS v5.0.0-6.6.2), a
                 printed one in any. The stored codes are hashes, a batch of printed ones argon2id with one salt, so one
                 guess costs one hash (ASVS v5.0.0-6.5.2). -->
             <script><![CDATA[
@@ -985,8 +985,8 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
     <service verb="create" noun="SingleUseAuthcFactor">
-        <description>Create a single use authentication factor: a code to send from fromFactorId, taken only in the session
-            this is called in (ASVS v5.0.0-6.6.2), or with no fromFactorId one the caller hands over, taken in any.</description>
+        <description>Create a single use authentication factor: a code to send from fromFactorId, taken only in the
+            sign-in or session this is called in (ec.user.codeAttempt; ASVS v5.0.0-6.6.2), or with no fromFactorId one the caller hands over, taken in any.</description>
         <in-parameters>
             <parameter name="userId" required="true"/>
             <parameter name="fromFactorId"/>
@@ -1015,7 +1015,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="fromDate" from="ec.user.nowTimestamp"/>
             <set field="code" from="ec.user.randomCode(6)"/>
             <set field="factorOption" from="ec.user.singleUseCodeHash(code)"/>
-            <set field="attemptHash" from="fromFactorId ? ec.user.codeAttempt(true) : null"/>
+            <set field="attemptHash" from="fromFactorId ? ec.user.codeAttempt() : null"/>
             <service-call name="create#moqui.security.UserAuthcFactor" in-map="context" out-map="context"/>
         </actions>
     </service>

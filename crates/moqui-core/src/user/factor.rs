@@ -271,31 +271,24 @@ pub(crate) fn match_single_use_code(code: &str, stored: &[String]) -> Result<Opt
     Ok(super::password::batch_match(code, stored))
 }
 
-/// The session attribute of the sign-in attempt codes are sent for: a random value, kept as long as the session.
-const CODE_ATTEMPT: &str = "moquiCodeAttempt";
-
-/// The digest of this session's sign-in attempt, kept with a code that is sent (`UserAuthcFactor.attemptHash`): the
-/// code is taken only in the session that asked for it (OWASP ASVS v5.0.0-6.6.2), so one asked for in another's sign-in
-/// and read out to them is no use there. With `make` a session without one gets one; else it is `None`. A request
-/// signed in by a login key (the Desktop and Mobile apps') may have no session to keep one: its key is the attempt.
+/// The digest of what a sent code belongs to, kept with it (`UserAuthcFactor.attemptHash`): the code is taken only
+/// there (OWASP ASVS v5.0.0-6.6.2), so one asked for in another's sign-in and read out to them is no use to them. For a
+/// session that proved a password and waits for the code it is that attempt ([`super::pre_authc`]); for a signed-in one,
+/// which confirms who it is or verifies a new factor, the session, by its token; for a request signed in by a login key
+/// (the Desktop and Mobile apps'), which may have no session, the key.
 ///
 /// # Errors
 ///
 /// Returns an error when the random source or the hash fails.
-pub(crate) fn code_attempt(make: bool) -> Result<Option<String>, Error> {
-    if let Some(key_id) = super::session::login_key_id() {
-        return single_use_hash(&format!("login key {key_id}")).map(Some);
-    }
-    let attempt = match super::session::session_attribute(CODE_ATTEMPT) {
-        Some(attempt) => attempt,
-        None if make => {
-            let attempt = random_string(32)?;
-            super::session::set_session_attribute(CODE_ATTEMPT, Some(&attempt));
-            attempt
-        }
-        None => return Ok(None),
+pub(crate) fn code_attempt() -> Result<String, Error> {
+    let signed_in = super::current_user_id()?.is_some_and(|id| !id.is_empty());
+    let waiting = if signed_in { None } else { super::pre_authc::attempt() };
+    let belongs_to = match (super::session::login_key_id(), waiting) {
+        (Some(key_id), _) => format!("login key {key_id}"),
+        (None, Some(attempt)) => format!("attempt {attempt}"),
+        (None, None) => format!("session {}", super::session::csrf_token()?),
     };
-    single_use_hash(&attempt).map(Some)
+    single_use_hash(&belongs_to)
 }
 
 /// `new SecureRandom().nextInt(bound).toString().padLeft(width, '0')`, with `bound` the largest
@@ -432,8 +425,8 @@ pub struct SendableFactor {
 /// Returns the login errors (a wrong password, a locked account) and the service errors.
 pub fn login_with_code(username: &str, password: &str, code: &str, attempt: Option<&str>) -> Result<CodeLogin, Error> {
     super::login_user(username, password)?;
-    if attempt.is_some() {
-        super::session::set_session_attribute(CODE_ATTEMPT, attempt);
+    if let Some(attempt) = attempt {
+        super::pre_authc::resume_attempt(attempt);
     }
     let pending = super::session::session_attribute_flag(super::AUTHC_FACTOR_REQUIRED);
     match super::signin_core::after_password(super::signin_core::path::SSH_DIALOG, pending) {
@@ -733,7 +726,7 @@ pub fn send_login_code(username: &str, password: &str, factor_id: &str) -> Resul
         return Err(Error::new("This account needs no authentication code"));
     }
     factor_service(SEND_CODE, &[("factorId", factor_id)])?;
-    super::session::session_attribute(CODE_ATTEMPT).ok_or_else(|| Error::new("The code was not sent"))
+    super::pre_authc::attempt().ok_or_else(|| Error::new("The code was not sent"))
 }
 
 /// A factor service's out-parameters; the errors it left are the error, and are cleared.

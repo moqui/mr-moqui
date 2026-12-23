@@ -1110,8 +1110,8 @@ interface MoquiUserFacade {
     printedCodeHashes(codes: string[]): string[];
     /** The index in storedHashes (single-use factors' factorOption) of the one the code is, or -1. One argon2 hash is made for each batch of printed codes among them. */
     matchSingleUseCode(code: string | null, storedHashes: (string | null)[]): number;
-    /** The digest of this session's sign-in attempt, which a sent code keeps (UserAuthcFactor.attemptHash) and is taken in alone; null when no code was sent in the session, unless make. */
-    codeAttempt(make?: boolean): string | null;
+    /** The digest of what a sent code belongs to, which it keeps (UserAuthcFactor.attemptHash) and is taken in alone: the attempt of a session that proved a password and waits for the code, the session of a signed-in user, or the login key of a request signed in by one. */
+    codeAttempt(): string;
     getPreference(key: string): string | null;
     /** The kind of login key this request's user signed in with (the `api_key` or `login_key` header, or `loginUserKey`): `device` (a device's key), `token` (an access token or a key for git alone, which only git over HTTP and the REST resources that declare `key-scope` git take), `session` (a `getLoginKey` key) or `scoped` (a key for one service, tasks or the gateway, which only that service's login and the REST resources that declare its `key-scope` take); null for any other login. A key made for one service signs in its request alone, never the web session. */
     readonly loginKeyKind: "device" | "token" | "session" | "scoped" | null;

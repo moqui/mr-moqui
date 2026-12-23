@@ -109,12 +109,12 @@ pub(super) static USER: HostClass = HostClass {
             [Value, Value, OptValue, OptValue, OptValue],
             passwords_match
         ),
-        method!("ec.user", "passwordRefused", [OptNullableText, OptNullableText], None, password_refused),
+        method!("ec.user", "passwordRefused", [NullableText, NullableText], None, password_refused),
         method!("ec.user", "secondFactorRequired", [Text], None, second_factor_required),
         method!("ec.user", "singleUseCodeHash", [Value], single_use_code_hash),
         method!("ec.user", "printedCodeHashes", [Value], printed_code_hashes),
-        method!("ec.user", "matchSingleUseCode", [OptNullableText, Value], match_single_use_code),
-        method!("ec.user", "codeAttempt", [OptBool], None, code_attempt),
+        method!("ec.user", "matchSingleUseCode", [NullableText, Value], match_single_use_code),
+        method!("ec.user", "codeAttempt", [], None, code_attempt),
         method!("ec.user", "randomCode", [OptInt], random_code),
         method!("ec.user", "randomString", [Int], random_string),
         method!("ec.user", "serverGrant", [Text, Text, OptNumber], server_grant),
@@ -863,10 +863,10 @@ fn match_single_use_code(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::I64(index)))
 }
 
-/// `ec.user.codeAttempt(make)`: the digest a sent code keeps of the session's sign-in attempt
-/// ([`crate::user::code_attempt`]), else null.
-fn code_attempt(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    text_or_null(crate::user::code_attempt(call.bool(0).unwrap_or(false)))
+/// `ec.user.codeAttempt()`: the digest a sent code keeps of the attempt it is sent for
+/// ([`crate::user::code_attempt`]).
+fn code_attempt(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::user::code_attempt().map(Ret::from).map_err(|err| user_error(&err))
 }
 
 fn random_code(call: &mut Call<'_>) -> Result<Ret, HostError> {

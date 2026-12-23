@@ -99,7 +99,8 @@ set before still signs in, and is checked when it is next changed.
 ## Second factors
 
 - A code sent by mail or text is good for `user-facade/login@sent-code-minutes` (10), once, and only in the sign-in that
-  asked for it. A printed code is good for a year, once, anywhere.
+  asked for it. A sign-in waits ten minutes for its code after the password, so a longer setting serves only the codes
+  of somebody signed in. A printed code is good for a year, once, anywhere.
 - A text message can be redirected to another phone, so the pages where a phone is added say so, and
   `user-facade/login@phone-codes` `false` takes no phones: no new one, and no code sent to one there is. An account whose
   only factor is a phone then still owes a second factor: it takes a code by its account email, or an administrator

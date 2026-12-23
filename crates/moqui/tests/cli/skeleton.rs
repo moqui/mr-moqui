@@ -277,8 +277,8 @@ fn a_lone_binary_reads_its_built_in_files_in_place_and_loads_serves_and_extracts
             &form(&[
                 ("moquiSessionToken", &token),
                 ("username", "skeleton.admin"),
-                ("newPassword", "Skeleton-Admin-1"),
-                ("newPasswordVerify", "Skeleton-Admin-1"),
+                ("newPassword", "Lagoon-quartz-1"),
+                ("newPasswordVerify", "Lagoon-quartz-1"),
                 ("emailAddress", "skeleton.admin@example.com"),
                 ("joinAdvanced", "true"),
             ]),
@@ -299,7 +299,7 @@ fn a_lone_binary_reads_its_built_in_files_in_place_and_loads_serves_and_extracts
         &rest_jar,
         Some((
             "application/json",
-            r#"{"username":"skeleton.admin","password":"Skeleton-Admin-1"}"#,
+            r#"{"username":"skeleton.admin","password":"Lagoon-quartz-1"}"#,
         )),
     );
     assert_eq!(login.status, 200, "{}", login.body);
