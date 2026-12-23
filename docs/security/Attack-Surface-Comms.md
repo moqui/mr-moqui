@@ -832,7 +832,8 @@ it (`crates/moqui-host/src/channels.rs`): `POST /channels/{bridge}/webhook` and 
   transaction id, more than 200 items or 1 MB, or an item that names a local user. An item posts only as an external
   actor (no login, no `UserAccount`) into a room an administrator mapped to that bridge (`noMapping` otherwise), as a
   member a moderator has not taken out, edits and deletes only its own messages, and carries plain text (escaped to
-  HTML). An item's `attachments` are refused (`attachmentsUnsupported`); its `media` (up to 10 an item) is fetched and
+  HTML). An item's `attachments` are refused (`attachmentsUnsupported`); its `media` (up to 10 an item) is fetched,
+  outside the message's transaction and within a time and a size for a message and a batch, and
   stored by `store#BridgeMedia`, with a type from a fixed list (else `application/octet-stream`) and a name with no
   path part. `transportVerified` is honored only under the context mark of that bridge. A puppet link to a local user is provenance, never authority. Its messages fetch no link
   previews, reach a room's agents only under the room's `agentsReadExternal`, and never start the framework's agents.

@@ -986,7 +986,7 @@ along with this software (see the LICENSE.md file). If not, see
             before it is acknowledged: the bridge and its transaction id are unique together, so a batch sent again does
             nothing. batchJson is the bounded batch, outcomesJson each item's outcome by its itemId (accepted, duplicate,
             echo, waiting, stale, rejected with a reason code). statusId: CbiReceived (stored, not yet worked),
-            CbiWaiting (items wait for their target's mapping), CbiDone. Kept 30 days, longer than a provider retries. A
+            CbiWaiting (items wait for their target's mapping or their files), CbiDone. Kept 30 days, longer than a provider retries. A
             webhook event applied that is no batch (an SMS provider's opt-out signal, SmsServices.note#SmsOptSignal) is a
             CbiDone row with transactionId signal:(event id) and no items, so the same event is never applied twice.</description>
         <field name="chatBridgeId" type="id" is-pk="true"/>
@@ -998,9 +998,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="batchJson" type="text-very-long"/>
         <field name="outcomesJson" type="text-very-long"/>
         <field name="processedDate" type="date-time"/>
+        <field name="filesDate" type="date-time"><description>When the files a sender's own server holds (an item's
+            filesLater) may be fetched: set while the batch waits for them, moved on by the node that fetches
+            them.</description></field>
+        <field name="filesSource" type="text-medium"><description>Whose those files are (the sender's domain): one of a
+            source is worked at a time, and only so many wait.</description></field>
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
         <relationship type="one" title="ChatInboundStatus" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="CHAT_INBOUND_STATUS"><index-field name="statusId"/><index-field name="receivedDate"/></index>
+        <index name="CHAT_INBOUND_FILES"><index-field name="filesDate"/></index>
         <seed-data>
             <moqui.basic.StatusType statusTypeId="ChatInboundStatus" description="Chat Inbound Status"/>
             <moqui.basic.StatusItem statusId="CbiReceived" statusTypeId="ChatInboundStatus" statusCode="received" sequenceNum="1" description="Received"/>

@@ -74,6 +74,7 @@ pub(in crate::service) fn register(
     edge::register(map)?;
     provider::register(map)?;
     relay::register(map)?;
+    files::register(map)?;
     Ok(())
 }
 
@@ -963,6 +964,11 @@ fn worker(factory: &ExecutionContextFactory) -> Arc<Worker> {
     factory.extension(|_| Worker::default())
 }
 
+/// Whether this node's worker runs.
+fn is_started(factory: &ExecutionContextFactory) -> bool {
+    worker(factory).started.load(Ordering::SeqCst)
+}
+
 /// Wake this node's worker (a new delivery row committed, or a retry).
 pub fn wake(factory: &ExecutionContextFactory) {
     let worker = worker(factory);
@@ -1180,6 +1186,10 @@ pub fn round(factory: &ExecutionContextFactory, facade: &EntityFacade, now: i64)
             &BTreeMap::from([("nowMillis".to_string(), Value::I64(now))]),
         ) {
             tracing::error!("the chat bridges' waiting input could not be worked: {error}");
+        }
+        // messages that wait for their files: those a stop left, or another node's whose lease ran out
+        if let Some(factory) = current_factory() {
+            files::wake(&factory);
         }
         clean(factory, &worker, facade, now);
         // the queued webhooks refused since the last line, logged even once refusals stop
@@ -2174,6 +2184,9 @@ pub use edge::{
 #[path = "chat_bridge_provider.rs"]
 mod provider;
 pub use provider::{CONTENT_SWEEP_AGE_MILLIS, RCS_READ_PREFERENCE, TYPING_EVERY_MILLIS};
+
+#[path = "chat_bridge_files.rs"]
+mod files;
 
 #[path = "chat_bridge_relay.rs"]
 mod relay;

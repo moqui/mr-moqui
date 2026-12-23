@@ -680,6 +680,14 @@ fn safe_name(given: Option<&str>, content_type: &str) -> String {
     format!("file{extension}")
 }
 
+/// `channels@inbound-media-bytes-per-day`: 0 for no limit.
+fn day_quota() -> u64 {
+    crate::context::conf_env::setting("channels@inbound-media-bytes-per-day")
+        .trim()
+        .parse::<u64>()
+        .unwrap_or(0)
+}
+
 /// Bridge `bridge_id`'s inbound file bytes today, read with no lock so the fetch holds none.
 fn media_day_bytes(facade: &EntityFacade, bridge_id: &str) -> Result<u64, LibError> {
     let bucket =
@@ -695,10 +703,7 @@ fn media_day_bytes(facade: &EntityFacade, bridge_id: &str) -> Result<u64, LibErr
 ///
 /// The day's row not read.
 pub fn bridge_media_left(facade: &EntityFacade, bridge_id: &str) -> Result<Option<u64>, LibError> {
-    let day_quota = crate::context::conf_env::setting("channels@inbound-media-bytes-per-day")
-        .trim()
-        .parse::<u64>()
-        .unwrap_or(0);
+    let day_quota = day_quota();
     if day_quota == 0 {
         return Ok(None);
     }
@@ -729,9 +734,10 @@ fn adjust_media(
 
 /// `store#BridgeMedia`: fetch the file at `url` of a message from bridge `chatBridgeId` (its adapter's
 /// [`fetch_media`](super::ChatBridgeAdapter::fetch_media), at most `maxBytes`) and keep it as a `ChatAttachment` of room
-/// `chatRoomId` with no uploader and no event yet, at `chat@attachment-root`/(room)/(attachment)/(name), in the caller's
-/// transaction. Out: chatAttachmentId, fileName, contentType, fileSize; or `error` (and no chatAttachmentId) when the file
-/// cannot be fetched, which is not an error of the call, so the caller's transaction (the message's) goes on without it.
+/// `chatRoomId` with no uploader and no event yet, at `chat@attachment-root`/(room)/(attachment)/(name). The fetch is made
+/// outside a transaction (the service has none), and what it brought kept in one of its own. Out: chatAttachmentId,
+/// fileName, contentType, fileSize; or `error` (and no chatAttachmentId) when the file cannot be fetched, which is not an
+/// error of the call, so the message goes on without it.
 fn store_bridge_media(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -756,18 +762,9 @@ fn store_bridge_media(
     let info = bridge_info(&row);
     let adapter = adapter_of(&factory, facade, &info)
         .ok_or_else(|| LibError::new(format!("No adapter for bridge {bridge_id}")))?;
-    let not_fetched = |error: String| {
-        Ok(BTreeMap::from([(
-            "error".to_string(),
-            Value::string(format!("The file was not fetched: {error}")),
-        )]))
-    };
     // the bridge's files of a day, at most channels@inbound-media-bytes-per-day: files from outside senders are no one's
     // upload, so no user's quota counts them (SEC-COM-91); past it a file is named as not received
-    let day_quota = crate::context::conf_env::setting("channels@inbound-media-bytes-per-day")
-        .trim()
-        .parse::<u64>()
-        .unwrap_or(0);
+    let day_quota = day_quota();
     let day_left = if day_quota > 0 {
         let used = media_day_bytes(facade, &bridge_id)?;
         if used >= day_quota {
@@ -795,6 +792,35 @@ fn store_bridge_media(
             .or(fetched.content_type.as_deref()),
     );
     let file_name = safe_name(param(parameters, "fileName").as_deref(), &content_type);
+    super::force_new(facade, "moqui.chat.ChatAttachment", || {
+        keep_media(
+            &factory,
+            facade,
+            (&bridge_id, &room),
+            &fetched.bytes,
+            (&file_name, &content_type),
+            day_left,
+        )
+    })
+}
+
+fn not_fetched(error: String) -> Result<BTreeMap<String, Value>, LibError> {
+    Ok(BTreeMap::from([(
+        "error".to_string(),
+        Value::string(format!("The file was not fetched: {error}")),
+    )]))
+}
+
+/// Keep `bytes` of a message from bridge `bridge_id` as a `ChatAttachment` of `room`, in the transaction in place:
+/// `store#BridgeMedia`'s answer. `day_left` is what the bridge's files may still take today, none for no limit.
+fn keep_media(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    (bridge_id, room): (&str, &str),
+    bytes: &[u8],
+    (file_name, content_type): (&str, &str),
+    day_left: Option<u64>,
+) -> Result<BTreeMap<String, Value>, LibError> {
     let mut attachment = facade.make_value("moqui.chat.ChatAttachment")?;
     attachment.set_sequenced_id_primary(facade)?;
     let id = text_of(&attachment, "chatAttachmentId").unwrap_or_default();
@@ -802,13 +828,14 @@ fn store_bridge_media(
         .filter(|root| !root.trim().is_empty())
         .unwrap_or_else(|| "dbresource://chat".to_string());
     let location = format!("{}/{room}/{id}/{file_name}", root.trim_end_matches('/'));
+    let day_quota = day_quota();
     // A concurrent fetch can spend the last bytes while this one is in flight.
-    let size = i64::try_from(fetched.bytes.len()).unwrap_or(i64::MAX);
+    let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
     let when = now_millis();
     if day_left.is_some()
         && !adjust_media(
             facade,
-            &bridge_id,
+            bridge_id,
             when,
             size,
             Some(i64::try_from(day_quota).unwrap_or(i64::MAX)),
@@ -816,18 +843,18 @@ fn store_bridge_media(
     {
         return not_fetched(format!("the bridge's files of today are past {day_quota} bytes"));
     }
-    if let Err(error) = factory.resource().write_bytes(&location, &fetched.bytes) {
+    if let Err(error) = factory.resource().write_bytes(&location, bytes) {
         if day_left.is_some() {
-            if let Err(release) = adjust_media(facade, &bridge_id, when, -size, None) {
+            if let Err(release) = adjust_media(facade, bridge_id, when, -size, None) {
                 tracing::error!("chat bridge {bridge_id}: its file reservation was not released: {release}");
             }
         }
         return Err(LibError::new(format!("The file was not kept: {}", error.message())));
     }
-    attachment.set("chatRoomId", Value::string(&room));
+    attachment.set("chatRoomId", Value::string(room));
     attachment.set("location", Value::string(&location));
-    attachment.set("fileName", Value::string(&file_name));
-    attachment.set("contentType", Value::string(&content_type));
+    attachment.set("fileName", Value::string(file_name));
+    attachment.set("contentType", Value::string(content_type));
     attachment.set("fileSize", Value::I64(size));
     attachment.set("uploadedDate", stamp(now_millis()));
     attachment.create(facade)?;
@@ -835,15 +862,14 @@ fn store_bridge_media(
     // room is never an encrypted one, whose files only the browsers read. Its bytes count against the bridge's day
     // (channels@inbound-media-bytes-per-day) when that is set, and against nothing else: a bridge's file is no user's
     // upload. One that is not made leaves the file as it came.
-    if crate::service::chat_rendition::wants_rendition(&file_name, &content_type) {
+    if crate::service::chat_rendition::wants_rendition(file_name, content_type) {
         let left = day_left.map(|left| left.saturating_sub(u64::try_from(size).unwrap_or(u64::MAX)));
-        if let Some(made) = crate::service::chat_rendition::make_rendition(&fetched.bytes, &room, &id, &file_name, left)
-        {
+        if let Some(made) = crate::service::chat_rendition::make_rendition(bytes, room, &id, file_name, left) {
             let made_size = i64::try_from(made.size).unwrap_or(i64::MAX);
             attachment.set("renditionLocation", Value::string(&made.location));
             attachment.set("renditionSize", Value::I64(made_size));
             match attachment.update(facade) {
-                Ok(_) if day_left.is_some() => count_media_day(facade, &bridge_id, made_size),
+                Ok(_) if day_left.is_some() => count_media_day(facade, bridge_id, made_size),
                 Ok(_) => {}
                 Err(error) => {
                     tracing::error!("chat bridge {bridge_id}: file {id}'s rendition was not recorded: {error}");
@@ -855,8 +881,8 @@ fn store_bridge_media(
     // a sound's or a video's length, waveform and poster, and for AMR or 3GP a variant a browser plays (plans/archive/Media.md
     // §2.5, docs/interfaces/SMS.md), made by moqui-host's chat media once the message is kept, so its transaction never
     // waits on the media helper; counted against the bridge's day as the rendition is
-    if crate::service::chat_rendition::wants_media(&file_name, &content_type) {
-        register_attachment_media(&id, &bridge_id);
+    if crate::service::chat_rendition::wants_media(file_name, content_type) {
+        register_attachment_media(&id, bridge_id);
     }
     Ok(BTreeMap::from([
         ("chatAttachmentId".to_string(), Value::string(id)),

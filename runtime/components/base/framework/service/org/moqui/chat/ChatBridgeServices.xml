@@ -55,7 +55,9 @@ along with this software (see the LICENSE.md file). If not, see
             (millis), relatesToExternalEventId (an edit's, reaction's or delete's target), key (a reaction), replyToExternalEventId,
             metadata (a map kept beside the event), mentions (['@room'] only: the text's first @all or @everyone mentions
             the room), media (a message's files, up to 10: [{url, contentType, fileName, size}], each
-            fetched by the bridge's adapter when the item is worked, store#BridgeMedia), ownerEcho (true: a message the
+            fetched by the bridge's adapter when the item is worked, store#BridgeMedia), filesLater (true: the sender named the
+            files' server, so they are fetched after this answers, on threads of their own, and the message is posted once
+            they are here: its outcome is waiting, reasonCode files), ownerEcho (true: a message the
             bridge's owner sent from another app of theirs, or their edit or delete of one there, stored as that owner's; only with transportVerified on a bridge
             with an ownerUserId, else localIdentity), backfill (true: an old message the bridge brings in, a SIM import or a
             text the phone held, kept at its originDate as the event's sentDate and notifying nobody; only with
@@ -219,12 +221,16 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal: work the items of a stored batch that have no final outcome yet, in order, each in a transaction
             of its own (process#InboundItem; one that fails is rejected with its error and the rest go on), passing again
             while a pass maps something a waiting item needs. A waiting item older than a day is rejected (targetMissing). The
-            outcomes are kept on the batch, which is done when nothing waits. With followUp, the bridge's other waiting batches
+            outcomes are kept on the batch, which is done when nothing waits. A message's files are fetched before its
+            transaction (store#BridgeMedia), within a time and a size for all of them; one that is not fetched is named in the
+            message. Files of an item with filesLater are fetched only with fetchFiles (chat_bridge_files.rs, the threads for
+            them): else the item waits (reasonCode files) and they are woken. With followUp, the bridge's other waiting batches
             are worked after (process#PendingInbound), as this batch may have mapped their targets.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="transactionId" required="true"/>
             <parameter name="followUp" type="Boolean" default="false"/>
+            <parameter name="fetchFiles" type="Boolean" default="false"/>
             <parameter name="nowMillis" type="Long"/>
         </in-parameters>
         <out-parameters><parameter name="outcomeList" type="List"/><parameter name="acceptedCount" type="Integer"/></out-parameters>
@@ -241,17 +247,61 @@ along with this software (see the LICENSE.md file). If not, see
             const outcomes = parse(row.outcomesJson, {})
             const now = nowMillis != null ? Number(nowMillis) : Number(ec.user.nowTimestamp)
             const nameOf = (item, index) => item && item.itemId != null && String(item.itemId) !== '' ? String(item.itemId) : `#${index + 1}`
+            const work = (item, fileList) => ec.service.sync().name('org.moqui.chat.ChatBridgeServices.process#InboundItem').parameters({
+                chatBridgeId: chatBridgeId, item: item && typeof item === 'object' ? item : {}, fileList: fileList}).requireNewTransaction(true)
+                .disableAuthz().call()
+            // a message's files, each fetched on its own before the message's transaction: {chatAttachmentId}, or {missed}
+            // for one that is not. All of a message's within MESSAGE_MS and MESSAGE_BYTES, all of a batch's within BATCH_MS
+            // (below the lease of a batch that waits for its files); a fetch under way ends by its adapter's own timeout
+            const MESSAGE_MS = fetchFiles === true ? 60000 : 30000, BATCH_MS = fetchFiles === true ? 300000 : 60000, MESSAGE_BYTES = 50 * 1048576, FILE_BYTES = 5 * 1048576
+            const batchEnd = Date.now() + BATCH_MS
+            const fetchAll = (item, chatRoomId, name) => {
+                const end = Math.min(Date.now() + MESSAGE_MS, batchEnd)
+                let left = MESSAGE_BYTES
+                return Array.from(item.media).map((file) => {
+                    const contentType = file.contentType ? String(file.contentType).slice(0, 100) : null
+                    ec.message.pushErrors()
+                    try {
+                        if (Date.now() >= end) throw new Error('the time for its files is over')
+                        if (left <= 0) throw new Error('its files are too large together')
+                        const stored = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.store#BridgeMedia').parameters({chatBridgeId: chatBridgeId,
+                            chatRoomId: chatRoomId, url: String(file.url), contentType: contentType,
+                            fileName: file.fileName ? String(file.fileName).slice(0, 200) : null,
+                            maxBytes: Math.min(left, Number(file.maxBytes) > 0 ? Number(file.maxBytes) : FILE_BYTES)}).call()
+                        if (ec.message.hasError() || !stored?.chatAttachmentId) throw new Error(ec.message.errorsString || stored?.error || 'not stored')
+                        left -= Number(stored.fileSize || 0)
+                        return {chatAttachmentId: stored.chatAttachmentId}
+                    } catch (err) {
+                        ec.logger.warn(`Chat bridge ${chatBridgeId} transaction ${transactionId} item ${name}: a file was not fetched: ${err && err.message ? err.message : err}`)
+                        return {missed: contentType ? contentType.slice(0, 60) : 'file'}
+                    } finally {
+                        ec.message.clearErrors()
+                        ec.message.popErrors()
+                    }
+                })
+            }
+            // whose files wait: the sender's domain, else the sender
+            const sourceOf = (item) => String(item.externalUserId || '').replace(/^.*@/, '').toLowerCase().slice(0, 100)
+            const later = new Set()
+            let filesSource = null
             for (let pass = 0; pass < 3; pass++) {
                 let mapped = 0, waiting = 0
                 items.forEach((item, index) => {
                     const name = nameOf(item, index)
                     const before = outcomes[name]
                     if (before && before.outcome !== 'waiting') return
+                    if (later.has(name)) { waiting++; return }
                     let result = null
                     ec.message.pushErrors()
                     try {
-                        result = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.process#InboundItem').parameters({chatBridgeId: chatBridgeId,
-                            item: item && typeof item === 'object' ? item : {}}).requireNewTransaction(true).disableAuthz().call()
+                        result = work(item, null)
+                        if (!ec.message.hasError() && result?.outcome === 'waiting' && result.reasonCode === 'files') {
+                            const state = item.filesLater !== true || fetchFiles === true ? 'now' : ec.service.sync()
+                                    .name('org.moqui.chat.ChatBridgeServices.check#BridgeFiles').parameters({filesSource: sourceOf(item)}).call()?.state
+                            if (state === 'later') { later.add(name); filesSource = filesSource || sourceOf(item) }
+                            else result = work(item, state === 'none' ? Array.from(item.media).map(() => ({missed: 'file'}))
+                                    : fetchAll(item, result.chatRoomId, name))
+                        }
                         if (ec.message.hasError()) result = {outcome: 'rejected', reasonCode: 'refused', message: ec.message.errorsString}
                     } catch (err) {
                         result = {outcome: 'rejected', reasonCode: 'failed', message: String(err && err.message ? err.message : err)}
@@ -262,7 +312,7 @@ along with this software (see the LICENSE.md file). If not, see
                     result = {outcome: result?.outcome || 'rejected', reasonCode: result?.reasonCode ?? null, message: result?.message ?? null,
                         eventSeq: result?.eventSeq ?? null}
                     if (result.outcome === 'rejected') ec.logger.warn(`Chat bridge ${chatBridgeId} transaction ${transactionId} item ${name}: ${result.reasonCode} ${result.message || ''}`)
-                    if (result.outcome === 'waiting' && now - Number(row.receivedDate) > 86400000)
+                    if (result.outcome === 'waiting' && result.reasonCode !== 'files' && now - Number(row.receivedDate) > 86400000)
                         result = {outcome: 'rejected', reasonCode: 'targetMissing', message: 'What it is about never arrived', eventSeq: null}
                     if (result.outcome === 'accepted') { mapped++; acceptedCount++ }
                     if (result.outcome === 'waiting') waiting++
@@ -272,7 +322,8 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const waitingCount = Object.values(outcomes).filter((outcome) => outcome.outcome === 'waiting').length
             ec.service.sync().name('org.moqui.chat.ChatBridgeServices.update#InboundOutcomes').parameters({chatBridgeId: chatBridgeId,
-                transactionId: transactionId, outcomesJson: JSON.stringify(outcomes), waitingCount: waitingCount}).requireNewTransaction(true).call()
+                transactionId: transactionId, outcomesJson: JSON.stringify(outcomes), waitingCount: waitingCount, filesSource: filesSource}).requireNewTransaction(true).call()
+            if (later.size) ec.service.sync().name('org.moqui.chat.ChatBridgeServices.wake#BridgeFiles').call()
             items.forEach((item, index) => { const name = nameOf(item, index); outcomeList.push(Object.assign({itemId: name}, outcomes[name])) })
             if (followUp && acceptedCount) ec.service.sync().name('org.moqui.chat.ChatBridgeServices.process#PendingInbound').parameters({
                 chatBridgeId: chatBridgeId, excludeTransactionId: transactionId, nowMillis: now, waitingOnly: true}).call()
@@ -286,12 +337,14 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal: keep a batch's outcomes; done when nothing waits. Under the batch's row lock the outcomes are
             merged with those kept, so a second worker of the same batch (another node's round) never turns a final outcome
             back into waiting, nor an accepted, duplicate or echo item into one rejected by the race it lost. A batch done
-            keeps only its items' names (the transaction's dedupe tombstone and its answer), not their content.</description>
+            keeps only its items' names (the transaction's dedupe tombstone and its answer), not their content. While an item
+            waits for its files (reasonCode files) filesDate and filesSource (whose they are) are set.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="transactionId" required="true"/>
             <parameter name="outcomesJson" required="true" allow-html="any"/>
             <parameter name="waitingCount" type="Integer"/>
+            <parameter name="filesSource"/>
         </in-parameters>
         <actions><script><![CDATA[
             const row = ec.entity.find('moqui.chat.ChatBridgeInbound').condition('chatBridgeId', chatBridgeId).condition('transactionId', transactionId)
@@ -313,6 +366,9 @@ along with this software (see the LICENSE.md file). If not, see
                     : Object.values(merged).filter((outcome) => outcome?.outcome === 'waiting').length
             const fields = {outcomesJson: JSON.stringify(merged), waitingCount: waiting, statusId: waiting > 0 ? 'CbiWaiting' : 'CbiDone',
                 processedDate: ec.user.nowTimestamp}
+            const forFiles = Object.values(merged).some((outcome) => outcome?.outcome === 'waiting' && outcome.reasonCode === 'files')
+            fields.filesDate = forFiles ? row.filesDate ?? ec.user.nowTimestamp : null
+            fields.filesSource = forFiles ? row.filesSource ?? filesSource ?? null : null
             if (!waiting && Array.isArray(items)) fields.batchJson = JSON.stringify(items.map((item, index) => ({itemId: nameOf(item, index)})))
             row.setFields(fields, true, null, null)
             row.update()
@@ -322,7 +378,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="process" noun="PendingInbound" allow-remote="false" transaction="ignore">
         <description>Internal: work the batches that wait (CbiWaiting) and those stored but never worked a minute after they
             came (CbiReceived: the server stopped while working them), oldest first, each on its own (one that fails is logged);
-            a disabled bridge's wait until it is enabled.
+            a disabled bridge's wait until it is enabled, and one that waits for its files is left to their threads.
             The delivery worker calls it each round and at start; process#Inbound after it mapped something. chatBridgeId
             keeps one bridge's; waitingOnly leaves out the batches never worked.</description>
         <in-parameters>
@@ -346,7 +402,7 @@ along with this software (see the LICENSE.md file). If not, see
                 cf.makeCondition([cf.makeCondition('statusId', 'equals', 'CbiReceived'),
                     cf.makeCondition('receivedDate', 'less', new Date(now - 60000))], 'and')], 'or'))
             if (chatBridgeId) find = find.condition('chatBridgeId', chatBridgeId)
-            const rows = Array.from(find.selectField('chatBridgeId').selectField('transactionId').orderBy('receivedDate').limit(200).list())
+            const rows = Array.from(find.condition('filesDate', null).selectField('chatBridgeId').selectField('transactionId').orderBy('receivedDate').limit(200).list())
             // a disabled bridge takes no input: its batches wait until it is enabled again
             const disabled = new Set(Array.from(ec.entity.find('moqui.chat.ChatBridge').condition('statusId', 'CbsDisabled').selectField('chatBridgeId')
                     .list()).map((bridge) => bridge.chatBridgeId))
@@ -381,13 +437,17 @@ along with this software (see the LICENSE.md file). If not, see
             relayDrop, so its edits, reactions and deletes are dropped as it was); its deliveries to the room it began in, or
             to every mapping once it has passed the most servers, are taken out. Out: outcome (accepted, duplicate, echo,
             waiting, stale, rejected), reasonCode (malformed, attachmentsUnsupported, noMapping, notInbound, notMember,
-            archived, notOwn) and message, and the local eventSeq. An error the shared logic adds (a refusal) rolls this item back.</description>
+            archived, notOwn) and message, and the local eventSeq. A message with files whose fileList is not given is
+            answered waiting with reasonCode files and its chatRoomId, once all else is checked: the caller fetches them and
+            calls again with fileList, for each file its chatAttachmentId or missed (its type), named in the message. An error the shared logic adds (a refusal) rolls this item back.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="item" type="Map" required="true"/>
+            <parameter name="fileList" type="List"/>
         </in-parameters>
         <out-parameters>
             <parameter name="outcome"/>
+            <parameter name="chatRoomId"/>
             <parameter name="reasonCode"/>
             <parameter name="message"/>
             <parameter name="eventSeq" type="Integer"/>
@@ -421,7 +481,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!externalRoomId || !externalEventId || !externalUserId) { reject('malformed', 'An item names its room, its event and its sender'); return }
             if ([displayName, avatarUrl, relatesTo, text, key, replyTo, relayMark].some((value) => value === undefined)) { reject('malformed', 'A field of the item is too long'); return }
             if (item.attachments != null && Array.from(item.attachments || []).length) { reject('attachmentsUnsupported', 'Files from a bridge come as media'); return }
-            // a message's files (C4-SMS: MMS), fetched below by the bridge's adapter
+            // a message's files (C4-SMS: MMS), fetched by the bridge's adapter (process#Inbound)
             const media = item.media == null ? [] : Array.isArray(item.media) || (item.media && typeof item.media.length === 'number') ? Array.from(item.media) : null
             if (media === null || media.length > 10 || (type !== 'message' && media.length)) { reject('malformed', 'A message has up to 10 files'); return }
             // a SIM bridge's file is one the phone posted to this server (sim:upload/id, read by its adapter), never an address
@@ -441,7 +501,7 @@ along with this software (see the LICENSE.md file). If not, see
                     .condition('externalRoomId', externalRoomId).condition('thruDate', null).list())[0]
             if (!mapping) { reject('noMapping', 'The room is not mapped to a local room'); return }
             if (mapping.directionEnumId === 'CrbOut') { reject('notInbound', 'The room takes nothing in from this bridge'); return }
-            const chatRoomId = mapping.chatRoomId
+            chatRoomId = mapping.chatRoomId
             const known = ec.entity.find('moqui.chat.ChatEventExternal').condition('chatBridgeId', chatBridgeId).condition('externalRoomId', externalRoomId)
                     .condition('externalEventId', externalEventId).one()
             // the time of the last edit applied to a message (its mapping's lastEditOriginDate): an edit not newer is stale
@@ -541,6 +601,9 @@ along with this software (see the LICENSE.md file). If not, see
                 if (ec.message.hasError()) return
             }
 
+            // its files are fetched outside this transaction: called again with them (fileList)
+            if (media.length && fileList == null) { outcome = 'waiting'; reasonCode = 'files'; return }
+
             // the mapping first: a second worker of the same item stops here, on the unique key
             const external = ec.entity.makeValue('moqui.chat.ChatEventExternal')
             external.setSequencedIdPrimary()
@@ -561,25 +624,10 @@ along with this software (see the LICENSE.md file). If not, see
                             .condition('externalEventId', replyTo).one()
                     if (replied && replied.eventSeq != null) replyToEventSeq = Number(replied.eventSeq)
                 }
-                // its files, each fetched on its own: one that cannot be fetched is named in the message and the rest go on
-                const attachmentIds = [], missed = []
-                for (const file of media) {
-                    ec.message.pushErrors()
-                    try {
-                        // in the item's transaction (a file that cannot be fetched answers error and rolls nothing back)
-                        const stored = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.store#BridgeMedia').parameters({chatBridgeId: chatBridgeId,
-                            chatRoomId: chatRoomId, url: String(file.url), contentType: file.contentType ? String(file.contentType).slice(0, 100) : null,
-                            fileName: file.fileName ? String(file.fileName).slice(0, 200) : null, maxBytes: file.maxBytes != null ? Number(file.maxBytes) : null}).call()
-                        if (ec.message.hasError() || !stored?.chatAttachmentId) throw new Error(ec.message.errorsString || stored?.error || 'not stored')
-                        attachmentIds.push(stored.chatAttachmentId)
-                    } catch (err) {
-                        ec.logger.warn(`Chat bridge ${chatBridgeId} event ${externalEventId}: a file was not fetched: ${err && err.message ? err.message : err}`)
-                        missed.push(file.contentType ? String(file.contentType).slice(0, 60) : 'file')
-                    } finally {
-                        ec.message.clearErrors()
-                        ec.message.popErrors()
-                    }
-                }
+                // its files, fetched before (process#Inbound): one that was not is named in the message
+                const fetched = Array.from(fileList || [])
+                const attachmentIds = fetched.map((file) => file.chatAttachmentId).filter((id) => id)
+                const missed = fetched.filter((file) => !file.chatAttachmentId).map((file) => String(file.missed || 'file'))
                 let bodyText = text ? text : ''
                 if (missed.length) bodyText = (bodyText ? bodyText + '\n' : '') + `[${missed.length === 1 ? 'A file' : missed.length + ' files'} not received: ${missed.join(', ')}]`
                 let body = bodyText.trim() ? htmlOf(bodyText) : null
@@ -705,13 +753,29 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="check" noun="BridgeFiles" type="rust" location="moqui_core::service::chat_bridge::files::check_bridge_files"
+            allow-remote="false" transaction="ignore">
+        <description>Internal (process#Inbound): what to do with an item whose files are fetched later (filesLater), of
+            filesSource (the sender's domain): state later (it waits, wake#BridgeFiles), now (no bridge worker runs in this
+            process, so the caller fetches them) or none (as many of the source, or of all, as may wait do: the message is
+            posted without them).</description>
+        <in-parameters><parameter name="filesSource"/></in-parameters>
+        <out-parameters><parameter name="state"/></out-parameters>
+    </service>
+
+    <service verb="wake" noun="BridgeFiles" type="rust" location="moqui_core::service::chat_bridge::files::wake_bridge_files"
+            allow-remote="false" transaction="ignore">
+        <description>Internal (process#Inbound): start this node's threads for the batches that wait for their files.</description>
+    </service>
+
     <service verb="store" noun="BridgeMedia" type="rust" location="moqui_core::service::chat_bridge::web::store_bridge_media"
-            allow-remote="false">
-        <description>Internal (process#InboundItem): fetch a file a network's message names through the bridge's adapter, at
+            allow-remote="false" transaction="ignore">
+        <description>Internal (process#Inbound): fetch a file a network's message names through the bridge's adapter, at
             most maxBytes (5 MiB when empty), and keep it as a ChatAttachment of the room with no uploader and no event yet,
-            for send#Message as the external actor. A content type outside the safe list (images, audio, video, vCard, plain
+            for send#Message as the external actor. The fetch holds no transaction; what is kept is, in one of its own (a
+            file whose message is then refused goes with clean#PendingAttachments). A content type outside the safe list (images, audio, video, vCard, plain
             text, PDF) is kept as application/octet-stream. An address that cannot be fetched answers error (no
-            chatAttachmentId), which is not an error of the call, so the message's transaction goes on.</description>
+            chatAttachmentId), which is not an error of the call, so the message goes on without it.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="chatRoomId" required="true"/>

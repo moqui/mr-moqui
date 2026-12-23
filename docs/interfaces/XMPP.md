@@ -170,7 +170,8 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   remote's `<received>` marks the delivery `delivered`. The user's XMPP apps see the room as a one-to-one chat with
   the JID. Chat states, markers and Jingle messages to or from a remote JID pass as they are, not kept.
 - **Files.** A remote's file link (XEP-0066 `jabber:x:oob`; a body that is only the link is no text, as XMPP apps send
-  a file) is fetched by the federation bridge's adapter into the message: public addresses over HTTPS only (unless
+  a file) is fetched by the federation bridge's adapter into the message, which is posted once
+  its files are here or a minute passed (threads of their own, [Chat bridges](Chat-Bridges.md)): public addresses over HTTPS only (unless
   `s2s-allow-internal`), at most the bridge media size, its name from the link, a content type outside the safe list
   kept as `application/octet-stream`. A file the user sends goes after the text as its own message whose body and link
   are the file's signed URL on `/xmpp-upload/` (`get#BridgeAttachmentUrls`, the URL XMPP apps get for it); a

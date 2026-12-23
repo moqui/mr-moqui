@@ -370,7 +370,8 @@ function receiveRemote(p) {
     if (blank(p.body)) return { outcome: 'accepted', userId }
   }
   if (!messageAllowed(userId, toJid, fromJid)) return { outcome: 'refused', reasonCode: 'notContact' }
-  // its files (XEP-0066 links), fetched by the federation bridge's adapter when the message is stored; a body that is
+  // its files (XEP-0066 links), fetched by the federation bridge's adapter once the message is taken in (filesLater: the sender
+  // names their server); a body that is
   // only the link (as Conversations sends a file) is no text
   const media = Array.from(p.oobList || []).map((url) => String(url || '').trim()).filter((url) => /^https?:\/\//.test(url) && url.length <= 2048)
     .slice(0, 10)
@@ -389,7 +390,7 @@ function receiveRemote(p) {
   const item = { itemId: 'm', type: 'message', externalRoomId: room.externalRoomId,
     externalEventId: id || (Date.now() + '-' + Math.floor(Math.random() * 1e9)), externalUserId: fromJid,
     displayName: blank(name) ? fromJid : String(name).slice(0, 200), text: text.slice(0, MAX_TEXT), originDate: Date.now(),
-    media: media.map((url) => ({ url, fileName: fileNameOf(url) })) }
+    media: media.map((url) => ({ url, fileName: fileNameOf(url) })), filesLater: true }
   const transactionId = ('xmpp:' + fromJid + ':' + item.externalEventId).replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 128)
   // as an adapter's webhook does: the stanza came over a stream that authenticated its domain
   const outcome = ingestMarked(transactionId, item)
@@ -521,10 +522,10 @@ function roomPresence(p) {
   if (!blank(p.type)) return { outcome: 'refused', reasonCode: 'notTaken' }
   const room = federatedRoom(p.chatRoomId)
   if (!room) return { outcome: 'refused', reasonCode: 'notFederated' }
-  // the room's row lock: two joins with one nickname at once take it once
   // the person's actor before the room's lock, as ingest#Event takes the two
   federationBridge()
   const { chatActorId } = people('externalActor', { chatBridgeId: FEDERATION, externalUserId: bare(occupantJid), displayName: String(p.nick || '').trim().slice(0, MAX_NICK) || null })
+  // the room's row lock: two joins with one nickname at once take it once
   find(ROOM).condition('chatRoomId', p.chatRoomId).selectField('chatRoomId').forUpdate(true).one()
   const nick = String(p.nick || '').trim()
   if (!nick || Array.from(nick).length > MAX_NICK || /[\u0000-\u001f]/.test(nick)) return { outcome: 'refused', reasonCode: 'badNick' }
@@ -533,11 +534,11 @@ function roomPresence(p) {
   const memberIds = rows(MEMBER, { chatRoomId: p.chatRoomId }).filter((row) => row.userId && !row.leftDate).map((row) => row.userId)
   const localNick = memberIds.length > 0 && find('moqui.security.UserAccount').condition('userId', 'in', memberIds).condition('username', nick).count() > 0
   if (taken || localNick) return { outcome: 'refused', reasonCode: 'nickTaken' }
-  const existing = one(OCCUPANT, { chatRoomId: p.chatRoomId, occupantJid })
   ensureRoomMapping(p.chatRoomId, p.roomJid)
   // an outside member from now on, before a first message: the members see them, and the room counts as one with people from outside
   if (people('ensureMember', { chatRoomId: p.chatRoomId, chatActorId, chatBridgeId: FEDERATION, comeBack: true }).removed)
     return { outcome: 'refused', reasonCode: 'removed' }
+  const existing = one(OCCUPANT, { chatRoomId: p.chatRoomId, occupantJid })
   if (existing) {
     existing.setFields({ nick }, true, null, null)
     existing.update()
@@ -562,7 +563,7 @@ function roomMessage(p) {
   const item = { itemId: 'm', type: 'message', externalRoomId: bare(p.roomJid),
     externalEventId: blank(p.id) ? Date.now() + '-' + Math.floor(Math.random() * 1e9) : String(p.id).slice(0, 200),
     externalUserId: bare(occupantJid), displayName: occupant.nick, text: text.slice(0, MAX_TEXT), originDate: Date.now(),
-    media: media.map((url) => ({ url, fileName: fileNameOf(url) })) }
+    media: media.map((url) => ({ url, fileName: fileNameOf(url) })), filesLater: true }
   const transactionId = ('xmpp:' + occupantJid + ':' + item.externalEventId).replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 128)
   const outcome = ingestMarked(transactionId, item)
   if (outcome.outcome === 'rejected') return { outcome: 'refused', reasonCode: outcome.reasonCode || 'rejected' }

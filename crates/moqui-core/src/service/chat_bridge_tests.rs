@@ -26,8 +26,8 @@ use moqui_lib::object::{to_plain_string, Value};
 use serde_json::json;
 
 use super::{
-    register_adapter, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryKind, DeliveryOutcome, DeliveryRequest,
-    Encryption, RetrySchedule, BACKOFF, MAX_ATTEMPTS,
+    current_factory, register_adapter, worker, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryKind,
+    DeliveryOutcome, DeliveryRequest, Encryption, FetchedMedia, RetrySchedule, BACKOFF, MAX_ATTEMPTS,
 };
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
@@ -165,6 +165,18 @@ impl ChatBridgeAdapter for TestAdapter {
 
     fn retry_schedule(&self) -> RetrySchedule {
         self.schedule.lock().unwrap().unwrap_or_default()
+    }
+
+    /// The network keeps one file.
+    fn fetch_media(&self, _bridge: &BridgeInfo, url: &str, _max_bytes: u64) -> Result<FetchedMedia, String> {
+        if url == "https://files.example.test/notes.txt" {
+            Ok(FetchedMedia {
+                bytes: b"notes".to_vec(),
+                content_type: Some("text/plain".to_string()),
+            })
+        } else {
+            Err("no such file".to_string())
+        }
     }
 
     fn deliver(&self, _bridge: &BridgeInfo, request: &DeliveryRequest) -> DeliveryOutcome {
@@ -335,6 +347,8 @@ fn bed(name: &str, a_edits: bool) -> Bed {
         crate::context::framework_dir(),
     );
     let facade = crate::testing::open();
+    // the files (dbresource://) are kept in tables the in-memory facade has
+    facade.assume_db_tables();
     ctx.factory().set_entity(facade.clone());
     let a = TestAdapter::new(&format!("{name}-a"), true, a_edits);
     let b = TestAdapter::new(&format!("{name}-b"), false, false);
@@ -1692,4 +1706,56 @@ fn a_refused_file_goes_as_the_messages_words() {
         remote_event_id: "x".to_string(),
     };
     assert!(super::words_instead(&request, &accepted).is_none());
+}
+
+/// A message's files are fetched before it is posted, each on its own: one that is not there is named in the message. With
+/// `filesLater` and a bridge worker running, the message waits for them, and is posted with them once they are here.
+#[test]
+fn a_message_comes_with_its_files_at_once_or_once_they_are_fetched() {
+    let bed = bed("files", false);
+    let _entered = bed.ctx.enter();
+    let message = |id: &str, later: bool| {
+        json!([{"itemId": id, "type": "message", "externalRoomId": "+1555000A", "externalEventId": id,
+            "externalUserId": "dora@files.example.test", "displayName": "Dora", "text": "See these", "filesLater": later,
+            "media": [{"url": "https://files.example.test/notes.txt", "contentType": "text/plain"},
+                {"url": "https://files.example.test/gone.png", "contentType": "image/png"}]}])
+    };
+    let posted = |count: usize| {
+        let texts: Vec<String> = bed
+            .timeline()
+            .iter()
+            .map(|event| field(event, "bodyText"))
+            .filter(|text| text.contains("See these"))
+            .collect();
+        assert!(
+            texts.iter().all(|text| text.contains("A file not received: image/png")),
+            "{texts:?}"
+        );
+        let files = bed.count("moqui.chat.ChatAttachment", &[("chatRoomId", text(&bed.room))]);
+        texts.len() == count && files == i64::try_from(count).unwrap()
+    };
+    // no bridge worker runs in this process: fetched by the caller
+    let out = bed.ingest("BA", "token-a", "files-1", message("f1", true));
+    assert_eq!(outcomes(&out)[0].1, "accepted", "{out:?}");
+    assert!(posted(1));
+
+    let factory = current_factory().unwrap();
+    worker(&factory)
+        .started
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let out = bed.ingest("BA", "token-a", "files-2", message("f2", true));
+    let first = outcomes(&out)[0].clone();
+    assert_eq!((first.1.as_str(), first.2.as_str()), ("waiting", "files"), "{out:?}");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let done = || {
+        bed.count(
+            "moqui.chat.ChatBridgeInbound",
+            &[("transactionId", text("files-2")), ("statusId", text("CbiDone"))],
+        ) == 1
+    };
+    while !done() {
+        assert!(std::time::Instant::now() < until, "the files were not fetched");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(posted(2));
 }
