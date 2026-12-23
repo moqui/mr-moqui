@@ -144,17 +144,30 @@ outbound TLS client trusts the system's or Mozilla's roots, or the file its sett
 | AES-256-GCM, a random 96-bit nonce | Encrypted fields, `seal.json`, `SecretValue`, the keyring, vault items; TLS | More than 2^32 values under one key (warned of at a quarter) |
 | AES-128-GCM, ChaCha20-Poly1305 | TLS, SSH and SRTP; AES-128-GCM the body of a Web Push, ChaCha20-Poly1305 a backup sealed with age | Data the server stores |
 | AES-128-CM with HMAC-SHA1-80 | SRTP, where the other end offers nothing better, and phone legs | Anything else |
-| HMAC-SHA256 | What the server signs for itself: cookies, tokens, `seal.json`; webhooks and deploys signed with a shared secret | - |
+| HMAC-SHA256 | What the server signs for itself: cookies, tokens, `seal.json`; the blind index of a field found by value; webhooks and deploys signed with a shared secret; requests to S3 and AWS KMS (Signature Version 4) | - |
+| HMAC-SHA512 | A system message or a payment provider's webhook, where the other side signs so | - |
 | HMAC-SHA1 | TURN credentials, authenticator codes, Twilio's webhook signature: each is the other side's definition | Anything new |
 | Ed25519 | SSH host key, edge and manager links, vaults and leases; checking Telnyx's webhooks | - |
-| ECDSA P-256 with SHA-256 | Certificates, ACME, Web Push tokens, Apple's client secret | - |
-| RSA with SHA-256 | DKIM, Google's service account; checking ID tokens and certificates | Encryption (Azure Key Vault's key wrap excepted, RSA-OAEP-256) |
+| ECDSA P-256 with SHA-256 | Certificates, ACME, Web Push tokens, Apple's client secret, passkeys | - |
+| RSA with SHA-256 | DKIM, Google's service account; checking certificates | Encryption (Azure Key Vault's key wrap excepted, RSA-OAEP-256). The signer (`moqui-lib/src/signer.rs`) also has SHA-1 and SHA-512, and its one caller asks for SHA-256 |
+| RS and PS 256 to 512, ES256, ES384, EdDSA | Checking the ID token of a sign-in provider | Signing |
+| Shamir's secret sharing | The recovery key, and a seal of the `shamir` method | - |
 | X25519MLKEM768, X25519, P-256, P-384 | TLS key exchange, the first preferred; the first also seals vault keys, manager bundles and age backups | - |
 | Argon2id | Passwords (`user-facade/password@argon2-memory-kib`, `@argon2-passes`), the seal's and a vault's passphrase | Random keys and tokens, which need no stretching |
 | HKDF-SHA256 | A key from a key, with a label | Passwords |
-| PBKDF2-HMAC-SHA256 | SCRAM sign-in to a database and of XMPP clients | Storing an account's password |
+| PBKDF2-HMAC-SHA256, and -SHA1 | SCRAM sign-in to a database and of XMPP clients; with SHA-1 only as a client of an XMPP server that offers nothing better | Storing an account's password |
 | SHA-256 | Digests of random tokens, pins, content | Passwords |
-| SHA-1, MD5 | Not as protection: git's object names, WebSocket's handshake. MD5 also in SIP digest with a phone or trunk that offers nothing better, and in a database's own `md5` sign-in | Anything new |
+| SHA-512/256 | SIP digest, the first offered; then SHA-256 | - |
+| SHA-1, MD5 | Not as protection: git's object names, WebSocket's handshake, a digest a script asks for. MD5 also in SIP digest with a phone or trunk that offers nothing better, and in a database's own `md5` sign-in | Anything new |
+| Olm and Megolm (X25519, Ed25519, AES-256-CBC with HMAC-SHA256); SFrame (AES-128-GCM with HKDF-SHA256) | Chat and calls that are end to end encrypted, in the browser and the apps ([Chat-Keys](../interfaces/Chat-Keys.md)) | The server, which cannot open them |
+
+**Import only.** The server reads these in data that comes from Moqui Java and writes none of them:
+
+| Algorithm | Read in | Until |
+| --- | --- | --- |
+| AES-128-CBC with a fixed IV, its key by PBKDF2-HMAC-SHA256 with 10 iterations (`PBEWithHmacSHA256AndAES_128`) | Encrypted fields | `rewrap#EncryptedFields` has moved them to AES-256-GCM |
+| DES-CBC, its key by MD5 (`PBEWithMD5AndDES`) | The same | The same |
+| Salted SHA-256 and SHA-1 | Password hashes | The account's next sign-in with its password, which stores Argon2id |
 
 TLS, SSH and DTLS suites are those of rustls, russh and str0m on AWS-LC; where a weak one is still offered the gap is
 in [V11](proofs/V11-Cryptography.md) and [V12](proofs/V12-Secure-Communication.md).

@@ -18,19 +18,11 @@ protects a value is what the table says.
 | On the network | TLS; plain HTTP, and phones without TLS, are off until turned on | The same | The same | The same | The same |
 | Read by | The server's code. A stored secret is not shown again; the generic tools refuse these entities or mask the field | The people it belongs to or is shared with, by the service that owns it | Artifact authorization, entity filters and the services' own checks | Administrators | Anyone |
 | In logs | Masked by the name of the parameter or setting; each read of an encrypted field is a row of `SecretAccessLog` | No rule by class: a line is masked by a parameter's name only | The same; user ids and addresses are written | Written | Written |
-| Kept | Until it is replaced or removed | By its feature: a chat room's retention, `calls/recording@retention-days` (90), `calls/captions@retention-days` (30); a private conversation `llm-facade/retention@private-days` (7) after its last message, or after it was made private when that is later | [Logs](Logs.md) for logs; a conversation `llm-facade/retention@conversation-days` (365), a self audit `llm-facade/self-audit@days` (365); the rest until someone deletes it | Until changed | Until changed |
+| Kept | Until it is replaced or removed | A chat room's by the room's own retention; conversations with an agent, recordings and captions as [Logs](Logs.md#tables-of-events) says; mail and the rest until someone deletes it | Logs, conversations and self audits as [Logs](Logs.md) says; the rest until someone deletes it | Until changed | Until changed |
 | In a backup | Yes, still encrypted; the key is in the recovery bundle, not in the backup | Yes | Yes | Yes | Yes |
 
 A value that is only encoded (Base64 in a header, a signed cookie's text) is in the class of what it holds: encoding
 and signing hide nothing.
-
-## Private conversations and self audits
-
-A private conversation goes to a local model, or to the one elsewhere that its user was told of; it is left out of self
-audits, evaluations, memories and lessons, and its model calls are logged with no text. An administrator with
-`AgentAudit` opens one only for a reason they state, which is logged and told to its user. A self audit reads the other
-conversations with the administrator's model, which may be outside the server. Its reports are for `ADMIN`, or a group
-given `SELF_AUDIT`, and the server sends them nowhere: a person files them.
 
 ## What the deployer decides
 

@@ -1,14 +1,14 @@
 # Risky third-party components
 
 The dependencies that would do the most harm if one had a fault, why each is on the list, and what holds it in. All
-dependencies, with their licenses, are in `Cargo.lock` and the npm lock files; how advisories are watched and how soon
-a vulnerable one is fixed is in [SECURITY.md](../../SECURITY.md#vulnerable-dependencies). A component is listed for one
+dependencies, with their licenses, are in `Cargo.lock` and the npm lock files; how advisories are watched, and
+the goals for a vulnerable one, are in [SECURITY.md](../../SECURITY.md#vulnerable-dependencies). A component is listed for one
 or more of these:
 
 - **C**: compiled from C or C++, or a program that is, so a memory fault is possible in it;
 - **Input**: it parses bytes that someone outside chose;
 - **Fork**: it is built from a git revision, which no advisory check covers ([Forks](../Build-Test.md#forks));
-- **Early**: its version is an alpha, or it is kept back on purpose.
+- **Early**: its version is an alpha or a release candidate.
 
 | Component | Why | Used for | What holds it in |
 | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ or more of these:
 | `gix` | Input | Packs that a git client pushes | `git-server@max-object-size` (536870912) and `git-server@max-delta-depth` (4095) |
 | `yrs` | Fork, Input | Updates of documents edited together | The fork bounds the depth and the memory of an update |
 | `hyper`, `axum`, `tonic`, `rustls` | Input | Every web request | Limits on headers, bodies and time |
-| `russh`, `russh-sftp` | Input | The SSH server | - |
+| `russh`, `russh-sftp`, and the `ssh-key` 0.7.0-rc.12 that `russh` takes | Input, Early (`ssh-key`) | The SSH server, and the SSH and SFTP clients | - |
 | `str0m`, `rsipstack`, `stun-proto` (Fork) | Input | Calls, phones and TURN | Off until turned on |
 | `mysql` | Fork, Input | A MySQL database, where one is used | Verified TLS unless it is turned off |
 | candle (Fork), `tokenizers`, `minijinja` | Input | Models that an administrator installs | The model runs in the helper process |
