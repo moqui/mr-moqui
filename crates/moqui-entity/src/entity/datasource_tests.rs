@@ -314,6 +314,12 @@ fn the_content_datasource_takes_the_transactional_server_where_it_has_none() {
     let half = by_cert(r#"database-conf-name="postgres" sslcert="/c.pem""#).unwrap_err();
     assert!(half.message().contains("needs both"), "{half}");
     assert_eq!(by_cert(r#"database-conf-name="mysql8""#).unwrap(), pair("", ""));
+    // a certificate is shown over TLS alone: one of its own without it is an error, and none is taken from another
+    let clear = by_cert(r#"database-conf-name="postgres" sslmode="disable" sslcert="/c.pem" sslkey="/c.key""#);
+    let clear = clear.unwrap_err();
+    assert!(clear.message().contains("sslmode disable"), "{clear}");
+    let without = by_cert(r#"database-conf-name="postgres" sslmode="disable""#).unwrap();
+    assert_eq!(without, pair("", ""));
     let java = conf(
         r#"<datasource group-name="transactional" database-conf-name="postgres" host="ignored" database="moqui">
                 <inline-jdbc><xa-properties serverName="java.example" databaseName="erp" user="j"/></inline-jdbc>

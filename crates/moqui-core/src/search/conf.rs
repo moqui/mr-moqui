@@ -218,11 +218,18 @@ pub fn parse_postgres_url(url: &str) -> Result<PostgresUrl, Error> {
              needs both"
         )));
     }
+    let tls = crate::entity::datasource::tls_wanted(sslmode);
+    if !tls && !param("sslcert").is_empty() {
+        return Err(Error::new(format!(
+            "the search url of database {database} at {host} has an sslcert and sslmode=disable: a certificate is shown \
+             only over TLS, so take one of them out"
+        )));
+    }
     Ok(PostgresUrl {
         host: host.to_string(),
         port,
         database: database.to_string(),
-        tls: crate::entity::datasource::tls_wanted(sslmode),
+        tls,
         tls_verify: crate::entity::datasource::tls_verify(sslmode),
         tls_root_cert: param("sslrootcert").to_string(),
         tls_client_cert: param("sslcert").to_string(),
@@ -283,6 +290,9 @@ mod tests {
         );
         let half = parse_postgres_url("postgresql://db/search?sslcert=/etc/me.pem").unwrap_err();
         assert!(half.message().contains("needs both"), "{half}");
+        let clear = "postgresql://db/search?sslmode=disable&sslcert=/etc/me.pem&sslkey=/etc/me.key";
+        let clear = parse_postgres_url(clear).unwrap_err();
+        assert!(clear.message().contains("only over TLS"), "{clear}");
         let verified = parse_postgres_url("postgresql://db/search?sslmode=verify-ca&sslrootcert=/etc/ca.pem").unwrap();
         assert_eq!(
             (verified.tls, verified.tls_verify, verified.tls_root_cert.as_str()),

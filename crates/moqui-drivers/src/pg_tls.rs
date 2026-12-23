@@ -109,6 +109,7 @@ pub fn client_config(options: &TlsOptions) -> Result<Arc<rustls::ClientConfig>, 
     let config = match &options.client {
         None => builder.with_no_client_auth(),
         Some((cert, key)) => {
+            warn_open_key(key);
             let shown = key.display();
             let key = PrivateKeyDer::from_pem_file(key)
                 .map_err(|err| Error::new(format!("postgres TLS client key {shown}: {err}")))?;
@@ -118,6 +119,34 @@ pub fn client_config(options: &TlsOptions) -> Result<Arc<rustls::ClientConfig>, 
         }
     };
     Ok(Arc::new(config))
+}
+
+/// Log a warning, once for each file, when other users of this machine can read the client's key ([`open_to_others`]).
+fn warn_open_key(key: &Path) {
+    static WARNED: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    if open_to_others(key) && moqui_lib::sync::lock(&WARNED).insert(key.to_path_buf()) {
+        tracing::warn!(
+            "postgres TLS client key {} can be read by other users of this machine: whoever has it signs in to the \
+             database as this server does. Set its mode to 0600",
+            key.display()
+        );
+    }
+}
+
+/// Whether a key file's mode lets another user than its owner have it. As libpq, a file of root's may be read by its
+/// group, which is how a service gets one it does not own.
+fn open_to_others(key: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::metadata(key).is_ok_and(|meta| meta.mode() & if meta.uid() == 0 { 0o037 } else { 0o077 } != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = key;
+        false
+    }
 }
 
 /// Every certificate in the PEM file at `path`.
@@ -233,5 +262,27 @@ impl ServerCertVerifier for Unchecked {
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.0.supported_schemes()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    /// The mode of a client's key as libpq judges it: its owner's alone.
+    #[test]
+    fn a_key_that_others_can_read_is_told_apart() {
+        let key = std::env::temp_dir().join(format!("moqui-open-key-{}", std::process::id()));
+        std::fs::write(&key, "k").unwrap();
+        for (mode, open) in [(0o600, false), (0o400, false), (0o644, true), (0o604, true)] {
+            std::fs::set_permissions(&key, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(open_to_others(&key), open, "{mode:o}");
+        }
+        std::fs::remove_file(&key).unwrap();
+        assert!(
+            !open_to_others(&key),
+            "a file that is not there is reported by its read"
+        );
     }
 }

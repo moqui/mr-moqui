@@ -478,6 +478,12 @@ pub fn datasource_conf(conf: &MNode, group: &str) -> Result<DatasourceConf, Erro
                 "datasource {group} has one of sslcert and sslkey: a client certificate needs both"
             )));
         }
+        if !conf.tls && !conf.tls_client_cert.is_empty() {
+            return Err(Error::new(format!(
+                "datasource {group} has an sslcert and sslmode disable: a certificate is shown only over TLS, so take one \
+                 of them out"
+            )));
+        }
         if conf.host.is_empty() {
             return Err(Error::new(format!(
                 "datasource {group} names database {} and no server host",
@@ -597,10 +603,10 @@ fn attributes(conf: &mut DatasourceConf, datasource: &MNode, fallback: Option<&M
     conf.tls = tls_wanted(&mode);
     conf.tls_verify = tls_verify(&mode);
     conf.tls_root_cert = get("sslrootcert");
-    // the certificate and its key are of one datasource, and only a Postgres server is shown one
+    // the certificate and its key are of one datasource, and only a Postgres server is shown one, over TLS
     let client_of = |node: &MNode| (trimmed(node, "sslcert"), trimmed(node, "sslkey"));
     let mut client = client_of(datasource);
-    if client == Default::default() && conf.kind == DatasourceKind::Postgres {
+    if client == Default::default() && conf.kind == DatasourceKind::Postgres && conf.tls {
         client = fallback.map(client_of).unwrap_or_default();
     }
     (conf.tls_client_cert, conf.tls_client_key) = client;
