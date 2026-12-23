@@ -477,6 +477,51 @@ fn an_install_continuation_survives_storage_and_never_accepts_a_delegated_user()
     assert!(super::QueuedCall::parse(&json.to_string()).is_err());
 }
 
+/// A queued call keeps what narrowed the users its context worked for before its caller (user/withhold.rs); one that does
+/// not read refuses the call.
+#[test]
+fn a_queued_call_keeps_the_narrowed_users_before_its_caller() {
+    use crate::user::session::Narrowing;
+    let withheld = Arc::new(crate::user::withhold::Withheld {
+        permissions: ["P1".to_string()].into(),
+        ..Default::default()
+    });
+    let narrowed = vec![
+        ("ada".to_string(), Narrowing::of(Some(Arc::clone(&withheld)), None)),
+        (
+            "bob".to_string(),
+            Narrowing::of(Some(Arc::clone(&withheld)), Some("git".to_string())),
+        ),
+    ];
+    let call = super::QueuedCall {
+        service: String::new(),
+        parameters: BTreeMap::new(),
+        caller: super::Caller {
+            narrowed,
+            ..Default::default()
+        },
+        rules: None,
+    };
+    let back = super::QueuedCall::parse(&call.to_json()).unwrap().caller.narrowed;
+    let carried: Vec<_> = back.iter().map(|(user, one)| (user.as_str(), one.carried())).collect();
+    assert_eq!(
+        carried,
+        [
+            ("ada", (Some(&withheld), None)),
+            ("bob", (Some(&withheld), Some("git")))
+        ]
+    );
+    for malformed in [
+        r#"{"system":true,"parameters":{},"narrowedCallers":{"userId":"ada"}}"#,
+        r#"{"system":true,"parameters":{},"narrowedCallers":[{"withheld":{"permissions":["P1"]}}]}"#,
+        r#"{"system":true,"parameters":{},"narrowedCallers":[{"userId":"ada","withheld":{"permissions":[1]}}]}"#,
+        r#"{"system":true,"parameters":{},"narrowedCallers":[{"userId":"ada","floorScope":7}]}"#,
+        r#"{"system":"install","parameters":{},"narrowedCallers":[{"userId":"ada"}]}"#,
+    ] {
+        assert!(super::QueuedCall::parse(malformed).is_err(), "{malformed}");
+    }
+}
+
 /// A queued call keeps its caller's narrowing (user/withhold.rs) with its agent origin, or in an origin of its own when
 /// the caller worked for no agent run; one that does not read refuses the call, and none is no narrowing.
 #[test]

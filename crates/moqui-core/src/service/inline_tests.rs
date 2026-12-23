@@ -78,6 +78,13 @@ const SERVICES: &str = r#"<services>
         <out-parameters><parameter name="seen"/></out-parameters>
         <actions><set field="seen" from="extra"/></actions>
     </service>
+    <service verb="inline" noun="ProbeAs" authenticate="false">
+        <in-parameters><parameter name="id"/><parameter name="username"/></in-parameters>
+        <actions>
+            <script>ec.user.internalLoginUser(username)</script>
+            <service-call name="inline#Probe" in-map="{id}"/>
+        </actions>
+    </service>
     <service verb="inline" noun="Probe" authenticate="false">
         <in-parameters><parameter name="id"/></in-parameters>
         <actions>
@@ -1134,6 +1141,36 @@ fn async_work_of_a_narrowed_run_keeps_the_narrowing() {
     ] {
         assert_eq!(medium(&facade, id).as_deref(), Some("N"), "{what} is narrowed");
     }
+}
+
+/// Work started with no user or as another user, in a scope of a narrowed caller or after their logout, signs the caller in
+/// as narrow as they were there (user/session.rs `set_user`): a queued call and a future.
+#[test]
+fn async_work_that_signs_a_narrowed_caller_in_is_as_narrow() {
+    let (facade, ctx) = prober_context();
+    let _entered = ctx.enter();
+    let probe_as = |id: &str| {
+        let mut params = probe(id);
+        params.insert("username".into(), Value::string("prober"));
+        params
+    };
+    let start = |ids: [&str; 2]| {
+        super::async_call("inline#ProbeAs", &probe_as(ids[0])).unwrap();
+        super::call_future("inline#ProbeAs", &probe_as(ids[1])).unwrap();
+    };
+    crate::user::internal_login_user("prober").unwrap();
+    crate::user::as_system(|| start(["PA0", "PA1"])).unwrap();
+    crate::user::withhold::set_withheld(Some(probe_withheld()));
+    crate::user::as_system(|| start(["PA2", "PA3"])).unwrap();
+    crate::user::logout_local().unwrap();
+    {
+        let _authz = ctx.disable_authz();
+        start(["PA4", "PA5"]);
+    }
+    assert_eq!(ctx.factory().run_pending(), 3);
+    let _authz = ctx.disable_authz();
+    let seen = ["PA0", "PA1", "PA2", "PA3", "PA4", "PA5"].map(|id| medium(&facade, id).unwrap_or_default());
+    assert_eq!(seen, ["Y", "Y", "N", "N", "N", "N"]);
 }
 
 /// The tx-commit rules of a narrowed run's call run narrowed too, on the rules worker.

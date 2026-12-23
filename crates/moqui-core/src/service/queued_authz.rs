@@ -23,15 +23,27 @@ use serde::{Deserialize, Serialize};
 
 use super::call::{self, CallOptions};
 use crate::context::{AgentOrigin, Authz, Error, ErrorKind, ExecutionContext, Tarpit};
+use crate::user::session::Narrowing;
 use crate::user::{self, AuthInfo};
 
 type Parameters = BTreeMap<String, Value>;
+
+/// The narrowed users `ctx` worked for before its own user, whose narrowing its origin has: an internal login of one in
+/// work it starts is as narrow ([`crate::user::session::set_user`]).
+pub(super) fn narrowed_before(ctx: &ExecutionContext) -> Vec<(String, Narrowing)> {
+    let session = ctx.session();
+    let mut narrowed = session.narrowed_callers();
+    narrowed.retain(|(user_id, _)| session.user_id() != Some(user_id));
+    narrowed
+}
 
 /// Captured while the submitting frame is still on the stack, including for transaction callbacks.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Caller {
     pub(crate) user_name: Option<String>,
     pub(crate) origin: Option<AgentOrigin>,
+    /// [`narrowed_before`] of the submitting context.
+    pub(crate) narrowed: Vec<(String, Narrowing)>,
     pub(crate) proof: Option<Box<Proof>>,
     /// An unrestricted install's post-commit work can itself enqueue work after the file load ends.
     pub(crate) install: bool,
@@ -138,6 +150,7 @@ impl Caller {
         ctx.authz_disabled()
             && (crate::entity::load_feed::seed_load_running() || ctx.install_worker())
             && super::pool::current_origin().is_none()
+            && narrowed_before(ctx).is_empty()
             && !call::from_request()
     }
 
@@ -155,10 +168,12 @@ impl Caller {
             return Err(refused("incomplete caller identity"));
         }
         let origin = super::pool::current_origin();
+        let narrowed = narrowed_before(ctx);
         if user_id.is_none() && ctx.authz_disabled() {
             return Ok(Self {
                 user_name,
                 origin,
+                narrowed,
                 proof: None,
                 install: false,
             });
@@ -204,6 +219,7 @@ impl Caller {
         Ok(Self {
             user_name,
             origin,
+            narrowed,
             proof: Some(Box::new(proof)),
             install: false,
         })
@@ -222,6 +238,7 @@ impl Caller {
             if self.proof.is_some()
                 || self.user_name.is_some()
                 || self.origin.is_some()
+                || !self.narrowed.is_empty()
                 || user::current_user_id()?.is_some()
             {
                 return Err(refused("install work cannot carry user authority"));
@@ -229,6 +246,7 @@ impl Caller {
             let _install = ctx.enter_install_worker();
             return body(None);
         }
+        ctx.session().enter_scope(self.narrowed.clone());
         let Some(proof) = self.proof.as_deref() else {
             if self.user_name.is_some() {
                 return Err(refused("missing submitting identity or authority"));

@@ -110,8 +110,8 @@
     });
 
     // withWithheld({permissions, artifactGroups}, fn): fn with the signed-in user's session narrowed by what they would have
-    // turned off for agents in Assist settings, as a drawer or terminal run of theirs is. A login in fn as another user, or
-    // after a logout, is whole, as in such a run.
+    // turned off for agents in Assist settings, as a drawer or terminal run of theirs is. Another user's login in fn is
+    // whole, and a login of theirs again as narrow (internalLoginUser) or whole (a password, a key), as in such a run.
     define("withWithheld", (withheld, fn) => {
         const before = __moquiTestHost.setWithheld(JSON.stringify(T.plain(withheld, 0)));
         try {

@@ -2950,6 +2950,11 @@ fn finish_login(
             update_user(facade, &user_id, &fields)?;
         }
         drop_stamps_of_others(&user_id);
+        // a credential of its own signs its user in whole, whoever this context worked for before; an internal login has
+        // none, and a narrowed user stays as narrow as they were here
+        if credential != Credential::Internal {
+            session::forget_narrowed_callers();
+        }
         session::set_user(&user_id, &username);
         // a sign-in that proved the password holds the user's full authority again: the floor a narrow credential's
         // earlier sign-in on this context set goes (Sealed-Secrets §3.6)

@@ -214,6 +214,10 @@ fn set_withheld(call: &mut Call<'_>) -> Result<Ret, HostError> {
         })
         .to_string()
     });
+    if withheld.is_none() {
+        // a spec whose fn ended as another user has nobody narrowed after it either
+        moqui_core::user::session::forget_narrowed_callers();
+    }
     withhold::set_withheld(withheld);
     Ok(before.into())
 }

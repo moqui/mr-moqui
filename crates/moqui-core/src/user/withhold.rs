@@ -89,15 +89,16 @@ impl Withheld {
 ///
 /// - Set it after the login, with nothing on the artifact stack: a frame already there keeps the authorization it was
 ///   decided with, which a frame above may inherit. With frames on the stack it is set anyway and an error logged.
-/// - It belongs to the session's authorization cache: a logout (also one followed by a login as the same user), a login
-///   as another user, a shared device's display account (`enter_device`, `leave_device`) and the end of a scoped key's
-///   hold (`release_scoped_hold`) drop it; none of these is reached from an agent step today. A login again as the
-///   same user without a logout keeps it, and so does a login of the user in a scope of its own (`runAsSystem`,
-///   `runAsLogin`), which a logout in the scope does not end ([`super::session::set_user`]).
+/// - It belongs to the session's user on this context. No other user is narrowed by it, and an internal login of the user
+///   later on the context, or in a scope of its own (`runAsSystem`, `runAsLogin`), is as narrow, also after a logout or
+///   another user's login ([`super::session::set_user`]). A sign-in with a credential (a password, a key, an identity
+///   provider) after either is whole.
+/// - A shared device's display account (`enter_device`, `leave_device`) and the end of a scoped key's hold
+///   (`release_scoped_hold`) drop it; neither is reached from an agent step today.
 /// - The async and queued work of the context carries it (in its agent origin, or an origin of its own,
-///   [`crate::context::AgentOrigin::narrowing_only`]), and the worker's context sets it again after its login. A
-///   context the caller makes itself (a parallel tool call) is narrowed by setting the same origin on it, with the
-///   narrowing, after its login.
+///   [`crate::context::AgentOrigin::narrowing_only`]), and the worker's context sets it again after its login; what
+///   narrowed users the context worked for before goes with it too. A context the caller makes itself (a parallel tool
+///   call) is narrowed by setting the same origin on it, with the narrowing, after its login.
 pub fn set_withheld(withheld: Option<Arc<Withheld>>) {
     ExecutionContext::with_current(|ec| narrow_context(ec, withheld));
 }

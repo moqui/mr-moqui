@@ -387,8 +387,10 @@ fn the_service_security_checks_follow_a_withheld_permission() {
     );
 }
 
+/// The narrowing is its user's: with no user or another one signed in there is none, and a login of the user again, also
+/// after either, is as narrow (a sign-in with a credential is in login_tests.rs).
 #[test]
-fn logout_and_login_clear_the_narrowing() {
+fn a_narrowing_stays_with_its_user_over_other_logins() {
     let world = world();
     let _entered = world.context.enter();
     grant(&world, "W_LOGOUT", "ALL_USERS", SERVICE, "AUTHZT_ALLOW", false);
@@ -396,19 +398,27 @@ fn logout_and_login_clear_the_narrowing() {
     set_withheld(groups(&["W_LOGOUT"]));
     assert!(withheld().is_some());
     assert!(push(&world).is_err());
+    let narrow = |when: &str| {
+        assert_eq!(withheld(), groups(&["W_LOGOUT"]), "{when}");
+        assert!(push(&world).is_err(), "{when}: its checks are narrowed");
+    };
+    session::set_user("nobody", "nobody");
+    narrow("a login again");
     session::clear_login();
-    assert!(withheld().is_none(), "a logout drops the narrowing");
+    assert!(withheld().is_none(), "nobody is narrowed");
     session::set_user("nobody", "nobody");
-    push(&world).expect("the next login is not narrowed");
-    set_withheld(groups(&["W_LOGOUT"]));
-    session::set_user("nobody", "nobody");
-    assert!(
-        withheld().is_some(),
-        "a login again as the same user keeps the narrowing"
-    );
-    assert!(push(&world).is_err(), "and its checks are narrowed again");
+    narrow("a login after a logout");
     session::set_user("other", "other");
-    assert!(withheld().is_none(), "a login as another user drops the narrowing");
+    assert!(withheld().is_none(), "another user is whole");
+    push(&world).expect("another user's checks are whole");
+    session::clear_login();
+    session::set_user("nobody", "nobody");
+    narrow("a login after another user's");
+    // lifted, it is not kept
+    set_withheld(None);
+    session::clear_login();
+    session::set_user("nobody", "nobody");
+    push(&world).expect("a login once the narrowing is lifted is whole");
     set_withheld(Some(Arc::new(Withheld::default())));
     assert!(withheld().is_none(), "nothing withheld is no narrowing");
 }
@@ -476,11 +486,20 @@ fn a_scope_signs_its_caller_in_as_narrow_as_the_caller_is() {
         session::set_user("nobody", "nobody");
         whole("the caller, whole again");
     });
-    // the caller's own session is as before: a logout clears its narrowing
+    // a caller who was narrowed on the context before its user now
     set_withheld(off.clone());
-    session::clear_login();
+    session::set_user("other", "other");
+    in_scope(&|| {
+        session::set_user("other", "other");
+        whole("the caller, who is not narrowed");
+        session::set_user("nobody", "nobody");
+        narrow("the user before the caller");
+    });
+    // the next work of the thread, in a context of its own, has nothing of it
+    let next = world.context.factory().new_context();
+    let _next = next.enter();
     session::set_user("nobody", "nobody");
-    whole("the next login of the session");
+    whole("the next context");
 }
 
 #[test]
