@@ -1256,13 +1256,24 @@ fn post_approval(facade: &EntityFacade, run: &RunRow, room: &Room, card: &Json) 
     let rows = if kind == Some(TargetKind::ScreenTool) {
         in_numbers(card)
     } else {
-        card.get("changes").cloned().unwrap_or(json!([]))
+        room_rows(card)
     };
     let assist = json!({"kind": "approval", "runId": run.run_id, "conversationId": run.conversation_id,
         "itemId": approval_id, "requesterUserId": run.user_id, "requesterName": requester,
         "title": "Approval needed", "summary": summary, "rows": rows,
         "hidden": card.get("hidden"), "classification": card.get("classification"), "risk": card.get("risk"),
         "expiresAt": card.get("expiresAt"), "state": "pending", "moderatorsDecide": room.turn,
+/// The rows a room shows of a card's changes: a form's fields that stay as the page had them are only counted, as a room's
+/// card folds nothing.
+fn room_rows(card: &Json) -> Json {
+    let changes = card["changes"].as_array().cloned().unwrap_or_default();
+    let (kept, mut rows): (Vec<Json>, Vec<Json>) = changes.into_iter().partition(|row| row["origin"] == "asItWas");
+    if !kept.is_empty() {
+        rows.push(json!({"label": "Fields that stay as they were", "current": "", "proposed": kept.len().to_string()}));
+    }
+    Json::Array(rows)
+}
+
         // its card here is short of what is approved: the requester opens it in Assist
         "inAssist": in_short});
     // the room's line and the mesh's say how much is hidden, which the card has a line for; first, as a radio's is cut

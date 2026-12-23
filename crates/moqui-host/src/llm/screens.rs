@@ -31,8 +31,8 @@ use moqui_core::context::ExecutionContextFactory;
 use moqui_core::screen::{RenderOptions, RenderOrigin, TransitionGate};
 use moqui_lib::sync::lock;
 use moqui_llm::screen::{
-    self, ApprovalGrant, BrowserState, FieldChange, FieldConflict, FollowEvent, OpenSpec, PendingWrite, ScreenAnswer,
-    ScreenCommand, ScreenError, ScreenSessions, ScreenState,
+    self, ApprovalGrant, BrowserState, FieldChange, FieldConflict, FollowEvent, OpenSpec, PendingWrite, PostedOrigin,
+    PostedValue, ScreenAnswer, ScreenCommand, ScreenError, ScreenSessions, ScreenState,
 };
 use moqui_tui::{
     Agent, AgentAnswer, Choice, LinkError, Messages, PushSink, RawBody, Reply, ScreenLink, ScreenModel, ShellInfo,
@@ -767,7 +767,7 @@ fn pending_write(held_by: &Held, request: HeldRequest) -> PendingWrite {
     let session = agent.session();
     let focus = agent.focus_target().unwrap_or(Json::Null);
     let form = focus["domId"].as_str().unwrap_or_default().to_string();
-    let changes = agent
+    let changes: Vec<FieldChange> = agent
         .changed_fields()
         .into_iter()
         .filter(|change| form.is_empty() || change.dom_id == form)
@@ -779,6 +779,7 @@ fn pending_write(held_by: &Held, request: HeldRequest) -> PendingWrite {
         })
         .collect();
     let held = request.body.get("heldWrite").cloned().unwrap_or_else(|| json!({}));
+    let posted = posted_values(session, &form, &request, &changes);
     PendingWrite {
         owner: held_by.owner.clone(),
         agent_id: held_by.agent_id.clone(),
@@ -794,7 +795,62 @@ fn pending_write(held_by: &Held, request: HeldRequest) -> PendingWrite {
         hidden_changes: hidden_changes(session, &form),
         form,
         changes,
+        posted,
     }
+}
+
+/// What a press posts besides the `changes` of its form, each with where it comes from ([`PostedOrigin`]): a value with the
+/// name of a parameter of the page's address counts as the address's, whatever it is now, as whoever opened the page may
+/// have given it. The pressed button's own name is left out, and an empty value but one of the address.
+fn posted_values(
+    session: &moqui_tui::Session,
+    form: &str,
+    request: &HeldRequest,
+    changes: &[FieldChange],
+) -> Vec<PostedValue> {
+    let index = session.index();
+    let fields: Vec<&moqui_tui::FieldInfo> = form_of(session, form)
+        .into_iter()
+        .flat_map(|info| &info.fields)
+        .filter_map(|id| index.fields.get(id))
+        .collect();
+    let mut given = moqui_tui::Location::of_url(&request.url).parameters;
+    given.extend(request.fields.clone());
+    let mut out = Vec::new();
+    for (name, value) in given {
+        if changes.iter().any(|change| change.field == name) {
+            continue;
+        }
+        let pressed =
+            |field: &&moqui_tui::FieldInfo| field.name == name && matches!(field.widget, Widget::Submit { .. });
+        if fields.iter().any(pressed) {
+            continue;
+        }
+        let of_name = |field: &&&moqui_tui::FieldInfo| {
+            let keys = moqui_tui::parameter_keys(field);
+            keys.iter().any(|(parameter, _)| *parameter == name)
+        };
+        let field = fields.iter().find(of_name);
+        let origin = match field.map(|field| &field.widget) {
+            Some(Widget::Password {}) if value.is_empty() => continue,
+            Some(Widget::Password {}) => PostedOrigin::Password,
+            _ if session.parameters().contains_key(&name) => PostedOrigin::Address,
+            _ if value.is_empty() => continue,
+            None | Some(Widget::Hidden { .. }) => PostedOrigin::Hidden,
+            Some(_) => PostedOrigin::AsItWas,
+        };
+        out.push(PostedValue {
+            label: field.map(|field| field.title.clone()).unwrap_or_default(),
+            field: name,
+            value: if origin == PostedOrigin::Password {
+                String::new()
+            } else {
+                value
+            },
+            origin,
+        });
+    }
+    out
 }
 
 /// The labels of the form's editable text fields that came with a value, when the form is a record's edit form: a

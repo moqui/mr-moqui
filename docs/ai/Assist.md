@@ -524,6 +524,22 @@ judged), so the server names each as of an earlier policy until the test is run 
 
 With so few acts these numbers tell little of how often a model errs, and they cannot tell the two apart.
 
+### What a screen write's card lists
+
+A write of the `screen` tool posts a whole form, not only the fields the agent changed. Its card (`tools/screen.rs` `posted_rows`,
+from `PendingWrite.posted`, which `llm/screens.rs` fills) lists all of it, each value with where it comes from:
+
+- the fields the agent changed, from the old value to the new one;
+- a value with the name of a parameter of the page's address ("from the page's address"), such as the record's id, as the agent
+  may have opened the page with it;
+- a password that was typed, only as "set";
+- under Details: hidden fields and the parameters of the button pressed ("posted with it"), named on the fold, and the form's other
+  fields ("as the page had it"), 40 of them and how many more there are. With no changed field, as when a button is pressed, what is
+  posted with it is not folded.
+
+A value whose name is a secret's is `(hidden)`. The terminal shows the same. A room's card folds nothing, so it counts the fields that
+stay as they were. An Edit in screen fills only the agent's changes.
+
 ### What is hidden in what is approved
 
 A person approves what a card shows, so a character that nobody sees, or that turns the direction of the text around it, is shown:
