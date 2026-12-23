@@ -338,7 +338,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 3 | Orders | review 2 done, fixing |
 | 4 | Orders | |
 | 5 | Orders | |
-| 6 | Tasks | fixed, in review 2 |
+| 6 | Tasks | review 2 done, fixing |
 | 7 | Tasks | |
 | 8 | Tasks | |
 | 9 | Tasks | |
