@@ -694,6 +694,25 @@ function revokeAccountAccess(p) {
     return {revokedCounts: counts, failedKinds: failed}
 }
 
+// The access of an account that is closed already (disabled for good, or past its end date), ended by a job with no signed-in
+// user: what an application scheduled with the end date (Mantle's access end of a separation, party/Lifecycle.js). An open
+// account is refused: revoke#AccountAccess asks who may end its access. For scripts on the server only, no service calls it.
+function endClosedAccess(userId, reason) {
+    const account = one(ACCOUNT, {userId})
+    const disabled = account?.disabled === "Y" && !account.disabledDateTime
+    const ended = (ms(account?.terminateDate) ?? Infinity) <= nowMs()
+    if (!disabled && !ended) throw new Error("The account is open: its access is ended by an administrator")
+    const {counts, failed} = endAccess(userId, accessKinds, null, true)
+    const summary = Object.entries(counts).map(([kind, count]) => kind + ": " + count).join(", ")
+    accessEvidence(
+        userId,
+        "access",
+        (summary + (failed.length ? "; not revoked: " + failed.join(", ") : "")).slice(0, 255) || "Nothing to revoke",
+        text(reason).slice(0, 255) || null
+    )
+    return {revokedCounts: counts, failedKinds: failed}
+}
+
 // Each kind of an account's access ended on its own (one that fails is logged and named in failed, the others still end):
 // sessions on every server, and with markLoggedOut the account's hasLoggedOut set, so a session another server holds that
 // no row names yet signs out at its next request (the session refresh); the others by endCredential, all of the kind or
@@ -989,6 +1008,7 @@ const operations = {
     heldBeyond,
     clientSummary,
     endKeysOnPasswordChange,
+    endClosedAccess,
     execute: (op, parameters) => {
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown identity operation " + op)
         return operations[op](parameters)
