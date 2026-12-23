@@ -106,9 +106,10 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
   cannot change the base URL, reach another API, or use stored responses (`previous_response_id`). `n` must be 1 (more
   choices are more calls), and `max_tokens`, `max_completion_tokens` and `max_output_tokens` are clamped to the model's
   `max-output`. The caller's headers are not sent on.
-- **Images**: a content part is inline (a `data:` URL) on every endpoint: an `http` address or a provider's `file_id` is
-  400 `unsupported_content`, since nothing is fetched for a caller. An image is refused with the same
-  code for a model whose `vision` verdict is no ([Models](Assist.md#models)), and for one on the built-in engine that does
+- **Images** and other media: a content part is inline (a `data:` URL or base64) on every endpoint: an address, under
+  whatever name the part has it, or a provider's `file_id` is 400 `unsupported_content`, since nothing is fetched for a
+  caller; an address in the conversation's text, a tool's arguments or its result is text. An image is refused with the
+  same code for a model whose `vision` verdict is no ([Models](Assist.md#models)), and for one on the built-in engine that does
   not see now, saying why; with no verdict it goes to any other, and the model's server answers for it. The links and files an earlier answer cites (`annotations`) go back as they were. The quota's reserve counts an image by its width and height as the model's rule does, not by its base64, and
   the content log keeps its type, size and hash.
 - **The upstream body** is those fields with the model's `api-config` merged over them and, for a reasoning level the
@@ -311,7 +312,8 @@ quota counts the prompt read from the provider's cache as a tenth of its tokens,
 host's room for one more open call (below; 503 or 429 `too_many_open_calls`), and only then the requests per minute of
 the user's `LlmQuota` (the smallest of its rows) and of the client (429 `rate_limit_exceeded` with the seconds until a
 request of the last minute ages out) and the AT_LLM tarpit (`gateway:<alias>`, 120 a minute per user in the seed data),
-so a call the host has no room for counts against neither. Requests per minute are counted per node in memory, so a
+so a call the host has no room for counts against neither. A chat on the built-in engine is read after all of these, so
+one refused for its messages (400) counts as a request. Requests per minute are counted per node in memory, so a
 cluster of n nodes lets up to n times the limit through; the quotas are counted from the database.
 
 A call runs on a thread of the host's own, not a request worker, counted with the A2A server's waits and streams (256 on

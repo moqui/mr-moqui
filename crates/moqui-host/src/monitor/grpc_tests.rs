@@ -104,3 +104,16 @@ fn a_call_while_the_receiver_is_off_is_unimplemented() {
         assert_eq!(answer_without_a_key(receiver), tonic::Code::Unimplemented, "{receiver}");
     }
 }
+
+/// A call's message is read whole when it arrives in time, and the wait for it ends at its limit.
+#[tokio::test]
+async fn a_message_has_a_limited_time_to_arrive() {
+    let wait = std::time::Duration::from_millis(20);
+    let read = |message: axum::body::Body| {
+        let arriving = Arriving::within(tonic::body::Body::new(message), wait);
+        axum::body::to_bytes(axum::body::Body::new(arriving), 1024)
+    };
+    assert_eq!(read("message".into()).await.unwrap(), "message");
+    let waiting = futures_util::stream::pending::<Result<axum::body::Bytes, Status>>();
+    assert!(read(axum::body::Body::from_stream(waiting)).await.is_err());
+}

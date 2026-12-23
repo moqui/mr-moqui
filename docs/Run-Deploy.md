@@ -1428,6 +1428,9 @@ for SASL EXTERNAL; without one they fall back to dialback, which `s2s-require-va
 `/health` answers `{"ready":true}` to loopback and to the addresses in `webapp-list/webapp[webroot]@status-ips`, and 404 to everyone else.
 Through a reverse proxy whose client-ip header is believed, the client it names must be in `webapp-list/webapp[webroot]@status-ips` too:
 list a monitor that probes through the proxy, or have it probe the port directly.
+While no `client-ip-header` is set, a request a proxy on this machine passed on (one with an `X-Forwarded-For`,
+`Forwarded` or like header) is answered 404: set the header, and list the monitor, for `/health` or `/metrics` through
+that proxy.
 
 The gRPC listener (webroot `grpc-listen-port`, default 4317, at `grpc-listen-bind` or the web bind address) and the edge tunnel
 ports (`edge@ssh-tunnel-port`, `edge@xmpp-port`, `edge@xmpp-tls-port`) also open only when they are configured, and each
@@ -3396,7 +3399,12 @@ every package; the manager's end needs `instances` too). The instance opens no p
 - **A link from a new address.** A link of an instance from another address than its live link's, or than its last
   link's within `manage@address-change-wait-seconds` (300) of that link going down, is refused and told to the
   administrators (topic `InstanceLinkAddress`), until an operator confirms the move on the instance's page (*Allow a new
-  address*, `confirm#InstanceLinkAddress`) or the wait passes; pairing again confirms it too. A holder of a stolen link
+  address*, `confirm#InstanceLinkAddress`) or the wait passes; pairing again confirms it too. The last address, the
+  link's state and the confirmation are on the instance's row (`AppInstancePairing.linkAddress` and `linkMoveDate`,
+  `AppInstanceObserved.linkState`), so the rule and a confirmation hold on every cluster member and over a restart of
+  the manager; an instance that comes back from its usual address, has just paired or never linked is taken at once.
+  When a cluster member stopped without closing its links, their rows say linked until each instance links again, and
+  one that moved meanwhile needs the confirmation. A holder of a stolen link
   key gets no command from a claim of unsealed; under the automatic unseal policy it still gets the root key by
   transit from the instance's own address, or after the wait, until the instance is revoked (the limit of the link key,
   §4.4), and that unseal from a new address raises Monitor's alert.

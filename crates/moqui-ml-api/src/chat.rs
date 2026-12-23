@@ -36,7 +36,7 @@
 //!   to), the system message tells the call instead ([`forced_note`]). With a response schema and no required call, the
 //!   reply is held to the schema, so no tool is offered.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Map, Value as Json};
 
@@ -302,9 +302,10 @@ fn too_many_required(value: &Json) -> Option<usize> {
             if let (Some(Json::Object(properties)), Some(Json::Array(required))) =
                 (map.get("properties"), map.get("required"))
             {
+                let required: HashSet<&str> = required.iter().filter_map(Json::as_str).collect();
                 let count = properties
                     .keys()
-                    .filter(|name| required.iter().any(|entry| entry.as_str() == Some(name.as_str())))
+                    .filter(|name| required.contains(name.as_str()))
                     .count();
                 if count > MAX_REQUIRED {
                     return Some(count);
@@ -637,25 +638,13 @@ fn check_size(count: usize, prompt_chars: usize) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// The tool names of the calls in `messages` by their ids, for the tool results that name a call by id only.
-fn call_names(messages: &[Json]) -> HashMap<String, String> {
-    messages
-        .iter()
-        .filter_map(|message| message.get("tool_calls").and_then(Json::as_array))
-        .flatten()
-        .filter_map(|call| {
-            Some((
-                call.get("id")?.as_str()?.to_string(),
-                call.pointer("/function/name")?.as_str()?.to_string(),
-            ))
-        })
-        .collect()
-}
+/// The tool names of a request's calls by their ids, filled as its messages are read, for the tool results that name a
+/// call by id only: the last call before a result with its id.
+type CallNames<'a> = HashMap<&'a str, &'a str>;
 
 /// A tool result's message, its tool's name from the call it answers.
-fn tool_result(id: &str, content: Json, messages: &[Json]) -> Json {
-    let name = call_names(messages).remove(id);
-    json!({"role": "tool", "content": content, "tool_call_id": id, "name": name})
+fn tool_result(id: &str, content: Json, names: &CallNames<'_>) -> Json {
+    json!({"role": "tool", "content": content, "tool_call_id": id, "name": names.get(id)})
 }
 
 /// A Chat Completions request ([`crate::request::prepare`]'s checked fields) as an [`Ask`], its limit and thinking
@@ -674,10 +663,11 @@ pub fn read_chat(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
     let given = fields
         .get("messages")
         .and_then(Json::as_array)
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
     check_size(given.len(), prompt_chars)?;
     let mut messages: Vec<Json> = Vec::new();
+    let mut names = CallNames::new();
     let mut images = Images::default();
     for (index, message) in given.iter().enumerate() {
         let at = format!("messages[{index}]");
@@ -708,6 +698,7 @@ pub fn read_chat(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
                         return Err(bad("messages", &format!("{at} needs an id and a function name")));
                     }
                     let arguments = arguments_of(call.pointer("/function/arguments"), &at)?;
+                    names.insert(id, name);
                     calls.push(json!({"id": id, "type": "function",
                         "function": {"name": name, "arguments": arguments}}));
                 }
@@ -725,7 +716,7 @@ pub fn read_chat(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
                 if id.is_empty() {
                     return Err(bad("messages", &format!("{at} needs a tool_call_id")));
                 }
-                tool_result(id, content, &messages)
+                tool_result(id, content, &names)
             }
             other => {
                 return Err(bad(
@@ -787,6 +778,7 @@ pub fn messages_field(kind: Kind) -> &'static str {
 fn responses_ask(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
     let prompt_chars = crate::request::prompt_chars(Kind::Responses, fields);
     let mut messages: Vec<Json> = Vec::new();
+    let mut names = CallNames::new();
     let mut images = Images::default();
     if let Some(instructions) = fields.get("instructions").and_then(Json::as_str) {
         messages.push(json!({"role": "system", "content": instructions}));
@@ -828,6 +820,7 @@ fn responses_ask(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
                         }
                         let call = json!({"id": id, "type": "function", "function": {
                             "name": name, "arguments": arguments_of(item.get("arguments"), &at)?}});
+                        names.insert(id, name);
                         // a reply's calls are one assistant message, after its text
                         match messages.last_mut() {
                             Some(last) if last["role"] == "assistant" => match last.get_mut("tool_calls") {
@@ -843,8 +836,7 @@ fn responses_ask(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
                             return Err(bad("input", &format!("{at} needs a call_id")));
                         }
                         let content = content_of(item.get("output"), &at, &mut images)?;
-                        let result = tool_result(id, content, &messages);
-                        messages.push(result);
+                        messages.push(tool_result(id, content, &names));
                     }
                     "reasoning" => {}
                     other => {

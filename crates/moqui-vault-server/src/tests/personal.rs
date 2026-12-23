@@ -17,7 +17,7 @@
 use moqui_lib::object::Value;
 use serde_json::json;
 
-use super::{call, call_as, login, op, setup, strong_login, sys, text, Client};
+use super::{call, call_as, login, make_user, op, setup, setup_with, strong_login, sys, text, Client};
 
 /// The wrapped personal key goes only to its own user after a strong, recent sign-in: an internal login is refused,
 /// with the advice to set up a second factor on an account with a password and none; an SSO sign-in now is taken
@@ -144,4 +144,59 @@ fn keys_are_replaced_and_rewrapped_after_a_strong_sign_in_and_checks_are_signed_
     assert_eq!(alice.checks().as_array().unwrap().len(), 0);
     alice.check("bob");
     assert_eq!(alice.checks().as_array().unwrap().len(), 1);
+}
+
+/// A key is found by username or userId; with no key, or no such user, the answer is `hasKey` false alone. Lookups by
+/// username stop at the caller's tarpit, those by userId go on.
+#[test]
+fn a_key_is_looked_up_by_name_within_the_limit() {
+    let (ctx, facade) = setup_with(
+        r#"<moqui-conf><artifact-execution-facade><artifact-execution type="AT_OTHER" tarpit-enabled="true"/>
+            </artifact-execution-facade></moqui-conf>"#,
+    );
+    let _guard = ctx.enter();
+    let alice = Client::new(&facade, "alice");
+    make_user(&facade, "bob");
+    sys(|| {
+        let seed = |entity: &str, fields: &[(&str, &str)]| {
+            let mut row = facade.make_value(&format!("moqui.security.{entity}")).unwrap();
+            for (name, value) in fields {
+                row.set(*name, Value::string(*value));
+            }
+            row.create(&facade).unwrap();
+        };
+        seed("UserGroup", &[("userGroupId", "ALL_USERS")]);
+        seed("ArtifactGroup", &[("artifactGroupId", "Lookups")]);
+        seed(
+            "ArtifactGroupMember",
+            &[
+                ("artifactGroupId", "Lookups"),
+                ("artifactName", "vault:keyByUsername"),
+                ("nameIsPattern", "N"),
+                ("artifactTypeEnumId", "AT_OTHER"),
+            ],
+        );
+        seed(
+            "ArtifactTarpit",
+            &[
+                ("userGroupId", "ALL_USERS"),
+                ("artifactGroupId", "Lookups"),
+                ("maxHitsCount", "3"),
+                ("maxHitsDuration", "60"),
+                ("tarpitDuration", "300"),
+            ],
+        );
+    });
+    login("bob");
+    let by_name = call("get#UserPublicKey", json!({ "username": "alice" })).unwrap();
+    assert_eq!(text(&by_name, "personalKeyId"), alice.key_id);
+    assert_eq!(text(&by_name, "userId"), "alice");
+    for username in ["bob", "nobody"] {
+        let none = call("get#UserPublicKey", json!({ "username": username })).unwrap();
+        assert!(none["hasKey"] == json!(false) && none["userId"].is_null(), "{none}");
+    }
+    // the lookup past the limit sets the lock, and the next is refused
+    call("get#UserPublicKey", json!({ "username": "alice" })).unwrap();
+    assert!(call("get#UserPublicKey", json!({ "username": "alice" })).is_err());
+    call("get#UserPublicKey", json!({ "userId": "alice" })).unwrap();
 }

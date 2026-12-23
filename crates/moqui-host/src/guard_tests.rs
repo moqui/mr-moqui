@@ -859,7 +859,13 @@ fn load_shedding_enforces_503_with_headers_exempts_probes_and_never_bans() {
     assert!(guard.check_load(steady, "", "/apps", &headers).is_ok());
 
     // Probes, OTLP ingest routes (shed by IngestKey) and exempt loopback clients are never shed here.
-    for path in ["/health", "/metrics", "/v1/traces", "/v1/recovery"] {
+    for path in [
+        "/health",
+        "/metrics",
+        "/v1/traces",
+        "/v1/recovery",
+        "/opentelemetry.proto.collector.trace.v1.TraceService/Export",
+    ] {
         assert!(guard.check_load(surger, "", path, &headers).is_ok(), "{path}");
     }
     assert!(guard.check_load(loopback, "", "/apps", &headers).is_ok());

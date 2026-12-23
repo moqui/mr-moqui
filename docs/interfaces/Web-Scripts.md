@@ -219,7 +219,9 @@ in chunks) and the names in `skipHeaders`.
 
 - **Path and query.** The path after `prefix`, and the query, go to `proxyTo`. An empty `prefix` uses the servlet path.
 - **Method, headers and body.** These go with the request, except for the hop-by-hop headers, `Host`, `Authorization`
-  and `Cookie`. The client's Moqui sign in never reaches the upstream.
+  and `Cookie`. The client's Moqui sign in never reaches the upstream: the headers and query parameters this server
+  reads a key or a session token from (`api_key`, `login_key`, `moquiSessionToken`, `SessionToken`, `X-CSRF-Token`,
+  `authUsername`, `authPassword`) are left out too. A body is sent as it came.
 - **Upstream sign in.** The `user` and `password` init params are sent as Basic auth.
 - **Internal upstream.** `proxyTo` is the conf's, so the request says `allowInternal()`: an upstream on this machine or
   its network is reached on a production instance too.

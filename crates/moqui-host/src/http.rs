@@ -1220,12 +1220,14 @@ async fn health(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     via: Option<axum::Extension<moqui_core::web::RequestVia>>,
     client: Option<axum::Extension<ClientAddr>>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     if !status_request_allowed(
         &state.factory.webapp_setting("webroot", "status-ips"),
         peer.ip(),
         client.map_or(peer.ip(), |client| client.0 .0),
         via.map(|via| via.0).unwrap_or_default(),
+        forwarded_unnamed(&headers, peer.ip(), state.guard.conf().addressing()),
     ) {
         return plain(404, "not found");
     }
@@ -1254,6 +1256,7 @@ async fn metrics(
         peer.ip(),
         client.map_or(peer.ip(), |client| client.0 .0),
         via.map(|via| via.0).unwrap_or_default(),
+        forwarded_unnamed(&headers, peer.ip(), state.guard.conf().addressing()),
     ) {
         return plain(404, "not found");
     }
@@ -2101,8 +2104,15 @@ fn status_allowed(configured: &str, ip: &str, via: moqui_core::web::RequestVia) 
 /// Whether `/health` and `/metrics` answer a request: its connection's `peer` passes [`status_allowed`], and when a
 /// believed `client-ip-header` names another `client`, that client is listed in `status-ips` too. A reverse proxy on
 /// this machine forwards every client from loopback, and an address a header names is never this machine's own
-/// (SEC-WEB-11).
-fn status_request_allowed(configured: &str, peer: IpAddr, client: IpAddr, via: moqui_core::web::RequestVia) -> bool {
+/// (SEC-WEB-11). So one from loopback that a proxy passed on with no believed header to say for whom (`unnamed`,
+/// [`forwarded_unnamed`]) is not this machine's either; an edge node names its client itself.
+fn status_request_allowed(
+    configured: &str,
+    peer: IpAddr,
+    client: IpAddr,
+    via: moqui_core::web::RequestVia,
+    unnamed: bool,
+) -> bool {
     let (peer, client) = (peer.to_canonical(), client.to_canonical());
     let listed = |address: IpAddr| {
         let text = address.to_string();
@@ -2111,7 +2121,22 @@ fn status_request_allowed(configured: &str, peer: IpAddr, client: IpAddr, via: m
             .map(str::trim)
             .any(|item| !item.is_empty() && item == text)
     };
-    status_allowed(configured, &peer.to_string(), via) && (client == peer || listed(client))
+    status_allowed(configured, &peer.to_string(), via)
+        && (client == peer || listed(client))
+        && !(unnamed && peer.is_loopback() && via == moqui_core::web::RequestVia::Direct)
+}
+
+/// Whether a proxy passed the request on (it carries a forwarding header, as `moqui_core::web::address` lists them) and
+/// no believed `client-ip-header` names its client.
+fn forwarded_unnamed(
+    headers: &axum::http::HeaderMap,
+    peer: IpAddr,
+    addressing: &moqui_core::web::address::ClientAddressing,
+) -> bool {
+    headers
+        .keys()
+        .any(|name| moqui_core::web::address::is_forwarding(name.as_str(), addressing.header()))
+        && !(addressing.believes(peer.to_canonical()) && headers.contains_key(addressing.header()))
 }
 
 fn from_web(factory: &Arc<moqui_core::context::ExecutionContextFactory>, mut response: WebResponse) -> Response {

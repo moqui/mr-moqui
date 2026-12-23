@@ -93,7 +93,8 @@ The rule is `csrf_rejected`, `insecure_transition` and `runs_actions` in `crates
 - `/resources` (elFinder) is a `read-only` transition, so the rule above does not cover it; its write commands (`put`, `rm`, `rename`, `mkdir`, `mkfile`, `upload`) refuse a request another site started by the same test (`crates/moqui-dav/src/elfinder.rs`; SEC-RTE-05, SEC-FIL-01, fixed).
 - `read-only="true"` exempts a transition from those two refusals, so it runs on a `GET` with URL parameters. It does not exempt it from the token: a `POST`, `PUT`, `PATCH` or `DELETE` to a `read-only` transition that runs actions must send it.
 - A key-header request (and any other header authentication) skips only the token check. The URL parameter and https refusals apply to it.
-- The `Sec-Fetch-Site` (or `Referer`) check is only the cross-site `GET` rule above and the `/resources` writes. The `Origin` check ([CORS](#cors)) applies only to a request that sends `Origin`.
+- A response with `save-parameters="true"` (the shell's `menuData`) keeps no parameters of a request another site started or a page loads as a part (`web::get_write_refused`): they would sit under the session's next request.
+- The `Sec-Fetch-Site` (or `Referer`) check is only the cross-site `GET` rule above, the saved parameters and the `/resources` writes. The `Origin` check ([CORS](#cors)) applies only to a request that sends `Origin`.
 - A script servlet gets no token check from the framework; the script decides. A render with no socket (`enforce_request_checks` false: the error page, an in-process render) runs none of these checks.
 
 ### Login lockout and passwords
@@ -197,7 +198,7 @@ An `OPTIONS` preflight is 204 with an empty body, before the servlet chain (`cra
 
 On every node that takes links (`instance@node-role` `front`, `front_edge`, `edge` or `all-in-one`) a header with an empty trusted-proxy list is ignored, with an error at startup: the edge node faces the internet and passes the client address to its local nodes ([Edge node](../Run-Deploy.md#a-local-server-with-an-edge-node)).
 
-`/health` and `/metrics` check the TCP peer and, when a believed header names another client, that client too: it must be an entry of `status-ips`, and a loopback address a header or an edge node names is not this machine (`http::status_request_allowed`). `/status` uses `ec.user.getClientIp()`, which can differ.
+`/health` and `/metrics` check the TCP peer and, when a believed header names another client, that client too: it must be an entry of `status-ips`, and a loopback address a header or an edge node names is not this machine (`http::status_request_allowed`). A request from loopback that a proxy passed on (it has a forwarding header) with no believed header to name its client is refused. `/status` uses `ec.user.getClientIp()`, which can differ.
 Both take any address in 127.0.0.0/8 as loopback.
 
 A server of `moqui test --serve` (and only that: the command sets it in code before its server starts; no property or

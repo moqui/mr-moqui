@@ -195,6 +195,7 @@ pub(crate) enum Secured {
     Link(Handoff),
 }
 
+use crate::link::attempts::{SourceAttempts, UpRefusals};
 pub(crate) use crate::link::read_hello;
 
 impl Acceptor {
@@ -469,14 +470,9 @@ pub(crate) struct EdgeServer {
     link_fingerprint: String,
     registry: Mutex<Registry>,
     /// Pair calls by source.
-    pair_attempts: Mutex<PairAttempts>,
-    /// Up connections refused (a key not paired or revoked) by source, so an anonymous client with any certificate
-    /// stops costing a transaction and a log line past `up_refusals` in the window (SEC-CLU-84).
-    refused_up: Mutex<PairAttempts>,
-    /// The keys this process paired or took an up connection of: a source past `up_refusals` is refused before the
-    /// look-up only for a key not among them, so a busy address (a NAT, a shared host) never blocks a paired node's
-    /// links. At most [`MAX_KNOWN_KEYS`].
-    known_keys: Mutex<std::collections::HashSet<String>>,
+    pair_attempts: Mutex<SourceAttempts>,
+    /// Up connections refused (a key not paired or revoked) by source, and the keys paired here (SEC-CLU-84).
+    refused_up: UpRefusals,
     shutdown: watch::Receiver<bool>,
     /// The paired nodes' public host names (§5.3).
     pub(crate) hosts: Hosts,
@@ -506,65 +502,6 @@ pub(crate) struct EdgeServer {
 
 /// How long the edge cluster's list is answered before its member rows are read again: every link's Ping asks it.
 const EDGE_MEMBERS_FOR: Duration = Duration::from_secs(2);
-
-/// The paired keys an edge node keeps in memory to tell them from strangers' (SEC-CLU-84): far more than its pairings.
-const MAX_KNOWN_KEYS: usize = 10_000;
-
-/// The refused up connections of one source in a window that are logged at info; the rest at debug (SEC-CLU-84).
-const LOGGED_UP_REFUSALS: u32 = 3;
-
-/// The sources whose Pair calls are counted at once; a new source past it is refused until a sweep frees room.
-const MAX_PAIR_SOURCES: usize = 10_000;
-
-/// Pair calls by source (an IPv6 /64 is one, an IPv4-mapped address its IPv4 one): when its window began, and how
-/// many since. Bounded at [`MAX_PAIR_SOURCES`]; the sources whose window ended are swept at most once a window, not
-/// on every call (plans/archive/High-Level-Review.md HL-032).
-#[derive(Default)]
-pub(super) struct PairAttempts {
-    by_source: HashMap<IpAddr, (Instant, u32)>,
-    next_sweep: Option<Instant>,
-}
-
-impl PairAttempts {
-    /// Count a call from `ip` at `now`: false when its source made more than `limit` in `window`, or when the table
-    /// is full of sources still in their window.
-    pub(super) fn allowed(&mut self, ip: IpAddr, now: Instant, window: Duration, limit: u32) -> bool {
-        self.charge(ip, now, window) <= limit
-    }
-
-    /// Whether `ip`'s source made `limit` or more in `window` by `now`, without counting this one.
-    pub(super) fn reached(&self, ip: IpAddr, now: Instant, window: Duration, limit: u32) -> bool {
-        let key = moqui_lib::source_guard::source_key(ip);
-        self.by_source
-            .get(&key)
-            .is_some_and(|(started, count)| now.duration_since(*started) < window && *count >= limit)
-    }
-
-    /// Count a call from `ip` at `now`: how many its source made in its window, this one with them; `u32::MAX` when
-    /// the table is full of sources still in their window.
-    pub(super) fn charge(&mut self, ip: IpAddr, now: Instant, window: Duration) -> u32 {
-        let key = moqui_lib::source_guard::source_key(ip);
-        if self.next_sweep.is_none_or(|at| now >= at) {
-            self.by_source
-                .retain(|_, (started, _)| now.duration_since(*started) < window);
-            self.next_sweep = Some(now + window);
-        }
-        if self.by_source.len() >= MAX_PAIR_SOURCES && !self.by_source.contains_key(&key) {
-            return u32::MAX;
-        }
-        let (started, count) = self.by_source.entry(key).or_insert((now, 0));
-        if now.duration_since(*started) >= window {
-            (*started, *count) = (now, 0);
-        }
-        *count = count.saturating_add(1);
-        *count
-    }
-
-    #[cfg(test)]
-    pub(super) fn sources(&self) -> usize {
-        self.by_source.len()
-    }
-}
 
 /// Tunnels and forwarded WebSockets open at once down one node's link: well under the down connection's stream limit
 /// (`down::MAX_STREAMS`), so the link's own calls and plain forwarded requests keep room.
@@ -596,9 +533,8 @@ impl EdgeServer {
             config,
             link_fingerprint: link_fingerprint.to_string(),
             registry: Mutex::new(Registry::default()),
-            pair_attempts: Mutex::new(PairAttempts::default()),
-            refused_up: Mutex::new(PairAttempts::default()),
-            known_keys: Mutex::new(std::collections::HashSet::new()),
+            pair_attempts: Mutex::new(SourceAttempts::default()),
+            refused_up: UpRefusals::default(),
             shutdown,
             hosts: Hosts::default(),
             telemetry: Arc::clone(&telemetry),
@@ -1517,18 +1453,9 @@ impl EdgeServer {
         Ok(MemberState::parse(&status.state).unwrap_or_default())
     }
 
-    /// Whether `fingerprint` is a key this process paired or linked (see `known_keys`).
-    fn known_key(&self, fingerprint: &str) -> bool {
-        lock(&self.known_keys).contains(fingerprint)
-    }
-
-    /// Keep `fingerprint` as a key this process paired or linked; past [`MAX_KNOWN_KEYS`] the set starts again.
+    /// Keep `fingerprint` as a key this process paired or linked ([`UpRefusals`]).
     pub(super) fn note_known_key(&self, fingerprint: &str) {
-        let mut keys = lock(&self.known_keys);
-        if keys.len() >= MAX_KNOWN_KEYS && !keys.contains(fingerprint) {
-            keys.clear();
-        }
-        keys.insert(fingerprint.to_string());
+        self.refused_up.note_known(fingerprint);
     }
 
     /// Count a Pair call from `ip`; false when it is over the limit for the window.
@@ -1619,7 +1546,7 @@ impl EdgeServer {
         // a source refused often lately is refused before the lookup, unless the key is one paired here: no transaction,
         // and no log line (SEC-CLU-84)
         let (window, limit) = (self.config.pair_window, self.config.up_refusals);
-        if !self.known_key(&fingerprint) && lock(&self.refused_up).reached(remote.ip(), Instant::now(), window, limit) {
+        if self.refused_up.refuses(&fingerprint, remote.ip(), window, limit) {
             tracing::debug!("Edge link from {remote} refused before its key was looked up: refused too often lately");
             let _ = write_answer(&mut stream, Answer::Refused, NOT_PAIRED).await;
             return;
@@ -1634,8 +1561,7 @@ impl EdgeServer {
                 linked
             }
             Ok(None) => {
-                let refusals = lock(&self.refused_up).charge(remote.ip(), Instant::now(), window);
-                if refusals <= LOGGED_UP_REFUSALS {
+                if self.refused_up.count(remote.ip(), window) {
                     tracing::info!("Edge link from {remote} refused: key {fingerprint} is not paired or was revoked");
                 } else {
                     tracing::debug!("Edge link from {remote} refused: key {fingerprint} is not paired or was revoked");
@@ -3055,9 +2981,11 @@ impl Link for LinkService {
                 let server = Arc::clone(&self.server);
                 move |factory| {
                     let paired = store::pair_client(factory, &code, &pairing_node, &key, &local)?;
-                    // a new pairing counts for the only-pairing rule at once
-                    if let Err(err) = server.hosts.changed(factory) {
-                        tracing::error!("Edge node: the host table was not loaded again after a pairing: {err}");
+                    // a new pairing counts for the only-pairing rule at once; a refused one changed nothing
+                    if matches!(paired, Paired::Pinned { .. }) {
+                        if let Err(err) = server.hosts.changed(factory) {
+                            tracing::error!("Edge node: the host table was not loaded again after a pairing: {err}");
+                        }
                     }
                     Ok(paired)
                 }
