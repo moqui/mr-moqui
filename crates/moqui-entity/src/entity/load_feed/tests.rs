@@ -286,8 +286,8 @@ fn db_row(pairs: &[(&str, &str)]) -> DbRow {
     }
 }
 
-fn open_with(driver: Arc<dyn DbDriver>) -> EntityFacade {
-    let transactions = TransactionManager::new(
+fn transactions_on(driver: Arc<dyn DbDriver>) -> TransactionManager {
+    TransactionManager::new(
         driver,
         PoolConfig {
             min: 0,
@@ -297,11 +297,32 @@ fn open_with(driver: Arc<dyn DbDriver>) -> EntityFacade {
             ..Default::default()
         },
     )
-    .unwrap();
+    .unwrap()
+}
+
+fn open_with(driver: Arc<dyn DbDriver>) -> EntityFacade {
     EntityFacade::open(
         &framework_dir(),
         "transactional",
-        vec![EntityGroup::new("transactional", "postgres", transactions)],
+        vec![EntityGroup::new("transactional", "postgres", transactions_on(driver))],
+    )
+    .unwrap()
+}
+
+/// A facade whose content group has a database of its own, as an embedded one has.
+fn open_with_content(main: &Arc<Script>, content: &Arc<Script>) -> EntityFacade {
+    let on = |script: &Arc<Script>| {
+        transactions_on(Arc::new(ScriptDriver {
+            script: Arc::clone(script),
+        }))
+    };
+    EntityFacade::open(
+        &framework_dir(),
+        "transactional",
+        vec![
+            EntityGroup::new("transactional", "postgres", on(main)),
+            EntityGroup::new("content", "postgres", on(content)),
+        ],
     )
     .unwrap()
 }
@@ -1114,6 +1135,63 @@ fn feed_definitions_are_read_once_until_one_is_written() {
     create_foo(&facade, "F6").unwrap();
     facade.commit("moqui.test.Foo").unwrap();
     assert_eq!(reads(), settled);
+}
+
+/// The feed and document definitions are in the default group's database. A commit of another group's database (the
+/// content group's of its own) that was the first after a definition write read them from its own connection, where the
+/// tables are missing, and kept "no documents" as the current configuration: no later write was fed, with nothing
+/// logged, until a definition was written again.
+#[test]
+fn a_commit_on_another_groups_database_does_not_empty_the_feed_configuration() {
+    let script = new_script(false, false);
+    let content = new_script(true, false);
+    let facade = open_with_content(&script, &content);
+    let fed = || script.inserts.lock().expect("inserts").len();
+    let create_resource = |id: &str| {
+        let mut resource = facade.make_value("moqui.resource.DbResource").unwrap();
+        resource.set("resourceId", Value::string(id));
+        resource.create(&facade).unwrap();
+    };
+    let foo_in_transaction = |id: &str| {
+        facade.begin("moqui.test.Foo", None).unwrap();
+        create_foo(&facade, id).unwrap();
+        facade.commit("moqui.test.Foo").unwrap();
+    };
+    let write_definition = |id: &str| {
+        let mut feed = facade.make_value("moqui.entity.feed.DataFeed").unwrap();
+        feed.set("dataFeedId", Value::string(id));
+        feed.create(&facade).unwrap();
+    };
+
+    // the first commit of the process is of the content database alone
+    facade.begin("moqui.resource.DbResource", None).unwrap();
+    create_resource("R1");
+    facade.commit("moqui.resource.DbResource").unwrap();
+    foo_in_transaction("F1");
+    assert_eq!(fed(), 1, "a write after the content commit is fed");
+
+    // the first after a definition write is of both databases, the content's first
+    write_definition("FEED2");
+    facade.begin("moqui.test.Foo", None).unwrap();
+    create_resource("R2");
+    create_foo(&facade, "F2").unwrap();
+    facade.commit("moqui.test.Foo").unwrap();
+    assert_eq!(fed(), 2, "the transaction's own write is fed");
+    foo_in_transaction("F3");
+    assert_eq!(fed(), 3);
+
+    // the first after a definition write is a content write with no transaction
+    write_definition("FEED3");
+    create_resource("R3");
+    foo_in_transaction("F4");
+    assert_eq!(fed(), 4);
+
+    assert_eq!(
+        content.definition_reads.load(Ordering::SeqCst),
+        0,
+        "the content database is not asked for the definitions"
+    );
+    assert!(content.inserts.lock().expect("inserts").is_empty());
 }
 
 /// As Java's `loadEecaRulesAll`: a rule's entity is kept by its full name, a rule for an entity that is not defined is

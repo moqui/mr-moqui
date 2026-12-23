@@ -120,16 +120,15 @@ pub(crate) fn note_touch(
     let Some(frame) = tx.frame_token() else {
         // No transaction in place: the write committed on its own. Feed it now, as a frame's commit would.
         if !tx.in_transaction() && fields.is_some() && feed_keeps_values(facade, entity_name) {
-            feed_autocommit(
+            feed_committed(
                 facade,
-                &tx,
-                Touch {
+                vec![Touch {
                     entity_name: entity_name.to_string(),
                     operation: operation.to_string(),
                     fields: fields.cloned(),
                     old,
                     origin_agent: (crate::hooks::get().agent_id)(),
-                },
+                }],
             );
         }
         return;
@@ -268,13 +267,22 @@ fn touch_feeds(target: &DocTarget, touch: &Touch, fields: &FieldMap) -> bool {
     })
 }
 
-/// Feed a write made with no transaction in place, which committed as it ran: its `DataFeedPending` rows are inserted
-/// in a transaction of their own on a reserve connection, and handed to the feed receive once that commits, as a
-/// frame's commit does ([`register_feed_insert`]). Without this such a write reached no document: one whose related
-/// record changed in an autocommit write (an order part's status set outside a transaction) kept the value an earlier
-/// delivery read, with no pending row left to correct it. A failure is logged and the write stands, as at a commit.
-fn feed_autocommit(facade: &EntityFacade, tx: &TransactionManager, touch: Touch) {
-    let inserted = crate::entity::exec::with_reserve_tx(tx, |conn| insert_touches(facade, conn, vec![touch], true));
+/// The transaction manager of the feed's database, the one with the feed and document definitions and
+/// `DataFeedPending`. The entities of another group (`content`) can be in a database of their own, where a read of the
+/// definitions finds no table, which must never be taken for a configuration with no documents.
+fn feed_transactions(facade: &EntityFacade) -> Result<TransactionManager, Error> {
+    facade.transactions_for(PENDING_ENTITY)
+}
+
+/// Feed writes that are committed already: one made with no transaction in place, which committed as it ran, or those
+/// of a frame on another database than the feed's ([`register_feed_insert`]). Their `DataFeedPending` rows are inserted
+/// in a transaction of their own on a reserve connection of the feed's database, and handed to the feed receive once
+/// that commits, as a frame's commit does. Without this such a write reached no document: one whose related record
+/// changed in an autocommit write (an order part's status set outside a transaction) kept the value an earlier
+/// delivery read, with no pending row left to correct it. A failure is logged and the writes stand, as at a commit.
+fn feed_committed(facade: &EntityFacade, touches: Vec<Touch>) {
+    let inserted = feed_transactions(facade)
+        .and_then(|tx| crate::entity::exec::with_reserve_tx(&tx, |conn| insert_touches(facade, conn, touches, true)));
     match inserted {
         Ok(ids) => {
             if let Err(err) = (crate::hooks::get().schedule_feed_receive)(facade, ids) {
@@ -282,7 +290,7 @@ fn feed_autocommit(facade: &EntityFacade, tx: &TransactionManager, touch: Touch)
             }
         }
         Err(err) => tracing::error!(
-            "Data feed pending rows of a write with no transaction were not recorded: {}",
+            "Data feed pending rows of writes already committed were not recorded: {}",
             error_chain(&err)
         ),
     }
@@ -300,8 +308,29 @@ pub(in crate::entity) fn clear_frame_touches() {
 /// Register the hooks for the open frame: before commit, insert `DataFeedPending` on the
 /// enlisted connection; after commit, hand the inserted rows to the feed receive. The touches
 /// drop themselves at rollback (see [`note_touch`]).
+///
+/// A frame on another database than the feed's has no table to insert in: its touches are taken at the commit and fed
+/// once it and the frames linked with it are committed ([`feed_committed`]).
 pub fn register_feed_insert(facade: &EntityFacade, tx: &TransactionManager) -> Result<(), Error> {
     let frame = tx.frame_token();
+    if !feed_transactions(facade)?.shares_stack(tx) {
+        let taken = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let touches = Arc::clone(&taken);
+        tx.on_feed_insert(move |_| {
+            *lock(&touches) = take_frame_touches(frame);
+            Ok(())
+        })?;
+        let facade = facade.clone();
+        return tx.on_commit(move || {
+            let touches = std::mem::take(&mut *lock(&taken));
+            if touches
+                .iter()
+                .any(|touch| feed_keeps_values(&facade, &touch.entity_name))
+            {
+                feed_committed(&facade, touches);
+            }
+        });
+    }
     let inserted = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let insert_facade = facade.clone();
     let insert_ids = std::sync::Arc::clone(&inserted);
@@ -339,8 +368,9 @@ pub(super) fn insert_pending(
     insert_touches(facade, conn, take_frame_touches(frame), false)
 }
 
-/// [`insert_pending`] for these touches. `committed` is true for a write that committed on its own: no statement
-/// waits on `conn` before the feed's, and the touches carry their values, so the Postgres `xmin` probe is not used.
+/// [`insert_pending`] for these touches, on a connection of the feed's database. `committed` is true for writes that
+/// are committed ([`feed_committed`]): no statement waits on `conn` before the feed's, and the Postgres `xmin` probe
+/// cannot find the rows of a touch without values.
 fn insert_touches(
     facade: &EntityFacade,
     conn: &mut dyn DbConnection,
@@ -465,6 +495,15 @@ fn insert_touches(
             .filter(|target| &target.entity_name == entity_name)
             .collect();
         if hits.is_empty() {
+            continue;
+        }
+        if committed {
+            // noted before a definition of a document with this entity was written, and committed after it
+            tracing::warn!(
+                entity = %entity_name,
+                documents = ?hits.iter().map(|hit| hit.data_document_id.as_str()).collect::<Vec<_>>(),
+                "writes made while a data document was being defined are not indexed; rebuild its feed"
+            );
             continue;
         }
         batch.wait(conn)?;
@@ -666,7 +705,13 @@ fn select_rows(
 ) -> Result<Vec<FieldMap>, Error> {
     let columns: Vec<&str> = names.iter().map(String::as_str).collect();
     let (sql, params) = select_sql(facade, entity_name, &columns, Some(condition))?;
-    let rows = probe_query(conn, &sql, &params)?;
+    let own = facade.transactions_for(entity_name)?;
+    let rows = if feed_transactions(facade)?.shares_stack(&own) {
+        probe_query(conn, &sql, &params)?
+    } else {
+        // in another group's database, whose commit came before this one's
+        crate::entity::exec::with_reserve_tx(&own, |conn| probe_query(conn, &sql, &params))?
+    };
     Ok(rows
         .iter()
         .map(|row| {

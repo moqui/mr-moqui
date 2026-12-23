@@ -861,6 +861,12 @@ fn the_content_group_has_its_own_database_in_one_transaction() {
             "moqui.resource.DbResourceFile",
             "moqui.resource.ContentBlob",
             "moqui.resource.GitObject",
+            "moqui.entity.feed.DataFeed",
+            "moqui.entity.feed.DataFeedDocument",
+            "moqui.entity.feed.DataFeedPending",
+            "moqui.entity.document.DataDocument",
+            "moqui.entity.document.DataDocumentField",
+            "moqui.entity.document.DataDocumentCondition",
         ])
         .unwrap();
     let tables = |driver: &super::super::postgres::PostgresDriver| -> Vec<String> {
@@ -957,6 +963,87 @@ fn the_content_group_has_its_own_database_in_one_transaction() {
         .query("SELECT resource_id FROM db_resource WHERE resource_id = 'KEPT'", &[])
         .unwrap();
     assert_eq!(rows.len(), 1, "the row is in moqui_content");
+
+    // The data feed's tables are in the main database only. A content commit that is the first after the definitions
+    // were written is fed there, by the document's own entity and by one related to it, and leaves the writes after it
+    // fed.
+    let put = |entity: &str, fields: &[(&str, &str)]| {
+        let mut value = facade.make_value(entity).unwrap();
+        for (name, text) in fields {
+            value.set(*name, Value::string(*text));
+        }
+        value.create(&facade).unwrap();
+    };
+    put(
+        "moqui.entity.feed.DataFeed",
+        &[("dataFeedId", "FEED"), ("dataFeedTypeEnumId", "DTFDTP_RT_PUSH")],
+    );
+    for (document, primary, paths) in [
+        ("TEST_DOC", "moqui.test.TestEntity", vec![("01", "testId")]),
+        (
+            "RESOURCE_DOC",
+            "moqui.resource.DbResource",
+            vec![("01", "filename"), ("02", "file:mimeType")],
+        ),
+    ] {
+        put(
+            "moqui.entity.document.DataDocument",
+            &[("dataDocumentId", document), ("primaryEntityName", primary)],
+        );
+        for (sequence, path) in paths {
+            put(
+                "moqui.entity.document.DataDocumentField",
+                &[
+                    ("dataDocumentId", document),
+                    ("fieldSeqId", sequence),
+                    ("fieldPath", path),
+                ],
+            );
+        }
+        put(
+            "moqui.entity.feed.DataFeedDocument",
+            &[("dataFeedId", "FEED"), ("dataDocumentId", document)],
+        );
+    }
+    let pending = || -> Vec<(String, String)> {
+        let rows = facade
+            .find("moqui.entity.feed.DataFeedPending")
+            .unwrap()
+            .list()
+            .unwrap();
+        let text = |row: &moqui_core::entity::EntityValue, name: &str| {
+            row.get(name)
+                .map(moqui_lib::object::to_plain_string)
+                .unwrap_or_default()
+        };
+        let mut found: Vec<(String, String)> = rows
+            .iter()
+            .map(|row| (text(row, "dataDocumentId"), text(row, "primaryKey")))
+            .collect();
+        found.sort();
+        found
+    };
+    let fed = |document: &str, id: &str| (document.to_string(), id.to_string());
+    main.run(TransactionAttribute::UseOrBegin, None, || write("FED"))
+        .unwrap();
+    assert_eq!(pending(), [fed("RESOURCE_DOC", "FED"), fed("TEST_DOC", "FED")]);
+    main.run(TransactionAttribute::UseOrBegin, None, || {
+        put(
+            "moqui.resource.DbResourceFile",
+            &[("resourceId", "FED"), ("mimeType", "text/plain")],
+        );
+        Ok::<_, moqui_lib::error::Error>(())
+    })
+    .unwrap();
+    assert_eq!(
+        pending(),
+        [
+            fed("RESOURCE_DOC", "FED"),
+            fed("RESOURCE_DOC", "FED"),
+            fed("TEST_DOC", "FED")
+        ],
+        "the related file's write"
+    );
 }
 
 fn stream_ids(facade: &moqui_core::entity::EntityFacade) -> Vec<String> {
