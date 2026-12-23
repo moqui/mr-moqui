@@ -52,6 +52,11 @@ note audiences. A lane that needs a change in another's file asks the coordinato
 - T4. A command by email or commit has the rights of the person it is from, never more. One refused changes nothing and says why to
   the sender only.
 - T5. Every way of changing a work item goes through the same services, so history, notices and rules are the same for each.
+- T6. A refused completion names an item only to who may open it, and tells staff the number of the others. Someone outside the
+  organization (a public tracker, a client) gets a general text with neither names nor numbers.
+- T7. Completing an item completes its duplicates by the ordinary services, with their rules. A duplicate that repeats, or that the user
+  may not change, stays open, and the message says so to who may see it.
+- T8. The audit log keeps the id of the transaction that wrote each row, and the history groups by it.
 
 ## Context
 
@@ -323,7 +328,7 @@ width with Chatter as a tab), `design-projects.md` §5, §12 and §16, `design-c
 | 3 | Orders | review 1 done, fixing |
 | 4 | Orders | |
 | 5 | Orders | |
-| 6 | Tasks | in review |
+| 6 | Tasks | review 1 done, fixing |
 | 7 | Tasks | |
 | 8 | Tasks | |
 | 9 | Tasks | |
