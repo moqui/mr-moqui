@@ -284,6 +284,18 @@ pub fn linked(facade: &EntityFacade, key_fingerprint: &str) -> Result<Option<Lin
 /// The instance's row with its observed, pairing and seal fields (`AppInstanceDetail`, read only: an extension's
 /// fields are written with [`crate::common::Parts`]), or an error naming it.
 pub fn instance(facade: &EntityFacade, instance_id: &str) -> Result<EntityValue, LibError> {
+/// The fingerprints of every pinned link key, which [`linked`] finds an instance by.
+pub fn pinned_keys(facade: &EntityFacade) -> Result<Vec<String>, LibError> {
+    let _authz = authz_off();
+    let rows = find(facade, INSTANCE_DETAIL)?.select_field("linkKeyHash").list()?;
+    Ok(rows
+        .values()
+        .iter()
+        .map(|row| field(row, "linkKeyHash"))
+        .filter(|key| !key.is_empty())
+        .collect())
+}
+
     detail(facade, instance_id)?.ok_or_else(|| fail(format!("no AppInstance {instance_id}")))
 }
 

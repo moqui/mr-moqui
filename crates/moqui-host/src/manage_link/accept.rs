@@ -69,6 +69,7 @@ use super::proto::{
 use super::state::set_to_proto;
 use super::{check_versions, Call, CommandKind, ALPN, LINK_VERSION, MAX_MESSAGE, ROLE_PAIR, ROLE_UP};
 use crate::link::{read_hello, write_answer, Answer};
+use crate::link::attempts::{SourceAttempts, UpRefusals};
 use crate::tls_pin::{hex, public_key_sha256, Pin, PinVerifier};
 
 /// The name in the manager's link key certificate.
@@ -90,9 +91,12 @@ pub struct AcceptConfig {
     /// The longest a pairing connection stays open.
     pub pairing_lifetime: Duration,
     /// The Pair calls one address may make in `pair_window`.
-    pub pair_attempts: usize,
+    pub pair_attempts: u32,
     pub pair_window: Duration,
     /// How long after an instance's link went down a link from another address is refused unless confirmed
+    /// The up connections of a key not pinned one address may make in `pair_window` before the next is refused with no
+    /// look-up.
+    pub up_refusals: u32,
     /// (`manage@address-change-wait-seconds`).
     pub address_wait: Duration,
 }
@@ -106,6 +110,7 @@ impl Default for AcceptConfig {
             pair_attempts: 10,
             pair_window: Duration::from_secs(600),
             address_wait: Duration::from_secs(300),
+            up_refusals: 30,
         }
     }
 }
@@ -148,7 +153,10 @@ pub struct ManagerServer {
     linked: Mutex<HashMap<String, Linked>>,
     generation: AtomicU64,
     command_ids: AtomicU64,
-    pair_calls: Mutex<HashMap<IpAddr, Vec<Instant>>>,
+    /// Pair calls by source.
+    pair_calls: Mutex<SourceAttempts>,
+    /// Up connections refused (a key not pinned) by source, and the pinned keys.
+    refused_up: UpRefusals,
     /// Each instance's last link address, and since when it is down (none while it is linked).
     seen: Mutex<HashMap<String, (IpAddr, Option<Instant>)>>,
     /// Instances whose next link may come from a new address: an operator confirmed it, or it paired.
@@ -324,7 +332,8 @@ pub(crate) fn acceptor(
         linked: Mutex::new(HashMap::new()),
         generation: AtomicU64::new(0),
         command_ids: AtomicU64::new(0),
-        pair_calls: Mutex::new(HashMap::new()),
+        pair_calls: Mutex::new(SourceAttempts::default()),
+        refused_up: UpRefusals::default(),
         seen: Mutex::new(HashMap::new()),
         confirmed: Mutex::new(std::collections::HashSet::new()),
         alerted: Mutex::new(HashMap::new()),
@@ -343,6 +352,16 @@ impl Acceptor {
     /// The start of a connection to the HTTPS listener: the link's settings for a client that offers
     /// `moqui-manage/1`, an ACME challenge's answer, else the listener's own.
     pub(crate) async fn accept(
+    // the pinned keys from the start, so a busy source never blocks an instance's link right after a restart; a read
+    // that fails is logged, and the set fills as instances pair and link
+    match factory
+        .entity()
+        .map(|facade| moqui_instance::link::pinned_keys(&facade))
+    {
+        Some(Ok(keys)) => keys.iter().for_each(|key| server.refused_up.note_known(key)),
+        Some(Err(err)) => tracing::error!("Manager link: the pinned keys were not read at start: {err}"),
+        None => {}
+    }
         &self,
         mut stream: TcpStream,
         http: &Arc<rustls::ServerConfig>,
@@ -480,19 +499,7 @@ impl ManagerServer {
 
     /// Count a Pair call from `ip`; false when it is over the limit for the window.
     fn pair_allowed(&self, ip: IpAddr) -> bool {
-        let now = Instant::now();
-        let mut calls = lock(&self.pair_calls);
-        let window = self.config.pair_window;
-        calls.retain(|_, at| {
-            at.retain(|at| now.duration_since(*at) < window);
-            !at.is_empty()
-        });
-        let at = calls.entry(ip).or_default();
-        if at.len() >= self.config.pair_attempts {
-            return false;
-        }
-        at.push(now);
-        true
+        lock(&self.pair_calls).allowed(ip, Instant::now(), self.config.pair_window, self.config.pair_attempts)
     }
 
     async fn serve<S: ManageStream>(
@@ -563,9 +570,16 @@ impl ManagerServer {
             .on_pool(move |facade| moqui_instance::link::linked(facade, &lookup))
             .await;
         let linked = match linked {
-            Ok(Some(linked)) => linked,
+            Ok(Some(linked)) => {
+                self.refused_up.note_known(&fingerprint);
+                linked
+            }
             Ok(None) => {
-                tracing::info!("Manager link from {remote} refused: key {fingerprint} is not pinned");
+                if self.refused_up.count(remote.ip(), window) {
+                    tracing::info!("Manager link from {remote} refused: key {fingerprint} is not pinned");
+                } else {
+                    tracing::debug!("Manager link from {remote} refused: key {fingerprint} is not pinned");
+                }
                 let _ = write_answer(&mut stream, Answer::Refused, NOT_PAIRED).await;
                 return;
             }
@@ -574,6 +588,16 @@ impl ManagerServer {
                 let _ = write_answer(&mut stream, Answer::Failed, "the manager could not take the link").await;
                 return;
             }
+        // a source refused often lately is refused before the look-up, unless the key is one pinned here: no query, and
+        // no log line
+        let (window, limit) = (self.config.pair_window, self.config.up_refusals);
+        if self.refused_up.refuses(&fingerprint, remote.ip(), window, limit) {
+            tracing::debug!(
+                "Manager link from {remote} refused before its key was looked up: refused too often lately"
+            );
+            let _ = write_answer(&mut stream, Answer::Refused, NOT_PAIRED).await;
+            return;
+        }
         };
         if write_answer(&mut stream, Answer::Ok, "").await.is_err() {
             return;
@@ -1054,8 +1078,10 @@ impl Manager for Service {
         let bundle_key = request.bundle_key;
         let paired = self
             .server
-            .on_pool(move |facade| moqui_instance::link::pair(facade, &secret, &fingerprint, &bundle_key))
+        let key = fingerprint.clone();
+            .on_pool(move |facade| moqui_instance::link::pair(facade, &secret, &key, &bundle_key))
             .await?;
+        self.server.refused_up.note_known(&fingerprint);
         // a link of the key it replaces, if one is up, ends now; the new key may link from wherever it is
         self.server.repaired(&paired.app_instance_id);
         Ok(Response::new(PairReply {

@@ -150,6 +150,10 @@ fn a_pairing_token_works_once_in_time_for_its_instance_only_and_pins_the_approve
     assert_eq!(linked.app_instance_id, "pair-a");
     assert_eq!(linked.bundle_key, bundle_key);
     assert!(sys(|| link::linked(&facade, "fp-unknown")).unwrap().is_none());
+    assert!(sys(|| link::pinned_keys(&facade))
+        .unwrap()
+        .iter()
+        .any(|key| key == "fp-a"));
     sys(|| link::revoke(&facade, "pair-a")).unwrap();
     assert!(sys(|| link::linked(&facade, "fp-a")).unwrap().is_none());
     assert_eq!(
