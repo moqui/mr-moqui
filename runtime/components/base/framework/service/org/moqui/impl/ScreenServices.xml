@@ -45,6 +45,8 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <actions>
             <entity-find-one entity-name="moqui.screen.ScreenScheduled" value-field="screenScheduled" cache="true"/>
+            <!-- deleted since the job queued this run, as with its saved find -->
+            <if condition="screenScheduled == null"><return/></if>
             <!-- a report schedule's facts are its moqui.report.ReportSchedule: the report engine sends it -->
             <entity-find-one entity-name="moqui.report.ReportSchedule" value-field="reportSchedule"/>
             <if condition="reportSchedule?.reportDefinitionId">
@@ -76,6 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
                 Locking the parent first also keeps two runs from deadlocking on MySQL at REPEATABLE READ, where a
                 for-update find of a missing row takes a gap lock that the other run's insert waits for. -->
             <entity-find-one entity-name="moqui.screen.ScreenScheduled" value-field="lockedScheduled" for-update="true" cache="false"/>
+            <if condition="lockedScheduled == null"><return/></if>
             <!-- get the lock record with for-update to make sure we're the only one running, if no record create one to lock -->
             <entity-find-one entity-name="moqui.screen.ScreenScheduledLock" value-field="screenScheduledLock" for-update="true"/>
             <if condition="screenScheduledLock == null">
