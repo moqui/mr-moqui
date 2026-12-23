@@ -398,8 +398,14 @@ macro_rules! tools_js {
             from == null ? null : from, thru == null ? null : thru, pretty === true || String(pretty) === "true");
         return {
             getDataDocuments: (id, condition, from, thru) => ec.entity.getDataDocuments(id, condition, from, thru),
+            unheldEntityName: (id) => host.documentUnheldEntity(String(id)),
             writeDocumentsToWriter: (writer, ids, condition, from, thru, pretty) => {
                 const result = write("text", null, ids, condition, from, thru, pretty);
+                writer.write(result.text);
+                return result.count;
+            },
+            writeUserDocumentsToWriter: (writer, ids, condition, from, thru, pretty) => {
+                const result = write("userText", null, ids, condition, from, thru, pretty);
                 writer.write(result.text);
                 return result.count;
             },
@@ -1378,6 +1384,7 @@ static METHODS: &[Method] = &[
     method!("tools", "sharedHas", [Text], shared_has),
     method!("tools", "sharedKeys", [], shared_keys),
     method!("tools", "getFindFiltersForUser", [Text], get_find_filters_for_user),
+    method!("tools", "documentUnheldEntity", [Text], document_unheld_entity),
     method!(
         "tools",
         "getAllEntityNamesWithMaster",
@@ -3462,6 +3469,14 @@ fn get_find_filters_for_user(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(list(rows))
 }
 
+/// `ec.entity.getEntityDataDocument().unheldEntityName(dataDocumentId)`: the entity in the document whose records no
+/// filter holds to the user's organizations ([`crate::user::document_unheld_entity`]), or null.
+fn document_unheld_entity(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let id = call.text_or_empty(0);
+    let entity = crate::user::document_unheld_entity(&id).map_err(|err| HostError::message(err.message()))?;
+    Ok(Ret::Value(entity.map_or(Value::Null, Value::String)))
+}
+
 fn resolve_rest_service(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let path = call.text_or_empty(0);
     let method = call.text_or_empty(1);
@@ -3583,8 +3598,8 @@ fn pretty_to_camel_case(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// The host side of `ec.entity.getEntityDataDocument()`'s writers: `mode` `text` gives `{text, count}` for
-/// `writeDocumentsToWriter`, `file` and `dir` write under `path` (`writeDocumentsToFile`, `writeDocumentsToDirectory`)
-/// and give `{count}`. After the condition come `fromUpdateStamp`, `thruUpdateStamp` and `prettyPrint`.
+/// `writeDocumentsToWriter`, `userText` the same of the rows the user's own find reads (`writeUserDocumentsToWriter`),
+/// `file` and `dir` write under `path` (`writeDocumentsToFile`, `writeDocumentsToDirectory`) and give `{count}`. After the condition come `fromUpdateStamp`, `thruUpdateStamp` and `prettyPrint`.
 fn write_data_documents(call: &mut Call<'_>) -> Result<Ret, HostError> {
     use moqui_db::sql::Condition;
     let mode = call.text_or_empty(0);
@@ -3622,9 +3637,10 @@ fn write_data_documents(call: &mut Call<'_>) -> Result<Ret, HostError> {
         path
     };
     let count = match mode.as_str() {
-        "text" => {
-            let (text, count) = crate::entity::document::documents_json(&facade, &ids, condition, from, thru, pretty)
-                .map_err(HostError::Lib)?;
+        "text" | "userText" => {
+            use crate::entity::document::{documents_json, user_documents_json};
+            let of = if mode == "text" { documents_json } else { user_documents_json };
+            let (text, count) = of(&facade, &ids, condition, from, thru, pretty).map_err(HostError::Lib)?;
             out.insert("text".to_string(), Value::String(text));
             count
         }
