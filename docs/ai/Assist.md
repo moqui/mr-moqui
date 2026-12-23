@@ -697,7 +697,8 @@ On Chat (`BasicComms/Chat.xml`, also as an app mounts it) Assist has four tools 
 | `chat_unread` | The rooms with something the user has not read, and from where to read on | no |
 | `chat_send` | A text, also in answer to a message or in a thread; a reaction; a pin, or taking one off | each time |
 
-- **Rooms kept from agents** are in none of them: encrypted rooms, and rooms with a person from outside the organization
+- **Rooms kept from agents** are in none of them: encrypted rooms, and rooms with a person from outside the organization or
+  linked to a group of another network, from the link on
   (`ChatServices.find#AgentHiddenRooms`). They are not in the list, the counts or a search, and a call that names one is
   refused in the same words as one that names no room. So is a room the user cannot open, one in Spam & blocked, and the server's
   [command room](../tools/Chat-Commands.md).
@@ -706,7 +707,7 @@ On Chat (`BasicComms/Chat.xml`, also as an app mounts it) Assist has four tools 
   agent's read of messages, lists, files, links, reactions and reminders by the chat services themselves (`ChatExpiry.js` `agentWithheld`).
 - **Reading marks nothing read**, and what others have read is not told.
 - **The card** says who reads it first: the people in the room, everyone when it is public,
-  those who see its record, a network it goes out to, with what may cost money there, and the agents in it, which may answer. Then comes the
+  those who see its record, a network it goes out to, and the agents in it, which may answer. Then comes the
   text, last and whole: one longer than the card shows is refused. It can be edited there (**Edit arguments**). It is sent as plain text: a `/` runs no command and an `@` calls nobody.
 - `room` names the room by its id or its name. Without it a call works in the one the page shows.
 
